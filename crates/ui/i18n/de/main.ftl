@@ -12,3 +12,11 @@ hud-gpu = GPU-Speicher
 
 # detail panel
 panel-state = Zustand
+panel-close = Schließen
+panel-gone = Diese Entität ist nicht mehr verfügbar.
+panel-last-changed = Zuletzt geändert { $time }
+panel-turn-on = Einschalten
+panel-turn-off = Ausschalten
+panel-brightness = Helligkeit
+panel-color-temp = Farbtemperatur
+panel-color = Farbe

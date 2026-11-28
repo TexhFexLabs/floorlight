@@ -20,7 +20,8 @@ use floorlight_render::{
     gpu::create_instance, object_instances,
 };
 use floorlight_ui::{
-    DebugHud, GestureRecognizer, I18n, PointerButton, PointerEvent, connection_banner,
+    DebugHud, GestureRecognizer, I18n, PanelLayout, PanelOutput, PanelTarget, PointerButton,
+    PointerEvent, connection_banner,
 };
 use glam::Vec2;
 use winit::application::ApplicationHandler;
@@ -87,6 +88,8 @@ struct EguiLayer {
 /// What the 2D layer shows; owned by the shell, read by the egui pass.
 pub struct UiState {
     pub i18n: I18n,
+    /// The open detail panel, if any.
+    pub panel: Option<floorlight_ui::DetailPanel>,
     pub hud: DebugHud,
     pub stats: FrameStats,
     rss: RssSampler,
@@ -96,6 +99,7 @@ impl UiState {
     pub fn new(i18n: I18n) -> Self {
         Self {
             i18n,
+            panel: None,
             hud: DebugHud::default(),
             stats: FrameStats::new(),
             rss: RssSampler::default(),
@@ -326,6 +330,7 @@ impl Shell {
             wgpu::CurrentSurfaceTexture::Lost => (AcquireStatus::Lost, None),
             wgpu::CurrentSurfaceTexture::Validation => (AcquireStatus::Validation, None),
         };
+        let mut panel_out = None;
         match (acquire_action(status, self.surface_retries), texture) {
             (AcquireAction::Draw | AcquireAction::DrawThenReconfigure, Some(frame)) => {
                 self.surface_retries = 0;
@@ -334,13 +339,15 @@ impl Shell {
                     .create_view(&wgpu::TextureViewDescriptor::default());
                 let camera = self.state.camera.uniform((g.config.width, g.config.height));
                 let scene = g.renderer.render(&g.gpu, &view, &camera);
-                let (egui_cmds, repaint) = draw_egui(
+                let (egui_cmds, repaint, panel) = draw_egui(
                     g,
                     &view,
                     &mut self.ui,
-                    self.state.replica.connection(),
+                    &self.state,
+                    now_ms,
                     self.window_size,
                 );
+                panel_out = panel;
                 g.gpu.queue.submit(std::iter::once(scene).chain(egui_cmds));
                 self.egui_repaint_at = repaint.map(|d| now + d);
                 g.window.pre_present_notify();
@@ -381,6 +388,23 @@ impl Shell {
                 tracing::debug!(?status, ?action, "frame skipped");
             }
         }
+        if let Some(out) = panel_out {
+            self.apply_panel(out, now_ms);
+        }
+    }
+
+    /// Sends the panel's commands and closes it on request.
+    fn apply_panel(&mut self, out: PanelOutput, now_ms: u64) {
+        let mut redraw = out.close;
+        if out.close {
+            self.ui.panel = None;
+        }
+        for cmd in out.commands {
+            redraw |= self.state.send_command(cmd, &self.client, now_ms);
+        }
+        if redraw {
+            self.request_redraw();
+        }
     }
 
     fn pointer(&mut self, ev: PointerEvent) {
@@ -400,10 +424,20 @@ impl Shell {
         let mut redraw = false;
         for i in 0..self.gesture_buf.len() {
             let gesture = self.gesture_buf[i];
+            // with a panel open, a tap on the 3D view only closes the panel
+            if self.ui.panel.is_some() && matches!(gesture, floorlight_ui::Gesture::Tap(_)) {
+                self.ui.panel = None;
+                redraw = true;
+                continue;
+            }
             let out = self
                 .state
                 .on_gesture(gesture, viewport, &self.client, now_ms);
             redraw |= out.redraw;
+            if let Some(object) = out.open_panel {
+                self.ui.panel = Some(floorlight_ui::DetailPanel::new(object));
+                redraw = true;
+            }
         }
         if redraw {
             self.request_redraw();
@@ -482,6 +516,14 @@ impl ApplicationHandler<UserEvent> for Shell {
             && key.logical_key == Key::Named(NamedKey::F3)
         {
             self.ui.hud.visible = !self.ui.hud.visible;
+            self.request_redraw();
+            return;
+        }
+        if let WindowEvent::KeyboardInput { event: key, .. } = &event
+            && key.state == ElementState::Pressed
+            && key.logical_key == Key::Named(NamedKey::Escape)
+            && self.ui.panel.take().is_some()
+        {
             self.request_redraw();
             return;
         }
@@ -591,9 +633,15 @@ fn draw_egui(
     g: &mut Gfx,
     view: &wgpu::TextureView,
     ui: &mut UiState,
-    connection: ConnectionState,
+    app: &AppState,
+    now_ms: u64,
     window_size: (u32, u32),
-) -> (Vec<wgpu::CommandBuffer>, Option<Duration>) {
+) -> (
+    Vec<wgpu::CommandBuffer>,
+    Option<Duration>,
+    Option<PanelOutput>,
+) {
+    let connection = app.replica.connection();
     let raw = g.egui.input.take_egui_input(&g.window);
     // `ps` on macOS is a process spawn: only pay for it while the HUD shows the value
     let rss = if ui.hud.visible {
@@ -602,8 +650,23 @@ fn draw_egui(
         None
     };
     let gpu_bytes = g.gpu.mem.total();
+    let mut panel_out = None;
     let full = g.egui.ctx.run_ui(raw, |root| {
         connection_banner(root, &ui.i18n, connection);
+        if let Some(panel) = &mut ui.panel {
+            let size = root.max_rect().size();
+            let target = app
+                .panel_target(&panel.object)
+                .map(|(id, state, kind)| PanelTarget { id, state, kind });
+            panel_out = Some(panel.show(
+                root,
+                PanelLayout::for_size(size.x, size.y),
+                target,
+                &ui.i18n,
+                now_ms,
+                connection == ConnectionState::Connected,
+            ));
+        }
         ui.hud.show(root.ctx(), &ui.i18n, &ui.stats, rss, gpu_bytes);
     });
     g.egui
@@ -670,7 +733,7 @@ fn draw_egui(
         .get(&egui::ViewportId::ROOT)
         .map(|v| v.repaint_delay)
         .filter(|d| *d <= MAX_EGUI_REPAINT_DELAY);
-    (cmds, repaint)
+    (cmds, repaint, panel_out)
 }
 
 /// Blocks on a future that resolves without an async runtime's I/O (wgpu setup).

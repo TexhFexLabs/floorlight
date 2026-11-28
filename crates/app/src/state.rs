@@ -408,6 +408,38 @@ impl AppState {
         let Some(cmd) = kind.on_tap(&self.replica, entity) else {
             return false;
         };
+        self.send_command(cmd, end, now_ms)
+    }
+
+    /// What an object's detail panel shows: its entity, the current view and the kind
+    /// that applies. `None` for objects without an entity or with an unknown entity.
+    pub fn panel_target(
+        &self,
+        object: &ObjectId,
+    ) -> Option<(
+        &EntityRef,
+        &floorlight_protocol::EntityState,
+        &dyn DeviceKind,
+    )> {
+        let b = &self.bindings[*self.binding_of.get(object)?];
+        let id = b.entity.as_ref()?;
+        let view = self.replica.view(id)?;
+        Some((
+            id,
+            view,
+            self.registry
+                .resolve(b.explicit, id.domain(), view, &b.object),
+        ))
+    }
+
+    /// Sends a command: the optimistic state is in the replica at once (so the next frame
+    /// shows it), the command goes to the core. Returns `true` (a frame is needed).
+    pub fn send_command(
+        &mut self,
+        cmd: floorlight_protocol::Command,
+        end: &ClientEnd,
+        now_ms: u64,
+    ) -> bool {
         let msg = self.replica.command(cmd, now_ms);
         if let Err(e) = end.send(msg) {
             // the optimistic state reverts on the timeout
@@ -939,6 +971,38 @@ mod tests {
         changes.clear();
         assert!(!app.frame(1316, 16.0, &mut changes).keep_animating);
         assert!(changes.is_empty(), "idle after the swing");
+    }
+
+    #[test]
+    fn panel_commands_go_out_optimistically() {
+        let (mut app, s, c, _house) = minimal_scene();
+        let lamp = ObjectId::from("lamp1");
+        let (id, state, kind) = app.panel_target(&lamp).expect("the lamp has a panel");
+        assert_eq!(id, &EntityRef::new(SourceId(0), "light.demo"));
+        assert_eq!(&*state.state, "off");
+        assert_eq!(kind.id(), "light");
+        let id = id.clone();
+        assert!(
+            app.panel_target(&ObjectId::from("sofa")).is_none(),
+            "no entity, no panel"
+        );
+        let cmd = floorlight_ui::devices::light_command(
+            &id,
+            floorlight_ui::devices::LightChange::BrightnessPct(50.0),
+        );
+        assert!(app.send_command(cmd, &c, 20));
+        assert!(matches!(
+            s.try_recv(),
+            Some(floorlight_protocol::ClientMsg::Command { .. })
+        ));
+        let mut changes = Vec::new();
+        app.frame(21, 16.0, &mut changes);
+        assert_eq!(
+            changes.len(),
+            1,
+            "the optimistic brightness is drawn at once"
+        );
+        assert!((changes[0].1.emissive[3] - 128.0 / 255.0).abs() < 1e-3);
     }
 
     #[test]

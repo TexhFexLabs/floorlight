@@ -7,6 +7,7 @@ pub mod cache;
 pub mod core;
 pub mod metrics;
 pub mod replica;
+pub mod throttle;
 pub mod transport;
 pub mod visual;
 
@@ -15,6 +16,7 @@ pub use cache::{EntityCache, EntityKey};
 pub use core::{Core, HaEvents};
 pub use metrics::{FrameStats, LatencyProbe, StartupMarks};
 pub use replica::{COMMAND_TIMEOUT_MS, Replica, toggle};
+pub use throttle::{SLIDER_MIN_INTERVAL_MS, Throttle};
 pub use transport::{ClientEnd, IN_PROC_CAPACITY, SendError, ServerEnd, Waker, in_proc_pair};
 pub use visual::{
     VisualState, WARM_WHITE, hs_to_linear_rgb, kelvin_to_linear_rgb, light_visual, onoff_visual,

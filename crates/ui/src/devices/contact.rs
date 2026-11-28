@@ -37,7 +37,7 @@ impl DeviceKind for Contact {
         None
     }
 
-    fn panel(&self, ui: &mut egui::Ui, ctx: &PanelCtx<'_>) -> Vec<Command> {
+    fn panel(&self, ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) -> Vec<Command> {
         state_line(ui, ctx);
         Vec::new()
     }

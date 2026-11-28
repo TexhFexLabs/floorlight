@@ -41,7 +41,7 @@ impl DeviceKind for Careful {
     fn requires_confirmation(&self, _: &EntityState) -> bool {
         true
     }
-    fn panel(&self, _: &mut egui::Ui, _: &PanelCtx<'_>) -> Vec<Command> {
+    fn panel(&self, _: &mut egui::Ui, _: &mut PanelCtx<'_>) -> Vec<Command> {
         Vec::new()
     }
 }

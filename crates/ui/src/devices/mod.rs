@@ -15,7 +15,7 @@ mod switch;
 
 pub use contact::{Contact, OPENING_CLASSES};
 pub use generic::{Generic, OnOff};
-pub use light::Light;
+pub use light::{Light, LightChange, LightControls, light_command, light_controls};
 pub use switch::Switch;
 
 /// What a detail panel gets to draw.
@@ -26,6 +26,8 @@ pub struct PanelCtx<'a> {
     pub now_ms: u64,
     /// `false` while disconnected: controls are shown but disabled.
     pub enabled: bool,
+    /// Slider throttles and drag state that survive between frames.
+    pub memory: &'a mut crate::panel::PanelMemory,
 }
 
 /// One kind of device.
@@ -43,7 +45,7 @@ pub trait DeviceKind: Send + Sync {
         false
     }
     /// The detail panel; returns the commands its controls produced.
-    fn panel(&self, ui: &mut egui::Ui, ctx: &PanelCtx<'_>) -> Vec<Command>;
+    fn panel(&self, ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) -> Vec<Command>;
 }
 
 /// The known device kinds, in resolution order.
