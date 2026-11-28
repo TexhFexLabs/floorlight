@@ -1,5 +1,6 @@
 //! wgpu renderer: instancing, edges, picking.
 
+pub mod anim;
 pub mod camera;
 pub mod gpu;
 pub mod limits;
@@ -10,6 +11,7 @@ pub mod pick;
 pub mod renderer;
 pub mod scene;
 
+pub use anim::{Tween, ease_out_cubic};
 pub use camera::{Aabb, OrbitCamera, Ray};
 pub use gpu::{DEPTH_FORMAT, GpuContext, GpuError, GpuOptions, OFFSCREEN_FORMAT};
 pub use limits::{MAX_ASSET_TEXTURE, MAX_SURFACE_DIMENSION, cap_limits, fit_surface, pi_limits};

@@ -147,3 +147,28 @@ fn lamps_off() {
     sanity(&img);
     check("lamps_off", &gpu, &img);
 }
+
+/// Door leaves and window sashes closed (P2.1.3): left/inward door, right/outward door,
+/// window.
+#[test]
+fn openings_closed() {
+    let (gpu, img) = render("devices");
+    sanity(&img);
+    check("openings_closed", &gpu, &img);
+}
+
+#[test]
+fn openings_open() {
+    let (gpu, img) = render_with("devices", |_, objects| {
+        let leaves = objects.leaves.clone();
+        assert_eq!(leaves.len(), 3, "two doors and one window have contacts");
+        for leaf in leaves {
+            let m = floorlight_house::leaf_model(&leaf.pivot, 1.0);
+            for (slot, part) in leaf.slots {
+                objects.instances[slot as usize].model = (m * part).to_cols_array_2d();
+            }
+        }
+    });
+    sanity(&img);
+    check("openings_open", &gpu, &img);
+}

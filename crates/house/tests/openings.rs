@@ -281,3 +281,63 @@ fn bench_house_openings_build() {
     }
     let _ = Vec2::ZERO;
 }
+
+/// Leaf space: x −0.5 (hinge) … 0.5 (free edge), y across the leaf, z −0.5 (bottom) … 0.5.
+fn leaf_point(p: &OpeningPivot, open: f32, x: f32, z: f32) -> Vec3 {
+    leaf_model(p, open).transform_point3(Vec3::new(x, 0.0, z))
+}
+
+#[test]
+fn door_leaf_swings_to_the_swing_side() {
+    let mut d = opening("d", OpeningKind::Door, 1.0, 0.9, 0.0, 2.1);
+    let p = opening_pivots(&wall_floor(vec![d.clone()])).unwrap()[0].clone();
+    // closed: the free edge lies along the wall
+    let closed = leaf_point(&p, 0.0, 0.5, -0.5);
+    assert!(
+        closed.distance(p.hinge_pos + p.closed_dir * 0.9) < 1e-3,
+        "{closed}"
+    );
+    // open inward: the free edge points to the inward side
+    let open = leaf_point(&p, 1.0, 0.5, -0.5);
+    assert!(open.distance(p.hinge_pos + p.inward * 0.9) < 1e-3, "{open}");
+    // the hinge edge never moves, and the top is at the door height
+    assert!(leaf_point(&p, 1.0, -0.5, -0.5).distance(p.hinge_pos) < 1e-3);
+    assert!((leaf_point(&p, 0.3, 0.5, 0.5).z - 2.1).abs() < 1e-3);
+
+    d.swing = Swing::Outward;
+    let p = opening_pivots(&wall_floor(vec![d])).unwrap()[0].clone();
+    let open = leaf_point(&p, 1.0, 0.5, -0.5);
+    assert!(open.distance(p.hinge_pos - p.inward * 0.9) < 1e-3, "{open}");
+}
+
+#[test]
+fn window_sash_tilts_at_the_top() {
+    let w = opening("w", OpeningKind::Window, 1.0, 1.0, 0.9, 1.2);
+    let p = opening_pivots(&wall_floor(vec![w])).unwrap()[0].clone();
+    let mid = p.hinge_pos + p.closed_dir * 0.5;
+    // the sill edge does not move
+    assert!(leaf_point(&p, 1.0, 0.0, -0.5).distance(mid) < 1e-3);
+    // the top edge moves by height × sin 30° toward the inward side
+    let top = leaf_point(&p, 1.0, 0.0, 0.5);
+    let tilt = 30f32.to_radians();
+    let expected = mid + Vec3::Z * 1.2 * tilt.cos() + p.inward * 1.2 * tilt.sin();
+    assert!(top.distance(expected) < 1e-3, "{top} vs {expected}");
+    // closed: upright in the wall
+    let top = leaf_point(&p, 0.0, 0.0, 0.5);
+    assert!(top.distance(mid + Vec3::Z * 1.2) < 1e-3);
+}
+
+#[test]
+fn leaf_parts_keep_windows_see_through() {
+    let door = leaf_parts(OpeningKind::Door);
+    assert_eq!(door.len(), 1, "a door is one solid leaf");
+    let window = leaf_parts(OpeningKind::Window);
+    assert_eq!(window.len(), 4, "a window sash is a frame of four bars");
+    // the frame leaves the middle of the sash open
+    let centre = Vec3::ZERO;
+    for bar in window {
+        let inv = bar.inverse();
+        let q = inv.transform_point3(centre);
+        assert!(q.abs().max_element() > 0.5, "bar covers the centre");
+    }
+}

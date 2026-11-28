@@ -104,3 +104,48 @@ fn switch_tap_toggles_relative_to_view() {
     let rep = replica_with("switch.a", "unavailable");
     assert!(switch.on_tap(&rep, &r("switch.a")).is_none());
 }
+
+fn with_class(state: &str, class: &str) -> EntityState {
+    let mut s = st(state);
+    s.attributes = vec![(
+        "device_class".into(),
+        floorlight_protocol::AttrValue::Str(class.into()),
+    )];
+    s
+}
+
+#[test]
+fn contacts_resolve_and_open() {
+    let reg = DeviceRegistry::builtin();
+    for class in ["door", "window", "opening", "garage_door"] {
+        let k = reg.resolve(
+            None,
+            "binary_sensor",
+            &with_class("on", class),
+            &ObjectKind::Box,
+        );
+        assert_eq!(k.id(), "contact", "{class}");
+        assert_eq!(k.visual(&with_class("on", class)).open, 1.0);
+        assert_eq!(k.visual(&with_class("off", class)).open, 0.0);
+        assert_eq!(k.visual(&with_class("unavailable", class)).open, 0.0);
+    }
+    let contact = reg.by_id("contact").unwrap();
+    let rep = replica_with("binary_sensor.door", "off");
+    assert!(
+        contact.on_tap(&rep, &r("binary_sensor.door")).is_none(),
+        "read-only"
+    );
+}
+
+#[test]
+fn read_only_on_off_entities_are_never_switchable() {
+    let reg = DeviceRegistry::builtin();
+    let k = reg.resolve(
+        None,
+        "binary_sensor",
+        &with_class("on", "motion"),
+        &ObjectKind::Box,
+    );
+    assert_eq!(k.id(), "generic");
+    assert_eq!(kind_id(&reg, None, "binary_sensor.x", "on"), "generic");
+}

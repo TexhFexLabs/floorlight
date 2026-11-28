@@ -4,7 +4,10 @@
 use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};
-use floorlight_house::{HouseGeometry, Mesh, ObjectId, PartRole, PartSpace, Shape, object_parts};
+use floorlight_house::{
+    Entity, HouseGeometry, Mesh, ObjectId, OpeningId, OpeningPivot, PartRole, PartSpace, Shape,
+    leaf_model, leaf_parts, object_parts, opening_pivots,
+};
 use glam::{Mat4, Quat, Vec3};
 
 /// One box: unit cube (−0.5…0.5) → world, colour, and emissive (rgb × a).
@@ -95,6 +98,19 @@ pub struct SceneObjects {
     /// Pick boxes (unit cube → world): the whole object box for objects in unit space, one
     /// box per floor-space part (LED strip segments).
     pub picks: Vec<(ObjectId, Mat4)>,
+    /// The leaves of openings with a contact entity (cube slots, drawn closed).
+    pub leaves: Vec<SceneLeaf>,
+}
+
+/// A door leaf or window sash that a contact sensor animates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneLeaf {
+    pub id: OpeningId,
+    pub contact: Entity,
+    pub pivot: OpeningPivot,
+    /// Each slot with its part transform in leaf space: the instance model is
+    /// `leaf_model(pivot, open) * part`.
+    pub slots: Vec<(u32, Mat4)>,
 }
 
 impl SceneObjects {
@@ -172,6 +188,8 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
     };
     for shape in [Shape::Cube, Shape::Cylinder] {
         if shape == Shape::Cylinder {
+            // leaves are cubes: they go after the object cubes, before the cylinders
+            push_leaves(house, palette, &mut out);
             out.cylinder_start = out.instances.len() as u32;
         }
         for (obj, role, _, inst) in all.iter().filter(|p| p.2 == shape) {
@@ -181,6 +199,44 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
         }
     }
     out
+}
+
+/// Appends a closed leaf for every opening with a contact entity.
+fn push_leaves(house: &floorlight_house::House, palette: &Palette, out: &mut SceneObjects) {
+    for f in &house.floors {
+        let pivots = match opening_pivots(f) {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!(floor = %f.id, error = %e, "no door leaves for this floor");
+                continue;
+            }
+        };
+        for o in f.walls.iter().flat_map(|w| &w.openings) {
+            let (Some(contact), Some(pivot)) = (&o.contact, pivots.iter().find(|p| p.id == o.id))
+            else {
+                continue;
+            };
+            let closed = leaf_model(pivot, 0.0);
+            let slots = leaf_parts(o.kind)
+                .into_iter()
+                .map(|part| {
+                    let slot = out.instances.len() as u32;
+                    out.instances.push(BlockInstance {
+                        model: (closed * part).to_cols_array_2d(),
+                        color: palette.block,
+                        emissive: palette.emissive_off,
+                    });
+                    (slot, part)
+                })
+                .collect();
+            out.leaves.push(SceneLeaf {
+                id: o.id.clone(),
+                contact: contact.clone(),
+                pivot: pivot.clone(),
+                slots,
+            });
+        }
+    }
 }
 
 /// Walls and floors of all floors as one tagged mesh.

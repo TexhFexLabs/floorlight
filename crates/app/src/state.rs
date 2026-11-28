@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use floorlight_core::{ClientEnd, EntityKey, Replica};
 use floorlight_house::{ObjectId, ObjectKind, PartRole};
 use floorlight_protocol::{EntityRef, ServerMsg};
-use floorlight_render::{BlockInstance, OrbitCamera, PickSet, SceneObjects};
+use floorlight_render::{BlockInstance, OrbitCamera, PickSet, SceneObjects, Tween};
 use floorlight_ui::{DeviceKind, DeviceRegistry, Gesture};
 use glam::Vec2;
 
@@ -29,8 +29,10 @@ pub struct AppState {
     /// Every object of the house, in `SceneObjects` order.
     bindings: Vec<ObjectBinding>,
     binding_of: HashMap<ObjectId, usize>,
-    /// Entity → the bindings that show it.
-    slots_of: HashMap<EntityRef, Vec<usize>>,
+    /// Door leaves and window sashes driven by contact sensors.
+    leaves: Vec<LeafBinding>,
+    /// Entity → what shows it.
+    slots_of: HashMap<EntityRef, Vec<Target>>,
     /// The instances as uploaded (emissive off), by slot.
     base: Vec<BlockInstance>,
     /// The entity behind each bound key seen so far, so a removed entity's instances can
@@ -46,6 +48,74 @@ struct ObjectBinding {
     /// A valid explicit device kind id from the house file.
     explicit: Option<&'static str>,
     object: ObjectKind,
+}
+
+/// Something an entity drives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    Object(usize),
+    Leaf(usize),
+}
+
+/// How long a door or window takes to swing (ease-out).
+pub const SWING_MS: u32 = 300;
+
+/// An animated opening leaf.
+#[derive(Debug)]
+struct LeafBinding {
+    pivot: floorlight_house::OpeningPivot,
+    slots: Vec<(u32, glam::Mat4)>,
+    /// The drawn open fraction while no tween runs.
+    open: f32,
+    tween: Option<Tween>,
+    /// The leaf has been placed once; until then a state is applied without animation.
+    placed: bool,
+}
+
+impl LeafBinding {
+    fn push_models(
+        &self,
+        open: f32,
+        base: &[BlockInstance],
+        changes: &mut Vec<(u32, BlockInstance)>,
+    ) {
+        let m = floorlight_house::leaf_model(&self.pivot, open);
+        for &(slot, part) in &self.slots {
+            if let Some(b) = base.get(slot as usize) {
+                changes.push((
+                    slot,
+                    BlockInstance {
+                        model: (m * part).to_cols_array_2d(),
+                        ..*b
+                    },
+                ));
+            }
+        }
+    }
+
+    /// Heads for `target`: placed at once the first time, animated afterwards.
+    fn set_target(
+        &mut self,
+        target: f32,
+        now_ms: u64,
+        base: &[BlockInstance],
+        changes: &mut Vec<(u32, BlockInstance)>,
+    ) {
+        if !self.placed {
+            self.placed = true;
+            self.open = target;
+            self.push_models(target, base, changes);
+            return;
+        }
+        match &mut self.tween {
+            Some(t) if t.to != target => t.retarget(target, now_ms),
+            Some(_) => {}
+            None if self.open != target => {
+                self.tween = Some(Tween::new(self.open, target, now_ms, SWING_MS));
+            }
+            None => {}
+        }
+    }
 }
 
 impl ObjectBinding {
@@ -71,6 +141,7 @@ impl AppState {
             registry: DeviceRegistry::builtin(),
             bindings: Vec::new(),
             binding_of: HashMap::new(),
+            leaves: Vec::new(),
             slots_of: HashMap::new(),
             base: Vec::new(),
             entity_of_key: HashMap::new(),
@@ -83,6 +154,7 @@ impl AppState {
         self.base.clone_from(&scene.instances);
         self.bindings.clear();
         self.binding_of.clear();
+        self.leaves.clear();
         self.slots_of.clear();
         let object_of: HashMap<&ObjectId, &floorlight_house::Object> = house
             .floors
@@ -104,7 +176,10 @@ impl AppState {
             });
             let index = self.bindings.len();
             if let Some(e) = &entity {
-                self.slots_of.entry(e.clone()).or_default().push(index);
+                self.slots_of
+                    .entry(e.clone())
+                    .or_default()
+                    .push(Target::Object(index));
             }
             self.binding_of.insert(id.clone(), index);
             self.bindings.push(ObjectBinding {
@@ -112,6 +187,19 @@ impl AppState {
                 entity,
                 explicit,
                 object: o.kind.clone(),
+            });
+        }
+        for leaf in &scene.leaves {
+            self.slots_of
+                .entry(leaf.contact.to_ref())
+                .or_default()
+                .push(Target::Leaf(self.leaves.len()));
+            self.leaves.push(LeafBinding {
+                pivot: leaf.pivot.clone(),
+                slots: leaf.slots.clone(),
+                open: 0.0,
+                tween: None,
+                placed: false,
             });
         }
         self.picks.set(&scene.picks);
@@ -274,7 +362,19 @@ impl AppState {
                 continue;
             };
             let view = self.replica.view_by_key(key);
-            for &bi in bindings {
+            for &target in bindings {
+                let bi = match target {
+                    Target::Object(bi) => bi,
+                    Target::Leaf(li) => {
+                        // an opening contact is a contact whatever its device class
+                        let open = match (view, self.registry.by_id("contact")) {
+                            (Some(v), Some(k)) => k.visual(v).open,
+                            _ => 0.0,
+                        };
+                        self.leaves[li].set_target(open, now_ms, &self.base, changes);
+                        continue;
+                    }
+                };
                 let b = &self.bindings[bi];
                 // removed: back to the uploaded look
                 let visual = view
@@ -304,10 +404,24 @@ impl AppState {
                 }
             }
         }
+        let mut animating = false;
+        for leaf in &mut self.leaves {
+            let Some(t) = leaf.tween else {
+                continue;
+            };
+            let open = t.value(now_ms);
+            leaf.push_models(open, &self.base, changes);
+            if t.done(now_ms) {
+                leaf.open = t.to;
+                leaf.tween = None;
+            } else {
+                animating = true;
+            }
+        }
         self.dirty.clear();
         changes.sort_unstable_by_key(|(slot, _)| *slot);
         FrameNeeds {
-            keep_animating: self.camera.update(dt_ms),
+            keep_animating: self.camera.update(dt_ms) | animating,
         }
     }
 }
@@ -645,6 +759,105 @@ mod tests {
             Some(&EntityRef::new(SourceId(0), "light.demo"))
         );
         let _ = house;
+    }
+
+    fn devices_scene(
+        front_door: &str,
+    ) -> (
+        AppState,
+        ServerEnd,
+        ClientEnd,
+        floorlight_render::SceneObjects,
+    ) {
+        let (mut app, s, c) = setup();
+        let house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/devices.ron"))
+                .unwrap();
+        let objects = floorlight_render::object_instances(
+            &house,
+            &floorlight_render::Palette::blueprint_dark_placeholder(),
+        );
+        app.set_scene(&house, &objects);
+        let mut door = state("binary_sensor.front_door", front_door);
+        door.1.attributes = vec![(
+            "device_class".into(),
+            floorlight_protocol::AttrValue::Str("door".into()),
+        )];
+        s.send(ServerMsg::ConnectionState(ConnectionState::Connected))
+            .unwrap();
+        s.send(ServerMsg::Snapshot {
+            entities: vec![door],
+        })
+        .unwrap();
+        app.on_server_msgs(&c, 0);
+        (app, s, c, objects)
+    }
+
+    /// The front door leaf's model after the frame's changes.
+    fn leaf_of(
+        objects: &floorlight_render::SceneObjects,
+        changes: &[(u32, BlockInstance)],
+    ) -> Option<glam::Mat4> {
+        let leaf = objects
+            .leaves
+            .iter()
+            .find(|l| l.id.as_str() == "d1")
+            .unwrap();
+        let slot = leaf.slots[0].0;
+        changes
+            .iter()
+            .find(|(s, _)| *s == slot)
+            .map(|(_, i)| glam::Mat4::from_cols_array_2d(&i.model))
+    }
+
+    fn front_door_pivot(
+        objects: &floorlight_render::SceneObjects,
+    ) -> floorlight_house::OpeningPivot {
+        objects
+            .leaves
+            .iter()
+            .find(|l| l.id.as_str() == "d1")
+            .unwrap()
+            .pivot
+            .clone()
+    }
+
+    fn near(a: glam::Mat4, b: glam::Mat4) -> bool {
+        a.abs_diff_eq(b, 1e-4)
+    }
+
+    #[test]
+    fn contact_known_at_startup_does_not_animate() {
+        let (mut app, _s, _c, objects) = devices_scene("on");
+        let mut changes = Vec::new();
+        let needs = app.frame(0, 16.0, &mut changes);
+        assert!(!needs.keep_animating);
+        let open = floorlight_house::leaf_model(&front_door_pivot(&objects), 1.0);
+        assert!(near(leaf_of(&objects, &changes).unwrap(), open));
+    }
+
+    #[test]
+    fn contact_flip_animates_then_stops() {
+        let (mut app, s, c, objects) = devices_scene("off");
+        let mut changes = Vec::new();
+        app.frame(0, 16.0, &mut changes);
+        s.send(change("binary_sensor.front_door", "on")).unwrap();
+        assert!(app.on_server_msgs(&c, 1000), "a contact flip needs a frame");
+        let mut running = Vec::new();
+        for t in [1000, 1100, 1200, 1300] {
+            changes.clear();
+            running.push(app.frame(t, 16.0, &mut changes).keep_animating);
+            assert!(
+                leaf_of(&objects, &changes).is_some(),
+                "the leaf moves at {t}"
+            );
+        }
+        assert_eq!(running, [true, true, true, false]);
+        let open = floorlight_house::leaf_model(&front_door_pivot(&objects), 1.0);
+        assert!(near(leaf_of(&objects, &changes).unwrap(), open));
+        changes.clear();
+        assert!(!app.frame(1316, 16.0, &mut changes).keep_animating);
+        assert!(changes.is_empty(), "idle after the swing");
     }
 
     #[test]

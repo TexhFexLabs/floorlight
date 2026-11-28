@@ -8,10 +8,12 @@ use floorlight_protocol::{Command, EntityRef, EntityState};
 
 use crate::I18n;
 
+mod contact;
 mod generic;
 mod light;
 mod switch;
 
+pub use contact::{Contact, OPENING_CLASSES};
 pub use generic::{Generic, OnOff};
 pub use light::Light;
 pub use switch::Switch;
@@ -59,11 +61,13 @@ impl DeviceRegistry {
         }
     }
 
-    /// The built-in kinds: `light`, `switch`, `onoff`, then `generic` as the fallback.
+    /// The built-in kinds: `light`, `switch`, `contact`, `onoff`, then `generic` as the
+    /// fallback. `contact` comes before `onoff` because contacts report `on`/`off` too.
     pub fn builtin() -> Self {
         let mut reg = Self::empty();
         reg.register(Box::new(Light));
         reg.register(Box::new(Switch));
+        reg.register(Box::new(Contact));
         reg.register(Box::new(OnOff));
         reg
     }

@@ -9,6 +9,9 @@ use super::{DeviceKind, PanelCtx, state_line};
 /// Accent of an on/off block while on, linear RGB.
 pub const ONOFF_ACCENT: [f32; 3] = [0.25, 0.85, 0.65];
 
+/// Domains that report a state but cannot be switched.
+pub const READ_ONLY_DOMAINS: [&str; 3] = ["binary_sensor", "sensor", "sun"];
+
 /// Display only: shows the state, a tap does nothing.
 pub struct Generic;
 
@@ -44,8 +47,9 @@ impl DeviceKind for OnOff {
         "onoff"
     }
 
-    fn matches(&self, _: &str, state: &EntityState, _: &ObjectKind) -> bool {
-        matches!(&*state.state, "on" | "off")
+    /// Read-only domains report `on`/`off` too, but have no `turn_on` service.
+    fn matches(&self, domain: &str, state: &EntityState, _: &ObjectKind) -> bool {
+        !READ_ONLY_DOMAINS.contains(&domain) && matches!(&*state.state, "on" | "off")
     }
 
     fn visual(&self, state: &EntityState) -> VisualState {

@@ -15,5 +15,8 @@ pub use floors::{FloorGeometry, FloorMeshes, HouseGeometry, build_floor_meshes, 
 pub use mesh::{Mesh, WallMesh};
 pub use model::*;
 pub use openings::{OpeningPivot, opening_pivots};
-pub use parts::{Part, PartRole, PartSpace, Shape, object_parts};
+pub use parts::{
+    DOOR_OPEN_DEG, Part, PartRole, PartSpace, Shape, WINDOW_TILT_DEG, leaf_model, leaf_parts,
+    object_parts,
+};
 pub use walls::{GeometryError, build_wall_mesh, wall_footprints};

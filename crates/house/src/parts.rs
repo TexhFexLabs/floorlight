@@ -3,7 +3,86 @@
 
 use glam::Mat4;
 
-use crate::model::{LampKind, Object, ObjectKind};
+use crate::model::{LampKind, Object, ObjectKind, OpeningKind, Swing};
+use crate::openings::OpeningPivot;
+
+/// A door opens this far at `open = 1`.
+pub const DOOR_OPEN_DEG: f32 = 90.0;
+/// A window tilts this far at `open = 1`.
+pub const WINDOW_TILT_DEG: f32 = 30.0;
+/// Door leaf thickness in metres.
+pub const DOOR_LEAF_M: f32 = 0.04;
+/// Window sash thickness in metres.
+pub const WINDOW_SASH_M: f32 = 0.06;
+
+/// The leaf (door) or sash (window) of an opening at `open` (0 closed … 1 open), as a
+/// unit cube → world transform. Leaf space: x −0.5 at the hinge … 0.5 at the free edge,
+/// y across the leaf, z −0.5 at the bottom … 0.5 at the top.
+///
+/// A door turns around the vertical hinge axis toward the swing side; a window tilts
+/// around its sill, the top moving toward the swing side.
+pub fn leaf_model(p: &OpeningPivot, open: f32) -> Mat4 {
+    let open = if open.is_finite() {
+        open.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let side = match p.swing {
+        Swing::Inward => p.inward,
+        Swing::Outward => -p.inward,
+    };
+    let (x, y, z, centre) = match p.kind {
+        OpeningKind::Door => {
+            let a = (open * DOOR_OPEN_DEG).to_radians();
+            let d = p.closed_dir * a.cos() + side * a.sin();
+            let n = p.axis.cross(d);
+            (
+                d * p.width,
+                n * DOOR_LEAF_M,
+                p.axis * p.height,
+                p.hinge_pos + d * (p.width / 2.0) + p.axis * (p.height / 2.0),
+            )
+        }
+        OpeningKind::Window => {
+            let a = (open * WINDOW_TILT_DEG).to_radians();
+            let up = p.axis * a.cos() + side * a.sin();
+            let n = up.cross(p.closed_dir);
+            (
+                p.closed_dir * p.width,
+                n * WINDOW_SASH_M,
+                up * p.height,
+                p.hinge_pos + p.closed_dir * (p.width / 2.0) + up * (p.height / 2.0),
+            )
+        }
+    };
+    Mat4::from_cols(
+        x.extend(0.0),
+        y.extend(0.0),
+        z.extend(0.0),
+        centre.extend(1.0),
+    )
+}
+
+/// The boxes a leaf is drawn with, in leaf space (unit cube → unit cube): a solid door
+/// leaf, or the four frame bars of a window sash so the window stays see-through.
+pub fn leaf_parts(kind: OpeningKind) -> Vec<Mat4> {
+    let bar = |min: [f32; 3], max: [f32; 3]| {
+        let (min, max) = (glam::Vec3::from(min), glam::Vec3::from(max));
+        Mat4::from_scale_rotation_translation(max - min, glam::Quat::IDENTITY, (min + max) / 2.0)
+    };
+    match kind {
+        OpeningKind::Door => vec![Mat4::IDENTITY],
+        OpeningKind::Window => {
+            const F: f32 = 0.08;
+            vec![
+                bar([-0.5, -0.5, -0.5], [-0.5 + F, 0.5, 0.5]),
+                bar([0.5 - F, -0.5, -0.5], [0.5, 0.5, 0.5]),
+                bar([-0.5 + F, -0.5, -0.5], [0.5 - F, 0.5, -0.5 + F]),
+                bar([-0.5 + F, -0.5, 0.5 - F], [0.5 - F, 0.5, 0.5]),
+            ]
+        }
+    }
+}
 
 /// The mesh a part is drawn with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
