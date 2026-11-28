@@ -15,3 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wasm32 check and `cargo deny`; nightly macOS job (P1.1.3).
 - Contributing guide, code of conduct, security policy, issue and PR templates (P1.1.4).
 - `docker/Dockerfile.ci` and `cargo xtask docker-test` to run the Linux CI checks locally (P1.1.5).
+- `floorlight-protocol`: entity wire types (`EntityRef`, `EntityState`, `AttrValue`, `EntityDiff`)
+  and versioned `ServerMsg` / `ClientMsg` with a postcard codec (P1.3.1, P1.3.2).
+- `floorlight-core`: `EntityCache` with HA `subscribe_entities` diff semantics, the client
+  `Replica` with optimistic commands (confirm, take over, revert, 5 s timeout, no flicker on
+  rapid re-taps) and a bounded in-process transport with batched wake-ups (P1.3.1–P1.3.4).
