@@ -14,6 +14,8 @@ pub enum Tool {
     Wall,
     Door,
     Window,
+    /// Places the library object chosen in `Editor::object_kind`.
+    Object,
 }
 
 /// Click-click wall drawing with snapping and typed lengths.

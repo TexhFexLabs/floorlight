@@ -1,6 +1,7 @@
 //! The house editor (P2.2): plan view, selection, undoable edits.
 
 pub mod floors;
+pub mod gizmo;
 pub mod tools;
 
 use floorlight_house::edit::{EditCommand, EditStack, Hit, UNDO_DEPTH, hit_test};
@@ -56,6 +57,14 @@ pub struct Editor {
     pub floor_forms: std::collections::HashMap<FloorId, (String, f32, f32)>,
     /// A floor waiting for the delete confirmation.
     pub confirm_delete: Option<FloorId>,
+    /// The object being moved, rotated or scaled.
+    pub object_drag: Option<gizmo::ObjectDrag>,
+    /// What the object tool places.
+    pub object_kind: floorlight_house::ObjectKind,
+    /// The properties form of the selected object.
+    pub object_form: Option<(floorlight_house::ObjectId, gizmo::Transform)>,
+    /// The LED strip whose polyline the wall tool is redrawing.
+    pub strip_for: Option<floorlight_house::ObjectId>,
 }
 
 /// The name prompt for a detected room.
@@ -106,6 +115,10 @@ impl Editor {
             floors_open: false,
             floor_forms: std::collections::HashMap::new(),
             confirm_delete: None,
+            object_drag: None,
+            object_kind: floorlight_house::ObjectKind::Box,
+            object_form: None,
+            strip_for: None,
         }
     }
 
@@ -583,6 +596,7 @@ impl Editor {
                 }
             }
         }
+        self.draw_gizmo(&painter, house, viewport);
         match &self.selection {
             Some(Hit::Opening(w, o)) => {
                 if let Some(wall) = f.walls.iter().find(|x| &x.id == w)
@@ -600,21 +614,6 @@ impl Editor {
                         [to_pos(Vec2::from(a)), to_pos(Vec2::from(b))],
                         egui::Stroke::new(3.0, accent),
                     );
-                }
-            }
-            Some(Hit::Object(o)) => {
-                if let Some(o) = f.objects.iter().find(|x| &x.id == o) {
-                    let rot = glam::Mat2::from_angle(o.yaw.to_radians());
-                    let c = Vec2::new(o.pos.0, o.pos.1);
-                    let h = Vec2::new(o.size.0, o.size.1) / 2.0;
-                    let pts: Vec<egui::Pos2> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
-                        .iter()
-                        .map(|&(sx, sy)| to_pos(c + rot * Vec2::new(h.x * sx, h.y * sy)))
-                        .collect();
-                    painter.add(egui::Shape::closed_line(
-                        pts,
-                        egui::Stroke::new(2.0, accent),
-                    ));
                 }
             }
             _ => {}

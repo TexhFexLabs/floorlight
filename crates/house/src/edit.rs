@@ -6,8 +6,8 @@ use std::fmt;
 
 use crate::floors::build_floor_geometry;
 use crate::model::{
-    Entity, Floor, FloorId, Hinge, House, HouseError, NodeId, Opening, OpeningId, OpeningKind,
-    RoomId, Swing, WallId, validate,
+    Entity, Floor, FloorId, Hinge, House, HouseError, NodeId, ObjectId, ObjectKind, Opening,
+    OpeningId, OpeningKind, RoomId, Swing, WallId, validate,
 };
 use crate::walls::GeometryError;
 
@@ -72,6 +72,27 @@ pub enum EditCommand {
         floor: FloorId,
         wall: WallId,
         id: OpeningId,
+    },
+    AddObject {
+        floor: FloorId,
+        object: crate::model::Object,
+    },
+    SetObjectTransform {
+        floor: FloorId,
+        id: ObjectId,
+        pos: (f32, f32, f32),
+        yaw: f32,
+        size: (f32, f32, f32),
+    },
+    DeleteObject {
+        floor: FloorId,
+        id: ObjectId,
+    },
+    /// The polyline of an LED strip.
+    SetObjectPoints {
+        floor: FloorId,
+        id: ObjectId,
+        points: Vec<(f32, f32)>,
     },
     /// A new, empty floor on top of the highest one (height 2.60 m).
     AddFloor {
@@ -227,6 +248,103 @@ fn opening_mut<'a>(
         .ok_or_else(|| not_found(id))
 }
 
+fn object_mut<'a>(
+    f: &'a mut Floor,
+    id: &ObjectId,
+) -> Result<&'a mut crate::model::Object, EditError> {
+    f.objects
+        .iter_mut()
+        .find(|o| &o.id == id)
+        .ok_or_else(|| not_found(id))
+}
+
+/// Every object the library offers: primitives, presets, lamps and sensors.
+pub fn library() -> Vec<ObjectKind> {
+    use crate::model::{LampKind, SensorKind};
+    let mut out = vec![ObjectKind::Box, ObjectKind::Cylinder];
+    out.extend(
+        crate::presets::PRESETS
+            .iter()
+            .filter(|p| p.id != "server")
+            .map(|p| ObjectKind::Preset(p.id.into())),
+    );
+    out.push(ObjectKind::Server);
+    out.extend(
+        [
+            LampKind::Ceiling,
+            LampKind::Pendant,
+            LampKind::FloorLamp,
+            LampKind::TableLamp,
+            LampKind::Spot,
+            LampKind::LedStrip,
+            LampKind::Generic,
+        ]
+        .map(ObjectKind::Lamp),
+    );
+    out.extend(
+        [
+            SensorKind::Climate,
+            SensorKind::Contact,
+            SensorKind::Presence,
+            SensorKind::Generic,
+        ]
+        .map(ObjectKind::Sensor),
+    );
+    out
+}
+
+/// A new object of `kind` at floor point `at` with its default size, height and a fresh
+/// id. Presence sensors get a 120° / 6 m field of view.
+pub fn new_object(floor: &Floor, kind: ObjectKind, at: (f32, f32)) -> crate::model::Object {
+    use crate::model::{Fov, LampKind, SensorKind};
+    let ceiling = floor.height;
+    let (size, z) = match &kind {
+        ObjectKind::Box => ((0.5, 0.5, 0.5), 0.0),
+        ObjectKind::Cylinder => ((0.4, 0.4, 0.6), 0.0),
+        ObjectKind::Preset(id) => (
+            crate::presets::preset(id).map_or((0.5, 0.5, 0.5), |p| p.default_size),
+            0.0,
+        ),
+        ObjectKind::Server => (
+            crate::presets::preset("server").map_or((0.6, 1.0, 2.0), |p| p.default_size),
+            0.0,
+        ),
+        ObjectKind::Lamp(l) => match l {
+            LampKind::Ceiling => ((0.4, 0.4, 0.1), ceiling - 0.1),
+            LampKind::Pendant => ((0.4, 0.4, 0.8), ceiling - 0.8),
+            LampKind::FloorLamp => ((0.35, 0.35, 1.6), 0.0),
+            LampKind::TableLamp => ((0.3, 0.3, 0.5), 0.75),
+            LampKind::Spot => ((0.12, 0.12, 0.12), ceiling - 0.12),
+            LampKind::LedStrip => ((0.03, 0.03, 0.02), ceiling - 0.3),
+            LampKind::Generic => ((0.3, 0.3, 0.3), 0.0),
+        },
+        ObjectKind::Sensor(_) => ((0.08, 0.08, 0.08), 1.5),
+    };
+    let points = if kind == ObjectKind::Lamp(LampKind::LedStrip) {
+        vec![at, (at.0 + 1.0, at.1)]
+    } else {
+        Vec::new()
+    };
+    let fov = (kind == ObjectKind::Sensor(SensorKind::Presence)).then_some(Fov {
+        h_deg: 120.0,
+        range_m: 6.0,
+    });
+    crate::model::Object {
+        id: ObjectId(next_id("o", |s| {
+            floor.objects.iter().any(|o| o.id.as_str() == s)
+        })),
+        kind,
+        pos: (at.0, at.1, z),
+        yaw: 0.0,
+        size,
+        entity: None,
+        overlay: None,
+        fov,
+        device: None,
+        points,
+    }
+}
+
 fn floor_index(house: &House, id: &FloorId) -> Result<usize, EditError> {
     house
         .floors
@@ -267,7 +385,11 @@ impl EditCommand {
             | Self::DeleteRoom { floor, .. }
             | Self::AddOpening { floor, .. }
             | Self::SetOpening { floor, .. }
-            | Self::DeleteOpening { floor, .. } => {
+            | Self::DeleteOpening { floor, .. }
+            | Self::AddObject { floor, .. }
+            | Self::SetObjectTransform { floor, .. }
+            | Self::DeleteObject { floor, .. }
+            | Self::SetObjectPoints { floor, .. } => {
                 if !out.contains(floor) {
                     out.push(floor.clone());
                 }
@@ -390,6 +512,33 @@ impl EditCommand {
                     .position(|o| &o.id == id)
                     .ok_or_else(|| not_found(id))?;
                 w.openings.remove(i);
+            }
+            Self::AddObject { floor, object } => {
+                floor_mut(house, floor)?.objects.push(object.clone())
+            }
+            Self::SetObjectTransform {
+                floor,
+                id,
+                pos,
+                yaw,
+                size,
+            } => {
+                let o = object_mut(floor_mut(house, floor)?, id)?;
+                o.pos = *pos;
+                o.yaw = yaw.rem_euclid(360.0);
+                o.size = *size;
+            }
+            Self::DeleteObject { floor, id } => {
+                let f = floor_mut(house, floor)?;
+                let i = f
+                    .objects
+                    .iter()
+                    .position(|o| &o.id == id)
+                    .ok_or_else(|| not_found(id))?;
+                f.objects.remove(i);
+            }
+            Self::SetObjectPoints { floor, id, points } => {
+                object_mut(floor_mut(house, floor)?, id)?.points = points.clone();
             }
             Self::AddFloor { name } => {
                 let elevation = house

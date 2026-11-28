@@ -1,0 +1,144 @@
+//! Object library (P2.2.6): presets as multi-box parts, library entries, object edits.
+
+use floorlight_house::edit::{EditCommand, EditStack, UNDO_DEPTH, library, new_object};
+use floorlight_house::presets::{PRESETS, preset};
+use floorlight_house::*;
+use glam::Vec3;
+
+#[test]
+fn every_preset_has_parts_inside_unit_box() {
+    let ids: Vec<&str> = PRESETS.iter().map(|p| p.id).collect();
+    for want in [
+        "sofa", "bed", "table", "kitchen", "cabinet", "tv", "speaker", "soundbar", "server",
+    ] {
+        assert!(ids.contains(&want), "{want}");
+    }
+    for p in PRESETS {
+        assert!(!p.parts.is_empty(), "{}", p.id);
+        let (sx, sy, sz) = p.default_size;
+        assert!(sx > 0.0 && sy > 0.0 && sz > 0.0, "{}", p.id);
+        for b in p.parts {
+            for i in 0..3 {
+                assert!(b.min[i] < b.max[i], "{} {b:?}", p.id);
+            }
+            assert!(b.min[0] >= -0.5 && b.max[0] <= 0.5 && b.min[1] >= -0.5 && b.max[1] <= 0.5);
+            assert!(b.min[2] >= 0.0 && b.max[2] <= 1.0, "{} {b:?}", p.id);
+        }
+    }
+}
+
+fn obj(kind: ObjectKind) -> Object {
+    Object {
+        id: ObjectId::from("o"),
+        kind,
+        pos: (0.0, 0.0, 0.0),
+        yaw: 0.0,
+        size: (1.0, 1.0, 1.0),
+        entity: None,
+        overlay: None,
+        fov: None,
+        device: None,
+        points: Vec::new(),
+    }
+}
+
+#[test]
+fn presets_become_parts() {
+    let mut out = Vec::new();
+    object_parts(&obj(ObjectKind::Preset("sofa".into())), &mut out);
+    assert_eq!(out.len(), preset("sofa").unwrap().parts.len());
+    let mut server = Vec::new();
+    object_parts(&obj(ObjectKind::Server), &mut server);
+    assert_eq!(server.len(), preset("server").unwrap().parts.len());
+    let p = out[0].local.transform_point3(Vec3::ZERO);
+    assert!(p.z >= 0.0 && p.z <= 1.0);
+}
+
+#[test]
+fn unknown_preset_is_one_box() {
+    let mut out = Vec::new();
+    object_parts(&obj(ObjectKind::Preset("spaceship".into())), &mut out);
+    assert_eq!(out.len(), 1);
+}
+
+#[test]
+fn library_covers_primitives_presets_lamps_and_sensors() {
+    let lib = library();
+    assert!(lib.contains(&ObjectKind::Box) && lib.contains(&ObjectKind::Cylinder));
+    assert!(lib.contains(&ObjectKind::Preset("tv".into())));
+    assert!(lib.contains(&ObjectKind::Lamp(LampKind::Spot)));
+    assert!(lib.contains(&ObjectKind::Sensor(SensorKind::Presence)));
+    let f = &from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+        .unwrap()
+        .floors[0];
+    let presence = new_object(f, ObjectKind::Sensor(SensorKind::Presence), (1.0, 1.0));
+    assert_eq!(
+        presence.fov,
+        Some(Fov {
+            h_deg: 120.0,
+            range_m: 6.0
+        })
+    );
+    assert!(
+        new_object(f, ObjectKind::Sensor(SensorKind::Climate), (1.0, 1.0))
+            .fov
+            .is_none()
+    );
+    let sofa = new_object(f, ObjectKind::Preset("sofa".into()), (1.0, 2.0));
+    assert_eq!(sofa.size, preset("sofa").unwrap().default_size);
+    assert_ne!(sofa.id, ObjectId::from("sofa"), "a fresh id");
+}
+
+#[test]
+fn add_transform_delete_object_with_undo() {
+    let mut h = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+    let original = h.clone();
+    let f = FloorId::from("eg");
+    let mut s = EditStack::new(UNDO_DEPTH);
+    let tv = new_object(&h.floors[0], ObjectKind::Preset("tv".into()), (2.0, 0.3));
+    let id = tv.id.clone();
+    s.apply(
+        &mut h,
+        EditCommand::AddObject {
+            floor: f.clone(),
+            object: tv,
+        },
+    )
+    .unwrap();
+    s.apply(
+        &mut h,
+        EditCommand::SetObjectTransform {
+            floor: f.clone(),
+            id: id.clone(),
+            pos: (2.5, 0.4, 0.8),
+            yaw: 90.0,
+            size: (1.2, 0.1, 0.7),
+        },
+    )
+    .unwrap();
+    let o = h.floors[0].objects.iter().find(|o| o.id == id).unwrap();
+    assert_eq!(
+        (o.pos, o.yaw, o.size),
+        ((2.5, 0.4, 0.8), 90.0, (1.2, 0.1, 0.7))
+    );
+    // a zero size is invalid
+    assert!(
+        s.apply(
+            &mut h,
+            EditCommand::SetObjectTransform {
+                floor: f.clone(),
+                id: id.clone(),
+                pos: (2.5, 0.4, 0.8),
+                yaw: 0.0,
+                size: (0.0, 0.1, 0.7),
+            },
+        )
+        .is_err()
+    );
+    s.apply(&mut h, EditCommand::DeleteObject { floor: f, id })
+        .unwrap();
+    s.undo(&mut h);
+    s.undo(&mut h);
+    s.undo(&mut h);
+    assert_eq!(h, original);
+}

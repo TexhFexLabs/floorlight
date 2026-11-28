@@ -534,8 +534,7 @@ impl Shell {
                 if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Wall) =>
             {
                 let edit = self.editor.as_mut().and_then(|e| {
-                    let id = self.scene.house.floors.get(e.floor)?.id.clone();
-                    let cmd = e.wall.finish(&id);
+                    let cmd = e.finish_chain(&self.scene.house);
                     if cmd.is_none() {
                         e.tool = Tool::Select;
                     }
@@ -899,8 +898,8 @@ fn editor_gesture(
             editor.wall.click(f, cursor, opts);
             return (true, None);
         }
-        (EditorView::Plan, Tool::Wall, Gesture::DoubleTap(_), Some(f)) => {
-            return (true, editor.wall.finish(&f.id));
+        (EditorView::Plan, Tool::Wall, Gesture::DoubleTap(_), Some(_)) => {
+            return (true, editor.finish_chain(house));
         }
         (EditorView::Plan, Tool::Select, Gesture::DoubleTap(p), Some(_)) => {
             editor.double_click_room(house, p, viewport);
@@ -909,11 +908,20 @@ fn editor_gesture(
         (EditorView::Plan, Tool::Door | Tool::Window, Gesture::Tap(p), Some(_)) => {
             return (true, editor.place_opening(house, p, viewport));
         }
-        (EditorView::Plan, Tool::Select, Gesture::Orbit(d), Some(_)) => {
+        (EditorView::Plan, Tool::Object, Gesture::Tap(p), Some(_)) => {
+            return (true, editor.place_object(house, p, viewport));
+        }
+        (EditorView::Plan, Tool::Select | Tool::Object, Gesture::Orbit(d), Some(_)) => {
             let now = editor.hover.unwrap_or_default();
-            if editor.drag_opening(house, now - d, now, viewport) {
+            let start = now - d;
+            if editor.drag_object(house, start, now, viewport)
+                || editor.drag_opening(house, start, now, viewport)
+            {
                 return (true, None);
             }
+        }
+        (EditorView::Plan, _, Gesture::Release, Some(_)) if editor.object_drag.is_some() => {
+            return (true, editor.end_object_drag(house));
         }
         (EditorView::Plan, Tool::Select, Gesture::Release, Some(_)) if editor.drag.is_some() => {
             return (true, editor.end_drag(house));
@@ -946,6 +954,7 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) {
             ui.selectable_value(&mut e.tool, Tool::Wall, i18n.t("editor-tool-wall"));
             ui.selectable_value(&mut e.tool, Tool::Door, i18n.t("editor-tool-door"));
             ui.selectable_value(&mut e.tool, Tool::Window, i18n.t("editor-tool-window"));
+            ui.selectable_value(&mut e.tool, Tool::Object, i18n.t("editor-tool-object"));
             ui.toggle_value(&mut e.floors_open, i18n.t("floors-title"));
             if e.tool == Tool::Wall {
                 ui.label(i18n.t("editor-thickness"));
@@ -1016,6 +1025,8 @@ fn draw_egui(
             e.show_room_prompt(root.ctx(), &ui.i18n);
             e.show_opening_form(root.ctx(), &ui.i18n, house);
             e.show_floors(root.ctx(), &ui.i18n, house);
+            e.show_library(root.ctx(), &ui.i18n);
+            e.show_object_form(root.ctx(), &ui.i18n, house);
             if let Some(Some(i)) = floor_switcher(root.ctx(), &ui.i18n, house, Some(e.floor), false)
             {
                 ui.floor_request = Some(Some(i));
