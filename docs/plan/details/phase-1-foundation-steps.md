@@ -32,7 +32,7 @@ The two talk through an in-process channel pair carrying `protocol` messages. Th
   - `floorlight-protocol`, `-core`, `-ha` (without the `tokio` feature), `-house` (without `fs`), `-render`, `-ui`, `-sources`
 - No `std::fs`, no `std::time::Instant` and no tokio in those crates' default code. Time is passed in as `now_ms: u64` (monotonic milliseconds) by the caller.
 - Render path, `EntityCache::apply` for a known entity, and `Replica::apply`/`tick`: zero heap allocations per frame in steady state.
-- GPU: cap the limits to `pi_limits()`. Textures ≤ 2048. Indices are u16 unless `DownlevelFlags::FULL_DRAW_INDEX_UINT32` is set.
+- GPU: cap the limits to `pi_limits()`. Content textures ≤ 2048; window-sized targets ≤ 4096 (ADR 0035). Indices are u16 unless `DownlevelFlags::FULL_DRAW_INDEX_UINT32` is set.
 - Fixed values:
 
   | Constant | Value |

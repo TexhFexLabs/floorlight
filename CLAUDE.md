@@ -37,7 +37,7 @@ A native Rust 3D smart-home dashboard for Home Assistant.
 - The UI reads only the `Replica`. It never talks to HA or the hub directly.
 - Render path, core and replica: no heap allocation per frame and no locks (a dhat test enforces this). egui may allocate, but must not grow.
 - Render on demand only. Idle = 0 frames.
-- GPU: always use the capped `PI_LIMITS`. Indices are u16 unless `FULL_DRAW_INDEX_UINT32`. Textures ≤ 2048.
+- GPU: always use the capped `PI_LIMITS`. Indices are u16 unless `FULL_DRAW_INDEX_UINT32`. Content textures ≤ 2048; window-sized targets ≤ 4096 (ADR 0035).
 - TDD: write the failing test first. Use the mock HA (`floorlight-testkit`) for anything that touches HA.
 - Implement the to-dos yourself, with no reviewer agent per task. A separate agent reviews each finished phase (MASTER-PROMPT mode B; the report goes to `docs/reviews/phase-<N>.md`). Fix its findings before starting the next phase.
 - Owner checkpoints (👤) are asynchronous. Put the request (what to test, how, the screenshots or numbers) into the PR under "👤 Owner checkpoint" and add it to "Pending owner checkpoints" in docs/plan/README.md. Then continue with independent work. Feedback is handled at the start of the next loop (MASTER-PROMPT mode A).
