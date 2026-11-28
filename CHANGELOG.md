@@ -28,3 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   traffic) (P1.4.3).
 - `floorlight-app`: XDG path resolution and `credentials.toml` loading that refuses files with
   permissions looser than `0600` (P1.4.5).
+- `floorlight-house`: RON house schema v1 (validation, schema check with migration hook,
+  byte-stable serialisation, atomic save behind feature `fs`), `examples/houses/minimal.ron`
+  and the generated reference scene `bench.ron` (`cargo xtask gen-bench-house`) (P1.5.1).
+- Wall extrusion with mitered junction footprints (bevel at sharp reflex corners), door and
+  window holes with sill, lintel and reveal faces, hinge pivots, room floors, a shadow-only
+  ceiling slab per floor and feature edges for the outline pass (P1.5.2–P1.5.4).

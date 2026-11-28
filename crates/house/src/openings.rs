@@ -78,6 +78,8 @@ pub(crate) fn wall_holes<'a>(
 }
 
 /// Extrudes one long face, leaving the holes open (only sill and lintel parts remain there).
+/// Every piece is split at all sill and lintel heights of the wall, so neighbouring faces
+/// share their edges exactly (feature-edge extraction sees no T-junctions).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn extrude_side(
     mesh: &mut Mesh,
@@ -96,11 +98,16 @@ pub(crate) fn extrude_side(
     let at = |t: f32| p + (q - p) * ((t - tp) / (tq - tp));
     let (lo, hi) = (tp.min(tq), tp.max(tq));
     let mut cuts: Vec<f32> = vec![lo, hi];
+    let mut levels: Vec<f32> = vec![z0, z1];
     for h in holes {
         cuts.extend([h.s.clamp(lo, hi), h.e.clamp(lo, hi)]);
+        let sill = z0 + h.opening.sill;
+        levels.extend([sill, (sill + h.opening.height).min(z1)]);
     }
     cuts.sort_by(f32::total_cmp);
     cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    levels.sort_by(f32::total_cmp);
+    levels.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
     for pair in cuts.windows(2) {
         let (u, v) = (pair[0], pair[1]);
         let (from, to) = if tp < tq {
@@ -109,13 +116,16 @@ pub(crate) fn extrude_side(
             (at(v), at(u))
         };
         let mid = (u + v) / 2.0;
-        match holes.iter().find(|h| mid > h.s && mid < h.e) {
-            None => extrude_edge(mesh, from, to, z0, z1, tag),
-            Some(h) => {
+        let hole = holes.iter().find(|h| mid > h.s && mid < h.e);
+        for band in levels.windows(2) {
+            let (zl, zh) = (band[0], band[1]);
+            let open = hole.is_some_and(|h| {
                 let sill = z0 + h.opening.sill;
-                let top = sill + h.opening.height;
-                extrude_edge(mesh, from, to, z0, sill, tag);
-                extrude_edge(mesh, from, to, top, z1, tag);
+                let zm = (zl + zh) / 2.0;
+                zm > sill && zm < sill + h.opening.height
+            });
+            if !open {
+                extrude_edge(mesh, from, to, zl, zh, tag);
             }
         }
     }

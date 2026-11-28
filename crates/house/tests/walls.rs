@@ -491,3 +491,25 @@ proptest! {
         }
     }
 }
+
+#[test]
+#[ignore = "timing; run in release in the bench job"]
+fn bench_house_full_geometry_fast() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/houses/bench.ron"
+    ))
+    .unwrap();
+    let h = from_ron_str(&text).unwrap();
+    let t0 = std::time::Instant::now();
+    let geo = build_geometry(&h).unwrap();
+    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let tris: usize = geo
+        .floors
+        .iter()
+        .map(|f| (f.walls.mesh.indices.len() + f.meshes.floor.indices.len()) / 3)
+        .sum();
+    let edges: usize = geo.floors.iter().map(|f| f.edges.len()).sum();
+    println!("bench.ron full geometry: {ms:.2} ms, {tris} triangles, {edges} edges");
+    assert!(ms < 50.0, "{ms} ms");
+}
