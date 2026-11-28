@@ -28,3 +28,19 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
+
+  # 10-minute heap-growth soak on lavapipe (P1.7.2, ADR 0036).
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      WGPU_BACKEND: vulkan
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install lavapipe
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: soak
+      - run: cargo test --release -p floorlight-app --test soak -- --ignored --nocapture

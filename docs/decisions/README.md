@@ -41,3 +41,4 @@ Markers: **[U]** Owner · **[C]** Claude (lead dev, open to objection) · **[P]*
 | 0033 | [Hub protocol, pairing and roles](0033-hub-protocol-pairing-and-roles.md) | Owner (hub has its own auth); Claude (protocol, pairing, roles, bootstrap, editing rights) | Proposed (pending owner approval) |
 | 0034 | [Future-proofing: presence, WiFi map, multiple instances](0034-future-proofing-presence-wifi-multi-instance.md) | Mixed: Owner, Claude (see bullets) | Proposed (pending owner approval) |
 | 0035 | [Texture limit: 2048 for content, 4096 for window-sized targets](0035-texture-limit-for-window-sized-targets.md) | Claude | Accepted under delegation; supersedes the texture clause of 0003 |
+| 0036 | [Scope of the per-frame allocation rule](0036-allocation-rule-scope.md) | Claude | Accepted under delegation; refines SPEC §8.3 |

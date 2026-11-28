@@ -838,6 +838,7 @@ dependencies = [
 name = "floorlight-app"
 version = "0.1.0"
 dependencies = [
+ "dhat",
  "egui",
  "egui-wgpu",
  "egui-winit",
@@ -852,6 +853,7 @@ dependencies = [
  "floorlight-testkit",
  "floorlight-ui",
  "glam",
+ "pollster",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

@@ -55,6 +55,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   guards the 40 MB binary budget; CI runs orbit and idle on lavapipe at 800 × 600 (P1.2.3).
 - ZimaBoard self-hosted runner guide (`docs/dev/zimaboard-runner.md`) and the `bench.yml`
   workflow for absolute budgets on real Intel hardware, never on fork PRs (P1.1.6).
+- Vertical slice: tapping a lamp toggles its HA light; the optimistic state is drawn in the
+  very next frame (emissive tint from `rgb_color` / warm white × brightness), the
+  confirmation changes nothing, an error reverts in the next frame; drags never toggle
+  (P1.7.1).
+- Allocation checks: a dhat test asserts zero per-frame allocations in floorlight's render
+  path, core and replica over 300 steady orbit frames and prints wgpu's own count; a
+  10-minute soak (nightly) asserts live-heap growth below 1 MiB with egui on (P1.7.2).
+- Phase 1 budget report `docs/perf/phase-1.md`: lavapipe, Mac and (pending) ZimaBoard (P1.7.3).
 - Redraw policy foundation: only entities bound to house objects (and connection changes)
   trigger a frame (P1.2.3).
 - `floorlight-render`: GPU context with Pi-capped limits, u16/u32 index and MSAA detection;
@@ -76,3 +84,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ADR 0031 addendum 3: rustls with `ring`, tokio-tungstenite `__rustls-tls` (P1.4.4).
 - ADR 0031 addendum 4: `tracing-subscriber`; egui feature set and font licence exception (P1.6.1, P1.6.7).
 - ADR 0035: texture limit 2048 for content, 4096 for window-sized targets.
+- ADR 0036: the zero-allocation rule covers floorlight's code; wgpu internals are measured and bounded by the soak.
