@@ -54,12 +54,40 @@ pub(crate) enum EdgeKind {
     Joint,
 }
 
-/// A wall footprint: CCW polygon and the kind of each edge (edge `i` runs from `pts[i]` to
-/// `pts[i + 1]`).
+/// A wall footprint: CCW polygon, the kind of each edge (edge `i` runs from `pts[i]` to
+/// `pts[i + 1]`), and the wall axis.
 #[derive(Clone, Debug)]
 pub(crate) struct Footprint {
     pub pts: Vec<Vec2>,
     pub kinds: Vec<EdgeKind>,
+    /// The `from` node.
+    pub a: Vec2,
+    /// Unit direction `from → to`.
+    pub dir: Vec2,
+    /// Half the thickness.
+    pub half: f32,
+}
+
+impl Footprint {
+    /// Position along the axis, measured from `a`.
+    pub fn t(&self, p: Vec2) -> f32 {
+        (p - self.a).dot(self.dir)
+    }
+
+    /// The axis interval in which both long faces exist (outside the junctions).
+    pub fn clear_span(&self) -> (f32, f32) {
+        let n = self.pts.len();
+        let mut lo = f32::MIN;
+        let mut hi = f32::MAX;
+        for k in 0..n {
+            if self.kinds[k] == EdgeKind::Side {
+                let (tp, tq) = (self.t(self.pts[k]), self.t(self.pts[(k + 1) % n]));
+                lo = lo.max(tp.min(tq));
+                hi = hi.min(tp.max(tq));
+            }
+        }
+        (lo, hi)
+    }
 }
 
 const COLLINEAR_SIN: f32 = 0.017_452_4; // sin(1°)
@@ -227,7 +255,13 @@ pub(crate) fn footprints(floor: &Floor) -> Result<Vec<Footprint>, GeometryError>
         if pts.iter().any(|p| !p.is_finite()) {
             return Err(degenerate(&w.id));
         }
-        out.push(Footprint { pts, kinds });
+        out.push(Footprint {
+            pts,
+            kinds,
+            a,
+            dir,
+            half: w.thickness / 2.0,
+        });
     }
     Ok(out)
 }
@@ -241,8 +275,9 @@ pub fn wall_footprints(floor: &Floor) -> Result<Vec<(WallId, Vec<Vec2>)>, Geomet
         .collect())
 }
 
-/// Extrudes the footprints: one quad per visible edge plus a top cap. Joint faces between
-/// walls are hidden inside the union and skipped. Bottoms are never visible and skipped.
+/// Extrudes the footprints: one quad per visible edge plus a top cap, with door and window
+/// holes cut into the long faces (sill, lintel and reveal faces included). Joint faces
+/// between walls are hidden inside the union and skipped, and so are bottoms.
 pub fn build_wall_mesh(floor: &Floor) -> Result<WallMesh, GeometryError> {
     let fps = footprints(floor)?;
     let mut out = WallMesh::default();
@@ -251,13 +286,20 @@ pub fn build_wall_mesh(floor: &Floor) -> Result<WallMesh, GeometryError> {
         let tag = u32::try_from(i).expect("too many walls");
         let z0 = floor.elevation;
         let z1 = floor.elevation + floor.wall_height(w);
+        let holes = crate::openings::wall_holes(fp, w, z1 - z0)?;
         let n = fp.pts.len();
         for k in 0..n {
-            if fp.kinds[k] == EdgeKind::Joint {
-                continue;
-            }
             let (p, q) = (fp.pts[k], fp.pts[(k + 1) % n]);
-            extrude_edge(&mut out.mesh, p, q, z0, z1, tag);
+            match fp.kinds[k] {
+                EdgeKind::Joint => {}
+                EdgeKind::Side if !holes.is_empty() => {
+                    crate::openings::extrude_side(&mut out.mesh, fp, p, q, &holes, z0, z1, tag);
+                }
+                _ => extrude_edge(&mut out.mesh, p, q, z0, z1, tag),
+            }
+        }
+        for hole in &holes {
+            crate::openings::reveals(&mut out.mesh, fp, hole, z0, z1, tag);
         }
         out.mesh.polygon(&fp.pts, z1, true, tag);
         let end = u32::try_from(out.mesh.indices.len()).expect("too many indices");

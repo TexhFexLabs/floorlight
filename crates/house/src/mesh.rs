@@ -41,6 +41,15 @@ impl Mesh {
             .extend_from_slice(&[i[0], i[1], i[2], i[0], i[2], i[3]]);
     }
 
+    /// A planar quad facing `n`; the winding is fixed up to match.
+    pub fn quad_facing(&mut self, [a, b, c, d]: [Vec3; 4], n: Vec3, tag: u32) {
+        if (b - a).cross(c - a).dot(n) >= 0.0 {
+            self.quad([a, b, c, d], n, tag);
+        } else {
+            self.quad([a, d, c, b], n, tag);
+        }
+    }
+
     /// A horizontal polygon at height `z`, facing up (`up`) or down. Concave is fine.
     pub fn polygon(&mut self, pts: &[Vec2], z: f32, up: bool, tag: u32) {
         if pts.len() < 3 {
