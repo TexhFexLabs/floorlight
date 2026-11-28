@@ -40,6 +40,8 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P2.1.2 | [#18](https://github.com/TexhFexLabs/floorlight/pull/18) | Lamp types look (snapshots `lamps_on`/`lamps_off`), colour fidelity | 2026-11-28 |
 | P2.1.3 | [#18](https://github.com/TexhFexLabs/floorlight/pull/18) | Door/window swing direction and 300 ms timing with a real contact | 2026-11-28 |
 | P2.1.5 | [#18](https://github.com/TexhFexLabs/floorlight/pull/18) | Detail panel usability at 800×480 and 1080×1920 against the real lamp | 2026-11-28 |
+| P2.2.2 | [#19](https://github.com/TexhFexLabs/floorlight/pull/19) | Draw your own ground floor with the editor (snapping, lengths, rooms, openings) | 2026-11-28 |
+| P2.2.9 | [#19](https://github.com/TexhFexLabs/floorlight/pull/19) | Touch editor with PIN (mouse emulation only; not verified on touch hardware) | 2026-11-28 |
 
 ## Owner checkpoints (when you are needed)
 

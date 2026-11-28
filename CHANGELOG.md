@@ -85,10 +85,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - While disconnected, the scene is greyed out, taps and panels are locked with a hint, and a
   pending slider value is dropped; reconnecting restores everything (P2.1.6).
 - `examples/houses/devices.ron` with one object per device kind.
+- House editor (phase 2, WP2.2; `E` on the desktop): plan view with a 10 cm grid and live 3D
+  preview (`Tab`), undo/redo 200 steps (Ctrl/Cmd+Z, Shift), per-floor geometry rebuilds
+  (P2.2.1); wall tool with snapping (endpoint, wall, right angle, 15°, grid; Alt off), live
+  lengths and typed lengths, wall splitting at T-junctions and crossings (P2.2.2); room
+  detection by double click, with open wall ends marked (P2.2.3); door and window tool with
+  drag along the wall and a properties form (P2.2.4); floors window and floor switcher
+  (P2.2.5); object library with furniture presets, lamps and sensors, a move/rotate/scale
+  gizmo at 1 cm and LED strip polylines (P2.2.6); entity picker from the HA registry with a
+  state-list fallback (`ListEntities` / `EntityList`, protocol version unchanged) (P2.2.7);
+  atomic save with the last 20 backups and a backup before schema migrations (P2.2.8);
+  PIN-protected touch editor (`--touch-editor`) that may only move objects and assign
+  entities and locks after 2 minutes (P2.2.9).
 - House file: optional `Object.device`, `Object.points` and `View.home` (schema stays 1;
   ADR 0013 addendum 1).
 
 ### Fixed
+
+- The ceiling outline was built from a random hash-map start, so the same house produced
+  different (equivalent) mesh bytes; geometry is deterministic now.
 
 - Phase 1 review (`docs/reviews/phase-1.md`): a timed-out command no longer spins the event
   loop while minimised; surface recovery retries after resize, focus or input; a removed
@@ -118,5 +133,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ADR 0031 addendum 4: `tracing-subscriber`; egui feature set and font licence exception (P1.6.1, P1.6.7).
 - ADR 0013 addendum 1: optional `Object.device`, `Object.points`, `View.home`.
 - ADR 0031 addendum 5: `rustls` in `floorlight-testkit` for the mock's `wss://` mode.
+- ADR 0031 addendum 6: `ring` directly in `floorlight-app` for the touch-editor PIN hash.
 - ADR 0035: texture limit 2048 for content, 4096 for window-sized targets.
 - ADR 0036: the zero-allocation rule covers floorlight's code; wgpu internals are measured and bounded by the soak.
