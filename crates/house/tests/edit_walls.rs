@@ -111,7 +111,8 @@ fn t_junction_splits_wall() {
     )
     .unwrap();
     let f = &h.floors[0];
-    assert_eq!(f.walls.len(), walls + 2, "the split part and the new wall");
+    // (3, 4) lies on w3, which is split too (review I4): two split parts and the new wall
+    assert_eq!(f.walls.len(), walls + 3, "the split parts and the new wall");
     assert!((opening_world_x(&h, "d1") - door_x).abs() < 1e-4);
     build_geometry(&h).unwrap();
 }
@@ -310,4 +311,99 @@ fn rename_and_delete_room() {
         )
         .unwrap_err();
     assert!(matches!(err, EditError::NotFound(_)));
+}
+
+/// Phase 2 review I4 (a): unsnapped points on an existing wall split it instead of adding
+/// an overlapping duplicate.
+#[test]
+fn collinear_chain_on_a_wall_does_not_overlap() {
+    let mut h = minimal();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    // w3 runs (5,4) → (0,4) without openings
+    s.apply(
+        &mut h,
+        chain(vec![WallPoint::New(1.0, 4.0), WallPoint::New(3.0, 4.0)]),
+    )
+    .unwrap();
+    let f = &h.floors[0];
+    let on_y4: Vec<_> = f
+        .walls
+        .iter()
+        .filter(|w| f.nodes[&w.from].1 == 4.0 && f.nodes[&w.to].1 == 4.0)
+        .collect();
+    let total: f32 = on_y4
+        .iter()
+        .map(|w| (f.nodes[&w.from].0 - f.nodes[&w.to].0).abs())
+        .sum();
+    assert!(
+        (total - 5.0).abs() < 1e-4,
+        "w3 is split, not doubled: {total}"
+    );
+    build_geometry(&h).unwrap();
+}
+
+/// (b): a segment through an existing node is split at that node.
+#[test]
+fn segment_through_a_node_is_split_there() {
+    let mut h = empty();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    s.apply(
+        &mut h,
+        chain(vec![
+            WallPoint::New(0.0, 0.0),
+            WallPoint::New(2.0, 0.0),
+            WallPoint::New(4.0, 0.0),
+        ]),
+    )
+    .unwrap();
+    s.apply(
+        &mut h,
+        chain(vec![WallPoint::New(2.0, -1.0), WallPoint::New(2.0, 1.0)]),
+    )
+    .unwrap();
+    let f = &h.floors[0];
+    let mid = f.nodes.iter().find(|(_, p)| **p == (2.0, 0.0)).unwrap().0;
+    let degree = f
+        .walls
+        .iter()
+        .filter(|w| &w.from == mid || &w.to == mid)
+        .count();
+    assert_eq!(degree, 4);
+}
+
+/// (c): moving a node so that two walls cross without a shared node is refused.
+#[test]
+fn moving_a_node_into_a_crossing_is_refused() {
+    let mut h = empty();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    s.apply(
+        &mut h,
+        chain(vec![WallPoint::New(0.0, 0.0), WallPoint::New(4.0, 0.0)]),
+    )
+    .unwrap();
+    s.apply(
+        &mut h,
+        chain(vec![WallPoint::New(2.0, 1.0), WallPoint::New(2.0, 3.0)]),
+    )
+    .unwrap();
+    let before = h.clone();
+    let n = h.floors[0]
+        .nodes
+        .iter()
+        .find(|(_, p)| **p == (2.0, 1.0))
+        .unwrap()
+        .0
+        .clone();
+    let err = s
+        .apply(
+            &mut h,
+            EditCommand::MoveNode {
+                floor: eg(),
+                node: n,
+                to: (2.0, -1.0),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err, EditError::Refused("walls-cross".into()));
+    assert_eq!(h, before);
 }
