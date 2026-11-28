@@ -1,0 +1,200 @@
+//! Platform-independent app logic: testable without winit or a GPU.
+
+use floorlight_core::{ClientEnd, Replica};
+use floorlight_protocol::ServerMsg;
+use floorlight_render::{OrbitCamera, PickSet};
+use floorlight_ui::Gesture;
+use glam::Vec2;
+
+/// What the next frame needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameNeeds {
+    /// Request another frame right away (camera inertia, animations).
+    pub keep_animating: bool,
+}
+
+pub struct AppState {
+    pub replica: Replica,
+    pub camera: OrbitCamera,
+    pub picks: PickSet,
+}
+
+impl AppState {
+    pub fn new(camera: OrbitCamera) -> Self {
+        Self {
+            replica: Replica::new(),
+            camera,
+            picks: PickSet::new(),
+        }
+    }
+
+    /// Applies every queued server message. Returns `true` when something visible changed
+    /// (an entity view or the connection state), so a redraw is needed.
+    pub fn on_server_msgs(&mut self, end: &ClientEnd, now_ms: u64) -> bool {
+        let mut changed = false;
+        while let Some(msg) = end.try_recv() {
+            changed |= matches!(
+                msg,
+                ServerMsg::ConnectionState(_)
+                    | ServerMsg::Snapshot { .. }
+                    | ServerMsg::EntityDelta(_)
+            );
+            if let ServerMsg::CommandResult { .. } = msg {
+                // an error result reverts an optimistic state: that is a visible change
+                changed = true;
+            }
+            self.replica.apply(&msg, now_ms);
+        }
+        changed
+    }
+
+    /// Applies a camera gesture. Returns `true` when a redraw is needed.
+    pub fn on_gesture(
+        &mut self,
+        g: Gesture,
+        viewport: Vec2,
+        _end: &ClientEnd,
+        _now_ms: u64,
+    ) -> bool {
+        match g {
+            Gesture::Orbit(d) => self.camera.orbit(d.x, d.y),
+            Gesture::Pan(d) => self.camera.pan(d.x, d.y, viewport),
+            Gesture::Zoom { factor, center } => self.camera.zoom(factor, center, viewport),
+            Gesture::Release => self.camera.release(),
+            // taps toggle entities in the vertical slice (P1.7.1)
+            Gesture::Tap(_) | Gesture::DoubleTap(_) | Gesture::LongPress(_) => return false,
+        }
+        true
+    }
+
+    /// Advances time: command timeouts and camera inertia.
+    pub fn frame(&mut self, now_ms: u64, dt_ms: f32) -> FrameNeeds {
+        self.replica.tick(now_ms);
+        FrameNeeds {
+            keep_animating: self.camera.update(dt_ms),
+        }
+    }
+}
+
+/// What to do with the surface after a resize or a surface error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceAction {
+    /// Minimised (0 × 0): leave the surface alone and do not draw until restored.
+    Suspend,
+    /// Same size: nothing to do.
+    Keep,
+    /// Reconfigure to the new size and draw once.
+    Reconfigure((u32, u32)),
+}
+
+/// Review focus 5: a 0 × 0 size never touches the surface and never busy-loops.
+pub fn surface_action(size: (u32, u32), last: (u32, u32)) -> SurfaceAction {
+    if size.0 == 0 || size.1 == 0 {
+        SurfaceAction::Suspend
+    } else if size == last {
+        SurfaceAction::Keep
+    } else {
+        SurfaceAction::Reconfigure(size)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use floorlight_core::{ServerEnd, Waker, in_proc_pair};
+    use floorlight_protocol::{ConnectionState, EntityRef, EntityState, SourceId};
+    use floorlight_render::Aabb;
+    use glam::Vec3;
+
+    use super::*;
+
+    struct NoWake;
+    impl Waker for NoWake {
+        fn wake(&self) {}
+    }
+
+    fn setup() -> (AppState, ServerEnd, ClientEnd) {
+        let (s, c) = in_proc_pair(Arc::new(NoWake), Arc::new(NoWake), 16);
+        let cam = OrbitCamera::framing(Aabb {
+            min: Vec3::ZERO,
+            max: Vec3::new(5.0, 4.0, 2.6),
+        });
+        (AppState::new(cam), s, c)
+    }
+
+    const VP: Vec2 = Vec2::new(800.0, 600.0);
+
+    #[test]
+    fn no_messages_no_redraw() {
+        let (mut app, _s, c) = setup();
+        assert!(!app.on_server_msgs(&c, 0));
+    }
+
+    #[test]
+    fn state_messages_request_a_redraw() {
+        let (mut app, s, c) = setup();
+        s.send(ServerMsg::ConnectionState(ConnectionState::Connected))
+            .unwrap();
+        let st = EntityState {
+            state: "on".into(),
+            attributes: vec![],
+            last_changed: 0.0,
+            last_updated: 0.0,
+        };
+        s.send(ServerMsg::Snapshot {
+            entities: vec![(EntityRef::new(SourceId(0), "light.demo"), st)],
+        })
+        .unwrap();
+        assert!(app.on_server_msgs(&c, 0));
+        assert_eq!(app.replica.connection(), ConnectionState::Connected);
+        assert!(!app.on_server_msgs(&c, 1), "drained");
+    }
+
+    #[test]
+    fn idle_frame_does_not_request_more() {
+        let (mut app, _s, c) = setup();
+        assert!(!app.frame(0, 16.0).keep_animating);
+        app.on_gesture(Gesture::Orbit(Vec2::new(30.0, 0.0)), VP, &c, 0);
+        app.frame(16, 16.0);
+        app.on_gesture(Gesture::Release, VP, &c, 16);
+        let mut t = 32;
+        while app.frame(t, 16.0).keep_animating {
+            t += 16;
+            assert!(t < 2_000, "inertia must settle");
+        }
+        assert!(!app.frame(t + 16, 16.0).keep_animating);
+    }
+
+    #[test]
+    fn camera_gestures_redraw_and_taps_do_not_yet() {
+        let (mut app, _s, c) = setup();
+        assert!(app.on_gesture(
+            Gesture::Zoom {
+                factor: 1.2,
+                center: VP * 0.5
+            },
+            VP,
+            &c,
+            0
+        ));
+        assert!(app.on_gesture(Gesture::Pan(Vec2::new(5.0, 0.0)), VP, &c, 0));
+        assert!(!app.on_gesture(Gesture::Tap(VP * 0.5), VP, &c, 0));
+    }
+
+    #[test]
+    fn zero_size_resize_is_noop() {
+        assert_eq!(surface_action((0, 0), (800, 600)), SurfaceAction::Suspend);
+        assert_eq!(surface_action((800, 0), (800, 600)), SurfaceAction::Suspend);
+        assert_eq!(surface_action((800, 600), (800, 600)), SurfaceAction::Keep);
+        assert_eq!(
+            surface_action((1024, 768), (800, 600)),
+            SurfaceAction::Reconfigure((1024, 768))
+        );
+        assert_eq!(
+            surface_action((800, 600), (0, 0)),
+            SurfaceAction::Reconfigure((800, 600)),
+            "restore after minimise"
+        );
+    }
+}

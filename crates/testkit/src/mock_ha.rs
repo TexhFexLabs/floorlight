@@ -1,0 +1,451 @@
+//! A scriptable mock of the Home Assistant WebSocket API on `127.0.0.1`.
+//!
+//! One listener thread accepts clients; each client gets its own thread. Tests stay
+//! synchronous. Supported: `auth`, `subscribe_entities` (compressed format), `get_config`,
+//! `ping`, `call_service` (`turn_on` / `turn_off` / `toggle` mutate on/off state).
+
+use std::collections::BTreeMap;
+use std::io::ErrorKind;
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde_json::{Map, Value, json};
+use tungstenite::{Message, WebSocket};
+
+use crate::scenario::{Faults, MockEntity, Scenario};
+
+const POLL: Duration = Duration::from_millis(2);
+
+/// A service call the mock received.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServiceCall {
+    pub domain: String,
+    pub service: String,
+    pub entity_id: String,
+    pub data: Value,
+}
+
+struct Entity {
+    state: String,
+    attributes: Map<String, Value>,
+    last_changed: f64,
+}
+
+struct Shared {
+    token: String,
+    ha_version: String,
+    faults: Faults,
+    entities: Mutex<BTreeMap<String, Entity>>,
+    calls: Mutex<Vec<ServiceCall>>,
+    /// Subscribed clients: subscription id and their outbound queue.
+    subscribers: Mutex<Vec<(u64, Sender<String>)>>,
+    connections: AtomicU32,
+    kick_generation: AtomicU64,
+    shutdown: AtomicBool,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn now_secs() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
+impl Shared {
+    /// Sets an entity's state (and attributes) and pushes a `c` diff to every subscriber.
+    fn change(&self, entity_id: &str, state: Option<&str>, attrs: &Map<String, Value>) {
+        let mut plus = Map::new();
+        {
+            let mut entities = lock(&self.entities);
+            let e = entities
+                .entry(entity_id.to_string())
+                .or_insert_with(|| Entity {
+                    state: String::new(),
+                    attributes: Map::new(),
+                    last_changed: 0.0,
+                });
+            if let Some(s) = state
+                && s != e.state
+            {
+                e.state = s.to_string();
+                e.last_changed = now_secs();
+                plus.insert("s".into(), json!(s));
+                plus.insert("lc".into(), json!(e.last_changed));
+            }
+            if !attrs.is_empty() {
+                for (k, v) in attrs {
+                    e.attributes.insert(k.clone(), v.clone());
+                }
+                plus.insert("a".into(), Value::Object(attrs.clone()));
+                if !plus.contains_key("lc") {
+                    plus.insert("lu".into(), json!(now_secs()));
+                }
+            }
+        }
+        if plus.is_empty() {
+            return;
+        }
+        let diff = json!({ entity_id: { "+": plus } });
+        lock(&self.subscribers).retain(|(sub, tx)| {
+            tx.send(json!({"id": sub, "type": "event", "event": {"c": diff}}).to_string())
+                .is_ok()
+        });
+    }
+
+    fn full_state(&self) -> Value {
+        let entities = lock(&self.entities);
+        let a: Map<String, Value> = entities
+            .iter()
+            .map(|(id, e)| {
+                (
+                    id.clone(),
+                    json!({"s": e.state, "a": e.attributes, "c": "01MOCK", "lc": e.last_changed}),
+                )
+            })
+            .collect();
+        json!({ "a": a })
+    }
+}
+
+/// Starts mock Home Assistant servers.
+pub struct MockHa;
+
+impl MockHa {
+    /// Binds `127.0.0.1:<free port>` and serves the scenario until the handle is dropped.
+    pub fn start(scenario: Scenario) -> MockHaHandle {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock HA");
+        let port = listener.local_addr().expect("local addr").port();
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking listener");
+
+        let t = now_secs();
+        let mut entities: BTreeMap<String, Entity> = scenario
+            .entities
+            .iter()
+            .map(
+                |MockEntity {
+                     entity_id,
+                     state,
+                     attributes,
+                 }| {
+                    (
+                        entity_id.clone(),
+                        Entity {
+                            state: state.clone(),
+                            attributes: attributes.clone(),
+                            last_changed: t,
+                        },
+                    )
+                },
+            )
+            .collect();
+        if let Some(noise) = &scenario.noise {
+            for i in 0..noise.entity_count {
+                entities.insert(
+                    format!("{}{i}", noise.entity_prefix),
+                    Entity {
+                        state: "0".into(),
+                        attributes: Map::new(),
+                        last_changed: t,
+                    },
+                );
+            }
+        }
+        let shared = Arc::new(Shared {
+            token: scenario.token,
+            ha_version: scenario.ha_version,
+            faults: scenario.faults,
+            entities: Mutex::new(entities),
+            calls: Mutex::new(Vec::new()),
+            subscribers: Mutex::new(Vec::new()),
+            connections: AtomicU32::new(0),
+            kick_generation: AtomicU64::new(0),
+            shutdown: AtomicBool::new(false),
+        });
+
+        let mut threads = Vec::new();
+        let s = shared.clone();
+        threads.push(std::thread::spawn(move || accept_loop(&listener, &s)));
+        if let Some(noise) = scenario
+            .noise
+            .filter(|n| n.changes_per_sec > 0 && n.entity_count > 0)
+        {
+            let s = shared.clone();
+            threads.push(std::thread::spawn(move || {
+                let period = Duration::from_secs_f64(1.0 / f64::from(noise.changes_per_sec));
+                let start = Instant::now();
+                let mut n: u64 = 0;
+                while !s.shutdown.load(Ordering::Acquire) {
+                    let due = start + period.mul_f64(n as f64);
+                    let now = Instant::now();
+                    if now < due {
+                        std::thread::sleep((due - now).min(POLL * 5));
+                        continue;
+                    }
+                    let id = format!(
+                        "{}{}",
+                        noise.entity_prefix,
+                        n % u64::from(noise.entity_count)
+                    );
+                    s.change(&id, Some(&n.to_string()), &Map::new());
+                    n += 1;
+                }
+            }));
+        }
+        MockHaHandle {
+            url: format!("ws://127.0.0.1:{port}/api/websocket"),
+            shared,
+            threads,
+        }
+    }
+}
+
+/// A running mock. Dropping it stops the server.
+pub struct MockHaHandle {
+    pub url: String,
+    shared: Arc<Shared>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl MockHaHandle {
+    /// Changes an entity as if something outside floorlight did it.
+    pub fn set_state(&self, entity_id: &str, state: &str) {
+        self.shared.change(entity_id, Some(state), &Map::new());
+    }
+
+    pub fn state_of(&self, entity_id: &str) -> Option<String> {
+        lock(&self.shared.entities)
+            .get(entity_id)
+            .map(|e| e.state.clone())
+    }
+
+    pub fn service_calls(&self) -> Vec<ServiceCall> {
+        lock(&self.shared.calls).clone()
+    }
+
+    /// WebSocket connections accepted so far.
+    pub fn connection_count(&self) -> u32 {
+        self.shared.connections.load(Ordering::Acquire)
+    }
+
+    /// Drops every connected client (they may reconnect).
+    pub fn kick_clients(&self) {
+        self.shared.kick_generation.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// The token the mock accepts.
+    pub fn token(&self) -> &str {
+        &self.shared.token
+    }
+}
+
+impl Drop for MockHaHandle {
+    fn drop(&mut self) {
+        self.shared.shutdown.store(true, Ordering::Release);
+        for t in self.threads.drain(..) {
+            let _ = t.join();
+        }
+    }
+}
+
+fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>) {
+    while !shared.shutdown.load(Ordering::Acquire) {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let s = shared.clone();
+                std::thread::spawn(move || serve(stream, &s));
+            }
+            Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(POLL),
+            Err(_) => std::thread::sleep(POLL),
+        }
+    }
+}
+
+struct Conn {
+    ws: WebSocket<TcpStream>,
+    sent: u32,
+    drop_after: Option<u32>,
+    alive: bool,
+}
+
+impl Conn {
+    fn send(&mut self, text: String) {
+        if !self.alive {
+            return;
+        }
+        if self.ws.send(Message::text(text)).is_err() {
+            self.alive = false;
+            return;
+        }
+        self.sent += 1;
+        if self.drop_after.is_some_and(|n| self.sent >= n) {
+            self.kill();
+        }
+    }
+
+    fn send_json(&mut self, v: Value) {
+        self.send(v.to_string());
+    }
+
+    fn kill(&mut self) {
+        let _ = self.ws.get_ref().shutdown(Shutdown::Both);
+        self.alive = false;
+    }
+}
+
+fn serve(stream: TcpStream, shared: &Arc<Shared>) {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_nodelay(true);
+    let Ok(ws) = tungstenite::accept(stream) else {
+        return;
+    };
+    let _ = ws.get_ref().set_read_timeout(Some(POLL));
+    shared.connections.fetch_add(1, Ordering::AcqRel);
+    let kick = shared.kick_generation.load(Ordering::Acquire);
+    let (tx, rx) = mpsc::channel::<String>();
+    let mut conn = Conn {
+        ws,
+        sent: 0,
+        drop_after: shared.faults.drop_after_frames,
+        alive: true,
+    };
+    let mut authed = false;
+
+    conn.send_json(json!({"type": "auth_required", "ha_version": shared.ha_version}));
+    while conn.alive {
+        if shared.shutdown.load(Ordering::Acquire)
+            || shared.kick_generation.load(Ordering::Acquire) != kick
+        {
+            conn.kill();
+            break;
+        }
+        match conn.ws.read() {
+            Ok(Message::Text(text)) => {
+                let Ok(msg) = serde_json::from_str::<Value>(&text) else {
+                    continue;
+                };
+                handle(&msg, shared, &mut conn, &mut authed, &tx, &rx);
+            }
+            Ok(Message::Close(_)) => break,
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e))
+                if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(_) => break,
+        }
+        drain(&mut conn, &rx);
+    }
+}
+
+fn drain(conn: &mut Conn, rx: &Receiver<String>) {
+    while let Ok(m) = rx.try_recv() {
+        conn.send(m);
+    }
+}
+
+fn handle(
+    msg: &Value,
+    shared: &Shared,
+    conn: &mut Conn,
+    authed: &mut bool,
+    tx: &Sender<String>,
+    rx: &Receiver<String>,
+) {
+    let ty = msg["type"].as_str().unwrap_or("");
+    let id = msg["id"].as_u64();
+    if ty == "auth" {
+        if !shared.faults.bad_auth && msg["access_token"].as_str() == Some(shared.token.as_str()) {
+            *authed = true;
+            conn.send_json(json!({"type": "auth_ok", "ha_version": shared.ha_version}));
+        } else {
+            conn.send_json(
+                json!({"type": "auth_invalid", "message": "Invalid access token or password"}),
+            );
+            conn.kill();
+        }
+        return;
+    }
+    if !*authed {
+        return;
+    }
+    let Some(id) = id else { return };
+    match ty {
+        "subscribe_entities" => {
+            conn.send_json(json!({"id": id, "type": "result", "success": true, "result": null}));
+            // Register before snapshotting so no change falls between the two.
+            lock(&shared.subscribers).push((id, tx.clone()));
+            let snapshot = shared.full_state();
+            conn.send_json(json!({"id": id, "type": "event", "event": snapshot}));
+        }
+        "get_config" => conn.send_json(json!({
+            "id": id, "type": "result", "success": true,
+            "result": {"latitude": 52.52, "longitude": 13.405, "elevation": 34, "time_zone": "Europe/Berlin",
+                       "version": shared.ha_version, "location_name": "Mock Home"}
+        })),
+        "ping" => conn.send_json(json!({"id": id, "type": "pong"})),
+        "call_service" => call_service(id, msg, shared, conn, rx),
+        _ => conn.send_json(json!({
+            "id": id, "type": "result", "success": false,
+            "error": {"code": "unknown_command", "message": "Unknown command."}
+        })),
+    }
+}
+
+fn call_service(id: u64, msg: &Value, shared: &Shared, conn: &mut Conn, rx: &Receiver<String>) {
+    let domain = msg["domain"].as_str().unwrap_or("").to_string();
+    let service = msg["service"].as_str().unwrap_or("").to_string();
+    let entity_id = msg["target"]["entity_id"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let data = msg
+        .get("service_data")
+        .cloned()
+        .unwrap_or(Value::Object(Map::new()));
+    lock(&shared.calls).push(ServiceCall {
+        domain: domain.clone(),
+        service: service.clone(),
+        entity_id: entity_id.clone(),
+        data: data.clone(),
+    });
+
+    if shared.faults.delay_ms > 0 {
+        std::thread::sleep(Duration::from_millis(shared.faults.delay_ms));
+    }
+    if shared.faults.reject_services.contains(&domain) {
+        conn.send_json(json!({
+            "id": id, "type": "result", "success": false,
+            "error": {"code": "home_assistant_error", "message": format!("Service {domain}.{service} rejected by mock")}
+        }));
+        return;
+    }
+    let current = lock(&shared.entities)
+        .get(&entity_id)
+        .map(|e| e.state.clone());
+    let next = match service.as_str() {
+        "turn_on" => Some("on"),
+        "turn_off" => Some("off"),
+        "toggle" => Some(if current.as_deref() == Some("on") {
+            "off"
+        } else {
+            "on"
+        }),
+        _ => None,
+    };
+    let attrs = if service == "turn_on" {
+        data.as_object().cloned().unwrap_or_default()
+    } else {
+        Map::new()
+    };
+    shared.change(&entity_id, next, &attrs);
+    // Like HA: the state change reaches subscribers before the service result.
+    drain(conn, rx);
+    conn.send_json(json!({"id": id, "type": "result", "success": true, "result": {"context": {"id": "01MOCK"}}}));
+}

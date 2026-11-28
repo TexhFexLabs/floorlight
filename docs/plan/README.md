@@ -24,6 +24,8 @@
 
 **Approved step-level plans:** phase 1 (2026-11-28).
 
+**Owner delegation (2026-11-28):** Claude decides open technical questions (choosing the recommended option and recording it in an ADR addendum or a superseding ADR) and merges PRs itself when CI is green and the stack is clean. The owner still runs the 👤 checkpoints.
+
 **Branching:** one branch per work package (`wp/<n.m>-<slug>`); one commit or a few commits per to-do; push after every to-do. At the end of the work package, open a PR with green CI; the owner merges it. P1.1.1 is the only direct commit to `main`.
 
 **Order:** follow the dependencies listed in each to-do. Work packages without a dependency between them may run in parallel on separate branches. Recommended critical path for phase 1:
@@ -36,6 +38,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | To-do | PR | What to test / decide | Since |
 |---|---|---|---|
 | P1.1.5 | [#1](https://github.com/TexhFexLabs/floorlight/pull/1) | Run `cargo xtask docker-test` on the M4 Pro and report exit code and duration | 2026-11-28 |
+| P1.6.5 | WP1.6 PR | Camera feel (trackpad and mouse) on the Mac. Testable once the app shell P1.6.1 exists (blocked on the `futures-util` question in #3) | 2026-11-28 |
 
 ## Owner checkpoints (when you are needed)
 
@@ -62,28 +65,28 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P1.1.4 | Community files | S |  |
 | ☑ | P1.1.5 | Local Docker test environment | S | 👤 |
 | ☐ | P1.1.6 | ZimaBoard self-hosted runner | M | 👤 🧪 |
-| ☐ | P1.2.1 | Frame and latency metrics | S |  |
-| ☐ | P1.2.2 | Memory measurement | S |  |
+| ☑ | P1.2.1 | Frame and latency metrics | S |  |
+| ☑ | P1.2.2 | Memory measurement | S |  |
 | ☐ | P1.2.3 | Bench runner and budget checker | M |  |
-| ☐ | P1.3.1 | Entity model and cache | M |  |
-| ☐ | P1.3.2 | Protocol messages | S |  |
-| ☐ | P1.3.3 | Replica and optimistic commands | M |  |
-| ☐ | P1.3.4 | In-process transport and wake hook | S |  |
-| ☐ | P1.4.1 | HA protocol types | M |  |
-| ☐ | P1.4.2 | Sans-io HA client state machine | M |  |
-| ☐ | P1.4.3 | Mock HA server | M |  |
+| ☑ | P1.3.1 | Entity model and cache | M |  |
+| ☑ | P1.3.2 | Protocol messages | S |  |
+| ☑ | P1.3.3 | Replica and optimistic commands | M |  |
+| ☑ | P1.3.4 | In-process transport and wake hook | S |  |
+| ☑ | P1.4.1 | HA protocol types | M |  |
+| ☑ | P1.4.2 | Sans-io HA client state machine | M |  |
+| ☑ | P1.4.3 | Mock HA server | M |  |
 | ☐ | P1.4.4 | Native I/O runtime and HA transport | M |  |
-| ☐ | P1.4.5 | Paths and credentials | S |  |
-| ☐ | P1.5.1 | House RON schema v1 | M |  |
-| ☐ | P1.5.2 | Wall extrusion with joins | L |  |
-| ☐ | P1.5.3 | Openings | M |  |
-| ☐ | P1.5.4 | Floors, ceilings and edges | M |  |
-| ☐ | P1.6.1 | App shell and render on demand | M |  |
-| ☐ | P1.6.2 | GPU device setup with Pi limits | M |  |
-| ☐ | P1.6.3 | Block, wall and edge pipelines | L |  |
-| ☐ | P1.6.4 | Headless snapshot tests | M |  |
-| ☐ | P1.6.5 | Camera and gestures | M | 👤 |
-| ☐ | P1.6.6 | Picking | S |  |
+| ☑ | P1.4.5 | Paths and credentials | S |  |
+| ☑ | P1.5.1 | House RON schema v1 | M |  |
+| ☑ | P1.5.2 | Wall extrusion with joins | L |  |
+| ☑ | P1.5.3 | Openings | M |  |
+| ☑ | P1.5.4 | Floors, ceilings and edges | M |  |
+| ◐ | P1.6.1 | App shell and render on demand | M |  |
+| ☑ | P1.6.2 | GPU device setup with Pi limits | M |  |
+| ☑ | P1.6.3 | Block, wall and edge pipelines | L |  |
+| ☑ | P1.6.4 | Headless snapshot tests | M |  |
+| ☑ | P1.6.5 | Camera and gestures | M | 👤 |
+| ☑ | P1.6.6 | Picking | S |  |
 | ☐ | P1.6.7 | egui integration, HUD and i18n foundation | S |  |
 | ☐ | P1.7.1 | Tap a lamp, see it in the next frame | M | 👤 🧪 |
 | ☐ | P1.7.2 | Allocation and soak checks | S |  |

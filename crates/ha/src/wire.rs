@@ -1,0 +1,207 @@
+//! HA WebSocket API messages: parsing incoming frames and building outgoing ones.
+
+use floorlight_protocol::{AttrValue, Attributes};
+use serde::Deserialize;
+use serde_json::{Map, Number, Value, json};
+
+/// An error object in a `result` message.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct HaError {
+    pub code: Box<str>,
+    pub message: Box<str>,
+}
+
+/// An incoming frame, reduced to what floorlight uses.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Incoming {
+    AuthRequired {
+        ha_version: Box<str>,
+    },
+    AuthOk {
+        ha_version: Box<str>,
+    },
+    AuthInvalid {
+        message: Box<str>,
+    },
+    Result {
+        id: u32,
+        success: bool,
+        result: Option<Value>,
+        error: Option<HaError>,
+    },
+    Event {
+        id: u32,
+        event: Value,
+    },
+    Pong {
+        id: u32,
+    },
+    /// A message type floorlight does not handle.
+    Other,
+}
+
+#[derive(Deserialize)]
+struct Raw {
+    #[serde(rename = "type")]
+    ty: Box<str>,
+    id: Option<u32>,
+    ha_version: Option<Box<str>>,
+    message: Option<Box<str>>,
+    success: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    result: Option<Value>,
+    error: Option<HaError>,
+    event: Option<Value>,
+}
+
+/// Keeps `"result": null` as `Some(Value::Null)`, so "present but null" differs from "absent".
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
+}
+
+/// Parses one text frame. Unknown fields are ignored and unknown types map to
+/// [`Incoming::Other`]; a frame with a known type but missing required fields is an error.
+pub fn parse_incoming(text: &str) -> Result<Incoming, serde_json::Error> {
+    let raw: Raw = serde_json::from_str(text)?;
+    let missing = |field: &str| serde::de::Error::custom(format!("`{}` without `{field}`", raw.ty));
+    Ok(match &*raw.ty {
+        "auth_required" => Incoming::AuthRequired {
+            ha_version: raw.ha_version.unwrap_or_default(),
+        },
+        "auth_ok" => Incoming::AuthOk {
+            ha_version: raw.ha_version.unwrap_or_default(),
+        },
+        "auth_invalid" => Incoming::AuthInvalid {
+            message: raw.message.unwrap_or_default(),
+        },
+        "result" => Incoming::Result {
+            id: raw.id.ok_or_else(|| missing("id"))?,
+            success: raw.success.unwrap_or(false),
+            result: raw.result,
+            error: raw.error,
+        },
+        "event" => Incoming::Event {
+            id: raw.id.ok_or_else(|| missing("id"))?,
+            event: raw.event.ok_or_else(|| missing("event"))?,
+        },
+        "pong" => Incoming::Pong {
+            id: raw.id.ok_or_else(|| missing("id"))?,
+        },
+        _ => Incoming::Other,
+    })
+}
+
+/// The parts of HA's `get_config` result floorlight uses (sun position, time zone).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HaCoreConfig {
+    pub latitude: f64,
+    pub longitude: f64,
+    pub elevation: f64,
+    pub time_zone: Box<str>,
+    pub version: Box<str>,
+}
+
+impl HaCoreConfig {
+    pub fn from_result(result: &Value) -> Option<Self> {
+        Some(Self {
+            latitude: result.get("latitude")?.as_f64()?,
+            longitude: result.get("longitude")?.as_f64()?,
+            elevation: result
+                .get("elevation")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0),
+            time_zone: result
+                .get("time_zone")
+                .and_then(Value::as_str)
+                .unwrap_or("UTC")
+                .into(),
+            version: result
+                .get("version")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .into(),
+        })
+    }
+}
+
+pub fn auth(token: &str) -> String {
+    json!({"type": "auth", "access_token": token}).to_string()
+}
+
+pub fn subscribe_entities(id: u32) -> String {
+    json!({"id": id, "type": "subscribe_entities"}).to_string()
+}
+
+pub fn get_config(id: u32) -> String {
+    json!({"id": id, "type": "get_config"}).to_string()
+}
+
+pub fn ping(id: u32) -> String {
+    json!({"id": id, "type": "ping"}).to_string()
+}
+
+pub fn call_service(
+    id: u32,
+    domain: &str,
+    service: &str,
+    entity_id: &str,
+    data: &Attributes,
+) -> String {
+    let service_data: Map<String, Value> = data
+        .iter()
+        .map(|(k, v)| (k.to_string(), attr_to_json(v)))
+        .collect();
+    json!({
+        "id": id,
+        "type": "call_service",
+        "domain": domain,
+        "service": service,
+        "target": {"entity_id": entity_id},
+        "service_data": service_data,
+    })
+    .to_string()
+}
+
+/// Integral numbers become JSON integers: HA service schemas often expect ints.
+pub fn attr_to_json(v: &AttrValue) -> Value {
+    match v {
+        AttrValue::Null => Value::Null,
+        AttrValue::Bool(b) => Value::Bool(*b),
+        AttrValue::Num(n) => {
+            if n.fract() == 0.0 && n.abs() < 9.0e15 {
+                Value::Number(Number::from(*n as i64))
+            } else {
+                Number::from_f64(*n).map_or(Value::Null, Value::Number)
+            }
+        }
+        AttrValue::Str(s) => Value::String(s.to_string()),
+        AttrValue::List(l) => Value::Array(l.iter().map(attr_to_json).collect()),
+        AttrValue::Map(m) => Value::Object(
+            m.iter()
+                .map(|(k, v)| (k.to_string(), attr_to_json(v)))
+                .collect(),
+        ),
+    }
+}
+
+/// JSON → attribute value. Objects become key-sorted maps.
+pub fn json_to_attr(v: &Value) -> AttrValue {
+    match v {
+        Value::Null => AttrValue::Null,
+        Value::Bool(b) => AttrValue::Bool(*b),
+        Value::Number(n) => AttrValue::Num(n.as_f64().unwrap_or(f64::NAN)),
+        Value::String(s) => AttrValue::Str(s.as_str().into()),
+        Value::Array(a) => AttrValue::List(a.iter().map(json_to_attr).collect()),
+        Value::Object(o) => AttrValue::Map(json_to_attrs(o)),
+    }
+}
+
+/// A JSON object → key-sorted attributes.
+pub fn json_to_attrs(o: &Map<String, Value>) -> Attributes {
+    let mut attrs: Attributes = o
+        .iter()
+        .map(|(k, v)| (k.as_str().into(), json_to_attr(v)))
+        .collect();
+    attrs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    attrs
+}

@@ -1,0 +1,184 @@
+//! `credentials.toml`: the HA token, readable by the owner only (mode 0600).
+
+use std::path::{Path, PathBuf};
+
+use floorlight_ha::Token;
+use serde::Deserialize;
+
+/// Secrets loaded from `credentials.toml`.
+#[derive(Debug, Clone)]
+pub struct Credentials {
+    pub ha_token: Token,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CredentialsError {
+    #[error("credentials file {} not found", .0.display())]
+    Missing(PathBuf),
+    #[error("credentials file {} has mode {mode:o}; run `chmod 600 {}`", path.display(), path.display())]
+    InsecurePermissions { path: PathBuf, mode: u32 },
+    /// Never contains file content, so a token cannot leak into logs.
+    #[error("credentials file is invalid: {0}")]
+    Parse(String),
+    #[error("cannot read credentials file {}: {msg}", path.display())]
+    Io { path: PathBuf, msg: String },
+}
+
+#[derive(Deserialize)]
+struct File {
+    home_assistant: HomeAssistant,
+}
+
+#[derive(Deserialize)]
+struct HomeAssistant {
+    token: String,
+}
+
+/// Loads `credentials.toml`. On Unix, refuses files that group or others can access.
+///
+/// ```toml
+/// [home_assistant]
+/// token = "<long-lived access token>"
+/// ```
+pub fn load_credentials(path: &Path) -> Result<Credentials, CredentialsError> {
+    let meta = std::fs::metadata(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => CredentialsError::Missing(path.to_path_buf()),
+        _ => CredentialsError::Io {
+            path: path.to_path_buf(),
+            msg: e.to_string(),
+        },
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = meta.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            return Err(CredentialsError::InsecurePermissions {
+                path: path.to_path_buf(),
+                mode,
+            });
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = meta;
+    let text = std::fs::read_to_string(path).map_err(|e| CredentialsError::Io {
+        path: path.to_path_buf(),
+        msg: e.to_string(),
+    })?;
+    let file: File = toml::from_str(&text).map_err(|e| {
+        let line = e
+            .span()
+            .map(|s| text[..s.start.min(text.len())].lines().count().max(1));
+        match line {
+            Some(line) => CredentialsError::Parse(format!("line {line}: {}", e.message())),
+            None => CredentialsError::Parse(e.message().to_string()),
+        }
+    })?;
+    Ok(Credentials {
+        ha_token: Token::new(&file.home_assistant.token),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    /// A fresh directory under the system temp dir (no `tempfile` dependency).
+    fn tempdir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("floorlight-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write(dir: &Path, body: &str, mode: u32) -> PathBuf {
+        let path = dir.join("credentials.toml");
+        std::fs::write(&path, body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+        path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_0644() {
+        let dir = tempdir("0644");
+        let path = write(&dir, "[home_assistant]\ntoken = \"abc\"\n", 0o644);
+        let err = load_credentials(&path).unwrap_err();
+        assert!(matches!(
+            err,
+            CredentialsError::InsecurePermissions { mode: 0o644, .. }
+        ));
+        let msg = err.to_string();
+        assert!(
+            msg.contains("644") && msg.contains(&format!("chmod 600 {}", path.display())),
+            "{msg}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_group_readable_0640() {
+        let dir = tempdir("0640");
+        let path = write(&dir, "[home_assistant]\ntoken = \"abc\"\n", 0o640);
+        assert!(matches!(
+            load_credentials(&path),
+            Err(CredentialsError::InsecurePermissions { .. })
+        ));
+    }
+
+    #[test]
+    fn accepts_0600_and_parses_token() {
+        let dir = tempdir("0600");
+        let path = write(&dir, "[home_assistant]\ntoken = \"abc.def\"\n", 0o600);
+        let creds = load_credentials(&path).unwrap();
+        assert_eq!(creds.ha_token.expose(), "abc.def");
+        assert_eq!(format!("{creds:?}"), "Credentials { ha_token: Token(***) }");
+    }
+
+    #[test]
+    fn accepts_0400() {
+        let dir = tempdir("0400");
+        let path = write(&dir, "[home_assistant]\ntoken = \"t\"\n", 0o400);
+        assert!(load_credentials(&path).is_ok());
+    }
+
+    #[test]
+    fn missing_file_error_names_path() {
+        let path = tempdir("missing").join("credentials.toml");
+        let err = load_credentials(&path).unwrap_err();
+        assert!(matches!(err, CredentialsError::Missing(ref p) if *p == path));
+        assert!(err.to_string().contains(&path.display().to_string()));
+    }
+
+    #[test]
+    fn parse_error_does_not_leak_token() {
+        let dir = tempdir("parse");
+        let path = write(
+            &dir,
+            "[home_assistant]\ntoken = \"super-secret\"\nbroken = \n",
+            0o600,
+        );
+        let err = load_credentials(&path).unwrap_err();
+        assert!(matches!(err, CredentialsError::Parse(_)));
+        assert!(!err.to_string().contains("super-secret"), "{err}");
+    }
+
+    #[test]
+    fn missing_token_is_parse_error() {
+        let dir = tempdir("notoken");
+        let path = write(&dir, "[home_assistant]\n", 0o600);
+        assert!(matches!(
+            load_credentials(&path),
+            Err(CredentialsError::Parse(_))
+        ));
+    }
+}

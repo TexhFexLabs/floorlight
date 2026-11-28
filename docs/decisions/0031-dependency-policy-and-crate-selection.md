@@ -52,3 +52,18 @@ Decisions to avoid new dependencies:
 - `i_overlay` is deferred: the wall miter algorithm avoids polygon booleans, and the crate is added only if that proves insufficient.
 
 Planned for later phases, each needing its own addendum when added: `rfd` (file dialog, P2.4.2), `rcgen` (hub certificate, P3.1.3), `sha2` (token hashing, P3.1.2).
+
+## Addendum 2 (2026-11-28, phase 1 execution) [C]
+Decided by Claude on the owner's delegation ("decide what is best", 2026-11-28). Two crates become direct dependencies. Both are already in the dependency tree through crates from SPEC §14, so nothing new is compiled:
+
+| Crate | Used by | Why | Features |
+|---|---|---|---|
+| `futures-util` 0.3 | `floorlight-ha` (feature `tokio`), `floorlight-app` | `tokio-tungstenite` exposes its socket only through the `futures` `Stream` / `Sink` traits; `.next()` / `.send()` need them in scope (P1.4.4). | `default-features = false`, `sink`, `std` |
+| `unic-langid` 0.9 | `floorlight-ui` | `fluent-bundle` takes `unic_langid::LanguageIdentifier` in its public API but does not re-export it (P1.6.7). | default features off |
+
+Options rejected:
+- `futures-core` + `futures-sink` with manual `poll_fn` calls: the same tree, more boilerplate.
+- Blocking `tungstenite` with a read timeout on the I/O thread: polling costs idle CPU (budget < 2 %) and latency.
+- `FluentBundle::default()` with an undetermined locale: plural rules and number formatting would not follow German and English.
+
+The crates are added to `[workspace.dependencies]` (pinned to the version already in `Cargo.lock`) by the PRs of P1.4.4 and P1.6.7.

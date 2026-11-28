@@ -8,9 +8,24 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# Offscreen rendering into images and snapshot comparison (tests, benchmarks, tools).
+offscreen = ["dep:image"]
+
 [dependencies]
 floorlight-house.workspace = true
 floorlight-protocol.workspace = true
+bytemuck = { workspace = true, features = ["derive"] }
+glam = { workspace = true, features = ["std", "bytemuck"] }
+image = { workspace = true, features = ["png"], optional = true }
+tracing = { workspace = true, features = ["std"] }
+wgpu = { workspace = true, features = ["std", "wgsl", "vulkan", "metal", "gles"] }
+
+[dev-dependencies]
+# enables `offscreen` for this crate's own tests
+floorlight-render = { path = ".", features = ["offscreen"] }
+glam = { workspace = true, features = ["std"] }
+pollster.workspace = true
 
 [lints]
 workspace = true

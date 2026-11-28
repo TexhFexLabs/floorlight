@@ -1,1 +1,19 @@
 //! wgpu renderer: instancing, edges, picking.
+
+pub mod camera;
+pub mod gpu;
+pub mod limits;
+pub mod mem;
+#[cfg(feature = "offscreen")]
+pub mod offscreen;
+pub mod pick;
+pub mod renderer;
+pub mod scene;
+
+pub use camera::{Aabb, OrbitCamera, Ray};
+pub use gpu::{DEPTH_FORMAT, GpuContext, GpuError, GpuOptions, OFFSCREEN_FORMAT};
+pub use limits::{cap_limits, pi_limits};
+pub use mem::{GpuAllocation, GpuMemTracker, TrackedBuffer, TrackedTexture, texture_bytes};
+pub use pick::PickSet;
+pub use renderer::Renderer;
+pub use scene::*;

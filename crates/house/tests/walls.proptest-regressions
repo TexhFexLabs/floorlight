@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 9d9f1aa9e690fed0b059ceef43bdb8a6130ac45a8978d0e7fc4f91b4797e7a7f # shrinks to s = 1.5, n = 2, edges = [false, false, false, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false], diags = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+cc cf30339ae7f81bc2a06a1d693b69b85d2b323be05ca4106896d1eb6cf9289b67 # shrinks to sx = [1.0], sy = [1.0], edges = [true, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false]

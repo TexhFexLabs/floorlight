@@ -1,0 +1,730 @@
+//! Sans-io Home Assistant client: feed it socket events and ticks, act on its outputs.
+
+use floorlight_protocol::{
+    Command, CommandId, CommandOutcome, ConnectionState, EntityDiff, SourceId,
+};
+
+use crate::backoff::Backoff;
+use crate::compressed::decode_compressed;
+use crate::wire::{self, HaCoreConfig, Incoming, parse_incoming};
+
+/// A keepalive ping goes out this often while connected.
+pub const PING_INTERVAL_MS: u64 = 30_000;
+/// Unanswered pings after which the socket is considered dead.
+const MAX_MISSED_PONGS: u32 = 2;
+/// Session-local id of the `subscribe_entities` request.
+const SUBSCRIBE_ID: u32 = 1;
+/// Session-local id of the `get_config` request.
+const GET_CONFIG_ID: u32 = 2;
+
+/// A Home Assistant access token. Never printed.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Token(Box<str>);
+
+impl Token {
+    pub fn new(token: &str) -> Self {
+        Self(token.into())
+    }
+
+    /// The raw token, for the `auth` message only.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Token {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Token(***)")
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct HaClientConfig {
+    pub token: Token,
+    pub source: SourceId,
+    pub jitter_seed: u64,
+}
+
+/// Something that happened to the socket, the clock or the command queue.
+#[derive(Debug)]
+pub enum Input<'a> {
+    Opened {
+        now_ms: u64,
+    },
+    Text {
+        text: &'a str,
+        now_ms: u64,
+    },
+    Closed {
+        now_ms: u64,
+    },
+    Tick {
+        now_ms: u64,
+    },
+    Command {
+        id: CommandId,
+        cmd: &'a Command,
+        now_ms: u64,
+    },
+}
+
+/// What the caller must do after an input. Reuse one value and `clear()` it.
+#[derive(Debug, Default)]
+pub struct Outputs {
+    /// Text frames to send, in order.
+    pub send: Vec<String>,
+    pub diffs: Vec<EntityDiff>,
+    /// `diffs` hold the full entity set of a new session: replace everything with them.
+    pub snapshot_complete: bool,
+    pub results: Vec<(CommandId, CommandOutcome)>,
+    /// A new connection state to publish.
+    pub state: Option<ConnectionState>,
+    /// Open a socket at this time.
+    pub open_socket_at_ms: Option<u64>,
+    /// Close the current socket; a `Closed` input is expected afterwards.
+    pub close_socket: bool,
+    pub core_config: Option<HaCoreConfig>,
+}
+
+impl Outputs {
+    pub fn clear(&mut self) {
+        self.send.clear();
+        self.diffs.clear();
+        self.snapshot_complete = false;
+        self.results.clear();
+        self.state = None;
+        self.open_socket_at_ms = None;
+        self.close_socket = false;
+        self.core_config = None;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// Waiting for a socket (first start or a reconnect).
+    Down,
+    /// Socket open, auth not done yet.
+    Authenticating,
+    Connected,
+    /// The token was rejected. Stays here; no reconnect storm.
+    AuthFailed,
+}
+
+/// The HA protocol state machine.
+#[derive(Debug)]
+pub struct HaClient {
+    cfg: HaClientConfig,
+    phase: Phase,
+    backoff: Backoff,
+    attempt: u32,
+    next_id: u32,
+    awaiting_snapshot: bool,
+    in_flight: Vec<(u32, CommandId)>,
+    last_ping_ms: u64,
+    missed_pongs: u32,
+}
+
+impl HaClient {
+    pub fn new(cfg: HaClientConfig) -> Self {
+        let backoff = Backoff::new(cfg.jitter_seed);
+        Self {
+            cfg,
+            phase: Phase::Down,
+            backoff,
+            attempt: 0,
+            next_id: GET_CONFIG_ID + 1,
+            awaiting_snapshot: false,
+            in_flight: Vec::new(),
+            last_ping_ms: 0,
+            missed_pongs: 0,
+        }
+    }
+
+    /// Requests the first socket.
+    pub fn start(&mut self, now_ms: u64, out: &mut Outputs) {
+        self.phase = Phase::Down;
+        out.open_socket_at_ms = Some(now_ms);
+        out.state = Some(ConnectionState::Connecting);
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.phase == Phase::Connected
+    }
+
+    pub fn handle(&mut self, input: Input<'_>, out: &mut Outputs) {
+        match input {
+            Input::Opened { .. } => {
+                if self.phase != Phase::AuthFailed {
+                    self.phase = Phase::Authenticating;
+                    out.state = Some(ConnectionState::Connecting);
+                }
+            }
+            Input::Text { text, now_ms } => match parse_incoming(text) {
+                Ok(msg) => self.on_message(msg, now_ms, out),
+                Err(e) => {
+                    tracing::warn!(error = %e, "unparsable frame from Home Assistant ignored")
+                }
+            },
+            Input::Closed { now_ms } => self.on_closed(now_ms, out),
+            Input::Tick { now_ms } => self.on_tick(now_ms, out),
+            Input::Command { id, cmd, .. } => self.on_command(id, cmd, out),
+        }
+    }
+
+    fn on_message(&mut self, msg: Incoming, now_ms: u64, out: &mut Outputs) {
+        match msg {
+            Incoming::AuthRequired { .. } => {
+                if self.phase == Phase::Authenticating {
+                    out.send.push(wire::auth(self.cfg.token.expose()));
+                }
+            }
+            Incoming::AuthOk { .. } => {
+                self.phase = Phase::Connected;
+                self.backoff.reset();
+                self.attempt = 0;
+                self.next_id = GET_CONFIG_ID + 1;
+                self.awaiting_snapshot = true;
+                self.last_ping_ms = now_ms;
+                self.missed_pongs = 0;
+                out.send.push(wire::subscribe_entities(SUBSCRIBE_ID));
+                out.send.push(wire::get_config(GET_CONFIG_ID));
+                out.state = Some(ConnectionState::Connected);
+            }
+            Incoming::AuthInvalid { message } => {
+                tracing::error!(%message, "Home Assistant rejected the access token");
+                self.phase = Phase::AuthFailed;
+                out.state = Some(ConnectionState::AuthFailed);
+                out.close_socket = true;
+            }
+            Incoming::Event { id, event }
+                if id == SUBSCRIBE_ID && self.phase == Phase::Connected =>
+            {
+                decode_compressed(&event, self.cfg.source, &mut out.diffs);
+                if self.awaiting_snapshot {
+                    self.awaiting_snapshot = false;
+                    out.snapshot_complete = true;
+                }
+            }
+            Incoming::Event { .. } | Incoming::Other => {}
+            Incoming::Result {
+                id,
+                success,
+                result,
+                error,
+            } => {
+                if id == GET_CONFIG_ID {
+                    out.core_config = result.as_ref().and_then(HaCoreConfig::from_result);
+                } else if id == SUBSCRIBE_ID {
+                    if !success {
+                        tracing::error!(?error, "subscribe_entities failed");
+                    }
+                } else if let Some(i) = self.in_flight.iter().position(|(ha, _)| *ha == id) {
+                    let (_, cmd) = self.in_flight.swap_remove(i);
+                    let outcome = if success {
+                        CommandOutcome::Ok
+                    } else {
+                        let e = error.unwrap_or(wire::HaError {
+                            code: "unknown".into(),
+                            message: "".into(),
+                        });
+                        CommandOutcome::Err {
+                            code: e.code,
+                            message: e.message,
+                        }
+                    };
+                    out.results.push((cmd, outcome));
+                }
+            }
+            Incoming::Pong { .. } => self.missed_pongs = 0,
+        }
+    }
+
+    fn on_closed(&mut self, now_ms: u64, out: &mut Outputs) {
+        for (_, cmd) in self.in_flight.drain(..) {
+            out.results.push((
+                cmd,
+                CommandOutcome::Err {
+                    code: "disconnected".into(),
+                    message: "connection to Home Assistant lost".into(),
+                },
+            ));
+        }
+        if self.phase == Phase::AuthFailed {
+            return;
+        }
+        self.phase = Phase::Down;
+        self.attempt = self.attempt.saturating_add(1);
+        let delay = self.backoff.next_delay_ms();
+        out.open_socket_at_ms = Some(now_ms + delay);
+        out.state = Some(ConnectionState::Reconnecting {
+            attempt: self.attempt,
+            retry_in_ms: u32::try_from(delay).unwrap_or(u32::MAX),
+        });
+    }
+
+    fn on_tick(&mut self, now_ms: u64, out: &mut Outputs) {
+        if self.phase != Phase::Connected
+            || now_ms.saturating_sub(self.last_ping_ms) < PING_INTERVAL_MS
+        {
+            return;
+        }
+        if self.missed_pongs >= MAX_MISSED_PONGS {
+            tracing::warn!("Home Assistant stopped answering pings; reconnecting");
+            out.close_socket = true;
+            return;
+        }
+        self.last_ping_ms = now_ms;
+        self.missed_pongs += 1;
+        let id = self.alloc_id();
+        out.send.push(wire::ping(id));
+    }
+
+    fn on_command(&mut self, id: CommandId, cmd: &Command, out: &mut Outputs) {
+        if self.phase != Phase::Connected {
+            out.results.push((
+                id,
+                CommandOutcome::Err {
+                    code: "not_connected".into(),
+                    message: "not connected to Home Assistant".into(),
+                },
+            ));
+            return;
+        }
+        let Command::CallService {
+            domain,
+            service,
+            target,
+            data,
+            ..
+        } = cmd;
+        let ha_id = self.alloc_id();
+        out.send.push(wire::call_service(
+            ha_id,
+            domain,
+            service,
+            target.id.as_str(),
+            data,
+        ));
+        self.in_flight.push((ha_id, id));
+    }
+
+    fn alloc_id(&mut self) -> u32 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use floorlight_protocol::{
+        Command, CommandId, CommandOutcome, ConnectionState, EntityDiff, EntityRef, SourceId,
+    };
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn client() -> HaClient {
+        HaClient::new(HaClientConfig {
+            token: Token::new("secret-token"),
+            source: SourceId(0),
+            jitter_seed: 42,
+        })
+    }
+
+    fn sent(out: &Outputs) -> Vec<Value> {
+        out.send
+            .iter()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect()
+    }
+
+    fn text(c: &mut HaClient, v: Value, now_ms: u64) -> Outputs {
+        let mut out = Outputs::default();
+        let s = v.to_string();
+        c.handle(Input::Text { text: &s, now_ms }, &mut out);
+        out
+    }
+
+    fn input(c: &mut HaClient, i: Input<'_>) -> Outputs {
+        let mut out = Outputs::default();
+        c.handle(i, &mut out);
+        out
+    }
+
+    /// Drives a fresh client to `Connected` at time `now`.
+    fn connected(now: u64) -> HaClient {
+        let mut c = client();
+        let mut out = Outputs::default();
+        c.start(now, &mut out);
+        input(&mut c, Input::Opened { now_ms: now });
+        text(
+            &mut c,
+            json!({"type":"auth_required","ha_version":"2026.11.0"}),
+            now,
+        );
+        text(
+            &mut c,
+            json!({"type":"auth_ok","ha_version":"2026.11.0"}),
+            now,
+        );
+        c
+    }
+
+    fn toggle_cmd() -> Command {
+        Command::CallService {
+            domain: "light".into(),
+            service: "turn_on".into(),
+            target: EntityRef::new(SourceId(0), "light.demo"),
+            data: vec![],
+            optimistic: None,
+        }
+    }
+
+    #[test]
+    fn token_debug_is_redacted() {
+        assert_eq!(format!("{:?}", Token::new("abc")), "Token(***)");
+    }
+
+    #[test]
+    fn happy_path_auth_subscribe_config() {
+        let mut c = client();
+        let mut out = Outputs::default();
+        c.start(100, &mut out);
+        assert_eq!(out.open_socket_at_ms, Some(100));
+        assert_eq!(out.state, Some(ConnectionState::Connecting));
+
+        let out = input(&mut c, Input::Opened { now_ms: 110 });
+        assert!(out.send.is_empty());
+
+        let out = text(
+            &mut c,
+            json!({"type":"auth_required","ha_version":"2026.11.0"}),
+            120,
+        );
+        assert_eq!(
+            sent(&out),
+            vec![json!({"type":"auth","access_token":"secret-token"})]
+        );
+
+        let out = text(
+            &mut c,
+            json!({"type":"auth_ok","ha_version":"2026.11.0"}),
+            130,
+        );
+        assert_eq!(
+            sent(&out),
+            vec![
+                json!({"id":1,"type":"subscribe_entities"}),
+                json!({"id":2,"type":"get_config"})
+            ]
+        );
+        assert_eq!(out.state, Some(ConnectionState::Connected));
+
+        let out = text(
+            &mut c,
+            json!({"id":2,"type":"result","success":true,"result":{"latitude":1.0,"longitude":2.0,"time_zone":"UTC","version":"x"}}),
+            140,
+        );
+        assert_eq!(out.core_config.as_ref().unwrap().latitude, 1.0);
+    }
+
+    #[test]
+    fn first_event_marks_snapshot_complete() {
+        let mut c = connected(0);
+        let out = text(
+            &mut c,
+            json!({"id":1,"type":"event","event":{"a":{"light.demo":{"s":"off","a":{},"lc":1.0}}}}),
+            10,
+        );
+        assert!(out.snapshot_complete);
+        assert!(matches!(&out.diffs[..], [EntityDiff::Add { .. }]));
+        let out = text(
+            &mut c,
+            json!({"id":1,"type":"event","event":{"c":{"light.demo":{"+":{"s":"on","lc":2.0}}}}}),
+            20,
+        );
+        assert!(!out.snapshot_complete);
+        assert_eq!(out.diffs.len(), 1);
+    }
+
+    #[test]
+    fn events_for_other_subscriptions_are_ignored() {
+        let mut c = connected(0);
+        let out = text(
+            &mut c,
+            json!({"id":77,"type":"event","event":{"a":{"light.x":{"s":"on","lc":1.0}}}}),
+            10,
+        );
+        assert!(out.diffs.is_empty());
+        assert!(!out.snapshot_complete);
+    }
+
+    #[test]
+    fn auth_invalid_no_reconnect() {
+        let mut c = client();
+        let mut out = Outputs::default();
+        c.start(0, &mut out);
+        input(&mut c, Input::Opened { now_ms: 0 });
+        text(&mut c, json!({"type":"auth_required"}), 0);
+        let out = text(&mut c, json!({"type":"auth_invalid","message":"bad"}), 0);
+        assert_eq!(out.state, Some(ConnectionState::AuthFailed));
+        assert!(out.close_socket);
+        let out = input(&mut c, Input::Closed { now_ms: 10 });
+        assert_eq!(out.open_socket_at_ms, None);
+        assert_eq!(out.state, None, "AuthFailed is reported once");
+        let out = input(&mut c, Input::Tick { now_ms: 100_000 });
+        assert_eq!(out.open_socket_at_ms, None);
+        assert!(out.send.is_empty());
+    }
+
+    #[test]
+    fn close_triggers_backoff_1s_2s_4s_capped_30s() {
+        let mut c = client();
+        let mut out = Outputs::default();
+        c.start(0, &mut out);
+        let mut now = 0;
+        for (attempt, nominal) in [1000u64, 2000, 4000, 8000, 16000, 30000, 30000]
+            .into_iter()
+            .enumerate()
+        {
+            input(&mut c, Input::Opened { now_ms: now });
+            let out = input(&mut c, Input::Closed { now_ms: now });
+            let at = out.open_socket_at_ms.unwrap();
+            let delay = at - now;
+            assert!(
+                (nominal * 8 / 10..=nominal * 12 / 10).contains(&delay),
+                "attempt {attempt}: {delay}"
+            );
+            assert_eq!(
+                out.state,
+                Some(ConnectionState::Reconnecting {
+                    attempt: attempt as u32 + 1,
+                    retry_in_ms: delay as u32
+                })
+            );
+            now = at;
+        }
+    }
+
+    #[test]
+    fn backoff_resets_after_auth_ok() {
+        let mut c = client();
+        let mut out = Outputs::default();
+        c.start(0, &mut out);
+        for _ in 0..4 {
+            input(&mut c, Input::Opened { now_ms: 0 });
+            input(&mut c, Input::Closed { now_ms: 0 });
+        }
+        input(&mut c, Input::Opened { now_ms: 0 });
+        text(&mut c, json!({"type":"auth_required"}), 0);
+        text(&mut c, json!({"type":"auth_ok"}), 0);
+        let out = input(&mut c, Input::Closed { now_ms: 1000 });
+        assert!(out.open_socket_at_ms.unwrap() - 1000 <= 1200);
+        assert!(matches!(
+            out.state,
+            Some(ConnectionState::Reconnecting { attempt: 1, .. })
+        ));
+    }
+
+    #[test]
+    fn resubscribe_after_reconnect_starts_new_snapshot() {
+        let mut c = connected(0);
+        text(&mut c, json!({"id":1,"type":"event","event":{"a":{}}}), 1);
+        input(&mut c, Input::Closed { now_ms: 2 });
+        input(&mut c, Input::Opened { now_ms: 2000 });
+        text(&mut c, json!({"type":"auth_required"}), 2000);
+        let out = text(&mut c, json!({"type":"auth_ok"}), 2000);
+        assert_eq!(
+            sent(&out)[0],
+            json!({"id":1,"type":"subscribe_entities"}),
+            "ids restart per session"
+        );
+        let out = text(
+            &mut c,
+            json!({"id":1,"type":"event","event":{"a":{"light.demo":{"s":"on","lc":1.0}}}}),
+            2001,
+        );
+        assert!(out.snapshot_complete);
+    }
+
+    #[test]
+    fn command_sends_call_service_and_maps_result() {
+        let mut c = connected(0);
+        let cmd = toggle_cmd();
+        let out = input(
+            &mut c,
+            Input::Command {
+                id: CommandId(9),
+                cmd: &cmd,
+                now_ms: 5,
+            },
+        );
+        let msg = &sent(&out)[0];
+        assert_eq!(msg["type"], "call_service");
+        assert_eq!(msg["target"]["entity_id"], "light.demo");
+        let ha_id = msg["id"].as_u64().unwrap();
+        assert!(ha_id > 2, "ids are monotonic within the session");
+        let out = text(
+            &mut c,
+            json!({"id":ha_id,"type":"result","success":true,"result":{}}),
+            6,
+        );
+        assert_eq!(out.results, vec![(CommandId(9), CommandOutcome::Ok)]);
+        let out = input(
+            &mut c,
+            Input::Command {
+                id: CommandId(10),
+                cmd: &cmd,
+                now_ms: 7,
+            },
+        );
+        assert!(sent(&out)[0]["id"].as_u64().unwrap() > ha_id);
+    }
+
+    #[test]
+    fn command_error_result() {
+        let mut c = connected(0);
+        let cmd = toggle_cmd();
+        let out = input(
+            &mut c,
+            Input::Command {
+                id: CommandId(1),
+                cmd: &cmd,
+                now_ms: 5,
+            },
+        );
+        let ha_id = sent(&out)[0]["id"].as_u64().unwrap();
+        let out = text(
+            &mut c,
+            json!({"id":ha_id,"type":"result","success":false,"error":{"code":"home_assistant_error","message":"no"}}),
+            6,
+        );
+        assert_eq!(
+            out.results,
+            vec![(
+                CommandId(1),
+                CommandOutcome::Err {
+                    code: "home_assistant_error".into(),
+                    message: "no".into()
+                }
+            )]
+        );
+    }
+
+    #[test]
+    fn command_while_disconnected_errors() {
+        let mut c = client();
+        let cmd = toggle_cmd();
+        let out = input(
+            &mut c,
+            Input::Command {
+                id: CommandId(3),
+                cmd: &cmd,
+                now_ms: 0,
+            },
+        );
+        assert!(out.send.is_empty());
+        assert!(
+            matches!(&out.results[..], [(CommandId(3), CommandOutcome::Err { code, .. })] if &**code == "not_connected")
+        );
+    }
+
+    #[test]
+    fn pending_commands_fail_on_close() {
+        let mut c = connected(0);
+        let cmd = toggle_cmd();
+        input(
+            &mut c,
+            Input::Command {
+                id: CommandId(1),
+                cmd: &cmd,
+                now_ms: 1,
+            },
+        );
+        input(
+            &mut c,
+            Input::Command {
+                id: CommandId(2),
+                cmd: &cmd,
+                now_ms: 1,
+            },
+        );
+        let out = input(&mut c, Input::Closed { now_ms: 2 });
+        let mut ids: Vec<u32> = out.results.iter().map(|(id, _)| id.0).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, [1, 2]);
+        assert!(out.results.iter().all(
+            |(_, o)| matches!(o, CommandOutcome::Err { code, .. } if &**code == "disconnected")
+        ));
+    }
+
+    #[test]
+    fn pings_every_30s_and_two_missed_pongs_close_socket() {
+        let mut c = connected(0);
+        assert!(
+            input(&mut c, Input::Tick { now_ms: 29_999 })
+                .send
+                .is_empty()
+        );
+        let out = input(&mut c, Input::Tick { now_ms: 30_000 });
+        let ping = &sent(&out)[0];
+        assert_eq!(ping["type"], "ping");
+        let out = input(&mut c, Input::Tick { now_ms: 60_000 });
+        assert_eq!(sent(&out)[0]["type"], "ping");
+        assert!(!out.close_socket);
+        let out = input(&mut c, Input::Tick { now_ms: 90_000 });
+        assert!(out.close_socket);
+    }
+
+    #[test]
+    fn pong_keeps_connection_alive() {
+        let mut c = connected(0);
+        for k in 1..=5u64 {
+            let out = input(&mut c, Input::Tick { now_ms: k * 30_000 });
+            let id = sent(&out)[0]["id"].as_u64().unwrap();
+            let out = text(&mut c, json!({"id":id,"type":"pong"}), k * 30_000 + 5);
+            assert!(!out.close_socket);
+        }
+    }
+
+    #[test]
+    fn tick_before_reconnect_time_does_not_reopen() {
+        let mut c = connected(0);
+        let out = input(&mut c, Input::Closed { now_ms: 0 });
+        let at = out.open_socket_at_ms.unwrap();
+        // The I/O layer owns the timer; ticks must not re-request opening.
+        assert_eq!(
+            input(&mut c, Input::Tick { now_ms: at - 1 }).open_socket_at_ms,
+            None
+        );
+    }
+
+    #[test]
+    fn garbage_frame_is_ignored() {
+        let mut c = connected(0);
+        let mut out = Outputs::default();
+        c.handle(
+            Input::Text {
+                text: "{not json",
+                now_ms: 1,
+            },
+            &mut out,
+        );
+        assert!(out.send.is_empty() && out.diffs.is_empty() && out.state.is_none());
+    }
+
+    #[test]
+    fn outputs_clear_resets_everything() {
+        let mut c = connected(0);
+        let mut out = Outputs::default();
+        c.handle(Input::Tick { now_ms: 30_000 }, &mut out);
+        out.clear();
+        assert!(
+            out.send.is_empty()
+                && out.state.is_none()
+                && !out.close_socket
+                && out.open_socket_at_ms.is_none()
+        );
+    }
+}

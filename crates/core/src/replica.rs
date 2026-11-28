@@ -1,0 +1,634 @@
+//! Client replica: the only state the UI reads. Applies server messages and overlays
+//! optimistic command results until the server confirms or rejects them.
+
+use std::sync::Arc;
+
+use floorlight_protocol::{
+    ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, EntityDiff, EntityRef,
+    EntityState, OptimisticPatch, ServerMsg,
+};
+
+use crate::cache::{EntityCache, EntityKey, set_attr};
+
+/// A pending command without confirmation is reverted after this time.
+pub const COMMAND_TIMEOUT_MS: u64 = 5_000;
+
+/// How many superseded in-flight commands per entity are remembered (rapid re-taps).
+const MAX_SUPERSEDED: usize = 4;
+
+/// The newest pending command for one entity.
+#[derive(Debug)]
+struct Pending {
+    key: EntityKey,
+    cmd: CommandId,
+    deadline_ms: u64,
+    /// Older commands for the same entity that are still in flight, with the state they
+    /// would produce. Their confirmations are absorbed instead of flickering through.
+    superseded: [Option<(CommandId, Arc<str>)>; MAX_SUPERSEDED],
+}
+
+/// The client-side view of all entities.
+///
+/// Rules:
+/// - each entity has at most one optimistic overlay; a newer command replaces it;
+/// - **confirm**: a state equal to the overlay drops it; no redraw unless the view changed;
+/// - **take over**: a different state drops the overlay and marks the entity dirty;
+/// - **revert**: an error result, a timeout or a non-connected state drops the overlay.
+#[derive(Debug)]
+pub struct Replica {
+    cache: EntityCache,
+    overlays: Vec<Option<EntityState>>,
+    pending: Vec<Pending>,
+    dirty: Vec<u64>,
+    connection: ConnectionState,
+    next_cmd: u32,
+    scratch: Vec<EntityKey>,
+}
+
+impl Default for Replica {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Replica {
+    pub fn new() -> Self {
+        Self {
+            cache: EntityCache::new(),
+            overlays: Vec::new(),
+            pending: Vec::new(),
+            dirty: Vec::new(),
+            connection: ConnectionState::Connecting,
+            next_cmd: 1,
+            scratch: Vec::new(),
+        }
+    }
+
+    /// Applies one message from the core or hub.
+    pub fn apply(&mut self, msg: &ServerMsg, _now_ms: u64) {
+        match msg {
+            ServerMsg::Hello { .. } | ServerMsg::HouseRevision { .. } => {}
+            ServerMsg::ConnectionState(state) => {
+                self.connection = *state;
+                if *state != ConnectionState::Connected {
+                    while !self.pending.is_empty() {
+                        self.revert(self.pending.len() - 1);
+                    }
+                }
+            }
+            ServerMsg::CommandResult { id, outcome } => {
+                if let CommandOutcome::Err { .. } = outcome {
+                    if let Some(i) = self.pending.iter().position(|p| p.cmd == *id) {
+                        self.revert(i);
+                    } else {
+                        for p in &mut self.pending {
+                            for slot in &mut p.superseded {
+                                if slot.as_ref().is_some_and(|(c, _)| c == id) {
+                                    *slot = None;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ServerMsg::Snapshot { entities } => {
+                let mut changed = std::mem::take(&mut self.scratch);
+                changed.clear();
+                self.cache.replace_all(entities, &mut changed);
+                for &key in &changed {
+                    match self.cache.get(key).map(|s| s.state.clone()) {
+                        Some(state) => self.reconcile(key, Some(&state)),
+                        None => self.removed(key),
+                    }
+                }
+                self.scratch = changed;
+            }
+            ServerMsg::EntityDelta(diffs) => {
+                for diff in diffs {
+                    let Some(key) = self.cache.apply(diff) else {
+                        continue;
+                    };
+                    match diff {
+                        EntityDiff::Add { state, .. } => self.reconcile(key, Some(&state.state)),
+                        EntityDiff::Change { state, .. } => self.reconcile(key, state.as_ref()),
+                        EntityDiff::Remove { .. } => self.removed(key),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Records a command, applies its optimistic patch at once and returns the message to
+    /// send.
+    pub fn command(&mut self, cmd: Command, now_ms: u64) -> ClientMsg {
+        let id = CommandId(self.next_cmd);
+        self.next_cmd = self.next_cmd.wrapping_add(1).max(1);
+        let Command::CallService {
+            target, optimistic, ..
+        } = &cmd;
+        if let Some(patch) = optimistic
+            && let Some(key) = self.cache.key_of(target)
+            && let Some(base) = self.view_by_key(key)
+        {
+            let view = patched(base, patch);
+            let deadline_ms = now_ms + COMMAND_TIMEOUT_MS;
+            if let Some(p) = self.pending.iter_mut().find(|p| p.key == key) {
+                let older = self.overlays[key.index()]
+                    .as_ref()
+                    .map(|o| (p.cmd, o.state.clone()));
+                p.superseded.rotate_right(1);
+                p.superseded[0] = older;
+                p.cmd = id;
+                p.deadline_ms = deadline_ms;
+            } else {
+                self.pending.push(Pending {
+                    key,
+                    cmd: id,
+                    deadline_ms,
+                    superseded: Default::default(),
+                });
+            }
+            if self.overlays.len() <= key.index() {
+                self.overlays.resize(key.index() + 1, None);
+            }
+            self.overlays[key.index()] = Some(view);
+            self.mark(key);
+        }
+        ClientMsg::Command { id, cmd }
+    }
+
+    /// Reverts pending commands whose deadline has passed.
+    pub fn tick(&mut self, now_ms: u64) {
+        let mut i = self.pending.len();
+        while i > 0 {
+            i -= 1;
+            if self.pending[i].deadline_ms <= now_ms {
+                self.revert(i);
+            }
+        }
+    }
+
+    /// The state the UI shows: the optimistic overlay while pending, else the confirmed one.
+    pub fn view(&self, id: &EntityRef) -> Option<&EntityState> {
+        self.view_by_key(self.cache.key_of(id)?)
+    }
+
+    pub fn view_by_key(&self, key: EntityKey) -> Option<&EntityState> {
+        self.overlays
+            .get(key.index())
+            .and_then(Option::as_ref)
+            .or_else(|| self.cache.get(key))
+    }
+
+    pub fn key_of(&self, id: &EntityRef) -> Option<EntityKey> {
+        self.cache.key_of(id)
+    }
+
+    pub fn id_of(&self, key: EntityKey) -> Option<&EntityRef> {
+        self.cache.id_of(key)
+    }
+
+    pub fn connection(&self) -> ConnectionState {
+        self.connection
+    }
+
+    pub fn is_pending(&self, key: EntityKey) -> bool {
+        self.pending.iter().any(|p| p.key == key)
+    }
+
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// The earliest pending deadline, so the caller knows when to tick next.
+    pub fn next_deadline_ms(&self) -> Option<u64> {
+        self.pending.iter().map(|p| p.deadline_ms).min()
+    }
+
+    /// Appends every key whose view changed since the last drain, in key order, and clears
+    /// the set. Reuses the caller's buffer.
+    pub fn drain_dirty(&mut self, out: &mut Vec<EntityKey>) {
+        for (w, bits) in self.dirty.iter_mut().enumerate() {
+            let mut b = *bits;
+            while b != 0 {
+                let bit = b.trailing_zeros();
+                out.push(EntityKey((w as u32) * 64 + bit));
+                b &= b - 1;
+            }
+            *bits = 0;
+        }
+    }
+
+    fn mark(&mut self, key: EntityKey) {
+        let word = key.index() / 64;
+        if self.dirty.len() <= word {
+            self.dirty.resize(word + 1, 0);
+        }
+        self.dirty[word] |= 1 << (key.index() % 64);
+    }
+
+    /// The confirmed state of `key` changed; `state` is the state the change carried.
+    fn reconcile(&mut self, key: EntityKey, state: Option<&Arc<str>>) {
+        let Some(i) = self.pending.iter().position(|p| p.key == key) else {
+            self.mark(key);
+            return;
+        };
+        // An attribute-only change keeps the overlay.
+        let Some(state) = state else { return };
+        let overlay = self.overlays[key.index()].as_ref();
+        if overlay.is_some_and(|o| o.state == *state) {
+            let same = match (overlay, self.cache.get(key)) {
+                (Some(o), Some(c)) => o.state == c.state && o.attributes == c.attributes,
+                _ => false,
+            };
+            self.pending.swap_remove(i);
+            self.overlays[key.index()] = None;
+            if !same {
+                self.mark(key);
+            }
+        } else if let Some(slot) = self.pending[i]
+            .superseded
+            .iter_mut()
+            .find(|s| s.as_ref().is_some_and(|(_, st)| st == state))
+        {
+            // The confirmation of an older command: absorb it, keep showing the newest.
+            *slot = None;
+        } else {
+            self.pending.swap_remove(i);
+            self.overlays[key.index()] = None;
+            self.mark(key);
+        }
+    }
+
+    fn removed(&mut self, key: EntityKey) {
+        if let Some(i) = self.pending.iter().position(|p| p.key == key) {
+            self.pending.swap_remove(i);
+        }
+        if let Some(o) = self.overlays.get_mut(key.index()) {
+            *o = None;
+        }
+        self.mark(key);
+    }
+
+    fn revert(&mut self, i: usize) {
+        let p = self.pending.swap_remove(i);
+        self.overlays[p.key.index()] = None;
+        self.mark(p.key);
+    }
+}
+
+fn patched(base: &EntityState, patch: &OptimisticPatch) -> EntityState {
+    let mut view = base.clone();
+    if let Some(state) = &patch.state {
+        view.state = state.clone();
+    }
+    for (k, v) in &patch.set_attrs {
+        set_attr(&mut view.attributes, k, v);
+    }
+    view
+}
+
+/// A toggle command for an on/off entity (`light.*`, `switch.*`), relative to the current
+/// view, so a second tap while the first is pending toggles back.
+/// Returns `None` for unknown entities and states other than `on` / `off`.
+pub fn toggle_light(replica: &Replica, id: &EntityRef) -> Option<Command> {
+    let (service, next) = match &*replica.view(id)?.state {
+        "on" => ("turn_off", "off"),
+        "off" => ("turn_on", "on"),
+        _ => return None,
+    };
+    Some(Command::CallService {
+        domain: id.domain().into(),
+        service: service.into(),
+        target: id.clone(),
+        data: Vec::new(),
+        optimistic: Some(OptimisticPatch {
+            state: Some(Arc::from(next)),
+            set_attrs: Vec::new(),
+        }),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use floorlight_protocol::{
+        ClientMsg, CommandOutcome, ConnectionState, EntityDiff, EntityRef, EntityState, ServerMsg,
+        SourceId,
+    };
+
+    use super::*;
+
+    fn r(id: &str) -> EntityRef {
+        EntityRef::new(SourceId(0), id)
+    }
+
+    fn st(state: &str) -> EntityState {
+        EntityState {
+            state: state.into(),
+            attributes: vec![],
+            last_changed: 0.0,
+            last_updated: 0.0,
+        }
+    }
+
+    fn delta(id: &str, state: &str) -> ServerMsg {
+        ServerMsg::EntityDelta(vec![EntityDiff::Change {
+            id: r(id),
+            state: Some(Arc::from(state)),
+            set_attrs: vec![],
+            remove_attrs: vec![],
+            last_changed: Some(1.0),
+            last_updated: Some(1.0),
+        }])
+    }
+
+    /// A connected replica with `light.a` = "off".
+    fn replica() -> Replica {
+        let mut rep = Replica::new();
+        rep.apply(&ServerMsg::ConnectionState(ConnectionState::Connected), 0);
+        rep.apply(
+            &ServerMsg::Snapshot {
+                entities: vec![(r("light.a"), st("off"))],
+            },
+            0,
+        );
+        rep.drain_dirty(&mut Vec::new());
+        rep
+    }
+
+    fn view(rep: &Replica) -> &str {
+        &rep.view(&r("light.a")).unwrap().state
+    }
+
+    fn dirty(rep: &mut Replica) -> Vec<EntityKey> {
+        let mut out = Vec::new();
+        rep.drain_dirty(&mut out);
+        out
+    }
+
+    fn toggle(rep: &mut Replica, now: u64) -> CommandId {
+        let cmd = toggle_light(rep, &r("light.a")).unwrap();
+        match rep.command(cmd, now) {
+            ClientMsg::Command { id, .. } => id,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn snapshot_marks_dirty() {
+        let mut rep = Replica::new();
+        rep.apply(
+            &ServerMsg::Snapshot {
+                entities: vec![(r("light.a"), st("off"))],
+            },
+            0,
+        );
+        assert_eq!(dirty(&mut rep), vec![rep.key_of(&r("light.a")).unwrap()]);
+        assert!(dirty(&mut rep).is_empty());
+    }
+
+    #[test]
+    fn optimistic_applies_immediately() {
+        let mut rep = replica();
+        let key = rep.key_of(&r("light.a")).unwrap();
+        toggle(&mut rep, 0);
+        assert_eq!(view(&rep), "on");
+        assert_eq!(dirty(&mut rep), vec![key]);
+        assert!(rep.is_pending(key));
+    }
+
+    #[test]
+    fn command_message_carries_service() {
+        let rep = replica();
+        let cmd = toggle_light(&rep, &r("light.a")).unwrap();
+        let Command::CallService {
+            domain,
+            service,
+            optimistic,
+            ..
+        } = &cmd;
+        assert_eq!((&**domain, &**service), ("light", "turn_on"));
+        assert_eq!(optimistic.as_ref().unwrap().state.as_deref(), Some("on"));
+    }
+
+    #[test]
+    fn command_ids_are_unique() {
+        let mut rep = replica();
+        let a = toggle(&mut rep, 0);
+        let b = toggle(&mut rep, 0);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn confirm_keeps_view_and_not_dirty() {
+        let mut rep = replica();
+        let key = rep.key_of(&r("light.a")).unwrap();
+        toggle(&mut rep, 0);
+        dirty(&mut rep);
+        rep.apply(&delta("light.a", "on"), 100);
+        assert_eq!(view(&rep), "on");
+        assert!(dirty(&mut rep).is_empty());
+        assert!(!rep.is_pending(key));
+    }
+
+    #[test]
+    fn ok_result_alone_keeps_overlay() {
+        let mut rep = replica();
+        let id = toggle(&mut rep, 0);
+        dirty(&mut rep);
+        rep.apply(
+            &ServerMsg::CommandResult {
+                id,
+                outcome: CommandOutcome::Ok,
+            },
+            50,
+        );
+        assert_eq!(view(&rep), "on");
+        assert!(dirty(&mut rep).is_empty());
+    }
+
+    #[test]
+    fn error_reverts() {
+        let mut rep = replica();
+        let key = rep.key_of(&r("light.a")).unwrap();
+        let id = toggle(&mut rep, 0);
+        dirty(&mut rep);
+        let err = CommandOutcome::Err {
+            code: "home_assistant_error".into(),
+            message: "x".into(),
+        };
+        rep.apply(&ServerMsg::CommandResult { id, outcome: err }, 50);
+        assert_eq!(view(&rep), "off");
+        assert_eq!(dirty(&mut rep), vec![key]);
+    }
+
+    #[test]
+    fn timeout_reverts_after_5000ms() {
+        let mut rep = replica();
+        toggle(&mut rep, 1000);
+        dirty(&mut rep);
+        rep.tick(1000 + COMMAND_TIMEOUT_MS - 1);
+        assert_eq!(view(&rep), "on");
+        assert!(dirty(&mut rep).is_empty());
+        rep.tick(1000 + COMMAND_TIMEOUT_MS);
+        assert_eq!(view(&rep), "off");
+        assert_eq!(dirty(&mut rep).len(), 1);
+    }
+
+    #[test]
+    fn foreign_change_takes_over() {
+        let mut rep = replica();
+        let key = rep.key_of(&r("light.a")).unwrap();
+        toggle(&mut rep, 0);
+        dirty(&mut rep);
+        rep.apply(&delta("light.a", "unavailable"), 10);
+        assert_eq!(view(&rep), "unavailable");
+        assert!(!rep.is_pending(key));
+        assert_eq!(dirty(&mut rep), vec![key]);
+    }
+
+    #[test]
+    fn attribute_only_change_keeps_overlay() {
+        let mut rep = replica();
+        let key = rep.key_of(&r("light.a")).unwrap();
+        toggle(&mut rep, 0);
+        dirty(&mut rep);
+        rep.apply(
+            &ServerMsg::EntityDelta(vec![EntityDiff::Change {
+                id: r("light.a"),
+                state: None,
+                set_attrs: vec![("friendly_name".into(), floorlight_protocol::AttrValue::Null)],
+                remove_attrs: vec![],
+                last_changed: None,
+                last_updated: Some(2.0),
+            }]),
+            10,
+        );
+        assert_eq!(view(&rep), "on");
+        assert!(rep.is_pending(key));
+    }
+
+    #[test]
+    fn double_tap_toggles_from_optimistic_state() {
+        let mut rep = replica();
+        toggle(&mut rep, 0);
+        let second = toggle_light(&rep, &r("light.a")).unwrap();
+        let Command::CallService {
+            service,
+            optimistic,
+            ..
+        } = &second;
+        assert_eq!(&**service, "turn_off");
+        assert_eq!(optimistic.as_ref().unwrap().state.as_deref(), Some("off"));
+        rep.command(second, 10);
+        assert_eq!(view(&rep), "off");
+    }
+
+    #[test]
+    fn double_tap_confirmations_do_not_flicker() {
+        let mut rep = replica();
+        let key = rep.key_of(&r("light.a")).unwrap();
+        toggle(&mut rep, 0); // optimistic on
+        toggle(&mut rep, 10); // optimistic off
+        dirty(&mut rep);
+        // HA executes turn_on first: the intermediate "on" must not show.
+        rep.apply(&delta("light.a", "on"), 100);
+        assert_eq!(view(&rep), "off");
+        assert!(dirty(&mut rep).is_empty());
+        assert!(rep.is_pending(key));
+        // Then turn_off: confirms the newest command.
+        rep.apply(&delta("light.a", "off"), 150);
+        assert_eq!(view(&rep), "off");
+        assert!(dirty(&mut rep).is_empty());
+        assert!(!rep.is_pending(key));
+    }
+
+    #[test]
+    fn superseded_command_error_keeps_newest_overlay() {
+        let mut rep = replica();
+        let first = toggle(&mut rep, 0);
+        toggle(&mut rep, 10);
+        dirty(&mut rep);
+        let err = CommandOutcome::Err {
+            code: "e".into(),
+            message: "m".into(),
+        };
+        rep.apply(
+            &ServerMsg::CommandResult {
+                id: first,
+                outcome: err,
+            },
+            20,
+        );
+        assert_eq!(view(&rep), "off");
+        assert!(rep.is_pending(rep.key_of(&r("light.a")).unwrap()));
+        // the superseded "on" is no longer tolerated: a real "on" now takes over
+        rep.apply(&delta("light.a", "on"), 30);
+        assert_eq!(view(&rep), "on");
+    }
+
+    #[test]
+    fn disconnect_reverts_pending() {
+        let mut rep = replica();
+        toggle(&mut rep, 0);
+        dirty(&mut rep);
+        rep.apply(
+            &ServerMsg::ConnectionState(ConnectionState::Reconnecting {
+                attempt: 1,
+                retry_in_ms: 1000,
+            }),
+            10,
+        );
+        assert_eq!(view(&rep), "off");
+        assert_eq!(dirty(&mut rep).len(), 1);
+        assert_eq!(
+            rep.connection(),
+            ConnectionState::Reconnecting {
+                attempt: 1,
+                retry_in_ms: 1000
+            }
+        );
+    }
+
+    #[test]
+    fn resync_snapshot_reconciles_pending() {
+        let mut rep = replica();
+        let key = rep.key_of(&r("light.a")).unwrap();
+        toggle(&mut rep, 0);
+        dirty(&mut rep);
+        rep.apply(
+            &ServerMsg::Snapshot {
+                entities: vec![(r("light.a"), st("on"))],
+            },
+            10,
+        );
+        assert_eq!(view(&rep), "on");
+        assert!(!rep.is_pending(key));
+        assert!(
+            dirty(&mut rep).is_empty(),
+            "snapshot equal to the optimistic view is not a change"
+        );
+    }
+
+    #[test]
+    fn removed_entity_drops_overlay() {
+        let mut rep = replica();
+        toggle(&mut rep, 0);
+        rep.apply(
+            &ServerMsg::EntityDelta(vec![EntityDiff::Remove { id: r("light.a") }]),
+            10,
+        );
+        assert!(rep.view(&r("light.a")).is_none());
+        rep.tick(COMMAND_TIMEOUT_MS * 2); // must not panic
+    }
+
+    #[test]
+    fn toggle_unavailable_or_unknown_is_none() {
+        let mut rep = replica();
+        rep.apply(&delta("light.a", "unavailable"), 0);
+        assert!(toggle_light(&rep, &r("light.a")).is_none());
+        assert!(toggle_light(&rep, &r("light.missing")).is_none());
+    }
+}

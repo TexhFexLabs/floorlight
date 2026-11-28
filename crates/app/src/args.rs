@@ -1,0 +1,122 @@
+//! Command line: a hand-rolled parser for a handful of flags (no `clap`, ADR 0031 add. 1).
+
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BenchScenario {
+    Idle,
+    Orbit,
+    Toggle,
+    Startup,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Role {
+    /// App and core in one process (the only role in phase 1).
+    #[default]
+    Standalone,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Args {
+    pub house: Option<PathBuf>,
+    pub bench: Option<BenchScenario>,
+    pub role: Role,
+    pub ha_url: Option<String>,
+}
+
+pub const USAGE: &str = "usage: floorlight [--house <file.ron>] [--ha-url <ws(s)://host:port/api/websocket>] \
+[--role standalone] [--bench idle|orbit|toggle|startup]";
+
+/// Parses the arguments after the program name.
+pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
+    let mut args = Args::default();
+    let mut it = it.peekable();
+    while let Some(flag) = it.next() {
+        let mut value = |name: &str| {
+            it.next()
+                .ok_or_else(|| format!("{name} needs a value\n{USAGE}"))
+        };
+        match flag.as_str() {
+            "--house" => args.house = Some(PathBuf::from(value("--house")?)),
+            "--ha-url" => {
+                let url = value("--ha-url")?;
+                if !(url.starts_with("ws://") || url.starts_with("wss://")) {
+                    return Err(format!(
+                        "--ha-url must start with ws:// or wss://, got `{url}`"
+                    ));
+                }
+                args.ha_url = Some(url);
+            }
+            "--role" => {
+                args.role = match value("--role")?.as_str() {
+                    "standalone" => Role::Standalone,
+                    other => {
+                        return Err(format!(
+                            "unknown role `{other}` (only `standalone` exists for now)"
+                        ));
+                    }
+                }
+            }
+            "--bench" => {
+                args.bench = Some(match value("--bench")?.as_str() {
+                    "idle" => BenchScenario::Idle,
+                    "orbit" => BenchScenario::Orbit,
+                    "toggle" => BenchScenario::Toggle,
+                    "startup" => BenchScenario::Startup,
+                    other => return Err(format!("unknown bench scenario `{other}`")),
+                })
+            }
+            "-h" | "--help" => return Err(USAGE.to_string()),
+            other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
+        }
+    }
+    Ok(args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(s: &[&str]) -> Result<Args, String> {
+        parse_args(s.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn empty_is_default() {
+        assert_eq!(parse(&[]).unwrap(), Args::default());
+    }
+
+    #[test]
+    fn all_flags() {
+        let a = parse(&[
+            "--house",
+            "h.ron",
+            "--bench",
+            "orbit",
+            "--role",
+            "standalone",
+            "--ha-url",
+            "wss://ha:8123/api/websocket",
+        ])
+        .unwrap();
+        assert_eq!(a.house, Some(PathBuf::from("h.ron")));
+        assert_eq!(a.bench, Some(BenchScenario::Orbit));
+        assert_eq!(a.role, Role::Standalone);
+        assert_eq!(a.ha_url.as_deref(), Some("wss://ha:8123/api/websocket"));
+    }
+
+    #[test]
+    fn parse_args_rejects_unknown_flag() {
+        let e = parse(&["--frobnicate"]).unwrap_err();
+        assert!(e.contains("--frobnicate") && e.contains("usage"));
+    }
+
+    #[test]
+    fn rejects_bad_values() {
+        assert!(parse(&["--house"]).unwrap_err().contains("needs a value"));
+        assert!(parse(&["--bench", "fast"]).is_err());
+        assert!(parse(&["--role", "hub"]).is_err());
+        assert!(parse(&["--ha-url", "http://ha"]).is_err());
+    }
+}

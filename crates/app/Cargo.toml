@@ -8,6 +8,10 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[lib]
+name = "floorlight_app"
+path = "src/lib.rs"
+
 [[bin]]
 name = "floorlight"
 path = "src/main.rs"
@@ -21,6 +25,11 @@ floorlight-render.workspace = true
 floorlight-ui.workspace = true
 floorlight-sources.workspace = true
 floorlight-hub.workspace = true
+etcetera.workspace = true
+glam = { workspace = true, features = ["std"] }
+serde = { workspace = true, features = ["std", "derive"] }
+thiserror = { workspace = true, features = ["std"] }
+toml = { workspace = true, features = ["std", "parse", "serde"] }
 
 [lints]
 workspace = true

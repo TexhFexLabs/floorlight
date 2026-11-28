@@ -1,0 +1,7 @@
+//! floorlight native binary: roles, event loop, I/O thread, config.
+
+pub mod args;
+pub mod credentials;
+pub mod mem;
+pub mod paths;
+pub mod state;

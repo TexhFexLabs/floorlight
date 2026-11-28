@@ -1,0 +1,1 @@
+{"id":1,"type":"event","event":{"c":{"light.kitchen":{"+":{"s":"off","c":"01JD0000000000000000000002","lc":1764345700.0},"-":{"a":["brightness","hs_color"]}},"switch.fan":{"+":{"a":{"percentage":50},"c":"01JD0000000000000000000003","lu":1764345800.0}}}}}

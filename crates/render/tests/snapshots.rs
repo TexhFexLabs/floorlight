@@ -1,0 +1,105 @@
+//! Headless render snapshots of the example houses (P1.6.4).
+
+use floorlight_house::{HouseGeometry, build_geometry, from_ron_str};
+use floorlight_render::offscreen::*;
+use floorlight_render::*;
+use glam::Vec3;
+use image::RgbaImage;
+
+const SIZE: (u32, u32) = (800, 600);
+
+fn render(name: &str) -> (GpuContext, RgbaImage) {
+    let path = format!(
+        "{}/../../examples/houses/{name}.ron",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let house = from_ron_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let geo = build_geometry(&house).unwrap();
+    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    r.set_house(&gpu, &geo, &object_instances(&house, &palette));
+    let (min, max) = bounds(&geo);
+    let img = render_offscreen(&gpu, &mut r, &iso_camera(min, max, SIZE), SIZE);
+    (gpu, img)
+}
+
+fn bounds(geo: &HouseGeometry) -> (Vec3, Vec3) {
+    geo.floors
+        .iter()
+        .flat_map(|f| &f.walls.mesh.positions)
+        .fold(
+            (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+            |(lo, hi), p| (lo.min(Vec3::from(*p)), hi.max(Vec3::from(*p))),
+        )
+}
+
+fn check(name: &str, gpu: &GpuContext, img: &RgbaImage) {
+    match check_snapshot(name, adapter_key(gpu), img) {
+        SnapshotOutcome::Matches { fraction } => {
+            eprintln!("{name}: {:.3} % of pixels differ", fraction * 100.0)
+        }
+        SnapshotOutcome::Updated => eprintln!("{name}: reference updated"),
+        SnapshotOutcome::NoReference { path } => {
+            eprintln!(
+                "{name}: no reference for this adapter ({}); run with UPDATE_SNAPSHOTS=1",
+                path.display()
+            )
+        }
+        SnapshotOutcome::Differs {
+            fraction,
+            actual,
+            diff,
+        } => panic!(
+            "{name}: {:.2} % of pixels differ (limit {:.0} %); see {} and {}",
+            fraction * 100.0,
+            MAX_DIFF_FRACTION * 100.0,
+            actual.display(),
+            diff.display()
+        ),
+    }
+}
+
+/// The scene must not be blank: some pixels are lit walls, most are background.
+fn sanity(img: &RgbaImage) {
+    let bg = img.get_pixel(0, 0).0;
+    let lit = img
+        .pixels()
+        .filter(|p| p.0.iter().zip(bg.iter()).any(|(a, b)| a.abs_diff(*b) > 30))
+        .count();
+    let share = lit as f64 / (img.width() * img.height()) as f64;
+    assert!(share > 0.03 && share < 0.9, "drawn share {share}");
+}
+
+#[test]
+fn minimal_iso_800x600() {
+    let (gpu, img) = render("minimal");
+    sanity(&img);
+    check("minimal_iso_800x600", &gpu, &img);
+}
+
+#[test]
+fn bench_iso_800x600() {
+    let (gpu, img) = render("bench");
+    sanity(&img);
+    check("bench_iso_800x600", &gpu, &img);
+}
+
+#[test]
+fn compare_counts_pixels_beyond_the_channel_tolerance() {
+    let a = RgbaImage::from_pixel(10, 10, image::Rgba([100, 100, 100, 255]));
+    let mut b = a.clone();
+    b.put_pixel(0, 0, image::Rgba([100 + CHANNEL_TOLERANCE, 100, 100, 255]));
+    assert_eq!(compare(&a, &b).differing, 0);
+    b.put_pixel(
+        1,
+        0,
+        image::Rgba([100, 100 + CHANNEL_TOLERANCE + 1, 100, 255]),
+    );
+    b.put_pixel(2, 0, image::Rgba([0, 0, 0, 255]));
+    let c = compare(&a, &b);
+    assert_eq!(c.differing, 2);
+    assert!(c.passes(), "2 % of 100 pixels is the limit");
+    b.put_pixel(3, 0, image::Rgba([0, 0, 0, 255]));
+    assert!(!compare(&a, &b).passes());
+}

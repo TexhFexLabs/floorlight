@@ -1,0 +1,181 @@
+//! House file schema v1: parsing, validation and serialisation.
+
+use floorlight_house::*;
+
+fn minimal_text() -> String {
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/houses/minimal.ron"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn minimal_parses() {
+    let h = from_ron_str(&minimal_text()).unwrap();
+    assert_eq!(h.schema, SCHEMA_VERSION);
+    assert_eq!(h.floors.len(), 1);
+    let f = &h.floors[0];
+    assert_eq!(f.walls.len(), 4);
+    assert_eq!(f.nodes[&NodeId::from("n2")], (5.0, 0.0));
+    let lamp = f
+        .objects
+        .iter()
+        .find(|o| o.id.0.as_ref() == "lamp1")
+        .unwrap();
+    assert_eq!(lamp.kind, ObjectKind::Lamp(LampKind::FloorLamp));
+    let entity = lamp.entity.as_ref().unwrap().to_ref();
+    assert_eq!(entity.id.as_str(), "light.demo");
+    assert_eq!(entity.source, floorlight_protocol::SourceId(0));
+    assert_eq!(f.walls[0].openings[0].kind, OpeningKind::Door);
+    assert_eq!(h.views[0].floor, FloorId::from("eg"));
+}
+
+#[test]
+fn spec_example_parses() {
+    // The example from SPEC §10.1, including the optional fields.
+    let text = r#"House(
+      schema: 1, name: "Example", north_deg: 12.5, units: Metric,
+      floors: [ Floor(
+          id: "eg", name: "Ground floor", elevation: 0.0, height: 2.6,
+          nodes: { "n1": (0.0, 0.0), "n2": (6.0, 0.0), "n3": (6.0, 4.0), "n4": (0.0, 4.0) },
+          walls: [ Wall(id: "w1", from: "n1", to: "n2", thickness: 0.24, height: None,
+                   openings: [ Opening(id: "o1", kind: Window, offset: 1.0, width: 1.0, sill: 0.9, height: 1.2,
+                               hinge: Left, swing: Inward, contact: Some(Entity("binary_sensor.living_window"))) ]) ],
+          rooms: [ Room(id: "r1", name: "Living", boundary: ["n1", "n2", "n3", "n4"],
+                        climate: Some(RoomClimate(temperature: Some(Entity("sensor.living_temp"))))) ],
+          objects: [
+            Object(id: "lamp1", kind: Lamp(FloorLamp), pos: (4.6, 1.2, 0.0), yaw: 0.0,
+                   size: (0.3, 0.3, 1.6), entity: Some(Entity("light.living_floor"))),
+            Object(id: "sb", kind: Preset("soundbar"), pos: (1.2, 0.6, 0.5), yaw: 0.0,
+                   size: (1.0, 0.12, 0.08), entity: Some(Entity("media_player.living_sonos")),
+                   overlay: Some(OverlayPrefs(visibility: WhenActive))),
+            Object(id: "mm1", kind: Sensor(Presence), pos: (5.8, 3.9, 2.2), yaw: 225.0,
+                   size: (0.05, 0.05, 0.05), fov: Some(Fov(h_deg: 120.0, range_m: 6.0)),
+                   entity: Some(Entity("sensor.ld2450_targets"))),
+          ],
+          measurements: [],
+      ) ],
+      views: [ View(name: "Home", floor: "eg", target: (3.0, 2.0, 0.0), yaw: 45.0, pitch: 55.0, dist: 12.0) ],
+    )"#;
+    let h = from_ron_str(text).unwrap();
+    let f = &h.floors[0];
+    assert_eq!(
+        f.objects[2].fov,
+        Some(Fov {
+            h_deg: 120.0,
+            range_m: 6.0
+        })
+    );
+    assert_eq!(f.objects[1].kind, ObjectKind::Preset("soundbar".into()));
+    assert!(f.rooms[0].climate.as_ref().unwrap().temperature.is_some());
+}
+
+#[test]
+fn minimal_roundtrip_is_byte_stable() {
+    let once = to_ron_string(&from_ron_str(&minimal_text()).unwrap());
+    let twice = to_ron_string(&from_ron_str(&once).unwrap());
+    assert_eq!(once, twice);
+    assert_eq!(
+        from_ron_str(&once).unwrap(),
+        from_ron_str(&minimal_text()).unwrap()
+    );
+}
+
+fn with(f: impl FnOnce(&mut House)) -> String {
+    let mut h = from_ron_str(&minimal_text()).unwrap();
+    f(&mut h);
+    to_ron_string(&h)
+}
+
+#[test]
+fn unknown_schema_errors() {
+    let text = minimal_text().replacen("schema: 1", "schema: 99", 1);
+    assert_eq!(
+        from_ron_str(&text).unwrap_err(),
+        HouseError::UnsupportedSchema { found: 99 }
+    );
+    let text = minimal_text().replacen("schema: 1", "schema: 0", 1);
+    assert_eq!(
+        from_ron_str(&text).unwrap_err(),
+        HouseError::UnsupportedSchema { found: 0 }
+    );
+}
+
+#[test]
+fn missing_schema_is_parse_error() {
+    assert!(matches!(
+        from_ron_str("House(name: \"x\")"),
+        Err(HouseError::Parse(_))
+    ));
+    assert!(matches!(
+        from_ron_str("not ron at all ((("),
+        Err(HouseError::Parse(_))
+    ));
+}
+
+fn invalid_id(text: &str) -> String {
+    match from_ron_str(text) {
+        Err(HouseError::Invalid { id, .. }) => id.into(),
+        other => panic!("expected Invalid, got {other:?}"),
+    }
+}
+
+#[test]
+fn degenerate_wall_errors() {
+    let text = with(|h| h.floors[0].walls[0].to = NodeId::from("n1"));
+    assert_eq!(invalid_id(&text), "w1");
+}
+
+#[test]
+fn zero_length_wall_between_coincident_nodes_errors() {
+    let text = with(|h| {
+        h.floors[0].nodes.insert(NodeId::from("n5"), (0.0, 0.0));
+        h.floors[0].walls[0].to = NodeId::from("n5");
+    });
+    assert_eq!(invalid_id(&text), "w1");
+}
+
+#[test]
+fn missing_node_errors() {
+    let text = with(|h| h.floors[0].walls[2].from = NodeId::from("nope"));
+    assert_eq!(invalid_id(&text), "w3");
+}
+
+#[test]
+fn duplicate_ids_error() {
+    let text = with(|h| h.floors[0].walls[1].id = WallId::from("w1"));
+    assert_eq!(invalid_id(&text), "w1");
+    let text = with(|h| h.floors[0].objects[1].id = ObjectId::from("lamp1"));
+    assert_eq!(invalid_id(&text), "lamp1");
+}
+
+#[test]
+fn non_positive_thickness_errors() {
+    let text = with(|h| h.floors[0].walls[3].thickness = 0.0);
+    assert_eq!(invalid_id(&text), "w4");
+}
+
+#[test]
+fn room_with_unknown_node_errors() {
+    let text = with(|h| h.floors[0].rooms[0].boundary.push(NodeId::from("n9")));
+    assert_eq!(invalid_id(&text), "r1");
+}
+
+#[test]
+fn view_with_unknown_floor_errors() {
+    let text = with(|h| h.views[0].floor = FloorId::from("attic"));
+    assert_eq!(invalid_id(&text), "Home");
+}
+
+#[test]
+fn nan_coordinates_error() {
+    let text = minimal_text().replacen("(5.0, 0.0)", "(NaN, 0.0)", 1);
+    assert_eq!(invalid_id(&text), "n2");
+}
+
+#[test]
+fn negative_opening_dimensions_error() {
+    let text = with(|h| h.floors[0].walls[0].openings[0].width = -1.0);
+    assert_eq!(invalid_id(&text), "d1");
+}

@@ -8,8 +8,20 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+# File system access (load/save). Off for wasm32 builds.
+fs = []
+
 [dependencies]
 floorlight-protocol.workspace = true
+earcut.workspace = true
+glam = { workspace = true, features = ["std"] }
+ron = { workspace = true, features = ["std"] }
+serde = { workspace = true, features = ["std", "derive"] }
+
+[dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true
