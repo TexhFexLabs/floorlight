@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 floorlight-ha.workspace = true
 floorlight-protocol.workspace = true
+serde_json = { workspace = true, features = ["std"] }
+tungstenite = { workspace = true, features = ["handshake"] }
 
 [lints]
 workspace = true
