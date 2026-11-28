@@ -13,7 +13,7 @@ pub mod visual;
 
 pub use bench::BenchReport;
 pub use cache::{EntityCache, EntityKey};
-pub use core::{Core, HaEvents};
+pub use core::{Core, HaEvents, Upstream};
 pub use metrics::{FrameStats, LatencyProbe, StartupMarks};
 pub use replica::{COMMAND_TIMEOUT_MS, Replica, toggle};
 pub use throttle::{SLIDER_MIN_INTERVAL_MS, Throttle};

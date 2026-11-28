@@ -2,6 +2,7 @@
 
 pub mod floors;
 pub mod gizmo;
+pub mod picker;
 pub mod tools;
 
 use floorlight_house::edit::{EditCommand, EditStack, Hit, UNDO_DEPTH, hit_test};
@@ -65,6 +66,8 @@ pub struct Editor {
     pub object_form: Option<(floorlight_house::ObjectId, gizmo::Transform)>,
     /// The LED strip whose polyline the wall tool is redrawing.
     pub strip_for: Option<floorlight_house::ObjectId>,
+    /// The open entity picker.
+    pub picker: Option<picker::PickerState>,
 }
 
 /// The name prompt for a detected room.
@@ -119,6 +122,7 @@ impl Editor {
             object_kind: floorlight_house::ObjectKind::Box,
             object_form: None,
             strip_for: None,
+            picker: None,
         }
     }
 
@@ -276,6 +280,7 @@ impl Editor {
         let (wall, form) = self.opening_form.as_mut().expect("set above");
         let mut commit = false;
         let mut delete = false;
+        let mut choose_contact = false;
         let mut contact = form
             .contact
             .as_ref()
@@ -334,16 +339,26 @@ impl Editor {
                         });
                         ui.end_row();
                         ui.label(i18n.t("editor-contact"));
-                        let r = ui.add(
-                            egui::TextEdit::singleline(&mut contact).hint_text("binary_sensor.…"),
-                        );
-                        commit |= r.lost_focus();
+                        ui.horizontal(|ui| {
+                            let r = ui.add(
+                                egui::TextEdit::singleline(&mut contact)
+                                    .hint_text("binary_sensor.…"),
+                            );
+                            commit |= r.lost_focus();
+                            choose_contact = ui.button(i18n.t("picker-choose")).clicked();
+                        });
                         ui.end_row();
                     });
                 delete = ui.button(i18n.t("editor-delete")).clicked();
             });
         let contact = contact.trim();
         form.contact = (!contact.is_empty()).then(|| Entity(contact.into()));
+        if choose_contact {
+            let assign =
+                floorlight_house::edit::EntityTarget::OpeningContact(wall.clone(), form.id.clone());
+            self.open_picker(floor, assign, picker::Target::OpeningContact);
+            return;
+        }
         if delete {
             self.pending.push(EditCommand::DeleteOpening {
                 floor,

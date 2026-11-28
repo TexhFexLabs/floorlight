@@ -58,6 +58,8 @@ pub struct Faults {
     pub delay_ms: u64,
     /// Domains whose services fail with `home_assistant_error`.
     pub reject_services: Vec<String>,
+    /// The entity and device registry answer `unauthorized` (a non-admin token).
+    pub deny_registry: bool,
 }
 
 /// Background state changes on entities floorlight does not bind to.

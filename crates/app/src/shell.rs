@@ -482,6 +482,8 @@ impl Shell {
                     None => {
                         let vp = Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32)
                             / self.scale as f32;
+                        // the picker needs the entity list
+                        self.state.request_entities(&self.client);
                         Some(Editor::new(&self.scene.house, vp))
                     }
                 };
@@ -1027,6 +1029,7 @@ fn draw_egui(
             e.show_floors(root.ctx(), &ui.i18n, house);
             e.show_library(root.ctx(), &ui.i18n);
             e.show_object_form(root.ctx(), &ui.i18n, house);
+            e.show_picker(root.ctx(), &ui.i18n, app.entities());
             if let Some(Some(i)) = floor_switcher(root.ctx(), &ui.i18n, house, Some(e.floor), false)
             {
                 ui.floor_request = Some(Some(i));

@@ -475,6 +475,31 @@ fn handle(
         })),
         "ping" => conn.send_json(json!({"id": id, "type": "pong"})),
         "call_service" => call_service(id, msg, shared, conn, rx),
+        "config/entity_registry/list" | "config/device_registry/list"
+            if shared.faults.deny_registry =>
+        {
+            conn.send_json(json!({
+                "id": id, "type": "result", "success": false,
+                "error": {"code": "unauthorized", "message": "Unauthorized"}
+            }));
+        }
+        "config/entity_registry/list" => {
+            let list: Vec<Value> = lock(&shared.entities)
+                .iter()
+                .map(|(entity_id, e)| {
+                    json!({
+                        "entity_id": entity_id,
+                        "name": null,
+                        "original_name": e.attributes.get("friendly_name"),
+                        "device_id": null,
+                    })
+                })
+                .collect();
+            conn.send_json(json!({"id": id, "type": "result", "success": true, "result": list}));
+        }
+        "config/device_registry/list" => {
+            conn.send_json(json!({"id": id, "type": "result", "success": true, "result": []}));
+        }
         _ => conn.send_json(json!({
             "id": id, "type": "result", "success": false,
             "error": {"code": "unknown_command", "message": "Unknown command."}

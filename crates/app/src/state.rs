@@ -70,6 +70,12 @@ pub struct AppState {
     all_picks: Vec<(ObjectId, glam::Mat4, usize)>,
     /// The floor taps reach; `None` = all floors.
     active_floor: Option<usize>,
+    /// The entity list for the picker and the request it answers.
+    entities: Option<(
+        floorlight_protocol::ListSource,
+        Vec<floorlight_protocol::EntityInfo>,
+    )>,
+    entity_req: u32,
     /// Entity → what shows it.
     slots_of: HashMap<EntityRef, Vec<Target>>,
     /// The instances as uploaded (emissive off), by slot.
@@ -184,6 +190,8 @@ impl AppState {
             leaves: Vec::new(),
             all_picks: Vec::new(),
             active_floor: None,
+            entities: None,
+            entity_req: 0,
             slots_of: HashMap::new(),
             base: Vec::new(),
             entity_of_key: HashMap::new(),
@@ -263,6 +271,26 @@ impl AppState {
         }
     }
 
+    /// Asks the core for every entity (for the editor's picker).
+    pub fn request_entities(&mut self, end: &ClientEnd) {
+        self.entity_req = self.entity_req.wrapping_add(1);
+        if let Err(e) = end.send(floorlight_protocol::ClientMsg::ListEntities {
+            req: self.entity_req,
+        }) {
+            tracing::warn!(error = %e, "entity list request could not be queued");
+        }
+    }
+
+    /// The last entity list and where it came from.
+    pub fn entities(
+        &self,
+    ) -> Option<(
+        floorlight_protocol::ListSource,
+        &[floorlight_protocol::EntityInfo],
+    )> {
+        self.entities.as_ref().map(|(s, l)| (*s, l.as_slice()))
+    }
+
     /// The floor taps reach (`None` = all floors); later the floor view (P2.3.2).
     pub fn active_floor(&self) -> Option<usize> {
         self.active_floor
@@ -329,6 +357,18 @@ impl AppState {
         while let Some(msg) = end.try_recv() {
             if let ServerMsg::ConnectionState(s) = &msg {
                 changed |= *s != self.replica.connection();
+            }
+            if let ServerMsg::EntityList {
+                req,
+                source,
+                entities,
+            } = msg
+            {
+                if req == self.entity_req {
+                    self.entities = Some((source, entities));
+                    changed = true;
+                }
+                continue;
             }
             self.replica.apply(&msg, now_ms);
         }
@@ -1139,6 +1179,37 @@ mod tests {
         app.set_active_floor(Some(1));
         assert_eq!(app.entity_at(ground_px, VP), None);
         assert_eq!(app.entity_at(upper_px, VP), Some(&upper));
+    }
+
+    #[test]
+    fn entity_list_is_requested_and_kept() {
+        use floorlight_protocol::{ClientMsg, EntityInfo, ListSource};
+        let (mut app, s, c) = setup();
+        assert!(app.entities().is_none());
+        app.request_entities(&c);
+        let Some(ClientMsg::ListEntities { req }) = s.try_recv() else {
+            panic!("a request")
+        };
+        let list = vec![EntityInfo {
+            id: EntityRef::new(SourceId(0), "light.a"),
+            name: "A".into(),
+            device: None,
+        }];
+        // an answer to an older request is ignored
+        s.send(ServerMsg::EntityList {
+            req: req.wrapping_sub(1),
+            source: ListSource::States,
+            entities: vec![],
+        })
+        .unwrap();
+        s.send(ServerMsg::EntityList {
+            req,
+            source: ListSource::Registry,
+            entities: list.clone(),
+        })
+        .unwrap();
+        assert!(app.on_server_msgs(&c, 0), "the picker redraws");
+        assert_eq!(app.entities(), Some((ListSource::Registry, &list[..])));
     }
 
     #[test]

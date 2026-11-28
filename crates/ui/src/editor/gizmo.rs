@@ -321,7 +321,9 @@ impl Editor {
         let floor = house.floors[self.floor].id.clone();
         let label = i18n.t(&kind_key(&o.kind)).into_owned();
         let (id, form) = self.object_form.as_mut().expect("set above");
-        let (mut commit, mut delete, mut redraw) = (false, false, false);
+        let (mut commit, mut delete, mut redraw, mut choose) = (false, false, false, false);
+        let entity = o.entity.as_ref().map(|e| e.0.to_string());
+        let kind = o.kind.clone();
         let is_strip =
             o.kind == floorlight_house::ObjectKind::Lamp(floorlight_house::LampKind::LedStrip);
         egui::Window::new(format!("{label} · {id}"))
@@ -353,6 +355,11 @@ impl Editor {
                         field(ui, "editor-height", &mut form.size.2, " m");
                     });
                 ui.horizontal(|ui| {
+                    ui.label(i18n.t("editor-entity"));
+                    ui.monospace(entity.as_deref().unwrap_or("–"));
+                    choose = ui.button(i18n.t("picker-choose")).clicked();
+                });
+                ui.horizontal(|ui| {
                     delete = ui.button(i18n.t("editor-delete")).clicked();
                     if is_strip && ui.button(i18n.t("editor-redraw-strip")).clicked() {
                         redraw = true;
@@ -362,6 +369,11 @@ impl Editor {
         if redraw {
             let id = id.clone();
             self.redraw_strip(id);
+            return;
+        }
+        if choose {
+            let assign = floorlight_house::edit::EntityTarget::Object(id.clone());
+            self.open_picker(floor, assign, super::picker::Target::Object(kind));
             return;
         }
         if delete {

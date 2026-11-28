@@ -67,7 +67,9 @@ impl Replica {
     /// Applies one message from the core or hub.
     pub fn apply(&mut self, msg: &ServerMsg, _now_ms: u64) {
         match msg {
-            ServerMsg::Hello { .. } | ServerMsg::HouseRevision { .. } => {}
+            ServerMsg::Hello { .. }
+            | ServerMsg::HouseRevision { .. }
+            | ServerMsg::EntityList { .. } => {}
             ServerMsg::ConnectionState(state) => {
                 self.connection = *state;
                 if *state != ConnectionState::Connected {

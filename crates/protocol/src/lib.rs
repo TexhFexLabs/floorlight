@@ -7,6 +7,6 @@ pub use entity::{
     AttrValue, Attributes, EntityDiff, EntityId, EntityRef, EntityState, SourceId, attr,
 };
 pub use msg::{
-    ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, DecodeError, OptimisticPatch,
-    PROTOCOL_VERSION, ServerMsg, decode, encode,
+    ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, DecodeError, EntityInfo,
+    ListSource, OptimisticPatch, PROTOCOL_VERSION, ServerMsg, decode, encode,
 };

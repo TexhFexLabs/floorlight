@@ -94,6 +94,13 @@ pub enum EditCommand {
         id: ObjectId,
         points: Vec<(f32, f32)>,
     },
+    /// Binds (or, with `None`, unbinds) an entity: an object's entity or an opening's
+    /// contact sensor.
+    SetEntity {
+        floor: FloorId,
+        target: EntityTarget,
+        entity: Option<Entity>,
+    },
     /// A new, empty floor on top of the highest one (height 2.60 m).
     AddFloor {
         name: String,
@@ -122,6 +129,13 @@ pub enum EditCommand {
 
 /// Height of a new floor in metres.
 pub const NEW_FLOOR_HEIGHT: f32 = 2.60;
+
+/// What an entity is assigned to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EntityTarget {
+    Object(ObjectId),
+    OpeningContact(WallId, OpeningId),
+}
 
 /// Changes to an opening; `None` keeps a field. `contact: Some(None)` removes the contact.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -389,7 +403,8 @@ impl EditCommand {
             | Self::AddObject { floor, .. }
             | Self::SetObjectTransform { floor, .. }
             | Self::DeleteObject { floor, .. }
-            | Self::SetObjectPoints { floor, .. } => {
+            | Self::SetObjectPoints { floor, .. }
+            | Self::SetEntity { floor, .. } => {
                 if !out.contains(floor) {
                     out.push(floor.clone());
                 }
@@ -539,6 +554,19 @@ impl EditCommand {
             }
             Self::SetObjectPoints { floor, id, points } => {
                 object_mut(floor_mut(house, floor)?, id)?.points = points.clone();
+            }
+            Self::SetEntity {
+                floor,
+                target,
+                entity,
+            } => {
+                let f = floor_mut(house, floor)?;
+                match target {
+                    EntityTarget::Object(id) => object_mut(f, id)?.entity = entity.clone(),
+                    EntityTarget::OpeningContact(w, o) => {
+                        opening_mut(wall_mut(f, w)?, o)?.contact = entity.clone();
+                    }
+                }
             }
             Self::AddFloor { name } => {
                 let elevation = house

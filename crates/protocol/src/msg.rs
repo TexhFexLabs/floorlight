@@ -77,14 +77,51 @@ pub enum ServerMsg {
     HouseRevision {
         rev: u64,
     },
+    /// The answer to `ClientMsg::ListEntities`.
+    EntityList {
+        req: u32,
+        source: ListSource,
+        entities: Vec<EntityInfo>,
+    },
+}
+
+/// Where an entity list came from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum ListSource {
+    /// The HA entity and device registry (needs an admin token).
+    Registry,
+    /// The state list (fallback when the registry is not allowed).
+    States,
+}
+
+/// An entity for the assignment picker.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct EntityInfo {
+    pub id: EntityRef,
+    /// Friendly name (or the entity id).
+    pub name: Box<str>,
+    /// The device name, if known.
+    pub device: Option<Box<str>>,
 }
 
 /// Client → core/hub.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum ClientMsg {
-    Hello { version: u16 },
-    Command { id: CommandId, cmd: Command },
-    SaveHouse { base_revision: u64, doc: Box<str> },
+    Hello {
+        version: u16,
+    },
+    Command {
+        id: CommandId,
+        cmd: Command,
+    },
+    SaveHouse {
+        base_revision: u64,
+        doc: Box<str>,
+    },
+    /// Asks for every entity (registry first, state list as the fallback).
+    ListEntities {
+        req: u32,
+    },
 }
 
 /// A message could not be decoded.

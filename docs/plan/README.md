@@ -109,7 +109,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P2.2.4 | Openings tool | M |  |
 | ☑ | P2.2.5 | Floors management | S |  |
 | ☑ | P2.2.6 | Object library and transforms | M |  |
-| ☐ | P2.2.7 | Entity assignment | S |  |
+| ☑ | P2.2.7 | Entity assignment | S |  |
 | ☐ | P2.2.8 | Save with basic backups | S |  |
 | ☐ | P2.2.9 | Touch editor mode with PIN | S | 👤 🧪 |
 | ☐ | P2.3.1 | Wall cutaway | M | 👤 |

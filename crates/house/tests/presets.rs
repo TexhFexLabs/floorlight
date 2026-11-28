@@ -142,3 +142,55 @@ fn add_transform_delete_object_with_undo() {
     s.undo(&mut h);
     assert_eq!(h, original);
 }
+
+#[test]
+fn set_entity_roundtrips_through_ron() {
+    use floorlight_house::edit::EntityTarget;
+    let mut h = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    s.apply(
+        &mut h,
+        EditCommand::SetEntity {
+            floor: FloorId::from("eg"),
+            target: EntityTarget::Object(ObjectId::from("sofa")),
+            entity: Some(Entity("switch.sofa_light".into())),
+        },
+    )
+    .unwrap();
+    s.apply(
+        &mut h,
+        EditCommand::SetEntity {
+            floor: FloorId::from("eg"),
+            target: EntityTarget::OpeningContact(WallId::from("w1"), OpeningId::from("d1")),
+            entity: Some(Entity("binary_sensor.front".into())),
+        },
+    )
+    .unwrap();
+    let text = to_ron_string(&h);
+    assert!(
+        text.contains(r#"entity: Some(Entity("switch.sofa_light"))"#),
+        "{text}"
+    );
+    assert!(text.contains(r#"contact: Some(Entity("binary_sensor.front"))"#));
+    let back = from_ron_str(&text).unwrap();
+    assert_eq!(back, h);
+    // clearing works too
+    s.apply(
+        &mut h,
+        EditCommand::SetEntity {
+            floor: FloorId::from("eg"),
+            target: EntityTarget::Object(ObjectId::from("sofa")),
+            entity: None,
+        },
+    )
+    .unwrap();
+    assert!(
+        h.floors[0]
+            .objects
+            .iter()
+            .find(|o| o.id.as_str() == "sofa")
+            .unwrap()
+            .entity
+            .is_none()
+    );
+}

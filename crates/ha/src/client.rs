@@ -1,7 +1,8 @@
 //! Sans-io Home Assistant client: feed it socket events and ticks, act on its outputs.
 
 use floorlight_protocol::{
-    Command, CommandId, CommandOutcome, ConnectionState, EntityDiff, SourceId,
+    Command, CommandId, CommandOutcome, ConnectionState, EntityDiff, EntityInfo, EntityRef,
+    SourceId,
 };
 
 use crate::backoff::Backoff;
@@ -68,7 +69,15 @@ pub enum Input<'a> {
         cmd: &'a Command,
         now_ms: u64,
     },
+    /// List the entity and device registry (for the entity picker).
+    ListRegistry {
+        req: u32,
+        now_ms: u64,
+    },
 }
+
+/// The entities from the registry, or the HA error code.
+pub type RegistryResult = Result<Vec<EntityInfo>, Box<str>>;
 
 /// What the caller must do after an input. Reuse one value and `clear()` it.
 #[derive(Debug, Default)]
@@ -86,6 +95,8 @@ pub struct Outputs {
     /// Close the current socket; a `Closed` input is expected afterwards.
     pub close_socket: bool,
     pub core_config: Option<HaCoreConfig>,
+    /// The answer to `Input::ListRegistry`: the entities, or the HA error code.
+    pub entity_list: Option<(u32, RegistryResult)>,
 }
 
 impl Outputs {
@@ -98,6 +109,7 @@ impl Outputs {
         self.open_socket_at_ms = None;
         self.close_socket = false;
         self.core_config = None;
+        self.entity_list = None;
     }
 }
 
@@ -112,6 +124,52 @@ enum Phase {
     AuthFailed,
 }
 
+/// A registry listing in flight: both lists must arrive.
+#[derive(Debug)]
+struct RegistryReq {
+    req: u32,
+    entities_id: u32,
+    devices_id: u32,
+    entities: Option<serde_json::Value>,
+    devices: Option<serde_json::Value>,
+}
+
+/// Entity infos from the HA entity and device registry lists.
+fn registry_infos(
+    entities: &serde_json::Value,
+    devices: &serde_json::Value,
+    source: SourceId,
+) -> Vec<EntityInfo> {
+    let str_of =
+        |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_owned);
+    let device_name = |id: &str| {
+        devices
+            .as_array()?
+            .iter()
+            .find(|d| d.get("id").and_then(|x| x.as_str()) == Some(id))
+            .and_then(|d| str_of(d, "name_by_user").or_else(|| str_of(d, "name")))
+    };
+    entities
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|e| {
+                    let id = str_of(e, "entity_id")?;
+                    let name = str_of(e, "name")
+                        .or_else(|| str_of(e, "original_name"))
+                        .unwrap_or_else(|| id.clone());
+                    let device = str_of(e, "device_id").and_then(|d| device_name(&d));
+                    Some(EntityInfo {
+                        id: EntityRef::new(source, &id),
+                        name: name.into(),
+                        device: device.map(Into::into),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The HA protocol state machine.
 #[derive(Debug)]
 pub struct HaClient {
@@ -122,6 +180,7 @@ pub struct HaClient {
     next_id: u32,
     awaiting_snapshot: bool,
     in_flight: Vec<(u32, CommandId)>,
+    registry: Option<RegistryReq>,
     last_ping_ms: u64,
     missed_pongs: u32,
     opened_ms: u64,
@@ -138,6 +197,7 @@ impl HaClient {
             next_id: GET_CONFIG_ID + 1,
             awaiting_snapshot: false,
             in_flight: Vec::new(),
+            registry: None,
             last_ping_ms: 0,
             missed_pongs: 0,
             opened_ms: 0,
@@ -173,6 +233,7 @@ impl HaClient {
             Input::Closed { now_ms } => self.on_closed(now_ms, out),
             Input::Tick { now_ms } => self.on_tick(now_ms, out),
             Input::Command { id, cmd, .. } => self.on_command(id, cmd, out),
+            Input::ListRegistry { req, .. } => self.on_list_registry(req, out),
         }
     }
 
@@ -222,6 +283,28 @@ impl HaClient {
                 } else if id == SUBSCRIBE_ID {
                     if !success {
                         tracing::error!(?error, "subscribe_entities failed");
+                    }
+                } else if let Some(r) = self
+                    .registry
+                    .as_mut()
+                    .filter(|r| r.entities_id == id || r.devices_id == id)
+                {
+                    if !success {
+                        let code = error.map_or_else(|| "unknown".into(), |e| e.code);
+                        out.entity_list = Some((r.req, Err(code)));
+                        self.registry = None;
+                    } else {
+                        let v = result.unwrap_or(serde_json::Value::Null);
+                        if r.entities_id == id {
+                            r.entities = Some(v);
+                        } else {
+                            r.devices = Some(v);
+                        }
+                        if let (Some(e), Some(d)) = (&r.entities, &r.devices) {
+                            out.entity_list =
+                                Some((r.req, Ok(registry_infos(e, d, self.cfg.source))));
+                            self.registry = None;
+                        }
                     }
                 } else if let Some(i) = self.in_flight.iter().position(|(ha, _)| *ha == id) {
                     let (_, cmd) = self.in_flight.swap_remove(i);
@@ -318,6 +401,25 @@ impl HaClient {
             data,
         ));
         self.in_flight.push((ha_id, id));
+    }
+
+    fn on_list_registry(&mut self, req: u32, out: &mut Outputs) {
+        if self.phase != Phase::Connected {
+            out.entity_list = Some((req, Err("not_connected".into())));
+            return;
+        }
+        let (entities_id, devices_id) = (self.alloc_id(), self.alloc_id());
+        out.send
+            .push(wire::list(entities_id, "config/entity_registry/list"));
+        out.send
+            .push(wire::list(devices_id, "config/device_registry/list"));
+        self.registry = Some(RegistryReq {
+            req,
+            entities_id,
+            devices_id,
+            entities: None,
+            devices: None,
+        });
     }
 
     fn alloc_id(&mut self) -> u32 {
@@ -622,6 +724,72 @@ mod tests {
                 }
             )]
         );
+    }
+
+    fn registry_req(c: &mut HaClient) -> (u32, u32) {
+        let out = input(c, Input::ListRegistry { req: 7, now_ms: 10 });
+        let msgs = sent(&out);
+        let id_of = |t: &str| {
+            msgs.iter()
+                .find(|m| m["type"] == t)
+                .and_then(|m| m["id"].as_u64())
+                .unwrap_or_else(|| panic!("{t} not sent: {msgs:?}")) as u32
+        };
+        (
+            id_of("config/entity_registry/list"),
+            id_of("config/device_registry/list"),
+        )
+    }
+
+    #[test]
+    fn registry_listing_names_entities_and_devices() {
+        let mut c = connected(0);
+        let (ents, devs) = registry_req(&mut c);
+        let out = text(
+            &mut c,
+            json!({"id":devs,"type":"result","success":true,"result":[
+                {"id":"dev1","name":"Hue bridge","name_by_user":"Living hue"}
+            ]}),
+            20,
+        );
+        assert!(out.entity_list.is_none(), "waits for both lists");
+        let out = text(
+            &mut c,
+            json!({"id":ents,"type":"result","success":true,"result":[
+                {"entity_id":"light.a","name":null,"original_name":"Ceiling","device_id":"dev1"},
+                {"entity_id":"switch.b","name":"Coffee","original_name":"Plug","device_id":null}
+            ]}),
+            30,
+        );
+        let (req, Ok(list)) = out.entity_list.expect("a list") else {
+            panic!("registry error")
+        };
+        assert_eq!(req, 7);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].id.id.as_str(), "light.a");
+        assert_eq!(&*list[0].name, "Ceiling");
+        assert_eq!(list[0].device.as_deref(), Some("Living hue"));
+        assert_eq!(&*list[1].name, "Coffee");
+        assert_eq!(list[1].device, None);
+    }
+
+    #[test]
+    fn registry_denied_is_an_error() {
+        let mut c = connected(0);
+        let (ents, _) = registry_req(&mut c);
+        let out = text(
+            &mut c,
+            json!({"id":ents,"type":"result","success":false,"error":{"code":"unauthorized","message":"Unauthorized"}}),
+            20,
+        );
+        assert_eq!(out.entity_list, Some((7, Err("unauthorized".into()))));
+    }
+
+    #[test]
+    fn registry_while_disconnected_errors_at_once() {
+        let mut c = client();
+        let out = input(&mut c, Input::ListRegistry { req: 3, now_ms: 0 });
+        assert_eq!(out.entity_list, Some((3, Err("not_connected".into()))));
     }
 
     #[test]
