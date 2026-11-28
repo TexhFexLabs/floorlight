@@ -1,6 +1,6 @@
 # floorlight – Implementation plan (master index)
 
-> Spec: [../SPEC.md](../SPEC.md) · Decisions: [../decisions/](../decisions/README.md) · Session prompt: [MASTER-PROMPT.md](MASTER-PROMPT.md) · Agent rules: [../../CLAUDE.md](../../CLAUDE.md)
+> Spec: [../SPEC.md](../SPEC.md) · Decisions: [../decisions/](../decisions/README.md) · Session prompt (one for everything): [MASTER-PROMPT.md](MASTER-PROMPT.md) · Agent rules: [../../CLAUDE.md](../../CLAUDE.md)
 >
 > Spec and ADRs approved by the owner on 2026-11-28. **No product code until the owner explicitly says to start.**
 
@@ -20,7 +20,7 @@
 | 👤 | The owner is needed: look, feel, a real device or account, or an action only the owner can take |
 | 🧪 | Needs measurement on real hardware (ZimaBoard now; Pi and touch once they are available) |
 
-**Execution mode (owner decision):** one Claude session implements the to-dos itself, without a reviewer per task. After **each completed phase**, a fresh agent reviews the whole phase (prompt E in MASTER-PROMPT.md). Findings are fixed before the next phase starts.
+**Execution mode (owner decision):** one Claude session implements the to-dos itself, without a reviewer per task. After **each completed phase**, a fresh agent reviews the whole phase (mode B of the single prompt in MASTER-PROMPT.md). Findings are fixed before the next phase starts.
 
 **Approved step-level plans:** phase 1 (2026-11-28).
 
