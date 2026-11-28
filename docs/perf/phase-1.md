@@ -43,18 +43,19 @@ Not representative of a Pi (SPEC §7). Shown against the ZimaBoard budgets for o
 | alloc_orbit | floorlight allocations in 300 frames | 0 (wgpu: 71 per frame) | 0 (ADR 0036) | ✅ |
 | soak (10 min, egui on) | live-heap growth | +0 B (926 691 → 926 691 B, 224 539 frames, 600 s) | < 1 MiB | ✅ |
 
-## ZimaBoard (Intel N-series, Vulkan ANV, 1920 × 1080) · mode `absolute`
+## ZimaBoard (Intel HD Graphics 500 / Apollo Lake, Vulkan Mesa ANV, 1920 × 1080) · mode `absolute`
 
-**Not measured yet.** The runner is not installed (👤 P1.1.6, PR #13). Once it is, `bench.yml` produces the table; until then every row is open.
+First run of `bench.yml` on the self-hosted runner, 2026-11-28. The GPU is an Apollo Lake HD Graphics 500, older and weaker than the Intel N-series SPEC §3 assumed.
 
-| Budget | Value |
-|---|---|
-| tap → present p95 ≤ 20 ms | – |
-| HA change → present p95 ≤ 20 ms | – |
-| orbit frame p95 ≤ 16.7 ms @ 1080p | – |
-| idle 0 frames, CPU < 2 % | – |
-| RSS ≤ 250 MB | – |
-| start → first frame ≤ 2 s | – |
+| Budget | Value | |
+|---|---|---|
+| tap → present p95 ≤ 20 ms | 8.62 ms | ✅ |
+| HA change → present p95 ≤ 20 ms | 8.38 ms | ✅ |
+| orbit frame p95 ≤ 16.7 ms @ 1080p, MSAA 4× | 6.62 ms (1 372 frames in 10 s) | ✅ |
+| idle: 0 frames, CPU < 2 % | 0 frames, 0.98 % | ✅ |
+| RSS ≤ 250 MB | 82–86 MiB | ✅ |
+| start → first frame ≤ 2 s (offscreen) | 356 ms | ✅ |
+| release binary ≤ 40 MB | 14.6 MiB | ✅ |
 
 ## Pi 4 / Pi 5
 
@@ -64,7 +65,7 @@ Not representative of a Pi (SPEC §7). Shown against the ZimaBoard budgets for o
 
 No measured budget fails. Open points:
 
-1. **ZimaBoard numbers missing** (owner action: install the runner). Expectation from the Mac and lavapipe numbers: the CPU side is far below budget; the GPU side at 1080p with MSAA 4× on an Intel N-series iGPU is the unknown.
+1. **ZimaBoard:** all absolute budgets pass on first measurement, with headroom (orbit p95 at 40 % of the budget). Idle CPU (0.98 %) is the closest; it includes decoding 20 noise changes/s.
 2. **Startup is measured offscreen in the bench**; the windowed start (332 ms on the Mac) includes window and swapchain creation. A windowed startup bench needs a display (cage on the ZimaBoard, see `docs/dev/zimaboard-runner.md`).
 3. **wgpu allocates per frame** (58–71 small allocations). They are freed every frame and the soak shows no growth; ADR 0036 records the scope of the rule.
 4. **Frame-time histogram caps at 100 ms**, so a first frame above 100 ms (lavapipe startup) shows as 100 ms in the frame percentiles; the startup metric itself is exact.
