@@ -290,3 +290,138 @@ fn shutdown_joins_the_thread() {
     io.shutdown();
     assert!(t.elapsed() < Duration::from_secs(1));
 }
+
+/// Creates a throw-away CA and a `localhost` server certificate with the `openssl` CLI
+/// (valid 30 days; nothing is checked in). Returns (CA PEM path, leaf PEM, leaf key PEM).
+fn test_pki(dir: &std::path::Path) -> (std::path::PathBuf, Vec<u8>, Vec<u8>) {
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new("openssl")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("the TLS test needs the `openssl` command");
+        assert!(
+            out.status.success(),
+            "openssl {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    let ec = [
+        "-newkey",
+        "ec",
+        "-pkeyopt",
+        "ec_paramgen_curve:prime256v1",
+        "-nodes",
+    ];
+    run(&[
+        &["req", "-x509"][..],
+        &ec,
+        &[
+            "-keyout",
+            "ca.key",
+            "-out",
+            "ca.pem",
+            "-days",
+            "30",
+            "-subj",
+            "/CN=floorlight test CA",
+            "-addext",
+            "basicConstraints=critical,CA:TRUE",
+            "-addext",
+            "keyUsage=critical,keyCertSign,cRLSign",
+        ],
+    ]
+    .concat());
+    std::fs::write(
+        dir.join("leaf.ext"),
+        "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n",
+    )
+    .unwrap();
+    run(&[
+        &["req"][..],
+        &ec,
+        &[
+            "-keyout",
+            "leaf.key",
+            "-out",
+            "leaf.csr",
+            "-subj",
+            "/CN=localhost",
+        ],
+    ]
+    .concat());
+    run(&[
+        "x509",
+        "-req",
+        "-in",
+        "leaf.csr",
+        "-CA",
+        "ca.pem",
+        "-CAkey",
+        "ca.key",
+        "-CAcreateserial",
+        "-out",
+        "leaf.pem",
+        "-days",
+        "30",
+        "-extfile",
+        "leaf.ext",
+    ]);
+    (
+        dir.join("ca.pem"),
+        std::fs::read(dir.join("leaf.pem")).unwrap(),
+        std::fs::read(dir.join("leaf.key")).unwrap(),
+    )
+}
+
+fn start_with_ca(
+    mock: &MockHaHandle,
+    ca_file: Option<std::path::PathBuf>,
+) -> (IoThread, ClientEnd) {
+    let wake = IoWake::new();
+    let (server, client) = in_proc_pair(wake.clone(), Arc::new(NoWake), IN_PROC_CAPACITY);
+    let io = IoThread::spawn(
+        IoConfig {
+            ha_url: mock.url.clone(),
+            token: Token::new("mock-token"),
+            ca_file,
+        },
+        server,
+        wake,
+    )
+    .expect("io thread");
+    client
+        .send(ClientMsg::Hello {
+            version: PROTOCOL_VERSION,
+        })
+        .unwrap();
+    (io, client)
+}
+
+/// Phase 1 review M4: `wss://` with a custom CA works end to end, and without the CA the
+/// certificate is rejected (never `Connected`).
+#[test]
+fn tls_with_custom_ca() {
+    let dir = std::env::temp_dir().join(format!("floorlight-tls-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (ca, cert, key) = test_pki(&dir);
+    let mock = MockHa::start_tls(scenario(), &cert, &key);
+    assert!(mock.url.starts_with("wss://localhost:"), "{}", mock.url);
+
+    let (_io, client) = start_with_ca(&mock, Some(ca));
+    assert!(
+        wait_for(&client, None, T, |m| *m
+            == ServerMsg::ConnectionState(ConnectionState::Connected))
+        .is_some(),
+        "connected over TLS with the custom CA"
+    );
+
+    let (_io2, untrusted) = start_with_ca(&mock, None);
+    assert!(
+        wait_for(&untrusted, None, Duration::from_millis(1500), |m| *m
+            == ServerMsg::ConnectionState(ConnectionState::Connected))
+        .is_none(),
+        "an unknown CA is rejected"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
