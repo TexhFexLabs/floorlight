@@ -117,3 +117,7 @@ view-exploded = Explodiert
 views-title = Ansichten
 views-save = Ansicht speichern
 views-home = Startansicht dieser Etage
+import-button = Importieren …
+import-title = Sweet-Home-3D-Datei importieren
+import-empty = Hier gibt es keine .sh3-Dateien. Stecke einen USB-Stick ein.
+import-report = { $walls } Wände, { $openings } Türen und Fenster, { $rooms } Räume und { $objects } Objekte importiert; { $skipped } Elemente übersprungen. Speichern mit Strg/Cmd+S.

@@ -48,12 +48,27 @@ fn run(start: Instant) -> Result<(), String> {
     let Role::Standalone = args.role;
     let paths = Paths::resolve().map_err(|e| e.to_string())?;
 
-    let house_path = args
-        .house
-        .clone()
-        .unwrap_or_else(|| paths.houses_dir.join("home.ron"));
-    let house = floorlight_house::io::load_with_backup(&house_path, &paths.backups_dir)
-        .map_err(|e| format!("cannot load house {}: {e}", house_path.display()))?;
+    // `--import <file>`: a new, unsaved house from another format, opened in the editor
+    let (house, house_path) = match &args.import {
+        Some(src) => {
+            let imp = floorlight_app::import::import_file(src)
+                .map_err(|e| format!("cannot import {}: {e}", src.display()))?;
+            tracing::info!(report = ?imp.report, "house imported");
+            (
+                imp.house,
+                floorlight_app::import::new_house_path(&paths.houses_dir, src),
+            )
+        }
+        None => {
+            let path = args
+                .house
+                .clone()
+                .unwrap_or_else(|| paths.houses_dir.join("home.ron"));
+            let house = floorlight_house::io::load_with_backup(&path, &paths.backups_dir)
+                .map_err(|e| format!("cannot load house {}: {e}", path.display()))?;
+            (house, path)
+        }
+    };
     let geometry = floorlight_house::build_geometry(&house)
         .map_err(|e| format!("cannot build house geometry: {e}"))?;
     let bounds = house_bounds(&house).ok_or("the house has no wall nodes")?;
@@ -150,6 +165,8 @@ fn run(start: Instant) -> Result<(), String> {
         {
             let mut ui = UiState::new(I18n::new(ui_language()));
             ui.touch_editor = args.touch_editor;
+            ui.kiosk = args.kiosk;
+            ui.start_in_editor = args.import.is_some();
             ui.config_path = paths.config_file();
             ui
         },
