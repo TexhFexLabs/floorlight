@@ -48,12 +48,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - egui layer after the 3D pass: connection banner, F3 debug HUD (FPS, frame p95, RAM,
   GPU memory) and Fluent localisation with embedded German and English `.ftl` files;
   the language follows `FLOORLIGHT_LANG` or the system locale (P1.6.7).
-
-### Changed
-
-- Device texture limit: content textures stay ≤ 2048, window-sized render targets may use
-  up to 4096 so 2560 × 1440 and Retina windows work; oversized windows are scaled with
-  `fit_surface` (ADR 0035, supersedes the texture clause of ADR 0003).
 - `floorlight-render`: GPU context with Pi-capped limits, u16/u32 index and MSAA detection;
   instanced block, wall/floor and screen-space edge pipelines with flat blueprint shading
   (bench house in 3 draw calls); headless snapshot tests per adapter class (lavapipe, Metal);
@@ -61,6 +55,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `floorlight-ui`: pointer/touch gesture recognizer (tap, double tap, long press, orbit, pan,
   pinch, wheel) (P1.6.5).
 
+### Changed
+
+- Device texture limit: content textures stay ≤ 2048, window-sized render targets may use
+  up to 4096 so 2560 × 1440 and Retina windows work; oversized windows are scaled with
+  `fit_surface` (ADR 0035, supersedes the texture clause of ADR 0003).
+
 ### Decisions
 
 - ADR 0031 addendum 2: `futures-util` and `unic-langid` become direct dependencies (both already transitive).
+- ADR 0031 addendum 3: rustls with `ring`, tokio-tungstenite `__rustls-tls` (P1.4.4).
+- ADR 0031 addendum 4: `tracing-subscriber`; egui feature set and font licence exception (P1.6.1, P1.6.7).
+- ADR 0035: texture limit 2048 for content, 4096 for window-sized targets.
