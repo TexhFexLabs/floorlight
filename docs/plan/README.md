@@ -37,7 +37,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 
 | To-do | PR | What to test / decide | Since |
 |---|---|---|---|
-| P1.6.5 | WP1.6 PR | Camera feel (trackpad and mouse) on the Mac. Testable once the app shell P1.6.1 exists (blocked on the `futures-util` question in #3) | 2026-11-28 |
+| P1.6.5 | [#7](https://github.com/TexhFexLabs/floorlight/pull/7) | Camera feel (trackpad and mouse) on the Mac. Testable once the app shell P1.6.1 exists (next session) | 2026-11-28 |
 
 ## Owner checkpoints (when you are needed)
 
