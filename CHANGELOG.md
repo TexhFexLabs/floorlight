@@ -20,3 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `floorlight-core`: `EntityCache` with HA `subscribe_entities` diff semantics, the client
   `Replica` with optimistic commands (confirm, take over, revert, 5 s timeout, no flicker on
   rapid re-taps) and a bounded in-process transport with batched wake-ups (P1.3.1–P1.3.4).
+- `floorlight-ha`: HA WebSocket message types, compressed `subscribe_entities` decoding and a
+  sans-io client state machine (auth, subscribe, `get_config`, `call_service`, reconnect
+  backoff 1 s → 30 s ±20 %, ping keepalive) (P1.4.1, P1.4.2).
+- `floorlight-testkit`: scriptable mock Home Assistant (token auth, scripted entities, service
+  calls, faults `bad_auth` / `drop_after_frames` / `delay_ms` / `reject_services`, noise
+  traffic) (P1.4.3).
+- `floorlight-app`: XDG path resolution and `credentials.toml` loading that refuses files with
+  permissions looser than `0600` (P1.4.5).
