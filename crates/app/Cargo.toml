@@ -44,6 +44,11 @@ winit = { workspace = true, features = ["rwh_06", "x11", "wayland", "wayland-dlo
 floorlight-testkit.workspace = true
 floorlight-render = { workspace = true, features = ["offscreen"] }
 pollster.workspace = true
+dhat.workspace = true
+wgpu.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+glam = { workspace = true, features = ["std"] }
 
 [lints]
 workspace = true

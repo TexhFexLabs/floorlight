@@ -267,7 +267,7 @@ client:      UI replica ⇄ (WebSocket) ⇄ remote Hub ⇄ Core ⇄ HA
 
 - **Main thread:** winit event loop, egui, render. No locks in the render path.
 - **Allocation rule [C]:**
-  - The 3D render path, the core and the replica make **zero heap allocations per frame** in a steady orbit; a dhat test checks this.
+  - floorlight's 3D render path, the core and the replica make **zero heap allocations per frame** in a steady orbit; a dhat test checks this. wgpu's internal per-frame allocations are measured and must not accumulate (ADR 0036).
   - egui may allocate per frame, but the steady-state heap must not grow; a 10-minute soak test checks this.
 - **I/O thread:** tokio `current_thread` runtime. It runs the HA WebSocket, the hub server (when enabled), and blocking HTTP via `ureq` in `spawn_blocking` (HA login flow, artwork through the HA media proxy).
 - **Channels:**

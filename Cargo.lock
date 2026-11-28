@@ -838,6 +838,7 @@ dependencies = [
 name = "floorlight-app"
 version = "0.1.0"
 dependencies = [
+ "dhat",
  "egui",
  "egui-wgpu",
  "egui-winit",
