@@ -3,6 +3,8 @@
 pub mod gpu;
 pub mod limits;
 pub mod mem;
+#[cfg(feature = "offscreen")]
+pub mod offscreen;
 pub mod renderer;
 pub mod scene;
 
