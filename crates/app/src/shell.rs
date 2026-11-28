@@ -614,21 +614,28 @@ impl Shell {
                 true
             }
             Key::Character(c) if c.eq_ignore_ascii_case("e") && !command => {
-                self.editor = match self.editor.take() {
-                    Some(e) => {
-                        if e.dirty {
+                match editor_key_action(self.editor.is_some(), self.ui.touch_editor, self.ui.kiosk)
+                {
+                    EditorKey::Close => {
+                        if self.editor.as_ref().is_some_and(|e| e.dirty) {
                             self.save_house();
                         }
-                        None
+                        self.editor = None;
+                        self.touch_lock.lock();
                     }
-                    None => {
+                    EditorKey::OpenFull => {
                         let vp = Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32)
                             / self.scale as f32;
                         // the picker needs the entity list
                         self.state.request_entities(&self.client);
-                        Some(Editor::new(&self.scene.house, vp))
+                        self.editor = Some(Editor::new(&self.scene.house, vp));
                     }
-                };
+                    EditorKey::OpenPad => {
+                        let now = self.now_ms();
+                        self.touch_request(crate::touch_ui::TouchRequest::OpenPad, now);
+                    }
+                    EditorKey::Nothing => {}
+                }
                 true
             }
             Key::Character(c) if c.eq_ignore_ascii_case("w") && !command => {
@@ -739,6 +746,9 @@ impl Shell {
     fn import_house(&mut self, path: &std::path::Path) {
         match crate::import::import_file(path) {
             Ok(imp) => {
+                if save_before_replacing(self.editor.as_ref()) {
+                    self.save_house();
+                }
                 let houses = self.scene.path.parent().map_or_else(
                     || std::path::PathBuf::from("."),
                     std::path::Path::to_path_buf,
@@ -1265,6 +1275,33 @@ fn views_menu(ctx: &egui::Context, i18n: &I18n, house: &House) -> Option<usize> 
     choice
 }
 
+/// Whether the current house must be saved before another one replaces it (an import):
+/// unsaved edits are never dropped (phase 2 review I2).
+pub fn save_before_replacing(editor: Option<&Editor>) -> bool {
+    editor.is_some_and(|e| e.dirty)
+}
+
+/// What the `E` key does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditorKey {
+    OpenFull,
+    Close,
+    /// Ask for the touch editor PIN.
+    OpenPad,
+    Nothing,
+}
+
+/// The `E` key: on a touch or kiosk device the full editor is never reachable; the touch
+/// editor needs the PIN (phase 2 review I3).
+pub fn editor_key_action(open: bool, touch_editor: bool, kiosk: bool) -> EditorKey {
+    match (open, touch_editor, kiosk) {
+        (true, ..) => EditorKey::Close,
+        (false, true, _) => EditorKey::OpenPad,
+        (false, false, true) => EditorKey::Nothing,
+        (false, false, false) => EditorKey::OpenFull,
+    }
+}
+
 /// What the 2D layer reads (and the editor it may change) in one frame.
 struct EguiFrame<'a> {
     app: &'a AppState,
@@ -1651,6 +1688,36 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Phase 2 review I2: replacing the house (import) saves unsaved edits first.
+    #[test]
+    fn replacing_the_house_saves_unsaved_edits_first() {
+        let house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let mut e = Editor::new(&house, Vec2::new(800.0, 600.0));
+        assert!(!save_before_replacing(None));
+        assert!(!save_before_replacing(Some(&e)));
+        e.dirty = true;
+        assert!(save_before_replacing(Some(&e)));
+    }
+
+    /// Phase 2 review I3: with `--touch-editor` or `--kiosk`, `E` never opens the full
+    /// editor; the touch editor needs the PIN.
+    #[test]
+    fn e_key_respects_the_touch_lock() {
+        use EditorKey::*;
+        assert_eq!(editor_key_action(false, false, false), OpenFull);
+        assert_eq!(editor_key_action(true, false, false), Close);
+        assert_eq!(editor_key_action(false, true, false), OpenPad);
+        assert_eq!(editor_key_action(true, true, false), Close);
+        assert_eq!(
+            editor_key_action(false, false, true),
+            Nothing,
+            "kiosk without touch editor"
+        );
+        assert_eq!(editor_key_action(false, true, true), OpenPad);
+    }
 
     #[test]
     fn external_events_reset_surface_retries() {

@@ -32,8 +32,8 @@
 | ID | Finding | Where | Status |
 |---|---|---|---|
 | I1 | `.sh3` import has no size limits: the file is read whole and `Home.xml` is inflated without a bound, so a deflate bomb OOMs a Pi or ZimaBoard. The import also runs on the UI thread. The node search is O(n²) and `repair` can loop up to 10 000 times. | `crates/app/src/import.rs`, `crates/house/src/import/sh3d.rs`, `crates/app/src/shell.rs` (`import_house`) | open |
-| I2 | Importing silently drops unsaved editor edits and the undo history (contradicts "edits are never lost"). | `crates/app/src/shell.rs` (`import_house`) | open |
-| I3 | The touch PIN can be bypassed with a keyboard: `E` opens the full editor even with `--touch-editor` or `--kiosk`. | `crates/app/src/shell.rs` (`editor_key`) | open |
+| I2 | Importing silently drops unsaved editor edits and the undo history (contradicts "edits are never lost"). | `crates/app/src/shell.rs` (`import_house`) | fixed: unsaved edits are saved before an import replaces the house (`save_before_replacing`, tested) |
+| I3 | The touch PIN can be bypassed with a keyboard: `E` opens the full editor even with `--touch-editor` or `--kiosk`. | `crates/app/src/shell.rs` (`editor_key`) | fixed: with `--touch-editor` `E` opens the PIN pad, with `--kiosk` alone it does nothing; the full editor is unreachable there (`editor_key_action`, tested) |
 | I4 | `EditStack` accepts edits that break the planar wall graph: collinear overlapping walls from unsnapped `New` points, segments through a node that are not split there, and `MoveNode` creating crossings without a shared node. | `crates/house/src/edit.rs` (`add_wall_chain`), `crates/house/src/walls.rs` | open |
 | I5 | SH3D rooms follow the inner wall faces (thickness/2 off the centreline), but corners snap only within 2 cm, so real files produce rooms on orphan nodes. The test fixture puts rooms on the centrelines. The "walls first" comment is wrong. | `crates/house/src/import/sh3d.rs` | open |
 
