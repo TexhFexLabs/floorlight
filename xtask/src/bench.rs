@@ -1,4 +1,5 @@
-//! `cargo xtask bench --scenario <s> --venue <v> [--house <ron>] [--size WxH] [--bin <path>]`
+//! `cargo xtask bench --scenario <s> --venue <v> [--house <ron>] [--size WxH] [--bin <path>]
+//! [--repeat <n>]`
 //!
 //! Starts the mock Home Assistant in-process with an entity for every binding in the house
 //! plus noise traffic on unbound sensors, runs the release `floorlight` binary with
@@ -22,6 +23,8 @@ pub struct BenchArgs {
     pub house: PathBuf,
     pub size: String,
     pub bin: Option<PathBuf>,
+    /// Runs; the run with the median frame p95 is reported (noisy shared runners).
+    pub repeat: u32,
 }
 
 pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchArgs, String> {
@@ -31,6 +34,7 @@ pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchA
         house: root.join("examples/houses/bench.ron"),
         size: "1920x1080".into(),
         bin: None,
+        repeat: 1,
     };
     while let Some(flag) = it.next() {
         let mut v = || it.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -40,6 +44,13 @@ pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchA
             "--house" => a.house = PathBuf::from(v()?),
             "--size" => a.size = v()?,
             "--bin" => a.bin = Some(PathBuf::from(v()?)),
+            "--repeat" => {
+                a.repeat = v()?
+                    .parse()
+                    .ok()
+                    .filter(|n: &u32| *n >= 1)
+                    .ok_or("--repeat needs a number ≥ 1")?;
+            }
             other => return Err(format!("unknown flag `{other}`")),
         }
     }
@@ -94,7 +105,39 @@ pub fn bench_dir(root: &Path, venue: &str) -> PathBuf {
     root.join("target/bench").join(venue)
 }
 
+/// The report of the run with the median frame p95 (the upper median for an even count).
+pub fn median_report(mut runs: Vec<BenchReport>) -> Option<BenchReport> {
+    if runs.is_empty() {
+        return None;
+    }
+    runs.sort_by(|a, b| a.frame_p95_ms.total_cmp(&b.frame_p95_ms));
+    let mid = runs.len() / 2;
+    Some(runs.swap_remove(mid))
+}
+
+/// Runs the scenario `repeat` times and keeps the median run as the report.
 pub fn run(root: &Path, a: &BenchArgs) -> Result<BenchReport, String> {
+    let mut runs = Vec::new();
+    for _ in 0..a.repeat {
+        runs.push(run_once(root, a)?);
+    }
+    let report = median_report(runs).ok_or("no bench run")?;
+    if a.repeat > 1 {
+        let out = bench_dir(root, &a.venue).join(format!("{}.json", a.scenario));
+        std::fs::write(
+            &out,
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        println!(
+            "median of {} runs: p95 {:.2} ms",
+            a.repeat, report.frame_p95_ms
+        );
+    }
+    Ok(report)
+}
+
+fn run_once(root: &Path, a: &BenchArgs) -> Result<BenchReport, String> {
     let house =
         floorlight_house::io::load(&a.house).map_err(|e| format!("{}: {e}", a.house.display()))?;
     let bin = match &a.bin {
@@ -248,6 +291,62 @@ mod tests {
         .unwrap();
         assert_eq!(a.size, "800x600");
         assert!(a.house.ends_with("examples/houses/bench.ron"));
+    }
+
+    #[test]
+    fn repeat_flag() {
+        let it = |v: &[&str]| {
+            v.iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
+        let a = parse(&root(), it(&["--scenario", "orbit", "--venue", "lavapipe"])).unwrap();
+        assert_eq!(a.repeat, 1);
+        let a = parse(
+            &root(),
+            it(&[
+                "--scenario",
+                "orbit",
+                "--venue",
+                "lavapipe",
+                "--repeat",
+                "3",
+            ]),
+        )
+        .unwrap();
+        assert_eq!(a.repeat, 3);
+        assert!(
+            parse(
+                &root(),
+                it(&[
+                    "--scenario",
+                    "orbit",
+                    "--venue",
+                    "lavapipe",
+                    "--repeat",
+                    "0"
+                ])
+            )
+            .is_err()
+        );
+    }
+
+    /// Shared CI runners are noisy: with `--repeat`, the run with the median frame p95 is
+    /// the report (the budget itself is unchanged).
+    #[test]
+    fn median_run_is_reported() {
+        let r = |p95: f32, frames: u64| BenchReport {
+            scenario: "orbit".into(),
+            frame_p95_ms: p95,
+            frames,
+            ..BenchReport::default()
+        };
+        let m = median_report(vec![r(42.9, 1), r(23.0, 2), r(25.0, 3)]).unwrap();
+        assert_eq!((m.frame_p95_ms, m.frames), (25.0, 3));
+        let m = median_report(vec![r(7.0, 1)]).unwrap();
+        assert_eq!(m.frames, 1);
+        assert!(median_report(vec![]).is_none());
     }
 
     #[test]
