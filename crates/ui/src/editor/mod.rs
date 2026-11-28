@@ -39,6 +39,23 @@ pub struct Editor {
     pub hover: Option<Vec2>,
     /// `false` while Alt is held.
     pub snap_enabled: bool,
+    /// A detected room waiting for its name.
+    pub room_prompt: Option<RoomPrompt>,
+    /// Open wall ends of the last failed room detection, drawn in red.
+    pub gaps: Vec<floorlight_house::NodeId>,
+    /// Edits made through the editor's own widgets, for the shell to apply.
+    pub pending: Vec<EditCommand>,
+}
+
+/// The name prompt for a detected room.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomPrompt {
+    pub floor: FloorId,
+    pub boundary: Vec<floorlight_house::NodeId>,
+    /// What the user typed; empty = the default name.
+    pub name: String,
+    /// `k` of the default name "Room k".
+    pub number: usize,
 }
 
 /// The x/y bounds of a floor's nodes and objects.
@@ -70,6 +87,9 @@ impl Editor {
             wall: tools::WallTool::default(),
             hover: None,
             snap_enabled: true,
+            room_prompt: None,
+            gaps: Vec::new(),
+            pending: Vec::new(),
         }
     }
 
@@ -102,6 +122,76 @@ impl Editor {
         };
         let p = self.plan.screen_to_floor(px, viewport);
         self.selection = hit_test(f, p, PICK_PX * self.plan.m_per_px);
+    }
+
+    /// A double click in the plan: detects the room around the point and asks for its
+    /// name, or reports the open wall ends.
+    pub fn double_click_room(&mut self, house: &House, px: Vec2, viewport: Vec2) {
+        use floorlight_house::rooms::{RoomError, detect_room};
+        let Some(f) = house.floors.get(self.floor) else {
+            return;
+        };
+        self.gaps.clear();
+        match detect_room(f, self.plan.screen_to_floor(px, viewport)) {
+            Ok(boundary) => {
+                self.room_prompt = Some(RoomPrompt {
+                    floor: f.id.clone(),
+                    boundary,
+                    name: String::new(),
+                    number: f.rooms.len() + 1,
+                });
+            }
+            Err(RoomError::NotClosed { gaps }) => {
+                self.message = Some("room-not-closed".into());
+                self.gaps = gaps;
+            }
+            Err(RoomError::Outside) => self.message = Some("room-outside".into()),
+        }
+    }
+
+    /// Draws the room name prompt; OK queues the edit in `pending`.
+    pub fn show_room_prompt(&mut self, ctx: &egui::Context, i18n: &crate::I18n) {
+        let Some(p) = &mut self.room_prompt else {
+            return;
+        };
+        let mut args = fluent_bundle::FluentArgs::new();
+        args.set("number", p.number);
+        let default = i18n.t_args("editor-room-default", Some(&args)).into_owned();
+        let (mut ok, mut cancel) = (false, false);
+        egui::Window::new(i18n.t("editor-room-title"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut p.name).hint_text(&default));
+                r.request_focus();
+                ok |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                ui.horizontal(|ui| {
+                    ok |= ui.button(i18n.t("editor-ok")).clicked();
+                    cancel |= ui.button(i18n.t("editor-cancel")).clicked();
+                });
+            });
+        if cancel {
+            self.room_prompt = None;
+        } else if ok && let Some(cmd) = self.confirm_room(&default) {
+            self.pending.push(cmd);
+        }
+    }
+
+    /// The user confirmed the name prompt; `default_name` is used when nothing was typed.
+    pub fn confirm_room(&mut self, default_name: &str) -> Option<EditCommand> {
+        let p = self.room_prompt.take()?;
+        let name = if p.name.trim().is_empty() {
+            default_name.to_owned()
+        } else {
+            p.name.trim().to_owned()
+        };
+        Some(EditCommand::AddRoom {
+            floor: p.floor,
+            boundary: p.boundary,
+            name,
+            exterior: true,
+        })
     }
 
     /// Applies an edit; on error the house is unchanged and `message` says why. Returns
@@ -179,6 +269,15 @@ impl Editor {
             return;
         };
         let accent = egui::Color32::from_rgb(255, 196, 64);
+        for g in &self.gaps {
+            if let Some(&p) = f.nodes.get(g) {
+                painter.circle_stroke(
+                    to_pos(Vec2::from(p)),
+                    10.0,
+                    egui::Stroke::new(2.5, egui::Color32::from_rgb(255, 80, 64)),
+                );
+            }
+        }
         for (id, &p) in &f.nodes {
             let selected = self.selection == Some(Hit::Node(id.clone()));
             let r = if selected { 6.0 } else { 3.0 };

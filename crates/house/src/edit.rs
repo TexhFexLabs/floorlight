@@ -5,7 +5,7 @@
 use std::fmt;
 
 use crate::floors::build_floor_geometry;
-use crate::model::{Floor, FloorId, House, HouseError, NodeId, WallId, validate};
+use crate::model::{Floor, FloorId, House, HouseError, NodeId, RoomId, WallId, validate};
 use crate::walls::GeometryError;
 
 /// How many edits undo remembers.
@@ -36,6 +36,23 @@ pub enum EditCommand {
         floor: FloorId,
         points: Vec<WallPoint>,
         thickness: f32,
+    },
+    /// A room from detected boundary nodes. With `exterior`, walls that now border exactly
+    /// one room and still have the interior default thickness get the exterior one.
+    AddRoom {
+        floor: FloorId,
+        boundary: Vec<NodeId>,
+        name: String,
+        exterior: bool,
+    },
+    RenameRoom {
+        floor: FloorId,
+        room: RoomId,
+        name: String,
+    },
+    DeleteRoom {
+        floor: FloorId,
+        room: RoomId,
     },
     /// Several edits as one undo step.
     Batch(Vec<EditCommand>),
@@ -103,7 +120,10 @@ impl EditCommand {
         match self {
             Self::MoveNode { floor, .. }
             | Self::SetWall { floor, .. }
-            | Self::AddWallChain { floor, .. } => {
+            | Self::AddWallChain { floor, .. }
+            | Self::AddRoom { floor, .. }
+            | Self::RenameRoom { floor, .. }
+            | Self::DeleteRoom { floor, .. } => {
                 if !out.contains(floor) {
                     out.push(floor.clone());
                 }
@@ -143,6 +163,47 @@ impl EditCommand {
                 points,
                 thickness,
             } => add_wall_chain(floor_mut(house, floor)?, points, *thickness)?,
+            Self::AddRoom {
+                floor,
+                boundary,
+                name,
+                exterior,
+            } => {
+                let f = floor_mut(house, floor)?;
+                let id = RoomId(next_id("r", |s| f.rooms.iter().any(|r| r.id.as_str() == s)));
+                f.rooms.push(crate::model::Room {
+                    id,
+                    name: name.clone(),
+                    boundary: boundary.clone(),
+                    climate: None,
+                });
+                if *exterior {
+                    let ext = exterior_walls(f);
+                    for w in &mut f.walls {
+                        if ext.contains(&w.id) && (w.thickness - INTERIOR_THICKNESS).abs() < 1e-6 {
+                            w.thickness = EXTERIOR_THICKNESS;
+                        }
+                    }
+                }
+            }
+            Self::RenameRoom { floor, room, name } => {
+                let f = floor_mut(house, floor)?;
+                let r = f
+                    .rooms
+                    .iter_mut()
+                    .find(|r| &r.id == room)
+                    .ok_or_else(|| not_found(room))?;
+                r.name = name.clone();
+            }
+            Self::DeleteRoom { floor, room } => {
+                let f = floor_mut(house, floor)?;
+                let i = f
+                    .rooms
+                    .iter()
+                    .position(|r| &r.id == room)
+                    .ok_or_else(|| not_found(room))?;
+                f.rooms.remove(i);
+            }
             Self::Batch(cmds) => {
                 for c in cmds {
                     c.apply_to(house)?;

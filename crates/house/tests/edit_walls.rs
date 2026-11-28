@@ -211,3 +211,103 @@ proptest! {
         }
     }
 }
+
+fn drawn_box(h: &mut House, s: &mut EditStack) {
+    s.apply(
+        h,
+        chain(vec![
+            WallPoint::New(0.0, 0.0),
+            WallPoint::New(4.0, 0.0),
+            WallPoint::New(4.0, 3.0),
+            WallPoint::New(0.0, 3.0),
+            WallPoint::New(0.0, 0.0),
+        ]),
+    )
+    .unwrap();
+}
+
+#[test]
+fn add_room_gets_an_id_and_sets_exterior_thickness() {
+    use floorlight_house::edit::{EXTERIOR_THICKNESS, INTERIOR_THICKNESS};
+    let mut h = empty();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    drawn_box(&mut h, &mut s);
+    // a custom thickness is kept
+    s.apply(
+        &mut h,
+        EditCommand::SetWall {
+            floor: eg(),
+            wall: WallId::from("w2"),
+            thickness: Some(0.2),
+            height: None,
+        },
+    )
+    .unwrap();
+    let boundary = floorlight_house::rooms::detect_room(&h.floors[0], Vec2::new(1.0, 1.0)).unwrap();
+    s.apply(
+        &mut h,
+        EditCommand::AddRoom {
+            floor: eg(),
+            boundary,
+            name: "Kitchen".into(),
+            exterior: true,
+        },
+    )
+    .unwrap();
+    let f = &h.floors[0];
+    assert_eq!(f.rooms.len(), 1);
+    assert_eq!(f.rooms[0].id, RoomId::from("r1"));
+    assert_eq!(f.rooms[0].name, "Kitchen");
+    for w in &f.walls {
+        let want = if w.id.as_str() == "w2" {
+            0.2
+        } else {
+            EXTERIOR_THICKNESS
+        };
+        assert_eq!(w.thickness, want, "{}", w.id);
+    }
+    // one undo step removes the room and restores the thickness
+    s.undo(&mut h);
+    assert!(h.floors[0].rooms.is_empty());
+    assert!(
+        h.floors[0]
+            .walls
+            .iter()
+            .any(|w| w.thickness == INTERIOR_THICKNESS)
+    );
+}
+
+#[test]
+fn rename_and_delete_room() {
+    let mut h = minimal();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    s.apply(
+        &mut h,
+        EditCommand::RenameRoom {
+            floor: eg(),
+            room: RoomId::from("r1"),
+            name: "Wohnen".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(h.floors[0].rooms[0].name, "Wohnen");
+    s.apply(
+        &mut h,
+        EditCommand::DeleteRoom {
+            floor: eg(),
+            room: RoomId::from("r1"),
+        },
+    )
+    .unwrap();
+    assert!(h.floors[0].rooms.is_empty());
+    let err = s
+        .apply(
+            &mut h,
+            EditCommand::DeleteRoom {
+                floor: eg(),
+                room: RoomId::from("r1"),
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(err, EditError::NotFound(_)));
+}

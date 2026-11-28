@@ -10,6 +10,7 @@ pub mod mesh;
 pub mod model;
 pub mod openings;
 pub mod parts;
+pub mod rooms;
 pub mod snap;
 pub mod walls;
 

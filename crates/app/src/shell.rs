@@ -427,6 +427,14 @@ impl Shell {
         if let Some(out) = panel_out {
             self.apply_panel(out, now_ms);
         }
+        let pending: Vec<_> = self
+            .editor
+            .as_mut()
+            .map(|e| std::mem::take(&mut e.pending))
+            .unwrap_or_default();
+        for cmd in pending {
+            self.apply_edit(cmd);
+        }
     }
 
     /// Sends the panel's commands and closes it on request.
@@ -862,6 +870,10 @@ fn editor_gesture(
         (EditorView::Plan, Tool::Wall, Gesture::DoubleTap(_), Some(f)) => {
             return (true, editor.wall.finish(&f.id));
         }
+        (EditorView::Plan, Tool::Select, Gesture::DoubleTap(p), Some(_)) => {
+            editor.double_click_room(house, p, viewport);
+            return (true, None);
+        }
         _ => {}
     }
     match (editor.view, g) {
@@ -905,7 +917,13 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) {
             ui.label(i18n.t(view));
             ui.weak(i18n.t("editor-keys"));
             if let Some(msg) = &e.message {
-                ui.colored_label(egui::Color32::from_rgb(255, 120, 100), msg);
+                // editor messages are either Fluent keys (`room-…`) or error texts
+                let text = if msg.starts_with("room-") {
+                    i18n.t(msg).into_owned()
+                } else {
+                    msg.clone()
+                };
+                ui.colored_label(egui::Color32::from_rgb(255, 120, 100), text);
             }
         });
     });
@@ -945,6 +963,7 @@ fn draw_egui(
         if let Some((e, house)) = editor.as_mut() {
             let vp = root.max_rect().size();
             editor_bar(root, &ui.i18n, e);
+            e.show_room_prompt(root.ctx(), &ui.i18n);
             if e.view == EditorView::Plan {
                 e.draw_plan(root, house, Vec2::new(vp.x, vp.y));
             }

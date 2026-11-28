@@ -73,3 +73,41 @@ fn apply_undo_redo_and_errors() {
     assert!(e.redo(&mut h).is_some());
     assert_ne!(h, original);
 }
+
+#[test]
+fn double_click_inside_a_region_asks_for_a_name() {
+    let mut h = house();
+    h.floors[0].rooms.clear();
+    let mut e = Editor::new(&h, VP);
+    let inside = e.plan.floor_to_screen(Vec2::new(2.5, 2.0), VP);
+    e.double_click_room(&h, inside, VP);
+    let prompt = e.room_prompt.as_ref().expect("a name prompt");
+    assert_eq!(prompt.boundary.len(), 4);
+    assert_eq!(prompt.name, "", "empty until the user types");
+    assert_eq!(
+        prompt.number, 1,
+        "the default name is \"Room 1\" (localised by the shell)"
+    );
+    let cmd = e.confirm_room("Room 1").expect("an edit");
+    let EditCommand::AddRoom { name, exterior, .. } = cmd else {
+        panic!("{cmd:?}")
+    };
+    assert_eq!(name, "Room 1");
+    assert!(exterior);
+    assert!(e.room_prompt.is_none());
+}
+
+#[test]
+fn double_click_in_an_open_region_shows_the_gaps() {
+    let mut h = house();
+    h.floors[0].rooms.clear();
+    h.floors[0].walls.retain(|w| w.id.as_str() != "w4");
+    let mut e = Editor::new(&h, VP);
+    let inside = e.plan.floor_to_screen(Vec2::new(2.5, 2.0), VP);
+    e.double_click_room(&h, inside, VP);
+    assert!(e.room_prompt.is_none());
+    assert!(e.message.is_some());
+    let mut gaps: Vec<&str> = e.gaps.iter().map(NodeId::as_str).collect();
+    gaps.sort_unstable();
+    assert_eq!(gaps, ["n1", "n4"]);
+}
