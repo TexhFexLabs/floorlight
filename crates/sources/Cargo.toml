@@ -1,0 +1,15 @@
+[package]
+name = "floorlight-sources"
+description = "DataSource trait and data sources (phase 4)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+floorlight-core.workspace = true
+
+[lints]
+workspace = true

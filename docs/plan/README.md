@@ -57,7 +57,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ✓ | ID | To-do | Size | Flags |
 |---|---|---|---|---|
 | ☑ | P1.1.1 | Initial commit | S |  |
-| ☐ | P1.1.2 | Workspace skeleton | S |  |
+| ☑ | P1.1.2 | Workspace skeleton | S |  |
 | ☐ | P1.1.3 | GitHub Actions CI | M |  |
 | ☐ | P1.1.4 | Community files | S |  |
 | ☐ | P1.1.5 | Local Docker test environment | S | 👤 |
