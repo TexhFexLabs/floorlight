@@ -48,6 +48,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - egui layer after the 3D pass: connection banner, F3 debug HUD (FPS, frame p95, RAM,
   GPU memory) and Fluent localisation with embedded German and English `.ftl` files;
   the language follows `FLOORLIGHT_LANG` or the system locale (P1.6.7).
+- Benchmarks: `floorlight --bench idle|orbit|toggle|startup` renders offscreen and writes a
+  `BenchReport`; `cargo xtask bench` runs it against the mock HA (bound entities plus noise
+  on unbound sensors), `cargo xtask budget-check` compares reports with `budgets.toml`
+  (absolute, relative to a `main` baseline, or report-only) and `cargo xtask size-check`
+  guards the 40 MB binary budget; CI runs orbit and idle on lavapipe at 800 × 600 (P1.2.3).
+- Redraw policy foundation: only entities bound to house objects (and connection changes)
+  trigger a frame (P1.2.3).
 - `floorlight-render`: GPU context with Pi-capped limits, u16/u32 index and MSAA detection;
   instanced block, wall/floor and screen-space edge pipelines with flat blueprint shading
   (bench house in 3 draw calls); headless snapshot tests per adapter class (lavapipe, Metal);

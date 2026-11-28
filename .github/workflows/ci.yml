@@ -92,3 +92,42 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check
+
+  # Relative CPU-side regressions on lavapipe (SPEC §7: no absolute FPS claims here) and
+  # the release binary size. The baseline is the report artifact of the last run on main.
+  bench:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    env:
+      WGPU_BACKEND: vulkan
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install lavapipe
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: bench
+      - run: cargo build --release -p floorlight-app
+      - run: cargo xtask size-check target/release/floorlight
+      - name: Baseline from main
+        if: github.ref != 'refs/heads/main'
+        continue-on-error: true
+        uses: dawidd6/action-download-artifact@v6
+        with:
+          workflow: ci.yml
+          branch: main
+          name: bench-lavapipe
+          path: bench-baseline
+          if_no_artifact_found: warn
+      - run: cargo xtask bench --scenario orbit --venue lavapipe --size 800x600 --bin target/release/floorlight
+      - run: cargo xtask bench --scenario idle --venue lavapipe --size 800x600 --bin target/release/floorlight
+      - run: cargo xtask budget-check --venue lavapipe --baseline bench-baseline
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-lavapipe
+          path: target/bench/lavapipe
+          if-no-files-found: warn

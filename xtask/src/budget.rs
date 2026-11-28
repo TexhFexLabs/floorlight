@@ -1,0 +1,339 @@
+//! `cargo xtask budget-check`: compares bench reports with `budgets.toml` (SPEC §7).
+//!
+//! Venue modes:
+//! - `absolute` (default): every metric against its budget;
+//! - `relative`: against a baseline from `main`, failing on more than `regression_pct`;
+//! - `report-only`: print, never fail.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use floorlight_core::BenchReport;
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+pub struct Budgets {
+    pub venue: BTreeMap<String, VenueBudget>,
+    pub global: Global,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Global {
+    pub rss_max_mb: f32,
+    pub binary_mb: f32,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct VenueBudget {
+    pub mode: Option<String>,
+    pub regression_pct: Option<f32>,
+    pub tap_to_present_p95_ms: Option<f32>,
+    pub ws_to_present_p95_ms: Option<f32>,
+    pub orbit_frame_p95_ms: Option<f32>,
+    pub idle_frames: Option<u64>,
+    pub idle_cpu_percent: Option<f32>,
+    pub rss_mb: Option<f32>,
+    pub startup_ms: Option<f32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Absolute,
+    Relative,
+    ReportOnly,
+}
+
+impl VenueBudget {
+    pub fn mode(&self) -> Result<Mode, String> {
+        match self.mode.as_deref() {
+            None | Some("absolute") => Ok(Mode::Absolute),
+            Some("relative") => Ok(Mode::Relative),
+            Some("report-only") => Ok(Mode::ReportOnly),
+            Some(other) => Err(format!("unknown budget mode `{other}`")),
+        }
+    }
+}
+
+/// One line of the result table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub scenario: String,
+    pub metric: &'static str,
+    /// The budget or the baseline-derived limit; `None` in report-only mode.
+    pub limit: Option<f32>,
+    /// `None` when the report lacks the measurement.
+    pub value: Option<f32>,
+    pub ok: bool,
+}
+
+/// The metrics a scenario is judged by, with the matching budget field.
+fn metrics(r: &BenchReport, b: &VenueBudget) -> Vec<(&'static str, Option<f32>, Option<f32>)> {
+    let mut m = Vec::new();
+    match r.scenario.as_str() {
+        "toggle" => {
+            m.push((
+                "input_to_present_p95_ms",
+                r.input_to_present_p95_ms,
+                b.tap_to_present_p95_ms,
+            ));
+            m.push((
+                "ws_to_present_p95_ms",
+                r.ws_to_present_p95_ms,
+                b.ws_to_present_p95_ms,
+            ));
+        }
+        "orbit" => m.push(("frame_p95_ms", Some(r.frame_p95_ms), b.orbit_frame_p95_ms)),
+        "idle" => {
+            m.push((
+                "idle_frames",
+                r.idle_frames.map(|f| f as f32),
+                b.idle_frames.map(|f| f as f32),
+            ));
+            m.push(("cpu_percent", r.cpu_percent, b.idle_cpu_percent));
+        }
+        "startup" => m.push(("startup_ms", r.startup_ms, b.startup_ms)),
+        _ => {}
+    }
+    m.push(("rss_mb", Some(r.rss_mb), b.rss_mb));
+    m
+}
+
+/// Values below this are noise in relative mode (a 0.1 % → 0.2 % CPU jump is not a 100 %
+/// regression).
+fn noise_floor(metric: &str) -> f32 {
+    match metric {
+        "cpu_percent" => 0.5,
+        "idle_frames" => 0.0,
+        "rss_mb" => 5.0,
+        _ => 0.5, // milliseconds
+    }
+}
+
+pub fn check(
+    budget: &VenueBudget,
+    global: &Global,
+    reports: &[BenchReport],
+    baseline: Option<&[BenchReport]>,
+) -> Result<Vec<Row>, String> {
+    let mode = budget.mode()?;
+    let mut rows = Vec::new();
+    for r in reports {
+        for (metric, value, abs_limit) in metrics(r, budget) {
+            let limit = match mode {
+                Mode::ReportOnly => None,
+                Mode::Absolute => abs_limit,
+                Mode::Relative => {
+                    let pct = budget.regression_pct.unwrap_or(20.0);
+                    baseline
+                        .and_then(|b| b.iter().find(|x| x.scenario == r.scenario))
+                        .and_then(|base| {
+                            metrics(base, budget)
+                                .into_iter()
+                                .find(|(m, _, _)| *m == metric)
+                                .and_then(|(_, v, _)| v)
+                        })
+                        .map(|base| (base * (1.0 + pct / 100.0)).max(base + noise_floor(metric)))
+                }
+            };
+            let ok = match (mode, limit, value) {
+                (Mode::ReportOnly, _, _) => true,
+                // no budget for this metric (or no baseline yet): informational
+                (_, None, _) => true,
+                // a budget exists but nothing was measured: that is a failure
+                (_, Some(_), None) => false,
+                (_, Some(l), Some(v)) => v <= l,
+            };
+            rows.push(Row {
+                scenario: r.scenario.clone(),
+                metric,
+                limit,
+                value,
+                ok,
+            });
+        }
+        // the hard RAM ceiling holds everywhere
+        if mode != Mode::ReportOnly {
+            rows.push(Row {
+                scenario: r.scenario.clone(),
+                metric: "rss_max_mb",
+                limit: Some(global.rss_max_mb),
+                value: Some(r.rss_mb),
+                ok: r.rss_mb <= global.rss_max_mb,
+            });
+        }
+    }
+    Ok(rows)
+}
+
+pub fn load_budgets(path: &Path) -> Result<Budgets, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Every `*.json` report in `dir`, sorted by scenario.
+pub fn load_reports(dir: &Path) -> Result<Vec<BenchReport>, String> {
+    let mut out = Vec::new();
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for e in entries {
+        let path = e.map_err(|e| e.to_string())?.path();
+        if path.extension().is_some_and(|x| x == "json") {
+            let text =
+                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            out.push(serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?);
+        }
+    }
+    out.sort_by(|a: &BenchReport, b| a.scenario.cmp(&b.scenario));
+    Ok(out)
+}
+
+pub fn print_table(venue: &str, rows: &[Row]) {
+    let fmt = |v: Option<f32>| v.map_or_else(|| "–".to_owned(), |v| format!("{v:.2}"));
+    println!("budget check: venue {venue}");
+    println!(
+        "{:<9} {:<26} {:>10} {:>10}  result",
+        "scenario", "metric", "value", "limit"
+    );
+    for r in rows {
+        println!(
+            "{:<9} {:<26} {:>10} {:>10}  {}",
+            r.scenario,
+            r.metric,
+            fmt(r.value),
+            fmt(r.limit),
+            if r.ok { "ok" } else { "FAIL" }
+        );
+    }
+}
+
+/// Size of a release binary against `global.binary_mb`.
+pub fn size_check(global: &Global, bytes: u64) -> Result<f32, String> {
+    let mb = bytes as f32 / (1024.0 * 1024.0);
+    if mb <= global.binary_mb {
+        Ok(mb)
+    } else {
+        Err(format!(
+            "binary is {mb:.1} MiB, budget {:.0} MiB",
+            global.binary_mb
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn global() -> Global {
+        Global {
+            rss_max_mb: 500.0,
+            binary_mb: 40.0,
+        }
+    }
+
+    fn orbit(p95: f32) -> BenchReport {
+        BenchReport {
+            scenario: "orbit".into(),
+            frame_p95_ms: p95,
+            rss_mb: 100.0,
+            ..BenchReport::default()
+        }
+    }
+
+    #[test]
+    fn repo_budgets_parse() {
+        let b =
+            load_budgets(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../budgets.toml")).unwrap();
+        assert_eq!(b.venue["zimaboard"].orbit_frame_p95_ms, Some(16.7));
+        assert_eq!(b.venue["lavapipe"].mode().unwrap(), Mode::Relative);
+        assert_eq!(b.venue["mac"].mode().unwrap(), Mode::ReportOnly);
+        assert_eq!(b.global.binary_mb, 40.0);
+    }
+
+    #[test]
+    fn budget_check_fails_on_exceeded_value() {
+        let b = VenueBudget {
+            orbit_frame_p95_ms: Some(16.7),
+            rss_mb: Some(250.0),
+            ..VenueBudget::default()
+        };
+        let rows = check(&b, &global(), &[orbit(16.0)], None).unwrap();
+        assert!(rows.iter().all(|r| r.ok));
+        let rows = check(&b, &global(), &[orbit(17.0)], None).unwrap();
+        let bad: Vec<_> = rows.iter().filter(|r| !r.ok).collect();
+        assert_eq!(bad.len(), 1);
+        assert_eq!(bad[0].metric, "frame_p95_ms");
+    }
+
+    #[test]
+    fn missing_measurement_fails_when_budgeted() {
+        let b = VenueBudget {
+            tap_to_present_p95_ms: Some(20.0),
+            ..VenueBudget::default()
+        };
+        let toggle = BenchReport {
+            scenario: "toggle".into(),
+            ..BenchReport::default()
+        };
+        let rows = check(&b, &global(), &[toggle], None).unwrap();
+        let tap = rows
+            .iter()
+            .find(|r| r.metric == "input_to_present_p95_ms")
+            .unwrap();
+        assert!(!tap.ok);
+    }
+
+    #[test]
+    fn relative_mode_allows_19pct_fails_21pct() {
+        let b = VenueBudget {
+            mode: Some("relative".into()),
+            regression_pct: Some(20.0),
+            ..VenueBudget::default()
+        };
+        let base = [orbit(10.0)];
+        let ok = check(&b, &global(), &[orbit(11.9)], Some(&base)).unwrap();
+        assert!(ok.iter().all(|r| r.ok), "{ok:?}");
+        let bad = check(&b, &global(), &[orbit(12.1)], Some(&base)).unwrap();
+        assert!(bad.iter().any(|r| !r.ok && r.metric == "frame_p95_ms"));
+    }
+
+    #[test]
+    fn relative_mode_without_baseline_only_reports() {
+        let b = VenueBudget {
+            mode: Some("relative".into()),
+            ..VenueBudget::default()
+        };
+        let rows = check(&b, &global(), &[orbit(99.0)], None).unwrap();
+        assert!(rows.iter().all(|r| r.ok));
+    }
+
+    #[test]
+    fn report_only_never_fails() {
+        let b = VenueBudget {
+            mode: Some("report-only".into()),
+            orbit_frame_p95_ms: Some(1.0),
+            ..VenueBudget::default()
+        };
+        let mut huge = orbit(99.0);
+        huge.rss_mb = 9999.0;
+        assert!(
+            check(&b, &global(), &[huge], None)
+                .unwrap()
+                .iter()
+                .all(|r| r.ok)
+        );
+    }
+
+    #[test]
+    fn hard_ram_ceiling() {
+        let b = VenueBudget::default();
+        let mut r = orbit(1.0);
+        r.rss_mb = 600.0;
+        let rows = check(&b, &global(), &[r], None).unwrap();
+        assert!(rows.iter().any(|r| r.metric == "rss_max_mb" && !r.ok));
+    }
+
+    #[test]
+    fn binary_size() {
+        assert!(size_check(&global(), 39 << 20).is_ok());
+        assert!(size_check(&global(), 41 << 20).is_err());
+    }
+}

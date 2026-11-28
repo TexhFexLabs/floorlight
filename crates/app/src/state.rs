@@ -1,7 +1,9 @@
 //! Platform-independent app logic: testable without winit or a GPU.
 
-use floorlight_core::{ClientEnd, Replica};
-use floorlight_protocol::ServerMsg;
+use std::collections::HashSet;
+
+use floorlight_core::{ClientEnd, EntityKey, Replica};
+use floorlight_protocol::{EntityRef, ServerMsg};
 use floorlight_render::{OrbitCamera, PickSet};
 use floorlight_ui::Gesture;
 use glam::Vec2;
@@ -17,6 +19,11 @@ pub struct AppState {
     pub replica: Replica,
     pub camera: OrbitCamera,
     pub picks: PickSet,
+    /// Entities something in the house is bound to; only their changes need a frame.
+    bound: HashSet<EntityRef>,
+    /// Bound entities whose view changed since the last frame.
+    dirty: Vec<EntityKey>,
+    scratch: Vec<EntityKey>,
 }
 
 impl AppState {
@@ -25,27 +32,63 @@ impl AppState {
             replica: Replica::new(),
             camera,
             picks: PickSet::new(),
+            bound: HashSet::new(),
+            dirty: Vec::new(),
+            scratch: Vec::new(),
         }
     }
 
+    /// Declares the entities the house shows. Changes to any other entity never trigger a
+    /// frame (SPEC §8.4 redraw policy; overlays and panels extend this in P4.1.2).
+    pub fn bind_entities(&mut self, ids: impl IntoIterator<Item = EntityRef>) {
+        self.bound = ids.into_iter().collect();
+    }
+
+    /// Every entity reference of every object in the house.
+    pub fn bind_house(&mut self, house: &floorlight_house::House) {
+        self.bind_entities(
+            house
+                .floors
+                .iter()
+                .flat_map(|f| f.objects.iter())
+                .filter_map(|o| o.entity.as_ref().map(floorlight_house::Entity::to_ref)),
+        );
+    }
+
     /// Applies every queued server message. Returns `true` when something visible changed
-    /// (an entity view or the connection state), so a redraw is needed.
+    /// (a bound entity's view or the connection state), so a redraw is needed.
     pub fn on_server_msgs(&mut self, end: &ClientEnd, now_ms: u64) -> bool {
         let mut changed = false;
         while let Some(msg) = end.try_recv() {
-            changed |= matches!(
-                msg,
-                ServerMsg::ConnectionState(_)
-                    | ServerMsg::Snapshot { .. }
-                    | ServerMsg::EntityDelta(_)
-            );
-            if let ServerMsg::CommandResult { .. } = msg {
-                // an error result reverts an optimistic state: that is a visible change
-                changed = true;
+            if let ServerMsg::ConnectionState(s) = &msg {
+                changed |= *s != self.replica.connection();
             }
             self.replica.apply(&msg, now_ms);
         }
-        changed
+        changed | self.collect_dirty()
+    }
+
+    /// Moves the replica's dirty keys that are bound (or no longer resolvable, i.e.
+    /// removed) into `self.dirty`. Returns `true` if any were.
+    fn collect_dirty(&mut self) -> bool {
+        self.scratch.clear();
+        self.replica.drain_dirty(&mut self.scratch);
+        let before = self.dirty.len();
+        for &key in &self.scratch {
+            let visible = self
+                .replica
+                .id_of(key)
+                .is_none_or(|id| self.bound.contains(id));
+            if visible && !self.dirty.contains(&key) {
+                self.dirty.push(key);
+            }
+        }
+        self.dirty.len() > before
+    }
+
+    /// Bound entities whose view changed since the last frame.
+    pub fn dirty_bound(&self) -> &[EntityKey] {
+        &self.dirty
     }
 
     /// Applies a camera gesture. Returns `true` when a redraw is needed.
@@ -70,6 +113,9 @@ impl AppState {
     /// Advances time: command timeouts and camera inertia.
     pub fn frame(&mut self, now_ms: u64, dt_ms: f32) -> FrameNeeds {
         self.replica.tick(now_ms);
+        self.collect_dirty();
+        // the vertical slice (P1.7.1) turns these into instance updates
+        self.dirty.clear();
         FrameNeeds {
             keep_animating: self.camera.update(dt_ms),
         }
@@ -218,6 +264,64 @@ mod tests {
         assert!(app.on_server_msgs(&c, 0));
         assert_eq!(app.replica.connection(), ConnectionState::Connected);
         assert!(!app.on_server_msgs(&c, 1), "drained");
+    }
+
+    fn state(id: &str, s: &str) -> (EntityRef, EntityState) {
+        (
+            EntityRef::new(SourceId(0), id),
+            EntityState {
+                state: s.into(),
+                attributes: vec![],
+                last_changed: 0.0,
+                last_updated: 0.0,
+            },
+        )
+    }
+
+    fn change(id: &str, s: &str) -> ServerMsg {
+        ServerMsg::EntityDelta(vec![floorlight_protocol::EntityDiff::Change {
+            id: EntityRef::new(SourceId(0), id),
+            state: Some(s.into()),
+            set_attrs: vec![],
+            remove_attrs: vec![],
+            last_changed: None,
+            last_updated: None,
+        }])
+    }
+
+    #[test]
+    fn only_bound_entities_request_a_redraw() {
+        let (mut app, s, c) = setup();
+        app.bind_entities([EntityRef::new(SourceId(0), "light.demo")]);
+        s.send(ServerMsg::ConnectionState(ConnectionState::Connected))
+            .unwrap();
+        s.send(ServerMsg::Snapshot {
+            entities: vec![state("light.demo", "off"), state("sensor.noise_0", "0")],
+        })
+        .unwrap();
+        assert!(app.on_server_msgs(&c, 0));
+        app.frame(0, 16.0);
+        s.send(change("sensor.noise_0", "1")).unwrap();
+        assert!(
+            !app.on_server_msgs(&c, 1),
+            "noise on an unbound entity: no frame"
+        );
+        s.send(change("light.demo", "on")).unwrap();
+        assert!(app.on_server_msgs(&c, 2));
+        assert_eq!(app.dirty_bound().len(), 1);
+        app.frame(2, 16.0);
+        assert!(app.dirty_bound().is_empty());
+    }
+
+    #[test]
+    fn repeated_connection_state_does_not_redraw() {
+        let (mut app, s, c) = setup();
+        s.send(ServerMsg::ConnectionState(ConnectionState::Connected))
+            .unwrap();
+        assert!(app.on_server_msgs(&c, 0));
+        s.send(ServerMsg::ConnectionState(ConnectionState::Connected))
+            .unwrap();
+        assert!(!app.on_server_msgs(&c, 1));
     }
 
     #[test]

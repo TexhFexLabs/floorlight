@@ -40,6 +40,53 @@ pub fn rss_bytes() -> Option<u64> {
     }
 }
 
+/// Parses `/proc/<pid>/stat` into user + system CPU time in milliseconds. Fields 14 and
+/// 15 (`utime`, `stime`) are in `USER_HZ` ticks, which the Linux ABI fixes at 100 Hz.
+pub fn parse_proc_stat_cpu_ms(stat: &str) -> Option<u64> {
+    // the command name (field 2) may contain spaces; it ends at the last ')'
+    let rest = &stat[stat.rfind(')')? + 2..];
+    let mut f = rest.split_whitespace();
+    // `rest` starts at field 3, so utime (14) is index 11
+    let utime: u64 = f.nth(11)?.parse().ok()?;
+    let stime: u64 = f.next()?.parse().ok()?;
+    Some((utime + stime) * 10)
+}
+
+/// Parses `ps -o time=` output (`[[dd-]hh:]mm:ss[.ss]`) into milliseconds.
+pub fn parse_ps_time_ms(out: &str) -> Option<u64> {
+    let s = out.trim();
+    let (days, rest) = match s.split_once('-') {
+        Some((d, r)) => (d.parse::<u64>().ok()?, r),
+        None => (0, s),
+    };
+    let mut secs = 0.0f64;
+    for part in rest.split(':') {
+        secs = secs * 60.0 + part.parse::<f64>().ok()?;
+    }
+    Some(((days as f64 * 86_400.0 + secs) * 1000.0).round() as u64)
+}
+
+/// User + system CPU time of this process in milliseconds, or `None` if unsupported.
+/// On macOS this spawns `ps`; call it at the start and end of a measurement only.
+pub fn cpu_time_ms() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        parse_proc_stat_cpu_ms(&std::fs::read_to_string("/proc/self/stat").ok()?)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "time=", "-p", &std::process::id().to_string()])
+            .output()
+            .ok()?;
+        parse_ps_time_ms(std::str::from_utf8(&out.stdout).ok()?)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        None
+    }
+}
+
 /// Caches [`rss_bytes`] and refreshes it at most once per `interval`.
 #[derive(Debug)]
 pub struct RssSampler {
@@ -76,6 +123,28 @@ impl RssSampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proc_stat_cpu() {
+        let stat = "4242 (float light) S 1 4242 4242 0 -1 4194560 1234 0 0 0 150 25 0 0 20 0 3 0 99 1000 200";
+        assert_eq!(parse_proc_stat_cpu_ms(stat), Some(1750));
+        assert_eq!(parse_proc_stat_cpu_ms("garbage"), None);
+    }
+
+    #[test]
+    fn ps_time() {
+        assert_eq!(parse_ps_time_ms("0:00.14\n"), Some(140));
+        assert_eq!(parse_ps_time_ms("1:02.50"), Some(62_500));
+        assert_eq!(parse_ps_time_ms("1:00:00"), Some(3_600_000));
+        assert_eq!(parse_ps_time_ms("2-00:00:01"), Some(172_801_000));
+        assert_eq!(parse_ps_time_ms("x"), None);
+    }
+
+    #[test]
+    fn own_cpu_time_is_readable() {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        assert!(cpu_time_ms().is_some());
+    }
 
     #[test]
     fn parses_proc_status() {
