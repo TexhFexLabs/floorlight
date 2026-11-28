@@ -26,7 +26,7 @@ jobs:
     runs-on: [self-hosted, linux, gpu-intel]
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # The runner service does not load a login shell, so ~/.cargo/bin is not on PATH;
       # install rustup for the runner user on first use.
       - name: Rust toolchain
@@ -46,7 +46,7 @@ jobs:
             cargo xtask bench --scenario "$s" --venue zimaboard --size 1920x1080 --bin target/release/floorlight
           done
       - run: cargo xtask budget-check --venue zimaboard
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: bench-zimaboard
