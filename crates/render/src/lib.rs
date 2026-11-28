@@ -8,6 +8,7 @@ pub mod mem;
 #[cfg(feature = "offscreen")]
 pub mod offscreen;
 pub mod pick;
+pub mod plan_camera;
 pub mod renderer;
 pub mod scene;
 
@@ -17,5 +18,6 @@ pub use gpu::{DEPTH_FORMAT, GpuContext, GpuError, GpuOptions, OFFSCREEN_FORMAT};
 pub use limits::{MAX_ASSET_TEXTURE, MAX_SURFACE_DIMENSION, cap_limits, fit_surface, pi_limits};
 pub use mem::{GpuAllocation, GpuMemTracker, TrackedBuffer, TrackedTexture, texture_bytes};
 pub use pick::PickSet;
+pub use plan_camera::PlanCamera;
 pub use renderer::Renderer;
 pub use scene::*;

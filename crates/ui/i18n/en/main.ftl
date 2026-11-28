@@ -21,3 +21,9 @@ panel-brightness = Brightness
 panel-color-temp = Colour temperature
 panel-color = Colour
 ha-disconnected-tooltip = Not connected to Home Assistant. Controls work again once the connection is back.
+
+# editor
+editor-title = Editor
+editor-view-plan = Plan
+editor-view-3d = 3D preview
+editor-keys = E close · Tab plan/3D · Ctrl+Z undo · Ctrl+Shift+Z redo

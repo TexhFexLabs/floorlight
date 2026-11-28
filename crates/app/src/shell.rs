@@ -13,12 +13,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use floorlight_core::{ClientEnd, FrameStats, StartupMarks, Waker};
+use floorlight_house::GeometryCache;
 use floorlight_house::{House, HouseGeometry};
 use floorlight_protocol::{ClientMsg, ConnectionState, PROTOCOL_VERSION};
 use floorlight_render::{
     GpuContext, GpuOptions, MAX_ASSET_TEXTURE, Palette, Renderer, fit_surface,
     gpu::create_instance, object_instances,
 };
+use floorlight_ui::editor::{Editor, EditorView};
 use floorlight_ui::{
     DebugHud, GestureRecognizer, I18n, PanelLayout, PanelOutput, PanelTarget, PointerButton,
     PointerEvent, connection_banner,
@@ -136,6 +138,11 @@ pub struct Shell {
     /// egui asked for a repaint at this time (animations, tooltips).
     egui_repaint_at: Option<Instant>,
     fatal: Option<String>,
+    /// The open editor (desktop: `E`), if any.
+    editor: Option<Editor>,
+    /// Per-floor geometry; edits rebuild only the floors they touch.
+    geometry: GeometryCache,
+    modifiers: winit::keyboard::ModifiersState,
 }
 
 /// How long the "disconnected" hint stays after a blocked tap.
@@ -170,6 +177,9 @@ pub fn run(
         ui,
         egui_repaint_at: None,
         fatal: None,
+        editor: None,
+        geometry: GeometryCache::new(),
+        modifiers: winit::keyboard::ModifiersState::empty(),
     };
     if let Err(e) = shell.client.send(ClientMsg::Hello {
         version: PROTOCOL_VERSION,
@@ -350,13 +360,25 @@ impl Shell {
                 let view = frame
                     .texture
                     .create_view(&wgpu::TextureViewDescriptor::default());
-                let camera = self.state.camera.uniform((g.config.width, g.config.height));
+                let size = (g.config.width, g.config.height);
+                let camera = match &self.editor {
+                    Some(e) if e.view == EditorView::Plan => {
+                        let f = self.scene.house.floors.get(e.floor);
+                        let (elev, top) =
+                            f.map_or((0.0, 3.0), |f| (f.elevation, f.elevation + f.height));
+                        let vp = Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32)
+                            / self.scale as f32;
+                        e.plan.uniform(vp, size, elev, top)
+                    }
+                    _ => self.state.camera.uniform(size),
+                };
                 let scene = g.renderer.render(&g.gpu, &view, &camera);
                 let (egui_cmds, repaint, panel) = draw_egui(
                     g,
                     &view,
                     &mut self.ui,
                     &self.state,
+                    self.editor.as_ref().map(|e| (e, &self.scene.house)),
                     now_ms,
                     self.window_size,
                 );
@@ -420,6 +442,68 @@ impl Shell {
         }
     }
 
+    /// Editor keys: `E` opens/closes the editor, `Tab` switches plan / 3D,
+    /// Ctrl/Cmd+Z undoes, Ctrl/Cmd+Shift+Z redoes. Returns `true` if the key was used.
+    fn editor_key(&mut self, key: &Key) -> bool {
+        let command = self.modifiers.control_key() || self.modifiers.super_key();
+        match key {
+            Key::Character(c) if c.eq_ignore_ascii_case("e") && !command => {
+                self.editor = match self.editor.take() {
+                    Some(_) => None,
+                    None => {
+                        let vp = Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32)
+                            / self.scale as f32;
+                        Some(Editor::new(&self.scene.house, vp))
+                    }
+                };
+                true
+            }
+            Key::Named(NamedKey::Tab) if self.editor.is_some() => {
+                if let Some(e) = &mut self.editor {
+                    e.toggle_view();
+                }
+                true
+            }
+            Key::Character(c) if c.eq_ignore_ascii_case("z") && command => {
+                let Some(e) = &mut self.editor else {
+                    return false;
+                };
+                let touched = if self.modifiers.shift_key() {
+                    e.redo(&mut self.scene.house)
+                } else {
+                    e.undo(&mut self.scene.house)
+                };
+                if let Some(floors) = touched {
+                    self.rebuild_scene(&floors);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Re-uploads the house after an edit; only the touched floors' meshes are rebuilt.
+    fn rebuild_scene(&mut self, touched: &[floorlight_house::FloorId]) {
+        for f in touched {
+            self.geometry.invalidate(f);
+        }
+        let geo = match self.geometry.get(&self.scene.house) {
+            Ok(g) => g.clone(),
+            Err(e) => {
+                // EditStack validated the geometry; this would be a bug
+                tracing::error!(error = %e, "edited house has no geometry");
+                return;
+            }
+        };
+        self.scene.geometry = geo;
+        if let Some(g) = &mut self.gfx {
+            let objects = object_instances(&self.scene.house, g.renderer.palette());
+            g.renderer.set_house(&g.gpu, &self.scene.geometry, &objects);
+            self.state.set_scene(&self.scene.house, &objects);
+        }
+        self.request_redraw();
+    }
+
     fn pointer(&mut self, ev: PointerEvent) {
         let now_ms = self.now_ms();
         self.gesture_buf.clear();
@@ -435,6 +519,21 @@ impl Shell {
         let viewport =
             Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32) / self.scale as f32;
         let mut redraw = false;
+        if let Some(editor) = &mut self.editor {
+            for i in 0..self.gesture_buf.len() {
+                redraw |= editor_gesture(
+                    editor,
+                    &mut self.state,
+                    &self.scene.house,
+                    self.gesture_buf[i],
+                    viewport,
+                );
+            }
+            if redraw {
+                self.request_redraw();
+            }
+            return;
+        }
         for i in 0..self.gesture_buf.len() {
             let gesture = self.gesture_buf[i];
             // with a panel open, a tap on the 3D view only closes the panel
@@ -539,10 +638,21 @@ impl ApplicationHandler<UserEvent> for Shell {
             self.request_redraw();
             return;
         }
+        if let WindowEvent::ModifiersChanged(m) = &event {
+            self.modifiers = m.state();
+        }
         if let WindowEvent::KeyboardInput { event: key, .. } = &event
             && key.state == ElementState::Pressed
             && key.logical_key == Key::Named(NamedKey::Escape)
             && self.ui.panel.take().is_some()
+        {
+            self.request_redraw();
+            return;
+        }
+        if let WindowEvent::KeyboardInput { event: key, .. } = &event
+            && key.state == ElementState::Pressed
+            && !consumed
+            && self.editor_key(&key.logical_key)
         {
             self.request_redraw();
             return;
@@ -644,6 +754,50 @@ pub fn resets_surface_retries(event: &WindowEvent) -> bool {
     )
 }
 
+/// A gesture while the editor is open. Returns `true` if a frame is needed.
+fn editor_gesture(
+    editor: &mut Editor,
+    state: &mut AppState,
+    house: &House,
+    g: floorlight_ui::Gesture,
+    viewport: Vec2,
+) -> bool {
+    use floorlight_ui::Gesture;
+    match (editor.view, g) {
+        (EditorView::Plan, Gesture::Orbit(d) | Gesture::Pan(d)) => editor.plan.pan(d),
+        (EditorView::Plan, Gesture::Zoom { factor, center }) => {
+            editor.plan.zoom(factor, center, viewport);
+        }
+        (EditorView::Plan, Gesture::Tap(p)) => editor.select_at(house, p, viewport),
+        (EditorView::Preview3d, Gesture::Orbit(d)) => state.camera.orbit(d.x, d.y),
+        (EditorView::Preview3d, Gesture::Pan(d)) => state.camera.pan(d.x, d.y, viewport),
+        (EditorView::Preview3d, Gesture::Zoom { factor, center }) => {
+            state.camera.zoom(factor, center, viewport);
+        }
+        (EditorView::Preview3d, Gesture::Release) => state.camera.release(),
+        _ => return false,
+    }
+    true
+}
+
+/// The editor's top bar: mode, undo/redo state and the last error.
+fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &Editor) {
+    egui::Panel::top("editor-bar").show(root, |ui| {
+        ui.horizontal(|ui| {
+            ui.strong(i18n.t("editor-title"));
+            let view = match e.view {
+                EditorView::Plan => "editor-view-plan",
+                EditorView::Preview3d => "editor-view-3d",
+            };
+            ui.label(i18n.t(view));
+            ui.weak(i18n.t("editor-keys"));
+            if let Some(msg) = &e.message {
+                ui.colored_label(egui::Color32::from_rgb(255, 120, 100), msg);
+            }
+        });
+    });
+}
+
 /// egui never repaints by itself more often than this while idle (a tooltip fade, say).
 const MAX_EGUI_REPAINT_DELAY: Duration = Duration::from_secs(5);
 
@@ -654,6 +808,7 @@ fn draw_egui(
     view: &wgpu::TextureView,
     ui: &mut UiState,
     app: &AppState,
+    editor: Option<(&Editor, &House)>,
     now_ms: u64,
     window_size: (u32, u32),
 ) -> (
@@ -673,6 +828,13 @@ fn draw_egui(
     let mut panel_out = None;
     let full = g.egui.ctx.run_ui(raw, |root| {
         connection_banner(root, &ui.i18n, connection);
+        if let Some((e, house)) = editor {
+            let vp = root.max_rect().size();
+            if e.view == EditorView::Plan {
+                e.draw_plan(root, house, Vec2::new(vp.x, vp.y));
+            }
+            editor_bar(root, &ui.i18n, e);
+        }
         if let Some(panel) = &mut ui.panel {
             let size = root.max_rect().size();
             let target = app

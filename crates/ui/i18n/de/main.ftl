@@ -21,3 +21,9 @@ panel-brightness = Helligkeit
 panel-color-temp = Farbtemperatur
 panel-color = Farbe
 ha-disconnected-tooltip = Keine Verbindung zu Home Assistant. Die Bedienung geht wieder, sobald die Verbindung zurück ist.
+
+# editor
+editor-title = Editor
+editor-view-plan = Grundriss
+editor-view-3d = 3D-Vorschau
+editor-keys = E schließen · Tab Grundriss/3D · Strg+Z rückgängig · Strg+Umschalt+Z wiederholen

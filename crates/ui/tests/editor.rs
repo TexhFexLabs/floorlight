@@ -1,0 +1,75 @@
+//! Editor state (P2.2.1): view switching, selection with a pixel tolerance, undo/redo.
+
+use floorlight_house::edit::{EditCommand, Hit};
+use floorlight_house::{FloorId, NodeId, from_ron_str};
+use floorlight_ui::editor::{Editor, EditorView, GRID_M};
+use glam::Vec2;
+
+const VP: Vec2 = Vec2::new(800.0, 600.0);
+
+fn house() -> floorlight_house::House {
+    from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap()
+}
+
+#[test]
+fn starts_in_plan_view_fitted_to_the_floor() {
+    let h = house();
+    let e = Editor::new(&h, VP);
+    assert_eq!(e.view, EditorView::Plan);
+    assert_eq!(e.grid_m, GRID_M);
+    assert_eq!(GRID_M, 0.10);
+    // the whole 5 × 4 m floor is on screen
+    for corner in [Vec2::ZERO, Vec2::new(5.0, 4.0)] {
+        let s = e.plan.floor_to_screen(corner, VP);
+        assert!(
+            s.x >= 0.0 && s.x <= VP.x && s.y >= 0.0 && s.y <= VP.y,
+            "{s}"
+        );
+    }
+}
+
+#[test]
+fn toggle_view() {
+    let h = house();
+    let mut e = Editor::new(&h, VP);
+    e.toggle_view();
+    assert_eq!(e.view, EditorView::Preview3d);
+    e.toggle_view();
+    assert_eq!(e.view, EditorView::Plan);
+}
+
+#[test]
+fn select_uses_a_pixel_tolerance() {
+    let h = house();
+    let mut e = Editor::new(&h, VP);
+    let n1 = e.plan.floor_to_screen(Vec2::ZERO, VP);
+    e.select_at(&h, n1 + Vec2::new(8.0, 0.0), VP);
+    assert_eq!(e.selection, Some(Hit::Node(NodeId::from("n1"))));
+    e.select_at(&h, Vec2::new(-500.0, -500.0), VP);
+    assert_eq!(e.selection, None, "a tap on nothing clears the selection");
+}
+
+#[test]
+fn apply_undo_redo_and_errors() {
+    let mut h = house();
+    let original = h.clone();
+    let mut e = Editor::new(&h, VP);
+    let ok = EditCommand::MoveNode {
+        floor: FloorId::from("eg"),
+        node: NodeId::from("n3"),
+        to: (5.5, 4.0),
+    };
+    assert_eq!(e.apply(&mut h, ok), Some(vec![FloorId::from("eg")]));
+    assert_eq!(e.message, None);
+    let bad = EditCommand::MoveNode {
+        floor: FloorId::from("eg"),
+        node: NodeId::from("n2"),
+        to: (0.0, 0.0),
+    };
+    assert_eq!(e.apply(&mut h, bad), None);
+    assert!(e.message.is_some(), "the error is shown");
+    assert!(e.undo(&mut h).is_some());
+    assert_eq!(h, original);
+    assert!(e.redo(&mut h).is_some());
+    assert_ne!(h, original);
+}
