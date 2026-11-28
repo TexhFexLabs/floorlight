@@ -150,3 +150,22 @@ fn dragging_the_selected_opening_is_one_edit() {
     let elsewhere = e.plan.floor_to_screen(Vec2::new(2.5, 2.0), VP);
     assert!(!e.drag_opening(&h, elsewhere, to, VP));
 }
+
+#[test]
+fn edits_mark_the_house_unsaved() {
+    let mut h = house();
+    let mut e = Editor::new(&h, VP);
+    assert!(!e.dirty);
+    e.apply(
+        &mut h,
+        EditCommand::MoveNode {
+            floor: FloorId::from("eg"),
+            node: NodeId::from("n3"),
+            to: (5.2, 4.0),
+        },
+    );
+    assert!(e.dirty);
+    e.dirty = false; // saved
+    e.undo(&mut h);
+    assert!(e.dirty, "an undo is an unsaved change too");
+}

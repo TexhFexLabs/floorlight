@@ -52,7 +52,7 @@ fn run(start: Instant) -> Result<(), String> {
         .house
         .clone()
         .unwrap_or_else(|| paths.houses_dir.join("home.ron"));
-    let house = floorlight_house::io::load(&house_path)
+    let house = floorlight_house::io::load_with_backup(&house_path, &paths.backups_dir)
         .map_err(|e| format!("cannot load house {}: {e}", house_path.display()))?;
     let geometry = floorlight_house::build_geometry(&house)
         .map_err(|e| format!("cannot build house geometry: {e}"))?;
@@ -137,7 +137,12 @@ fn run(start: Instant) -> Result<(), String> {
         event_loop,
         state,
         client,
-        Scene { house, geometry },
+        Scene {
+            house,
+            geometry,
+            path: house_path.clone(),
+            backups: paths.backups_dir.clone(),
+        },
         UiState::new(I18n::new(ui_language())),
         start,
     )

@@ -68,6 +68,8 @@ pub struct Editor {
     pub strip_for: Option<floorlight_house::ObjectId>,
     /// The open entity picker.
     pub picker: Option<picker::PickerState>,
+    /// The house has edits that are not saved yet.
+    pub dirty: bool,
 }
 
 /// The name prompt for a detected room.
@@ -123,6 +125,7 @@ impl Editor {
             object_form: None,
             strip_for: None,
             picker: None,
+            dirty: false,
         }
     }
 
@@ -461,6 +464,7 @@ impl Editor {
         match self.stack.apply(house, cmd) {
             Ok(floors) => {
                 self.message = None;
+                self.dirty = true;
                 Some(floors)
             }
             Err(e) => {
@@ -472,12 +476,16 @@ impl Editor {
 
     pub fn undo(&mut self, house: &mut House) -> Option<Vec<FloorId>> {
         self.message = None;
-        self.stack.undo(house)
+        let r = self.stack.undo(house);
+        self.dirty |= r.is_some();
+        r
     }
 
     pub fn redo(&mut self, house: &mut House) -> Option<Vec<FloorId>> {
         self.message = None;
-        self.stack.redo(house)
+        let r = self.stack.redo(house);
+        self.dirty |= r.is_some();
+        r
     }
 
     /// Draws the plan overlay: grid, nodes, the selection and the last error.

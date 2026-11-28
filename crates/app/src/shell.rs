@@ -71,6 +71,10 @@ impl Waker for ProxyWaker {
 pub struct Scene {
     pub house: House,
     pub geometry: HouseGeometry,
+    /// Where the house is saved.
+    pub path: std::path::PathBuf,
+    /// Where backups of earlier versions go.
+    pub backups: std::path::PathBuf,
 }
 
 struct Gfx {
@@ -476,9 +480,18 @@ impl Shell {
     fn editor_key(&mut self, key: &Key) -> bool {
         let command = self.modifiers.control_key() || self.modifiers.super_key();
         match key {
+            Key::Character(c) if c.eq_ignore_ascii_case("s") && command => {
+                self.save_house();
+                true
+            }
             Key::Character(c) if c.eq_ignore_ascii_case("e") && !command => {
                 self.editor = match self.editor.take() {
-                    Some(_) => None,
+                    Some(e) => {
+                        if e.dirty {
+                            self.save_house();
+                        }
+                        None
+                    }
                     None => {
                         let vp = Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32)
                             / self.scale as f32;
@@ -570,6 +583,32 @@ impl Shell {
             }
             _ => false,
         }
+    }
+
+    /// Writes the house atomically, keeping a backup of the previous version.
+    fn save_house(&mut self) {
+        let result = floorlight_house::io::save_with_backup(
+            &self.scene.path,
+            &self.scene.house,
+            &self.scene.backups,
+            floorlight_house::io::BACKUP_KEEP,
+        );
+        match result {
+            Ok(_) => {
+                tracing::info!(path = %self.scene.path.display(), "house saved");
+                if let Some(e) = &mut self.editor {
+                    e.dirty = false;
+                    e.message = None;
+                }
+            }
+            Err(err) => {
+                tracing::error!(error = %err, "saving the house failed");
+                if let Some(e) = &mut self.editor {
+                    e.message = Some(err.to_string());
+                }
+            }
+        }
+        self.request_redraw();
     }
 
     /// Applies an editor edit (errors show in the editor bar) and rebuilds what it touched.
@@ -780,7 +819,13 @@ impl ApplicationHandler<UserEvent> for Shell {
             return;
         }
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                // edits are never lost on close
+                if self.editor.as_ref().is_some_and(|e| e.dirty) {
+                    self.save_house();
+                }
+                event_loop.exit();
+            }
             WindowEvent::Resized(size) => self.resize(size),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => self.scale = scale_factor,
             WindowEvent::Occluded(false) => self.request_redraw(),
@@ -952,6 +997,10 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) {
     egui::Panel::top("editor-bar").show(root, |ui| {
         ui.horizontal(|ui| {
             ui.strong(i18n.t("editor-title"));
+            if e.dirty {
+                ui.label(egui::RichText::new(i18n.t("editor-unsaved")).italics())
+                    .on_hover_text(i18n.t("editor-save-hint"));
+            }
             ui.selectable_value(&mut e.tool, Tool::Select, i18n.t("editor-tool-select"));
             ui.selectable_value(&mut e.tool, Tool::Wall, i18n.t("editor-tool-wall"));
             ui.selectable_value(&mut e.tool, Tool::Door, i18n.t("editor-tool-door"));
