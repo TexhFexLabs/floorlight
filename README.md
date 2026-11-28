@@ -1,5 +1,7 @@
 # floorlight
 
+[![CI](https://github.com/TexhFexLabs/floorlight/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TexhFexLabs/floorlight/actions/workflows/ci.yml)
+
 > ⚠️ **Early stage – not usable yet.** The specification and plan are done; implementation is starting.
 
 floorlight shows your home as an interactive **3D model** and controls it through **Home Assistant**.
@@ -19,14 +21,33 @@ everything house-specific lives in configuration and house files.
 | Specification | [docs/SPEC.md](docs/SPEC.md) |
 | Decisions (ADRs) | [docs/decisions/](docs/decisions/README.md) |
 | Plan and progress | [docs/plan/README.md](docs/plan/README.md) |
-| Code | not started |
+| Code | phase 1 in progress |
 
 Target platforms: Linux x86_64 and aarch64 (Raspberry Pi 5 target, Pi 4 minimum – not yet verified on hardware),
 macOS for development and testing, modern browsers via the hub.
 
+## Development
+
+```sh
+cargo fmt --all
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --workspace
+```
+
+To run the Linux CI suite (fmt, clippy, test with lavapipe software Vulkan) on macOS or any
+machine with Docker:
+
+```sh
+cargo xtask docker-test
+```
+
+It builds the image `floorlight-ci` from `docker/Dockerfile.ci`, mounts the repository,
+caches the cargo registry in the volume `floorlight-cargo-registry` and writes build output
+to `target/docker/`.
+
 ## Contributing
 
-Contribution guidelines will follow with the first code. AI agents and contributors: start with [CLAUDE.md](CLAUDE.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). AI agents: start with [CLAUDE.md](CLAUDE.md). Security issues: [SECURITY.md](SECURITY.md).
 
 ## License
 

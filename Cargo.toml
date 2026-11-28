@@ -1,9 +1,86 @@
 [workspace]
 resolver = "3"
-members = []
+members = ["crates/*", "xtask"]
+default-members = ["crates/*"]
 
 [workspace.package]
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/TexhFexLabs/floorlight"
+publish = false
+
+# Every external crate is pinned here (SPEC §14, ADR 0031). Crates enable features locally.
+# Adding a crate needs an ADR 0031 addendum in the same PR.
+[workspace.dependencies]
+# internal
+floorlight-protocol = { path = "crates/protocol" }
+floorlight-core = { path = "crates/core" }
+floorlight-ha = { path = "crates/ha" }
+floorlight-house = { path = "crates/house" }
+floorlight-render = { path = "crates/render" }
+floorlight-ui = { path = "crates/ui" }
+floorlight-sources = { path = "crates/sources" }
+floorlight-hub = { path = "crates/hub" }
+floorlight-testkit = { path = "crates/testkit" }
+
+# GPU / window / UI
+wgpu = { version = "=30.0.2", default-features = false }
+winit = { version = "=0.30.13", default-features = false }
+egui = { version = "=0.37.0", default-features = false }
+egui-wgpu = { version = "=0.37.0", default-features = false }
+egui-winit = { version = "=0.37.0", default-features = false }
+glam = { version = "0.34.3", default-features = false }
+bytemuck = { version = "1.25.2", default-features = false }
+
+# Async / net
+tokio = { version = "1.54.1", default-features = false }
+tokio-tungstenite = { version = "=0.30.0", default-features = false }
+tungstenite = { version = "=0.30.0", default-features = false }
+rustls = { version = "0.23.46", default-features = false }
+rustls-platform-verifier = { version = "0.7.1", default-features = false }
+
+# Data
+serde = { version = "1.0.229", default-features = false }
+serde_json = { version = "1.0.154", default-features = false }
+ron = { version = "0.12.3", default-features = false }
+toml = { version = "1.2.3", default-features = false }
+postcard = { version = "1.2.0", default-features = false }
+
+# Infra
+tracing = { version = "0.1.44", default-features = false }
+thiserror = { version = "2.0.21", default-features = false }
+anyhow = { version = "1.0.105" }
+etcetera = { version = "0.11.0" }
+
+# Geometry
+earcut = { version = "0.4.12", default-features = false }
+
+# i18n
+fluent-bundle = { version = "0.16.0" }
+unic-langid = { version = "0.9.6" }
+
+# Test (dev-dependencies only)
+proptest = { version = "1.12.0" }
+dhat = { version = "0.3.3" }
+pollster = { version = "1.0.3" }
+image = { version = "0.25.10", default-features = false }
+insta = { version = "1.49.0" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+# The skeleton pins every planned crate and declares the allowed internal edges up front
+# (dependency direction from the phase 1 plan); they get used as the to-dos land.
+[workspace.lints.cargo]
+unused_workspace_dependencies = "allow"
+unused_dependencies = "allow"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1

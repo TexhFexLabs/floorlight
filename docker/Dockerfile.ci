@@ -1,0 +1,18 @@
+# Linux CI environment for local runs (`cargo xtask docker-test`).
+# Debian stable with Rust and lavapipe (software Vulkan) for headless render tests.
+FROM rust:1-bookworm
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        mesa-vulkan-drivers libvulkan1 \
+        libxkbcommon-dev libwayland-dev libudev-dev pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+# rust-toolchain.toml asks for the "stable" toolchain; install it into the image so rustup
+# does not download anything per run.
+RUN rustup toolchain install stable --profile minimal \
+        --component rustfmt,clippy \
+        --target wasm32-unknown-unknown,aarch64-unknown-linux-gnu
+
+ENV WGPU_BACKEND=vulkan
+WORKDIR /work

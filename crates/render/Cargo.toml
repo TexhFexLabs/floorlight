@@ -1,0 +1,16 @@
+[package]
+name = "floorlight-render"
+description = "wgpu renderer: instancing, edges, picking."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+floorlight-house.workspace = true
+floorlight-protocol.workspace = true
+
+[lints]
+workspace = true

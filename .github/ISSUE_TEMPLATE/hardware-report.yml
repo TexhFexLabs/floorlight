@@ -1,0 +1,43 @@
+name: Hardware report
+description: Share how floorlight performs on your device.
+labels: [hardware]
+body:
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      placeholder: e.g. Raspberry Pi 5 8 GB, ZimaBoard 832
+    validations:
+      required: true
+  - type: textarea
+    id: gpu
+    attributes:
+      label: GPU and driver
+      description: The wgpu adapter info that floorlight logs at startup (name, driver, driver info).
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Backend
+      options: [Vulkan, Metal, GL, WebGPU, WebGL]
+    validations:
+      required: true
+  - type: input
+    id: resolution
+    attributes:
+      label: Resolution
+      placeholder: e.g. 1920x1080
+    validations:
+      required: true
+  - type: textarea
+    id: bench
+    attributes:
+      label: Bench JSON
+      description: Output of `cargo xtask bench --scenario <s> --venue <name>` (from `target/bench/`).
+      render: json
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes

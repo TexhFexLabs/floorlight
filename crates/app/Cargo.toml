@@ -1,0 +1,26 @@
+[package]
+name = "floorlight-app"
+description = "floorlight native binary: roles, event loop, I/O thread, config."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "floorlight"
+path = "src/main.rs"
+
+[dependencies]
+floorlight-core.workspace = true
+floorlight-ha.workspace = true
+floorlight-house.workspace = true
+floorlight-protocol.workspace = true
+floorlight-render.workspace = true
+floorlight-ui.workspace = true
+floorlight-sources.workspace = true
+floorlight-hub.workspace = true
+
+[lints]
+workspace = true
