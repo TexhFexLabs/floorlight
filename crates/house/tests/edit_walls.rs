@@ -1,0 +1,213 @@
+//! Drawing walls (P2.2.2): chains join existing nodes, split walls they end on, split
+//! walls they cross, and never leave an invalid house.
+
+use floorlight_house::edit::{
+    EditCommand, EditError, EditStack, UNDO_DEPTH, WallPoint, exterior_walls,
+};
+use floorlight_house::*;
+use glam::Vec2;
+use proptest::prelude::*;
+
+fn minimal() -> House {
+    from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap()
+}
+
+fn empty() -> House {
+    let mut h = minimal();
+    let f = &mut h.floors[0];
+    f.walls.clear();
+    f.rooms.clear();
+    f.nodes.clear();
+    f.objects.clear();
+    h
+}
+
+fn eg() -> FloorId {
+    FloorId::from("eg")
+}
+
+fn chain(points: Vec<WallPoint>) -> EditCommand {
+    EditCommand::AddWallChain {
+        floor: eg(),
+        points,
+        thickness: 0.115,
+    }
+}
+
+fn opening_world_x(h: &House, id: &str) -> f32 {
+    let f = &h.floors[0];
+    for w in &f.walls {
+        if let Some(o) = w.openings.iter().find(|o| o.id.as_str() == id) {
+            let a = Vec2::from(f.nodes[&w.from]);
+            let b = Vec2::from(f.nodes[&w.to]);
+            return (a + (b - a).normalize() * o.offset).x;
+        }
+    }
+    panic!("no opening {id}");
+}
+
+#[test]
+fn chain_creates_walls_and_nodes() {
+    let mut h = empty();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    s.apply(
+        &mut h,
+        chain(vec![
+            WallPoint::New(0.0, 0.0),
+            WallPoint::New(4.0, 0.0),
+            WallPoint::New(4.0, 3.0),
+        ]),
+    )
+    .unwrap();
+    let f = &h.floors[0];
+    assert_eq!(f.nodes.len(), 3);
+    assert_eq!(f.walls.len(), 2);
+    assert!(f.walls.iter().all(|w| w.thickness == 0.115));
+    assert_eq!(f.walls[0].id, WallId::from("w1"), "smallest free id");
+}
+
+#[test]
+fn chain_joins_existing_nodes() {
+    let mut h = minimal();
+    let nodes = h.floors[0].nodes.len();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    // from n2 (5, 0) outwards
+    s.apply(
+        &mut h,
+        chain(vec![
+            WallPoint::Node(NodeId::from("n2")),
+            WallPoint::New(7.0, 0.0),
+        ]),
+    )
+    .unwrap();
+    assert_eq!(h.floors[0].nodes.len(), nodes + 1);
+    let w = h.floors[0].walls.last().unwrap();
+    assert_eq!(w.from, NodeId::from("n2"));
+    // a "new" point within 1 mm of a node is that node
+    let before = h.floors[0].nodes.len();
+    s.apply(
+        &mut h,
+        chain(vec![WallPoint::New(7.0005, 0.0), WallPoint::New(7.0, 2.0)]),
+    )
+    .unwrap();
+    assert_eq!(h.floors[0].nodes.len(), before + 1);
+}
+
+/// Review focus 2: ending on the middle of a wall splits it; its openings keep their
+/// world position.
+#[test]
+fn t_junction_splits_wall() {
+    let mut h = minimal();
+    let door_x = opening_world_x(&h, "d1");
+    let walls = h.floors[0].walls.len();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    // w1 runs (0,0) → (5,0) with door d1 at 0.5–1.4; split it at x = 3 with an interior wall
+    s.apply(
+        &mut h,
+        chain(vec![
+            WallPoint::OnWall(WallId::from("w1"), 0.6),
+            WallPoint::New(3.0, 4.0),
+        ]),
+    )
+    .unwrap();
+    let f = &h.floors[0];
+    assert_eq!(f.walls.len(), walls + 2, "the split part and the new wall");
+    assert!((opening_world_x(&h, "d1") - door_x).abs() < 1e-4);
+    build_geometry(&h).unwrap();
+}
+
+#[test]
+fn split_through_opening_is_refused() {
+    let mut h = minimal();
+    let original = h.clone();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    // the door d1 spans x 0.5–1.4 on w1: t = 0.2 is x = 1.0
+    let err = s
+        .apply(
+            &mut h,
+            chain(vec![
+                WallPoint::OnWall(WallId::from("w1"), 0.2),
+                WallPoint::New(1.0, 2.0),
+            ]),
+        )
+        .unwrap_err();
+    assert_eq!(err, EditError::Refused("split-hits-opening".into()));
+    assert_eq!(h, original);
+}
+
+/// Review focus 2: a wall drawn across another one splits both at the crossing.
+#[test]
+fn crossing_splits_both() {
+    let mut h = empty();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    s.apply(
+        &mut h,
+        chain(vec![WallPoint::New(0.0, 2.0), WallPoint::New(4.0, 2.0)]),
+    )
+    .unwrap();
+    s.apply(
+        &mut h,
+        chain(vec![WallPoint::New(2.0, 0.0), WallPoint::New(2.0, 4.0)]),
+    )
+    .unwrap();
+    let f = &h.floors[0];
+    assert_eq!(f.walls.len(), 4);
+    let centre = f
+        .nodes
+        .iter()
+        .find(|(_, p)| Vec2::from(**p).distance(Vec2::new(2.0, 2.0)) < 1e-4)
+        .expect("a node at the crossing")
+        .0;
+    let degree = f
+        .walls
+        .iter()
+        .filter(|w| &w.from == centre || &w.to == centre)
+        .count();
+    assert_eq!(degree, 4);
+    build_geometry(&h).unwrap();
+}
+
+#[test]
+fn exterior_walls_border_one_room() {
+    let mut h = minimal();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    // all four walls of the single room are exterior
+    assert_eq!(exterior_walls(&h.floors[0]).len(), 4);
+    // split the room with an interior wall from w1 to w3 (x = 3): no room changes yet
+    s.apply(
+        &mut h,
+        chain(vec![
+            WallPoint::OnWall(WallId::from("w1"), 0.6),
+            WallPoint::OnWall(WallId::from("w3"), 0.4),
+        ]),
+    )
+    .unwrap();
+    let ext = exterior_walls(&h.floors[0]);
+    assert!(
+        !ext.iter()
+            .any(|w| w == h.floors[0].walls.last().map(|w| &w.id).unwrap())
+    );
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// Any chain on a 20 m grid gives a valid house or a typed error — never a panic.
+    #[test]
+    fn chain_is_valid_or_refused(points in prop::collection::vec((0u8..40, 0u8..40), 2..6)) {
+        let mut h = minimal();
+        let original = h.clone();
+        let mut s = EditStack::new(UNDO_DEPTH);
+        let pts = points
+            .iter()
+            .map(|&(x, y)| WallPoint::New(f32::from(x) * 0.5 - 5.0, f32::from(y) * 0.5 - 5.0))
+            .collect();
+        match s.apply(&mut h, chain(pts)) {
+            Ok(_) => {
+                validate(&h).unwrap();
+                build_geometry(&h).unwrap();
+            }
+            Err(_) => prop_assert_eq!(&h, &original),
+        }
+    }
+}

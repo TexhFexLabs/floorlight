@@ -27,3 +27,6 @@ editor-title = Editor
 editor-view-plan = Grundriss
 editor-view-3d = 3D-Vorschau
 editor-keys = E schließen · Tab Grundriss/3D · Strg+Z rückgängig · Strg+Umschalt+Z wiederholen
+editor-tool-select = Auswahl
+editor-tool-wall = Wand (W)
+editor-thickness = Dicke

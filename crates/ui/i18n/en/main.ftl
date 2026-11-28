@@ -27,3 +27,6 @@ editor-title = Editor
 editor-view-plan = Plan
 editor-view-3d = 3D preview
 editor-keys = E close · Tab plan/3D · Ctrl+Z undo · Ctrl+Shift+Z redo
+editor-tool-select = Select
+editor-tool-wall = Wall (W)
+editor-thickness = Thickness

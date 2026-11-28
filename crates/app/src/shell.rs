@@ -20,6 +20,7 @@ use floorlight_render::{
     GpuContext, GpuOptions, MAX_ASSET_TEXTURE, Palette, Renderer, fit_surface,
     gpu::create_instance, object_instances,
 };
+use floorlight_ui::editor::tools::Tool;
 use floorlight_ui::editor::{Editor, EditorView};
 use floorlight_ui::{
     DebugHud, GestureRecognizer, I18n, PanelLayout, PanelOutput, PanelTarget, PointerButton,
@@ -378,7 +379,7 @@ impl Shell {
                     &view,
                     &mut self.ui,
                     &self.state,
-                    self.editor.as_ref().map(|e| (e, &self.scene.house)),
+                    self.editor.as_mut().map(|e| (e, &self.scene.house)),
                     now_ms,
                     self.window_size,
                 );
@@ -458,6 +459,64 @@ impl Shell {
                 };
                 true
             }
+            Key::Character(c) if c.eq_ignore_ascii_case("w") && !command => {
+                let Some(e) = &mut self.editor else {
+                    return false;
+                };
+                e.tool = match e.tool {
+                    Tool::Wall => Tool::Select,
+                    Tool::Select => Tool::Wall,
+                };
+                true
+            }
+            Key::Character(c)
+                if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Wall)
+                    && c.chars()
+                        .all(|ch| ch.is_ascii_digit() || ch == '.' || ch == ',') =>
+            {
+                if let Some(e) = &mut self.editor {
+                    c.chars().for_each(|ch| e.wall.type_char(ch));
+                }
+                true
+            }
+            Key::Named(NamedKey::Backspace)
+                if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Wall) =>
+            {
+                if let Some(e) = &mut self.editor {
+                    e.wall.backspace();
+                }
+                true
+            }
+            Key::Named(NamedKey::Enter)
+                if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Wall) =>
+            {
+                let vp = Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32)
+                    / self.scale as f32;
+                if let Some(e) = &mut self.editor
+                    && let (Some(f), Some(h)) = (self.scene.house.floors.get(e.floor), e.hover)
+                {
+                    let cursor = e.plan.screen_to_floor(h, vp);
+                    let opts = e.snap_opts();
+                    e.wall.enter(f, cursor, opts);
+                }
+                true
+            }
+            Key::Named(NamedKey::Escape)
+                if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Wall) =>
+            {
+                let edit = self.editor.as_mut().and_then(|e| {
+                    let id = self.scene.house.floors.get(e.floor)?.id.clone();
+                    let cmd = e.wall.finish(&id);
+                    if cmd.is_none() {
+                        e.tool = Tool::Select;
+                    }
+                    cmd
+                });
+                if let Some(cmd) = edit {
+                    self.apply_edit(cmd);
+                }
+                true
+            }
             Key::Named(NamedKey::Tab) if self.editor.is_some() => {
                 if let Some(e) = &mut self.editor {
                     e.toggle_view();
@@ -480,6 +539,17 @@ impl Shell {
             }
             _ => false,
         }
+    }
+
+    /// Applies an editor edit (errors show in the editor bar) and rebuilds what it touched.
+    fn apply_edit(&mut self, cmd: floorlight_house::edit::EditCommand) {
+        let Some(e) = &mut self.editor else {
+            return;
+        };
+        if let Some(floors) = e.apply(&mut self.scene.house, cmd) {
+            self.rebuild_scene(&floors);
+        }
+        self.request_redraw();
     }
 
     /// Re-uploads the house after an edit; only the touched floors' meshes are rebuilt.
@@ -520,14 +590,20 @@ impl Shell {
             Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32) / self.scale as f32;
         let mut redraw = false;
         if let Some(editor) = &mut self.editor {
+            let mut edits = Vec::new();
             for i in 0..self.gesture_buf.len() {
-                redraw |= editor_gesture(
+                let (r, edit) = editor_gesture(
                     editor,
                     &mut self.state,
                     &self.scene.house,
                     self.gesture_buf[i],
                     viewport,
                 );
+                redraw |= r;
+                edits.extend(edit);
+            }
+            for cmd in edits {
+                self.apply_edit(cmd);
             }
             if redraw {
                 self.request_redraw();
@@ -640,6 +716,10 @@ impl ApplicationHandler<UserEvent> for Shell {
         }
         if let WindowEvent::ModifiersChanged(m) = &event {
             self.modifiers = m.state();
+            if let Some(e) = &mut self.editor {
+                e.snap_enabled = !self.modifiers.alt_key();
+                self.request_redraw();
+            }
         }
         if let WindowEvent::KeyboardInput { event: key, .. } = &event
             && key.state == ElementState::Pressed
@@ -675,6 +755,12 @@ impl ApplicationHandler<UserEvent> for Shell {
             WindowEvent::RedrawRequested => self.redraw(),
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = self.logical(position);
+                if let Some(e) = &mut self.editor
+                    && e.tool == Tool::Wall
+                {
+                    e.hover = Some(self.cursor);
+                    self.request_redraw();
+                }
                 self.pointer(PointerEvent::Move {
                     id: 0,
                     pos: self.cursor,
@@ -754,15 +840,30 @@ pub fn resets_surface_retries(event: &WindowEvent) -> bool {
     )
 }
 
-/// A gesture while the editor is open. Returns `true` if a frame is needed.
+/// A gesture while the editor is open. Returns whether a frame is needed and the edit it
+/// produced, if any.
 fn editor_gesture(
     editor: &mut Editor,
     state: &mut AppState,
     house: &House,
     g: floorlight_ui::Gesture,
     viewport: Vec2,
-) -> bool {
+) -> (bool, Option<floorlight_house::edit::EditCommand>) {
     use floorlight_ui::Gesture;
+    use floorlight_ui::editor::tools::Tool;
+    let floor = house.floors.get(editor.floor);
+    match (editor.view, editor.tool, g, floor) {
+        (EditorView::Plan, Tool::Wall, Gesture::Tap(p), Some(f)) => {
+            let cursor = editor.plan.screen_to_floor(p, viewport);
+            let opts = editor.snap_opts();
+            editor.wall.click(f, cursor, opts);
+            return (true, None);
+        }
+        (EditorView::Plan, Tool::Wall, Gesture::DoubleTap(_), Some(f)) => {
+            return (true, editor.wall.finish(&f.id));
+        }
+        _ => {}
+    }
     match (editor.view, g) {
         (EditorView::Plan, Gesture::Orbit(d) | Gesture::Pan(d)) => editor.plan.pan(d),
         (EditorView::Plan, Gesture::Zoom { factor, center }) => {
@@ -775,16 +876,28 @@ fn editor_gesture(
             state.camera.zoom(factor, center, viewport);
         }
         (EditorView::Preview3d, Gesture::Release) => state.camera.release(),
-        _ => return false,
+        _ => return (false, None),
     }
-    true
+    (true, None)
 }
 
-/// The editor's top bar: mode, undo/redo state and the last error.
-fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &Editor) {
+/// The editor's top bar: tools, mode, the wall thickness and the last error.
+fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) {
     egui::Panel::top("editor-bar").show(root, |ui| {
         ui.horizontal(|ui| {
             ui.strong(i18n.t("editor-title"));
+            ui.selectable_value(&mut e.tool, Tool::Select, i18n.t("editor-tool-select"));
+            ui.selectable_value(&mut e.tool, Tool::Wall, i18n.t("editor-tool-wall"));
+            if e.tool == Tool::Wall {
+                ui.label(i18n.t("editor-thickness"));
+                ui.add(
+                    egui::DragValue::new(&mut e.wall.thickness)
+                        .range(0.05..=1.0)
+                        .speed(0.005)
+                        .fixed_decimals(3)
+                        .suffix(" m"),
+                );
+            }
             let view = match e.view {
                 EditorView::Plan => "editor-view-plan",
                 EditorView::Preview3d => "editor-view-3d",
@@ -808,7 +921,7 @@ fn draw_egui(
     view: &wgpu::TextureView,
     ui: &mut UiState,
     app: &AppState,
-    editor: Option<(&Editor, &House)>,
+    editor: Option<(&mut Editor, &House)>,
     now_ms: u64,
     window_size: (u32, u32),
 ) -> (
@@ -826,14 +939,15 @@ fn draw_egui(
     };
     let gpu_bytes = g.gpu.mem.total();
     let mut panel_out = None;
+    let mut editor = editor;
     let full = g.egui.ctx.run_ui(raw, |root| {
         connection_banner(root, &ui.i18n, connection);
-        if let Some((e, house)) = editor {
+        if let Some((e, house)) = editor.as_mut() {
             let vp = root.max_rect().size();
+            editor_bar(root, &ui.i18n, e);
             if e.view == EditorView::Plan {
                 e.draw_plan(root, house, Vec2::new(vp.x, vp.y));
             }
-            editor_bar(root, &ui.i18n, e);
         }
         if let Some(panel) = &mut ui.panel {
             let size = root.max_rect().size();

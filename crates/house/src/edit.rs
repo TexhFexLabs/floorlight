@@ -10,6 +10,10 @@ use crate::walls::GeometryError;
 
 /// How many edits undo remembers.
 pub const UNDO_DEPTH: usize = 200;
+/// Default thickness of exterior walls in metres (ADR 0013).
+pub const EXTERIOR_THICKNESS: f32 = 0.24;
+/// Default thickness of interior walls (and of newly drawn walls) in metres.
+pub const INTERIOR_THICKNESS: f32 = 0.115;
 
 /// One edit. Later tasks add variants (walls, rooms, openings, floors, objects).
 #[derive(Clone, Debug, PartialEq)]
@@ -26,9 +30,28 @@ pub enum EditCommand {
         thickness: Option<f32>,
         height: Option<Option<f32>>,
     },
+    /// A polyline of new walls (the wall tool). Points join existing nodes, split the
+    /// walls they land on, and walls the segments cross are split at the crossing.
+    AddWallChain {
+        floor: FloorId,
+        points: Vec<WallPoint>,
+        thickness: f32,
+    },
     /// Several edits as one undo step.
     Batch(Vec<EditCommand>),
 }
+
+/// A point of a wall chain.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WallPoint {
+    Node(NodeId),
+    New(f32, f32),
+    /// On a wall's centre line at `t` (0 at `from` … 1 at `to`).
+    OnWall(WallId, f32),
+}
+
+/// Points closer than this are the same node.
+const MERGE_M: f32 = 1e-3;
 
 /// Why an edit was not applied. The house is unchanged.
 #[derive(Clone, Debug, PartialEq)]
@@ -78,7 +101,9 @@ impl EditCommand {
 
     fn collect_floors(&self, out: &mut Vec<FloorId>) {
         match self {
-            Self::MoveNode { floor, .. } | Self::SetWall { floor, .. } => {
+            Self::MoveNode { floor, .. }
+            | Self::SetWall { floor, .. }
+            | Self::AddWallChain { floor, .. } => {
                 if !out.contains(floor) {
                     out.push(floor.clone());
                 }
@@ -113,6 +138,11 @@ impl EditCommand {
                     w.height = *h;
                 }
             }
+            Self::AddWallChain {
+                floor,
+                points,
+                thickness,
+            } => add_wall_chain(floor_mut(house, floor)?, points, *thickness)?,
             Self::Batch(cmds) => {
                 for c in cmds {
                     c.apply_to(house)?;
@@ -121,6 +151,198 @@ impl EditCommand {
         }
         Ok(())
     }
+}
+
+/// The smallest `<prefix><k>` (k ≥ 1) not in use.
+pub fn next_id(prefix: &str, used: impl Fn(&str) -> bool) -> Box<str> {
+    (1..)
+        .map(|k| format!("{prefix}{k}"))
+        .find(|id| !used(id))
+        .expect("an unused id exists")
+        .into()
+}
+
+fn pos(f: &Floor, n: &NodeId) -> Result<glam::Vec2, EditError> {
+    f.nodes
+        .get(n)
+        .map(|&p| glam::Vec2::from(p))
+        .ok_or_else(|| not_found(n))
+}
+
+/// The node at `p`: an existing one within 1 mm, or a new one.
+fn node_at(f: &mut Floor, p: glam::Vec2) -> NodeId {
+    if let Some((id, _)) = f
+        .nodes
+        .iter()
+        .find(|(_, q)| glam::Vec2::from(**q).distance(p) < MERGE_M)
+    {
+        return id.clone();
+    }
+    let id = NodeId(next_id("n", |s| f.nodes.contains_key(&NodeId::from(s))));
+    f.nodes.insert(id.clone(), (p.x, p.y));
+    id
+}
+
+/// Splits `wall` at `t` (0…1) with a node; the openings stay where they are. Returns the
+/// node. A split through an opening is refused.
+fn split_wall(f: &mut Floor, wall: &WallId, t: f32) -> Result<NodeId, EditError> {
+    let i = f
+        .walls
+        .iter()
+        .position(|w| &w.id == wall)
+        .ok_or_else(|| not_found(wall))?;
+    let (a, b) = (pos(f, &f.walls[i].from)?, pos(f, &f.walls[i].to)?);
+    let p = a + (b - a) * t.clamp(0.0, 1.0);
+    let n = node_at(f, p);
+    if n == f.walls[i].from || n == f.walls[i].to {
+        return Ok(n);
+    }
+    let cut = a.distance(p);
+    if f.walls[i]
+        .openings
+        .iter()
+        .any(|o| o.offset < cut && o.offset + o.width > cut)
+    {
+        return Err(EditError::Refused("split-hits-opening".into()));
+    }
+    let new_id = WallId(next_id("w", |s| f.walls.iter().any(|w| w.id.as_str() == s)));
+    let w = &mut f.walls[i];
+    let (keep, mut moved): (Vec<_>, Vec<_>) = w.openings.drain(..).partition(|o| o.offset < cut);
+    for o in &mut moved {
+        o.offset -= cut;
+    }
+    w.openings = keep;
+    let second = crate::model::Wall {
+        id: new_id,
+        from: n.clone(),
+        to: w.to.clone(),
+        thickness: w.thickness,
+        height: w.height,
+        openings: moved,
+    };
+    w.to = n.clone();
+    f.walls.insert(i + 1, second);
+    Ok(n)
+}
+
+/// Where segment a–b properly crosses wall c–d (strictly inside both), as (s on a–b, t on
+/// c–d).
+fn crossing(a: glam::Vec2, b: glam::Vec2, c: glam::Vec2, d: glam::Vec2) -> Option<(f32, f32)> {
+    let r = b - a;
+    let q = d - c;
+    let den = r.perp_dot(q);
+    if den.abs() < 1e-9 {
+        return None;
+    }
+    let s = (c - a).perp_dot(q) / den;
+    let t = (c - a).perp_dot(r) / den;
+    let eps = 1e-4;
+    (s > eps && s < 1.0 - eps && t > eps && t < 1.0 - eps).then_some((s, t))
+}
+
+fn add_wall_chain(f: &mut Floor, points: &[WallPoint], thickness: f32) -> Result<(), EditError> {
+    let mut nodes = Vec::with_capacity(points.len());
+    for p in points {
+        let n = match p {
+            WallPoint::Node(n) => {
+                pos(f, n)?;
+                n.clone()
+            }
+            WallPoint::New(x, y) => {
+                if !(x.is_finite() && y.is_finite()) {
+                    return Err(EditError::Refused("not-a-number".into()));
+                }
+                node_at(f, glam::Vec2::new(*x, *y))
+            }
+            WallPoint::OnWall(w, t) => split_wall(f, w, *t)?,
+        };
+        if nodes.last() != Some(&n) {
+            nodes.push(n);
+        }
+    }
+    for pair in nodes.windows(2) {
+        let (start, end) = (pair[0].clone(), pair[1].clone());
+        // walk the segment, splitting every wall it crosses
+        let mut at = start;
+        loop {
+            let (a, b) = (pos(f, &at)?, pos(f, &end)?);
+            let hit = f
+                .walls
+                .iter()
+                .filter(|w| ![&w.from, &w.to].contains(&&at) && ![&w.from, &w.to].contains(&&end))
+                .filter_map(|w| {
+                    let (c, d) = (pos(f, &w.from).ok()?, pos(f, &w.to).ok()?);
+                    crossing(a, b, c, d).map(|(s, t)| (s, t, w.id.clone()))
+                })
+                .min_by(|x, y| x.0.total_cmp(&y.0));
+            let next = match hit {
+                Some((_, t, wall)) => split_wall(f, &wall, t)?,
+                None => end.clone(),
+            };
+            add_wall(f, &at, &next, thickness);
+            if next == end {
+                break;
+            }
+            at = next;
+        }
+    }
+    Ok(())
+}
+
+/// Adds a wall between two nodes unless one already joins them.
+fn add_wall(f: &mut Floor, a: &NodeId, b: &NodeId, thickness: f32) {
+    if a == b
+        || f.walls
+            .iter()
+            .any(|w| (&w.from == a && &w.to == b) || (&w.from == b && &w.to == a))
+    {
+        return;
+    }
+    let id = WallId(next_id("w", |s| f.walls.iter().any(|w| w.id.as_str() == s)));
+    f.walls.push(crate::model::Wall {
+        id,
+        from: a.clone(),
+        to: b.clone(),
+        thickness,
+        height: None,
+        openings: Vec::new(),
+    });
+}
+
+/// Walls that border exactly one room (their midpoint lies on exactly one room outline).
+pub fn exterior_walls(f: &Floor) -> Vec<WallId> {
+    let outlines: Vec<Vec<glam::Vec2>> = f
+        .rooms
+        .iter()
+        .map(|r| {
+            r.boundary
+                .iter()
+                .filter_map(|n| f.nodes.get(n).map(|&p| glam::Vec2::from(p)))
+                .collect()
+        })
+        .collect();
+    f.walls
+        .iter()
+        .filter(|w| {
+            let (Ok(a), Ok(b)) = (pos(f, &w.from), pos(f, &w.to)) else {
+                return false;
+            };
+            let mid = (a + b) / 2.0;
+            let rooms = outlines
+                .iter()
+                .filter(|ring| {
+                    (0..ring.len()).any(|i| {
+                        let (c, d) = (ring[i], ring[(i + 1) % ring.len()]);
+                        let cd = d - c;
+                        let t = ((mid - c).dot(cd) / cd.length_squared()).clamp(0.0, 1.0);
+                        (c + cd * t).distance(mid) < 1e-3
+                    })
+                })
+                .count();
+            rooms == 1
+        })
+        .map(|w| w.id.clone())
+        .collect()
 }
 
 /// The touched floors before and after an edit.

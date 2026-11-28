@@ -1,5 +1,7 @@
 //! The house editor (P2.2): plan view, selection, undoable edits.
 
+pub mod tools;
+
 use floorlight_house::edit::{EditCommand, EditStack, Hit, UNDO_DEPTH, hit_test};
 use floorlight_house::{FloorId, House};
 use floorlight_render::{Aabb, PlanCamera};
@@ -31,6 +33,12 @@ pub struct Editor {
     pub stack: EditStack,
     /// The last error, shown until the next successful edit.
     pub message: Option<String>,
+    pub tool: tools::Tool,
+    pub wall: tools::WallTool,
+    /// The pointer position (logical px) for previews.
+    pub hover: Option<Vec2>,
+    /// `false` while Alt is held.
+    pub snap_enabled: bool,
 }
 
 /// The x/y bounds of a floor's nodes and objects.
@@ -58,7 +66,25 @@ impl Editor {
             plan,
             stack: EditStack::new(UNDO_DEPTH),
             message: None,
+            tool: tools::Tool::Select,
+            wall: tools::WallTool::default(),
+            hover: None,
+            snap_enabled: true,
         }
+    }
+
+    /// Snapping options for the current zoom.
+    pub fn snap_opts(&self) -> floorlight_house::snap::SnapOpts {
+        floorlight_house::snap::SnapOpts {
+            radius_m: PICK_PX * self.plan.m_per_px,
+            grid_m: self.grid_m,
+            enabled: self.snap_enabled,
+        }
+    }
+
+    /// The id of the floor being edited.
+    pub fn floor_id<'a>(&self, house: &'a House) -> Option<&'a FloorId> {
+        house.floors.get(self.floor).map(|f| &f.id)
     }
 
     pub fn toggle_view(&mut self) {
@@ -162,6 +188,35 @@ impl Editor {
                 egui::Color32::from_rgb(180, 210, 255)
             };
             painter.circle_filled(to_pos(Vec2::from(p)), r, c);
+        }
+        // the wall being drawn, the live segment and its length
+        let draft = egui::Stroke::new(2.0, accent);
+        for pair in self.wall.points.windows(2) {
+            painter.line_segment([to_pos(pair[0].1), to_pos(pair[1].1)], draft);
+        }
+        if self.tool == tools::Tool::Wall
+            && let Some(hover) = self.hover
+        {
+            let cursor = self.plan.screen_to_floor(hover, viewport);
+            if let Some((a, b)) = self.wall.preview(f, cursor, self.snap_opts()) {
+                painter.line_segment([to_pos(a), to_pos(b)], egui::Stroke::new(1.5, accent));
+                let mid = to_pos((a + b) / 2.0);
+                let label = if self.wall.typed.is_empty() {
+                    format!("{:.2} m", a.distance(b))
+                } else {
+                    format!("{} m ⏎", self.wall.typed)
+                };
+                painter.text(
+                    mid + egui::vec2(8.0, -8.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    label,
+                    egui::FontId::proportional(14.0),
+                    egui::Color32::WHITE,
+                );
+            } else {
+                let s = floorlight_house::snap::snap(f, cursor, None, self.snap_opts());
+                painter.circle_stroke(to_pos(s.pos), 5.0, egui::Stroke::new(1.5, accent));
+            }
         }
         match &self.selection {
             Some(Hit::Wall(w)) => {
