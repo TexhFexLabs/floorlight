@@ -14,3 +14,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - GitHub Actions CI: fmt, clippy, test (lavapipe), MSRV 1.95, aarch64 via `cross`,
   wasm32 check and `cargo deny`; nightly macOS job (P1.1.3).
 - Contributing guide, code of conduct, security policy, issue and PR templates (P1.1.4).
+- `docker/Dockerfile.ci` and `cargo xtask docker-test` to run the Linux CI checks locally (P1.1.5).

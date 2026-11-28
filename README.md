@@ -26,6 +26,25 @@ everything house-specific lives in configuration and house files.
 Target platforms: Linux x86_64 and aarch64 (Raspberry Pi 5 target, Pi 4 minimum – not yet verified on hardware),
 macOS for development and testing, modern browsers via the hub.
 
+## Development
+
+```sh
+cargo fmt --all
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --workspace
+```
+
+To run the Linux CI suite (fmt, clippy, test with lavapipe software Vulkan) on macOS or any
+machine with Docker:
+
+```sh
+cargo xtask docker-test
+```
+
+It builds the image `floorlight-ci` from `docker/Dockerfile.ci`, mounts the repository,
+caches the cargo registry in the volume `floorlight-cargo-registry` and writes build output
+to `target/docker/`.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). AI agents: start with [CLAUDE.md](CLAUDE.md). Security issues: [SECURITY.md](SECURITY.md).

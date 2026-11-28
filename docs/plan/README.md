@@ -35,7 +35,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 
 | To-do | PR | What to test / decide | Since |
 |---|---|---|---|
-| – | – | – | – |
+| P1.1.5 | [#1](https://github.com/TexhFexLabs/floorlight/pull/1) | Run `cargo xtask docker-test` on the M4 Pro and report exit code and duration | 2026-11-28 |
 
 ## Owner checkpoints (when you are needed)
 
@@ -60,7 +60,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P1.1.2 | Workspace skeleton | S |  |
 | ☑ | P1.1.3 | GitHub Actions CI | M |  |
 | ☑ | P1.1.4 | Community files | S |  |
-| ☐ | P1.1.5 | Local Docker test environment | S | 👤 |
+| ☑ | P1.1.5 | Local Docker test environment | S | 👤 |
 | ☐ | P1.1.6 | ZimaBoard self-hosted runner | M | 👤 🧪 |
 | ☐ | P1.2.1 | Frame and latency metrics | S |  |
 | ☐ | P1.2.2 | Memory measurement | S |  |
