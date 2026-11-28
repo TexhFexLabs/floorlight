@@ -26,7 +26,7 @@
 
 **Owner delegation (2026-11-28):** Claude decides open technical questions (choosing the recommended option and recording it in an ADR addendum or a superseding ADR) and merges PRs itself when CI is green and the stack is clean. The owner still runs the 👤 checkpoints.
 
-**Branching:** one branch per work package (`wp/<n.m>-<slug>`); one commit or a few commits per to-do; push after every to-do. At the end of the work package, open a PR with green CI; the owner merges it. P1.1.1 is the only direct commit to `main`.
+**Branching:** one branch per work package (`wp/<n.m>-<slug>`); one commit or a few commits per to-do; push after every to-do. At the end of the work package, open a PR; once CI is green the session merges it itself (owner delegation). P1.1.1 is the only direct commit to `main`.
 
 **Order:** follow the dependencies listed in each to-do. Work packages without a dependency between them may run in parallel on separate branches. Recommended critical path for phase 1:
 WP1.1 → WP1.3 → WP1.4 → WP1.5 → WP1.6 → WP1.7, with WP1.2 alongside WP1.4.

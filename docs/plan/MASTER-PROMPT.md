@@ -22,6 +22,9 @@ Then check the actual state:
 - the section "Pending owner checkpoints" in docs/plan/README.md
 
 ## 1. Loop: choose the first mode that applies, do it, then come back here
+0. MERGE: an open PR has green CI (the `CI` workflow; `Bench (ZimaBoard)` budget failures do not block) and no unaddressed comments from me.
+   → Merge it yourself (`gh pr merge N --merge --delete-branch`). Stacks bottom-up: retarget the next PR to `main` first (`gh pr edit N --base main`), then merge it. Never force-push `main`.
+
 A. FIX FIRST: an open PR has red CI, OR my comments on a PR / in this chat are not yet addressed.
    → Check out that branch. Fix it test-first. Run fmt, clippy -D warnings and test, then commit and push.
      Reply on the PR. If a fix changes a stacked branch, rebase the branches stacked on it and force-push them with --force-with-lease (only wp/* branches, never main).
@@ -56,7 +59,7 @@ D. IMPLEMENT: otherwise.
        - commit only if all three pass (Conventional Commits)
        - push
        - set the to-do to ☑ in docs/plan/README.md
-     At the end of the work package: add a CHANGELOG entry and open the PR. Do NOT wait for CI; mode A picks up red CI in the next loop. Do NOT merge.
+     At the end of the work package: add a CHANGELOG entry and open the PR. Do NOT wait for CI; mode A picks up red CI in the next loop.
 
 ## 2. Owner checkpoints (👤) do not stop you
 When a to-do has 👤:
@@ -86,7 +89,7 @@ Stop only when every remaining work package depends on an open question or check
 ## 5. Every session ends with this German summary
 1. done: to-do IDs, PR links, CI state
 2. measured: numbers, if any
-3. **for me**, as a numbered list: PRs to merge (in stack order), checkpoints to test, questions to decide
+3. **for me**, as a numbered list: PRs merged / still waiting for CI, checkpoints to test, questions to decide
 4. what the next session will do
 ```
 
@@ -101,8 +104,7 @@ Stop only when every remaining work package depends on an open question or check
 
 **Your job:**
 1. Paste the prompt.
-2. At the end of a session, work through the summary:
-   - merge the PRs, oldest in the stack first
+2. At the end of a session, work through the summary (the session merges green PRs itself):
    - test what the 👤 checkpoints ask for
    - write your feedback as a PR comment
 3. Start a new session with the same prompt. It picks up your feedback first.

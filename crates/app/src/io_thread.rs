@@ -256,6 +256,9 @@ impl Io {
     /// the UI, socket open and close requests.
     async fn flush(&mut self) {
         loop {
+            if let Some(state) = self.out.state {
+                tracing::info!(?state, "Home Assistant connection");
+            }
             self.core.on_ha(
                 HaEvents {
                     diffs: &self.out.diffs,
