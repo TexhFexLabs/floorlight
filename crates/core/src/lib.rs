@@ -2,12 +2,14 @@
 //!
 //! No I/O, no clocks: callers pass time in as monotonic milliseconds.
 
+pub mod bench;
 pub mod cache;
 pub mod core;
 pub mod metrics;
 pub mod replica;
 pub mod transport;
 
+pub use bench::BenchReport;
 pub use cache::{EntityCache, EntityKey};
 pub use core::{Core, HaEvents};
 pub use metrics::{FrameStats, LatencyProbe, StartupMarks};

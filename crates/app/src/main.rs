@@ -5,12 +5,14 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use floorlight_app::args::{Role, parse_args};
+use floorlight_app::bench::{BenchTiming, BenchWaker, run_bench};
 use floorlight_app::credentials::load_credentials;
 use floorlight_app::io_thread::{IoConfig, IoThread, IoWake};
 use floorlight_app::paths::Paths;
 use floorlight_app::shell::{self, ProxyWaker, Scene, UiState, UserEvent};
 use floorlight_app::state::{AppState, house_bounds};
 use floorlight_core::{IN_PROC_CAPACITY, in_proc_pair};
+use floorlight_protocol::{ClientMsg, PROTOCOL_VERSION};
 use floorlight_render::OrbitCamera;
 use floorlight_ui::{I18n, language_from_locale};
 use winit::event_loop::EventLoop;
@@ -44,9 +46,6 @@ fn init_logging() {
 fn run(start: Instant) -> Result<(), String> {
     let args = parse_args(std::env::args().skip(1))?;
     let Role::Standalone = args.role;
-    if args.bench.is_some() {
-        return Err("--bench arrives with P1.2.3".into());
-    }
     let paths = Paths::resolve().map_err(|e| e.to_string())?;
 
     let house_path = args
@@ -59,6 +58,64 @@ fn run(start: Instant) -> Result<(), String> {
         .map_err(|e| format!("cannot build house geometry: {e}"))?;
     let bounds = house_bounds(&house).ok_or("the house has no wall nodes")?;
 
+    let ha_url = args
+        .ha_url
+        .clone()
+        .or_else(|| std::env::var("FLOORLIGHT_HA_URL").ok());
+    let start_io = |server, wake| -> Result<Option<IoThread>, String> {
+        let Some(ha_url) = ha_url.clone() else {
+            tracing::warn!("no --ha-url given; running without Home Assistant");
+            return Ok(None);
+        };
+        let creds_path = std::env::var_os("FLOORLIGHT_CREDENTIALS")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| paths.credentials_file());
+        let creds = load_credentials(&creds_path).map_err(|e| e.to_string())?;
+        IoThread::spawn(
+            IoConfig {
+                ha_url,
+                token: creds.ha_token,
+                ca_file: None,
+            },
+            server,
+            wake,
+        )
+        .map(Some)
+        .map_err(|e| e.to_string())
+    };
+    let mut state = AppState::new(OrbitCamera::framing(bounds));
+    state.bind_house(&house);
+
+    if let Some(scenario) = args.bench {
+        let wake = IoWake::new();
+        let waker = BenchWaker::new();
+        let (server, client) = in_proc_pair(wake.clone(), waker.clone(), IN_PROC_CAPACITY);
+        let _io = start_io(server, wake)?;
+        client
+            .send(ClientMsg::Hello {
+                version: PROTOCOL_VERSION,
+            })
+            .map_err(|e| e.to_string())?;
+        let report = run_bench(
+            scenario,
+            args.size.unwrap_or((1920, 1080)),
+            &house,
+            &geometry,
+            &mut state,
+            &client,
+            &waker,
+            start,
+            BenchTiming::default(),
+        )?;
+        let json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+        match std::env::var_os("FLOORLIGHT_BENCH_OUT") {
+            Some(path) => std::fs::write(&path, json)
+                .map_err(|e| format!("cannot write {}: {e}", PathBuf::from(&path).display()))?,
+            None => println!("{json}"),
+        }
+        return Ok(());
+    }
+
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
         .map_err(|e| format!("cannot start the event loop: {e}"))?;
@@ -68,37 +125,7 @@ fn run(start: Instant) -> Result<(), String> {
         ProxyWaker::new(event_loop.create_proxy()),
         IN_PROC_CAPACITY,
     );
-
-    let ha_url = args
-        .ha_url
-        .clone()
-        .or_else(|| std::env::var("FLOORLIGHT_HA_URL").ok());
-    let _io = match ha_url {
-        None => {
-            tracing::warn!("no --ha-url given; running without Home Assistant");
-            None
-        }
-        Some(ha_url) => {
-            let creds_path = std::env::var_os("FLOORLIGHT_CREDENTIALS")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| paths.credentials_file());
-            let creds = load_credentials(&creds_path).map_err(|e| e.to_string())?;
-            Some(
-                IoThread::spawn(
-                    IoConfig {
-                        ha_url,
-                        token: creds.ha_token,
-                        ca_file: None,
-                    },
-                    server,
-                    wake,
-                )
-                .map_err(|e| e.to_string())?,
-            )
-        }
-    };
-
-    let state = AppState::new(OrbitCamera::framing(bounds));
+    let _io = start_io(server, wake)?;
     shell::run(
         event_loop,
         state,

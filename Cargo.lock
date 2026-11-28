@@ -853,6 +853,7 @@ dependencies = [
  "floorlight-ui",
  "glam",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "toml",
@@ -868,6 +869,8 @@ version = "0.1.0"
 dependencies = [
  "dhat",
  "floorlight-protocol",
+ "serde",
+ "serde_json",
  "tracing",
 ]
 
@@ -4038,7 +4041,12 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "floorlight-core",
  "floorlight-house",
+ "floorlight-testkit",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]

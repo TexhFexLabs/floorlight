@@ -23,10 +23,26 @@ pub struct Args {
     pub bench: Option<BenchScenario>,
     pub role: Role,
     pub ha_url: Option<String>,
+    /// Offscreen size for `--bench` (default 1920 × 1080).
+    pub size: Option<(u32, u32)>,
 }
 
 pub const USAGE: &str = "usage: floorlight [--house <file.ron>] [--ha-url <ws(s)://host:port/api/websocket>] \
-[--role standalone] [--bench idle|orbit|toggle|startup]";
+[--role standalone] [--bench idle|orbit|toggle|startup] [--size <W>x<H>]";
+
+/// Parses `1920x1080`.
+pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
+    let (w, h) = s
+        .split_once('x')
+        .ok_or_else(|| format!("--size must look like 1920x1080, got `{s}`"))?;
+    let n = |v: &str| {
+        v.parse::<u32>()
+            .ok()
+            .filter(|&n| (1..=8192).contains(&n))
+            .ok_or_else(|| format!("bad size `{s}`"))
+    };
+    Ok((n(w)?, n(h)?))
+}
 
 /// Parses the arguments after the program name.
 pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -67,6 +83,7 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
                     other => return Err(format!("unknown bench scenario `{other}`")),
                 })
             }
+            "--size" => args.size = Some(parse_size(&value("--size")?)?),
             "-h" | "--help" => return Err(USAGE.to_string()),
             other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
         }
@@ -77,6 +94,14 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn size_flag() {
+        let a = parse_args(["--size", "800x600"].map(String::from).into_iter()).unwrap();
+        assert_eq!(a.size, Some((800, 600)));
+        assert!(parse_args(["--size", "800"].map(String::from).into_iter()).is_err());
+        assert!(parse_args(["--size", "0x600"].map(String::from).into_iter()).is_err());
+    }
 
     fn parse(s: &[&str]) -> Result<Args, String> {
         parse_args(s.iter().map(|s| s.to_string()))

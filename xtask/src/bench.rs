@@ -1,0 +1,228 @@
+//! `cargo xtask bench --scenario <s> --venue <v> [--house <ron>] [--size WxH] [--bin <path>]`
+//!
+//! Starts the mock Home Assistant in-process with an entity for every binding in the house
+//! plus noise traffic on unbound sensors, runs the release `floorlight` binary with
+//! `--bench`, stamps the venue into its report and writes it to
+//! `target/bench/<venue>/<scenario>.json`.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
+
+use floorlight_core::BenchReport;
+use floorlight_testkit::{MockEntity, MockHa, NoiseTraffic, Scenario};
+
+/// Noise on entities nothing is bound to: 20 changes per second over 100 sensors.
+pub const NOISE: (u32, u32) = (20, 100);
+
+pub struct BenchArgs {
+    pub scenario: String,
+    pub venue: String,
+    pub house: PathBuf,
+    pub size: String,
+    pub bin: Option<PathBuf>,
+}
+
+pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchArgs, String> {
+    let mut a = BenchArgs {
+        scenario: String::new(),
+        venue: String::new(),
+        house: root.join("examples/houses/bench.ron"),
+        size: "1920x1080".into(),
+        bin: None,
+    };
+    while let Some(flag) = it.next() {
+        let mut v = || it.next().ok_or_else(|| format!("{flag} needs a value"));
+        match flag.as_str() {
+            "--scenario" => a.scenario = v()?,
+            "--venue" => a.venue = v()?,
+            "--house" => a.house = PathBuf::from(v()?),
+            "--size" => a.size = v()?,
+            "--bin" => a.bin = Some(PathBuf::from(v()?)),
+            other => return Err(format!("unknown flag `{other}`")),
+        }
+    }
+    if !["idle", "orbit", "toggle", "startup"].contains(&a.scenario.as_str()) {
+        return Err("--scenario must be idle, orbit, toggle or startup".into());
+    }
+    if a.venue.is_empty() {
+        return Err("--venue is required (lavapipe, mac, zimaboard, pi4, pi5)".into());
+    }
+    Ok(a)
+}
+
+/// Mock entities for every entity the house binds, in a plausible initial state.
+pub fn mock_entities(house: &floorlight_house::House) -> Vec<MockEntity> {
+    let mut ids: Vec<String> = house
+        .floors
+        .iter()
+        .flat_map(|f| f.objects.iter())
+        .filter_map(|o| o.entity.as_ref().map(|e| e.0.to_string()))
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids.iter()
+        .map(|id| {
+            let state = match id.split('.').next() {
+                Some("sensor") => "21.0",
+                _ => "off",
+            };
+            MockEntity::new(id, state)
+        })
+        .collect()
+}
+
+pub fn bench_dir(root: &Path, venue: &str) -> PathBuf {
+    root.join("target/bench").join(venue)
+}
+
+pub fn run(root: &Path, a: &BenchArgs) -> Result<BenchReport, String> {
+    let house =
+        floorlight_house::io::load(&a.house).map_err(|e| format!("{}: {e}", a.house.display()))?;
+    let bin = match &a.bin {
+        Some(b) => b.clone(),
+        None => {
+            let status = Command::new(env!("CARGO"))
+                .args(["build", "--release", "-p", "floorlight-app"])
+                .current_dir(root)
+                .status()
+                .map_err(|e| format!("cargo build: {e}"))?;
+            if !status.success() {
+                return Err("building the release binary failed".into());
+            }
+            root.join("target/release/floorlight")
+        }
+    };
+
+    let mock = MockHa::start(Scenario {
+        entities: mock_entities(&house),
+        noise: Some(NoiseTraffic {
+            changes_per_sec: NOISE.0,
+            entity_prefix: "sensor.bench_noise_".into(),
+            entity_count: NOISE.1,
+        }),
+        ..Scenario::default()
+    });
+
+    let dir = bench_dir(root, &a.venue);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let tmp = std::env::temp_dir().join(format!("floorlight-bench-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let creds = tmp.join("credentials.toml");
+    write_private(
+        &creds,
+        &format!("[home_assistant]\ntoken = \"{}\"\n", mock.token()),
+    )?;
+    let out = dir.join(format!("{}.json", a.scenario));
+    let _ = std::fs::remove_file(&out);
+
+    let started = Instant::now();
+    let status = Command::new(&bin)
+        .args(["--bench", &a.scenario, "--size", &a.size, "--house"])
+        .arg(&a.house)
+        .env("FLOORLIGHT_HA_URL", &mock.url)
+        .env("FLOORLIGHT_CREDENTIALS", &creds)
+        .env("FLOORLIGHT_BENCH_OUT", &out)
+        .env("FLOORLIGHT_LOG", "warn")
+        .status()
+        .map_err(|e| format!("{}: {e}", bin.display()))?;
+    let _ = std::fs::remove_dir_all(&tmp);
+    if !status.success() {
+        return Err(format!(
+            "floorlight --bench {} failed: {status}",
+            a.scenario
+        ));
+    }
+    let text = std::fs::read_to_string(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let mut report: BenchReport = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    report.venue = a.venue.clone();
+    std::fs::write(
+        &out,
+        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    println!(
+        "{} on {} ({}, {}x{}): {} frames, p50 {:.2} ms, p95 {:.2} ms, rss {:.0} MiB, gpu {:.1} MiB, {:.1} s total",
+        report.scenario,
+        report.venue,
+        report.backend,
+        report.resolution.0,
+        report.resolution.1,
+        report.frames,
+        report.frame_p50_ms,
+        report.frame_p95_ms,
+        report.rss_mb,
+        report.gpu_mb,
+        started.elapsed().as_secs_f32()
+    );
+    if let Some(f) = report.idle_frames {
+        println!(
+            "  idle frames {f}, cpu {}",
+            report
+                .cpu_percent
+                .map_or_else(|| "–".into(), |c| format!("{c:.2} %"))
+        );
+    }
+    if let Some(v) = report.input_to_present_p95_ms {
+        println!("  input → present p95 {v:.2} ms");
+    }
+    if let Some(v) = report.ws_to_present_p95_ms {
+        println!("  ws → present p95 {v:.2} ms");
+    }
+    Ok(report)
+}
+
+/// Writes a file readable by the owner only (the app refuses looser credentials).
+fn write_private(path: &Path, text: &str) -> Result<(), String> {
+    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+    }
+
+    #[test]
+    fn args_need_scenario_and_venue() {
+        let it = |v: &[&str]| {
+            v.iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
+        assert!(parse(&root(), it(&["--venue", "mac"])).is_err());
+        assert!(parse(&root(), it(&["--scenario", "idle"])).is_err());
+        let a = parse(
+            &root(),
+            it(&["--scenario", "orbit", "--venue", "mac", "--size", "800x600"]),
+        )
+        .unwrap();
+        assert_eq!(a.size, "800x600");
+        assert!(a.house.ends_with("examples/houses/bench.ron"));
+    }
+
+    #[test]
+    fn bench_house_bindings_become_mock_entities() {
+        let house = floorlight_house::io::load(&root().join("examples/houses/bench.ron")).unwrap();
+        let e = mock_entities(&house);
+        assert!(e.len() >= 100, "{}", e.len());
+        assert!(
+            e.iter()
+                .any(|m| m.entity_id == "light.bench_0" && m.state == "off")
+        );
+        assert!(
+            e.iter()
+                .all(|m| !m.entity_id.starts_with("sensor.bench_noise_"))
+        );
+    }
+}

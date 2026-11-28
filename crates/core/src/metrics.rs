@@ -101,6 +101,11 @@ impl LatencyProbe {
         self.ws_us.get_or_insert(now_us);
     }
 
+    /// Drops a pending input mark: the input caused no frame.
+    pub fn discard_input(&mut self) {
+        self.input_us = None;
+    }
+
     pub fn on_present(&mut self, now_us: u64) {
         if let Some(t) = self.input_us.take() {
             self.input_to_present

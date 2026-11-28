@@ -1,0 +1,356 @@
+//! `--bench <scenario>`: scripted, headless runs that write a [`BenchReport`].
+//!
+//! Benchmarks render offscreen at a fixed size, so they run the same way in CI (lavapipe),
+//! on the ZimaBoard and on the Mac, without a display. A "present" here is the moment the
+//! GPU has finished the frame (`submit` + `poll(wait)`); there is no vsync, so frame
+//! times are what the CPU and GPU need, not the display rate.
+//!
+//! - `startup`: exit after the first frame.
+//! - `idle`: no input for [`IDLE_SECS`] while the mock HA sends noise on unbound
+//!   entities; reports frames drawn (must be 0) and CPU use.
+//! - `orbit`: [`ORBIT_SECS`] of continuous orbit at 1 px/ms.
+//! - `toggle`: [`TAPS`] taps on the first lamp, [`TAP_INTERVAL_MS`] apart.
+
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use floorlight_core::{BenchReport, ClientEnd, FrameStats, LatencyProbe, Waker};
+use floorlight_house::{House, HouseGeometry, ObjectKind};
+use floorlight_protocol::ConnectionState;
+use floorlight_render::{
+    GpuContext, GpuOptions, OFFSCREEN_FORMAT, Palette, Renderer, object_instances, object_model,
+};
+use floorlight_ui::Gesture;
+use glam::{Vec2, Vec3, Vec4};
+
+use crate::args::BenchScenario;
+use crate::mem::{cpu_time_ms, rss_bytes};
+use crate::state::AppState;
+
+pub const IDLE_SECS: u64 = 60;
+pub const ORBIT_SECS: u64 = 10;
+pub const TAPS: u32 = 100;
+pub const TAP_INTERVAL_MS: u64 = 300;
+/// How long a benchmark waits for the first Home Assistant snapshot.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The client-side waker of a benchmark: a condition variable instead of winit.
+#[derive(Default)]
+pub struct BenchWaker {
+    woken: Mutex<bool>,
+    cv: Condvar,
+}
+
+impl BenchWaker {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Sleeps until woken or until `timeout` passed.
+    pub fn wait(&self, timeout: Duration) {
+        let guard = self.woken.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut guard, _) = self
+            .cv
+            .wait_timeout_while(guard, timeout, |w| !*w)
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = false;
+    }
+}
+
+impl Waker for BenchWaker {
+    fn wake(&self) {
+        *self.woken.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.cv.notify_one();
+    }
+}
+
+/// Scenario durations; tests shorten them.
+#[derive(Clone, Copy, Debug)]
+pub struct BenchTiming {
+    pub idle: Duration,
+    pub orbit: Duration,
+    pub taps: u32,
+    pub tap_interval: Duration,
+}
+
+impl Default for BenchTiming {
+    fn default() -> Self {
+        Self {
+            idle: Duration::from_secs(IDLE_SECS),
+            orbit: Duration::from_secs(ORBIT_SECS),
+            taps: TAPS,
+            tap_interval: Duration::from_millis(TAP_INTERVAL_MS),
+        }
+    }
+}
+
+/// Where a tap must land to hit `target` (world space): its projection in logical px.
+pub fn project(view_proj: glam::Mat4, target: Vec3, viewport: Vec2) -> Option<Vec2> {
+    let clip = view_proj * Vec4::new(target.x, target.y, target.z, 1.0);
+    if clip.w <= 0.0 {
+        return None;
+    }
+    let ndc = clip.truncate() / clip.w;
+    Some(Vec2::new(
+        (ndc.x + 1.0) * 0.5 * viewport.x,
+        (1.0 - ndc.y) * 0.5 * viewport.y,
+    ))
+}
+
+/// The centre of the first lamp object, if the house has one.
+pub fn first_lamp_centre(house: &House) -> Option<Vec3> {
+    house.floors.iter().find_map(|f| {
+        f.objects
+            .iter()
+            .find(|o| matches!(o.kind, ObjectKind::Lamp(_)))
+            .map(|o| object_model(o.pos, o.yaw, o.size, f.elevation).transform_point3(Vec3::ZERO))
+    })
+}
+
+struct Offscreen {
+    gpu: GpuContext,
+    renderer: Renderer,
+    view: wgpu::TextureView,
+    size: (u32, u32),
+}
+
+impl Offscreen {
+    /// Draws one frame and waits for the GPU. Returns the frame time in ms.
+    fn draw(&mut self, state: &mut AppState, now_ms: u64, dt_ms: f32) -> (f32, bool) {
+        let t0 = Instant::now();
+        let needs = state.frame(now_ms, dt_ms);
+        let camera = state.camera.uniform(self.size);
+        let cmd = self.renderer.render(&self.gpu, &self.view, &camera);
+        self.gpu.queue.submit([cmd]);
+        let _ = self.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        (t0.elapsed().as_secs_f32() * 1000.0, needs.keep_animating)
+    }
+}
+
+/// Runs one scenario and returns its report (`venue` is left empty for the runner).
+#[allow(clippy::too_many_arguments)]
+pub fn run_bench(
+    scenario: BenchScenario,
+    size: (u32, u32),
+    house: &House,
+    geometry: &HouseGeometry,
+    state: &mut AppState,
+    client: &ClientEnd,
+    waker: &BenchWaker,
+    start: Instant,
+    timing: BenchTiming,
+) -> Result<BenchReport, String> {
+    let now_ms = || u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let now_us = || u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
+
+    let gpu = pollster_block_on(GpuContext::headless(GpuOptions::default()))
+        .map_err(|e| e.to_string())?;
+    let backend = format!("{:?} {}", gpu.info.backend, gpu.info.name);
+    let mut renderer = Renderer::new(
+        &gpu,
+        OFFSCREEN_FORMAT,
+        size,
+        Palette::blueprint_dark_placeholder(),
+    );
+    let objects = object_instances(house, renderer.palette());
+    renderer.set_house(&gpu, geometry, &objects);
+    let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("bench target"),
+        size: wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: OFFSCREEN_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+    let mut off = Offscreen {
+        gpu,
+        renderer,
+        view,
+        size,
+    };
+    let viewport = Vec2::new(size.0 as f32, size.1 as f32);
+
+    let mut frames = FrameStats::new();
+    let mut probe = LatencyProbe::new();
+    let mut frame_count: u64 = 0;
+    let (ms, _) = off.draw(state, now_ms(), 16.0);
+    frames.record_ms(ms);
+    frame_count += 1;
+    let startup_ms = Some(start.elapsed().as_secs_f32() * 1000.0);
+
+    let mut report = BenchReport {
+        scenario: scenario_name(scenario).into(),
+        backend,
+        resolution: size,
+        startup_ms,
+        ..BenchReport::default()
+    };
+
+    if scenario != BenchScenario::Startup {
+        // wait for the first snapshot, drawing whatever becomes visible
+        let deadline = Instant::now() + CONNECT_TIMEOUT;
+        while state.replica.connection() != ConnectionState::Connected {
+            if Instant::now() > deadline {
+                return Err("no Home Assistant connection within 10 s".into());
+            }
+            waker.wait(Duration::from_millis(100));
+            state.on_server_msgs(client, now_ms());
+        }
+        // settle: the snapshot and anything right after it
+        let settle = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < settle {
+            waker.wait(Duration::from_millis(50));
+            if state.on_server_msgs(client, now_ms()) {
+                off.draw(state, now_ms(), 16.0);
+            }
+        }
+    }
+
+    match scenario {
+        BenchScenario::Startup => {}
+        BenchScenario::Idle => {
+            let cpu0 = cpu_time_ms();
+            let t0 = Instant::now();
+            let mut idle_frames = 0;
+            while t0.elapsed() < timing.idle {
+                waker.wait(timing.idle.saturating_sub(t0.elapsed()));
+                if state.on_server_msgs(client, now_ms()) {
+                    let (ms, _) = off.draw(state, now_ms(), 16.0);
+                    frames.record_ms(ms);
+                    idle_frames += 1;
+                }
+            }
+            let wall_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            report.idle_frames = Some(idle_frames);
+            report.cpu_percent = cpu0
+                .zip(cpu_time_ms())
+                .map(|(a, b)| ((b.saturating_sub(a)) as f64 / wall_ms * 100.0) as f32);
+            frame_count += idle_frames;
+        }
+        BenchScenario::Orbit => {
+            frames.reset();
+            let t0 = Instant::now();
+            let mut last = Instant::now();
+            while t0.elapsed() < timing.orbit {
+                let dt = last.elapsed().as_secs_f32() * 1000.0;
+                last = Instant::now();
+                state.on_server_msgs(client, now_ms());
+                state.on_gesture(
+                    Gesture::Orbit(Vec2::new(dt, 0.0)),
+                    viewport,
+                    client,
+                    now_ms(),
+                );
+                let (ms, _) = off.draw(state, now_ms(), dt);
+                frames.record_ms(ms);
+                frame_count += 1;
+            }
+        }
+        BenchScenario::Toggle => {
+            let lamp = first_lamp_centre(house).ok_or("the house has no lamp to tap")?;
+            for _ in 0..timing.taps {
+                let due = Instant::now() + timing.tap_interval;
+                let tap = project(state.camera.view_proj(viewport), lamp, viewport)
+                    .ok_or("the lamp is behind the camera")?;
+                probe.mark_input(now_us());
+                if state.on_gesture(Gesture::Tap(tap), viewport, client, now_ms()) {
+                    let (ms, _) = off.draw(state, now_ms(), 16.0);
+                    frames.record_ms(ms);
+                    frame_count += 1;
+                    probe.on_present(now_us());
+                } else {
+                    // nothing drawn: drop the mark so it does not attach to a later frame
+                    probe.discard_input();
+                }
+                while Instant::now() < due {
+                    waker.wait(due.saturating_duration_since(Instant::now()));
+                    let at = now_us();
+                    if state.on_server_msgs(client, now_ms()) {
+                        probe.mark_ws(at);
+                        let (ms, _) = off.draw(state, now_ms(), 16.0);
+                        frames.record_ms(ms);
+                        frame_count += 1;
+                        probe.on_present(now_us());
+                    }
+                }
+            }
+            let p95 = |s: &FrameStats| (s.count() > 0).then(|| s.percentile(0.95));
+            report.input_to_present_p95_ms = p95(&probe.input_to_present);
+            report.ws_to_present_p95_ms = p95(&probe.ws_to_present);
+        }
+    }
+
+    report.frames = frame_count;
+    report.frame_p50_ms = frames.percentile(0.5);
+    report.frame_p95_ms = frames.percentile(0.95);
+    report.frame_p99_ms = frames.percentile(0.99);
+    report.rss_mb = rss_bytes().map_or(0.0, |b| b as f32 / (1024.0 * 1024.0));
+    report.gpu_mb = off.gpu.mem.total() as f32 / (1024.0 * 1024.0);
+    Ok(report)
+}
+
+pub fn scenario_name(s: BenchScenario) -> &'static str {
+    match s {
+        BenchScenario::Idle => "idle",
+        BenchScenario::Orbit => "orbit",
+        BenchScenario::Toggle => "toggle",
+        BenchScenario::Startup => "startup",
+    }
+}
+
+/// wgpu's native futures resolve without a reactor; a bare tokio runtime drives them.
+fn pollster_block_on<F: std::future::Future>(f: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a bare current-thread runtime always builds")
+        .block_on(f)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projection_of_the_target_is_the_viewport_centre() {
+        let cam = floorlight_render::OrbitCamera::framing(floorlight_render::Aabb {
+            min: Vec3::ZERO,
+            max: Vec3::new(4.0, 4.0, 2.0),
+        });
+        let vp = Vec2::new(800.0, 600.0);
+        // the framing camera looks at the floor centre of the bounds
+        let centre = Vec3::new(2.0, 2.0, 0.0);
+        let p = project(cam.view_proj(vp), centre, vp).unwrap();
+        assert!((p - vp * 0.5).length() < 1.0, "{p}");
+    }
+
+    #[test]
+    fn finds_the_lamp_of_the_minimal_house() {
+        let house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let c = first_lamp_centre(&house).unwrap();
+        assert_eq!(c, Vec3::new(4.2, 3.2, 0.8));
+    }
+
+    #[test]
+    fn waker_wakes_and_times_out() {
+        let w = BenchWaker::new();
+        let t = Instant::now();
+        w.wait(Duration::from_millis(20));
+        assert!(t.elapsed() >= Duration::from_millis(15));
+        w.wake();
+        let t = Instant::now();
+        w.wait(Duration::from_secs(5));
+        assert!(
+            t.elapsed() < Duration::from_secs(1),
+            "a pending wake returns at once"
+        );
+    }
+}
