@@ -424,6 +424,7 @@ dependencies = [
  "floorlight-render",
  "floorlight-sources",
  "floorlight-ui",
+ "glam",
  "serde",
  "thiserror",
  "toml",

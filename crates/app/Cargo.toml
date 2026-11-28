@@ -26,6 +26,7 @@ floorlight-ui.workspace = true
 floorlight-sources.workspace = true
 floorlight-hub.workspace = true
 etcetera.workspace = true
+glam = { workspace = true, features = ["std"] }
 serde = { workspace = true, features = ["std", "derive"] }
 thiserror = { workspace = true, features = ["std"] }
 toml = { workspace = true, features = ["std", "parse", "serde"] }
