@@ -1,0 +1,172 @@
+//! GPU device setup: adapter choice, Pi-capped limits, index format and MSAA detection.
+
+use std::fmt;
+
+use crate::limits::cap_limits;
+use crate::mem::GpuMemTracker;
+
+/// Formats the renderer draws into besides the surface format.
+pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// Colour format of offscreen targets (snapshots, benchmarks).
+pub const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GpuOptions {
+    /// Backends to try first. `WGPU_BACKEND` overrides this.
+    pub backends: wgpu::Backends,
+    /// Requested MSAA sample count (4 or 1); lowered to 1 when unsupported.
+    pub msaa: u32,
+    /// Use a software adapter.
+    pub force_fallback: bool,
+}
+
+impl Default for GpuOptions {
+    fn default() -> Self {
+        Self {
+            backends: wgpu::Backends::PRIMARY,
+            msaa: 4,
+            force_fallback: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GpuError {
+    NoAdapter(String),
+    Device(String),
+}
+
+impl fmt::Display for GpuError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoAdapter(e) => write!(f, "no usable GPU adapter: {e}"),
+            Self::Device(e) => write!(f, "cannot create the GPU device: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for GpuError {}
+
+/// Everything the renderer needs from the GPU.
+#[derive(Debug)]
+pub struct GpuContext {
+    pub instance: wgpu::Instance,
+    pub adapter: wgpu::Adapter,
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+    /// `DownlevelFlags::FULL_DRAW_INDEX_UINT32`: u32 indices are allowed. Otherwise u16.
+    pub index_u32: bool,
+    /// Effective MSAA sample count for [`Self::color_format`] plus the depth format.
+    pub msaa: u32,
+    /// The colour format MSAA was checked against.
+    pub color_format: wgpu::TextureFormat,
+    pub mem: GpuMemTracker,
+    pub info: wgpu::AdapterInfo,
+}
+
+/// An instance for the given backends (or `WGPU_BACKEND`), optionally with the window
+/// system's display handle (needed for GL on Wayland/X11).
+pub fn create_instance(
+    backends: wgpu::Backends,
+    display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>,
+) -> wgpu::Instance {
+    let mut desc = match display {
+        Some(d) => wgpu::InstanceDescriptor::new_with_display_handle(d),
+        None => wgpu::InstanceDescriptor::new_without_display_handle(),
+    };
+    desc.backends = backends;
+    wgpu::Instance::new(desc.with_env())
+}
+
+/// The highest sample count ≤ `requested` that both formats support (4 or 1).
+pub fn supported_msaa(adapter: &wgpu::Adapter, color: wgpu::TextureFormat, requested: u32) -> u32 {
+    if requested < 4 {
+        return 1;
+    }
+    let ok = |f: wgpu::TextureFormat| {
+        adapter
+            .get_texture_format_features(f)
+            .flags
+            .sample_count_supported(4)
+    };
+    if ok(color) && ok(DEPTH_FORMAT) { 4 } else { 1 }
+}
+
+impl GpuContext {
+    /// A context without a window (offscreen rendering, tests, benchmarks).
+    pub async fn headless(opts: GpuOptions) -> Result<Self, GpuError> {
+        match Self::try_backends(opts, opts.backends).await {
+            Ok(ctx) => Ok(ctx),
+            Err(first) if opts.backends != wgpu::Backends::GL => {
+                tracing::warn!(error = %first, "primary GPU backends failed; trying GL");
+                Self::try_backends(opts, wgpu::Backends::GL)
+                    .await
+                    .map_err(|_| first)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn try_backends(opts: GpuOptions, backends: wgpu::Backends) -> Result<Self, GpuError> {
+        let instance = create_instance(backends, None);
+        Self::with_instance(instance, opts, None).await
+    }
+
+    /// A context on an existing instance, compatible with `surface` if given. The surface's
+    /// preferred sRGB format decides the MSAA check.
+    pub async fn with_instance(
+        instance: wgpu::Instance,
+        opts: GpuOptions,
+        surface: Option<&wgpu::Surface<'_>>,
+    ) -> Result<Self, GpuError> {
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: opts.force_fallback,
+                compatible_surface: surface,
+                // No untrusted content: report the real limits.
+                apply_limit_buckets: false,
+            })
+            .await
+            .map_err(|e| GpuError::NoAdapter(e.to_string()))?;
+        let info = adapter.get_info();
+        let limits = cap_limits(&adapter.limits());
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("floorlight"),
+                required_features: wgpu::Features::empty(),
+                required_limits: limits,
+                memory_hints: wgpu::MemoryHints::MemoryUsage,
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| GpuError::Device(e.to_string()))?;
+        let index_u32 = adapter
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::FULL_DRAW_INDEX_UINT32);
+        let color_format = surface
+            .map(|s| s.get_capabilities(&adapter).formats)
+            .and_then(|formats| {
+                formats
+                    .iter()
+                    .copied()
+                    .find(wgpu::TextureFormat::is_srgb)
+                    .or(formats.first().copied())
+            })
+            .unwrap_or(OFFSCREEN_FORMAT);
+        let msaa = supported_msaa(&adapter, color_format, opts.msaa);
+        tracing::info!(adapter = %info.name, backend = ?info.backend, driver = %info.driver, msaa, index_u32, "GPU ready");
+        Ok(Self {
+            instance,
+            adapter,
+            device,
+            queue,
+            index_u32,
+            msaa,
+            color_format,
+            mem: GpuMemTracker::new(),
+            info,
+        })
+    }
+}

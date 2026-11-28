@@ -11,7 +11,11 @@ publish.workspace = true
 [dependencies]
 floorlight-house.workspace = true
 floorlight-protocol.workspace = true
+tracing = { workspace = true, features = ["std"] }
 wgpu = { workspace = true, features = ["std", "wgsl", "vulkan", "metal", "gles"] }
+
+[dev-dependencies]
+pollster.workspace = true
 
 [lints]
 workspace = true
