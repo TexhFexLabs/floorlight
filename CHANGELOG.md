@@ -44,3 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `OrbitCamera` with clamps and inertia; CPU ray–OBB picking (P1.6.2–P1.6.6).
 - `floorlight-ui`: pointer/touch gesture recognizer (tap, double tap, long press, orbit, pan,
   pinch, wheel) (P1.6.5).
+
+### Decisions
+
+- ADR 0031 addendum 2: `futures-util` and `unic-langid` become direct dependencies (both already transitive).
