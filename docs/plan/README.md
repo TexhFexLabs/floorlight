@@ -37,7 +37,6 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 
 | To-do | PR | What to test / decide | Since |
 |---|---|---|---|
-| P1.1.6 | [#13](https://github.com/TexhFexLabs/floorlight/pull/13), [#15](https://github.com/TexhFexLabs/floorlight/pull/15) | Runner installed (2026-11-28); waiting for the first green ZimaBoard bench run (rustup PATH fix in #15) | 2026-11-28 |
 
 ## Owner checkpoints (when you are needed)
 
