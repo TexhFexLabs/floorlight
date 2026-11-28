@@ -70,7 +70,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P1.3.3 | Replica and optimistic commands | M |  |
 | ☑ | P1.3.4 | In-process transport and wake hook | S |  |
 | ☑ | P1.4.1 | HA protocol types | M |  |
-| ☐ | P1.4.2 | Sans-io HA client state machine | M |  |
+| ☑ | P1.4.2 | Sans-io HA client state machine | M |  |
 | ☐ | P1.4.3 | Mock HA server | M |  |
 | ☐ | P1.4.4 | Native I/O runtime and HA transport | M |  |
 | ☐ | P1.4.5 | Paths and credentials | S |  |
