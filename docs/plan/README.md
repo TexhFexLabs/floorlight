@@ -26,7 +26,7 @@
 
 **Owner delegation (2026-11-28):** Claude decides open technical questions (choosing the recommended option and recording it in an ADR addendum or a superseding ADR) and merges PRs itself when CI is green and the stack is clean. The owner still runs the 👤 checkpoints.
 
-**Branching:** one branch per work package (`wp/<n.m>-<slug>`); one commit or a few commits per to-do; push after every to-do. At the end of the work package, open a PR with green CI; the owner merges it. P1.1.1 is the only direct commit to `main`.
+**Branching:** one branch per work package (`wp/<n.m>-<slug>`); one commit or a few commits per to-do; push after every to-do. At the end of the work package, open a PR; once CI is green the session merges it itself (owner delegation). P1.1.1 is the only direct commit to `main`.
 
 **Order:** follow the dependencies listed in each to-do. Work packages without a dependency between them may run in parallel on separate branches. Recommended critical path for phase 1:
 WP1.1 → WP1.3 → WP1.4 → WP1.5 → WP1.6 → WP1.7, with WP1.2 alongside WP1.4.
@@ -37,10 +37,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 
 | To-do | PR | What to test / decide | Since |
 |---|---|---|---|
-| P1.6.5 | [#7](https://github.com/TexhFexLabs/floorlight/pull/7), [#11](https://github.com/TexhFexLabs/floorlight/pull/11) | Camera feel (trackpad and mouse) on the Mac: `cargo run --release -p floorlight-app -- --house examples/houses/minimal.ron` (steps in #11) | 2026-11-28 |
-| P1.1.6 | WP1.1 runner PR (see below) | Install the ZimaBoard runner per `docs/dev/zimaboard-runner.md`, then run *Actions → Bench (ZimaBoard) → Run workflow*; report the adapter line and the budget table | 2026-11-28 |
-| P1.7.1 | WP1.7 slice PR (see below) | Tap a real lamp with your HA: credentials.toml + `--ha-url` + a copy of `minimal.ron` with your light id (steps in the PR) | 2026-11-28 |
-| P1.7.3 | WP1.7 slice PR (see below) | Review `docs/perf/phase-1.md`; ZimaBoard column fills once the runner (P1.1.6) is installed | 2026-11-28 |
+| P1.1.6 | [#13](https://github.com/TexhFexLabs/floorlight/pull/13), [#15](https://github.com/TexhFexLabs/floorlight/pull/15) | Runner installed (2026-11-28); waiting for the first green ZimaBoard bench run (rustup PATH fix in #15) | 2026-11-28 |
 
 ## Owner checkpoints (when you are needed)
 

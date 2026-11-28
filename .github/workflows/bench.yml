@@ -27,7 +27,17 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install
+      # The runner service does not load a login shell, so ~/.cargo/bin is not on PATH;
+      # install rustup for the runner user on first use.
+      - name: Rust toolchain
+        run: |
+          if [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" toolchain install
+      - name: GPU
+        run: vulkaninfo --summary 2>/dev/null | grep -E "deviceName|driverName" || echo "vulkaninfo not available"
       - run: cargo build --release -p floorlight-app
       - run: cargo xtask size-check target/release/floorlight
       - name: Scenarios

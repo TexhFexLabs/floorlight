@@ -12,6 +12,8 @@ use crate::wire::{self, HaCoreConfig, Incoming, parse_incoming};
 pub const PING_INTERVAL_MS: u64 = 30_000;
 /// Unanswered pings after which the socket is considered dead.
 const MAX_MISSED_PONGS: u32 = 2;
+/// The auth handshake must finish this long after the socket opened.
+pub const AUTH_TIMEOUT_MS: u64 = 10_000;
 /// Session-local id of the `subscribe_entities` request.
 const SUBSCRIBE_ID: u32 = 1;
 /// Session-local id of the `get_config` request.
@@ -122,6 +124,7 @@ pub struct HaClient {
     in_flight: Vec<(u32, CommandId)>,
     last_ping_ms: u64,
     missed_pongs: u32,
+    opened_ms: u64,
 }
 
 impl HaClient {
@@ -137,6 +140,7 @@ impl HaClient {
             in_flight: Vec::new(),
             last_ping_ms: 0,
             missed_pongs: 0,
+            opened_ms: 0,
         }
     }
 
@@ -153,9 +157,10 @@ impl HaClient {
 
     pub fn handle(&mut self, input: Input<'_>, out: &mut Outputs) {
         match input {
-            Input::Opened { .. } => {
+            Input::Opened { now_ms } => {
                 if self.phase != Phase::AuthFailed {
                     self.phase = Phase::Authenticating;
+                    self.opened_ms = now_ms;
                     out.state = Some(ConnectionState::Connecting);
                 }
             }
@@ -263,6 +268,13 @@ impl HaClient {
     }
 
     fn on_tick(&mut self, now_ms: u64, out: &mut Outputs) {
+        if self.phase == Phase::Authenticating
+            && now_ms.saturating_sub(self.opened_ms) >= AUTH_TIMEOUT_MS
+        {
+            tracing::warn!("Home Assistant did not complete the auth handshake; reconnecting");
+            out.close_socket = true;
+            return;
+        }
         if self.phase != Phase::Connected
             || now_ms.saturating_sub(self.last_ping_ms) < PING_INTERVAL_MS
         {
@@ -675,6 +687,20 @@ mod tests {
         assert!(!out.close_socket);
         let out = input(&mut c, Input::Tick { now_ms: 90_000 });
         assert!(out.close_socket);
+    }
+
+    /// Review M2: a socket that never completes the handshake is closed after 10 s.
+    #[test]
+    fn stuck_authentication_times_out() {
+        let mut c = client();
+        let mut out = Outputs::default();
+        c.start(0, &mut out);
+        input(&mut c, Input::Opened { now_ms: 1_000 });
+        assert!(!input(&mut c, Input::Tick { now_ms: 10_999 }).close_socket);
+        assert!(input(&mut c, Input::Tick { now_ms: 11_000 }).close_socket);
+        // a completed handshake is not affected
+        let mut c = connected(0);
+        assert!(!input(&mut c, Input::Tick { now_ms: 20_000 }).close_socket);
     }
 
     #[test]

@@ -72,6 +72,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `floorlight-ui`: pointer/touch gesture recognizer (tap, double tap, long press, orbit, pan,
   pinch, wheel) (P1.6.5).
 
+### Fixed
+
+- Phase 1 review (`docs/reviews/phase-1.md`): a timed-out command no longer spins the event
+  loop while minimised; surface recovery retries after resize, focus or input; a removed
+  entity's lamp stops glowing; `--ca-file` / `FLOORLIGHT_CA_FILE` for self-signed `wss://`;
+  10 s auth-handshake timeout; RSS sampled only while the HUD is visible;
+  `FLOORLIGHT_HA_URL` is validated like `--ha-url`.
+
 ### Changed
 
 - Device texture limit: content textures stay ≤ 2048, window-sized render targets may use

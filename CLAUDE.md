@@ -28,7 +28,7 @@ A native Rust 3D smart-home dashboard for Home Assistant.
   cargo clippy --all-targets --all-features -- -D warnings
   cargo test --workspace
   ```
-- Push the branch after every to-do. When the work package is done, open a PR (template checklist, link the to-do IDs). The owner merges it.
+- Push the branch after every to-do. When the work package is done, open a PR (template checklist, link the to-do IDs). Once CI is green, the agent merges it itself (owner delegation, 2026-11-28; stacks bottom-up, retarget to `main` first).
 - In the same PR, set the to-do status in `docs/plan/README.md` (☐ → ☑) and add a `CHANGELOG.md` entry under `[Unreleased]`.
 - **Never commit secrets**: no tokens, no `.env`, no real house files with private data. Example configs use placeholders only.
 

@@ -31,6 +31,9 @@ pub struct AppState {
     slots_of: HashMap<EntityRef, Vec<u32>>,
     /// The instances as uploaded (emissive off), by slot.
     base: Vec<BlockInstance>,
+    /// The entity behind each bound key seen so far, so a removed entity's instances can
+    /// still be reset after the replica forgot its id.
+    entity_of_key: HashMap<EntityKey, EntityRef>,
 }
 
 /// Warm white for lamps without a colour, linear RGB.
@@ -80,6 +83,7 @@ impl AppState {
             objects: HashMap::new(),
             slots_of: HashMap::new(),
             base: Vec::new(),
+            entity_of_key: HashMap::new(),
         }
     }
 
@@ -167,15 +171,31 @@ impl AppState {
         self.replica.drain_dirty(&mut self.scratch);
         let before = self.dirty.len();
         for &key in &self.scratch {
-            let visible = self
-                .replica
-                .id_of(key)
-                .is_none_or(|id| self.bound.contains(id));
+            let visible = match self.replica.id_of(key) {
+                Some(id) if self.bound.contains(id) => {
+                    // clones only the first time a key is seen
+                    self.entity_of_key.entry(key).or_insert_with(|| id.clone());
+                    true
+                }
+                Some(_) => false,
+                // removed: visible if it was bound
+                None => self.entity_of_key.contains_key(&key),
+            };
             if visible && !self.dirty.contains(&key) {
                 self.dirty.push(key);
             }
         }
         self.dirty.len() > before
+    }
+
+    /// Reverts timed-out commands and collects what became visible, without drawing.
+    /// The shell calls it when a deadline is due, so an overdue deadline never lingers
+    /// (and never spins the event loop) while no frame can be drawn. Returns `true` if a
+    /// frame is needed.
+    pub fn tick(&mut self, now_ms: u64) -> bool {
+        self.replica.tick(now_ms);
+        self.collect_dirty();
+        !self.dirty.is_empty()
     }
 
     /// Bound entities whose view changed since the last frame.
@@ -229,17 +249,18 @@ impl AppState {
         self.replica.tick(now_ms);
         self.collect_dirty();
         for &key in &self.dirty {
-            let (Some(id), Some(view)) = (self.replica.id_of(key), self.replica.view_by_key(key))
-            else {
+            let Some(id) = self.replica.id_of(key).or(self.entity_of_key.get(&key)) else {
                 continue;
             };
             let Some(slots) = self.slots_of.get(id) else {
                 continue;
             };
-            let emissive = if id.domain() == "light" || id.domain() == "switch" {
-                light_emissive(view)
-            } else {
-                [0.0; 4]
+            let emissive = match self.replica.view_by_key(key) {
+                Some(view) if id.domain() == "light" || id.domain() == "switch" => {
+                    light_emissive(view)
+                }
+                // removed (or not a light): back to the uploaded look
+                _ => [0.0; 4],
             };
             for &slot in slots {
                 if let Some(base) = self.base.get(slot as usize) {
@@ -575,6 +596,53 @@ mod tests {
         assert!(!app.dirty_bound().is_empty());
         let px = lamp_px(&app, &house);
         assert!(app.on_gesture(Gesture::Tap(px), VP, &c, 10));
+    }
+
+    /// Review I1: a timed-out command is reverted by `tick` even when no frame is drawn
+    /// (minimised window), so the deadline cannot stay overdue and spin the event loop.
+    #[test]
+    fn overdue_deadline_is_consumed_without_a_frame() {
+        let (mut app, _s, c, house) = minimal_scene();
+        let px = lamp_px(&app, &house);
+        app.on_gesture(Gesture::Tap(px), VP, &c, 10);
+        let deadline = app.replica.next_deadline_ms().unwrap();
+        assert!(app.tick(deadline), "the revert is visible");
+        assert_eq!(app.replica.next_deadline_ms(), None);
+        assert_eq!(
+            app.replica.next_deadline_ms(),
+            None,
+            "nothing left to wake for"
+        );
+        let mut changes = Vec::new();
+        app.frame(deadline + 2, 16.0, &mut changes);
+        assert_eq!(
+            changes.len(),
+            1,
+            "the revert is still drawn in the next frame"
+        );
+        assert_eq!(changes[0].1.emissive, [0.0; 4]);
+    }
+
+    /// Review I3: a lamp whose entity disappears must not keep glowing.
+    #[test]
+    fn removed_entity_turns_its_lamp_off() {
+        let (mut app, s, c, _) = minimal_scene();
+        s.send(change("light.demo", "on")).unwrap();
+        app.on_server_msgs(&c, 1);
+        let mut changes = Vec::new();
+        app.frame(1, 16.0, &mut changes);
+        assert_eq!(changes[0].1.emissive[3], 1.0);
+        s.send(ServerMsg::EntityDelta(vec![
+            floorlight_protocol::EntityDiff::Remove {
+                id: EntityRef::new(SourceId(0), "light.demo"),
+            },
+        ]))
+        .unwrap();
+        assert!(app.on_server_msgs(&c, 2));
+        changes.clear();
+        app.frame(2, 16.0, &mut changes);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].1.emissive, [0.0; 4]);
     }
 
     #[test]

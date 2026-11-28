@@ -25,10 +25,23 @@ pub struct Args {
     pub ha_url: Option<String>,
     /// Offscreen size for `--bench` (default 1920 × 1080).
     pub size: Option<(u32, u32)>,
+    /// Extra PEM CA certificates for `wss://` (self-signed Home Assistant).
+    pub ca_file: Option<PathBuf>,
+}
+
+/// `ws://` or `wss://`, the only schemes the HA WebSocket API uses.
+pub fn validate_ha_url(url: &str) -> Result<(), String> {
+    if url.starts_with("ws://") || url.starts_with("wss://") {
+        Ok(())
+    } else {
+        Err(format!(
+            "the HA URL must start with ws:// or wss://, got `{url}`"
+        ))
+    }
 }
 
 pub const USAGE: &str = "usage: floorlight [--house <file.ron>] [--ha-url <ws(s)://host:port/api/websocket>] \
-[--role standalone] [--bench idle|orbit|toggle|startup] [--size <W>x<H>]";
+[--role standalone] [--bench idle|orbit|toggle|startup] [--size <W>x<H>] [--ca-file <ca.pem>]";
 
 /// Parses `1920x1080`.
 pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
@@ -57,11 +70,7 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--house" => args.house = Some(PathBuf::from(value("--house")?)),
             "--ha-url" => {
                 let url = value("--ha-url")?;
-                if !(url.starts_with("ws://") || url.starts_with("wss://")) {
-                    return Err(format!(
-                        "--ha-url must start with ws:// or wss://, got `{url}`"
-                    ));
-                }
+                validate_ha_url(&url)?;
                 args.ha_url = Some(url);
             }
             "--role" => {
@@ -83,6 +92,7 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
                     other => return Err(format!("unknown bench scenario `{other}`")),
                 })
             }
+            "--ca-file" => args.ca_file = Some(PathBuf::from(value("--ca-file")?)),
             "--size" => args.size = Some(parse_size(&value("--size")?)?),
             "-h" | "--help" => return Err(USAGE.to_string()),
             other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
@@ -94,6 +104,19 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ca_file_flag_and_url_validation() {
+        let a = parse_args(
+            ["--ca-file", "/etc/ha-ca.pem"]
+                .map(String::from)
+                .into_iter(),
+        )
+        .unwrap();
+        assert_eq!(a.ca_file, Some(PathBuf::from("/etc/ha-ca.pem")));
+        assert!(validate_ha_url("wss://ha.local:8123/api/websocket").is_ok());
+        assert!(validate_ha_url("http://ha.local:8123").is_err());
+    }
 
     #[test]
     fn size_flag() {

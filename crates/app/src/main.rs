@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use floorlight_app::args::{Role, parse_args};
+use floorlight_app::args::{Role, parse_args, validate_ha_url};
 use floorlight_app::bench::{BenchTiming, BenchWaker, run_bench};
 use floorlight_app::credentials::load_credentials;
 use floorlight_app::io_thread::{IoConfig, IoThread, IoWake};
@@ -62,6 +62,13 @@ fn run(start: Instant) -> Result<(), String> {
         .ha_url
         .clone()
         .or_else(|| std::env::var("FLOORLIGHT_HA_URL").ok());
+    if let Some(url) = &ha_url {
+        validate_ha_url(url)?;
+    }
+    let ca_file = args
+        .ca_file
+        .clone()
+        .or_else(|| std::env::var_os("FLOORLIGHT_CA_FILE").map(PathBuf::from));
     let start_io = |server, wake| -> Result<Option<IoThread>, String> {
         let Some(ha_url) = ha_url.clone() else {
             tracing::warn!("no --ha-url given; running without Home Assistant");
@@ -75,7 +82,7 @@ fn run(start: Instant) -> Result<(), String> {
             IoConfig {
                 ha_url,
                 token: creds.ha_token,
-                ca_file: None,
+                ca_file: ca_file.clone(),
             },
             server,
             wake,

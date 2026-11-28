@@ -422,15 +422,18 @@ impl ApplicationHandler<UserEvent> for Shell {
             self.gestures.poll(now_ms, &mut self.gesture_buf);
             self.apply_gestures(now_ms);
             let egui_due = self.egui_repaint_at.is_some_and(|t| t <= Instant::now());
-            if egui_due
-                || self
-                    .state
-                    .replica
-                    .next_deadline_ms()
-                    .is_some_and(|d| d <= now_ms)
-            {
+            if egui_due {
                 self.egui_repaint_at = None;
-                // a pending command timed out: the next frame shows the revert
+                self.request_redraw();
+            }
+            // Revert timed-out commands now, even if no frame can be drawn (minimised):
+            // a deadline left overdue would make `about_to_wait` spin (review I1).
+            let deadline_due = self
+                .state
+                .replica
+                .next_deadline_ms()
+                .is_some_and(|d| d <= now_ms);
+            if deadline_due && self.state.tick(now_ms) {
                 self.request_redraw();
             }
         }
@@ -459,6 +462,9 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if resets_surface_retries(&event) {
+            self.surface_retries = 0;
+        }
         let consumed = match &mut self.gfx {
             Some(g) if !matches!(event, WindowEvent::RedrawRequested) => {
                 let r = g.egui.input.on_window_event(&g.window, &event);
@@ -560,6 +566,21 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 }
 
+/// Events after which a surface that failed to recover is worth another try (review I2):
+/// the size, scale or visibility may have changed, or the user is interacting.
+pub fn resets_surface_retries(event: &WindowEvent) -> bool {
+    matches!(
+        event,
+        WindowEvent::Resized(_)
+            | WindowEvent::ScaleFactorChanged { .. }
+            | WindowEvent::Occluded(false)
+            | WindowEvent::Focused(true)
+            | WindowEvent::MouseInput { .. }
+            | WindowEvent::Touch(_)
+            | WindowEvent::KeyboardInput { .. }
+    )
+}
+
 /// egui never repaints by itself more often than this while idle (a tooltip fade, say).
 const MAX_EGUI_REPAINT_DELAY: Duration = Duration::from_secs(5);
 
@@ -573,7 +594,12 @@ fn draw_egui(
     window_size: (u32, u32),
 ) -> (Vec<wgpu::CommandBuffer>, Option<Duration>) {
     let raw = g.egui.input.take_egui_input(&g.window);
-    let rss = ui.rss.sample(Instant::now());
+    // `ps` on macOS is a process spawn: only pay for it while the HUD shows the value
+    let rss = if ui.hud.visible {
+        ui.rss.sample(Instant::now())
+    } else {
+        None
+    };
     let gpu_bytes = g.gpu.mem.total();
     let full = g.egui.ctx.run_ui(raw, |root| {
         connection_banner(root, &ui.i18n, connection);
@@ -652,4 +678,20 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
         .build()
         .expect("a bare current-thread runtime always builds")
         .block_on(f)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_events_reset_surface_retries() {
+        assert!(resets_surface_retries(&WindowEvent::Occluded(false)));
+        assert!(resets_surface_retries(&WindowEvent::Resized(
+            PhysicalSize::new(800, 600)
+        )));
+        assert!(resets_surface_retries(&WindowEvent::Focused(true)));
+        assert!(!resets_surface_retries(&WindowEvent::RedrawRequested));
+        assert!(!resets_surface_retries(&WindowEvent::Occluded(true)));
+    }
 }
