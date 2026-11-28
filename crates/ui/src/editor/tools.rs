@@ -12,6 +12,8 @@ pub enum Tool {
     #[default]
     Select,
     Wall,
+    Door,
+    Window,
 }
 
 /// Click-click wall drawing with snapping and typed lengths.

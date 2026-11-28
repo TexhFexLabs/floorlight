@@ -471,9 +471,10 @@ impl Shell {
                 let Some(e) = &mut self.editor else {
                     return false;
                 };
-                e.tool = match e.tool {
-                    Tool::Wall => Tool::Select,
-                    Tool::Select => Tool::Wall,
+                e.tool = if e.tool == Tool::Wall {
+                    Tool::Select
+                } else {
+                    Tool::Wall
                 };
                 true
             }
@@ -763,11 +764,12 @@ impl ApplicationHandler<UserEvent> for Shell {
             WindowEvent::RedrawRequested => self.redraw(),
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = self.logical(position);
-                if let Some(e) = &mut self.editor
-                    && e.tool == Tool::Wall
-                {
+                if let Some(e) = &mut self.editor {
                     e.hover = Some(self.cursor);
-                    self.request_redraw();
+                    if e.tool != Tool::Select {
+                        // live previews follow the pointer
+                        self.request_redraw();
+                    }
                 }
                 self.pointer(PointerEvent::Move {
                     id: 0,
@@ -874,6 +876,18 @@ fn editor_gesture(
             editor.double_click_room(house, p, viewport);
             return (true, None);
         }
+        (EditorView::Plan, Tool::Door | Tool::Window, Gesture::Tap(p), Some(_)) => {
+            return (true, editor.place_opening(house, p, viewport));
+        }
+        (EditorView::Plan, Tool::Select, Gesture::Orbit(d), Some(_)) => {
+            let now = editor.hover.unwrap_or_default();
+            if editor.drag_opening(house, now - d, now, viewport) {
+                return (true, None);
+            }
+        }
+        (EditorView::Plan, Tool::Select, Gesture::Release, Some(_)) if editor.drag.is_some() => {
+            return (true, editor.end_drag(house));
+        }
         _ => {}
     }
     match (editor.view, g) {
@@ -900,6 +914,8 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) {
             ui.strong(i18n.t("editor-title"));
             ui.selectable_value(&mut e.tool, Tool::Select, i18n.t("editor-tool-select"));
             ui.selectable_value(&mut e.tool, Tool::Wall, i18n.t("editor-tool-wall"));
+            ui.selectable_value(&mut e.tool, Tool::Door, i18n.t("editor-tool-door"));
+            ui.selectable_value(&mut e.tool, Tool::Window, i18n.t("editor-tool-window"));
             if e.tool == Tool::Wall {
                 ui.label(i18n.t("editor-thickness"));
                 ui.add(
@@ -918,7 +934,7 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) {
             ui.weak(i18n.t("editor-keys"));
             if let Some(msg) = &e.message {
                 // editor messages are either Fluent keys (`room-…`) or error texts
-                let text = if msg.starts_with("room-") {
+                let text = if msg.starts_with("room-") || msg.starts_with("opening-") {
                     i18n.t(msg).into_owned()
                 } else {
                     msg.clone()
@@ -964,6 +980,7 @@ fn draw_egui(
             let vp = root.max_rect().size();
             editor_bar(root, &ui.i18n, e);
             e.show_room_prompt(root.ctx(), &ui.i18n);
+            e.show_opening_form(root.ctx(), &ui.i18n, house);
             if e.view == EditorView::Plan {
                 e.draw_plan(root, house, Vec2::new(vp.x, vp.y));
             }

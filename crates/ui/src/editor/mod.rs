@@ -45,6 +45,10 @@ pub struct Editor {
     pub gaps: Vec<floorlight_house::NodeId>,
     /// Edits made through the editor's own widgets, for the shell to apply.
     pub pending: Vec<EditCommand>,
+    /// An opening being dragged along its wall: (wall, opening, preview offset).
+    pub drag: Option<(floorlight_house::WallId, floorlight_house::OpeningId, f32)>,
+    /// The properties form of the selected opening (a copy edited by the widgets).
+    pub opening_form: Option<(floorlight_house::WallId, floorlight_house::Opening)>,
 }
 
 /// The name prompt for a detected room.
@@ -90,6 +94,8 @@ impl Editor {
             room_prompt: None,
             gaps: Vec::new(),
             pending: Vec::new(),
+            drag: None,
+            opening_form: None,
         }
     }
 
@@ -122,6 +128,223 @@ impl Editor {
         };
         let p = self.plan.screen_to_floor(px, viewport);
         self.selection = hit_test(f, p, PICK_PX * self.plan.m_per_px);
+    }
+
+    /// A tap with the door or window tool: an opening on the wall under the pointer.
+    pub fn place_opening(
+        &mut self,
+        house: &House,
+        px: Vec2,
+        viewport: Vec2,
+    ) -> Option<EditCommand> {
+        use floorlight_house::OpeningKind;
+        use floorlight_house::edit::{new_opening, opening_offset_at};
+        let kind = match self.tool {
+            tools::Tool::Door => OpeningKind::Door,
+            tools::Tool::Window => OpeningKind::Window,
+            _ => return None,
+        };
+        let f = house.floors.get(self.floor)?;
+        let p = self.plan.screen_to_floor(px, viewport);
+        let wall = match hit_test(f, p, PICK_PX * self.plan.m_per_px) {
+            Some(Hit::Wall(w) | Hit::Opening(w, _)) => w,
+            _ => {
+                self.message = Some("opening-needs-wall".into());
+                return None;
+            }
+        };
+        let mut opening = new_opening(f, kind, 0.0);
+        opening.offset = opening_offset_at(f, &wall, p, opening.width)?;
+        Some(EditCommand::AddOpening {
+            floor: f.id.clone(),
+            wall,
+            opening,
+        })
+    }
+
+    /// A drag in the plan with the select tool: starts or continues moving the selected
+    /// opening along its wall. Returns `false` if the drag is not an opening drag (pan).
+    pub fn drag_opening(
+        &mut self,
+        house: &House,
+        start_px: Vec2,
+        now_px: Vec2,
+        viewport: Vec2,
+    ) -> bool {
+        use floorlight_house::edit::opening_offset_at;
+        let Some(f) = house.floors.get(self.floor) else {
+            return false;
+        };
+        if self.drag.is_none() {
+            let Some(Hit::Opening(w, o)) = &self.selection else {
+                return false;
+            };
+            let at = hit_test(
+                f,
+                self.plan.screen_to_floor(start_px, viewport),
+                PICK_PX * self.plan.m_per_px,
+            );
+            if at.as_ref() != Some(&Hit::Opening(w.clone(), o.clone())) {
+                return false;
+            }
+            self.drag = Some((w.clone(), o.clone(), 0.0));
+        }
+        let Some((w, o, offset)) = &mut self.drag else {
+            return false;
+        };
+        let width = f
+            .walls
+            .iter()
+            .find(|x| &x.id == w)
+            .and_then(|x| x.openings.iter().find(|y| &y.id == o))
+            .map_or(0.9, |y| y.width);
+        if let Some(off) =
+            opening_offset_at(f, w, self.plan.screen_to_floor(now_px, viewport), width)
+        {
+            *offset = off;
+        }
+        true
+    }
+
+    /// The drag ended: one `SetOpening` with the new offset (one undo step).
+    pub fn end_drag(&mut self, house: &House) -> Option<EditCommand> {
+        let (wall, id, offset) = self.drag.take()?;
+        Some(EditCommand::SetOpening {
+            floor: house.floors.get(self.floor)?.id.clone(),
+            wall,
+            id,
+            patch: floorlight_house::edit::OpeningPatch {
+                offset: Some(offset),
+                ..Default::default()
+            },
+        })
+    }
+
+    /// The properties form of the selected opening; changes queue a `SetOpening` when a
+    /// field is released.
+    pub fn show_opening_form(&mut self, ctx: &egui::Context, i18n: &crate::I18n, house: &House) {
+        use floorlight_house::edit::OpeningPatch;
+        use floorlight_house::{Entity, Hinge, Swing};
+        let Some(Hit::Opening(w, o)) = &self.selection else {
+            self.opening_form = None;
+            return;
+        };
+        let Some(f) = house.floors.get(self.floor) else {
+            return;
+        };
+        let current = f
+            .walls
+            .iter()
+            .find(|x| &x.id == w)
+            .and_then(|x| x.openings.iter().find(|y| &y.id == o));
+        let Some(current) = current else {
+            self.selection = None;
+            self.opening_form = None;
+            return;
+        };
+        if self
+            .opening_form
+            .as_ref()
+            .is_none_or(|(fw, fo)| fw != w || fo.id != current.id)
+        {
+            self.opening_form = Some((w.clone(), current.clone()));
+        }
+        let floor = f.id.clone();
+        let (wall, form) = self.opening_form.as_mut().expect("set above");
+        let mut commit = false;
+        let mut delete = false;
+        let mut contact = form
+            .contact
+            .as_ref()
+            .map(|e| e.0.to_string())
+            .unwrap_or_default();
+        egui::Window::new(i18n.t("editor-opening-title"))
+            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 48.0))
+            .resizable(false)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                let field = |ui: &mut egui::Ui, label: &str, v: &mut f32| {
+                    ui.label(label);
+                    let r = ui.add(
+                        egui::DragValue::new(v)
+                            .speed(0.01)
+                            .range(0.0..=10.0)
+                            .fixed_decimals(2)
+                            .suffix(" m"),
+                    );
+                    ui.end_row();
+                    r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged())
+                };
+                egui::Grid::new("opening-form")
+                    .num_columns(2)
+                    .show(ui, |ui| {
+                        commit |= field(ui, &i18n.t("editor-offset"), &mut form.offset);
+                        commit |= field(ui, &i18n.t("editor-width"), &mut form.width);
+                        commit |= field(ui, &i18n.t("editor-height"), &mut form.height);
+                        commit |= field(ui, &i18n.t("editor-sill"), &mut form.sill);
+                        ui.label(i18n.t("editor-hinge"));
+                        ui.horizontal(|ui| {
+                            commit |= ui
+                                .radio_value(&mut form.hinge, Hinge::Left, i18n.t("editor-left"))
+                                .clicked();
+                            commit |= ui
+                                .radio_value(&mut form.hinge, Hinge::Right, i18n.t("editor-right"))
+                                .clicked();
+                        });
+                        ui.end_row();
+                        ui.label(i18n.t("editor-swing"));
+                        ui.horizontal(|ui| {
+                            commit |= ui
+                                .radio_value(
+                                    &mut form.swing,
+                                    Swing::Inward,
+                                    i18n.t("editor-inward"),
+                                )
+                                .clicked();
+                            commit |= ui
+                                .radio_value(
+                                    &mut form.swing,
+                                    Swing::Outward,
+                                    i18n.t("editor-outward"),
+                                )
+                                .clicked();
+                        });
+                        ui.end_row();
+                        ui.label(i18n.t("editor-contact"));
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut contact).hint_text("binary_sensor.…"),
+                        );
+                        commit |= r.lost_focus();
+                        ui.end_row();
+                    });
+                delete = ui.button(i18n.t("editor-delete")).clicked();
+            });
+        let contact = contact.trim();
+        form.contact = (!contact.is_empty()).then(|| Entity(contact.into()));
+        if delete {
+            self.pending.push(EditCommand::DeleteOpening {
+                floor,
+                wall: wall.clone(),
+                id: form.id.clone(),
+            });
+            self.selection = None;
+            self.opening_form = None;
+        } else if commit {
+            self.pending.push(EditCommand::SetOpening {
+                floor,
+                wall: wall.clone(),
+                id: form.id.clone(),
+                patch: OpeningPatch {
+                    offset: Some(form.offset),
+                    width: Some(form.width),
+                    height: Some(form.height),
+                    sill: Some(form.sill),
+                    hinge: Some(form.hinge),
+                    swing: Some(form.swing),
+                    contact: Some(form.contact.clone()),
+                },
+            });
+        }
     }
 
     /// A double click in the plan: detects the room around the point and asks for its
@@ -317,7 +540,48 @@ impl Editor {
                 painter.circle_stroke(to_pos(s.pos), 5.0, egui::Stroke::new(1.5, accent));
             }
         }
+        let along = |w: &floorlight_house::Wall, s: f32, e: f32| -> Option<[egui::Pos2; 2]> {
+            let a = Vec2::from(*f.nodes.get(&w.from)?);
+            let b = Vec2::from(*f.nodes.get(&w.to)?);
+            let d = (b - a).normalize_or_zero();
+            Some([to_pos(a + d * s), to_pos(a + d * e)])
+        };
+        if let Some((w, o, off)) = &self.drag
+            && let Some(wall) = f.walls.iter().find(|x| &x.id == w)
+            && let Some(op) = wall.openings.iter().find(|x| &x.id == o)
+            && let Some(seg) = along(wall, *off, off + op.width)
+        {
+            painter.line_segment(seg, egui::Stroke::new(5.0, accent.gamma_multiply(0.6)));
+        }
+        if matches!(self.tool, tools::Tool::Door | tools::Tool::Window)
+            && let Some(hover) = self.hover
+        {
+            let p = self.plan.screen_to_floor(hover, viewport);
+            if let Some(Hit::Wall(w) | Hit::Opening(w, _)) =
+                hit_test(f, p, PICK_PX * self.plan.m_per_px)
+                && let Some(wall) = f.walls.iter().find(|x| x.id == w)
+            {
+                let width = if self.tool == tools::Tool::Door {
+                    0.9
+                } else {
+                    1.0
+                };
+                if let Some(off) = floorlight_house::edit::opening_offset_at(f, &w, p, width)
+                    && let Some(seg) = along(wall, off, off + width)
+                {
+                    painter.line_segment(seg, egui::Stroke::new(5.0, accent.gamma_multiply(0.5)));
+                }
+            }
+        }
         match &self.selection {
+            Some(Hit::Opening(w, o)) => {
+                if let Some(wall) = f.walls.iter().find(|x| &x.id == w)
+                    && let Some(op) = wall.openings.iter().find(|x| &x.id == o)
+                    && let Some(seg) = along(wall, op.offset, op.offset + op.width)
+                {
+                    painter.line_segment(seg, egui::Stroke::new(5.0, accent));
+                }
+            }
             Some(Hit::Wall(w)) => {
                 if let Some(w) = f.walls.iter().find(|x| &x.id == w)
                     && let (Some(&a), Some(&b)) = (f.nodes.get(&w.from), f.nodes.get(&w.to))

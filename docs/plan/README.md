@@ -106,7 +106,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P2.2.1 | Editor mode, plan view and undo | M |  |
 | ☑ | P2.2.2 | Wall drawing tool | L | 👤 |
 | ☑ | P2.2.3 | Room detection | M |  |
-| ☐ | P2.2.4 | Openings tool | M |  |
+| ☑ | P2.2.4 | Openings tool | M |  |
 | ☐ | P2.2.5 | Floors management | S |  |
 | ☐ | P2.2.6 | Object library and transforms | M |  |
 | ☐ | P2.2.7 | Entity assignment | S |  |

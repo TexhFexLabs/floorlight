@@ -111,3 +111,42 @@ fn double_click_in_an_open_region_shows_the_gaps() {
     gaps.sort_unstable();
     assert_eq!(gaps, ["n1", "n4"]);
 }
+
+#[test]
+fn door_tool_places_on_walls_only() {
+    use floorlight_ui::editor::tools::Tool;
+    let h = house();
+    let mut e = Editor::new(&h, VP);
+    e.tool = Tool::Door;
+    // on w3 (y = 4) at x = 2.5
+    let on_wall = e.plan.floor_to_screen(Vec2::new(2.5, 4.0), VP);
+    let cmd = e.place_opening(&h, on_wall, VP).expect("a door");
+    let EditCommand::AddOpening { wall, opening, .. } = cmd else {
+        panic!("{cmd:?}")
+    };
+    assert_eq!(wall.as_str(), "w3");
+    assert!((opening.offset - 2.05).abs() < 1e-3, "{}", opening.offset);
+    let middle = e.plan.floor_to_screen(Vec2::new(2.5, 2.0), VP);
+    assert!(e.place_opening(&h, middle, VP).is_none());
+    assert_eq!(e.message.as_deref(), Some("opening-needs-wall"));
+}
+
+#[test]
+fn dragging_the_selected_opening_is_one_edit() {
+    let h = house();
+    let mut e = Editor::new(&h, VP);
+    let door = e.plan.floor_to_screen(Vec2::new(1.0, 0.0), VP);
+    e.select_at(&h, door, VP);
+    assert!(matches!(e.selection, Some(Hit::Opening(..))));
+    let to = e.plan.floor_to_screen(Vec2::new(3.0, 0.0), VP);
+    assert!(e.drag_opening(&h, door, to, VP));
+    let cmd = e.end_drag(&h).expect("one edit");
+    let EditCommand::SetOpening { patch, .. } = cmd else {
+        panic!("{cmd:?}")
+    };
+    assert!((patch.offset.unwrap() - 2.55).abs() < 1e-3);
+    assert!(e.end_drag(&h).is_none());
+    // a drag that starts elsewhere pans instead
+    let elsewhere = e.plan.floor_to_screen(Vec2::new(2.5, 2.0), VP);
+    assert!(!e.drag_opening(&h, elsewhere, to, VP));
+}

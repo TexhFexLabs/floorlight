@@ -5,7 +5,10 @@
 use std::fmt;
 
 use crate::floors::build_floor_geometry;
-use crate::model::{Floor, FloorId, House, HouseError, NodeId, RoomId, WallId, validate};
+use crate::model::{
+    Entity, Floor, FloorId, Hinge, House, HouseError, NodeId, Opening, OpeningId, OpeningKind,
+    RoomId, Swing, WallId, validate,
+};
 use crate::walls::GeometryError;
 
 /// How many edits undo remembers.
@@ -54,8 +57,82 @@ pub enum EditCommand {
         floor: FloorId,
         room: RoomId,
     },
+    AddOpening {
+        floor: FloorId,
+        wall: WallId,
+        opening: Opening,
+    },
+    SetOpening {
+        floor: FloorId,
+        wall: WallId,
+        id: OpeningId,
+        patch: OpeningPatch,
+    },
+    DeleteOpening {
+        floor: FloorId,
+        wall: WallId,
+        id: OpeningId,
+    },
     /// Several edits as one undo step.
     Batch(Vec<EditCommand>),
+}
+
+/// Changes to an opening; `None` keeps a field. `contact: Some(None)` removes the contact.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OpeningPatch {
+    pub offset: Option<f32>,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    pub sill: Option<f32>,
+    pub hinge: Option<Hinge>,
+    pub swing: Option<Swing>,
+    pub contact: Option<Option<Entity>>,
+}
+
+/// Door default size (width, height, sill) in metres.
+pub const DOOR_DEFAULT: (f32, f32, f32) = (0.90, 2.10, 0.0);
+/// Window default size (width, height, sill) in metres.
+pub const WINDOW_DEFAULT: (f32, f32, f32) = (1.00, 1.20, 0.90);
+
+/// A new opening with the default size and a fresh id (`d<k>` / `win<k>`, unique on the
+/// floor).
+pub fn new_opening(floor: &Floor, kind: OpeningKind, offset: f32) -> Opening {
+    let ((width, height, sill), prefix) = match kind {
+        OpeningKind::Door => (DOOR_DEFAULT, "d"),
+        OpeningKind::Window => (WINDOW_DEFAULT, "win"),
+    };
+    let used = |s: &str| {
+        floor
+            .walls
+            .iter()
+            .flat_map(|w| &w.openings)
+            .any(|o| o.id.as_str() == s)
+    };
+    Opening {
+        id: OpeningId(next_id(prefix, used)),
+        kind,
+        offset,
+        width,
+        sill,
+        height,
+        hinge: Hinge::Left,
+        swing: Swing::Inward,
+        contact: None,
+    }
+}
+
+/// The offset of a `width`-wide opening centred under `p`, clamped to the wall's clear span
+/// (outside the corner joins).
+pub fn opening_offset_at(floor: &Floor, wall: &WallId, p: glam::Vec2, width: f32) -> Option<f32> {
+    let i = floor.walls.iter().position(|w| &w.id == wall)?;
+    let fp = crate::walls::footprints(floor).ok()?.into_iter().nth(i)?;
+    let (lo, hi) = fp.clear_span();
+    let want = fp.t(p) - width / 2.0;
+    Some(if hi - lo < width {
+        lo
+    } else {
+        want.clamp(lo, hi - width)
+    })
 }
 
 /// A point of a wall chain.
@@ -108,6 +185,23 @@ fn floor_mut<'a>(house: &'a mut House, id: &FloorId) -> Result<&'a mut Floor, Ed
         .ok_or_else(|| not_found(id))
 }
 
+fn wall_mut<'a>(f: &'a mut Floor, id: &WallId) -> Result<&'a mut crate::model::Wall, EditError> {
+    f.walls
+        .iter_mut()
+        .find(|w| &w.id == id)
+        .ok_or_else(|| not_found(id))
+}
+
+fn opening_mut<'a>(
+    w: &'a mut crate::model::Wall,
+    id: &OpeningId,
+) -> Result<&'a mut Opening, EditError> {
+    w.openings
+        .iter_mut()
+        .find(|o| &o.id == id)
+        .ok_or_else(|| not_found(id))
+}
+
 impl EditCommand {
     /// The floors this edit touches.
     pub fn floors(&self) -> Vec<FloorId> {
@@ -123,7 +217,10 @@ impl EditCommand {
             | Self::AddWallChain { floor, .. }
             | Self::AddRoom { floor, .. }
             | Self::RenameRoom { floor, .. }
-            | Self::DeleteRoom { floor, .. } => {
+            | Self::DeleteRoom { floor, .. }
+            | Self::AddOpening { floor, .. }
+            | Self::SetOpening { floor, .. }
+            | Self::DeleteOpening { floor, .. } => {
                 if !out.contains(floor) {
                     out.push(floor.clone());
                 }
@@ -203,6 +300,40 @@ impl EditCommand {
                     .position(|r| &r.id == room)
                     .ok_or_else(|| not_found(room))?;
                 f.rooms.remove(i);
+            }
+            Self::AddOpening {
+                floor,
+                wall,
+                opening,
+            } => wall_mut(floor_mut(house, floor)?, wall)?
+                .openings
+                .push(opening.clone()),
+            Self::SetOpening {
+                floor,
+                wall,
+                id,
+                patch,
+            } => {
+                let o = opening_mut(wall_mut(floor_mut(house, floor)?, wall)?, id)?;
+                let p = patch.clone();
+                o.offset = p.offset.unwrap_or(o.offset);
+                o.width = p.width.unwrap_or(o.width);
+                o.height = p.height.unwrap_or(o.height);
+                o.sill = p.sill.unwrap_or(o.sill);
+                o.hinge = p.hinge.unwrap_or(o.hinge);
+                o.swing = p.swing.unwrap_or(o.swing);
+                if let Some(c) = p.contact {
+                    o.contact = c;
+                }
+            }
+            Self::DeleteOpening { floor, wall, id } => {
+                let w = wall_mut(floor_mut(house, floor)?, wall)?;
+                let i = w
+                    .openings
+                    .iter()
+                    .position(|o| &o.id == id)
+                    .ok_or_else(|| not_found(id))?;
+                w.openings.remove(i);
             }
             Self::Batch(cmds) => {
                 for c in cmds {
@@ -518,12 +649,13 @@ fn check(house: &House, touched: &[FloorId]) -> Result<(), EditError> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Hit {
     Node(crate::model::NodeId),
+    Opening(WallId, OpeningId),
     Object(crate::model::ObjectId),
     Wall(WallId),
 }
 
-/// The thing at `p` (floor coordinates) within `tol_m`: a node first, then an object (its
-/// rotated footprint), then a wall (its centre line ± half the thickness).
+/// The thing at `p` (floor coordinates) within `tol_m`: a node first, then an opening, then
+/// an object (its rotated footprint), then a wall (its centre line ± half the thickness).
 pub fn hit_test(floor: &Floor, p: glam::Vec2, tol_m: f32) -> Option<Hit> {
     use glam::Vec2;
     let node = floor
@@ -534,6 +666,25 @@ pub fn hit_test(floor: &Floor, p: glam::Vec2, tol_m: f32) -> Option<Hit> {
         .min_by(|a, b| a.1.total_cmp(&b.1));
     if let Some((id, _)) = node {
         return Some(Hit::Node(id.clone()));
+    }
+    for w in &floor.walls {
+        let (Some(&a), Some(&b)) = (floor.nodes.get(&w.from), floor.nodes.get(&w.to)) else {
+            continue;
+        };
+        let (a, b) = (Vec2::from(a), Vec2::from(b));
+        let dir = (b - a).normalize_or_zero();
+        let along = (p - a).dot(dir);
+        let across = (p - a).perp_dot(dir).abs();
+        if across > w.thickness / 2.0 + tol_m {
+            continue;
+        }
+        if let Some(o) = w
+            .openings
+            .iter()
+            .find(|o| along >= o.offset && along <= o.offset + o.width)
+        {
+            return Some(Hit::Opening(w.id.clone(), o.id.clone()));
+        }
     }
     for o in floor.objects.iter().rev() {
         let local = glam::Mat2::from_angle(-o.yaw.to_radians()) * (p - Vec2::new(o.pos.0, o.pos.1));
