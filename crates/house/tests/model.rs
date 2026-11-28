@@ -214,7 +214,7 @@ fn devices_example_parses() {
     ))
     .unwrap();
     let h = from_ron_str(&text).unwrap();
-    assert_eq!(h.floors[0].objects.len(), 5);
+    assert_eq!(h.floors[0].objects.len(), 11);
     assert!(h.views[0].home);
     build_geometry(&h).unwrap();
 }

@@ -2,8 +2,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use std::ops::Range;
-
 use floorlight_core::{ClientEnd, EntityKey, Replica};
 use floorlight_house::{ObjectId, ObjectKind, PartRole};
 use floorlight_protocol::{EntityRef, ServerMsg};
@@ -40,11 +38,10 @@ pub struct AppState {
     entity_of_key: HashMap<EntityKey, EntityRef>,
 }
 
-/// One object of the scene: its instance slots, the role of each, and what it shows.
+/// One object of the scene: the instance slot and role of each part, and what it shows.
 #[derive(Debug)]
 struct ObjectBinding {
-    range: Range<u32>,
-    roles: Vec<PartRole>,
+    parts: Vec<(u32, PartRole)>,
     entity: Option<EntityRef>,
     /// A valid explicit device kind id from the house file.
     explicit: Option<&'static str>,
@@ -52,8 +49,13 @@ struct ObjectBinding {
 }
 
 impl ObjectBinding {
-    fn has_emitter(&self) -> bool {
-        self.roles.contains(&PartRole::Emitter)
+    /// The parts a visual applies to: the emitters, or every part if there are none.
+    fn lit_parts(&self) -> impl Iterator<Item = u32> + '_ {
+        let has_emitter = self.parts.iter().any(|(_, r)| *r == PartRole::Emitter);
+        self.parts
+            .iter()
+            .filter(move |(_, r)| !has_emitter || *r == PartRole::Emitter)
+            .map(|(slot, _)| *slot)
     }
 }
 
@@ -88,8 +90,7 @@ impl AppState {
             .flat_map(|f| f.objects.iter())
             .map(|o| (&o.id, o))
             .collect();
-        let mut picks = Vec::with_capacity(scene.instances.len());
-        for (id, range, roles) in &scene.ranges {
+        for (id, parts) in &scene.objects {
             let Some(o) = object_of.get(id) else {
                 continue;
             };
@@ -105,20 +106,15 @@ impl AppState {
             if let Some(e) = &entity {
                 self.slots_of.entry(e.clone()).or_default().push(index);
             }
-            for slot in range.clone() {
-                let model = glam::Mat4::from_cols_array_2d(&scene.instances[slot as usize].model);
-                picks.push((id.clone(), model));
-            }
             self.binding_of.insert(id.clone(), index);
             self.bindings.push(ObjectBinding {
-                range: range.clone(),
-                roles: roles.clone(),
+                parts: parts.clone(),
                 entity,
                 explicit,
                 object: o.kind.clone(),
             });
         }
-        self.picks.set(&picks);
+        self.picks.set(&scene.picks);
         self.bind_entities(self.slots_of.keys().cloned().collect::<Vec<_>>());
         // anything already known must show up in the first frame
         for e in self.slots_of.keys() {
@@ -288,23 +284,20 @@ impl AppState {
                             .visual(v)
                     })
                     .unwrap_or_default();
-                let lit_all = !b.has_emitter();
-                for (slot, role) in b.range.clone().zip(&b.roles) {
+                for slot in b.lit_parts() {
                     let Some(base) = self.base.get(slot as usize) else {
                         continue;
                     };
-                    let lit = lit_all || *role == PartRole::Emitter;
-                    let color = if visual.color[3] > 0.0 && lit {
+                    let color = if visual.color[3] > 0.0 {
                         visual.color
                     } else {
                         base.color
                     };
-                    let emissive = if lit { visual.emissive } else { base.emissive };
                     changes.push((
                         slot,
                         BlockInstance {
                             color,
-                            emissive,
+                            emissive: visual.emissive,
                             ..*base
                         },
                     ));
@@ -620,11 +613,11 @@ mod tests {
             &house,
             &floorlight_render::Palette::blueprint_dark_placeholder(),
         );
-        let range = objects.range_of(&ObjectId::from("lamp1")).unwrap();
-        assert_eq!(range.len(), 2, "body + emitter");
+        let parts = objects.slots_of(&ObjectId::from("lamp1")).unwrap();
+        assert_eq!(parts.len(), 2, "body + emitter");
         app.set_scene(&house, &objects);
         // both parts pick to the lamp's entity
-        for slot in range {
+        for &(slot, _) in parts {
             let model = glam::Mat4::from_cols_array_2d(&objects.instances[slot as usize].model);
             let px = crate::bench::project(
                 app.camera.view_proj(VP),
@@ -638,6 +631,20 @@ mod tests {
                 "slot {slot}"
             );
         }
+    }
+
+    #[test]
+    fn the_whole_object_box_is_tappable() {
+        let (app, _s, _c, house) = minimal_scene();
+        // a point inside the floor lamp's box but beside its thin stand (lamp1: pos
+        // (4.2, 3.2), size 0.3 × 0.3 × 1.6)
+        let side = glam::Vec3::new(4.2 + 0.12, 3.2 - 0.12, 0.5);
+        let px = crate::bench::project(app.camera.view_proj(VP), side, VP).unwrap();
+        assert_eq!(
+            app.entity_at(px, VP),
+            Some(&EntityRef::new(SourceId(0), "light.demo"))
+        );
+        let _ = house;
     }
 
     #[test]

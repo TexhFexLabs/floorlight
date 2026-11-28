@@ -45,8 +45,69 @@ pub fn srgb_to_linear(c: f64) -> f32 {
     }) as f32
 }
 
-/// A light: while `on`, the emissive is `rgb_color` (or warm white) scaled by
-/// `brightness / 255`; otherwise the neutral `off` palette colour and no emissive.
+/// A colour temperature as linear RGB (Tanner Helland's fit, clamped to 1000–40000 K;
+/// non-finite input is treated as 6500 K).
+pub fn kelvin_to_linear_rgb(kelvin: f64) -> [f32; 3] {
+    let k = if kelvin.is_finite() { kelvin } else { 6500.0 };
+    let t = k.clamp(1000.0, 40000.0) / 100.0;
+    let r = if t <= 66.0 {
+        255.0
+    } else {
+        329.698_727_446 * (t - 60.0).powf(-0.133_204_759_2)
+    };
+    let g = if t <= 66.0 {
+        99.470_802_586_1 * t.ln() - 161.119_568_166_1
+    } else {
+        288.122_169_528_3 * (t - 60.0).powf(-0.075_514_849_2)
+    };
+    let b = if t >= 66.0 {
+        255.0
+    } else if t <= 19.0 {
+        0.0
+    } else {
+        138.517_731_223_1 * (t - 10.0).ln() - 305.044_792_730_7
+    };
+    [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b)]
+}
+
+/// HA `hs_color` (hue 0–360°, saturation 0–100 %) at full value, as linear RGB.
+pub fn hs_to_linear_rgb(hue: f64, sat: f64) -> [f32; 3] {
+    let h = hue.rem_euclid(360.0) / 60.0;
+    let s = (sat / 100.0).clamp(0.0, 1.0);
+    let f = h - h.floor();
+    let (p, q, t) = (1.0 - s, 1.0 - s * f, 1.0 - s * (1.0 - f));
+    let (r, g, b) = match h as u32 {
+        0 => (1.0, t, p),
+        1 => (q, 1.0, p),
+        2 => (p, 1.0, t),
+        3 => (p, q, 1.0),
+        4 => (t, p, 1.0),
+        _ => (1.0, p, q),
+    };
+    [
+        srgb_to_linear(r * 255.0),
+        srgb_to_linear(g * 255.0),
+        srgb_to_linear(b * 255.0),
+    ]
+}
+
+fn num_list<const N: usize>(state: &EntityState, key: &str) -> Option<[f64; N]> {
+    match attr(&state.attributes, key) {
+        Some(AttrValue::List(c)) if c.len() == N => {
+            let mut out = [0.0; N];
+            for (o, v) in out.iter_mut().zip(c) {
+                let AttrValue::Num(x) = v else { return None };
+                *o = *x;
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
+/// A light: while `on`, the emissive colour comes from `rgb_color`, else `hs_color`, else
+/// `color_temp_kelvin`, else warm white, scaled by `brightness / 255`; otherwise the
+/// neutral `off` palette colour and no emissive.
 pub fn light_visual(state: &EntityState, off: [f32; 4]) -> VisualState {
     if !is_on(state) {
         return VisualState {
@@ -54,15 +115,14 @@ pub fn light_visual(state: &EntityState, off: [f32; 4]) -> VisualState {
             ..VisualState::default()
         };
     }
-    let rgb = match attr(&state.attributes, "rgb_color") {
-        Some(AttrValue::List(c)) if c.len() == 3 => {
-            let ch = |i: usize| match c[i] {
-                AttrValue::Num(v) => srgb_to_linear(v),
-                _ => 1.0,
-            };
-            [ch(0), ch(1), ch(2)]
-        }
-        _ => WARM_WHITE,
+    let rgb = if let Some(c) = num_list::<3>(state, "rgb_color") {
+        c.map(srgb_to_linear)
+    } else if let Some([h, s]) = num_list::<2>(state, "hs_color") {
+        hs_to_linear_rgb(h, s)
+    } else if let Some(AttrValue::Num(k)) = attr(&state.attributes, "color_temp_kelvin") {
+        kelvin_to_linear_rgb(*k)
+    } else {
+        WARM_WHITE
     };
     let a = match attr(&state.attributes, "brightness") {
         Some(AttrValue::Num(b)) => (*b / 255.0).clamp(0.0, 1.0) as f32,
@@ -76,6 +136,8 @@ pub fn light_visual(state: &EntityState, off: [f32; 4]) -> VisualState {
 
 #[cfg(test)]
 mod tests {
+    use floorlight_protocol::AttrValue;
+
     use super::*;
 
     fn st(state: &str) -> EntityState {
@@ -101,7 +163,6 @@ mod tests {
 
     #[test]
     fn light_follows_rgb_and_brightness() {
-        use floorlight_protocol::AttrValue;
         let off = [0.1, 0.1, 0.1, 1.0];
         let v = light_visual(&st("off"), off);
         assert_eq!(v.emissive, [0.0; 4]);
@@ -126,6 +187,96 @@ mod tests {
             ),
         ];
         assert_eq!(light_visual(&on, off).emissive, [1.0, 0.0, 0.0, 0.5]);
+    }
+
+    fn lit(attrs: Vec<(&str, AttrValue)>) -> EntityState {
+        let mut s = st("on");
+        s.attributes = attrs.into_iter().map(|(k, v)| (k.into(), v)).collect();
+        s.attributes.sort_by(|a, b| a.0.cmp(&b.0));
+        s
+    }
+
+    fn nums(v: &[f64]) -> AttrValue {
+        AttrValue::List(v.iter().map(|&x| AttrValue::Num(x)).collect())
+    }
+
+    fn close(a: [f32; 3], b: [f32; 3], tol: f32) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() <= tol)
+    }
+
+    const OFF: [f32; 4] = [0.1, 0.1, 0.1, 1.0];
+
+    #[test]
+    fn light_colour_sources() {
+        let rgb = |s: &EntityState| {
+            let e = light_visual(s, OFF).emissive;
+            [e[0], e[1], e[2]]
+        };
+        assert!(close(
+            rgb(&lit(vec![("rgb_color", nums(&[255.0, 0.0, 0.0]))])),
+            [1.0, 0.0, 0.0],
+            1e-6
+        ));
+        assert!(close(
+            rgb(&lit(vec![("hs_color", nums(&[120.0, 100.0]))])),
+            [0.0, 1.0, 0.0],
+            1e-6
+        ));
+        let warm = rgb(&lit(vec![("color_temp_kelvin", AttrValue::Num(2700.0))]));
+        assert!(warm[0] > warm[1] && warm[1] > warm[2], "{warm:?}");
+        assert_eq!(rgb(&lit(vec![])), WARM_WHITE);
+        // priority: rgb > hs > kelvin
+        let all = lit(vec![
+            ("rgb_color", nums(&[0.0, 0.0, 255.0])),
+            ("hs_color", nums(&[0.0, 100.0])),
+            ("color_temp_kelvin", AttrValue::Num(2000.0)),
+        ]);
+        assert!(close(rgb(&all), [0.0, 0.0, 1.0], 1e-6));
+        let hs_kelvin = lit(vec![
+            ("hs_color", nums(&[0.0, 100.0])),
+            ("color_temp_kelvin", AttrValue::Num(6500.0)),
+        ]);
+        assert!(close(rgb(&hs_kelvin), [1.0, 0.0, 0.0], 1e-6));
+    }
+
+    #[test]
+    fn brightness_is_intensity() {
+        let half = lit(vec![("brightness", AttrValue::Num(128.0))]);
+        assert!((light_visual(&half, OFF).emissive[3] - 0.502).abs() < 1e-3);
+        assert_eq!(light_visual(&lit(vec![]), OFF).emissive[3], 1.0);
+        let none = lit(vec![("brightness", AttrValue::Null)]);
+        assert_eq!(light_visual(&none, OFF).emissive[3], 1.0);
+    }
+
+    #[test]
+    fn off_is_neutral() {
+        for s in ["off", "unavailable", "unknown"] {
+            let v = light_visual(&st(s), OFF);
+            assert_eq!(v.color, OFF, "{s}");
+            assert_eq!(v.emissive, [0.0; 4], "{s}");
+        }
+    }
+
+    #[test]
+    fn kelvin_curve() {
+        assert!(
+            close(kelvin_to_linear_rgb(6500.0), [1.0, 1.0, 1.0], 0.05),
+            "{:?}",
+            kelvin_to_linear_rgb(6500.0)
+        );
+        assert!(kelvin_to_linear_rgb(1000.0)[2] < 0.05);
+        // clamped, never NaN
+        for k in [0.0, -5.0, 1e9, f64::NAN] {
+            assert!(kelvin_to_linear_rgb(k).iter().all(|c| c.is_finite()), "{k}");
+        }
+    }
+
+    #[test]
+    fn hs_wheel() {
+        assert!(close(hs_to_linear_rgb(0.0, 100.0), [1.0, 0.0, 0.0], 1e-6));
+        assert!(close(hs_to_linear_rgb(240.0, 100.0), [0.0, 0.0, 1.0], 1e-6));
+        assert!(close(hs_to_linear_rgb(77.0, 0.0), [1.0, 1.0, 1.0], 1e-6));
+        assert!(close(hs_to_linear_rgb(360.0, 100.0), [1.0, 0.0, 0.0], 1e-6));
     }
 
     #[test]

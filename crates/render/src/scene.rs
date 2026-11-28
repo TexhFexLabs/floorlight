@@ -2,10 +2,9 @@
 //! conversion from house geometry.
 
 use std::collections::HashMap;
-use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
-use floorlight_house::{HouseGeometry, Mesh, ObjectId, PartRole, object_parts};
+use floorlight_house::{HouseGeometry, Mesh, ObjectId, PartRole, PartSpace, Shape, object_parts};
 use glam::{Mat4, Quat, Vec3};
 
 /// One box: unit cube (−0.5…0.5) → world, colour, and emissive (rgb × a).
@@ -84,31 +83,36 @@ pub struct EdgeInstance {
     pub b: [f32; 3],
 }
 
-/// Every object's parts as block instances, with each object's slot range.
+/// Every object's parts as block instances. Cube instances come first, then cylinder
+/// instances (`cylinder_start..`), so each shape is one instanced draw.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SceneObjects {
     /// Slot = index.
     pub instances: Vec<BlockInstance>,
-    /// Per object, in file order: its contiguous slots and the role of each part.
-    pub ranges: Vec<(ObjectId, Range<u32>, Vec<PartRole>)>,
+    pub cylinder_start: u32,
+    /// Per object, in file order: the slot and role of each of its parts.
+    pub objects: Vec<(ObjectId, Vec<(u32, PartRole)>)>,
+    /// Pick boxes (unit cube → world): the whole object box for objects in unit space, one
+    /// box per floor-space part (LED strip segments).
+    pub picks: Vec<(ObjectId, Mat4)>,
 }
 
 impl SceneObjects {
-    /// The slots of an object.
-    pub fn range_of(&self, id: &ObjectId) -> Option<Range<u32>> {
-        self.ranges
+    /// The slots of an object's parts.
+    pub fn slots_of(&self, id: &ObjectId) -> Option<&[(u32, PartRole)]> {
+        self.objects
             .iter()
-            .find(|(o, ..)| o == id)
-            .map(|(_, r, _)| r.clone())
+            .find(|(o, _)| o == id)
+            .map(|(_, p)| p.as_slice())
     }
 
     /// Number of objects.
     pub fn len(&self) -> usize {
-        self.ranges.len()
+        self.objects.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.ranges.is_empty()
+        self.objects.is_empty()
     }
 }
 
@@ -124,28 +128,56 @@ pub fn object_model(
     Mat4::from_scale_rotation_translation(size, Quat::from_rotation_z(yaw_deg.to_radians()), centre)
 }
 
-/// Instances for every part of every object of every floor, in file order.
+/// Instances for every part of every object of every floor, in file order (cubes, then
+/// cylinders).
 pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> SceneObjects {
-    let mut out = SceneObjects::default();
+    // (object index, role, shape, instance), in file order
+    let mut all = Vec::new();
+    let mut ids = Vec::new();
     let mut parts = Vec::new();
+    let mut picks = Vec::new();
+    // object unit space has its base at z 0; the object model centres the cube
+    let base = Mat4::from_translation(Vec3::new(0.0, 0.0, -0.5));
     for f in &house.floors {
+        let floor = Mat4::from_translation(Vec3::new(0.0, 0.0, f.elevation));
         for o in &f.objects {
             parts.clear();
             object_parts(o, &mut parts);
             let model = object_model(o.pos, o.yaw, o.size, f.elevation);
-            // object unit space has its base at z 0; the object model centres the cube
-            let base = Mat4::from_translation(Vec3::new(0.0, 0.0, -0.5));
-            let start = out.instances.len() as u32;
-            out.instances.extend(parts.iter().map(|p| BlockInstance {
-                model: (model * base * p.local).to_cols_array_2d(),
-                color: palette.block,
-                emissive: palette.emissive_off,
-            }));
-            out.ranges.push((
-                o.id.clone(),
-                start..out.instances.len() as u32,
-                parts.iter().map(|p| p.role).collect(),
-            ));
+            if parts.iter().any(|p| p.space == PartSpace::Unit) {
+                picks.push((o.id.clone(), model));
+            }
+            for p in &parts {
+                let m = match p.space {
+                    PartSpace::Unit => model * base * p.local,
+                    PartSpace::Floor => floor * p.local,
+                };
+                let inst = BlockInstance {
+                    model: m.to_cols_array_2d(),
+                    color: palette.block,
+                    emissive: palette.emissive_off,
+                };
+                if p.space == PartSpace::Floor {
+                    picks.push((o.id.clone(), m));
+                }
+                all.push((ids.len(), p.role, p.shape, inst));
+            }
+            ids.push(o.id.clone());
+        }
+    }
+    let mut out = SceneObjects {
+        objects: ids.into_iter().map(|id| (id, Vec::new())).collect(),
+        picks,
+        ..SceneObjects::default()
+    };
+    for shape in [Shape::Cube, Shape::Cylinder] {
+        if shape == Shape::Cylinder {
+            out.cylinder_start = out.instances.len() as u32;
+        }
+        for (obj, role, _, inst) in all.iter().filter(|p| p.2 == shape) {
+            let slot = out.instances.len() as u32;
+            out.instances.push(*inst);
+            out.objects[*obj].1.push((slot, *role));
         }
     }
     out
@@ -255,4 +287,32 @@ pub fn look_at_view_proj(
 ) -> Mat4 {
     glam::camera::rh::proj::directx::perspective(fov_y_rad, aspect, near, far)
         * glam::camera::rh::view::look_at_mat4(eye, target, Vec3::Z)
+}
+
+#[cfg(test)]
+mod tests {
+    use floorlight_house::{LampKind, ObjectKind, from_ron_str};
+
+    use super::*;
+
+    #[test]
+    fn cylinders_follow_all_cubes() {
+        let mut house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+        let objs = &mut house.floors[0].objects;
+        objs[0].kind = ObjectKind::Lamp(LampKind::Pendant); // cube cord + cylinder shade
+        objs[1].kind = ObjectKind::Box;
+        let scene = object_instances(&house, &Palette::blueprint_dark_placeholder());
+        assert_eq!(scene.instances.len(), 3);
+        assert_eq!(scene.cylinder_start, 2, "cubes first, then cylinders");
+        let lamp = scene.slots_of(&ObjectId::from("lamp1")).unwrap();
+        assert_eq!(lamp.len(), 2);
+        assert!(
+            lamp.iter()
+                .any(|&(slot, role)| slot >= scene.cylinder_start && role == PartRole::Emitter)
+        );
+        assert!(
+            lamp.iter()
+                .any(|&(slot, role)| slot < scene.cylinder_start && role == PartRole::Body)
+        );
+    }
 }

@@ -9,6 +9,14 @@ use image::RgbaImage;
 const SIZE: (u32, u32) = (800, 600);
 
 fn render(name: &str) -> (GpuContext, RgbaImage) {
+    render_with(name, |_, _| {})
+}
+
+/// Renders an example house after `edit` changed the uploaded instances.
+fn render_with(
+    name: &str,
+    edit: impl FnOnce(&floorlight_house::House, &mut SceneObjects),
+) -> (GpuContext, RgbaImage) {
     let path = format!(
         "{}/../../examples/houses/{name}.ron",
         env!("CARGO_MANIFEST_DIR")
@@ -18,7 +26,9 @@ fn render(name: &str) -> (GpuContext, RgbaImage) {
     let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
     let palette = Palette::blueprint_dark_placeholder();
     let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
-    r.set_house(&gpu, &geo, &object_instances(&house, &palette));
+    let mut objects = object_instances(&house, &palette);
+    edit(&house, &mut objects);
+    r.set_house(&gpu, &geo, &objects);
     let (min, max) = bounds(&geo);
     let img = render_offscreen(&gpu, &mut r, &iso_camera(min, max, SIZE), SIZE);
     (gpu, img)
@@ -102,4 +112,38 @@ fn compare_counts_pixels_beyond_the_channel_tolerance() {
     assert!(c.passes(), "2 % of 100 pixels is the limit");
     b.put_pixel(3, 0, image::Rgba([0, 0, 0, 255]));
     assert!(!compare(&a, &b).passes());
+}
+
+/// Every lamp type lit in its own colour (P2.1.2).
+#[test]
+fn lamps_on() {
+    const COLOURS: [[f32; 4]; 4] = [
+        [1.0, 0.82, 0.48, 1.0],
+        [1.0, 0.1, 0.1, 1.0],
+        [0.1, 1.0, 0.3, 0.8],
+        [0.2, 0.4, 1.0, 1.0],
+    ];
+    let (gpu, img) = render_with("devices", |house, objects| {
+        let lamps = house.floors[0]
+            .objects
+            .iter()
+            .filter(|o| matches!(o.kind, floorlight_house::ObjectKind::Lamp(_)));
+        for (i, lamp) in lamps.enumerate() {
+            let slots = objects.slots_of(&lamp.id).unwrap().to_vec();
+            for (slot, role) in slots {
+                if role == floorlight_house::PartRole::Emitter {
+                    objects.instances[slot as usize].emissive = COLOURS[i % COLOURS.len()];
+                }
+            }
+        }
+    });
+    sanity(&img);
+    check("lamps_on", &gpu, &img);
+}
+
+#[test]
+fn lamps_off() {
+    let (gpu, img) = render("devices");
+    sanity(&img);
+    check("lamps_off", &gpu, &img);
 }

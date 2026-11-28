@@ -106,9 +106,9 @@ fn update_instances_changes_emissive() {
     let objects = object_instances(&h, &palette);
     r.set_house(&gpu, &geo, &objects);
     let lamp = objects
-        .range_of(&floorlight_house::ObjectId::from("lamp1"))
-        .unwrap()
-        .start;
+        .slots_of(&floorlight_house::ObjectId::from("lamp1"))
+        .unwrap()[0]
+        .0;
     let mut inst = objects.instances[lamp as usize];
     inst.emissive = [1.0, 0.8, 0.5, 1.0];
     r.update_instances(&gpu, &[(lamp, inst)]);

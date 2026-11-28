@@ -16,4 +16,6 @@ pub use core::{Core, HaEvents};
 pub use metrics::{FrameStats, LatencyProbe, StartupMarks};
 pub use replica::{COMMAND_TIMEOUT_MS, Replica, toggle};
 pub use transport::{ClientEnd, IN_PROC_CAPACITY, SendError, ServerEnd, Waker, in_proc_pair};
-pub use visual::{VisualState, WARM_WHITE, light_visual, onoff_visual};
+pub use visual::{
+    VisualState, WARM_WHITE, hs_to_linear_rgb, kelvin_to_linear_rgb, light_visual, onoff_visual,
+};

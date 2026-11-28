@@ -97,13 +97,25 @@ pub fn project(view_proj: glam::Mat4, target: Vec3, viewport: Vec2) -> Option<Ve
     ))
 }
 
-/// The centre of the first lamp object, if the house has one.
+/// The centre of the first lamp's light-emitting part (its head), if the house has a lamp.
 pub fn first_lamp_centre(house: &House) -> Option<Vec3> {
     house.floors.iter().find_map(|f| {
-        f.objects
+        let o = f
+            .objects
             .iter()
-            .find(|o| matches!(o.kind, ObjectKind::Lamp(_)))
-            .map(|o| object_model(o.pos, o.yaw, o.size, f.elevation).transform_point3(Vec3::ZERO))
+            .find(|o| matches!(o.kind, ObjectKind::Lamp(_)))?;
+        let mut parts = Vec::new();
+        floorlight_house::object_parts(o, &mut parts);
+        let head = parts
+            .iter()
+            .find(|p| p.role == floorlight_house::PartRole::Emitter)
+            .or(parts.first())?;
+        let local = head.local.transform_point3(Vec3::ZERO);
+        Some(match head.space {
+            floorlight_house::PartSpace::Unit => object_model(o.pos, o.yaw, o.size, f.elevation)
+                .transform_point3(local - Vec3::new(0.0, 0.0, 0.5)),
+            floorlight_house::PartSpace::Floor => local + Vec3::new(0.0, 0.0, f.elevation),
+        })
     })
 }
 
@@ -352,8 +364,9 @@ mod tests {
         let house =
             floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
                 .unwrap();
+        // the floor lamp's head covers 75–100 % of its 1.6 m height
         let c = first_lamp_centre(&house).unwrap();
-        assert_eq!(c, Vec3::new(4.2, 3.2, 0.8));
+        assert!((c - Vec3::new(4.2, 3.2, 1.4)).length() < 1e-5, "{c}");
     }
 
     #[test]
