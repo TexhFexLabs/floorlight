@@ -3,6 +3,8 @@
 pub mod backoff;
 pub mod client;
 pub mod compressed;
+#[cfg(feature = "tokio")]
+pub mod tokio_transport;
 pub mod wire;
 
 pub use backoff::Backoff;

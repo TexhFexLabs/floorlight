@@ -38,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LatencyProbe` and `StartupMarks` in `floorlight-core`; `rss_bytes()` in `floorlight-app`
   and the `GpuMemTracker` with tracked buffer/texture wrappers in `floorlight-render`
   (P1.2.1, P1.2.2).
+- Native HA connection: `floorlight-core::Core` (authoritative cache, upstream events → client
+  messages, welcome snapshot on `Hello`), `ws://` / `wss://` transport in `floorlight-ha`
+  (feature `tokio`; rustls with `ring`, platform verifier, optional custom CA file) and the
+  `floorlight-app` I/O thread on a tokio `current_thread` runtime (P1.4.4).
 - `floorlight-render`: GPU context with Pi-capped limits, u16/u32 index and MSAA detection;
   instanced block, wall/floor and screen-space edge pipelines with flat blueprint shading
   (bench house in 3 draw calls); headless snapshot tests per adapter class (lavapipe, Metal);

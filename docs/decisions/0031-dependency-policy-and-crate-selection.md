@@ -67,3 +67,21 @@ Options rejected:
 - `FluentBundle::default()` with an undetermined locale: plural rules and number formatting would not follow German and English.
 
 The crates are added to `[workspace.dependencies]` (pinned to the version already in `Cargo.lock`) by the PRs of P1.4.4 and P1.6.7.
+
+## Addendum 3 (2026-11-28, P1.4.4) [C]
+Decided by Claude on the owner's delegation. The native HA transport (`floorlight-ha`, feature `tokio`) turns on TLS for the first time. `rustls` 0.23, `rustls-platform-verifier` 0.7, `tokio-tungstenite` 0.30 and `futures-util` 0.3 (addendum 2) are already approved; this addendum fixes how they are configured and records what they pull in.
+
+| Choice | Decision | Why |
+|---|---|---|
+| rustls crypto provider | `ring` (feature `ring`, `default-features = false`, plus `std`, `tls12`) | `aws-lc-rs` (the rustls default) needs CMake and NASM-style tooling for cross-builds and is much larger. `ring` builds with `cc` only, cross-compiles to aarch64 cleanly and is enough for TLS 1.2/1.3 client use. Licence `Apache-2.0 AND ISC`, both allowed in `deny.toml`. |
+| tokio-tungstenite TLS | feature `__rustls-tls` (not `rustls-tls-native-roots` / `-webpki-roots`) | It only adds `Connector::Rustls(Arc<ClientConfig>)`, so floorlight passes its own config with the platform verifier and the optional custom CA (SPEC §9). The public root features would pull `rustls-native-certs` or `webpki-roots` that we would not use. The feature name is semver-unstable upstream; the crate is pinned with `=0.30.0`, so an upgrade is a deliberate step. |
+| PEM parsing for the custom CA | `rustls::pki_types::pem::PemObject` (re-exported by rustls) | No `rustls-pemfile` needed. |
+
+`deny.toml` gets one licence exception: `webpki-root-certs` (Mozilla's root store as data, `CDLA-Permissive-2.0`). The platform verifier uses it only on wasm targets; `cargo deny` sees it because it checks all targets.
+
+New transitive crates: `ring`, `rustls-webpki`, `tokio-rustls`, `rustls-pki-types`, `untrusted`, and the platform verifier's OS backends (`security-framework` / `core-foundation` on macOS, `rustls-native-certs` + `rustls-webpki` on Linux).
+
+Options rejected:
+- `aws-lc-rs`: heavier build, harder aarch64 cross-build, no feature floorlight needs.
+- Wrapping a `TcpStream` with `tokio-rustls` by hand and calling `client_async`: same crates, but `tokio-rustls` would become a direct dependency and the code longer.
+- `native-tls`: OpenSSL on Linux, against the rustls decision in SPEC §14.

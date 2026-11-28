@@ -13,6 +13,19 @@ floorlight-protocol.workspace = true
 serde = { workspace = true, features = ["std", "derive"] }
 serde_json = { workspace = true, features = ["std"] }
 tracing = { workspace = true, features = ["std"] }
+# Native transport (feature "tokio"): never part of the wasm build.
+tokio = { workspace = true, optional = true, features = ["net", "time"] }
+tokio-tungstenite = { workspace = true, optional = true, features = ["connect", "__rustls-tls"] }
+rustls = { workspace = true, optional = true, features = ["std", "ring", "tls12"] }
+rustls-platform-verifier = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true, features = ["sink", "std"] }
+thiserror = { workspace = true, optional = true, features = ["std"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "net", "time"] }
+
+[features]
+tokio = ["dep:tokio", "dep:tokio-tungstenite", "dep:rustls", "dep:rustls-platform-verifier", "dep:futures-util", "dep:thiserror"]
 
 [lints]
 workspace = true

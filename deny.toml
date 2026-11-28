@@ -22,6 +22,12 @@ allow = [
     "CC0-1.0",
 ]
 
+# Mozilla's root store as data; pulled in by rustls-platform-verifier (wasm targets only).
+# ADR 0031 addendum 3.
+[[licenses.exceptions]]
+crate = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]
+
 [licenses.private]
 ignore = true
 

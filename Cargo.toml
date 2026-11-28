@@ -40,6 +40,7 @@ tokio-tungstenite = { version = "=0.30.0", default-features = false }
 tungstenite = { version = "=0.30.0", default-features = false }
 rustls = { version = "0.23.46", default-features = false }
 rustls-platform-verifier = { version = "0.7.1", default-features = false }
+futures-util = { version = "0.3.34", default-features = false }
 
 # Data
 serde = { version = "1.0.229", default-features = false }
