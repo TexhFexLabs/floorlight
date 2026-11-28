@@ -40,4 +40,5 @@ A native Rust 3D smart-home dashboard for Home Assistant.
 - GPU: always use the capped `PI_LIMITS`. Indices are u16 unless `FULL_DRAW_INDEX_UINT32`. Textures ≤ 2048.
 - TDD: write the failing test first. Use the mock HA (`floorlight-testkit`) for anything that touches HA.
 - Implement the to-dos yourself, with no reviewer agent per task. A separate agent reviews each finished phase (MASTER-PROMPT mode B; the report goes to `docs/reviews/phase-<N>.md`). Fix its findings before starting the next phase.
-- Owner checkpoints (👤) are mandatory pauses. Deliver screenshots, numbers or a short how-to-test, then wait for feedback.
+- Owner checkpoints (👤) are asynchronous. Put the request (what to test, how, the screenshots or numbers) into the PR under "👤 Owner checkpoint" and add it to "Pending owner checkpoints" in docs/plan/README.md. Then continue with independent work. Feedback is handled at the start of the next loop (MASTER-PROMPT mode A).
+- Questions that need the owner (a conflict with SPEC/ADR, a new dependency, a budget miss) go into the PR and the session summary with options and a recommendation. Continue with work that doesn't depend on the answer.

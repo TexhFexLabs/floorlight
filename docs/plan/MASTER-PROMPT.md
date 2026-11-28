@@ -1,58 +1,54 @@
 # Master prompt
 
-Use **one prompt for everything**. Start a new Claude Code session in the repo root, paste the prompt below, and answer when you are asked. The session works out the current state of the project by itself and does the right next step.
+Use **one prompt for everything**. Start a new Claude Code session in the repo root, paste the prompt below, and answer when you are asked. The session works out the current state of the project by itself and keeps working for as long as it can.
 
-Start a new session with the same prompt again when:
-- a session reports that it is finished or full, or
-- you have merged PRs.
+The prompt is tuned for **throughput**:
+- At owner checkpoints the session keeps going.
+- It does not wait for CI.
+- It loops through the modes until a hard stop.
+
+Start a new session with the same prompt whenever a session ends.
 
 ```
-Continue the floorlight project. Talk to me in German.
+Continue the floorlight project. Talk to me in German. Goal: get as much planned work done in this session as possible, without lowering quality.
 
 ## 0. Load context
 Read CLAUDE.md, docs/SPEC.md, docs/plan/README.md and docs/plan/MASTER-PROMPT.md.
 Then check the actual state:
-- git status
-- git fetch
-- the local and remote branches `wp/*`
-- `gh pr list --state all --limit 30`
-- the comments on open PRs since their last commit
+- git status, git fetch
+- local and remote branches `wp/*`
+- `gh pr list --state all --limit 30` and `gh pr checks` for every open PR
+- comments on open PRs since their last commit
+- the section "Pending owner checkpoints" in docs/plan/README.md
 
-## 1. Choose exactly one mode
-Take the first mode in this list that applies:
+## 1. Loop: choose the first mode that applies, do it, then come back here
+A. FIX FIRST: an open PR has red CI, OR my comments on a PR / in this chat are not yet addressed.
+   → Check out that branch. Fix it test-first. Run fmt, clippy -D warnings and test, then commit and push.
+     Reply on the PR. If a fix changes a stacked branch, rebase the branches stacked on it and force-push them with --force-with-lease (only wp/* branches, never main).
+     If my comment confirms a checkpoint, remove it from "Pending owner checkpoints".
 
-A. OPEN FEEDBACK
-   Applies when an open PR has comments from me that are not yet addressed, or when I give feedback in this chat.
-   → Check out that branch. Address the feedback with tests. Run fmt, clippy -D warnings and test. Commit and push. Reply on the PR.
-
-B. PHASE REVIEW DUE
-   Applies when every to-do of a phase is ☑ (or its PRs are open) and `docs/reviews/phase-<N>.md` does not exist yet.
+B. PHASE REVIEW DUE: every to-do of a phase is ☑ and docs/reviews/phase-<N>.md does not exist.
    → Start ONE fresh, independent reviewer subagent with the Agent tool. Give it:
      - docs/SPEC.md, the ADRs, docs/plan/phase-<N>-*.md and docs/plan/details/phase-<N>-*-steps.md
-     - the list of phase branches and PRs
+     - the phase branches and PRs
      - this job:
        - review the whole phase against the spec, the acceptance criteria and the budgets
        - look for correctness, missing tests, allocation and lock rules in the render path, the wasm rule, security, and deviations from the plan
        - run fmt, clippy, test, the wasm check and the bench scenarios available here
        - report the findings ranked by severity, with file:line
-     Write the report to docs/reviews/phase-<N>.md, with a row per finding.
-     Then fix every finding marked critical or important, test-first, on branch `wp/<N>.R-review-fixes` (stacked on the last phase branch).
-     Show me any disputed or "nit" findings and ask what to do with them.
+     Save the report as docs/reviews/phase-<N>.md.
+     Fix all critical and important findings test-first on `wp/<N>.R-review-fixes`, stacked on the last phase branch.
+     Put disputed or nit findings into the summary as questions for me, and keep going.
 
-C. PHASE NEEDS A STEP-LEVEL PLAN
-   Applies when the next phase has no step-level plan, or its plan is not marked approved in docs/plan/README.md ("Approved step-level plans").
+C. PHASE NEEDS A STEP-LEVEL PLAN: the next phase has no step-level plan, or its plan is not marked approved in docs/plan/README.md.
    → Read the code that exists now and use its real interfaces. Write docs/plan/details/phase-<N>-<slug>-steps.md with the superpowers:writing-plans skill.
-     Show me a short German summary and STOP until I approve.
-     Once I approve in this chat:
-       - mark the plan approved in docs/plan/README.md
-       - commit it on branch `wp/<N>.0-plan`
-       - push and open a PR
-       - continue with mode D.
+     Commit it on `wp/<N>.0-plan`, then push and open a PR.
+     Show me a short German summary and ask for approval. This is a HARD STOP: wait for my answer.
+     After I approve, mark the plan approved in docs/plan/README.md and continue the loop.
 
-D. IMPLEMENT THE NEXT WORK PACKAGE
-   Applies otherwise.
-   → Pick the first work package that has open to-dos and whose dependencies are done or exist on a branch.
-     Tell me in 3–5 lines what you are starting, then start without waiting.
+D. IMPLEMENT: otherwise.
+   → Take the first work package that has open to-dos and whose dependencies are done or exist on a branch.
+     Tell me in 2–3 lines what you are starting, then start without waiting.
      Branch `wp/<n.m>-<slug>` from main. If a dependency is not merged yet, branch from the dependency's branch instead and set the PR base to that branch (stacked PRs).
      Use the superpowers:executing-plans skill and follow the step-level plan, one to-do after another, test-first. Do it yourself; no reviewer agent per task.
      After each to-do:
@@ -60,23 +56,37 @@ D. IMPLEMENT THE NEXT WORK PACKAGE
        - commit only if all three pass (Conventional Commits)
        - push
        - set the to-do to ☑ in docs/plan/README.md
-     At the end of the work package:
-       - add a CHANGELOG entry
-       - open a PR
-       - wait for green CI
-       - do NOT merge
-       - continue with the next work package if context allows
+     At the end of the work package: add a CHANGELOG entry and open the PR. Do NOT wait for CI; mode A picks up red CI in the next loop. Do NOT merge.
 
-## 2. Always stop and report when one of these happens
-- an owner checkpoint (👤): deliver screenshots, measurements or a short how-to-test in German, then wait;
-- a decision that contradicts SPEC or an ADR, a new dependency without a plan entry, or a budget that cannot be met: ask me first;
-- CI stays red after 2 fix attempts: report with the logs;
-- your context is getting long: finish the current to-do (commit and push), then stop.
+## 2. Owner checkpoints (👤) do not stop you
+When a to-do has 👤:
+- implement it;
+- put the exact request into the PR description under "👤 Owner checkpoint": what to test, how (commands), and what feedback you need; attach screenshots or measurements;
+- add a row to "Pending owner checkpoints" in docs/plan/README.md;
+- continue with the next independent work.
 
-## 3. Every session ends with this German summary
-1. what was done (to-do IDs, PR links)
-2. what was measured (if anything)
-3. what I need to do now (merge PRs, test something, approve something), as a numbered list
+My answer arrives later as a PR comment or in chat and is handled by mode A.
+For an action only I can take (installing the runner, sending an email address), do the same and use a clearly marked placeholder or TODO.
+
+## 3. Questions do not stop you either, unless nothing is left to do
+If something needs my decision:
+- a contradiction with SPEC or an ADR
+- a new dependency without a plan entry
+- a budget that cannot be met
+- CI still red after 2 fix attempts on the same cause
+
+then write the question with options and your recommendation into the PR and the final summary, and continue with work that does not depend on it.
+Stop only when every remaining work package depends on an open question or checkpoint.
+
+## 4. Hard stops (end the session)
+- mode C waits for my plan approval;
+- nothing independent is left (see section 3);
+- the context has been auto-compacted once: finish the current to-do (commit and push), then end.
+
+## 5. Every session ends with this German summary
+1. done: to-do IDs, PR links, CI state
+2. measured: numbers, if any
+3. **for me**, as a numbered list: PRs to merge (in stack order), checkpoints to test, questions to decide
 4. what the next session will do
 ```
 
@@ -84,13 +94,15 @@ D. IMPLEMENT THE NEXT WORK PACKAGE
 
 | Situation | Mode | You are needed for |
 |---|---|---|
-| You left feedback on a PR | A | — |
-| A phase is fully implemented | B | deciding on disputed findings |
-| The next phase has no step-level plan | C | approving the plan in chat ("freigegeben") |
-| Otherwise | D | 👤 checkpoints, merging PRs |
+| Red CI or your feedback is open | A | — |
+| A phase is fully implemented | B | disputed findings (asynchronously) |
+| The next phase has no step-level plan | C | approval in chat. This is the only real waiting point. |
+| Otherwise | D | 👤 checkpoints, asynchronously in the PR |
 
-**Your job is always the same:**
+**Your job:**
 1. Paste the prompt.
-2. Answer the questions.
-3. Merge the PRs on GitHub when the summary asks you to.
-4. Start a new session with the same prompt.
+2. At the end of a session, work through the summary:
+   - merge the PRs, oldest in the stack first
+   - test what the 👤 checkpoints ask for
+   - write your feedback as a PR comment
+3. Start a new session with the same prompt. It picks up your feedback first.

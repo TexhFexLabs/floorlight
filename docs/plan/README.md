@@ -20,7 +20,7 @@
 | 👤 | The owner is needed: look, feel, a real device or account, or an action only the owner can take |
 | 🧪 | Needs measurement on real hardware (ZimaBoard now; Pi and touch once they are available) |
 
-**Execution mode (owner decision):** one Claude session implements the to-dos itself, without a reviewer per task. After **each completed phase**, a fresh agent reviews the whole phase (mode B of the single prompt in MASTER-PROMPT.md). Findings are fixed before the next phase starts.
+**Execution mode (owner decision):** one Claude session implements the to-dos itself, without a reviewer per task, and is tuned for throughput: 👤 checkpoints and questions are handled asynchronously through PRs, and the session does not wait for CI. After **each completed phase**, a fresh agent reviews the whole phase (mode B of the single prompt in MASTER-PROMPT.md). Findings are fixed before the next phase starts.
 
 **Approved step-level plans:** phase 1 (2026-11-28).
 
@@ -28,6 +28,14 @@
 
 **Order:** follow the dependencies listed in each to-do. Work packages without a dependency between them may run in parallel on separate branches. Recommended critical path for phase 1:
 WP1.1 → WP1.3 → WP1.4 → WP1.5 → WP1.6 → WP1.7, with WP1.2 alongside WP1.4.
+
+## Pending owner checkpoints
+
+Sessions add a row here when a 👤 to-do is implemented. A row is removed once the owner confirms it.
+
+| To-do | PR | What to test / decide | Since |
+|---|---|---|---|
+| – | – | – | – |
 
 ## Owner checkpoints (when you are needed)
 
