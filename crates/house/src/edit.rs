@@ -101,6 +101,18 @@ pub enum EditCommand {
         target: EntityTarget,
         entity: Option<Entity>,
     },
+    /// Saves a named view (replacing one with the same name).
+    SaveView {
+        view: crate::model::View,
+    },
+    DeleteView {
+        name: String,
+    },
+    /// Makes a view the home view of its floor (the previous one stops being it).
+    SetHomeView {
+        floor: FloorId,
+        name: String,
+    },
     /// A new, empty floor on top of the highest one (height 2.60 m).
     AddFloor {
         name: String,
@@ -376,7 +388,10 @@ impl EditCommand {
             | Self::RenameFloor { .. }
             | Self::MoveFloor { .. }
             | Self::DeleteFloor { .. }
-            | Self::SetFloorLevels { .. } => true,
+            | Self::SetFloorLevels { .. }
+            | Self::SaveView { .. }
+            | Self::DeleteView { .. }
+            | Self::SetHomeView { .. } => true,
             Self::Batch(cmds) => cmds.iter().any(Self::house_scope),
             _ => false,
         }
@@ -417,7 +432,10 @@ impl EditCommand {
                     out.push(floor.clone());
                 }
             }
-            Self::AddFloor { .. } => {}
+            Self::AddFloor { .. }
+            | Self::SaveView { .. }
+            | Self::DeleteView { .. }
+            | Self::SetHomeView { .. } => {}
             Self::Batch(cmds) => cmds.iter().for_each(|c| c.collect_floors(out)),
         }
     }
@@ -566,6 +584,35 @@ impl EditCommand {
                     EntityTarget::OpeningContact(w, o) => {
                         opening_mut(wall_mut(f, w)?, o)?.contact = entity.clone();
                     }
+                }
+            }
+            Self::SaveView { view } => match house.views.iter_mut().find(|v| v.name == view.name) {
+                Some(v) => {
+                    *v = crate::model::View {
+                        home: v.home,
+                        ..view.clone()
+                    }
+                }
+                None => house.views.push(view.clone()),
+            },
+            Self::DeleteView { name } => {
+                let i = house
+                    .views
+                    .iter()
+                    .position(|v| &v.name == name)
+                    .ok_or_else(|| not_found(name))?;
+                house.views.remove(i);
+            }
+            Self::SetHomeView { floor, name } => {
+                if !house
+                    .views
+                    .iter()
+                    .any(|v| &v.name == name && &v.floor == floor)
+                {
+                    return Err(not_found(name));
+                }
+                for v in house.views.iter_mut().filter(|v| &v.floor == floor) {
+                    v.home = &v.name == name;
                 }
             }
             Self::AddFloor { name } => {

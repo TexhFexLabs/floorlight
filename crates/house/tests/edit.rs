@@ -173,3 +173,62 @@ fn hit_test_prefers_nodes_then_objects_then_walls() {
     // empty floor
     assert_eq!(hit_test(f, Vec2::new(2.5, 1.5), 0.12), None);
 }
+
+#[test]
+fn views_save_delete_and_one_home_per_floor() {
+    let mut h = minimal();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    let v = View {
+        name: "Sofa".into(),
+        floor: FloorId::from("eg"),
+        target: (2.0, 3.0, 0.0),
+        yaw: 30.0,
+        pitch: 50.0,
+        dist: 6.0,
+        home: false,
+    };
+    s.apply(&mut h, EditCommand::SaveView { view: v.clone() })
+        .unwrap();
+    assert_eq!(h.views.len(), 2);
+    // saving under an existing name replaces it
+    s.apply(
+        &mut h,
+        EditCommand::SaveView {
+            view: View {
+                yaw: 60.0,
+                ..v.clone()
+            },
+        },
+    )
+    .unwrap();
+    assert_eq!(h.views.len(), 2);
+    assert_eq!(h.views[1].yaw, 60.0);
+    s.apply(
+        &mut h,
+        EditCommand::SetHomeView {
+            floor: FloorId::from("eg"),
+            name: "Sofa".into(),
+        },
+    )
+    .unwrap();
+    let homes: Vec<&str> = h
+        .views
+        .iter()
+        .filter(|v| v.home)
+        .map(|v| v.name.as_str())
+        .collect();
+    assert_eq!(homes, ["Sofa"], "one home view per floor");
+    s.apply(
+        &mut h,
+        EditCommand::DeleteView {
+            name: "Sofa".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(h.views.len(), 1);
+    // two home views on one floor are invalid
+    let mut bad = minimal();
+    bad.views[0].home = true;
+    bad.views.push(View { home: true, ..v });
+    assert!(matches!(validate(&bad), Err(HouseError::Invalid { .. })));
+}

@@ -462,7 +462,11 @@ pub fn validate(h: &House) -> Result<(), HouseError> {
             }
         }
     }
+    let mut homes = HashSet::new();
     for v in &h.views {
+        if v.home && !homes.insert(&v.floor) {
+            return Err(invalid(&v.name, "a floor has more than one home view"));
+        }
         if !floor_ids.contains(&v.floor) {
             return Err(invalid(
                 &v.name,

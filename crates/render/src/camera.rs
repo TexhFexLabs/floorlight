@@ -43,7 +43,27 @@ pub struct Ray {
 enum Motion {
     Idle,
     Dragging,
-    Coasting { elapsed_ms: f32 },
+    Coasting {
+        elapsed_ms: f32,
+    },
+    /// Animating to a pose (saved view, room focus).
+    Flying {
+        from: CameraPose,
+        to: CameraPose,
+        elapsed_ms: f32,
+    },
+}
+
+/// How long a camera flight takes (ease-out).
+pub const FLY_MS: f32 = 400.0;
+
+/// Where a camera looks from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraPose {
+    pub target: Vec3,
+    pub yaw_deg: f32,
+    pub pitch_deg: f32,
+    pub distance: f32,
 }
 
 /// Orbits around a target on the ground plane; Z is up.
@@ -129,6 +149,40 @@ impl OrbitCamera {
         self.target + self.back() * self.distance
     }
 
+    /// The current pose.
+    pub fn pose(&self) -> CameraPose {
+        CameraPose {
+            target: self.target,
+            yaw_deg: self.yaw_deg,
+            pitch_deg: self.pitch_deg,
+            distance: self.distance,
+        }
+    }
+
+    /// Jumps to a pose (clamped like any other move).
+    pub fn set_pose(&mut self, p: CameraPose) {
+        self.target = p.target;
+        self.yaw_deg = p.yaw_deg;
+        self.pitch_deg = p.pitch_deg.clamp(Self::PITCH_MIN_DEG, Self::PITCH_MAX_DEG);
+        self.distance = p.distance.clamp(self.min_distance(), self.max_distance());
+        self.motion = Motion::Idle;
+    }
+
+    /// Flies to a pose over [`FLY_MS`] (yaw along the shorter arc); any gesture cancels.
+    pub fn animate_to(&mut self, to: CameraPose) {
+        let to = CameraPose {
+            pitch_deg: to.pitch_deg.clamp(Self::PITCH_MIN_DEG, Self::PITCH_MAX_DEG),
+            distance: to.distance.clamp(self.min_distance(), self.max_distance()),
+            ..to
+        };
+        self.velocity = (0.0, 0.0, Vec3::ZERO);
+        self.motion = Motion::Flying {
+            from: self.pose(),
+            to,
+            elapsed_ms: 0.0,
+        };
+    }
+
     /// A pointer is down on the scene: stop coasting.
     pub fn grab(&mut self) {
         self.motion = Motion::Dragging;
@@ -185,6 +239,9 @@ impl OrbitCamera {
         if !(factor.is_finite() && factor > 0.0) {
             return;
         }
+        if matches!(self.motion, Motion::Flying { .. }) {
+            self.motion = Motion::Idle;
+        }
         let old = self.distance;
         let new = (old / factor).clamp(self.min_distance(), self.max_distance());
         if let Some(hit) = self.ground_hit(focus_px, viewport) {
@@ -229,6 +286,29 @@ impl OrbitCamera {
                     0.5 * self.velocity.2 + 0.5 * pan / dt,
                 );
                 y != 0.0 || p != 0.0 || pan != Vec3::ZERO
+            }
+            Motion::Flying {
+                from,
+                to,
+                elapsed_ms,
+            } => {
+                let elapsed = elapsed_ms + dt;
+                let t = crate::anim::ease_out_cubic(elapsed / FLY_MS);
+                let dyaw = (to.yaw_deg - from.yaw_deg + 180.0).rem_euclid(360.0) - 180.0;
+                self.target = from.target.lerp(to.target, t);
+                self.yaw_deg = (from.yaw_deg + dyaw * t).rem_euclid(360.0);
+                self.pitch_deg = from.pitch_deg + (to.pitch_deg - from.pitch_deg) * t;
+                self.distance = from.distance + (to.distance - from.distance) * t;
+                if elapsed >= FLY_MS {
+                    self.motion = Motion::Idle;
+                } else {
+                    self.motion = Motion::Flying {
+                        from,
+                        to,
+                        elapsed_ms: elapsed,
+                    };
+                }
+                true
             }
             Motion::Coasting { elapsed_ms } => {
                 let elapsed = elapsed_ms + dt;
@@ -302,6 +382,84 @@ impl OrbitCamera {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn flying() -> OrbitCamera {
+        OrbitCamera::framing(Aabb {
+            min: Vec3::ZERO,
+            max: Vec3::new(10.0, 8.0, 2.6),
+        })
+    }
+
+    #[test]
+    fn animate_to_reaches_pose_in_400ms() {
+        let mut c = flying();
+        let to = CameraPose {
+            target: Vec3::new(2.0, 3.0, 0.0),
+            yaw_deg: 120.0,
+            pitch_deg: 60.0,
+            distance: 6.0,
+        };
+        c.animate_to(to);
+        assert!(c.is_moving());
+        let mut frames = 0;
+        while c.update(16.0) {
+            frames += 1;
+            assert!(frames < 40, "stops");
+        }
+        assert!(
+            (frames as f32 * 16.0 - FLY_MS).abs() <= 32.0,
+            "{frames} frames"
+        );
+        let p = c.pose();
+        assert!(p.target.distance(to.target) < 1e-4);
+        assert!((p.yaw_deg - 120.0).abs() < 1e-3 && (p.pitch_deg - 60.0).abs() < 1e-3);
+        assert!((p.distance - 6.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn shorter_arc() {
+        let mut c = flying();
+        c.yaw_deg = 350.0;
+        c.animate_to(CameraPose {
+            yaw_deg: 10.0,
+            ..c.pose()
+        });
+        let mut max_dist_from_zero: f32 = 0.0;
+        while c.update(16.0) {
+            let y = c.yaw_deg.rem_euclid(360.0);
+            max_dist_from_zero = max_dist_from_zero.max(y.min(360.0 - y));
+        }
+        assert!(
+            max_dist_from_zero <= 10.0 + 1e-3,
+            "through 0°, not 180°: {max_dist_from_zero}"
+        );
+    }
+
+    #[test]
+    fn gesture_cancels_animation() {
+        let mut c = flying();
+        let start = c.pose();
+        c.animate_to(CameraPose {
+            yaw_deg: start.yaw_deg + 90.0,
+            ..start
+        });
+        c.update(16.0);
+        c.orbit(5.0, 0.0);
+        for _ in 0..40 {
+            c.update(16.0);
+        }
+        assert!(
+            (c.yaw_deg - (start.yaw_deg + 90.0)).abs() > 10.0,
+            "the flight stopped"
+        );
+        let mut z = flying();
+        z.animate_to(CameraPose {
+            distance: 3.0,
+            ..z.pose()
+        });
+        z.zoom(1.2, Vec2::new(400.0, 300.0), Vec2::new(800.0, 600.0));
+        assert!(!z.update(16.0), "zooming ends the flight too");
+    }
 
     fn cam() -> OrbitCamera {
         OrbitCamera::framing(Aabb {

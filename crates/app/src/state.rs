@@ -83,6 +83,9 @@ pub struct AppState {
     floor_anims: Vec<FloorAnim>,
     floor_targets: Vec<floorlight_render::views::FloorVisual>,
     slot_cache: Vec<floorlight_render::slots::SlotState>,
+    /// Room outlines per floor (for the double-tap focus) and the pose to return to.
+    rooms: Vec<(f32, Vec<RoomOutline>)>,
+    focus_return: Option<floorlight_render::CameraPose>,
     /// The entity list for the picker and the request it answers.
     entities: Option<(
         floorlight_protocol::ListSource,
@@ -115,6 +118,9 @@ enum Target {
     Object(usize),
     Leaf(usize),
 }
+
+/// A room's outline and its x/y bounds (min, max).
+type RoomOutline = (Vec<Vec2>, Vec2, Vec2);
 
 /// One floor's animated look.
 #[derive(Clone, Copy, Debug)]
@@ -239,6 +245,8 @@ impl AppState {
             floor_anims: Vec::new(),
             floor_targets: Vec::new(),
             slot_cache: Vec::new(),
+            rooms: Vec::new(),
+            focus_return: None,
             entities: None,
             entity_req: 0,
             slots_of: HashMap::new(),
@@ -340,6 +348,56 @@ impl AppState {
         self.entities.as_ref().map(|(s, l)| (*s, l.as_slice()))
     }
 
+    /// A double tap: flies to the room under `px`, or back to where it came from when the
+    /// tap is outside every room. Returns `true` if the camera moves.
+    fn focus(&mut self, px: Vec2, viewport: Vec2) -> bool {
+        let floor = self.active_floor.unwrap_or(0);
+        let offset = floorlight_render::views::floor_states(&self.floors, self.floor_view())
+            .get(floor)
+            .map_or(0.0, |v| v.z_offset);
+        let Some((elevation, rooms)) = self.rooms.get(floor) else {
+            return false;
+        };
+        let z = elevation + offset;
+        let ray = self.camera.ray(px, viewport);
+        let hit = (ray.dir.z.abs() > 1e-6)
+            .then(|| (z - ray.origin.z) / ray.dir.z)
+            .filter(|t| *t > 0.0)
+            .map(|t| (ray.origin + ray.dir * t).truncate());
+        let room = hit.and_then(|p| {
+            rooms
+                .iter()
+                .filter(|(pts, ..)| floorlight_house::rooms::contains(pts, p))
+                .min_by(|a, b| {
+                    let area = |r: &RoomOutline| (r.2 - r.1).x * (r.2 - r.1).y;
+                    area(a).total_cmp(&area(b))
+                })
+        });
+        match room {
+            Some((_, lo, hi)) => {
+                let size = (*hi - *lo).max_element().max(1.0);
+                let centre = (*lo + *hi) / 2.0;
+                if self.focus_return.is_none() {
+                    self.focus_return = Some(self.camera.pose());
+                }
+                self.camera.animate_to(floorlight_render::CameraPose {
+                    target: centre.extend(z),
+                    yaw_deg: self.camera.yaw_deg,
+                    pitch_deg: 60.0,
+                    distance: size * 1.6,
+                });
+                true
+            }
+            None => match self.focus_return.take() {
+                Some(back) => {
+                    self.camera.animate_to(back);
+                    true
+                }
+                None => false,
+            },
+        }
+    }
+
     /// The walls the cutaway animates (after every scene upload).
     pub fn set_walls(&mut self, walls: Vec<floorlight_render::views::WallInfo>) {
         self.caps = vec![
@@ -384,6 +442,26 @@ impl AppState {
             house.floors.len()
         ];
         self.slot_cache = vec![floorlight_render::slots::SlotState::NORMAL; layout.len()];
+        self.rooms = house
+            .floors
+            .iter()
+            .map(|f| {
+                let rooms = f
+                    .rooms
+                    .iter()
+                    .filter_map(|r| {
+                        let pts: Vec<Vec2> = r
+                            .boundary
+                            .iter()
+                            .filter_map(|n| f.nodes.get(n).map(|&q| Vec2::from(q)))
+                            .collect();
+                        let (lo, hi) = floorlight_house::rooms::room_bounds(f, r)?;
+                        Some((pts, lo, hi))
+                    })
+                    .collect();
+                (f.elevation, rooms)
+            })
+            .collect();
         // the first `views` call sends everything
         for s in &mut self.slot_cache {
             s.visible = -1.0;
@@ -688,8 +766,7 @@ impl AppState {
                     ..GestureOutcome::default()
                 };
             }
-            // room focus comes with P2.3.3
-            Gesture::DoubleTap(_) => return GestureOutcome::default(),
+            Gesture::DoubleTap(px) => return GestureOutcome::redraw(self.focus(px, viewport)),
         }
         GestureOutcome::redraw(true)
     }
@@ -866,6 +943,26 @@ impl AppState {
         FrameNeeds {
             keep_animating: self.camera.update(dt_ms) | animating,
         }
+    }
+}
+
+/// The camera pose of a floor's home view, if it has one.
+pub fn home_pose(
+    house: &floorlight_house::House,
+    floor: usize,
+) -> Option<floorlight_render::CameraPose> {
+    let f = house.floors.get(floor)?;
+    let v = house.views.iter().find(|v| v.home && v.floor == f.id)?;
+    Some(view_pose(v))
+}
+
+/// The camera pose of a saved view.
+pub fn view_pose(v: &floorlight_house::View) -> floorlight_render::CameraPose {
+    floorlight_render::CameraPose {
+        target: glam::Vec3::new(v.target.0, v.target.1, v.target.2),
+        yaw_deg: v.yaw,
+        pitch_deg: v.pitch,
+        distance: v.dist,
     }
 }
 
@@ -1606,6 +1703,54 @@ mod tests {
             Some(&EntityRef::new(SourceId(0), "light.upper"))
         );
         let _ = c;
+    }
+
+    #[test]
+    fn double_tap_room_focuses_and_back_returns() {
+        let (mut app, _s, c, house) = minimal_scene();
+        app.set_floors(&house);
+        let before = app.camera.pose();
+        // a point on the living room floor, away from the furniture
+        let inside =
+            crate::bench::project(app.camera.view_proj(VP), glam::Vec3::new(1.0, 1.0, 0.0), VP)
+                .unwrap();
+        assert!(app.on_gesture(Gesture::DoubleTap(inside), VP, &c, 0).redraw);
+        for _ in 0..40 {
+            app.camera.update(16.0);
+        }
+        let focused = app.camera.pose();
+        assert!(
+            focused.target.distance(glam::Vec3::new(2.5, 2.0, 0.0)) < 1e-3,
+            "{focused:?}"
+        );
+        assert!((focused.pitch_deg - 60.0).abs() < 1e-3);
+        assert!(focused.distance < before.distance);
+        // a double tap outside any room returns to where we were
+        assert!(
+            app.on_gesture(Gesture::DoubleTap(Vec2::new(2.0, 2.0)), VP, &c, 1000)
+                .redraw
+        );
+        for _ in 0..40 {
+            app.camera.update(16.0);
+        }
+        assert!(app.camera.pose().target.distance(before.target) < 1e-3);
+        // and once more outside: nothing to return to
+        assert!(
+            !app.on_gesture(Gesture::DoubleTap(Vec2::new(2.0, 2.0)), VP, &c, 2000)
+                .redraw
+        );
+    }
+
+    #[test]
+    fn home_view_pose() {
+        let mut house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .unwrap();
+        assert!(home_pose(&house, 0).is_none(), "no home view yet");
+        house.views[0].home = true;
+        let p = home_pose(&house, 0).unwrap();
+        assert_eq!((p.yaw_deg, p.pitch_deg, p.distance), (45.0, 55.0, 10.0));
+        assert_eq!(p.target, glam::Vec3::new(2.5, 2.0, 0.0));
     }
 
     #[test]

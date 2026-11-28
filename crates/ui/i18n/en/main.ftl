@@ -114,3 +114,6 @@ walls-auto = Walls auto
 walls-high = High
 walls-low = Low
 view-exploded = Exploded
+views-title = Views
+views-save = Save view
+views-home = Home view of this floor

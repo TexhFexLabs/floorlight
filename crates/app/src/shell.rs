@@ -118,6 +118,12 @@ pub struct UiState {
     pub wall_mode: floorlight_render::views::WallMode,
     /// The viewer's exploded view toggle.
     pub exploded: bool,
+    /// A saved view picked in the viewer this frame.
+    pub view_choice: Option<usize>,
+    /// The "save view" prompt: name and whether it becomes the floor's home view.
+    pub view_save: Option<(String, bool)>,
+    /// The prompt was confirmed this frame.
+    pub view_save_done: Option<(String, bool)>,
     pub hud: DebugHud,
     pub stats: FrameStats,
     rss: RssSampler,
@@ -138,6 +144,9 @@ impl UiState {
             notice: None,
             wall_mode: floorlight_render::views::WallMode::Auto,
             exploded: false,
+            view_choice: None,
+            view_save: None,
+            view_save_done: None,
             hud: DebugHud::default(),
             stats: FrameStats::new(),
             rss: RssSampler::default(),
@@ -498,6 +507,35 @@ impl Shell {
         for cmd in pending {
             self.apply_edit(cmd);
         }
+        if let Some(i) = self.ui.view_choice.take()
+            && let Some(v) = self.scene.house.views.get(i)
+        {
+            self.state.camera.animate_to(crate::state::view_pose(v));
+            self.request_redraw();
+        }
+        if let Some((name, home)) = self.ui.view_save_done.take()
+            && let Some(e) = &self.editor
+            && let Some(floor) = self.scene.house.floors.get(e.floor)
+        {
+            let p = self.state.camera.pose();
+            let view = floorlight_house::View {
+                name: name.trim().to_owned(),
+                floor: floor.id.clone(),
+                target: (p.target.x, p.target.y, p.target.z),
+                yaw: p.yaw_deg,
+                pitch: p.pitch_deg,
+                dist: p.distance,
+                home: false,
+            };
+            let mut cmds = vec![floorlight_house::edit::EditCommand::SaveView { view }];
+            if home {
+                cmds.push(floorlight_house::edit::EditCommand::SetHomeView {
+                    floor: floor.id.clone(),
+                    name: name.trim().to_owned(),
+                });
+            }
+            self.apply_edit(floorlight_house::edit::EditCommand::Batch(cmds));
+        }
         if let Some(req) = self.ui.touch_request.take() {
             self.touch_request(req, now_ms);
         }
@@ -511,6 +549,11 @@ impl Shell {
                 self.state.set_active_floor(Some(e.floor));
             } else {
                 self.state.set_active_floor(choice);
+                if let Some(pose) =
+                    choice.and_then(|i| crate::state::home_pose(&self.scene.house, i))
+                {
+                    self.state.camera.animate_to(pose);
+                }
             }
             self.request_redraw();
         }
@@ -1100,6 +1143,34 @@ fn wall_toggle(
         });
 }
 
+/// The saved views of the house, top left; returns the one picked.
+fn views_menu(ctx: &egui::Context, i18n: &I18n, house: &House) -> Option<usize> {
+    if house.views.is_empty() {
+        return None;
+    }
+    let mut choice = None;
+    egui::Area::new(egui::Id::unique("views-menu"))
+        .anchor(egui::Align2::LEFT_TOP, egui::vec2(8.0, 8.0))
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.menu_button(i18n.t("views-title"), |ui| {
+                    for (i, v) in house.views.iter().enumerate() {
+                        let label = if v.home {
+                            format!("⌂ {}", v.name)
+                        } else {
+                            v.name.clone()
+                        };
+                        if ui.button(label).clicked() {
+                            choice = Some(i);
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        });
+    choice
+}
+
 /// What the 2D layer reads (and the editor it may change) in one frame.
 struct EguiFrame<'a> {
     app: &'a AppState,
@@ -1176,8 +1247,9 @@ fn editor_gesture(
 
 /// The editor's top bar: tools, mode, the wall thickness and the last error. Returns
 /// whether "Touch PIN" was clicked.
-fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> bool {
+fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> (bool, bool) {
     let mut touch_pin = false;
+    let mut save_view = false;
     let full = e.scope == floorlight_ui::editor::EditorScope::Full;
     egui::Panel::top("editor-bar").show(root, |ui| {
         ui.horizontal(|ui| {
@@ -1199,6 +1271,9 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> bool {
             ui.selectable_value(&mut e.tool, Tool::Object, i18n.t("editor-tool-object"));
             ui.toggle_value(&mut e.floors_open, i18n.t("floors-title"));
             touch_pin = ui.button(i18n.t("editor-touch-pin")).clicked();
+            if e.view == EditorView::Preview3d && ui.button(i18n.t("views-save")).clicked() {
+                save_view = true;
+            }
             if e.tool == Tool::Wall {
                 ui.label(i18n.t("editor-thickness"));
                 ui.add(
@@ -1226,7 +1301,7 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> bool {
             }
         });
     });
-    touch_pin
+    (touch_pin, save_view)
 }
 
 /// egui never repaints by itself more often than this while idle (a tooltip fade, say).
@@ -1265,8 +1340,34 @@ fn draw_egui(
         connection_banner(root, &ui.i18n, connection);
         if let Some(e) = editor.as_mut() {
             let vp = root.max_rect().size();
-            if editor_bar(root, &ui.i18n, e) {
+            let (touch_pin, save_view) = editor_bar(root, &ui.i18n, e);
+            if touch_pin {
                 ui.pin_setup = Some(String::new());
+            }
+            if save_view {
+                ui.view_save = Some((String::new(), false));
+            }
+            if let Some((name, home)) = &mut ui.view_save {
+                let mut done = false;
+                let mut cancel = false;
+                egui::Window::new(ui.i18n.t("views-save"))
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                    .show(root.ctx(), |w| {
+                        w.text_edit_singleline(name);
+                        w.checkbox(home, ui.i18n.t("views-home"));
+                        w.horizontal(|w| {
+                            done = w.button(ui.i18n.t("editor-ok")).clicked()
+                                && !name.trim().is_empty();
+                            cancel = w.button(ui.i18n.t("editor-cancel")).clicked();
+                        });
+                    });
+                if done {
+                    ui.view_save_done = ui.view_save.take();
+                } else if cancel {
+                    ui.view_save = None;
+                }
             }
             e.show_room_prompt(root.ctx(), &ui.i18n);
             e.show_opening_form(root.ctx(), &ui.i18n, house);
@@ -1288,6 +1389,7 @@ fn draw_egui(
                 ui.floor_request = Some(choice);
             }
             wall_toggle(root.ctx(), &ui.i18n, &mut ui.wall_mode, &mut ui.exploded);
+            ui.view_choice = views_menu(root.ctx(), &ui.i18n, house);
             if ui.touch_editor && ui.pin_entry.is_none() {
                 ui.touch_request = crate::touch_ui::edit_button(root.ctx(), &ui.i18n);
             }

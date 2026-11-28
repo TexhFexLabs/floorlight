@@ -218,3 +218,42 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn room_at_concave() {
+    use floorlight_house::rooms::{room_at, room_bounds};
+    let mut f = floor(
+        &[
+            ("a", (0.0, 0.0)),
+            ("b", (6.0, 0.0)),
+            ("c", (6.0, 2.0)),
+            ("d", (2.0, 2.0)),
+            ("e", (2.0, 5.0)),
+            ("g", (0.0, 5.0)),
+        ],
+        &[
+            ("a", "b"),
+            ("b", "c"),
+            ("c", "d"),
+            ("d", "e"),
+            ("e", "g"),
+            ("g", "a"),
+        ],
+    );
+    f.rooms.push(Room {
+        id: RoomId::from("r1"),
+        name: "L".into(),
+        boundary: ["a", "b", "c", "d", "e", "g"].map(NodeId::from).to_vec(),
+        climate: None,
+    });
+    assert_eq!(
+        room_at(&f, Vec2::new(1.0, 4.0)).map(|r| r.id.as_str()),
+        Some("r1")
+    );
+    assert!(
+        room_at(&f, Vec2::new(4.0, 4.0)).is_none(),
+        "the notch of the L is outside"
+    );
+    let (lo, hi) = room_bounds(&f, &f.rooms[0]).unwrap();
+    assert_eq!((lo, hi), (Vec2::ZERO, Vec2::new(6.0, 5.0)));
+}

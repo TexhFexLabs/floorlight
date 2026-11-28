@@ -91,6 +91,10 @@ fn run(start: Instant) -> Result<(), String> {
         .map_err(|e| e.to_string())
     };
     let mut state = AppState::new(OrbitCamera::framing(bounds));
+    // start at the ground floor's home view, if the house has one
+    if let Some(pose) = floorlight_app::state::home_pose(&house, 0) {
+        state.camera.set_pose(pose);
+    }
     state.bind_house(&house);
 
     if let Some(scenario) = args.bench {
