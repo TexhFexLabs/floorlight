@@ -62,7 +62,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P1.1.4 | Community files | S |  |
 | ☑ | P1.1.5 | Local Docker test environment | S | 👤 |
 | ☐ | P1.1.6 | ZimaBoard self-hosted runner | M | 👤 🧪 |
-| ☐ | P1.2.1 | Frame and latency metrics | S |  |
+| ☑ | P1.2.1 | Frame and latency metrics | S |  |
 | ☐ | P1.2.2 | Memory measurement | S |  |
 | ☐ | P1.2.3 | Bench runner and budget checker | M |  |
 | ☑ | P1.3.1 | Entity model and cache | M |  |
