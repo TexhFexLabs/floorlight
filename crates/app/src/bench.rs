@@ -279,7 +279,10 @@ pub fn run_bench(
                 let tap = project(state.camera.view_proj(viewport), lamp, viewport)
                     .ok_or("the lamp is behind the camera")?;
                 probe.mark_input(now_us());
-                if state.on_gesture(Gesture::Tap(tap), viewport, client, now_ms()) {
+                if state
+                    .on_gesture(Gesture::Tap(tap), viewport, client, now_ms())
+                    .redraw
+                {
                     let (ms, _) = off.draw(state, now_ms(), 16.0);
                     frames.record_ms(ms);
                     frame_count += 1;

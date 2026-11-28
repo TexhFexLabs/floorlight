@@ -16,6 +16,37 @@ pub struct FrameNeeds {
     pub keep_animating: bool,
 }
 
+/// What a gesture did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GestureOutcome {
+    /// Something visible changed: draw a frame.
+    pub redraw: bool,
+    /// Open the detail panel of this object (long press or right click).
+    pub open_panel: Option<ObjectId>,
+    /// Ask the user before running this object's tap (`DeviceKind::requires_confirmation`).
+    pub confirm: Option<ObjectId>,
+}
+
+impl GestureOutcome {
+    fn redraw(redraw: bool) -> Self {
+        Self {
+            redraw,
+            ..Self::default()
+        }
+    }
+
+    /// Combines the outcomes of several gestures handled in one batch.
+    pub fn merge(&mut self, other: Self) {
+        self.redraw |= other.redraw;
+        if other.open_panel.is_some() {
+            self.open_panel = other.open_panel;
+        }
+        if other.confirm.is_some() {
+            self.confirm = other.confirm;
+        }
+    }
+}
+
 pub struct AppState {
     pub replica: Replica,
     pub camera: OrbitCamera,
@@ -43,6 +74,7 @@ pub struct AppState {
 /// One object of the scene: the instance slot and role of each part, and what it shows.
 #[derive(Debug)]
 struct ObjectBinding {
+    id: ObjectId,
     parts: Vec<(u32, PartRole)>,
     entity: Option<EntityRef>,
     /// A valid explicit device kind id from the house file.
@@ -183,6 +215,7 @@ impl AppState {
             }
             self.binding_of.insert(id.clone(), index);
             self.bindings.push(ObjectBinding {
+                id: id.clone(),
                 parts: parts.clone(),
                 entity,
                 explicit,
@@ -305,27 +338,69 @@ impl AppState {
         &self.dirty
     }
 
-    /// Applies a camera gesture. Returns `true` when a redraw is needed.
-    pub fn on_gesture(&mut self, g: Gesture, viewport: Vec2, end: &ClientEnd, now_ms: u64) -> bool {
+    /// Applies a gesture: camera moves, taps, and requests to open a panel.
+    pub fn on_gesture(
+        &mut self,
+        g: Gesture,
+        viewport: Vec2,
+        end: &ClientEnd,
+        now_ms: u64,
+    ) -> GestureOutcome {
         match g {
             Gesture::Orbit(d) => self.camera.orbit(d.x, d.y),
             Gesture::Pan(d) => self.camera.pan(d.x, d.y, viewport),
             Gesture::Zoom { factor, center } => self.camera.zoom(factor, center, viewport),
             Gesture::Release => self.camera.release(),
             Gesture::Tap(px) => return self.tap(px, viewport, end, now_ms),
-            // room focus (P2.3.3) and the detail panel (P2.1.4) come later
-            Gesture::DoubleTap(_) | Gesture::LongPress(_) => return false,
+            Gesture::LongPress(px) => {
+                return GestureOutcome {
+                    open_panel: self
+                        .binding_at(px, viewport)
+                        .filter(|&b| self.bindings[b].entity.is_some())
+                        .map(|b| self.bindings[b].id.clone()),
+                    ..GestureOutcome::default()
+                };
+            }
+            // room focus comes with P2.3.3
+            Gesture::DoubleTap(_) => return GestureOutcome::default(),
         }
-        true
+        GestureOutcome::redraw(true)
     }
 
-    /// A tap toggles the on/off entity under it: the optimistic state is in the replica at
-    /// once (so the next frame shows it), the command goes to the core. Returns `true` if
-    /// something changed.
-    fn tap(&mut self, px: Vec2, viewport: Vec2, end: &ClientEnd, now_ms: u64) -> bool {
+    /// A tap runs the device kind's tap command under it: the optimistic state is in the
+    /// replica at once (so the next frame shows it), the command goes to the core. A kind
+    /// that requires confirmation gets a `confirm` request instead.
+    fn tap(&mut self, px: Vec2, viewport: Vec2, end: &ClientEnd, now_ms: u64) -> GestureOutcome {
         let Some(b) = self.binding_at(px, viewport) else {
-            return false;
+            return GestureOutcome::default();
         };
+        let binding = &self.bindings[b];
+        let (Some(kind), Some(entity)) = (self.kind_of(binding), binding.entity.as_ref()) else {
+            return GestureOutcome::default();
+        };
+        if self
+            .replica
+            .view(entity)
+            .is_some_and(|v| kind.requires_confirmation(v))
+        {
+            return GestureOutcome {
+                confirm: Some(binding.id.clone()),
+                ..GestureOutcome::default()
+            };
+        }
+        GestureOutcome::redraw(self.run_tap(b, end, now_ms))
+    }
+
+    /// Runs an object's tap after the user confirmed it. Returns `true` if a command went
+    /// out (and a frame is needed).
+    pub fn confirm_tap(&mut self, object: &ObjectId, end: &ClientEnd, now_ms: u64) -> bool {
+        match self.binding_of.get(object) {
+            Some(&b) => self.run_tap(b, end, now_ms),
+            None => false,
+        }
+    }
+
+    fn run_tap(&mut self, b: usize, end: &ClientEnd, now_ms: u64) -> bool {
         let binding = &self.bindings[b];
         let (Some(kind), Some(entity)) = (self.kind_of(binding), binding.entity.as_ref()) else {
             return false;
@@ -646,17 +721,23 @@ mod tests {
     #[test]
     fn camera_gestures_redraw_and_taps_do_not_yet() {
         let (mut app, _s, c) = setup();
-        assert!(app.on_gesture(
-            Gesture::Zoom {
-                factor: 1.2,
-                center: VP * 0.5
-            },
-            VP,
-            &c,
-            0
-        ));
-        assert!(app.on_gesture(Gesture::Pan(Vec2::new(5.0, 0.0)), VP, &c, 0));
-        assert!(!app.on_gesture(Gesture::Tap(VP * 0.5), VP, &c, 0));
+        assert!(
+            app.on_gesture(
+                Gesture::Zoom {
+                    factor: 1.2,
+                    center: VP * 0.5
+                },
+                VP,
+                &c,
+                0
+            )
+            .redraw
+        );
+        assert!(
+            app.on_gesture(Gesture::Pan(Vec2::new(5.0, 0.0)), VP, &c, 0)
+                .redraw
+        );
+        assert!(!app.on_gesture(Gesture::Tap(VP * 0.5), VP, &c, 0).redraw);
     }
 
     fn minimal_scene() -> (AppState, ServerEnd, ClientEnd, floorlight_house::House) {
@@ -696,7 +777,7 @@ mod tests {
             app.entity_at(px, VP),
             Some(&EntityRef::new(SourceId(0), "light.demo"))
         );
-        assert!(app.on_gesture(Gesture::Tap(px), VP, &c, 10));
+        assert!(app.on_gesture(Gesture::Tap(px), VP, &c, 10).redraw);
         assert!(matches!(
             s.try_recv(),
             Some(floorlight_protocol::ClientMsg::Command { .. })
@@ -869,7 +950,7 @@ mod tests {
         app.on_server_msgs(&c, 5);
         assert!(!app.dirty_bound().is_empty());
         let px = lamp_px(&app, &house);
-        assert!(app.on_gesture(Gesture::Tap(px), VP, &c, 10));
+        assert!(app.on_gesture(Gesture::Tap(px), VP, &c, 10).redraw);
     }
 
     /// Review I1: a timed-out command is reverted by `tick` even when no frame is drawn
@@ -922,7 +1003,10 @@ mod tests {
     #[test]
     fn tap_on_empty_floor_does_nothing() {
         let (mut app, s, c, _) = minimal_scene();
-        assert!(!app.on_gesture(Gesture::Tap(Vec2::new(2.0, 2.0)), VP, &c, 10));
+        assert!(
+            !app.on_gesture(Gesture::Tap(Vec2::new(2.0, 2.0)), VP, &c, 10)
+                .redraw
+        );
         assert!(s.try_recv().is_none());
     }
 

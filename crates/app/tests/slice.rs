@@ -152,7 +152,11 @@ impl Slice {
     fn tap(&mut self) {
         let px = self.lamp_px();
         let now = self.now_ms();
-        assert!(self.app.on_gesture(Gesture::Tap(px), VP, &self.client, now));
+        assert!(
+            self.app
+                .on_gesture(Gesture::Tap(px), VP, &self.client, now)
+                .redraw
+        );
     }
 }
 

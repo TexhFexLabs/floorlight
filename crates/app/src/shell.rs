@@ -400,9 +400,10 @@ impl Shell {
         let mut redraw = false;
         for i in 0..self.gesture_buf.len() {
             let gesture = self.gesture_buf[i];
-            redraw |= self
+            let out = self
                 .state
                 .on_gesture(gesture, viewport, &self.client, now_ms);
+            redraw |= out.redraw;
         }
         if redraw {
             self.request_redraw();

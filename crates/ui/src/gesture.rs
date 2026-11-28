@@ -4,6 +4,7 @@
 //! - secondary or middle button, or two fingers: drag = pan; two-finger spread = zoom
 //! - wheel: zoom by 1.1^delta
 //! - a press that moves less than 8 logical px is a tap (or a long press after 400 ms)
+//! - a right click that moves less than 8 logical px is a long press (detail panel)
 
 use glam::Vec2;
 
@@ -44,6 +45,7 @@ pub enum PointerEvent {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Gesture {
     Tap(Vec2),
+    /// Open the detail panel: a long press, or a right click without a drag.
     LongPress(Vec2),
     DoubleTap(Vec2),
     /// Pixel delta since the last event.
@@ -286,6 +288,10 @@ impl GestureRecognizer {
                         long_fired,
                         ..
                     } if pid == id => {
+                        // a right click (no drag) opens the detail panel, like a long press
+                        if button == PointerButton::Secondary {
+                            out.push(Gesture::LongPress(start));
+                        }
                         if !long_fired && taps(button) {
                             match self.last_tap {
                                 Some((p, t))
@@ -597,7 +603,7 @@ mod tests {
     }
 
     #[test]
-    fn middle_drag_is_pan_and_right_click_is_not_a_tap() {
+    fn middle_drag_is_pan() {
         let out = run(&[
             (down(1, 0.0, 0.0, PointerButton::Middle), 0),
             (
@@ -609,6 +615,11 @@ mod tests {
             ),
         ]);
         assert_eq!(out, vec![Gesture::Pan(v(0.0, 20.0))]);
+    }
+
+    /// A right click opens the detail panel, like a long press (ADR 0012).
+    #[test]
+    fn right_click_opens_panel() {
         let out = run(&[
             (down(1, 5.0, 5.0, PointerButton::Secondary), 0),
             (
@@ -619,9 +630,50 @@ mod tests {
                 50,
             ),
         ]);
+        assert_eq!(out, vec![Gesture::LongPress(v(5.0, 5.0))]);
+        // a middle click is nothing
+        let out = run(&[
+            (down(1, 5.0, 5.0, PointerButton::Middle), 0),
+            (
+                PointerEvent::Up {
+                    id: 1,
+                    pos: v(5.0, 5.0),
+                },
+                50,
+            ),
+        ]);
+        assert!(out.is_empty(), "{out:?}");
+    }
+
+    #[test]
+    fn right_drag_never_opens_panel() {
+        let out = run(&[
+            (down(1, 5.0, 5.0, PointerButton::Secondary), 0),
+            (
+                PointerEvent::Move {
+                    id: 1,
+                    pos: v(15.0, 5.0),
+                },
+                20,
+            ),
+            (
+                PointerEvent::Move {
+                    id: 1,
+                    pos: v(5.0, 5.0),
+                },
+                40,
+            ),
+            (
+                PointerEvent::Up {
+                    id: 1,
+                    pos: v(5.0, 5.0),
+                },
+                60,
+            ),
+        ]);
         assert!(
-            out.is_empty(),
-            "only the primary button and touch tap: {out:?}"
+            !out.iter().any(|g| matches!(g, Gesture::LongPress(_))),
+            "{out:?}"
         );
     }
 

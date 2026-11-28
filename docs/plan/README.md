@@ -97,7 +97,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P2.1.1 | DeviceKind trait, registry, switch and generic | M |  |
 | ☑ | P2.1.2 | Light kinds | M | 👤 |
 | ☑ | P2.1.3 | Door and window swing animation | M | 👤 |
-| ☐ | P2.1.4 | Tap, long press and confirmation | S |  |
+| ☑ | P2.1.4 | Tap, long press and confirmation | S |  |
 | ☐ | P2.1.5 | Detail panel | M | 👤 |
 | ☐ | P2.1.6 | Disconnect user experience | S |  |
 | ☐ | P2.2.1 | Editor mode, plan view and undo | M |  |
