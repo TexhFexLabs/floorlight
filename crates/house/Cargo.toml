@@ -15,8 +15,13 @@ fs = []
 
 [dependencies]
 floorlight-protocol.workspace = true
+earcut.workspace = true
+glam = { workspace = true, features = ["std"] }
 ron = { workspace = true, features = ["std"] }
 serde = { workspace = true, features = ["std", "derive"] }
+
+[dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true
