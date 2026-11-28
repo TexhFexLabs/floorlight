@@ -1,0 +1,51 @@
+# 0024. Performance budgets and measurement
+- Status: Proposed (pending owner approval)
+- Date: 2026-11-28
+- Decided by: Mixed: Project brief, Owner, Claude (see bullets)
+
+## Context
+- [P] RAM target < 500 MB, hard < 2 GB, aiming for 100–150 MB (SPEC: "brief aims for ~150 MB").
+- Anti-goals include a tap that needs more than one frame and noticeable idle CPU/GPU use.
+- No Pi is available for measurement.
+
+## Options considered
+- Claude's first, stricter budget proposal (Round 9). The owner asked for "looser".
+- [U] **Looser table** (chosen), accepted "for now". It is loosened further only if important features prove impossible, with measurements reported to the owner and the owner asked first.
+
+## Decision
+- Reference scene: 1920×1080, 2 floors, ~200 walls, ~300 objects, ~150 bound entities.
+- [U] Budgets:
+
+  | Budget | Pi 5 | Pi 4 | ZimaBoard |
+  |---|---|---|---|
+  | Tap → visible, HA change → visible | next frame, ≤ 33 ms | ≤ 50 ms | ≤ 20 ms |
+  | Orbit frame time p95 | ≤ 33 ms (aim 60 FPS) | ≤ 33 ms @ 720p | ≤ 16.7 ms @ 1080p |
+  | Idle | < 2 % of one core, 0 frames | same | same |
+  | RAM | ≤ 250 MB normal ([P] aim ~150 MB), ≤ 500 MB max, hard 2 GB | same | same |
+  | Start → first frame | ≤ 3 s | ≤ 6 s | ≤ 2 s |
+  | Binary (release, stripped) | ≤ 40 MB | | |
+
+- [U] **"Next frame" is a hard rule.**
+- [U] Measurement venues:
+  - local Docker (Linux, lavapipe, no GPU)
+  - MacBook Pro M4 Pro (Metal)
+  - ZimaBoard self-hosted runner (absolute budgets)
+  - GitHub CI lavapipe (relative regressions only)
+  - manual Pi runs once hardware exists
+- [C] Web target: orbit ≥ 30 FPS p95 on a 2022+ phone or tablet, and a first load ≤ 5 MB compressed.
+- Tooling (phase 1):
+  - frame-time histogram
+  - input→present and state→present latency
+  - RSS and GPU allocation tracking
+  - start-up timestamps
+  - `--bench` scenarios
+  - a budget checker
+- [C] The idle benchmark runs with realistic recorded HA noise traffic, not a silent mock (see 0006).
+
+## Rationale
+- Budgets are only meaningful with automated measurement.
+- lavapipe numbers are used for regressions only, never as FPS claims.
+
+## Consequences
+- Pi numbers stay "unverified" (see 0002).
+- [C] The 40 MB budget includes the embedded web assets (WASM ~5–10 MB uncompressed). The owner reviews this during spec approval.

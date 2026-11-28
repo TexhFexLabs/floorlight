@@ -1,0 +1,17 @@
+# Build output
+target/
+/dist/
+
+# Secrets and local overrides - never commit
+.env*
+credentials*.toml
+*.local.*
+
+# Private house files
+/houses-private/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp

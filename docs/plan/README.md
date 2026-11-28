@@ -1,0 +1,194 @@
+# floorlight – Implementation plan (master index)
+
+> Spec: [../SPEC.md](../SPEC.md) · Decisions: [../decisions/](../decisions/README.md) · Session prompt: [MASTER-PROMPT.md](MASTER-PROMPT.md) · Agent rules: [../../CLAUDE.md](../../CLAUDE.md)
+>
+> Spec and ADRs approved by the owner on 2026-11-28. **No product code until the owner explicitly says to start.**
+
+## How this plan works
+
+| Level | Where | Written when |
+|---|---|---|
+| Phase → work package (WP) → to-do | `phase-N-*.md` (goal, crates, acceptance, deps, size, flags) | now, all phases |
+| Step-level task plan (tests, signatures, commands) | `details/phase-N-*-steps.md` | **at the start of each phase**, because it depends on the code that exists by then. Phase 1 is written now. |
+| Status | the ✓ column below (☐ open · ◐ in progress · ☑ done · ⏸ blocked) | updated in the same PR that finishes a to-do |
+
+**Flags**
+
+| Flag | Meaning |
+|---|---|
+| **S / M / L** | Size: ≤ ½ day / ~1–2 days / ~3–5 days of agent work |
+| 👤 | The owner is needed: look, feel, a real device or account, or an action only the owner can take |
+| 🧪 | Needs measurement on real hardware (ZimaBoard now; Pi and touch once they are available) |
+
+**Execution mode (owner decision):** one Claude session implements the to-dos itself, without a reviewer per task. After **each completed phase**, a fresh agent reviews the whole phase (prompt E in MASTER-PROMPT.md). Findings are fixed before the next phase starts.
+
+**Approved step-level plans:** phase 1 (2026-11-28).
+
+**Branching:** one branch per work package (`wp/<n.m>-<slug>`); one commit or a few commits per to-do; push after every to-do. At the end of the work package, open a PR with green CI; the owner merges it. P1.1.1 is the only direct commit to `main`.
+
+**Order:** follow the dependencies listed in each to-do. Work packages without a dependency between them may run in parallel on separate branches. Recommended critical path for phase 1:
+WP1.1 → WP1.3 → WP1.4 → WP1.5 → WP1.6 → WP1.7, with WP1.2 alongside WP1.4.
+
+## Owner checkpoints (when you are needed)
+
+| When | What |
+|---|---|
+| P1.1.5 / P1.1.6 | Run Docker on the Mac; install the ZimaBoard runner |
+| P1.6.5, P1.7.1, P1.7.3 | Camera feel; first tap against your real HA; review phase 1 performance |
+| P2.1.2–P2.1.5, P2.2.2, P2.3.x | Screenshots of the look; draw your own house; panel usability |
+| P3.2.1, P3.3.4 | Mac as a client of the ZimaBoard hub; web client on your phone (HTTPS and HTTP) |
+| P4.1.4, P4.2.x, P4.3.2, P4.4.3 | Heatmap look; real Sonos and Apple TV; HydroNode fixture capture; dashboard layout |
+| P5.x | Lamp glow, sun and theme look |
+| P6.x | Settings usability, German proofreading, kiosk on a monitor, final performance report, **switching the repo to public** |
+| P7.2.1, P7.9.1 | LiDAR scans; Pi hardware |
+
+## To-do index
+
+### [Phase 1 – Foundation and vertical slice](phase-1-foundation.md)
+
+| ✓ | ID | To-do | Size | Flags |
+|---|---|---|---|---|
+| ☑ | P1.1.1 | Initial commit | S |  |
+| ☐ | P1.1.2 | Workspace skeleton | S |  |
+| ☐ | P1.1.3 | GitHub Actions CI | M |  |
+| ☐ | P1.1.4 | Community files | S |  |
+| ☐ | P1.1.5 | Local Docker test environment | S | 👤 |
+| ☐ | P1.1.6 | ZimaBoard self-hosted runner | M | 👤 🧪 |
+| ☐ | P1.2.1 | Frame and latency metrics | S |  |
+| ☐ | P1.2.2 | Memory measurement | S |  |
+| ☐ | P1.2.3 | Bench runner and budget checker | M |  |
+| ☐ | P1.3.1 | Entity model and cache | M |  |
+| ☐ | P1.3.2 | Protocol messages | S |  |
+| ☐ | P1.3.3 | Replica and optimistic commands | M |  |
+| ☐ | P1.3.4 | In-process transport and wake hook | S |  |
+| ☐ | P1.4.1 | HA protocol types | M |  |
+| ☐ | P1.4.2 | Sans-io HA client state machine | M |  |
+| ☐ | P1.4.3 | Mock HA server | M |  |
+| ☐ | P1.4.4 | Native I/O runtime and HA transport | M |  |
+| ☐ | P1.4.5 | Paths and credentials | S |  |
+| ☐ | P1.5.1 | House RON schema v1 | M |  |
+| ☐ | P1.5.2 | Wall extrusion with joins | L |  |
+| ☐ | P1.5.3 | Openings | M |  |
+| ☐ | P1.5.4 | Floors, ceilings and edges | M |  |
+| ☐ | P1.6.1 | App shell and render on demand | M |  |
+| ☐ | P1.6.2 | GPU device setup with Pi limits | M |  |
+| ☐ | P1.6.3 | Block, wall and edge pipelines | L |  |
+| ☐ | P1.6.4 | Headless snapshot tests | M |  |
+| ☐ | P1.6.5 | Camera and gestures | M | 👤 |
+| ☐ | P1.6.6 | Picking | S |  |
+| ☐ | P1.6.7 | egui integration, HUD and i18n foundation | S |  |
+| ☐ | P1.7.1 | Tap a lamp, see it in the next frame | M | 👤 🧪 |
+| ☐ | P1.7.2 | Allocation and soak checks | S |  |
+| ☐ | P1.7.3 | Phase 1 budget report | S | 👤 🧪 |
+
+### [Phase 2 – Switching and editor](phase-2-switching-editor.md)
+
+| ✓ | ID | To-do | Size | Flags |
+|---|---|---|---|---|
+| ☐ | P2.1.1 | DeviceKind trait, registry, switch and generic | M |  |
+| ☐ | P2.1.2 | Light kinds | M | 👤 |
+| ☐ | P2.1.3 | Door and window swing animation | M | 👤 |
+| ☐ | P2.1.4 | Tap, long press and confirmation | S |  |
+| ☐ | P2.1.5 | Detail panel | M | 👤 |
+| ☐ | P2.1.6 | Disconnect user experience | S |  |
+| ☐ | P2.2.1 | Editor mode, plan view and undo | M |  |
+| ☐ | P2.2.2 | Wall drawing tool | L | 👤 |
+| ☐ | P2.2.3 | Room detection | M |  |
+| ☐ | P2.2.4 | Openings tool | M |  |
+| ☐ | P2.2.5 | Floors management | S |  |
+| ☐ | P2.2.6 | Object library and transforms | M |  |
+| ☐ | P2.2.7 | Entity assignment | S |  |
+| ☐ | P2.2.8 | Save with basic backups | S |  |
+| ☐ | P2.2.9 | Touch editor mode with PIN | S | 👤 🧪 |
+| ☐ | P2.3.1 | Wall cutaway | M | 👤 |
+| ☐ | P2.3.2 | Floor views and exploded view | M | 👤 |
+| ☐ | P2.3.3 | Saved views and room focus | S |  |
+| ☐ | P2.4.1 | SH3D importer | M | 👤 |
+| ☐ | P2.4.2 | Import user interface | S |  |
+
+### [Phase 3 – Hub and web](phase-3-hub-web.md)
+
+| ✓ | ID | To-do | Size | Flags |
+|---|---|---|---|---|
+| ☐ | P3.1.1 | Hub server and protocol endpoint | M |  |
+| ☐ | P3.1.2 | Pairing, tokens and roles | M |  |
+| ☐ | P3.1.3 | TLS and certificate pinning | M |  |
+| ☐ | P3.1.4 | House edits through the hub | S |  |
+| ☐ | P3.1.5 | Settings split | S |  |
+| ☐ | P3.1.6 | Headless bootstrap and credential guard | S |  |
+| ☐ | P3.2.1 | `--connect` client | M | 👤 |
+| ☐ | P3.3.1 | WASM application shell | L |  |
+| ☐ | P3.3.2 | Web transport and authentication | M |  |
+| ☐ | P3.3.3 | Web build, embedding and PWA | M |  |
+| ☐ | P3.3.4 | Phone test | S | 👤 🧪 |
+| ☐ | P3.3.5 | Remote-access documentation | S |  |
+
+### [Phase 4 – Overlays and dashboards](phase-4-overlays-dashboards.md)
+
+| ✓ | ID | To-do | Size | Flags |
+|---|---|---|---|---|
+| ☐ | P4.1.1 | Overlay framework | M |  |
+| ☐ | P4.1.2 | Redraw policy under live traffic | M | 🧪 |
+| ☐ | P4.1.3 | Room labels and climate badges | S |  |
+| ☐ | P4.1.4 | Heatmap | M | 👤 |
+| ☐ | P4.2.1 | Media card | M | 👤 |
+| ☐ | P4.2.2 | Sonos groups | S | 👤 |
+| ☐ | P4.2.3 | Apple TV remote | S | 👤 |
+| ☐ | P4.3.1 | Station widget | M |  |
+| ☐ | P4.3.2 | HydroNode profile | M | 👤 |
+| ☐ | P4.4.1 | DataSource trait, HA source and history buffers | M |  |
+| ☐ | P4.4.2 | Backfill from the HA recorder | S |  |
+| ☐ | P4.4.3 | Dashboard page | M | 👤 |
+| ☐ | P4.4.4 | Server object mini overlay | S |  |
+
+### [Phase 5 – Light and sun](phase-5-light-sun.md)
+
+| ✓ | ID | To-do | Size | Flags |
+|---|---|---|---|---|
+| ☐ | P5.1.1 | Glow, decal and cone | M | 👤 |
+| ☐ | P5.2.1 | Sun position | S |  |
+| ☐ | P5.2.2 | Shadow map | L | 👤 🧪 |
+| ☐ | P5.3.1 | Theme files, dark/light, auto switch | M | 👤 |
+| ☐ | P5.3.2 | Quality presets | S |  |
+
+### [Phase 6 – V1 completion](phase-6-v1-completion.md)
+
+| ✓ | ID | To-do | Size | Flags |
+|---|---|---|---|---|
+| ☐ | P6.1.1 | Settings UI | M | 👤 |
+| ☐ | P6.1.2 | `.floorlight` bundle export and import | M |  |
+| ☐ | P6.1.3 | Backup rotation and restore | S |  |
+| ☐ | P6.2.1 | HA login flow | M |  |
+| ☐ | P6.2.2 | Optional keyring | S |  |
+| ☐ | P6.3.1 | On-screen keyboard | M | 👤 |
+| ☐ | P6.3.2 | Kiosk mode and power behaviour | M | 👤 🧪 |
+| ☐ | P6.4.1 | Complete German and English | M | 👤 |
+| ☐ | P6.5.1 | V1 budget verification | M | 👤 🧪 |
+| ☐ | P6.5.2 | Documentation | M |  |
+| ☐ | P6.5.3 | Release 1.0.0 and going public | S | 👤 |
+
+### [Phase 7+ – Extras (after V1)](phase-7-extras.md)
+
+| ✓ | ID | To-do | Size | Flags |
+|---|---|---|---|---|
+| ☐ | P7.1.1 | cover | M |  |
+| ☐ | P7.1.2 | climate + fan | M |  |
+| ☐ | P7.1.3 | lock | S |  |
+| ☐ | P7.1.4 | scene / script / button | S |  |
+| ☐ | P7.2.1 | Spike: real scans | M | 👤 |
+| ☐ | P7.2.2 | RoomPlan importer | M |  |
+| ☐ | P7.3.1 | LD2450 targets | M |  |
+| ☐ | P7.3.2 | Aqara FP2 zones | S |  |
+| ☐ | P7.4.1 | Measurement mode | M |  |
+| ☐ | P7.4.2 | Simulation (optional) | M |  |
+| ☐ | P7.5.1 | Prometheus source | M | |
+| ☐ | P7.5.2 | Glances source | S | |
+| ☐ | P7.5.3 | Uptime Kuma source | S | |
+| ☐ | P7.6.1 | Roof (flat or gable) | M | |
+| ☐ | P7.6.2 | Wall view / elevation editing | M | |
+| ☐ | P7.7.1 | .deb + tarballs amd64/arm64 + systemd units | M | |
+| ☐ | P7.7.2 | macOS .app via Homebrew tap | M | |
+| ☐ | P7.8.1 | Upgrade to wgpu 31, winit 0.31 and the matching egui release, as soon as egui supports them | M | |
+| ☐ | P7.8.2 | Multiple HA instances (`SourceId` already exists) | M | |
+| ☐ | P7.8.3 | Native mobile apps (iOS/Android via wgpu and winit), evaluated against the PWA | L | |
+| ☐ | P7.9.1 | Pi hardware validation | M | 👤 🧪 |

@@ -1,0 +1,42 @@
+# Architecture Decision Records
+
+Decisions for floorlight, derived from [`../SPEC.md`](../SPEC.md) and the raw interview record [`_interview-log.md`](_interview-log.md). See [0001](0001-record-architecture-decisions.md) for how ADRs work here.
+
+Markers: **[U]** Owner · **[C]** Claude (lead dev, open to objection) · **[P]** Project brief.
+
+| # | Title | Decided by | Status |
+|---|---|---|---|
+| 0001 | [Record architecture decisions](0001-record-architecture-decisions.md) | Claude (lead dev, open to objection) | Proposed (pending owner approval) |
+| 0002 | [Language, platforms and hardware targets](0002-language-platforms-and-hardware-targets.md) | Mixed: Project brief, Owner, Claude (see bullets) | Proposed (pending owner approval) |
+| 0003 | [Renderer: wgpu, winit and egui](0003-renderer-wgpu-winit-egui.md) | Mixed: Project brief, Claude (see bullets) | Proposed (pending owner approval) |
+| 0004 | [Hub/client architecture: one binary, several roles](0004-hub-client-architecture-single-binary-roles.md) | Owner (approach, V1 timing); Claude (role details) | Proposed (pending owner approval) |
+| 0005 | [Web client in Rust/WASM](0005-web-client-rust-wasm.md) | Owner (WASM client, same renderer and UI); Claude (fallback, web rules, performance target) | Proposed (pending owner approval) |
+| 0006 | [Sans-io core, client replica and threading](0006-sans-io-core-replica-and-threading.md) | Mixed: Project brief, Owner, Claude (see bullets) | Proposed (pending owner approval) |
+| 0007 | [Home Assistant WebSocket and optimistic UI](0007-home-assistant-websocket-and-optimistic-ui.md) | Mixed: Project brief, Owner, Claude (see bullets) | Proposed (pending owner approval) |
+| 0008 | [Home Assistant authentication](0008-home-assistant-authentication.md) | Owner (support both methods); Claude (method and phasing) | Proposed (pending owner approval) |
+| 0009 | [Connectivity, TLS and remote access](0009-connectivity-tls-and-remote-access.md) | Owner (HA transport, internet via VPN/proxy, hub auth + optional TLS); Claude (native cert pinning, plain-HTTP rules) | Proposed (pending owner approval) |
+| 0010 | [Behaviour on connection loss](0010-connection-loss-behaviour.md) | Claude (lead dev, open to objection) | Proposed (pending owner approval) |
+| 0011 | [Device scope for V1](0011-device-scope-v1.md) | Owner (scope); Claude (representation details, deferrals) | Proposed (pending owner approval) |
+| 0012 | [Interaction model and detail panel](0012-interaction-model-and-detail-panel.md) | Owner (gestures, panel layout); Claude (panel contents) | Proposed (pending owner approval) |
+| 0013 | [House model: wall graph, floors, no roof](0013-house-model-wall-graph-floors-no-roof.md) | Mixed: Owner, Claude (see bullets) | Proposed (pending owner approval) |
+| 0014 | [File formats: RON for houses, TOML for config](0014-file-formats-ron-house-toml-config.md) | Owner (formats); Claude (layout, paths, versioning) | Proposed (pending owner approval) |
+| 0015 | [Editor scope: desktop vs touch](0015-editor-scope-desktop-vs-touch.md) | Mixed: Project brief, Owner, Claude (see bullets) | Proposed (pending owner approval) |
+| 0016 | [Importers: Sweet Home 3D in V1, RoomPlan later](0016-importers-sweet-home-3d-v1-roomplan-later.md) | Mixed: Project brief, Owner, Claude (see bullets) | Proposed (pending owner approval) |
+| 0017 | [Visual style and themes](0017-visual-style-and-themes.md) | Owner (themes); style direction from SPEC §1 (no marker) | Proposed (pending owner approval) |
+| 0018 | [Wall cutaway and floor views](0018-wall-cutaway-and-floor-views.md) | Owner (cutaway, floor modes, exploded view); Claude (exploded-view details) | Proposed (pending owner approval) |
+| 0019 | [Lighting: lamp glow and sun shadows](0019-lighting-glow-and-sun-shadows.md) | Mixed: Project brief, Owner, Claude (see bullets) | Proposed (pending owner approval) |
+| 0020 | [Camera and gestures](0020-camera-and-gestures.md) | Claude (lead dev, open to objection); touch/mouse equivalence by Owner | Proposed (pending owner approval) |
+| 0021 | [Overlays, markers and heatmap](0021-overlays-markers-and-heatmap.md) | Mixed: Project brief, Owner, Claude (see bullets) | Proposed (pending owner approval) |
+| 0022 | [Media, weather station and HydroNode](0022-media-weather-station-and-hydronode.md) | Owner (feature scope); Claude (binding, profile mechanism, caching) | Proposed (pending owner approval) |
+| 0023 | [Server dashboards and history](0023-server-dashboards-and-history.md) | Mixed: Project brief, Owner, Claude (see bullets) | Proposed (pending owner approval) |
+| 0024 | [Performance budgets and measurement](0024-performance-budgets-and-measurement.md) | Mixed: Project brief, Owner, Claude (see bullets) | Proposed (pending owner approval) |
+| 0025 | [Testing strategy, CI and MSRV](0025-testing-strategy-ci-and-msrv.md) | Mixed: Owner, Claude (see bullets) | Proposed (pending owner approval) |
+| 0026 | [Configuration, backups and secrets](0026-configuration-backups-and-secrets.md) | Owner (in-app config, secrets storage); Claude (bundle, backup policy) | Proposed (pending owner approval) |
+| 0027 | [Extensibility: compile-time only](0027-extensibility-compile-time-only.md) | Owner (compile-time only); Claude (extension points) | Proposed (pending owner approval) |
+| 0028 | [Localisation with Fluent](0028-localisation-fluent.md) | Owner (languages); Claude (mechanism) | Proposed (pending owner approval) |
+| 0029 | [Kiosk mode](0029-kiosk-mode.md) | Mixed: Project brief, Owner, Claude (see bullets) | Proposed (pending owner approval) |
+| 0030 | [Distribution](0030-distribution.md) | Owner | Proposed (pending owner approval) |
+| 0031 | [Dependency policy and crate selection](0031-dependency-policy-and-crate-selection.md) | Claude (lead dev, open to objection) | Proposed (pending owner approval) |
+| 0032 | [Git workflow, releases and community](0032-git-workflow-releases-and-community.md) | Mixed: Project brief, Owner, Claude (see bullets) | Proposed (pending owner approval) |
+| 0033 | [Hub protocol, pairing and roles](0033-hub-protocol-pairing-and-roles.md) | Owner (hub has its own auth); Claude (protocol, pairing, roles, bootstrap, editing rights) | Proposed (pending owner approval) |
+| 0034 | [Future-proofing: presence, WiFi map, multiple instances](0034-future-proofing-presence-wifi-multi-instance.md) | Mixed: Owner, Claude (see bullets) | Proposed (pending owner approval) |
