@@ -38,3 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LatencyProbe` and `StartupMarks` in `floorlight-core`; `rss_bytes()` in `floorlight-app`
   and the `GpuMemTracker` with tracked buffer/texture wrappers in `floorlight-render`
   (P1.2.1, P1.2.2).
+- `floorlight-render`: GPU context with Pi-capped limits, u16/u32 index and MSAA detection;
+  instanced block, wall/floor and screen-space edge pipelines with flat blueprint shading
+  (bench house in 3 draw calls); headless snapshot tests per adapter class (lavapipe, Metal);
+  `OrbitCamera` with clamps and inertia; CPU ray–OBB picking (P1.6.2–P1.6.6).
+- `floorlight-ui`: pointer/touch gesture recognizer (tap, double tap, long press, orbit, pan,
+  pinch, wheel) (P1.6.5).
