@@ -231,6 +231,13 @@ pub struct Object {
     pub overlay: Option<OverlayPrefs>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fov: Option<Fov>,
+    /// Explicit device kind id (`"switch"`, `"onoff"`, …); `None` = the first kind that
+    /// matches the entity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<Box<str>>,
+    /// LED strip polyline in floor coordinates; z comes from `pos.2`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<(f32, f32)>,
 }
 
 /// A measurement point (reserved for the WiFi map).
@@ -248,6 +255,13 @@ pub struct View {
     pub yaw: f32,
     pub pitch: f32,
     pub dist: f32,
+    /// The home view of its floor.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub home: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl Floor {

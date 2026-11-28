@@ -45,8 +45,7 @@ fn bench_house_draw_calls_at_most_8() {
     let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
     let objects = object_instances(&h, &palette);
     assert_eq!(objects.len(), 300);
-    let handles = r.set_house(&gpu, &geo, &objects);
-    assert_eq!(handles.instance_of.len(), 300);
+    r.set_house(&gpu, &geo, &objects);
     let tex = target(&gpu, size);
     let view = tex.create_view(&Default::default());
     let cam = camera(
@@ -105,13 +104,12 @@ fn update_instances_changes_emissive() {
     let palette = Palette::blueprint_dark_placeholder();
     let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, (64, 64), palette);
     let objects = object_instances(&h, &palette);
-    let handles = r.set_house(&gpu, &geo, &objects);
-    let lamp = handles.instance_of[&floorlight_house::ObjectId::from("lamp1")];
-    let mut inst = objects
-        .iter()
-        .find(|(id, _)| id.as_str() == "lamp1")
+    r.set_house(&gpu, &geo, &objects);
+    let lamp = objects
+        .range_of(&floorlight_house::ObjectId::from("lamp1"))
         .unwrap()
-        .1;
+        .start;
+    let mut inst = objects.instances[lamp as usize];
     inst.emissive = [1.0, 0.8, 0.5, 1.0];
     r.update_instances(&gpu, &[(lamp, inst)]);
     assert_eq!(r.instance(lamp).emissive, [1.0, 0.8, 0.5, 1.0]);

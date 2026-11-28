@@ -958,6 +958,7 @@ version = "0.1.0"
 dependencies = [
  "egui",
  "floorlight-core",
+ "floorlight-house",
  "floorlight-protocol",
  "floorlight-render",
  "fluent-bundle",

@@ -2,11 +2,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use floorlight_core::{ClientEnd, EntityKey, Replica, toggle_light};
-use floorlight_house::ObjectId;
-use floorlight_protocol::{AttrValue, EntityRef, EntityState, ServerMsg, attr};
-use floorlight_render::{BlockInstance, OrbitCamera, PickSet};
-use floorlight_ui::Gesture;
+use std::ops::Range;
+
+use floorlight_core::{ClientEnd, EntityKey, Replica};
+use floorlight_house::{ObjectId, ObjectKind, PartRole};
+use floorlight_protocol::{EntityRef, ServerMsg};
+use floorlight_render::{BlockInstance, OrbitCamera, PickSet, SceneObjects};
+use floorlight_ui::{DeviceKind, DeviceRegistry, Gesture};
 use glam::Vec2;
 
 /// What the next frame needs.
@@ -25,10 +27,12 @@ pub struct AppState {
     /// Bound entities whose view changed since the last frame.
     dirty: Vec<EntityKey>,
     scratch: Vec<EntityKey>,
-    /// Object → its instance slot and bound entity.
-    objects: HashMap<ObjectId, (u32, Option<EntityRef>)>,
-    /// Entity → the instance slots that show it.
-    slots_of: HashMap<EntityRef, Vec<u32>>,
+    pub registry: DeviceRegistry,
+    /// Every object of the house, in `SceneObjects` order.
+    bindings: Vec<ObjectBinding>,
+    binding_of: HashMap<ObjectId, usize>,
+    /// Entity → the bindings that show it.
+    slots_of: HashMap<EntityRef, Vec<usize>>,
     /// The instances as uploaded (emissive off), by slot.
     base: Vec<BlockInstance>,
     /// The entity behind each bound key seen so far, so a removed entity's instances can
@@ -36,39 +40,21 @@ pub struct AppState {
     entity_of_key: HashMap<EntityKey, EntityRef>,
 }
 
-/// Warm white for lamps without a colour, linear RGB.
-pub const WARM_WHITE: [f32; 3] = [1.0, 0.82, 0.48];
-
-fn srgb_to_linear(c: f64) -> f32 {
-    let c = (c / 255.0).clamp(0.0, 1.0);
-    (if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }) as f32
+/// One object of the scene: its instance slots, the role of each, and what it shows.
+#[derive(Debug)]
+struct ObjectBinding {
+    range: Range<u32>,
+    roles: Vec<PartRole>,
+    entity: Option<EntityRef>,
+    /// A valid explicit device kind id from the house file.
+    explicit: Option<&'static str>,
+    object: ObjectKind,
 }
 
-/// The emissive tint of a light: `rgb_color` (or warm white) while on, scaled by
-/// `brightness / 255`; transparent black otherwise.
-pub fn light_emissive(state: &EntityState) -> [f32; 4] {
-    if &*state.state != "on" {
-        return [0.0; 4];
+impl ObjectBinding {
+    fn has_emitter(&self) -> bool {
+        self.roles.contains(&PartRole::Emitter)
     }
-    let rgb = match attr(&state.attributes, "rgb_color") {
-        Some(AttrValue::List(c)) if c.len() == 3 => {
-            let ch = |i: usize| match c[i] {
-                AttrValue::Num(v) => srgb_to_linear(v),
-                _ => 1.0,
-            };
-            [ch(0), ch(1), ch(2)]
-        }
-        _ => WARM_WHITE,
-    };
-    let a = match attr(&state.attributes, "brightness") {
-        Some(AttrValue::Num(b)) => (*b / 255.0).clamp(0.0, 1.0) as f32,
-        _ => 1.0,
-    };
-    [rgb[0], rgb[1], rgb[2], a]
 }
 
 impl AppState {
@@ -80,7 +66,9 @@ impl AppState {
             bound: HashSet::new(),
             dirty: Vec::new(),
             scratch: Vec::new(),
-            objects: HashMap::new(),
+            registry: DeviceRegistry::builtin(),
+            bindings: Vec::new(),
+            binding_of: HashMap::new(),
             slots_of: HashMap::new(),
             base: Vec::new(),
             entity_of_key: HashMap::new(),
@@ -88,33 +76,48 @@ impl AppState {
     }
 
     /// Takes the uploaded instances (slot = index, as `Renderer::set_house` assigns them),
-    /// builds the pick set and binds every object's entity.
-    pub fn set_scene(
-        &mut self,
-        house: &floorlight_house::House,
-        instances: &[(ObjectId, BlockInstance)],
-    ) {
-        self.base = instances.iter().map(|(_, i)| *i).collect();
-        self.objects.clear();
+    /// builds the pick set (one entry per part) and binds every object's entity.
+    pub fn set_scene(&mut self, house: &floorlight_house::House, scene: &SceneObjects) {
+        self.base.clone_from(&scene.instances);
+        self.bindings.clear();
+        self.binding_of.clear();
         self.slots_of.clear();
-        let entity_of: HashMap<&ObjectId, EntityRef> = house
+        let object_of: HashMap<&ObjectId, &floorlight_house::Object> = house
             .floors
             .iter()
             .flat_map(|f| f.objects.iter())
-            .filter_map(|o| o.entity.as_ref().map(|e| (&o.id, e.to_ref())))
+            .map(|o| (&o.id, o))
             .collect();
-        for (slot, (id, _)) in instances.iter().enumerate() {
-            let slot = slot as u32;
-            let entity = entity_of.get(id).cloned();
+        let mut picks = Vec::with_capacity(scene.instances.len());
+        for (id, range, roles) in &scene.ranges {
+            let Some(o) = object_of.get(id) else {
+                continue;
+            };
+            let entity = o.entity.as_ref().map(floorlight_house::Entity::to_ref);
+            let explicit = o.device.as_deref().and_then(|d| {
+                let kind = self.registry.by_id(d).map(DeviceKind::id);
+                if kind.is_none() {
+                    tracing::warn!(object = %id, device = d, "unknown device kind, resolving by entity");
+                }
+                kind
+            });
+            let index = self.bindings.len();
             if let Some(e) = &entity {
-                self.slots_of.entry(e.clone()).or_default().push(slot);
+                self.slots_of.entry(e.clone()).or_default().push(index);
             }
-            self.objects.insert(id.clone(), (slot, entity));
+            for slot in range.clone() {
+                let model = glam::Mat4::from_cols_array_2d(&scene.instances[slot as usize].model);
+                picks.push((id.clone(), model));
+            }
+            self.binding_of.insert(id.clone(), index);
+            self.bindings.push(ObjectBinding {
+                range: range.clone(),
+                roles: roles.clone(),
+                entity,
+                explicit,
+                object: o.kind.clone(),
+            });
         }
-        let picks: Vec<_> = instances
-            .iter()
-            .map(|(id, i)| (id.clone(), glam::Mat4::from_cols_array_2d(&i.model)))
-            .collect();
         self.picks.set(&picks);
         self.bind_entities(self.slots_of.keys().cloned().collect::<Vec<_>>());
         // anything already known must show up in the first frame
@@ -129,9 +132,24 @@ impl AppState {
 
     /// The entity bound to the object under `px`, if any.
     pub fn entity_at(&self, px: Vec2, viewport: Vec2) -> Option<&EntityRef> {
+        let b = self.binding_at(px, viewport)?;
+        self.bindings[b].entity.as_ref()
+    }
+
+    fn binding_at(&self, px: Vec2, viewport: Vec2) -> Option<usize> {
         let ray = self.camera.ray(px, viewport);
         let (id, _) = self.picks.pick(&ray)?;
-        self.objects.get(id)?.1.as_ref()
+        self.binding_of.get(id).copied()
+    }
+
+    /// The device kind that currently applies to a binding, if its entity has a view.
+    fn kind_of(&self, b: &ObjectBinding) -> Option<&dyn DeviceKind> {
+        let id = b.entity.as_ref()?;
+        let view = self.replica.view(id)?;
+        Some(
+            self.registry
+                .resolve(b.explicit, id.domain(), view, &b.object),
+        )
     }
 
     /// Declares the entities the house shows. Changes to any other entity never trigger a
@@ -221,10 +239,14 @@ impl AppState {
     /// once (so the next frame shows it), the command goes to the core. Returns `true` if
     /// something changed.
     fn tap(&mut self, px: Vec2, viewport: Vec2, end: &ClientEnd, now_ms: u64) -> bool {
-        let Some(entity) = self.entity_at(px, viewport).cloned() else {
+        let Some(b) = self.binding_at(px, viewport) else {
             return false;
         };
-        let Some(cmd) = toggle_light(&self.replica, &entity) else {
+        let binding = &self.bindings[b];
+        let (Some(kind), Some(entity)) = (self.kind_of(binding), binding.entity.as_ref()) else {
+            return false;
+        };
+        let Some(cmd) = kind.on_tap(&self.replica, entity) else {
             return false;
         };
         let msg = self.replica.command(cmd, now_ms);
@@ -252,19 +274,40 @@ impl AppState {
             let Some(id) = self.replica.id_of(key).or(self.entity_of_key.get(&key)) else {
                 continue;
             };
-            let Some(slots) = self.slots_of.get(id) else {
+            let Some(bindings) = self.slots_of.get(id) else {
                 continue;
             };
-            let emissive = match self.replica.view_by_key(key) {
-                Some(view) if id.domain() == "light" || id.domain() == "switch" => {
-                    light_emissive(view)
-                }
-                // removed (or not a light): back to the uploaded look
-                _ => [0.0; 4],
-            };
-            for &slot in slots {
-                if let Some(base) = self.base.get(slot as usize) {
-                    changes.push((slot, BlockInstance { emissive, ..*base }));
+            let view = self.replica.view_by_key(key);
+            for &bi in bindings {
+                let b = &self.bindings[bi];
+                // removed: back to the uploaded look
+                let visual = view
+                    .map(|v| {
+                        self.registry
+                            .resolve(b.explicit, id.domain(), v, &b.object)
+                            .visual(v)
+                    })
+                    .unwrap_or_default();
+                let lit_all = !b.has_emitter();
+                for (slot, role) in b.range.clone().zip(&b.roles) {
+                    let Some(base) = self.base.get(slot as usize) else {
+                        continue;
+                    };
+                    let lit = lit_all || *role == PartRole::Emitter;
+                    let color = if visual.color[3] > 0.0 && lit {
+                        visual.color
+                    } else {
+                        base.color
+                    };
+                    let emissive = if lit { visual.emissive } else { base.emissive };
+                    changes.push((
+                        slot,
+                        BlockInstance {
+                            color,
+                            emissive,
+                            ..*base
+                        },
+                    ));
                 }
             }
         }
@@ -509,32 +552,6 @@ mod tests {
         assert!(!app.on_gesture(Gesture::Tap(VP * 0.5), VP, &c, 0));
     }
 
-    #[test]
-    fn emissive_follows_state_colour_and_brightness() {
-        let on = |attrs: floorlight_protocol::Attributes| EntityState {
-            state: "on".into(),
-            attributes: attrs,
-            last_changed: 0.0,
-            last_updated: 0.0,
-        };
-        let mut off = on(vec![]);
-        off.state = "off".into();
-        assert_eq!(light_emissive(&off), [0.0; 4]);
-        assert_eq!(light_emissive(&on(vec![])), [1.0, 0.82, 0.48, 1.0]);
-        let red = on(vec![
-            ("brightness".into(), AttrValue::Num(127.5)),
-            (
-                "rgb_color".into(),
-                AttrValue::List(vec![
-                    AttrValue::Num(255.0),
-                    AttrValue::Num(0.0),
-                    AttrValue::Num(0.0),
-                ]),
-            ),
-        ]);
-        assert_eq!(light_emissive(&red), [1.0, 0.0, 0.0, 0.5]);
-    }
-
     fn minimal_scene() -> (AppState, ServerEnd, ClientEnd, floorlight_house::House) {
         let (mut app, s, c) = setup();
         let house =
@@ -584,6 +601,43 @@ mod tests {
         let mut again = Vec::new();
         app.frame(12, 16.0, &mut again);
         assert!(again.is_empty(), "nothing changes without new input");
+    }
+
+    #[test]
+    fn object_owns_a_part_range() {
+        let (mut app, _s, _c) = setup();
+        let mut house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let lamp = house.floors[0]
+            .objects
+            .iter_mut()
+            .find(|o| o.id.as_str() == "lamp1")
+            .unwrap();
+        lamp.kind = floorlight_house::ObjectKind::Lamp(floorlight_house::LampKind::Generic);
+        app.camera = OrbitCamera::framing(house_bounds(&house).unwrap());
+        let objects = floorlight_render::object_instances(
+            &house,
+            &floorlight_render::Palette::blueprint_dark_placeholder(),
+        );
+        let range = objects.range_of(&ObjectId::from("lamp1")).unwrap();
+        assert_eq!(range.len(), 2, "body + emitter");
+        app.set_scene(&house, &objects);
+        // both parts pick to the lamp's entity
+        for slot in range {
+            let model = glam::Mat4::from_cols_array_2d(&objects.instances[slot as usize].model);
+            let px = crate::bench::project(
+                app.camera.view_proj(VP),
+                model.transform_point3(glam::Vec3::ZERO),
+                VP,
+            )
+            .unwrap();
+            assert_eq!(
+                app.entity_at(px, VP),
+                Some(&EntityRef::new(SourceId(0), "light.demo")),
+                "slot {slot}"
+            );
+        }
     }
 
     #[test]

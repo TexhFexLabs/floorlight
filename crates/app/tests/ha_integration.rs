@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use floorlight_app::io_thread::{IoConfig, IoThread, IoWake};
-use floorlight_core::{ClientEnd, IN_PROC_CAPACITY, Replica, Waker, in_proc_pair, toggle_light};
+use floorlight_core::{ClientEnd, IN_PROC_CAPACITY, Replica, Waker, in_proc_pair, toggle};
 use floorlight_ha::Token;
 use floorlight_protocol::{
     ClientMsg, CommandOutcome, ConnectionState, EntityDiff, EntityRef, PROTOCOL_VERSION, ServerMsg,
@@ -113,7 +113,7 @@ fn toggle_roundtrip_confirms() {
         |m| matches!(m, ServerMsg::Snapshot { entities } if !entities.is_empty()),
     )
     .expect("snapshot");
-    let cmd = toggle_light(&replica, &demo()).unwrap();
+    let cmd = toggle(&replica, &demo()).unwrap();
     let msg = replica.command(cmd, 0);
     let ClientMsg::Command { id, .. } = &msg else {
         unreachable!()
@@ -249,7 +249,7 @@ fn pending_command_reverted_on_disconnect() {
         |m| matches!(m, ServerMsg::Snapshot { entities } if !entities.is_empty()),
     )
     .expect("snapshot");
-    let cmd = toggle_light(&replica, &demo()).unwrap();
+    let cmd = toggle(&replica, &demo()).unwrap();
     let msg = replica.command(cmd, 0);
     client.send(msg).unwrap();
     assert_eq!(&*replica.view(&demo()).unwrap().state, "on", "optimistic");

@@ -2,9 +2,10 @@
 //! conversion from house geometry.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
-use floorlight_house::{HouseGeometry, Mesh, ObjectId};
+use floorlight_house::{HouseGeometry, Mesh, ObjectId, PartRole, object_parts};
 use glam::{Mat4, Quat, Vec3};
 
 /// One box: unit cube (−0.5…0.5) → world, colour, and emissive (rgb × a).
@@ -83,10 +84,32 @@ pub struct EdgeInstance {
     pub b: [f32; 3],
 }
 
-/// Which instance slot each object got.
+/// Every object's parts as block instances, with each object's slot range.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct SceneHandles {
-    pub instance_of: HashMap<ObjectId, u32>,
+pub struct SceneObjects {
+    /// Slot = index.
+    pub instances: Vec<BlockInstance>,
+    /// Per object, in file order: its contiguous slots and the role of each part.
+    pub ranges: Vec<(ObjectId, Range<u32>, Vec<PartRole>)>,
+}
+
+impl SceneObjects {
+    /// The slots of an object.
+    pub fn range_of(&self, id: &ObjectId) -> Option<Range<u32>> {
+        self.ranges
+            .iter()
+            .find(|(o, ..)| o == id)
+            .map(|(_, r, _)| r.clone())
+    }
+
+    /// Number of objects.
+    pub fn len(&self) -> usize {
+        self.ranges.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ranges.is_empty()
+    }
 }
 
 /// The unit-cube → world transform of an object.
@@ -101,27 +124,31 @@ pub fn object_model(
     Mat4::from_scale_rotation_translation(size, Quat::from_rotation_z(yaw_deg.to_radians()), centre)
 }
 
-/// Instances for every object of every floor, in file order.
-pub fn object_instances(
-    house: &floorlight_house::House,
-    palette: &Palette,
-) -> Vec<(ObjectId, BlockInstance)> {
-    house
-        .floors
-        .iter()
-        .flat_map(|f| f.objects.iter().map(move |o| (f, o)))
-        .map(|(f, o)| {
+/// Instances for every part of every object of every floor, in file order.
+pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> SceneObjects {
+    let mut out = SceneObjects::default();
+    let mut parts = Vec::new();
+    for f in &house.floors {
+        for o in &f.objects {
+            parts.clear();
+            object_parts(o, &mut parts);
             let model = object_model(o.pos, o.yaw, o.size, f.elevation);
-            (
+            // object unit space has its base at z 0; the object model centres the cube
+            let base = Mat4::from_translation(Vec3::new(0.0, 0.0, -0.5));
+            let start = out.instances.len() as u32;
+            out.instances.extend(parts.iter().map(|p| BlockInstance {
+                model: (model * base * p.local).to_cols_array_2d(),
+                color: palette.block,
+                emissive: palette.emissive_off,
+            }));
+            out.ranges.push((
                 o.id.clone(),
-                BlockInstance {
-                    model: model.to_cols_array_2d(),
-                    color: palette.block,
-                    emissive: palette.emissive_off,
-                },
-            )
-        })
-        .collect()
+                start..out.instances.len() as u32,
+                parts.iter().map(|p| p.role).collect(),
+            ));
+        }
+    }
+    out
 }
 
 /// Walls and floors of all floors as one tagged mesh.

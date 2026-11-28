@@ -94,7 +94,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 
 | ✓ | ID | To-do | Size | Flags |
 |---|---|---|---|---|
-| ☐ | P2.1.1 | DeviceKind trait, registry, switch and generic | M |  |
+| ☑ | P2.1.1 | DeviceKind trait, registry, switch and generic | M |  |
 | ☐ | P2.1.2 | Light kinds | M | 👤 |
 | ☐ | P2.1.3 | Door and window swing animation | M | 👤 |
 | ☐ | P2.1.4 | Tap, long press and confirmation | S |  |

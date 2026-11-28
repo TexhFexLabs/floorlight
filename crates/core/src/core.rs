@@ -384,7 +384,7 @@ mod tests {
         for m in &out {
             replica.apply(m, 0);
         }
-        let cmd = crate::toggle_light(&replica, &r("light.a")).unwrap();
+        let cmd = crate::toggle(&replica, &r("light.a")).unwrap();
         let msg = replica.command(cmd.clone(), 0);
         let mut out = Vec::new();
         let (id, fwd) = c.on_client(msg, &mut out).unwrap();

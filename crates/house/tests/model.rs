@@ -179,3 +179,42 @@ fn negative_opening_dimensions_error() {
     let text = with(|h| h.floors[0].walls[0].openings[0].width = -1.0);
     assert_eq!(invalid_id(&text), "d1");
 }
+
+/// Phase 2 fields (ADR 0013 addendum 1) are optional: old files load unchanged, and the
+/// fields round-trip when set.
+#[test]
+fn phase_2_fields_are_additive() {
+    let h = from_ron_str(&minimal_text()).unwrap();
+    let lamp = &h.floors[0].objects[0];
+    assert_eq!(lamp.device, None);
+    assert!(lamp.points.is_empty());
+    assert!(h.views.iter().all(|v| !v.home));
+    let out = to_ron_string(&h);
+    for field in ["device", "points", "home"] {
+        assert!(!out.contains(field), "unset `{field}` is not written");
+    }
+    let text = with(|h| {
+        let o = &mut h.floors[0].objects[0];
+        o.device = Some("onoff".into());
+        o.points = vec![(0.0, 0.0), (1.0, 0.0)];
+    });
+    let back = from_ron_str(&text).unwrap();
+    assert_eq!(back.floors[0].objects[0].device.as_deref(), Some("onoff"));
+    assert_eq!(
+        back.floors[0].objects[0].points,
+        vec![(0.0, 0.0), (1.0, 0.0)]
+    );
+}
+
+#[test]
+fn devices_example_parses() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/houses/devices.ron"
+    ))
+    .unwrap();
+    let h = from_ron_str(&text).unwrap();
+    assert_eq!(h.floors[0].objects.len(), 5);
+    assert!(h.views[0].home);
+    build_geometry(&h).unwrap();
+}

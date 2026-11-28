@@ -196,6 +196,8 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
             size,
             entity: Some(Entity(format!("light.bench_{}", n.lamp).into())),
             overlay: None,
+            device: None,
+            points: Vec::new(),
             fov: None,
         });
         n.lamp += 1;
@@ -210,6 +212,8 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
             size: (0.08, 0.08, 0.08),
             entity: Some(Entity(format!("sensor.bench_{}", n.sensor).into())),
             overlay: None,
+            device: None,
+            points: Vec::new(),
             fov: None,
         });
         n.sensor += 1;
@@ -224,6 +228,8 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
             size: (0.6, 0.6, 0.9),
             entity: Some(Entity(format!("switch.bench_{}", n.appliance).into())),
             overlay: None,
+            device: None,
+            points: Vec::new(),
             fov: None,
         });
         n.appliance += 1;
@@ -243,6 +249,8 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
             size,
             entity: None,
             overlay: None,
+            device: None,
+            points: Vec::new(),
             fov: None,
         });
         n.furniture += 1;
@@ -281,6 +289,7 @@ pub fn bench_house(seed: u64) -> House {
                 yaw: 45.0,
                 pitch: 55.0,
                 dist: round2(mx.max(my) * 1.4),
+                home: false,
             }
         })
         .collect();

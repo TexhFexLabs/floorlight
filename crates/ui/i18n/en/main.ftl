@@ -9,3 +9,6 @@ hud-fps = FPS
 hud-p95 = Frame p95
 hud-ram = RAM
 hud-gpu = GPU memory
+
+# detail panel
+panel-state = State

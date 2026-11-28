@@ -1,9 +1,11 @@
 //! egui overlays, panels, HUD and localisation.
 
+pub mod devices;
 pub mod gesture;
 pub mod hud;
 pub mod i18n;
 
+pub use devices::{DeviceKind, DeviceRegistry, PanelCtx};
 pub use gesture::{Gesture, GestureRecognizer, PointerButton, PointerEvent};
 pub use hud::{DebugHud, banner_text, connection_banner};
 pub use i18n::{I18n, language_from_locale};

@@ -7,7 +7,7 @@ use glam::Vec3;
 use crate::gpu::{DEPTH_FORMAT, GpuContext};
 use crate::mem::{TrackedBuffer, TrackedTexture};
 use crate::scene::{
-    BlockInstance, CameraUniform, EdgeInstance, MeshVertex, Palette, SceneHandles, edge_instances,
+    BlockInstance, CameraUniform, EdgeInstance, MeshVertex, Palette, SceneObjects, edge_instances,
     index_chunks, scene_mesh,
 };
 
@@ -401,12 +401,7 @@ impl Renderer {
     }
 
     /// Uploads a house: wall/floor meshes, edges and one block instance per object.
-    pub fn set_house(
-        &mut self,
-        gpu: &GpuContext,
-        geo: &HouseGeometry,
-        objects: &[(floorlight_house::ObjectId, BlockInstance)],
-    ) -> SceneHandles {
+    pub fn set_house(&mut self, gpu: &GpuContext, geo: &HouseGeometry, objects: &SceneObjects) {
         let mesh = scene_mesh(geo);
         self.chunks = index_chunks(&mesh, gpu.index_u32)
             .into_iter()
@@ -463,7 +458,7 @@ impl Renderer {
                 edges.len() as u32,
             )
         });
-        self.instances = objects.iter().map(|(_, i)| *i).collect();
+        self.instances = objects.instances.clone();
         self.instance_buf = (!self.instances.is_empty()).then(|| {
             TrackedBuffer::with_data(
                 &gpu.device,
@@ -473,13 +468,6 @@ impl Renderer {
                 &gpu.mem,
             )
         });
-        SceneHandles {
-            instance_of: objects
-                .iter()
-                .enumerate()
-                .map(|(i, (id, _))| (id.clone(), i as u32))
-                .collect(),
-        }
     }
 
     /// The current CPU copy of an instance.
