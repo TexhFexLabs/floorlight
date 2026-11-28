@@ -4,6 +4,7 @@ pub mod cache;
 pub mod edges;
 pub mod edit;
 pub mod floors;
+pub mod import;
 #[cfg(feature = "fs")]
 pub mod io;
 pub mod mesh;

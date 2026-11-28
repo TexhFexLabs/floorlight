@@ -61,6 +61,10 @@ etcetera = { version = "0.11.0" }
 # Geometry
 earcut = { version = "0.4.12", default-features = false }
 
+# Import (ADR 0031 addendum 7)
+zip = { version = "=9.9.0", default-features = false }
+roxmltree = { version = "=0.21.2", default-features = false }
+
 # i18n
 fluent-bundle = { version = "=0.16.0", default-features = false }
 unic-langid = { version = "0.9.6", default-features = false }

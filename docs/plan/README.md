@@ -119,7 +119,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P2.3.1 | Wall cutaway | M | 👤 |
 | ☑ | P2.3.2 | Floor views and exploded view | M | 👤 |
 | ☑ | P2.3.3 | Saved views and room focus | S |  |
-| ☐ | P2.4.1 | SH3D importer | M | 👤 |
+| ☑ | P2.4.1 | SH3D importer | M | 👤 |
 | ☐ | P2.4.2 | Import user interface | S |  |
 
 ### [Phase 3 – Hub and web](phase-3-hub-web.md)
