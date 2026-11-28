@@ -25,6 +25,8 @@ pub enum WallMode {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WallInfo {
     pub slot: u32,
+    /// Index of its floor.
+    pub floor: usize,
     /// Midpoint of the centre line (floor x/y).
     pub centre: Vec2,
     /// Unit normal pointing away from the floor's centroid.
@@ -72,6 +74,7 @@ pub fn wall_infos(house: &floorlight_house::House, layout: &SlotLayout) -> Vec<W
             }
             out.push(WallInfo {
                 slot: layout.wall_slot(fi, wi as u32),
+                floor: fi,
                 centre,
                 outward: n,
                 base_z: f.elevation,
@@ -80,6 +83,102 @@ pub fn wall_infos(house: &floorlight_house::House, layout: &SlotLayout) -> Vec<W
         }
     }
     out
+}
+
+/// Floors below the active one are dimmed to this.
+pub const BELOW_DIM: f32 = 0.25;
+/// In the exploded view each floor sits this many times its height above the last.
+pub const EXPLODED_GAP: f32 = 1.5;
+/// Floor switch animation length.
+pub const FLOOR_SWITCH_MS: u32 = 300;
+
+/// Which floors show, and how.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloorView {
+    /// The active floor (`None` = all floors, unchanged); floors below dimmed, above hidden.
+    Normal { active: Option<usize> },
+    /// All floors stacked with gaps; walls low.
+    Exploded,
+}
+
+impl Default for FloorView {
+    fn default() -> Self {
+        Self::Normal { active: None }
+    }
+}
+
+/// Which overlays a view shows (phase 4 overlays read it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverlayFilter {
+    All,
+    ImportantOnly,
+}
+
+impl FloorView {
+    /// The exploded view forces walls low (ADR 0018).
+    pub fn wall_mode(self, chosen: WallMode) -> WallMode {
+        match self {
+            Self::Exploded => WallMode::AllLow,
+            Self::Normal { .. } => chosen,
+        }
+    }
+
+    pub fn overlays(self) -> OverlayFilter {
+        match self {
+            Self::Exploded => OverlayFilter::ImportantOnly,
+            Self::Normal { .. } => OverlayFilter::All,
+        }
+    }
+}
+
+/// How one floor is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FloorVisual {
+    pub visible: bool,
+    pub dim: f32,
+    pub z_offset: f32,
+}
+
+impl FloorVisual {
+    pub const NORMAL: Self = Self {
+        visible: true,
+        dim: 1.0,
+        z_offset: 0.0,
+    };
+}
+
+/// The visual of every floor (`(elevation, height)` in floor order) in a view.
+pub fn floor_states(floors: &[(f32, f32)], view: FloorView) -> Vec<FloorVisual> {
+    let mut out = Vec::with_capacity(floors.len());
+    floor_states_into(floors, view, &mut out);
+    out
+}
+
+/// [`floor_states`] into a reused vector.
+pub fn floor_states_into(floors: &[(f32, f32)], view: FloorView, out: &mut Vec<FloorVisual>) {
+    out.clear();
+    match view {
+        FloorView::Normal { active: None } => {
+            out.extend(floors.iter().map(|_| FloorVisual::NORMAL));
+        }
+        FloorView::Normal { active: Some(a) } => {
+            out.extend((0..floors.len()).map(|i| FloorVisual {
+                visible: i <= a,
+                dim: if i < a { BELOW_DIM } else { 1.0 },
+                z_offset: 0.0,
+            }));
+        }
+        FloorView::Exploded => {
+            let mut offset = 0.0;
+            for &(_, h) in floors {
+                out.push(FloorVisual {
+                    z_offset: offset,
+                    ..FloorVisual::NORMAL
+                });
+                offset += (EXPLODED_GAP - 1.0) * h;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -98,6 +197,7 @@ mod tests {
         .enumerate()
         .map(|(i, &(c, n))| WallInfo {
             slot: i as u32,
+            floor: 0,
             centre: c,
             outward: n,
             base_z: 0.0,
@@ -159,6 +259,60 @@ mod tests {
             &mut caps,
         );
         assert_eq!(low(&caps), [0, 1, 2, 3]);
+    }
+
+    const FLOORS: [(f32, f32); 3] = [(0.0, 2.6), (2.6, 2.5), (5.1, 2.5)];
+
+    #[test]
+    fn floor_states_normal() {
+        let s = floor_states(&FLOORS, FloorView::Normal { active: Some(1) });
+        assert_eq!(
+            s[0],
+            FloorVisual {
+                visible: true,
+                dim: BELOW_DIM,
+                z_offset: 0.0
+            }
+        );
+        assert_eq!(
+            s[1],
+            FloorVisual {
+                visible: true,
+                dim: 1.0,
+                z_offset: 0.0
+            }
+        );
+        assert!(!s[2].visible, "floors above are hidden");
+        assert_eq!(BELOW_DIM, 0.25);
+        // "all floors": everything as it is
+        let all = floor_states(&FLOORS, FloorView::Normal { active: None });
+        assert!(
+            all.iter()
+                .all(|f| f.visible && f.dim == 1.0 && f.z_offset == 0.0)
+        );
+    }
+
+    #[test]
+    fn floor_states_exploded() {
+        let s = floor_states(&FLOORS, FloorView::Exploded);
+        let offsets: Vec<f32> = s.iter().map(|f| f.z_offset).collect();
+        assert!((offsets[0] - 0.0).abs() < 1e-5);
+        assert!((offsets[1] - 1.3).abs() < 1e-5, "{offsets:?}");
+        assert!((offsets[2] - 2.55).abs() < 1e-5, "{offsets:?}");
+        assert!(s.iter().all(|f| f.visible && f.dim == 1.0));
+        assert_eq!(EXPLODED_GAP, 1.5);
+    }
+
+    #[test]
+    fn exploded_forces_walls_low_and_filters_overlays() {
+        assert_eq!(
+            FloorView::Exploded.wall_mode(WallMode::AllHigh),
+            WallMode::AllLow
+        );
+        let normal = FloorView::Normal { active: None };
+        assert_eq!(normal.wall_mode(WallMode::Auto), WallMode::Auto);
+        assert_eq!(FloorView::Exploded.overlays(), OverlayFilter::ImportantOnly);
+        assert_eq!(normal.overlays(), OverlayFilter::All);
     }
 
     #[test]

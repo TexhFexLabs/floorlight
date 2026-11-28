@@ -116,6 +116,8 @@ pub struct UiState {
     pub notice: Option<(&'static str, Instant)>,
     /// The viewer's cutaway toggle.
     pub wall_mode: floorlight_render::views::WallMode,
+    /// The viewer's exploded view toggle.
+    pub exploded: bool,
     pub hud: DebugHud,
     pub stats: FrameStats,
     rss: RssSampler,
@@ -135,6 +137,7 @@ impl UiState {
             touch_request: None,
             notice: None,
             wall_mode: floorlight_render::views::WallMode::Auto,
+            exploded: false,
             hud: DebugHud::default(),
             stats: FrameStats::new(),
             rss: RssSampler::default(),
@@ -305,6 +308,7 @@ impl Shell {
             &self.scene.house,
             renderer.slot_layout(),
         ));
+        self.state.set_floors(&self.scene.house);
         let ctx = egui::Context::default();
         ctx.set_visuals(egui::Visuals::dark());
         let input = egui_winit::State::new(
@@ -384,6 +388,10 @@ impl Shell {
             self.ui.wall_mode
         };
         self.state.set_wall_mode(mode);
+        let exploded = self.ui.exploded && self.editor.is_none();
+        if exploded != self.state.exploded() {
+            self.state.set_exploded(exploded);
+        }
         let walls = self.state.views(now_ms, &mut self.slot_changes);
         self.animating = needs.keep_animating || walls;
 
@@ -771,6 +779,7 @@ impl Shell {
                 &self.scene.house,
                 g.renderer.slot_layout(),
             ));
+            self.state.set_floors(&self.scene.house);
         }
         self.request_redraw();
     }
@@ -1057,7 +1066,12 @@ pub fn resets_surface_retries(event: &WindowEvent) -> bool {
 }
 
 /// The cutaway toggle at the top right: auto, all high, all low.
-fn wall_toggle(ctx: &egui::Context, i18n: &I18n, mode: &mut floorlight_render::views::WallMode) {
+fn wall_toggle(
+    ctx: &egui::Context,
+    i18n: &I18n,
+    mode: &mut floorlight_render::views::WallMode,
+    exploded: &mut bool,
+) {
     use floorlight_render::views::WallMode;
     egui::Area::new(egui::Id::unique("wall-toggle"))
         .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 8.0))
@@ -1074,6 +1088,12 @@ fn wall_toggle(ctx: &egui::Context, i18n: &I18n, mode: &mut floorlight_render::v
                         if ui.add(b).clicked() {
                             *mode = m;
                         }
+                    }
+                    ui.separator();
+                    let b = egui::Button::selectable(*exploded, i18n.t("view-exploded"))
+                        .min_size(egui::vec2(40.0, 32.0));
+                    if ui.add(b).clicked() {
+                        *exploded = !*exploded;
                     }
                 });
             });
@@ -1267,7 +1287,7 @@ fn draw_egui(
             {
                 ui.floor_request = Some(choice);
             }
-            wall_toggle(root.ctx(), &ui.i18n, &mut ui.wall_mode);
+            wall_toggle(root.ctx(), &ui.i18n, &mut ui.wall_mode, &mut ui.exploded);
             if ui.touch_editor && ui.pin_entry.is_none() {
                 ui.touch_request = crate::touch_ui::edit_button(root.ctx(), &ui.i18n);
             }

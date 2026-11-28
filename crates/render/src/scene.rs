@@ -17,6 +17,8 @@ pub struct BlockInstance {
     pub model: [[f32; 4]; 4],
     pub color: [f32; 4],
     pub emissive: [f32; 4],
+    /// `[floor slot, 0, 0, 0]`: the object follows its floor's slot state (P2.3.2).
+    pub slot: [u32; 4],
 }
 
 /// Placeholder colours, all in one place until themes land (P5.3.1). Linear RGB.
@@ -161,8 +163,10 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
     let mut pick_floors = Vec::new();
     // object unit space has its base at z 0; the object model centres the cube
     let base = Mat4::from_translation(Vec3::new(0.0, 0.0, -0.5));
+    let layout = crate::slots::SlotLayout::of_house(house);
     for (fi, f) in house.floors.iter().enumerate() {
         let floor = Mat4::from_translation(Vec3::new(0.0, 0.0, f.elevation));
+        let floor_slot = [layout.floor_slot(fi), 0, 0, 0];
         for o in &f.objects {
             parts.clear();
             object_parts(o, &mut parts);
@@ -180,6 +184,7 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
                     model: m.to_cols_array_2d(),
                     color: palette.block,
                     emissive: palette.emissive_off,
+                    slot: floor_slot,
                 };
                 if p.space == PartSpace::Floor {
                     picks.push((o.id.clone(), m));
@@ -213,7 +218,8 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
 
 /// Appends a closed leaf for every opening with a contact entity.
 fn push_leaves(house: &floorlight_house::House, palette: &Palette, out: &mut SceneObjects) {
-    for f in &house.floors {
+    let layout = crate::slots::SlotLayout::of_house(house);
+    for (fi, f) in house.floors.iter().enumerate() {
         let pivots = match opening_pivots(f) {
             Ok(p) => p,
             Err(e) => {
@@ -235,6 +241,7 @@ fn push_leaves(house: &floorlight_house::House, palette: &Palette, out: &mut Sce
                         model: (closed * part).to_cols_array_2d(),
                         color: palette.block,
                         emissive: palette.emissive_off,
+                        slot: [layout.floor_slot(fi), 0, 0, 0],
                     });
                     (slot, part)
                 })

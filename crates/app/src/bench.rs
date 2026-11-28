@@ -181,6 +181,7 @@ pub fn run_bench(
         house,
         renderer.slot_layout(),
     ));
+    state.set_floors(house);
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("bench target"),
         size: wgpu::Extent3d {

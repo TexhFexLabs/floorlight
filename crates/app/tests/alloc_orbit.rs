@@ -68,6 +68,7 @@ fn steady_orbit_render_path_zero_alloc() {
         &house,
         renderer.slot_layout(),
     ));
+    app.set_floors(&house);
     let (server, client): (_, ClientEnd) = in_proc_pair(
         std::sync::Arc::new(NoWake),
         std::sync::Arc::new(NoWake),

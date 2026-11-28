@@ -67,6 +67,21 @@ impl SlotLayout {
         }
     }
 
+    /// The same layout from the house (one slot per wall, then per floor).
+    pub fn of_house(house: &floorlight_house::House) -> Self {
+        let mut wall_base = Vec::with_capacity(house.floors.len());
+        let mut n = 0u32;
+        for f in &house.floors {
+            wall_base.push(n);
+            n += f.walls.len() as u32;
+        }
+        let floor_slots = (0..house.floors.len() as u32).map(|i| n + i).collect();
+        Self {
+            wall_base,
+            floor_slots,
+        }
+    }
+
     pub fn wall_slot(&self, floor: usize, wall: u32) -> u32 {
         self.wall_base.get(floor).copied().unwrap_or(0) + wall
     }
@@ -126,5 +141,6 @@ mod tests {
         assert_eq!(l.slot_of_tag(1, u32::MAX), l.floor_slot(1));
         assert_eq!(l.slot_of_tag(1, 3), l.wall_slot(1, 3));
         assert_eq!(SlotState::default(), SlotState::NORMAL);
+        assert_eq!(SlotLayout::of_house(&h), l, "house and geometry agree");
     }
 }

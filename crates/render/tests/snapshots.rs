@@ -193,7 +193,12 @@ fn cutaway_four_angles() {
     let mut cam = OrbitCamera::framing(Aabb { min, max });
     cam.pitch_deg = 45.0;
     let mut caps = Vec::new();
-    for (name, yaw) in [("cutaway_n", 90.0), ("cutaway_e", 0.0), ("cutaway_s", 270.0), ("cutaway_w", 180.0)] {
+    for (name, yaw) in [
+        ("cutaway_n", 90.0),
+        ("cutaway_e", 0.0),
+        ("cutaway_s", 270.0),
+        ("cutaway_w", 180.0),
+    ] {
         cam.yaw_deg = yaw;
         cutaway_targets(&walls, cam.eye(), WallMode::Auto, &mut caps);
         let states: Vec<(u32, SlotState)> = walls
@@ -209,9 +214,77 @@ fn cutaway_four_angles() {
                 )
             })
             .collect();
-        assert!(caps.iter().any(|&c| c < 1.0), "{name}: a wall faces the camera");
+        assert!(
+            caps.iter().any(|&c| c < 1.0),
+            "{name}: a wall faces the camera"
+        );
         r.set_slot_states(&gpu, &states);
         let img = render_offscreen(&gpu, &mut r, &cam.uniform(SIZE), SIZE);
+        sanity(&img);
+        check(name, &gpu, &img);
+    }
+}
+
+/// P2.3.2: the bench house with the upper floor active (ground dimmed) and exploded.
+#[test]
+fn floor_views() {
+    use floorlight_render::slots::SlotState;
+    use floorlight_render::views::{FloorView, PLINTH_M, floor_states, wall_infos};
+    let path = format!(
+        "{}/../../examples/houses/bench.ron",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let house = from_ron_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert!(house.floors.len() >= 2);
+    let geo = build_geometry(&house).unwrap();
+    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    r.set_house(&gpu, &geo, &object_instances(&house, &palette));
+    let layout = r.slot_layout().clone();
+    let walls = wall_infos(&house, &layout);
+    let levels: Vec<(f32, f32)> = house
+        .floors
+        .iter()
+        .map(|f| (f.elevation, f.height))
+        .collect();
+    let (min, mut max) = bounds(&geo);
+    for (name, view, low) in [
+        (
+            "floors_normal_upper",
+            FloorView::Normal { active: Some(1) },
+            false,
+        ),
+        ("floors_exploded", FloorView::Exploded, true),
+    ] {
+        let fl = floor_states(&levels, view);
+        let mut states: Vec<(u32, SlotState)> = Vec::new();
+        for w in &walls {
+            let f = fl[w.floor];
+            states.push((
+                w.slot,
+                SlotState {
+                    cap_z: if low { w.base_z + PLINTH_M } else { w.top_z },
+                    z_offset: f.z_offset,
+                    dim: f.dim,
+                    visible: if f.visible { 1.0 } else { 0.0 },
+                },
+            ));
+        }
+        for (i, f) in fl.iter().enumerate() {
+            states.push((
+                layout.floor_slot(i),
+                SlotState {
+                    z_offset: f.z_offset,
+                    dim: f.dim,
+                    visible: if f.visible { 1.0 } else { 0.0 },
+                    ..SlotState::NORMAL
+                },
+            ));
+        }
+        r.set_slot_states(&gpu, &states);
+        max.z += fl.last().map_or(0.0, |f| f.z_offset);
+        let img = render_offscreen(&gpu, &mut r, &iso_camera(min, max, SIZE), SIZE);
         sanity(&img);
         check(name, &gpu, &img);
     }

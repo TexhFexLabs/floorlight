@@ -113,3 +113,4 @@ editor-touch-pin = Touch PIN …
 walls-auto = Walls auto
 walls-high = High
 walls-low = Low
+view-exploded = Exploded
