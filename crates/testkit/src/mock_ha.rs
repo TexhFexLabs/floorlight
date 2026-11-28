@@ -274,6 +274,8 @@ struct Conn {
     sent: u32,
     drop_after: Option<u32>,
     alive: bool,
+    /// The kick generation at accept time; a newer one drops this connection.
+    kick: u64,
 }
 
 impl Conn {
@@ -316,6 +318,7 @@ fn serve(stream: TcpStream, shared: &Arc<Shared>) {
         sent: 0,
         drop_after: shared.faults.drop_after_frames,
         alive: true,
+        kick,
     };
     let mut authed = false;
 
@@ -417,7 +420,18 @@ fn call_service(id: u64, msg: &Value, shared: &Shared, conn: &mut Conn, rx: &Rec
     });
 
     if shared.faults.delay_ms > 0 {
-        std::thread::sleep(Duration::from_millis(shared.faults.delay_ms));
+        // Sleep in slices so a kick during the delay drops the call unanswered, like a
+        // socket that dies while HA is still working on the service.
+        let until = Instant::now() + Duration::from_millis(shared.faults.delay_ms);
+        while Instant::now() < until {
+            if shared.shutdown.load(Ordering::Acquire)
+                || shared.kick_generation.load(Ordering::Acquire) != conn.kick
+            {
+                conn.kill();
+                return;
+            }
+            std::thread::sleep(POLL);
+        }
     }
     if shared.faults.reject_services.contains(&domain) {
         conn.send_json(json!({
