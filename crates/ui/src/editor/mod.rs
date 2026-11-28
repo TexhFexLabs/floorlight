@@ -1,5 +1,6 @@
 //! The house editor (P2.2): plan view, selection, undoable edits.
 
+pub mod floors;
 pub mod tools;
 
 use floorlight_house::edit::{EditCommand, EditStack, Hit, UNDO_DEPTH, hit_test};
@@ -49,6 +50,12 @@ pub struct Editor {
     pub drag: Option<(floorlight_house::WallId, floorlight_house::OpeningId, f32)>,
     /// The properties form of the selected opening (a copy edited by the widgets).
     pub opening_form: Option<(floorlight_house::WallId, floorlight_house::Opening)>,
+    /// The floors window is open.
+    pub floors_open: bool,
+    /// Name, elevation and height being edited per floor.
+    pub floor_forms: std::collections::HashMap<FloorId, (String, f32, f32)>,
+    /// A floor waiting for the delete confirmation.
+    pub confirm_delete: Option<FloorId>,
 }
 
 /// The name prompt for a detected room.
@@ -96,6 +103,9 @@ impl Editor {
             pending: Vec::new(),
             drag: None,
             opening_form: None,
+            floors_open: false,
+            floor_forms: std::collections::HashMap::new(),
+            confirm_delete: None,
         }
     }
 

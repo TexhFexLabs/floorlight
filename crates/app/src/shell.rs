@@ -20,6 +20,7 @@ use floorlight_render::{
     GpuContext, GpuOptions, MAX_ASSET_TEXTURE, Palette, Renderer, fit_surface,
     gpu::create_instance, object_instances,
 };
+use floorlight_ui::editor::floors::floor_switcher;
 use floorlight_ui::editor::tools::Tool;
 use floorlight_ui::editor::{Editor, EditorView};
 use floorlight_ui::{
@@ -95,6 +96,8 @@ pub struct UiState {
     pub panel: Option<floorlight_ui::DetailPanel>,
     /// "Disconnected" hint at this logical position, until this time.
     pub blocked_hint: Option<(Vec2, Instant)>,
+    /// A floor chosen in the switcher this frame (`Some(None)` = all floors).
+    pub floor_request: Option<Option<usize>>,
     pub hud: DebugHud,
     pub stats: FrameStats,
     rss: RssSampler,
@@ -106,6 +109,7 @@ impl UiState {
             i18n,
             panel: None,
             blocked_hint: None,
+            floor_request: None,
             hud: DebugHud::default(),
             stats: FrameStats::new(),
             rss: RssSampler::default(),
@@ -378,9 +382,12 @@ impl Shell {
                     g,
                     &view,
                     &mut self.ui,
-                    &self.state,
-                    self.editor.as_mut().map(|e| (e, &self.scene.house)),
-                    now_ms,
+                    EguiFrame {
+                        app: &self.state,
+                        house: &self.scene.house,
+                        editor: self.editor.as_mut(),
+                        now_ms,
+                    },
                     self.window_size,
                 );
                 panel_out = panel;
@@ -434,6 +441,19 @@ impl Shell {
             .unwrap_or_default();
         for cmd in pending {
             self.apply_edit(cmd);
+        }
+        if let Some(choice) = self.ui.floor_request.take() {
+            if let Some(e) = &mut self.editor {
+                if let Some(i) = choice {
+                    e.floor = i;
+                    e.selection = None;
+                    e.wall = Default::default();
+                }
+                self.state.set_active_floor(Some(e.floor));
+            } else {
+                self.state.set_active_floor(choice);
+            }
+            self.request_redraw();
         }
     }
 
@@ -542,6 +562,7 @@ impl Shell {
                     e.undo(&mut self.scene.house)
                 };
                 if let Some(floors) = touched {
+                    e.clamp_floor(&self.scene.house);
                     self.rebuild_scene(&floors);
                 }
                 true
@@ -556,6 +577,7 @@ impl Shell {
             return;
         };
         if let Some(floors) = e.apply(&mut self.scene.house, cmd) {
+            e.clamp_floor(&self.scene.house);
             self.rebuild_scene(&floors);
         }
         self.request_redraw();
@@ -850,6 +872,14 @@ pub fn resets_surface_retries(event: &WindowEvent) -> bool {
     )
 }
 
+/// What the 2D layer reads (and the editor it may change) in one frame.
+struct EguiFrame<'a> {
+    app: &'a AppState,
+    house: &'a House,
+    editor: Option<&'a mut Editor>,
+    now_ms: u64,
+}
+
 /// A gesture while the editor is open. Returns whether a frame is needed and the edit it
 /// produced, if any.
 fn editor_gesture(
@@ -916,6 +946,7 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) {
             ui.selectable_value(&mut e.tool, Tool::Wall, i18n.t("editor-tool-wall"));
             ui.selectable_value(&mut e.tool, Tool::Door, i18n.t("editor-tool-door"));
             ui.selectable_value(&mut e.tool, Tool::Window, i18n.t("editor-tool-window"));
+            ui.toggle_value(&mut e.floors_open, i18n.t("floors-title"));
             if e.tool == Tool::Wall {
                 ui.label(i18n.t("editor-thickness"));
                 ui.add(
@@ -954,16 +985,14 @@ fn draw_egui(
     g: &mut Gfx,
     view: &wgpu::TextureView,
     ui: &mut UiState,
-    app: &AppState,
-    editor: Option<(&mut Editor, &House)>,
-    now_ms: u64,
+    frame: EguiFrame<'_>,
     window_size: (u32, u32),
 ) -> (
     Vec<wgpu::CommandBuffer>,
     Option<Duration>,
     Option<PanelOutput>,
 ) {
-    let connection = app.replica.connection();
+    let connection = frame.app.replica.connection();
     let raw = g.egui.input.take_egui_input(&g.window);
     // `ps` on macOS is a process spawn: only pay for it while the HUD shows the value
     let rss = if ui.hud.visible {
@@ -973,17 +1002,31 @@ fn draw_egui(
     };
     let gpu_bytes = g.gpu.mem.total();
     let mut panel_out = None;
-    let mut editor = editor;
+    let EguiFrame {
+        app,
+        house,
+        mut editor,
+        now_ms,
+    } = frame;
     let full = g.egui.ctx.run_ui(raw, |root| {
         connection_banner(root, &ui.i18n, connection);
-        if let Some((e, house)) = editor.as_mut() {
+        if let Some(e) = editor.as_mut() {
             let vp = root.max_rect().size();
             editor_bar(root, &ui.i18n, e);
             e.show_room_prompt(root.ctx(), &ui.i18n);
             e.show_opening_form(root.ctx(), &ui.i18n, house);
+            e.show_floors(root.ctx(), &ui.i18n, house);
+            if let Some(Some(i)) = floor_switcher(root.ctx(), &ui.i18n, house, Some(e.floor), false)
+            {
+                ui.floor_request = Some(Some(i));
+            }
             if e.view == EditorView::Plan {
                 e.draw_plan(root, house, Vec2::new(vp.x, vp.y));
             }
+        } else if let Some(choice) =
+            floor_switcher(root.ctx(), &ui.i18n, house, app.active_floor(), true)
+        {
+            ui.floor_request = Some(choice);
         }
         if let Some(panel) = &mut ui.panel {
             let size = root.max_rect().size();

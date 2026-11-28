@@ -98,6 +98,8 @@ pub struct SceneObjects {
     /// Pick boxes (unit cube → world): the whole object box for objects in unit space, one
     /// box per floor-space part (LED strip segments).
     pub picks: Vec<(ObjectId, Mat4)>,
+    /// The floor index of each pick box.
+    pub pick_floors: Vec<usize>,
     /// The leaves of openings with a contact entity (cube slots, drawn closed).
     pub leaves: Vec<SceneLeaf>,
 }
@@ -152,9 +154,10 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
     let mut ids = Vec::new();
     let mut parts = Vec::new();
     let mut picks = Vec::new();
+    let mut pick_floors = Vec::new();
     // object unit space has its base at z 0; the object model centres the cube
     let base = Mat4::from_translation(Vec3::new(0.0, 0.0, -0.5));
-    for f in &house.floors {
+    for (fi, f) in house.floors.iter().enumerate() {
         let floor = Mat4::from_translation(Vec3::new(0.0, 0.0, f.elevation));
         for o in &f.objects {
             parts.clear();
@@ -162,6 +165,7 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
             let model = object_model(o.pos, o.yaw, o.size, f.elevation);
             if parts.iter().any(|p| p.space == PartSpace::Unit) {
                 picks.push((o.id.clone(), model));
+                pick_floors.push(fi);
             }
             for p in &parts {
                 let m = match p.space {
@@ -175,6 +179,7 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
                 };
                 if p.space == PartSpace::Floor {
                     picks.push((o.id.clone(), m));
+                    pick_floors.push(fi);
                 }
                 all.push((ids.len(), p.role, p.shape, inst));
             }
@@ -184,6 +189,7 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
     let mut out = SceneObjects {
         objects: ids.into_iter().map(|id| (id, Vec::new())).collect(),
         picks,
+        pick_floors,
         ..SceneObjects::default()
     };
     for shape in [Shape::Cube, Shape::Cylinder] {

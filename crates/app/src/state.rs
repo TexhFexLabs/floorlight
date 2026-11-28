@@ -66,6 +66,10 @@ pub struct AppState {
     binding_of: HashMap<ObjectId, usize>,
     /// Door leaves and window sashes driven by contact sensors.
     leaves: Vec<LeafBinding>,
+    /// Every pick box with its floor, to rebuild the pick set when the floor changes.
+    all_picks: Vec<(ObjectId, glam::Mat4, usize)>,
+    /// The floor taps reach; `None` = all floors.
+    active_floor: Option<usize>,
     /// Entity → what shows it.
     slots_of: HashMap<EntityRef, Vec<Target>>,
     /// The instances as uploaded (emissive off), by slot.
@@ -178,6 +182,8 @@ impl AppState {
             bindings: Vec::new(),
             binding_of: HashMap::new(),
             leaves: Vec::new(),
+            all_picks: Vec::new(),
+            active_floor: None,
             slots_of: HashMap::new(),
             base: Vec::new(),
             entity_of_key: HashMap::new(),
@@ -239,7 +245,13 @@ impl AppState {
                 placed: false,
             });
         }
-        self.picks.set(&scene.picks);
+        self.all_picks = scene
+            .picks
+            .iter()
+            .zip(&scene.pick_floors)
+            .map(|((id, m), f)| (id.clone(), *m, *f))
+            .collect();
+        self.refresh_picks();
         self.bind_entities(self.slots_of.keys().cloned().collect::<Vec<_>>());
         // anything already known must show up in the first frame
         for e in self.slots_of.keys() {
@@ -249,6 +261,26 @@ impl AppState {
                 self.dirty.push(k);
             }
         }
+    }
+
+    /// The floor taps reach (`None` = all floors); later the floor view (P2.3.2).
+    pub fn active_floor(&self) -> Option<usize> {
+        self.active_floor
+    }
+
+    pub fn set_active_floor(&mut self, floor: Option<usize>) {
+        self.active_floor = floor;
+        self.refresh_picks();
+    }
+
+    fn refresh_picks(&mut self) {
+        let items: Vec<(ObjectId, glam::Mat4)> = self
+            .all_picks
+            .iter()
+            .filter(|(.., f)| self.active_floor.is_none_or(|a| a == *f))
+            .map(|(id, m, _)| (id.clone(), *m))
+            .collect();
+        self.picks.set(&items);
     }
 
     /// The entity bound to the object under `px`, if any.
@@ -1064,6 +1096,49 @@ mod tests {
             s.try_recv(),
             Some(floorlight_protocol::ClientMsg::Command { .. })
         ));
+    }
+
+    #[test]
+    fn active_floor_limits_picking() {
+        let (mut app, _s, _c) = setup();
+        let mut house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let mut upper = house.floors[0].clone();
+        upper.id = "og".into();
+        upper.elevation = 2.6;
+        upper.objects.retain(|o| o.id.as_str() == "lamp1");
+        upper.objects[0].id = "lamp_og".into();
+        upper.objects[0].entity = Some(floorlight_house::Entity("light.upper".into()));
+        for w in &mut upper.walls {
+            w.openings.clear();
+        }
+        house.floors.push(upper);
+        house.views.clear();
+        app.camera = OrbitCamera::framing(house_bounds(&house).unwrap());
+        let objects = floorlight_render::object_instances(
+            &house,
+            &floorlight_render::Palette::blueprint_dark_placeholder(),
+        );
+        app.set_scene(&house, &objects);
+        let lamp = crate::bench::first_lamp_centre(&house).unwrap();
+        let vp = app.camera.view_proj(VP);
+        let ground_px = crate::bench::project(vp, lamp, VP).unwrap();
+        let upper_px = crate::bench::project(vp, lamp + glam::Vec3::Z * 2.6, VP).unwrap();
+        let upper = EntityRef::new(SourceId(0), "light.upper");
+        let ground = EntityRef::new(SourceId(0), "light.demo");
+        // all floors
+        assert_eq!(app.active_floor(), None);
+        assert_eq!(app.entity_at(ground_px, VP), Some(&ground));
+        assert_eq!(app.entity_at(upper_px, VP), Some(&upper));
+        // only the ground floor
+        app.set_active_floor(Some(0));
+        assert_eq!(app.entity_at(ground_px, VP), Some(&ground));
+        assert_eq!(app.entity_at(upper_px, VP), None);
+        // only the upper floor
+        app.set_active_floor(Some(1));
+        assert_eq!(app.entity_at(ground_px, VP), None);
+        assert_eq!(app.entity_at(upper_px, VP), Some(&upper));
     }
 
     #[test]

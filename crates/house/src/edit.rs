@@ -73,9 +73,34 @@ pub enum EditCommand {
         wall: WallId,
         id: OpeningId,
     },
+    /// A new, empty floor on top of the highest one (height 2.60 m).
+    AddFloor {
+        name: String,
+    },
+    RenameFloor {
+        floor: FloorId,
+        name: String,
+    },
+    /// Moves a floor to `to_index` in the floor list (the switcher order).
+    MoveFloor {
+        floor: FloorId,
+        to_index: usize,
+    },
+    /// Deletes a floor and the views that show it. The last floor cannot be deleted.
+    DeleteFloor {
+        floor: FloorId,
+    },
+    SetFloorLevels {
+        floor: FloorId,
+        elevation: f32,
+        height: f32,
+    },
     /// Several edits as one undo step.
     Batch(Vec<EditCommand>),
 }
+
+/// Height of a new floor in metres.
+pub const NEW_FLOOR_HEIGHT: f32 = 2.60;
 
 /// Changes to an opening; `None` keeps a field. `contact: Some(None)` removes the contact.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -202,7 +227,29 @@ fn opening_mut<'a>(
         .ok_or_else(|| not_found(id))
 }
 
+fn floor_index(house: &House, id: &FloorId) -> Result<usize, EditError> {
+    house
+        .floors
+        .iter()
+        .position(|f| &f.id == id)
+        .ok_or_else(|| not_found(id))
+}
+
 impl EditCommand {
+    /// Whether the edit changes the floor list or the views (undo then snapshots the whole
+    /// house).
+    fn house_scope(&self) -> bool {
+        match self {
+            Self::AddFloor { .. }
+            | Self::RenameFloor { .. }
+            | Self::MoveFloor { .. }
+            | Self::DeleteFloor { .. }
+            | Self::SetFloorLevels { .. } => true,
+            Self::Batch(cmds) => cmds.iter().any(Self::house_scope),
+            _ => false,
+        }
+    }
+
     /// The floors this edit touches.
     pub fn floors(&self) -> Vec<FloorId> {
         let mut out = Vec::new();
@@ -225,6 +272,15 @@ impl EditCommand {
                     out.push(floor.clone());
                 }
             }
+            Self::RenameFloor { floor, .. }
+            | Self::MoveFloor { floor, .. }
+            | Self::DeleteFloor { floor }
+            | Self::SetFloorLevels { floor, .. } => {
+                if !out.contains(floor) {
+                    out.push(floor.clone());
+                }
+            }
+            Self::AddFloor { .. } => {}
             Self::Batch(cmds) => cmds.iter().for_each(|c| c.collect_floors(out)),
         }
     }
@@ -334,6 +390,51 @@ impl EditCommand {
                     .position(|o| &o.id == id)
                     .ok_or_else(|| not_found(id))?;
                 w.openings.remove(i);
+            }
+            Self::AddFloor { name } => {
+                let elevation = house
+                    .floors
+                    .iter()
+                    .map(|f| f.elevation + f.height)
+                    .fold(0.0f32, f32::max);
+                let id = FloorId(next_id("f", |s| {
+                    house.floors.iter().any(|f| f.id.as_str() == s)
+                }));
+                house.floors.push(Floor {
+                    id,
+                    name: name.clone(),
+                    elevation,
+                    height: NEW_FLOOR_HEIGHT,
+                    nodes: Default::default(),
+                    walls: Vec::new(),
+                    rooms: Vec::new(),
+                    objects: Vec::new(),
+                    measurements: Vec::new(),
+                });
+            }
+            Self::RenameFloor { floor, name } => floor_mut(house, floor)?.name = name.clone(),
+            Self::MoveFloor { floor, to_index } => {
+                let i = floor_index(house, floor)?;
+                let f = house.floors.remove(i);
+                let to = (*to_index).min(house.floors.len());
+                house.floors.insert(to, f);
+            }
+            Self::DeleteFloor { floor } => {
+                let i = floor_index(house, floor)?;
+                if house.floors.len() == 1 {
+                    return Err(EditError::Refused("last-floor".into()));
+                }
+                house.floors.remove(i);
+                house.views.retain(|v| &v.floor != floor);
+            }
+            Self::SetFloorLevels {
+                floor,
+                elevation,
+                height,
+            } => {
+                let f = floor_mut(house, floor)?;
+                f.elevation = *elevation;
+                f.height = *height;
             }
             Self::Batch(cmds) => {
                 for c in cmds {
@@ -537,11 +638,51 @@ pub fn exterior_walls(f: &Floor) -> Vec<WallId> {
         .collect()
 }
 
-/// The touched floors before and after an edit.
+/// What undo restores: some floors, or all floors and views.
+#[derive(Clone, Debug)]
+enum Snap {
+    Floors(Vec<Floor>),
+    House {
+        floors: Vec<Floor>,
+        views: Vec<crate::model::View>,
+    },
+}
+
+impl Snap {
+    fn take(house: &House, scope_house: bool, ids: &[FloorId]) -> Result<Self, EditError> {
+        Ok(if scope_house {
+            Self::House {
+                floors: house.floors.clone(),
+                views: house.views.clone(),
+            }
+        } else {
+            Self::Floors(snapshot(house, ids)?)
+        })
+    }
+
+    fn restore(&self, house: &mut House) {
+        match self {
+            Self::Floors(f) => restore(house, f),
+            Self::House { floors, views } => {
+                house.floors.clone_from(floors);
+                house.views.clone_from(views);
+            }
+        }
+    }
+
+    /// The floors to rebuild after restoring.
+    fn ids(&self) -> Vec<FloorId> {
+        match self {
+            Self::Floors(f) | Self::House { floors: f, .. } => ids(f),
+        }
+    }
+}
+
+/// The house before and after an edit.
 #[derive(Clone, Debug)]
 struct Entry {
-    before: Vec<Floor>,
-    after: Vec<Floor>,
+    before: Snap,
+    after: Snap,
 }
 
 fn snapshot(house: &House, ids: &[FloorId]) -> Result<Vec<Floor>, EditError> {
@@ -593,14 +734,23 @@ impl EditStack {
         house: &mut House,
         cmd: EditCommand,
     ) -> Result<Vec<FloorId>, EditError> {
+        let scope = cmd.house_scope();
         let touched = cmd.floors();
-        let before = snapshot(house, &touched)?;
-        let checked = cmd.apply_to(house).and_then(|()| check(house, &touched));
+        let before = Snap::take(house, scope, &touched)?;
+        let checked = cmd.apply_to(house).and_then(|()| {
+            let check_ids = if scope {
+                ids(&house.floors)
+            } else {
+                touched.clone()
+            };
+            check(house, &check_ids)
+        });
         if let Err(e) = checked {
-            restore(house, &before);
+            before.restore(house);
             return Err(e);
         }
-        let after = snapshot(house, &touched)?;
+        let after = Snap::take(house, scope, &touched)?;
+        let touched = if scope { after.ids() } else { touched };
         self.undo.push(Entry { before, after });
         if self.undo.len() > self.depth {
             self.undo.remove(0);
@@ -612,8 +762,8 @@ impl EditStack {
     /// Undoes the last edit; returns the floors it touched.
     pub fn undo(&mut self, house: &mut House) -> Option<Vec<FloorId>> {
         let e = self.undo.pop()?;
-        restore(house, &e.before);
-        let touched = ids(&e.before);
+        e.before.restore(house);
+        let touched = e.before.ids();
         self.redo.push(e);
         Some(touched)
     }
@@ -621,8 +771,8 @@ impl EditStack {
     /// Redoes the last undone edit; returns the floors it touched.
     pub fn redo(&mut self, house: &mut House) -> Option<Vec<FloorId>> {
         let e = self.redo.pop()?;
-        restore(house, &e.after);
-        let touched = ids(&e.after);
+        e.after.restore(house);
+        let touched = e.after.ids();
         self.undo.push(e);
         Some(touched)
     }
