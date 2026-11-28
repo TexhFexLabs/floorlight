@@ -28,7 +28,7 @@ macOS for development and testing, modern browsers via the hub.
 
 ## Contributing
 
-Contribution guidelines will follow with the first code. AI agents and contributors: start with [CLAUDE.md](CLAUDE.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). AI agents: start with [CLAUDE.md](CLAUDE.md). Security issues: [SECURITY.md](SECURITY.md).
 
 ## License
 

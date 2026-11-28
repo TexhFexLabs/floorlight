@@ -59,7 +59,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P1.1.1 | Initial commit | S |  |
 | ☑ | P1.1.2 | Workspace skeleton | S |  |
 | ☑ | P1.1.3 | GitHub Actions CI | M |  |
-| ☐ | P1.1.4 | Community files | S |  |
+| ☑ | P1.1.4 | Community files | S |  |
 | ☐ | P1.1.5 | Local Docker test environment | S | 👤 |
 | ☐ | P1.1.6 | ZimaBoard self-hosted runner | M | 👤 🧪 |
 | ☐ | P1.2.1 | Frame and latency metrics | S |  |
