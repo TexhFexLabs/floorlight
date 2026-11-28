@@ -44,6 +44,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P2.2.9 | [#19](https://github.com/TexhFexLabs/floorlight/pull/19) | Touch editor with PIN (mouse emulation only; not verified on touch hardware) | 2026-11-28 |
 | P2.3.1 | [#20](https://github.com/TexhFexLabs/floorlight/pull/20) | Cutaway: plinth height, 250 ms, which walls Auto lowers | 2026-11-29 |
 | P2.3.2 | [#20](https://github.com/TexhFexLabs/floorlight/pull/20) | Floor views: readability of the dimmed lower floor, exploded gap | 2026-11-29 |
+| P2.4.1 | #21 | Optional: import one of your own Sweet Home 3D files | 2026-11-29 |
 
 ## Owner checkpoints (when you are needed)
 

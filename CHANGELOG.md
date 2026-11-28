@@ -103,6 +103,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   25 %, above hidden) and an exploded view (1.5 × height gaps, walls low), animated over
   300 ms, with objects and picking following their floor (P2.3.2); camera flights, saved
   views, a home view per floor and double-tap room focus (P2.3.3).
+- Sweet Home 3D import (phase 2, WP2.4): the `Importer` trait and an `import-sh3d` feature that
+  reads `Home.xml` from `.sh3` files (levels, walls, doors, windows, rooms, furniture as boxes;
+  unknown or broken items are counted, the result always validates) (P2.4.1); "Import …" in
+  the editor with the native file dialog on the desktop and a browser confined to `/media` in
+  kiosk mode, plus `--import <file>` and `--kiosk` (P2.4.2).
 - House file: optional `Object.device`, `Object.points` and `View.home` (schema stays 1;
   ADR 0013 addendum 1).
 
@@ -140,5 +145,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ADR 0013 addendum 1: optional `Object.device`, `Object.points`, `View.home`.
 - ADR 0031 addendum 5: `rustls` in `floorlight-testkit` for the mock's `wss://` mode.
 - ADR 0031 addendum 6: `ring` directly in `floorlight-app` for the touch-editor PIN hash.
+- ADR 0031 addendum 7: `zip` 9.9 and `roxmltree` 0.21 for the Sweet Home 3D import.
+- ADR 0031 addendum 8: `rfd` 0.18 (XDG portal, no GTK) for the desktop file dialog.
 - ADR 0035: texture limit 2048 for content, 4096 for window-sized targets.
 - ADR 0036: the zero-allocation rule covers floorlight's code; wgpu internals are measured and bounded by the soak.
