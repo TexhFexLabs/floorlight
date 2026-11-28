@@ -21,12 +21,42 @@ use crate::walls::GeometryError;
 const CM: f32 = 0.01;
 /// Wall endpoints closer than this become one node (metres).
 const MERGE_M: f32 = 0.01;
-/// Room corners snap to wall nodes within this (metres).
+/// Room corners snap to wall nodes within this plus ~0.75 × the thickest wall (rooms in
+/// SH3D follow the inner wall faces, half a thickness off the centre lines).
 const ROOM_SNAP_M: f32 = 0.02;
 /// Coordinates beyond this are treated as broken (metres).
 const MAX_COORD_M: f32 = 100_000.0;
 
-pub struct Sh3dImporter;
+/// Largest `Home.xml` read (bytes, after inflating).
+pub const MAX_XML_BYTES: u64 = 32 << 20;
+/// Most elements in `Home.xml`.
+pub const MAX_ELEMENTS: usize = 20_000;
+
+/// The Sweet Home 3D importer, with limits against hostile or broken files.
+#[derive(Clone, Copy, Debug)]
+pub struct Sh3dImporter {
+    max_xml_bytes: u64,
+    max_elements: usize,
+}
+
+impl Default for Sh3dImporter {
+    fn default() -> Self {
+        Self {
+            max_xml_bytes: MAX_XML_BYTES,
+            max_elements: MAX_ELEMENTS,
+        }
+    }
+}
+
+impl Sh3dImporter {
+    /// An importer with other limits (tests).
+    pub fn with_limits(max_xml_bytes: u64, max_elements: usize) -> Self {
+        Self {
+            max_xml_bytes,
+            max_elements,
+        }
+    }
+}
 
 impl Importer for Sh3dImporter {
     fn id(&self) -> &'static str {
@@ -40,14 +70,28 @@ impl Importer for Sh3dImporter {
     fn import(&self, bytes: &[u8]) -> Result<Import, ImportError> {
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))
             .map_err(|e| ImportError::NotAZip(e.to_string()))?;
-        let mut entry = zip
+        let entry = zip
             .by_name("Home.xml")
             .map_err(|_| ImportError::NoHomeXml)?;
+        let too_large = || {
+            ImportError::TooLarge(format!(
+                "Home.xml is larger than {} MiB",
+                self.max_xml_bytes >> 20
+            ))
+        };
+        if entry.size() > self.max_xml_bytes {
+            return Err(too_large());
+        }
+        // the header may lie: never inflate more than the limit
         let mut text = String::new();
         entry
+            .take(self.max_xml_bytes + 1)
             .read_to_string(&mut text)
             .map_err(|e| ImportError::Xml(e.to_string()))?;
-        from_home_xml(&text)
+        if text.len() as u64 > self.max_xml_bytes {
+            return Err(too_large());
+        }
+        from_home_xml_limited(&text, self.max_elements)
     }
 }
 
@@ -83,11 +127,13 @@ impl Builder {
     /// The node at `p` on floor `fi`: an existing one within `tol`, or a new one.
     fn node(&mut self, fi: usize, p: Vec2, tol: f32) -> NodeId {
         let f = &mut self.floors[fi];
-        if let Some((id, _)) = f
+        let nearest = f
             .nodes
             .iter()
-            .find(|(_, q)| Vec2::from(**q).distance(p) < tol)
-        {
+            .map(|(id, q)| (id, Vec2::from(*q).distance(p)))
+            .filter(|(_, d)| *d < tol)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((id, _)) = nearest {
             return id.clone();
         }
         let id = NodeId(format!("n{}", f.nodes.len() + 1).into());
@@ -201,9 +247,15 @@ impl Builder {
         let Some(pts) = pts.filter(|p| p.len() >= 3) else {
             return self.report.skip("room-invalid");
         };
+        let thickest = self.floors[fi]
+            .walls
+            .iter()
+            .map(|w| w.thickness)
+            .fold(0.0f32, f32::max);
+        let tol = ROOM_SNAP_M + 0.75 * thickest;
         let mut boundary: Vec<NodeId> = Vec::new();
         for p in pts {
-            let id = self.node(fi, p, ROOM_SNAP_M);
+            let id = self.node(fi, p, tol);
             if boundary.last() != Some(&id) {
                 boundary.push(id);
             }
@@ -274,7 +326,8 @@ impl Builder {
                     self.element(c);
                 }
             }
-            "room" => self.room(n),
+            // rooms come in a second pass, after every wall exists
+            "room" => {}
             other => self.report.skip(other),
         }
     }
@@ -283,7 +336,10 @@ impl Builder {
     /// builds.
     fn repair(&mut self) {
         for fi in 0..self.floors.len() {
-            for _ in 0..10_000 {
+            let f = &self.floors[fi];
+            let budget =
+                f.walls.len() + f.walls.iter().map(|w| w.openings.len()).sum::<usize>() + 1;
+            for _ in 0..budget {
                 match build_floor_geometry(&self.floors[fi]) {
                     Ok(_) => break,
                     Err(GeometryError::InvalidOpening { id }) => {
@@ -304,7 +360,30 @@ impl Builder {
 
 /// Builds a house from the text of `Home.xml`.
 pub fn from_home_xml(text: &str) -> Result<Import, ImportError> {
-    let doc = roxmltree::Document::parse(text).map_err(|e| ImportError::Xml(e.to_string()))?;
+    from_home_xml_limited(text, MAX_ELEMENTS)
+}
+
+fn from_home_xml_limited(text: &str, max_elements: usize) -> Result<Import, ImportError> {
+    let opts = roxmltree::ParsingOptions {
+        allow_dtd: false,
+        nodes_limit: u32::try_from(max_elements.saturating_mul(4)).unwrap_or(u32::MAX),
+        ..roxmltree::ParsingOptions::default()
+    };
+    let doc = roxmltree::Document::parse_with_options(text, opts).map_err(|e| match e {
+        roxmltree::Error::NodesLimitReached => {
+            ImportError::TooLarge(format!("Home.xml has more than {max_elements} elements"))
+        }
+        e => ImportError::Xml(e.to_string()),
+    })?;
+    let elements = doc
+        .descendants()
+        .filter(roxmltree::Node::is_element)
+        .count();
+    if elements > max_elements {
+        return Err(ImportError::TooLarge(format!(
+            "Home.xml has more than {max_elements} elements"
+        )));
+    }
     let root = doc.root_element();
     let wall_height = finite_m(num(root, "wallHeight"))
         .filter(|h| *h > 0.0)
@@ -350,9 +429,13 @@ pub fn from_home_xml(text: &str) -> Result<Import, ImportError> {
         .children()
         .filter(roxmltree::Node::is_element)
         .collect();
-    // walls first, so openings and rooms find them
+    // walls and furniture in document order; rooms and openings afterwards, so they find
+    // every wall whatever order the file uses
     for n in &elements {
         b.element(*n);
+    }
+    for n in elements.iter().filter(|n| n.has_tag_name("room")) {
+        b.room(*n);
     }
     let mut openings = Vec::new();
     for n in &elements {

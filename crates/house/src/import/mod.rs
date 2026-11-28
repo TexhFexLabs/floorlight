@@ -51,6 +51,8 @@ pub enum ImportError {
     Xml(String),
     /// The file type has no importer.
     Unsupported(String),
+    /// The file is larger than the importer accepts.
+    TooLarge(String),
     Invalid(HouseError),
 }
 
@@ -63,6 +65,7 @@ impl fmt::Display for ImportError {
             ),
             Self::Xml(e) => write!(f, "Home.xml cannot be read: {e}"),
             Self::Unsupported(ext) => write!(f, "no importer for `{ext}` files"),
+            Self::TooLarge(why) => write!(f, "the file is too large to import: {why}"),
             Self::Invalid(e) => write!(f, "the imported house is invalid: {e}"),
         }
     }
