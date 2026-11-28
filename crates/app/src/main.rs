@@ -8,10 +8,11 @@ use floorlight_app::args::{Role, parse_args};
 use floorlight_app::credentials::load_credentials;
 use floorlight_app::io_thread::{IoConfig, IoThread, IoWake};
 use floorlight_app::paths::Paths;
-use floorlight_app::shell::{self, ProxyWaker, Scene, UserEvent};
+use floorlight_app::shell::{self, ProxyWaker, Scene, UiState, UserEvent};
 use floorlight_app::state::{AppState, house_bounds};
 use floorlight_core::{IN_PROC_CAPACITY, in_proc_pair};
 use floorlight_render::OrbitCamera;
+use floorlight_ui::{I18n, language_from_locale};
 use winit::event_loop::EventLoop;
 
 fn main() -> ExitCode {
@@ -98,5 +99,21 @@ fn run(start: Instant) -> Result<(), String> {
     };
 
     let state = AppState::new(OrbitCamera::framing(bounds));
-    shell::run(event_loop, state, client, Scene { house, geometry }, start)
+    shell::run(
+        event_loop,
+        state,
+        client,
+        Scene { house, geometry },
+        UiState::new(I18n::new(ui_language())),
+        start,
+    )
+}
+
+/// The UI language: `FLOORLIGHT_LANG`, else the POSIX locale (`LC_ALL`, `LC_MESSAGES`,
+/// `LANG`), else English. A settings override arrives with P6.1.1.
+fn ui_language() -> &'static str {
+    ["FLOORLIGHT_LANG", "LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
+        .map_or("en", |v| language_from_locale(&v))
 }

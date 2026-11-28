@@ -86,7 +86,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P1.6.4 | Headless snapshot tests | M |  |
 | ☑ | P1.6.5 | Camera and gestures | M | 👤 |
 | ☑ | P1.6.6 | Picking | S |  |
-| ☐ | P1.6.7 | egui integration, HUD and i18n foundation | S |  |
+| ☑ | P1.6.7 | egui integration, HUD and i18n foundation | S |  |
 | ☐ | P1.7.1 | Tap a lamp, see it in the next frame | M | 👤 🧪 |
 | ☐ | P1.7.2 | Allocation and soak checks | S |  |
 | ☐ | P1.7.3 | Phase 1 budget report | S | 👤 🧪 |

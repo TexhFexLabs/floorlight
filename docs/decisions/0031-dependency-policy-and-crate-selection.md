@@ -97,4 +97,9 @@ The level comes from `FLOORLIGHT_LOG` (`error`…`trace`, default `info`), so th
 
 Also first used in P1.6.1, already in SPEC §14: `winit` 0.30 with features `rwh_06`, `x11`, `wayland`, `wayland-dlopen`, `wayland-csd-adwaita-notitle` (client-side decorations without a font stack), and `wgpu` directly in `floorlight-app` for the surface.
 
+P1.6.7 adds `egui`, `egui-wgpu` and `egui-winit` 0.37 (SPEC §14) to the build for the first time:
+- `egui` with only `default_fonts`; `egui-wgpu` with default features off (no `winit` helper, no WebGL); `egui-winit` with only `wayland` and `x11` (no `clipboard`, `links` or `accesskit` until a text field or link needs them).
+- `deny.toml` gets a licence exception for `epaint_default_fonts` (`OFL-1.1`, `Ubuntu-font-1.0`): egui's bundled fonts, freely redistributable, needed to draw any text. Replacing them with a theme font is a phase 5 option (P5.3.1).
+- `fluent-bundle` 0.16 and `unic-langid` 0.9 (addendum 2) with default features off.
+
 Rejected: `env_logger` + `tracing-log` (two crates for the same job); writing a custom `tracing::Subscriber` (more code than the dependency saves).

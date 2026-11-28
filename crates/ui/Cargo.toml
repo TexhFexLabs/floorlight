@@ -13,6 +13,10 @@ floorlight-core.workspace = true
 floorlight-protocol.workspace = true
 floorlight-render.workspace = true
 glam = { workspace = true, features = ["std"] }
+egui = { workspace = true, features = ["default_fonts"] }
+fluent-bundle.workspace = true
+unic-langid.workspace = true
+tracing = { workspace = true, features = ["std"] }
 
 [lints]
 workspace = true
