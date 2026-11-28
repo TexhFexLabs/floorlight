@@ -15,6 +15,16 @@ pub const GRID_M: f32 = 0.10;
 /// Selection tolerance in logical pixels.
 pub const PICK_PX: f32 = 12.0;
 
+/// What the editor may change (ADR 0015).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EditorScope {
+    /// Desktop: everything.
+    #[default]
+    Full,
+    /// Touch and kiosk, behind the PIN: move and rotate objects, assign entities.
+    Touch,
+}
+
 /// What the editor viewport shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditorView {
@@ -70,6 +80,7 @@ pub struct Editor {
     pub picker: Option<picker::PickerState>,
     /// The house has edits that are not saved yet.
     pub dirty: bool,
+    pub scope: EditorScope,
 }
 
 /// The name prompt for a detected room.
@@ -126,6 +137,7 @@ impl Editor {
             strip_for: None,
             picker: None,
             dirty: false,
+            scope: EditorScope::Full,
         }
     }
 
@@ -388,6 +400,27 @@ impl Editor {
         }
     }
 
+    /// Whether the scope allows the edit: in touch mode only moving and rotating objects
+    /// (never resizing) and assigning entities.
+    pub fn allowed(&self, house: &House, cmd: &EditCommand) -> bool {
+        if self.scope == EditorScope::Full {
+            return true;
+        }
+        match cmd {
+            EditCommand::SetEntity { .. } => true,
+            EditCommand::SetObjectTransform {
+                floor, id, size, ..
+            } => house
+                .floors
+                .iter()
+                .find(|f| &f.id == floor)
+                .and_then(|f| f.objects.iter().find(|o| &o.id == id))
+                .is_some_and(|o| o.size == *size),
+            EditCommand::Batch(cmds) => cmds.iter().all(|c| self.allowed(house, c)),
+            _ => false,
+        }
+    }
+
     /// A double click in the plan: detects the room around the point and asks for its
     /// name, or reports the open wall ends.
     pub fn double_click_room(&mut self, house: &House, px: Vec2, viewport: Vec2) {
@@ -461,6 +494,11 @@ impl Editor {
     /// Applies an edit; on error the house is unchanged and `message` says why. Returns
     /// the floors to rebuild.
     pub fn apply(&mut self, house: &mut House, cmd: EditCommand) -> Option<Vec<FloorId>> {
+        if !self.allowed(house, &cmd) {
+            self.message =
+                Some(floorlight_house::edit::EditError::Refused("touch-scope".into()).to_string());
+            return None;
+        }
         match self.stack.apply(house, cmd) {
             Ok(floors) => {
                 self.message = None;

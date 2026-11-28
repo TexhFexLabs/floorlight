@@ -854,6 +854,7 @@ dependencies = [
  "floorlight-ui",
  "glam",
  "pollster",
+ "ring",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

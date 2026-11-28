@@ -27,6 +27,8 @@ pub struct Args {
     pub size: Option<(u32, u32)>,
     /// Extra PEM CA certificates for `wss://` (self-signed Home Assistant).
     pub ca_file: Option<PathBuf>,
+    /// Offer the PIN-protected touch editor (move objects, assign entities).
+    pub touch_editor: bool,
 }
 
 /// `ws://` or `wss://`, the only schemes the HA WebSocket API uses.
@@ -41,7 +43,8 @@ pub fn validate_ha_url(url: &str) -> Result<(), String> {
 }
 
 pub const USAGE: &str = "usage: floorlight [--house <file.ron>] [--ha-url <ws(s)://host:port/api/websocket>] \
-[--role standalone] [--bench idle|orbit|toggle|startup] [--size <W>x<H>] [--ca-file <ca.pem>]";
+[--role standalone] [--bench idle|orbit|toggle|startup] [--size <W>x<H>] [--ca-file <ca.pem>] \
+[--touch-editor]";
 
 /// Parses `1920x1080`.
 pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
@@ -94,6 +97,7 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--ca-file" => args.ca_file = Some(PathBuf::from(value("--ca-file")?)),
             "--size" => args.size = Some(parse_size(&value("--size")?)?),
+            "--touch-editor" => args.touch_editor = true,
             "-h" | "--help" => return Err(USAGE.to_string()),
             other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
         }
@@ -104,6 +108,13 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn touch_editor_flag() {
+        assert!(!parse_args(std::iter::empty()).unwrap().touch_editor);
+        let a = parse_args(["--touch-editor"].map(String::from).into_iter()).unwrap();
+        assert!(a.touch_editor);
+    }
 
     #[test]
     fn ca_file_flag_and_url_validation() {

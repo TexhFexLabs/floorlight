@@ -2,9 +2,12 @@
 
 pub mod args;
 pub mod bench;
+pub mod config;
 pub mod credentials;
 pub mod io_thread;
 pub mod mem;
 pub mod paths;
 pub mod shell;
 pub mod state;
+pub mod touch_lock;
+pub mod touch_ui;

@@ -169,3 +169,46 @@ fn edits_mark_the_house_unsaved() {
     e.undo(&mut h);
     assert!(e.dirty, "an undo is an unsaved change too");
 }
+
+#[test]
+fn touch_scope_allows_only_moving_and_assigning() {
+    use floorlight_house::edit::EntityTarget;
+    use floorlight_house::{Entity, ObjectId};
+    use floorlight_ui::editor::EditorScope;
+    let mut h = house();
+    let original = h.clone();
+    let mut e = Editor::new(&h, VP);
+    e.scope = EditorScope::Touch;
+    let wall = EditCommand::MoveNode {
+        floor: FloorId::from("eg"),
+        node: NodeId::from("n3"),
+        to: (5.2, 4.0),
+    };
+    assert_eq!(e.apply(&mut h, wall), None);
+    assert_eq!(e.message.as_deref(), Some("not allowed: touch-scope"));
+    assert_eq!(h, original);
+    // resizing is not allowed either
+    let resize = EditCommand::SetObjectTransform {
+        floor: FloorId::from("eg"),
+        id: ObjectId::from("sofa"),
+        pos: (2.0, 3.3, 0.0),
+        yaw: 0.0,
+        size: (3.0, 0.9, 0.8),
+    };
+    assert_eq!(e.apply(&mut h, resize), None);
+    // moving, rotating and assigning are
+    let mv = EditCommand::SetObjectTransform {
+        floor: FloorId::from("eg"),
+        id: ObjectId::from("sofa"),
+        pos: (2.5, 3.0, 0.0),
+        yaw: 90.0,
+        size: (2.2, 0.9, 0.8),
+    };
+    assert!(e.apply(&mut h, mv).is_some());
+    let assign = EditCommand::SetEntity {
+        floor: FloorId::from("eg"),
+        target: EntityTarget::Object(ObjectId::from("sofa")),
+        entity: Some(Entity("switch.x".into())),
+    };
+    assert!(e.apply(&mut h, assign).is_some());
+}

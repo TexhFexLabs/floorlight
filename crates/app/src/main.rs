@@ -143,7 +143,12 @@ fn run(start: Instant) -> Result<(), String> {
             path: house_path.clone(),
             backups: paths.backups_dir.clone(),
         },
-        UiState::new(I18n::new(ui_language())),
+        {
+            let mut ui = UiState::new(I18n::new(ui_language()));
+            ui.touch_editor = args.touch_editor;
+            ui.config_path = paths.config_file();
+            ui
+        },
         start,
     )
 }

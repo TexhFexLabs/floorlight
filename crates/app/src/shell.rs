@@ -102,6 +102,18 @@ pub struct UiState {
     pub blocked_hint: Option<(Vec2, Instant)>,
     /// A floor chosen in the switcher this frame (`Some(None)` = all floors).
     pub floor_request: Option<Option<usize>>,
+    /// Offer the PIN-protected touch editor (`--touch-editor`).
+    pub touch_editor: bool,
+    /// `config.toml` (the touch editor PIN lives there).
+    pub config_path: std::path::PathBuf,
+    /// The PIN pad is open with these digits.
+    pub pin_entry: Option<String>,
+    /// The PIN setup dialog is open with this text.
+    pub pin_setup: Option<String>,
+    /// What the touch widgets asked for this frame.
+    pub touch_request: Option<crate::touch_ui::TouchRequest>,
+    /// A short message (Fluent key) shown until the given time.
+    pub notice: Option<(&'static str, Instant)>,
     pub hud: DebugHud,
     pub stats: FrameStats,
     rss: RssSampler,
@@ -114,6 +126,12 @@ impl UiState {
             panel: None,
             blocked_hint: None,
             floor_request: None,
+            touch_editor: false,
+            config_path: std::path::PathBuf::new(),
+            pin_entry: None,
+            pin_setup: None,
+            touch_request: None,
+            notice: None,
             hud: DebugHud::default(),
             stats: FrameStats::new(),
             rss: RssSampler::default(),
@@ -152,6 +170,7 @@ pub struct Shell {
     /// Per-floor geometry; edits rebuild only the floors they touch.
     geometry: GeometryCache,
     modifiers: winit::keyboard::ModifiersState,
+    touch_lock: crate::touch_lock::TouchLock,
 }
 
 /// How long the "disconnected" hint stays after a blocked tap.
@@ -189,6 +208,7 @@ pub fn run(
         editor: None,
         geometry: GeometryCache::new(),
         modifiers: winit::keyboard::ModifiersState::empty(),
+        touch_lock: crate::touch_lock::TouchLock::default(),
     };
     if let Err(e) = shell.client.send(ClientMsg::Hello {
         version: PROTOCOL_VERSION,
@@ -446,6 +466,9 @@ impl Shell {
         for cmd in pending {
             self.apply_edit(cmd);
         }
+        if let Some(req) = self.ui.touch_request.take() {
+            self.touch_request(req, now_ms);
+        }
         if let Some(choice) = self.ui.floor_request.take() {
             if let Some(e) = &mut self.editor {
                 if let Some(i) = choice {
@@ -585,6 +608,85 @@ impl Shell {
         }
     }
 
+    /// Acts on what the touch widgets asked for.
+    fn touch_request(&mut self, req: crate::touch_ui::TouchRequest, now_ms: u64) {
+        use crate::config::DeviceConfig;
+        use crate::touch_lock::PinHash;
+        use crate::touch_ui::TouchRequest;
+        let notice = |ui: &mut UiState, key: &'static str| {
+            ui.notice = Some((key, Instant::now() + Duration::from_secs(3)));
+        };
+        let stored = || {
+            DeviceConfig::load(&self.ui.config_path)
+                .ok()
+                .and_then(|c| c.touch_pin().and_then(|p| p.parse::<PinHash>().ok()))
+        };
+        match req {
+            TouchRequest::OpenPad => {
+                if stored().is_some() {
+                    self.ui.pin_entry = Some(String::new());
+                } else {
+                    notice(&mut self.ui, "touch-pin-missing");
+                }
+            }
+            TouchRequest::Submit(pin) => match stored() {
+                Some(hash) if self.touch_lock.unlock(&hash, &pin, now_ms) => {
+                    self.ui.pin_entry = None;
+                    let vp = Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32)
+                        / self.scale as f32;
+                    self.state.request_entities(&self.client);
+                    let mut e = Editor::new(&self.scene.house, vp);
+                    e.scope = floorlight_ui::editor::EditorScope::Touch;
+                    self.editor = Some(e);
+                }
+                _ => {
+                    self.ui.pin_entry = Some(String::new());
+                    notice(&mut self.ui, "touch-pin-wrong");
+                }
+            },
+            TouchRequest::CancelPad => self.ui.pin_entry = None,
+            TouchRequest::SetPin(pin) => match PinHash::new(&pin) {
+                Ok(hash) => {
+                    let saved = DeviceConfig::load(&self.ui.config_path).and_then(|mut c| {
+                        c.set_touch_pin(Some(&hash.to_string()));
+                        c.save(&self.ui.config_path)
+                    });
+                    match saved {
+                        Ok(()) => {
+                            self.ui.pin_setup = None;
+                            notice(&mut self.ui, "touch-pin-saved");
+                        }
+                        Err(e) => {
+                            tracing::error!(error = %e, "saving the PIN failed");
+                            if let Some(ed) = &mut self.editor {
+                                ed.message = Some(e.to_string());
+                            }
+                        }
+                    }
+                }
+                Err(_) => notice(&mut self.ui, "touch-pin-bad"),
+            },
+            TouchRequest::CancelSetup => self.ui.pin_setup = None,
+        }
+        self.request_redraw();
+    }
+
+    /// Closes the touch editor once it has been idle for 2 minutes (saving its edits).
+    fn check_touch_lock(&mut self, now_ms: u64) {
+        let touch = self
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.scope == floorlight_ui::editor::EditorScope::Touch);
+        if touch && !self.touch_lock.is_unlocked(now_ms) {
+            if self.editor.as_ref().is_some_and(|e| e.dirty) {
+                self.save_house();
+            }
+            self.editor = None;
+            self.touch_lock.lock();
+            self.request_redraw();
+        }
+    }
+
     /// Writes the house atomically, keeping a backup of the previous version.
     fn save_house(&mut self) {
         let result = floorlight_house::io::save_with_backup(
@@ -647,6 +749,8 @@ impl Shell {
 
     fn pointer(&mut self, ev: PointerEvent) {
         let now_ms = self.now_ms();
+        self.check_touch_lock(now_ms);
+        self.touch_lock.on_input(now_ms);
         self.gesture_buf.clear();
         self.gestures.on_pointer(ev, now_ms, &mut self.gesture_buf);
         self.apply_gestures(now_ms);
@@ -719,6 +823,8 @@ impl ApplicationHandler<UserEvent> for Shell {
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
         if let StartCause::ResumeTimeReached { .. } = cause {
             let now_ms = self.now_ms();
+            // the touch editor locks itself after 2 minutes without input
+            self.check_touch_lock(now_ms);
             self.gesture_buf.clear();
             self.gestures.poll(now_ms, &mut self.gesture_buf);
             self.apply_gestures(now_ms);
@@ -892,6 +998,10 @@ impl ApplicationHandler<UserEvent> for Shell {
             u64::try_from(t.saturating_duration_since(self.start).as_millis()).unwrap_or(u64::MAX)
         });
         let wake = next_wake_ms(&[
+            self.editor
+                .as_ref()
+                .filter(|e| e.scope == floorlight_ui::editor::EditorScope::Touch)
+                .and_then(|_| self.touch_lock.next_lock_ms()),
             self.gestures.next_poll_ms(),
             self.state.replica.next_deadline_ms(),
             egui_ms,
@@ -992,11 +1102,20 @@ fn editor_gesture(
     (true, None)
 }
 
-/// The editor's top bar: tools, mode, the wall thickness and the last error.
-fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) {
+/// The editor's top bar: tools, mode, the wall thickness and the last error. Returns
+/// whether "Touch PIN" was clicked.
+fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> bool {
+    let mut touch_pin = false;
+    let full = e.scope == floorlight_ui::editor::EditorScope::Full;
     egui::Panel::top("editor-bar").show(root, |ui| {
         ui.horizontal(|ui| {
             ui.strong(i18n.t("editor-title"));
+            if !full {
+                if let Some(msg) = &e.message {
+                    ui.colored_label(egui::Color32::from_rgb(255, 120, 100), msg);
+                }
+                return;
+            }
             if e.dirty {
                 ui.label(egui::RichText::new(i18n.t("editor-unsaved")).italics())
                     .on_hover_text(i18n.t("editor-save-hint"));
@@ -1007,6 +1126,7 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) {
             ui.selectable_value(&mut e.tool, Tool::Window, i18n.t("editor-tool-window"));
             ui.selectable_value(&mut e.tool, Tool::Object, i18n.t("editor-tool-object"));
             ui.toggle_value(&mut e.floors_open, i18n.t("floors-title"));
+            touch_pin = ui.button(i18n.t("editor-touch-pin")).clicked();
             if e.tool == Tool::Wall {
                 ui.label(i18n.t("editor-thickness"));
                 ui.add(
@@ -1034,6 +1154,7 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) {
             }
         });
     });
+    touch_pin
 }
 
 /// egui never repaints by itself more often than this while idle (a tooltip fade, say).
@@ -1072,7 +1193,9 @@ fn draw_egui(
         connection_banner(root, &ui.i18n, connection);
         if let Some(e) = editor.as_mut() {
             let vp = root.max_rect().size();
-            editor_bar(root, &ui.i18n, e);
+            if editor_bar(root, &ui.i18n, e) {
+                ui.pin_setup = Some(String::new());
+            }
             e.show_room_prompt(root.ctx(), &ui.i18n);
             e.show_opening_form(root.ctx(), &ui.i18n, house);
             e.show_floors(root.ctx(), &ui.i18n, house);
@@ -1086,10 +1209,40 @@ fn draw_egui(
             if e.view == EditorView::Plan {
                 e.draw_plan(root, house, Vec2::new(vp.x, vp.y));
             }
-        } else if let Some(choice) =
-            floor_switcher(root.ctx(), &ui.i18n, house, app.active_floor(), true)
-        {
-            ui.floor_request = Some(choice);
+        } else {
+            if let Some(choice) =
+                floor_switcher(root.ctx(), &ui.i18n, house, app.active_floor(), true)
+            {
+                ui.floor_request = Some(choice);
+            }
+            if ui.touch_editor && ui.pin_entry.is_none() {
+                ui.touch_request = crate::touch_ui::edit_button(root.ctx(), &ui.i18n);
+            }
+        }
+        if let Some(entry) = &mut ui.pin_entry {
+            ui.touch_request =
+                crate::touch_ui::pin_pad(root.ctx(), &ui.i18n, entry).or(ui.touch_request.take());
+        }
+        if let Some(entry) = &mut ui.pin_setup {
+            ui.touch_request =
+                crate::touch_ui::pin_setup(root.ctx(), &ui.i18n, entry).or(ui.touch_request.take());
+        }
+        if let Some((key, until)) = ui.notice {
+            let now = Instant::now();
+            if now < until {
+                let text = ui.i18n.t(key);
+                egui::Area::new(egui::Id::unique("notice"))
+                    .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 56.0))
+                    .order(egui::Order::Tooltip)
+                    .show(root.ctx(), |area| {
+                        egui::Frame::popup(area.style()).show(area, |area| {
+                            area.label(text.as_ref());
+                        });
+                    });
+                root.ctx().request_repaint_after(until - now);
+            } else {
+                ui.notice = None;
+            }
         }
         if let Some(panel) = &mut ui.panel {
             let size = root.max_rect().size();
