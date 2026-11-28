@@ -85,9 +85,9 @@ pub fn flip_target(house: &floorlight_house::House) -> Option<String> {
     mock_entities(house)
         .into_iter()
         .map(|m| m.entity_id)
-        .filter(|id| id.starts_with("light.") || id.starts_with("switch."))
-        .filter(|id| Some(id) != tapped.as_ref())
-        .next_back()
+        .rfind(|id| {
+            (id.starts_with("light.") || id.starts_with("switch.")) && Some(id) != tapped.as_ref()
+        })
 }
 
 pub fn bench_dir(root: &Path, venue: &str) -> PathBuf {
