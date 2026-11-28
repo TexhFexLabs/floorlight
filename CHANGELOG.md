@@ -71,6 +71,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `OrbitCamera` with clamps and inertia; CPU ray–OBB picking (P1.6.2–P1.6.6).
 - `floorlight-ui`: pointer/touch gesture recognizer (tap, double tap, long press, orbit, pan,
   pinch, wheel) (P1.6.5).
+- Device kinds (phase 2, WP2.1): the `DeviceKind` trait and `DeviceRegistry` with the
+  `light`, `switch`, `contact`, `onoff` and display-only `generic` kinds; objects are drawn
+  as parts (lamp types ceiling, pendant, floor, table, spot, LED strip polyline, generic;
+  cylinders as a second instanced mesh); light colour from `rgb_color`, `hs_color` or
+  `color_temp_kelvin` with brightness as intensity (P2.1.1, P2.1.2).
+- Door leaves and window sashes swing (90°) or tilt (30°) from their contact sensor over
+  300 ms ease-out; idle returns to 0 frames (P2.1.3).
+- Long press or right click opens the detail panel (side panel in landscape, bottom sheet in
+  portrait) with only the light controls `supported_color_modes` allows; sliders send at most
+  one command per 100 ms and always the final value; a confirmation hook for future kinds
+  (P2.1.4, P2.1.5).
+- While disconnected, the scene is greyed out, taps and panels are locked with a hint, and a
+  pending slider value is dropped; reconnecting restores everything (P2.1.6).
+- `examples/houses/devices.ron` with one object per device kind.
+- House file: optional `Object.device`, `Object.points` and `View.home` (schema stays 1;
+  ADR 0013 addendum 1).
 
 ### Fixed
 
@@ -79,6 +95,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   entity's lamp stops glowing; `--ca-file` / `FLOORLIGHT_CA_FILE` for self-signed `wss://`;
   10 s auth-handshake timeout; RSS sampled only while the HUD is visible;
   `FLOORLIGHT_HA_URL` is validated like `--ha-url`.
+- Phase 1 review minors: the I/O thread resyncs the UI with a snapshot after a full queue
+  (M1); TLS with a custom CA is tested end to end against the mock HA (M4); the allocation
+  test covers entity deltas and a running door swing (M6); `budget-check` fails when a
+  budgeted scenario has no report (M7); workflow actions are pinned to commit SHAs (M10).
 
 ### Changed
 
@@ -91,5 +111,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ADR 0031 addendum 2: `futures-util` and `unic-langid` become direct dependencies (both already transitive).
 - ADR 0031 addendum 3: rustls with `ring`, tokio-tungstenite `__rustls-tls` (P1.4.4).
 - ADR 0031 addendum 4: `tracing-subscriber`; egui feature set and font licence exception (P1.6.1, P1.6.7).
+- ADR 0013 addendum 1: optional `Object.device`, `Object.points`, `View.home`.
+- ADR 0031 addendum 5: `rustls` in `floorlight-testkit` for the mock's `wss://` mode.
 - ADR 0035: texture limit 2048 for content, 4096 for window-sized targets.
 - ADR 0036: the zero-allocation rule covers floorlight's code; wgpu internals are measured and bounded by the soak.

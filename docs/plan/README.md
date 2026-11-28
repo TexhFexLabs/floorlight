@@ -37,6 +37,9 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 
 | To-do | PR | What to test / decide | Since |
 |---|---|---|---|
+| P2.1.2 | [#18](https://github.com/TexhFexLabs/floorlight/pull/18) | Lamp types look (snapshots `lamps_on`/`lamps_off`), colour fidelity | 2026-11-28 |
+| P2.1.3 | [#18](https://github.com/TexhFexLabs/floorlight/pull/18) | Door/window swing direction and 300 ms timing with a real contact | 2026-11-28 |
+| P2.1.5 | [#18](https://github.com/TexhFexLabs/floorlight/pull/18) | Detail panel usability at 800×480 and 1080×1920 against the real lamp | 2026-11-28 |
 
 ## Owner checkpoints (when you are needed)
 
@@ -99,7 +102,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P2.1.3 | Door and window swing animation | M | 👤 |
 | ☑ | P2.1.4 | Tap, long press and confirmation | S |  |
 | ☑ | P2.1.5 | Detail panel | M | 👤 |
-| ☐ | P2.1.6 | Disconnect user experience | S |  |
+| ☑ | P2.1.6 | Disconnect user experience | S |  |
 | ☐ | P2.2.1 | Editor mode, plan view and undo | M |  |
 | ☐ | P2.2.2 | Wall drawing tool | L | 👤 |
 | ☐ | P2.2.3 | Room detection | M |  |
