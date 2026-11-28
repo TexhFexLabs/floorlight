@@ -53,6 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on unbound sensors), `cargo xtask budget-check` compares reports with `budgets.toml`
   (absolute, relative to a `main` baseline, or report-only) and `cargo xtask size-check`
   guards the 40 MB binary budget; CI runs orbit and idle on lavapipe at 800 × 600 (P1.2.3).
+- ZimaBoard self-hosted runner guide (`docs/dev/zimaboard-runner.md`) and the `bench.yml`
+  workflow for absolute budgets on real Intel hardware, never on fork PRs (P1.1.6).
 - Redraw policy foundation: only entities bound to house objects (and connection changes)
   trigger a frame (P1.2.3).
 - `floorlight-render`: GPU context with Pi-capped limits, u16/u32 index and MSAA detection;

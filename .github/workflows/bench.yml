@@ -1,0 +1,44 @@
+name: Bench (ZimaBoard)
+
+# Absolute budgets on real Intel hardware (SPEC §7). Setup: docs/dev/zimaboard-runner.md.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: bench-zimaboard-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  WGPU_BACKEND: vulkan
+
+jobs:
+  zimaboard:
+    # Never run pull requests from forks on the self-hosted runner (SPEC §12).
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, linux, gpu-intel]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - run: cargo build --release -p floorlight-app
+      - run: cargo xtask size-check target/release/floorlight
+      - name: Scenarios
+        run: |
+          for s in startup orbit idle toggle; do
+            cargo xtask bench --scenario "$s" --venue zimaboard --size 1920x1080 --bin target/release/floorlight
+          done
+      - run: cargo xtask budget-check --venue zimaboard
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-zimaboard
+          path: target/bench/zimaboard
+          if-no-files-found: warn
