@@ -218,3 +218,22 @@ fn devices_example_parses() {
     assert!(h.views[0].home);
     build_geometry(&h).unwrap();
 }
+
+/// Phase 2 review C1: the viewer binds objects by id across floors, so object ids must be
+/// unique in the whole house, not just per floor.
+#[test]
+fn object_ids_are_unique_across_floors() {
+    let mut h = from_ron_str(&minimal_text()).unwrap();
+    let mut upper = h.floors[0].clone();
+    upper.id = FloorId::from("og");
+    upper.elevation = 2.6;
+    for w in &mut upper.walls {
+        w.openings.clear();
+    }
+    h.floors.push(upper);
+    let err = validate(&h).unwrap_err();
+    assert!(
+        matches!(&err, HouseError::Invalid { reason, .. } if reason.contains("duplicate object id")),
+        "{err}"
+    );
+}

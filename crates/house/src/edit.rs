@@ -319,10 +319,38 @@ pub fn library() -> Vec<ObjectKind> {
     out
 }
 
-/// A new object of `kind` at floor point `at` with its default size, height and a fresh
-/// id. Presence sensors get a 120° / 6 m field of view.
-pub fn new_object(floor: &Floor, kind: ObjectKind, at: (f32, f32)) -> crate::model::Object {
+/// A new object of `kind` at point `at` of floor `floor` (index) with its default size,
+/// height and an id that is fresh in the whole house. Presence sensors get a 120° / 6 m
+/// field of view.
+pub fn new_object(
+    house: &House,
+    floor: usize,
+    kind: ObjectKind,
+    at: (f32, f32),
+) -> crate::model::Object {
     use crate::model::{Fov, LampKind, SensorKind};
+    let used = |s: &str| {
+        house
+            .floors
+            .iter()
+            .flat_map(|f| &f.objects)
+            .any(|o| o.id.as_str() == s)
+    };
+    let id = ObjectId(next_id("o", used));
+    let Some(floor) = house.floors.get(floor) else {
+        return crate::model::Object {
+            id,
+            kind,
+            pos: (at.0, at.1, 0.0),
+            yaw: 0.0,
+            size: (0.5, 0.5, 0.5),
+            entity: None,
+            overlay: None,
+            fov: None,
+            device: None,
+            points: Vec::new(),
+        };
+    };
     let ceiling = floor.height;
     let (size, z) = match &kind {
         ObjectKind::Box => ((0.5, 0.5, 0.5), 0.0),
@@ -356,9 +384,7 @@ pub fn new_object(floor: &Floor, kind: ObjectKind, at: (f32, f32)) -> crate::mod
         range_m: 6.0,
     });
     crate::model::Object {
-        id: ObjectId(next_id("o", |s| {
-            floor.objects.iter().any(|o| o.id.as_str() == s)
-        })),
+        id,
         kind,
         pos: (at.0, at.1, z),
         yaw: 0.0,

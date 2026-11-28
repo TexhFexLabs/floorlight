@@ -25,7 +25,7 @@
 
 | ID | Finding | Where | Status |
 |---|---|---|---|
-| C1 | Object ids are unique per floor only, but the viewer keys bindings and picks by `ObjectId` across the house. Two floors with object `lamp1` bound to different lights: both taps toggle the upper lamp, and the ground lamp never lights. This is hit by placing objects on a second floor or importing a multi-level SH3D file. | `crates/app/src/state.rs` (`set_scene`, `binding_of`), `crates/house/src/edit.rs` (`new_object`), `crates/house/src/model.rs` (`validate`), `crates/house/src/import/sh3d.rs` | open |
+| C1 | Object ids are unique per floor only, but the viewer keys bindings and picks by `ObjectId` across the house. Two floors with object `lamp1` bound to different lights: both taps toggle the upper lamp, and the ground lamp never lights. This is hit by placing objects on a second floor or importing a multi-level SH3D file. | `crates/app/src/state.rs` (`set_scene`, `binding_of`), `crates/house/src/edit.rs` (`new_object`), `crates/house/src/model.rs` (`validate`), `crates/house/src/import/sh3d.rs` | fixed: object ids are validated house-wide; `new_object` and the SH3D importer number objects across the house; tests `object_ids_are_unique_across_floors`, `new_object_ids_are_unique_across_floors` |
 
 ### Important
 

@@ -245,8 +245,10 @@ impl Builder {
             .filter(|a| a.is_finite())
             .unwrap_or(0.0)
             .to_degrees();
+        // object ids are unique in the whole house
+        let n: usize = self.floors.iter().map(|f| f.objects.len()).sum();
         let f = &mut self.floors[fi];
-        let id = ObjectId(format!("o{}", f.objects.len() + 1).into());
+        let id = ObjectId(format!("o{}", n + 1).into());
         f.objects.push(Object {
             id,
             kind: ObjectKind::Box,

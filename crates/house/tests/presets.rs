@@ -68,10 +68,8 @@ fn library_covers_primitives_presets_lamps_and_sensors() {
     assert!(lib.contains(&ObjectKind::Preset("tv".into())));
     assert!(lib.contains(&ObjectKind::Lamp(LampKind::Spot)));
     assert!(lib.contains(&ObjectKind::Sensor(SensorKind::Presence)));
-    let f = &from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
-        .unwrap()
-        .floors[0];
-    let presence = new_object(f, ObjectKind::Sensor(SensorKind::Presence), (1.0, 1.0));
+    let h = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+    let presence = new_object(&h, 0, ObjectKind::Sensor(SensorKind::Presence), (1.0, 1.0));
     assert_eq!(
         presence.fov,
         Some(Fov {
@@ -80,11 +78,11 @@ fn library_covers_primitives_presets_lamps_and_sensors() {
         })
     );
     assert!(
-        new_object(f, ObjectKind::Sensor(SensorKind::Climate), (1.0, 1.0))
+        new_object(&h, 0, ObjectKind::Sensor(SensorKind::Climate), (1.0, 1.0))
             .fov
             .is_none()
     );
-    let sofa = new_object(f, ObjectKind::Preset("sofa".into()), (1.0, 2.0));
+    let sofa = new_object(&h, 0, ObjectKind::Preset("sofa".into()), (1.0, 2.0));
     assert_eq!(sofa.size, preset("sofa").unwrap().default_size);
     assert_ne!(sofa.id, ObjectId::from("sofa"), "a fresh id");
 }
@@ -95,7 +93,7 @@ fn add_transform_delete_object_with_undo() {
     let original = h.clone();
     let f = FloorId::from("eg");
     let mut s = EditStack::new(UNDO_DEPTH);
-    let tv = new_object(&h.floors[0], ObjectKind::Preset("tv".into()), (2.0, 0.3));
+    let tv = new_object(&h, 0, ObjectKind::Preset("tv".into()), (2.0, 0.3));
     let id = tv.id.clone();
     s.apply(
         &mut h,
@@ -192,5 +190,25 @@ fn set_entity_roundtrips_through_ron() {
             .unwrap()
             .entity
             .is_none()
+    );
+}
+
+/// Phase 2 review C1: a new object's id is fresh in the whole house.
+#[test]
+fn new_object_ids_are_unique_across_floors() {
+    let mut h = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+    let mut upper = h.floors[0].clone();
+    upper.id = FloorId::from("og");
+    upper.objects.clear();
+    for w in &mut upper.walls {
+        w.openings.clear();
+    }
+    h.floors.push(upper);
+    h.floors[0].objects[0].id = ObjectId::from("o1");
+    let o = new_object(&h, 1, ObjectKind::Box, (1.0, 1.0));
+    assert_ne!(
+        o.id,
+        ObjectId::from("o1"),
+        "o1 is taken on the ground floor"
     );
 }
