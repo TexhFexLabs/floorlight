@@ -51,6 +51,7 @@ postcard = { version = "1.2.0", default-features = false }
 
 # Infra
 tracing = { version = "0.1.44", default-features = false }
+tracing-subscriber = { version = "=0.3.20", default-features = false }
 thiserror = { version = "2.0.21", default-features = false }
 anyhow = { version = "1.0.105" }
 etcetera = { version = "0.11.0" }
@@ -59,8 +60,8 @@ etcetera = { version = "0.11.0" }
 earcut = { version = "0.4.12", default-features = false }
 
 # i18n
-fluent-bundle = { version = "0.16.0" }
-unic-langid = { version = "0.9.6" }
+fluent-bundle = { version = "=0.16.0", default-features = false }
+unic-langid = { version = "0.9.6", default-features = false }
 
 # Test (dev-dependencies only)
 proptest = { version = "1.12.0" }

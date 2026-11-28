@@ -98,6 +98,75 @@ pub fn surface_action(size: (u32, u32), last: (u32, u32)) -> SurfaceAction {
     }
 }
 
+/// The result of acquiring the next surface texture, without the texture itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AcquireStatus {
+    Success,
+    Suboptimal,
+    Timeout,
+    Occluded,
+    Outdated,
+    Lost,
+    Validation,
+}
+
+/// What the shell does after acquiring a surface texture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AcquireAction {
+    /// Draw and present.
+    Draw,
+    /// Draw and present, then reconfigure for the next frame.
+    DrawThenReconfigure,
+    /// Reconfigure the surface and request one more redraw.
+    Reconfigure,
+    /// Recreate the surface from the window, configure it and request one more redraw.
+    Recreate,
+    /// Skip this frame; a later event (resize, un-occlude, input) brings the next one.
+    Skip,
+}
+
+/// At most this many redraws in a row are requested to recover the surface; then the
+/// shell waits for the next event instead of busy-looping (review focus 5).
+pub const MAX_SURFACE_RETRIES: u32 = 3;
+
+/// Maps an acquire result to an action. `retries` counts recovery redraws in a row.
+pub fn acquire_action(status: AcquireStatus, retries: u32) -> AcquireAction {
+    let recover = |a| {
+        if retries >= MAX_SURFACE_RETRIES {
+            AcquireAction::Skip
+        } else {
+            a
+        }
+    };
+    match status {
+        AcquireStatus::Success => AcquireAction::Draw,
+        AcquireStatus::Suboptimal => AcquireAction::DrawThenReconfigure,
+        AcquireStatus::Outdated => recover(AcquireAction::Reconfigure),
+        AcquireStatus::Lost => recover(AcquireAction::Recreate),
+        AcquireStatus::Timeout | AcquireStatus::Occluded | AcquireStatus::Validation => {
+            AcquireAction::Skip
+        }
+    }
+}
+
+/// The earliest of the optional deadlines (gesture long-press poll, command timeout):
+/// the time the event loop must wake up without any input. `None` = sleep until an event.
+pub fn next_wake_ms(deadlines: &[Option<u64>]) -> Option<u64> {
+    deadlines.iter().flatten().copied().min()
+}
+
+/// The bounding box of all floors: every wall node from floor elevation to ceiling.
+pub fn house_bounds(house: &floorlight_house::House) -> Option<floorlight_render::Aabb> {
+    floorlight_render::Aabb::of_points(house.floors.iter().flat_map(|f| {
+        f.nodes.values().flat_map(move |&(x, y)| {
+            [
+                glam::Vec3::new(x, y, f.elevation),
+                glam::Vec3::new(x, y, f.elevation + f.height),
+            ]
+        })
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -180,6 +249,41 @@ mod tests {
         ));
         assert!(app.on_gesture(Gesture::Pan(Vec2::new(5.0, 0.0)), VP, &c, 0));
         assert!(!app.on_gesture(Gesture::Tap(VP * 0.5), VP, &c, 0));
+    }
+
+    #[test]
+    fn surface_errors_recover_without_busy_loop() {
+        use AcquireAction as A;
+        use AcquireStatus as S;
+        assert_eq!(acquire_action(S::Success, 0), A::Draw);
+        assert_eq!(acquire_action(S::Suboptimal, 0), A::DrawThenReconfigure);
+        assert_eq!(acquire_action(S::Outdated, 0), A::Reconfigure);
+        assert_eq!(acquire_action(S::Lost, 0), A::Recreate);
+        assert_eq!(acquire_action(S::Timeout, 0), A::Skip);
+        assert_eq!(acquire_action(S::Occluded, 0), A::Skip);
+        assert_eq!(acquire_action(S::Validation, 0), A::Skip);
+        assert_eq!(
+            acquire_action(S::Outdated, MAX_SURFACE_RETRIES),
+            A::Skip,
+            "give up after a few retries instead of spinning"
+        );
+        assert_eq!(acquire_action(S::Lost, MAX_SURFACE_RETRIES), A::Skip);
+    }
+
+    #[test]
+    fn next_wake_is_the_earliest_deadline() {
+        assert_eq!(next_wake_ms(&[None, None]), None);
+        assert_eq!(next_wake_ms(&[Some(500), None, Some(120)]), Some(120));
+    }
+
+    #[test]
+    fn bounds_cover_all_floors() {
+        let house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let b = house_bounds(&house).unwrap();
+        assert_eq!(b.min, Vec3::new(0.0, 0.0, 0.0));
+        assert_eq!(b.max, Vec3::new(5.0, 4.0, 2.6));
     }
 
     #[test]

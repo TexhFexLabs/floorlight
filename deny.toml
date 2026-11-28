@@ -28,6 +28,12 @@ allow = [
 crate = "webpki-root-certs"
 allow = ["CDLA-Permissive-2.0"]
 
+# egui's bundled fonts (Hack, Ubuntu-Light, Noto emoji); needed to draw any text.
+# ADR 0031 addendum 4.
+[[licenses.exceptions]]
+crate = "epaint_default_fonts"
+allow = ["OFL-1.1", "Ubuntu-font-1.0"]
+
 [licenses.private]
 ignore = true
 

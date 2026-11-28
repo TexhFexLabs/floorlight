@@ -1,0 +1,664 @@
+//! The winit shell: window, surface and the render-on-demand loop around [`AppState`].
+//!
+//! A frame is requested only when
+//! - server messages changed something visible,
+//! - a gesture moved the camera,
+//! - the previous frame is still animating (inertia), or
+//! - the window was resized, exposed or its surface had to be recovered.
+//!
+//! Otherwise the loop sleeps in `ControlFlow::Wait` (or `WaitUntil` for the next
+//! long-press poll or command timeout), so idle means zero frames.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use floorlight_core::{ClientEnd, FrameStats, StartupMarks, Waker};
+use floorlight_house::{House, HouseGeometry};
+use floorlight_protocol::{ClientMsg, ConnectionState, PROTOCOL_VERSION};
+use floorlight_render::{
+    GpuContext, GpuOptions, MAX_ASSET_TEXTURE, Palette, Renderer, fit_surface,
+    gpu::create_instance, object_instances, object_model,
+};
+use floorlight_ui::{
+    DebugHud, GestureRecognizer, I18n, PointerButton, PointerEvent, connection_banner,
+};
+use glam::Vec2;
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::event::{
+    ElementState, MouseButton, MouseScrollDelta, StartCause, TouchPhase, WindowEvent,
+};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::keyboard::{Key, NamedKey};
+use winit::window::{Window, WindowId};
+
+use crate::mem::RssSampler;
+
+use crate::state::{
+    AcquireAction, AcquireStatus, AppState, SurfaceAction, acquire_action, next_wake_ms,
+    surface_action,
+};
+
+/// Events the I/O side sends into the winit loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserEvent {
+    /// Server messages are waiting in the [`ClientEnd`].
+    Wake,
+}
+
+/// The client-side [`Waker`]: one `Wake` user event per non-empty batch.
+pub struct ProxyWaker(EventLoopProxy<UserEvent>);
+
+impl ProxyWaker {
+    pub fn new(proxy: EventLoopProxy<UserEvent>) -> Arc<Self> {
+        Arc::new(Self(proxy))
+    }
+}
+
+impl Waker for ProxyWaker {
+    fn wake(&self) {
+        // Fails only when the loop has exited; nothing is left to wake then.
+        let _ = self.0.send_event(UserEvent::Wake);
+    }
+}
+
+/// The house the shell shows, already turned into geometry.
+pub struct Scene {
+    pub house: House,
+    pub geometry: HouseGeometry,
+}
+
+struct Gfx {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    gpu: GpuContext,
+    renderer: Renderer,
+    egui: EguiLayer,
+}
+
+/// egui on top of the 3D pass: input state, context and its wgpu renderer.
+struct EguiLayer {
+    ctx: egui::Context,
+    input: egui_winit::State,
+    renderer: egui_wgpu::Renderer,
+}
+
+/// What the 2D layer shows; owned by the shell, read by the egui pass.
+pub struct UiState {
+    pub i18n: I18n,
+    pub hud: DebugHud,
+    pub stats: FrameStats,
+    rss: RssSampler,
+}
+
+impl UiState {
+    pub fn new(i18n: I18n) -> Self {
+        Self {
+            i18n,
+            hud: DebugHud::default(),
+            stats: FrameStats::new(),
+            rss: RssSampler::default(),
+        }
+    }
+}
+
+pub struct Shell {
+    state: AppState,
+    client: ClientEnd,
+    scene: Scene,
+    gfx: Option<Gfx>,
+    gestures: GestureRecognizer,
+    gesture_buf: Vec<floorlight_ui::Gesture>,
+    start: Instant,
+    marks: StartupMarks,
+    /// Logical cursor position (mouse).
+    cursor: Vec2,
+    scale: f64,
+    /// Physical window size (the surface may be smaller, see `fit_surface`).
+    window_size: (u32, u32),
+    /// Minimised: no surface work until a non-zero resize.
+    suspended: bool,
+    /// The last frame asked for another one (inertia).
+    animating: bool,
+    last_frame: Option<Instant>,
+    surface_retries: u32,
+    ui: UiState,
+    /// egui asked for a repaint at this time (animations, tooltips).
+    egui_repaint_at: Option<Instant>,
+    fatal: Option<String>,
+}
+
+/// Runs the shell until the window closes.
+pub fn run(
+    event_loop: EventLoop<UserEvent>,
+    state: AppState,
+    client: ClientEnd,
+    scene: Scene,
+    ui: UiState,
+    start: Instant,
+) -> Result<(), String> {
+    let mut shell = Shell {
+        state,
+        client,
+        scene,
+        gfx: None,
+        gestures: GestureRecognizer::new(),
+        gesture_buf: Vec::with_capacity(8),
+        start,
+        marks: StartupMarks::new(0),
+        cursor: Vec2::ZERO,
+        scale: 1.0,
+        window_size: (0, 0),
+        suspended: false,
+        animating: false,
+        last_frame: None,
+        surface_retries: 0,
+        ui,
+        egui_repaint_at: None,
+        fatal: None,
+    };
+    if let Err(e) = shell.client.send(ClientMsg::Hello {
+        version: PROTOCOL_VERSION,
+    }) {
+        tracing::warn!(error = %e, "cannot greet the core");
+    }
+    event_loop
+        .run_app(&mut shell)
+        .map_err(|e| format!("event loop failed: {e}"))?;
+    match shell.fatal {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+impl Shell {
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn request_redraw(&self) {
+        if let Some(g) = &self.gfx
+            && !self.suspended
+        {
+            g.window.request_redraw();
+        }
+    }
+
+    fn init_gfx(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+        let attrs = Window::default_attributes()
+            .with_title("floorlight")
+            .with_inner_size(LogicalSize::new(1280.0, 800.0));
+        let window = Arc::new(
+            event_loop
+                .create_window(attrs)
+                .map_err(|e| format!("cannot create the window: {e}"))?,
+        );
+        let instance = create_instance(
+            wgpu::Backends::PRIMARY,
+            Some(Box::new(event_loop.owned_display_handle())),
+        );
+        let surface = instance
+            .create_surface(window.clone())
+            .map_err(|e| format!("cannot create the surface: {e}"))?;
+        let gpu = block_on(GpuContext::with_instance(
+            instance,
+            GpuOptions::default(),
+            Some(&surface),
+        ))
+        .map_err(|e| e.to_string())?;
+        let size = window.inner_size();
+        self.window_size = (size.width, size.height);
+        self.scale = window.scale_factor();
+        let max = gpu.device.limits().max_texture_dimension_2d;
+        let (fw, fh) = fit_surface((size.width, size.height), max);
+        let caps = surface.get_capabilities(&gpu.adapter);
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: gpu.color_format,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+            width: fw.max(1),
+            height: fh.max(1),
+            present_mode: wgpu::PresentMode::AutoVsync,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: caps
+                .alpha_modes
+                .first()
+                .copied()
+                .unwrap_or(wgpu::CompositeAlphaMode::Auto),
+            view_formats: vec![],
+        };
+        if size.width > 0 && size.height > 0 {
+            surface.configure(&gpu.device, &config);
+        } else {
+            self.suspended = true;
+        }
+        let palette = Palette::blueprint_dark_placeholder();
+        let mut renderer = Renderer::new(
+            &gpu,
+            gpu.color_format,
+            (config.width, config.height),
+            palette,
+        );
+        let objects = object_instances(&self.scene.house, renderer.palette());
+        renderer.set_house(&gpu, &self.scene.geometry, &objects);
+        let picks: Vec<_> = self
+            .scene
+            .house
+            .floors
+            .iter()
+            .flat_map(|f| {
+                f.objects.iter().map(|o| {
+                    (
+                        o.id.clone(),
+                        object_model(o.pos, o.yaw, o.size, f.elevation),
+                    )
+                })
+            })
+            .collect();
+        self.state.picks.set(&picks);
+        let ctx = egui::Context::default();
+        ctx.set_visuals(egui::Visuals::dark());
+        let input = egui_winit::State::new(
+            ctx.clone(),
+            egui::ViewportId::ROOT,
+            event_loop,
+            Some(window.scale_factor() as f32),
+            None,
+            Some(MAX_ASSET_TEXTURE as usize),
+        );
+        let egui_renderer = egui_wgpu::Renderer::new(
+            &gpu.device,
+            gpu.color_format,
+            egui_wgpu::RendererOptions::default(),
+        );
+        self.gfx = Some(Gfx {
+            window,
+            surface,
+            config,
+            gpu,
+            renderer,
+            egui: EguiLayer {
+                ctx,
+                input,
+                renderer: egui_renderer,
+            },
+        });
+        self.request_redraw();
+        Ok(())
+    }
+
+    fn resize(&mut self, size: PhysicalSize<u32>) {
+        let Some(g) = &mut self.gfx else { return };
+        self.window_size = (size.width, size.height);
+        let last = (g.config.width, g.config.height);
+        let max = g.gpu.device.limits().max_texture_dimension_2d;
+        let now = fit_surface((size.width, size.height), max);
+        match surface_action(now, if self.suspended { (0, 0) } else { last }) {
+            SurfaceAction::Suspend => self.suspended = true,
+            SurfaceAction::Keep => {}
+            SurfaceAction::Reconfigure((w, h)) => {
+                self.suspended = false;
+                g.config.width = w;
+                g.config.height = h;
+                g.surface.configure(&g.gpu.device, &g.config);
+                g.renderer.resize(&g.gpu, (w, h));
+                g.window.request_redraw();
+            }
+        }
+    }
+
+    fn redraw(&mut self) {
+        if self.suspended {
+            return;
+        }
+        let now = Instant::now();
+        // After an idle pause the first frame advances time by one nominal frame, not by
+        // the length of the pause (inertia would jump otherwise).
+        let dt_ms = match self.last_frame {
+            Some(t) if self.animating => (now - t).as_secs_f32() * 1000.0,
+            _ => 1000.0 / 60.0,
+        }
+        .min(100.0);
+        self.last_frame = Some(now);
+        let now_ms = self.now_ms();
+        let needs = self.state.frame(now_ms, dt_ms);
+        self.animating = needs.keep_animating;
+
+        let Some(g) = &mut self.gfx else { return };
+        let (status, texture) = match g.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t) => (AcquireStatus::Success, Some(t)),
+            wgpu::CurrentSurfaceTexture::Suboptimal(t) => (AcquireStatus::Suboptimal, Some(t)),
+            wgpu::CurrentSurfaceTexture::Timeout => (AcquireStatus::Timeout, None),
+            wgpu::CurrentSurfaceTexture::Occluded => (AcquireStatus::Occluded, None),
+            wgpu::CurrentSurfaceTexture::Outdated => (AcquireStatus::Outdated, None),
+            wgpu::CurrentSurfaceTexture::Lost => (AcquireStatus::Lost, None),
+            wgpu::CurrentSurfaceTexture::Validation => (AcquireStatus::Validation, None),
+        };
+        match (acquire_action(status, self.surface_retries), texture) {
+            (AcquireAction::Draw | AcquireAction::DrawThenReconfigure, Some(frame)) => {
+                self.surface_retries = 0;
+                let view = frame
+                    .texture
+                    .create_view(&wgpu::TextureViewDescriptor::default());
+                let camera = self.state.camera.uniform((g.config.width, g.config.height));
+                let scene = g.renderer.render(&g.gpu, &view, &camera);
+                let (egui_cmds, repaint) = draw_egui(
+                    g,
+                    &view,
+                    &mut self.ui,
+                    self.state.replica.connection(),
+                    self.window_size,
+                );
+                g.gpu.queue.submit(std::iter::once(scene).chain(egui_cmds));
+                self.egui_repaint_at = repaint.map(|d| now + d);
+                g.window.pre_present_notify();
+                g.gpu.queue.present(frame);
+                if status == AcquireStatus::Suboptimal {
+                    g.surface.configure(&g.gpu.device, &g.config);
+                }
+                if self.marks.startup_ms().is_none() {
+                    let us = u64::try_from(self.start.elapsed().as_micros()).unwrap_or(u64::MAX);
+                    self.marks.mark_first_frame(us);
+                    tracing::info!(ms = self.marks.startup_ms(), "first frame presented");
+                }
+                self.ui
+                    .stats
+                    .record_ms(now.elapsed().as_secs_f32() * 1000.0);
+                if self.animating || self.egui_repaint_at.is_some_and(|t| t <= Instant::now()) {
+                    self.egui_repaint_at = None;
+                    g.window.request_redraw();
+                }
+            }
+            (AcquireAction::Reconfigure, _) => {
+                self.surface_retries += 1;
+                g.surface.configure(&g.gpu.device, &g.config);
+                g.window.request_redraw();
+            }
+            (AcquireAction::Recreate, _) => {
+                self.surface_retries += 1;
+                match g.gpu.instance.create_surface(g.window.clone()) {
+                    Ok(s) => {
+                        g.surface = s;
+                        g.surface.configure(&g.gpu.device, &g.config);
+                        g.window.request_redraw();
+                    }
+                    Err(e) => tracing::error!(error = %e, "cannot recreate the surface"),
+                }
+            }
+            (action, _) => {
+                tracing::debug!(?status, ?action, "frame skipped");
+            }
+        }
+    }
+
+    fn pointer(&mut self, ev: PointerEvent) {
+        let now_ms = self.now_ms();
+        self.gesture_buf.clear();
+        self.gestures.on_pointer(ev, now_ms, &mut self.gesture_buf);
+        self.apply_gestures(now_ms);
+    }
+
+    fn apply_gestures(&mut self, now_ms: u64) {
+        if self.gfx.is_none() {
+            return;
+        }
+        // gestures and the camera work in logical window pixels, whatever the surface size
+        let viewport =
+            Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32) / self.scale as f32;
+        let mut redraw = false;
+        for i in 0..self.gesture_buf.len() {
+            let gesture = self.gesture_buf[i];
+            redraw |= self
+                .state
+                .on_gesture(gesture, viewport, &self.client, now_ms);
+        }
+        if redraw {
+            self.request_redraw();
+        }
+    }
+
+    fn logical(&self, p: PhysicalPosition<f64>) -> Vec2 {
+        Vec2::new((p.x / self.scale) as f32, (p.y / self.scale) as f32)
+    }
+}
+
+impl ApplicationHandler<UserEvent> for Shell {
+    fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+        if let StartCause::ResumeTimeReached { .. } = cause {
+            let now_ms = self.now_ms();
+            self.gesture_buf.clear();
+            self.gestures.poll(now_ms, &mut self.gesture_buf);
+            self.apply_gestures(now_ms);
+            let egui_due = self.egui_repaint_at.is_some_and(|t| t <= Instant::now());
+            if egui_due
+                || self
+                    .state
+                    .replica
+                    .next_deadline_ms()
+                    .is_some_and(|d| d <= now_ms)
+            {
+                self.egui_repaint_at = None;
+                // a pending command timed out: the next frame shows the revert
+                self.request_redraw();
+            }
+        }
+        let _ = event_loop;
+    }
+
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.gfx.is_some() {
+            return;
+        }
+        if let Err(e) = self.init_gfx(event_loop) {
+            tracing::error!(error = %e, "graphics setup failed");
+            self.fatal = Some(e);
+            event_loop.exit();
+        }
+    }
+
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
+        match event {
+            UserEvent::Wake => {
+                if self.state.on_server_msgs(&self.client, self.now_ms()) {
+                    self.request_redraw();
+                }
+            }
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let consumed = match &mut self.gfx {
+            Some(g) if !matches!(event, WindowEvent::RedrawRequested) => {
+                let r = g.egui.input.on_window_event(&g.window, &event);
+                if r.repaint {
+                    g.window.request_redraw();
+                }
+                r.consumed
+            }
+            _ => false,
+        };
+        if let WindowEvent::KeyboardInput { event: key, .. } = &event
+            && key.state == ElementState::Pressed
+            && !key.repeat
+            && key.logical_key == Key::Named(NamedKey::F3)
+        {
+            self.ui.hud.visible = !self.ui.hud.visible;
+            self.request_redraw();
+            return;
+        }
+        if consumed
+            && matches!(
+                event,
+                WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::Touch(_)
+            )
+        {
+            return;
+        }
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(size) => self.resize(size),
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => self.scale = scale_factor,
+            WindowEvent::Occluded(false) => self.request_redraw(),
+            WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = self.logical(position);
+                self.pointer(PointerEvent::Move {
+                    id: 0,
+                    pos: self.cursor,
+                });
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let button = match button {
+                    MouseButton::Left => PointerButton::Primary,
+                    MouseButton::Right => PointerButton::Secondary,
+                    MouseButton::Middle => PointerButton::Middle,
+                    _ => return,
+                };
+                let pos = self.cursor;
+                self.pointer(match state {
+                    ElementState::Pressed => PointerEvent::Down { id: 0, pos, button },
+                    ElementState::Released => PointerEvent::Up { id: 0, pos },
+                });
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let delta = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    // trackpads: ~ 50 logical px per wheel step
+                    MouseScrollDelta::PixelDelta(p) => (p.y / self.scale) as f32 / 50.0,
+                };
+                if delta != 0.0 {
+                    let pos = self.cursor;
+                    self.pointer(PointerEvent::Wheel { delta, pos });
+                }
+            }
+            WindowEvent::Touch(t) => {
+                // touch ids are offset so they never collide with the mouse pointer (0)
+                let id = t.id + 1;
+                let pos = self.logical(t.location);
+                self.pointer(match t.phase {
+                    TouchPhase::Started => PointerEvent::Down {
+                        id,
+                        pos,
+                        button: PointerButton::Touch,
+                    },
+                    TouchPhase::Moved => PointerEvent::Move { id, pos },
+                    TouchPhase::Ended => PointerEvent::Up { id, pos },
+                    TouchPhase::Cancelled => PointerEvent::Cancel { id },
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let egui_ms = self.egui_repaint_at.map(|t| {
+            u64::try_from(t.saturating_duration_since(self.start).as_millis()).unwrap_or(u64::MAX)
+        });
+        let wake = next_wake_ms(&[
+            self.gestures.next_poll_ms(),
+            self.state.replica.next_deadline_ms(),
+            egui_ms,
+        ]);
+        event_loop.set_control_flow(match wake {
+            Some(ms) => ControlFlow::WaitUntil(self.start + Duration::from_millis(ms)),
+            None => ControlFlow::Wait,
+        });
+    }
+}
+
+/// egui never repaints by itself more often than this while idle (a tooltip fade, say).
+const MAX_EGUI_REPAINT_DELAY: Duration = Duration::from_secs(5);
+
+/// Runs and paints the 2D layer onto `view` (after the 3D pass, `LoadOp::Load`).
+/// Returns the command buffers and when egui wants the next repaint, if soon.
+fn draw_egui(
+    g: &mut Gfx,
+    view: &wgpu::TextureView,
+    ui: &mut UiState,
+    connection: ConnectionState,
+    window_size: (u32, u32),
+) -> (Vec<wgpu::CommandBuffer>, Option<Duration>) {
+    let raw = g.egui.input.take_egui_input(&g.window);
+    let rss = ui.rss.sample(Instant::now());
+    let gpu_bytes = g.gpu.mem.total();
+    let full = g.egui.ctx.run_ui(raw, |root| {
+        connection_banner(root, &ui.i18n, connection);
+        ui.hud.show(root.ctx(), &ui.i18n, &ui.stats, rss, gpu_bytes);
+    });
+    g.egui
+        .input
+        .handle_platform_output(&g.window, full.platform_output);
+    let primitives = g.egui.ctx.tessellate(full.shapes, full.pixels_per_point);
+    // the surface may be smaller than the window (fit_surface): scale points to it
+    let surface_scale = if window_size.0 > 0 {
+        g.config.width as f32 / window_size.0 as f32
+    } else {
+        1.0
+    };
+    let screen = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: [g.config.width, g.config.height],
+        pixels_per_point: full.pixels_per_point * surface_scale,
+    };
+    for (id, deltas) in &full.textures_delta.set {
+        for delta in deltas {
+            g.egui
+                .renderer
+                .update_texture(&g.gpu.device, &g.gpu.queue, *id, delta);
+        }
+    }
+    let mut encoder = g
+        .gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("egui"),
+        });
+    let mut cmds = g.egui.renderer.update_buffers(
+        &g.gpu.device,
+        &g.gpu.queue,
+        &mut encoder,
+        &primitives,
+        &screen,
+    );
+    {
+        let mut pass = encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("egui"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            })
+            .forget_lifetime();
+        g.egui.renderer.render(&mut pass, &primitives, &screen);
+    }
+    for id in &full.textures_delta.free {
+        g.egui.renderer.free_texture(id);
+    }
+    cmds.push(encoder.finish());
+    let repaint = full
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .map(|v| v.repaint_delay)
+        .filter(|d| *d <= MAX_EGUI_REPAINT_DELAY);
+    (cmds, repaint)
+}
+
+/// Blocks on a future that resolves without an async runtime's I/O (wgpu setup).
+fn block_on<F: std::future::Future>(f: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a bare current-thread runtime always builds")
+        .block_on(f)
+}

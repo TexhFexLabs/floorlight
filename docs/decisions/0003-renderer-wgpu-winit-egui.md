@@ -14,7 +14,7 @@ floorlight needs a light 3D renderer plus 2D UI in one window. It has to run on 
 ## Decision
 - [P] **Render on demand.** A frame is drawn only on a state change, on input, or while an animation runs (inertia, wall cutaway, door swing, floor switch). The redraw policy under live HA traffic is in 0006.
 - [C] Pi limits apply on every platform:
-  - limits come from `adapter.limits()`, capped to V3D values (≤ 2048 textures, ≤ 15 inter-stage variables)
+  - limits come from `adapter.limits()`, capped to V3D values (≤ 2048 textures, ≤ 15 inter-stage variables) — *texture clause superseded by [0035](0035-texture-limit-for-window-sized-targets.md): 2048 for content textures, 4096 for window-sized targets*
   - u16 indices unless `FULL_DRAW_INDEX_UINT32` is present
   - manual adapter choice, with a GL fallback
 - [C] Backend defaults: GLES on Pi 4, Vulkan on Pi 5, Metal on macOS, WebGPU→WebGL2 on the web.

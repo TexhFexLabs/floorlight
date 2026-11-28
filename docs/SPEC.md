@@ -278,7 +278,7 @@ client:      UI replica ⇄ (WebSocket) ⇄ remote Hub ⇄ Core ⇄ HA
 ### 8.4 Rendering [P/C]
 
 - wgpu with **Pi limits enforced on every platform**:
-  - limits come from `adapter.limits()`, capped to V3D values (≤ 2048 textures, ≤ 15 inter-stage variables)
+  - limits come from `adapter.limits()`, capped to V3D values (content textures ≤ 2048, window-sized targets ≤ 4096 per ADR 0035, ≤ 15 inter-stage variables)
   - u16 indices unless `FULL_DRAW_INDEX_UINT32` is present
   - manual adapter choice, with a GL fallback
 - Backend default: GLES on Pi 4, Vulkan on Pi 5, Metal on macOS, WebGPU→WebGL2 on the web.

@@ -37,7 +37,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 
 | To-do | PR | What to test / decide | Since |
 |---|---|---|---|
-| P1.6.5 | [#7](https://github.com/TexhFexLabs/floorlight/pull/7) | Camera feel (trackpad and mouse) on the Mac. Testable once the app shell P1.6.1 exists (next session) | 2026-11-28 |
+| P1.6.5 | [#7](https://github.com/TexhFexLabs/floorlight/pull/7), [#11](https://github.com/TexhFexLabs/floorlight/pull/11) | Camera feel (trackpad and mouse) on the Mac: `cargo run --release -p floorlight-app -- --house examples/houses/minimal.ron` (steps in #11) | 2026-11-28 |
 
 ## Owner checkpoints (when you are needed)
 
@@ -80,13 +80,13 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P1.5.2 | Wall extrusion with joins | L |  |
 | ☑ | P1.5.3 | Openings | M |  |
 | ☑ | P1.5.4 | Floors, ceilings and edges | M |  |
-| ◐ | P1.6.1 | App shell and render on demand | M |  |
+| ☑ | P1.6.1 | App shell and render on demand | M |  |
 | ☑ | P1.6.2 | GPU device setup with Pi limits | M |  |
 | ☑ | P1.6.3 | Block, wall and edge pipelines | L |  |
 | ☑ | P1.6.4 | Headless snapshot tests | M |  |
 | ☑ | P1.6.5 | Camera and gestures | M | 👤 |
 | ☑ | P1.6.6 | Picking | S |  |
-| ☐ | P1.6.7 | egui integration, HUD and i18n foundation | S |  |
+| ☑ | P1.6.7 | egui integration, HUD and i18n foundation | S |  |
 | ☐ | P1.7.1 | Tap a lamp, see it in the next frame | M | 👤 🧪 |
 | ☐ | P1.7.2 | Allocation and soak checks | S |  |
 | ☐ | P1.7.3 | Phase 1 budget report | S | 👤 🧪 |

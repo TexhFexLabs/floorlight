@@ -1,6 +1,6 @@
 //! Needs a GPU adapter: lavapipe in CI (`WGPU_BACKEND=vulkan`), Metal on the Mac.
 
-use floorlight_render::{GpuContext, GpuOptions, cap_limits};
+use floorlight_render::{GpuContext, GpuOptions, MAX_SURFACE_DIMENSION, cap_limits};
 
 #[test]
 fn headless_context() {
@@ -12,7 +12,7 @@ fn headless_context() {
     );
     let limits = gpu.device.limits();
     assert!(
-        limits.max_texture_dimension_2d <= 2048,
+        limits.max_texture_dimension_2d <= MAX_SURFACE_DIMENSION,
         "device limits are Pi-capped"
     );
     assert_eq!(limits, cap_limits(&gpu.adapter.limits()));
