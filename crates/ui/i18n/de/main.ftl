@@ -110,3 +110,6 @@ touch-pin-missing = Keine PIN gesetzt. Lege sie im Desktop-Editor fest (Touch-PI
 touch-pin-saved = PIN gespeichert.
 touch-pin-bad = Die PIN muss 4 bis 8 Ziffern haben.
 editor-touch-pin = Touch-PIN …
+walls-auto = Wände auto
+walls-high = Hoch
+walls-low = Niedrig

@@ -114,6 +114,8 @@ pub struct UiState {
     pub touch_request: Option<crate::touch_ui::TouchRequest>,
     /// A short message (Fluent key) shown until the given time.
     pub notice: Option<(&'static str, Instant)>,
+    /// The viewer's cutaway toggle.
+    pub wall_mode: floorlight_render::views::WallMode,
     pub hud: DebugHud,
     pub stats: FrameStats,
     rss: RssSampler,
@@ -132,6 +134,7 @@ impl UiState {
             pin_setup: None,
             touch_request: None,
             notice: None,
+            wall_mode: floorlight_render::views::WallMode::Auto,
             hud: DebugHud::default(),
             stats: FrameStats::new(),
             rss: RssSampler::default(),
@@ -161,6 +164,8 @@ pub struct Shell {
     surface_retries: u32,
     /// Instance updates of the current frame, reused.
     changes: Vec<(u32, floorlight_render::BlockInstance)>,
+    /// Slot texture updates of the current frame (cutaway, floor views), reused.
+    slot_changes: Vec<(u32, floorlight_render::slots::SlotState)>,
     ui: UiState,
     /// egui asked for a repaint at this time (animations, tooltips).
     egui_repaint_at: Option<Instant>,
@@ -202,6 +207,7 @@ pub fn run(
         last_frame: None,
         surface_retries: 0,
         changes: Vec::with_capacity(64),
+        slot_changes: Vec::with_capacity(256),
         ui,
         egui_repaint_at: None,
         fatal: None,
@@ -295,6 +301,10 @@ impl Shell {
         let objects = object_instances(&self.scene.house, renderer.palette());
         renderer.set_house(&gpu, &self.scene.geometry, &objects);
         self.state.set_scene(&self.scene.house, &objects);
+        self.state.set_walls(floorlight_render::views::wall_infos(
+            &self.scene.house,
+            renderer.slot_layout(),
+        ));
         let ctx = egui::Context::default();
         ctx.set_visuals(egui::Visuals::dark());
         let input = egui_winit::State::new(
@@ -362,10 +372,24 @@ impl Shell {
         let now_ms = self.now_ms();
         self.changes.clear();
         let needs = self.state.frame(now_ms, dt_ms, &mut self.changes);
-        self.animating = needs.keep_animating;
+        self.slot_changes.clear();
+        // the editor's plan view shows every wall at full height
+        let plan = self
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.view == EditorView::Plan);
+        let mode = if plan {
+            floorlight_render::views::WallMode::AllHigh
+        } else {
+            self.ui.wall_mode
+        };
+        self.state.set_wall_mode(mode);
+        let walls = self.state.views(now_ms, &mut self.slot_changes);
+        self.animating = needs.keep_animating || walls;
 
         let Some(g) = &mut self.gfx else { return };
         g.renderer.update_instances(&g.gpu, &self.changes);
+        g.renderer.set_slot_states(&g.gpu, &self.slot_changes);
         // greyed out while disconnected (P2.1.6); a no-op unless the state changed
         let grey = if self.state.controls_enabled() {
             0.0
@@ -743,6 +767,10 @@ impl Shell {
             let objects = object_instances(&self.scene.house, g.renderer.palette());
             g.renderer.set_house(&g.gpu, &self.scene.geometry, &objects);
             self.state.set_scene(&self.scene.house, &objects);
+            self.state.set_walls(floorlight_render::views::wall_infos(
+                &self.scene.house,
+                g.renderer.slot_layout(),
+            ));
         }
         self.request_redraw();
     }
@@ -1028,6 +1056,30 @@ pub fn resets_surface_retries(event: &WindowEvent) -> bool {
     )
 }
 
+/// The cutaway toggle at the top right: auto, all high, all low.
+fn wall_toggle(ctx: &egui::Context, i18n: &I18n, mode: &mut floorlight_render::views::WallMode) {
+    use floorlight_render::views::WallMode;
+    egui::Area::new(egui::Id::unique("wall-toggle"))
+        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 8.0))
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (m, key) in [
+                        (WallMode::Auto, "walls-auto"),
+                        (WallMode::AllHigh, "walls-high"),
+                        (WallMode::AllLow, "walls-low"),
+                    ] {
+                        let b = egui::Button::selectable(*mode == m, i18n.t(key))
+                            .min_size(egui::vec2(40.0, 32.0));
+                        if ui.add(b).clicked() {
+                            *mode = m;
+                        }
+                    }
+                });
+            });
+        });
+}
+
 /// What the 2D layer reads (and the editor it may change) in one frame.
 struct EguiFrame<'a> {
     app: &'a AppState,
@@ -1215,6 +1267,7 @@ fn draw_egui(
             {
                 ui.floor_request = Some(choice);
             }
+            wall_toggle(root.ctx(), &ui.i18n, &mut ui.wall_mode);
             if ui.touch_editor && ui.pin_entry.is_none() {
                 ui.touch_request = crate::touch_ui::edit_button(root.ctx(), &ui.i18n);
             }

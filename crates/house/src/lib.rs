@@ -16,7 +16,7 @@ pub mod snap;
 pub mod walls;
 
 pub use cache::GeometryCache;
-pub use edges::feature_edges;
+pub use edges::{feature_edges, feature_edges_tagged};
 pub use floors::{
     FloorGeometry, FloorMeshes, HouseGeometry, build_floor_geometry, build_floor_meshes,
     build_geometry,

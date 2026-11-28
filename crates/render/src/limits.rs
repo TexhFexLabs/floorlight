@@ -105,4 +105,14 @@ mod tests {
         assert!(capped.check_limits(&adapter));
         assert!(capped.check_limits(&pi_limits()));
     }
+
+    /// P2.3.1: the wall and edge vertex shaders read the slot texture.
+    #[test]
+    fn pi_limits_allow_a_vertex_texture() {
+        assert!(pi_limits().max_sampled_textures_per_shader_stage >= 1);
+        assert!(
+            pi_limits().max_texture_dimension_2d >= 256,
+            "a 256-wide slot row fits"
+        );
+    }
 }

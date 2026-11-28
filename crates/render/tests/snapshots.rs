@@ -172,3 +172,47 @@ fn openings_open() {
     sanity(&img);
     check("openings_open", &gpu, &img);
 }
+
+/// P2.3.1: the cutaway from four sides (minimal house, Auto mode, pitch 45°).
+#[test]
+fn cutaway_four_angles() {
+    use floorlight_render::slots::SlotState;
+    use floorlight_render::views::{WallMode, cutaway_targets, wall_infos};
+    let path = format!(
+        "{}/../../examples/houses/minimal.ron",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let house = from_ron_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let geo = build_geometry(&house).unwrap();
+    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    r.set_house(&gpu, &geo, &object_instances(&house, &palette));
+    let walls = wall_infos(&house, r.slot_layout());
+    let (min, max) = bounds(&geo);
+    let mut cam = OrbitCamera::framing(Aabb { min, max });
+    cam.pitch_deg = 45.0;
+    let mut caps = Vec::new();
+    for (name, yaw) in [("cutaway_n", 90.0), ("cutaway_e", 0.0), ("cutaway_s", 270.0), ("cutaway_w", 180.0)] {
+        cam.yaw_deg = yaw;
+        cutaway_targets(&walls, cam.eye(), WallMode::Auto, &mut caps);
+        let states: Vec<(u32, SlotState)> = walls
+            .iter()
+            .zip(&caps)
+            .map(|(w, &c)| {
+                (
+                    w.slot,
+                    SlotState {
+                        cap_z: c,
+                        ..SlotState::NORMAL
+                    },
+                )
+            })
+            .collect();
+        assert!(caps.iter().any(|&c| c < 1.0), "{name}: a wall faces the camera");
+        r.set_slot_states(&gpu, &states);
+        let img = render_offscreen(&gpu, &mut r, &cam.uniform(SIZE), SIZE);
+        sanity(&img);
+        check(name, &gpu, &img);
+    }
+}

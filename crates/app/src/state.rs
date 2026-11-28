@@ -70,6 +70,11 @@ pub struct AppState {
     all_picks: Vec<(ObjectId, glam::Mat4, usize)>,
     /// The floor taps reach; `None` = all floors.
     active_floor: Option<usize>,
+    /// The cutaway: wall mode, walls and their animated caps.
+    wall_mode: floorlight_render::views::WallMode,
+    walls: Vec<floorlight_render::views::WallInfo>,
+    caps: Vec<WallCap>,
+    cap_targets: Vec<f32>,
     /// The entity list for the picker and the request it answers.
     entities: Option<(
         floorlight_protocol::ListSource,
@@ -101,6 +106,14 @@ struct ObjectBinding {
 enum Target {
     Object(usize),
     Leaf(usize),
+}
+
+/// One wall's cutaway cap: the drawn value, its target and a running tween.
+#[derive(Clone, Copy, Debug)]
+struct WallCap {
+    placed: bool,
+    target: f32,
+    tween: Option<Tween>,
 }
 
 /// How long a door or window takes to swing (ease-out).
@@ -190,6 +203,10 @@ impl AppState {
             leaves: Vec::new(),
             all_picks: Vec::new(),
             active_floor: None,
+            wall_mode: floorlight_render::views::WallMode::Auto,
+            walls: Vec::new(),
+            caps: Vec::new(),
+            cap_targets: Vec::new(),
             entities: None,
             entity_req: 0,
             slots_of: HashMap::new(),
@@ -289,6 +306,74 @@ impl AppState {
         &[floorlight_protocol::EntityInfo],
     )> {
         self.entities.as_ref().map(|(s, l)| (*s, l.as_slice()))
+    }
+
+    /// The walls the cutaway animates (after every scene upload).
+    pub fn set_walls(&mut self, walls: Vec<floorlight_render::views::WallInfo>) {
+        self.caps = vec![
+            WallCap {
+                placed: false,
+                target: 0.0,
+                tween: None,
+            };
+            walls.len()
+        ];
+        self.walls = walls;
+    }
+
+    pub fn wall_mode(&self) -> floorlight_render::views::WallMode {
+        self.wall_mode
+    }
+
+    pub fn set_wall_mode(&mut self, mode: floorlight_render::views::WallMode) {
+        self.wall_mode = mode;
+    }
+
+    /// Advances the cutaway for the current camera and appends the slot states that
+    /// changed. Returns `true` while an animation runs. Allocation-free in steady state.
+    pub fn views(
+        &mut self,
+        now_ms: u64,
+        out: &mut Vec<(u32, floorlight_render::slots::SlotState)>,
+    ) -> bool {
+        use floorlight_render::slots::SlotState;
+        use floorlight_render::views::{CUTAWAY_MS, cutaway_targets};
+        cutaway_targets(
+            &self.walls,
+            self.camera.eye(),
+            self.wall_mode,
+            &mut self.cap_targets,
+        );
+        let mut animating = false;
+        for ((w, cap), &target) in self.walls.iter().zip(&mut self.caps).zip(&self.cap_targets) {
+            let state = |cap_z| SlotState {
+                cap_z,
+                ..SlotState::NORMAL
+            };
+            if !cap.placed {
+                *cap = WallCap {
+                    placed: true,
+                    target,
+                    tween: None,
+                };
+                out.push((w.slot, state(target)));
+                continue;
+            }
+            if cap.target != target {
+                let from = cap.tween.map_or(cap.target, |t| t.value(now_ms));
+                cap.tween = Some(Tween::new(from, target, now_ms, CUTAWAY_MS));
+                cap.target = target;
+            }
+            if let Some(t) = cap.tween {
+                out.push((w.slot, state(t.value(now_ms))));
+                if t.done(now_ms) {
+                    cap.tween = None;
+                } else {
+                    animating = true;
+                }
+            }
+        }
+        animating
     }
 
     /// The floor taps reach (`None` = all floors); later the floor view (P2.3.2).
@@ -1210,6 +1295,51 @@ mod tests {
         .unwrap();
         assert!(app.on_server_msgs(&c, 0), "the picker redraws");
         assert_eq!(app.entities(), Some((ListSource::Registry, &list[..])));
+    }
+
+    fn walls_of(house: &floorlight_house::House) -> Vec<floorlight_render::views::WallInfo> {
+        let geo = floorlight_house::build_geometry(house).unwrap();
+        floorlight_render::views::wall_infos(house, &floorlight_render::slots::SlotLayout::of(&geo))
+    }
+
+    #[test]
+    fn cutaway_animates_when_the_camera_turns() {
+        use floorlight_render::views::{CUTAWAY_MS, PLINTH_M, WallMode};
+        let (mut app, _s, _c, house) = minimal_scene();
+        app.set_walls(walls_of(&house));
+        let mut out = Vec::new();
+        // the first frame places the walls without animating
+        assert!(!app.views(0, &mut out));
+        assert_eq!(out.len(), 4, "every wall gets its first state");
+        let low_before: Vec<u32> = out
+            .iter()
+            .filter(|(_, s)| (s.cap_z - PLINTH_M).abs() < 1e-4)
+            .map(|(slot, _)| *slot)
+            .collect();
+        assert!(
+            !low_before.is_empty(),
+            "the default view lowers the walls facing it"
+        );
+        out.clear();
+        assert!(!app.views(16, &mut out), "nothing moves");
+        assert!(out.is_empty());
+        // turn the camera around: other walls face it now
+        app.camera.yaw_deg += 180.0;
+        out.clear();
+        assert!(app.views(100, &mut out), "the walls animate");
+        assert!(!out.is_empty());
+        out.clear();
+        assert!(
+            !app.views(100 + u64::from(CUTAWAY_MS), &mut out),
+            "done after 250 ms"
+        );
+        // all high
+        app.set_wall_mode(WallMode::AllHigh);
+        out.clear();
+        app.views(1000, &mut out);
+        out.clear();
+        app.views(1000 + u64::from(CUTAWAY_MS), &mut out);
+        assert!(out.iter().all(|(_, s)| s.cap_z > 2.5), "{out:?}");
     }
 
     #[test]

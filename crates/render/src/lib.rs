@@ -11,6 +11,8 @@ pub mod pick;
 pub mod plan_camera;
 pub mod renderer;
 pub mod scene;
+pub mod slots;
+pub mod views;
 
 pub use anim::{Tween, ease_out_cubic};
 pub use camera::{Aabb, OrbitCamera, Ray};

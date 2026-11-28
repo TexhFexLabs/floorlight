@@ -2,6 +2,12 @@ struct VsIn {
     @builtin(vertex_index) corner: u32,
     @location(0) a: vec3<f32>,
     @location(1) b: vec3<f32>,
+    @location(2) slot: u32,
+};
+
+struct VsOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) @interpolate(flat) dim: f32,
 };
 
 const NEAR_W: f32 = 1e-3;
@@ -18,11 +24,16 @@ fn clip_near(p: vec4<f32>, q: vec4<f32>) -> vec4<f32> {
 // Each segment becomes a screen-space quad (two triangles, six corners) of constant pixel
 // width, expanded in the vertex shader.
 @vertex
-fn vs_main(v: VsIn) -> @builtin(position) vec4<f32> {
-    let ca0 = globals.view_proj * vec4<f32>(v.a, 1.0);
-    let cb0 = globals.view_proj * vec4<f32>(v.b, 1.0);
-    if (ca0.w < NEAR_W && cb0.w < NEAR_W) {
-        return vec4<f32>(0.0, 0.0, 2.0, 1.0); // fully behind the camera: discarded by clipping
+fn vs_main(v: VsIn) -> VsOut {
+    var out: VsOut;
+    let st = slot_state(v.slot);
+    out.dim = st.z;
+    let ca0 = globals.view_proj * vec4<f32>(slot_pos(v.a, st), 1.0);
+    let cb0 = globals.view_proj * vec4<f32>(slot_pos(v.b, st), 1.0);
+    if ((ca0.w < NEAR_W && cb0.w < NEAR_W) || st.w < 0.5) {
+        // behind the camera or hidden: discarded by clipping
+        out.clip = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+        return out;
     }
     let ca = clip_near(ca0, cb0);
     let cb = clip_near(cb0, ca0);
@@ -42,10 +53,11 @@ fn vs_main(v: VsIn) -> @builtin(position) vec4<f32> {
     c = vec4<f32>(c.xy + offset, c.z, c.w);
     // pull lines slightly towards the camera so they win against the faces they lie on
     c.z = c.z - 2e-4 * c.w;
-    return c;
+    out.clip = c;
+    return out;
 }
 
 @fragment
-fn fs_main() -> @location(0) vec4<f32> {
-    return finish(colors.edge.rgb);
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    return finish(mix(colors.background.rgb, colors.edge.rgb, in.dim));
 }

@@ -1,7 +1,8 @@
 //! Zero heap allocations per frame in a steady orbit (SPEC §8.3, CLAUDE.md, P1.7.2).
 //!
 //! The frames carry entity work too (phase 1 review M6): every frame a bound light
-//! changes, and every 60 frames a door contact flips, which runs the swing animation.
+//! changes, and every 60 frames a door contact flips, which runs the swing animation. The
+//! orbit turns walls in and out of the cutaway (P2.3.1).
 //!
 //! Two scopes are measured over 300 frames after 60 warm-up frames:
 //! - **ours**: input → `AppState` (camera, replica tick, instance changes, door swing) →
@@ -63,6 +64,10 @@ fn steady_orbit_render_path_zero_alloc() {
     renderer.set_house(&gpu, &geo, &objects);
     let mut app = AppState::new(OrbitCamera::framing(house_bounds(&house).unwrap()));
     app.set_scene(&house, &objects);
+    app.set_walls(floorlight_render::views::wall_infos(
+        &house,
+        renderer.slot_layout(),
+    ));
     let (server, client): (_, ClientEnd) = in_proc_pair(
         std::sync::Arc::new(NoWake),
         std::sync::Arc::new(NoWake),
@@ -85,6 +90,8 @@ fn steady_orbit_render_path_zero_alloc() {
     let view = target.create_view(&Default::default());
     let viewport = Vec2::new(SIZE.0 as f32, SIZE.1 as f32);
     let mut changes: Vec<(u32, BlockInstance)> = Vec::with_capacity(64);
+    let mut slot_changes = Vec::with_capacity(256);
+    let mut cutaway_frames = 0;
     let entity = |id: &str, state: &str| {
         (
             EntityRef::new(SourceId(0), id),
@@ -146,10 +153,13 @@ fn steady_orbit_render_path_zero_alloc() {
         changes.clear();
         let needs = app.frame(now_ms, 16.0, &mut changes);
         swings += u32::from(needs.keep_animating && changes.len() > 1);
+        slot_changes.clear();
+        cutaway_frames += u32::from(app.views(now_ms, &mut slot_changes));
         let camera = app.camera.uniform(SIZE);
         let b1 = blocks();
         // --- wgpu (the upload is floorlight's loop around wgpu's `write_buffer`)
         renderer.update_instances(&gpu, &changes);
+        renderer.set_slot_states(&gpu, &slot_changes);
         let cmd = renderer.render(&gpu, &view, &camera);
         gpu.queue.submit([cmd]);
         let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
@@ -164,6 +174,7 @@ fn steady_orbit_render_path_zero_alloc() {
         frame_total as f64 / 300.0
     );
     assert!(swings > 0, "the door swing ran");
+    assert!(cutaway_frames > 0, "the cutaway animated while orbiting");
     assert_eq!(
         ours, 0,
         "floorlight's render path, core and replica must not allocate"

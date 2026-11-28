@@ -128,6 +128,7 @@ fn large_mesh_splits_into_u16_chunks() {
                 pos: [t as f32, k as f32, 0.0],
                 normal: [0.0, 0.0, 1.0],
                 material: 0,
+                slot: 0,
             });
             mesh.indices.push(t * 3 + k);
         }
@@ -180,4 +181,57 @@ fn desaturation_greys_out_lit_lamps() {
         reddish(&render_offscreen(&gpu, &mut r, &cam, size)) > 20,
         "and back"
     );
+}
+
+/// P2.3.1: slot states press walls down to a plinth and hide floors, without a rebuild.
+#[test]
+fn slot_states_lower_walls_and_hide_floors() {
+    use floorlight_render::offscreen::{iso_camera, render_offscreen};
+    use floorlight_render::slots::SlotState;
+    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let h = house("minimal");
+    let geo = build_geometry(&h).unwrap();
+    let palette = Palette::blueprint_dark_placeholder();
+    let size = (200, 150);
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
+    r.set_house(&gpu, &geo, &object_instances(&h, &palette));
+    let layout = r.slot_layout().clone();
+    assert_eq!(layout.len(), 4 + 1);
+    let cam = iso_camera(Vec3::ZERO, Vec3::new(5.0, 4.0, 2.6), size);
+    let bg = |img: &image::RgbaImage| {
+        let b = img.get_pixel(0, 0).0;
+        img.pixels().filter(|p| p.0 == b).count()
+    };
+    let normal = render_offscreen(&gpu, &mut r, &cam, size);
+    let low: Vec<_> = (0..4)
+        .map(|w| {
+            (
+                layout.wall_slot(0, w),
+                SlotState {
+                    cap_z: 0.3,
+                    ..SlotState::NORMAL
+                },
+            )
+        })
+        .collect();
+    r.set_slot_states(&gpu, &low);
+    let lowered = render_offscreen(&gpu, &mut r, &cam, size);
+    assert!(
+        bg(&lowered) > bg(&normal) + 500,
+        "lower walls cover less: {} vs {}",
+        bg(&lowered),
+        bg(&normal)
+    );
+    r.set_slot_states(
+        &gpu,
+        &[(
+            layout.floor_slot(0),
+            SlotState {
+                visible: 0.0,
+                ..SlotState::NORMAL
+            },
+        )],
+    );
+    let no_floor = render_offscreen(&gpu, &mut r, &cam, size);
+    assert!(bg(&no_floor) > bg(&lowered) + 500, "the floor is hidden");
 }
