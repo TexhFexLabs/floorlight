@@ -17,7 +17,7 @@ use floorlight_house::{House, HouseGeometry};
 use floorlight_protocol::{ClientMsg, ConnectionState, PROTOCOL_VERSION};
 use floorlight_render::{
     GpuContext, GpuOptions, MAX_ASSET_TEXTURE, Palette, Renderer, fit_surface,
-    gpu::create_instance, object_instances, object_model,
+    gpu::create_instance, object_instances,
 };
 use floorlight_ui::{
     DebugHud, GestureRecognizer, I18n, PointerButton, PointerEvent, connection_banner,
@@ -123,6 +123,8 @@ pub struct Shell {
     animating: bool,
     last_frame: Option<Instant>,
     surface_retries: u32,
+    /// Instance updates of the current frame, reused.
+    changes: Vec<(u32, floorlight_render::BlockInstance)>,
     ui: UiState,
     /// egui asked for a repaint at this time (animations, tooltips).
     egui_repaint_at: Option<Instant>,
@@ -154,6 +156,7 @@ pub fn run(
         animating: false,
         last_frame: None,
         surface_retries: 0,
+        changes: Vec::with_capacity(64),
         ui,
         egui_repaint_at: None,
         fatal: None,
@@ -242,21 +245,7 @@ impl Shell {
         );
         let objects = object_instances(&self.scene.house, renderer.palette());
         renderer.set_house(&gpu, &self.scene.geometry, &objects);
-        let picks: Vec<_> = self
-            .scene
-            .house
-            .floors
-            .iter()
-            .flat_map(|f| {
-                f.objects.iter().map(|o| {
-                    (
-                        o.id.clone(),
-                        object_model(o.pos, o.yaw, o.size, f.elevation),
-                    )
-                })
-            })
-            .collect();
-        self.state.picks.set(&picks);
+        self.state.set_scene(&self.scene.house, &objects);
         let ctx = egui::Context::default();
         ctx.set_visuals(egui::Visuals::dark());
         let input = egui_winit::State::new(
@@ -322,10 +311,12 @@ impl Shell {
         .min(100.0);
         self.last_frame = Some(now);
         let now_ms = self.now_ms();
-        let needs = self.state.frame(now_ms, dt_ms);
+        self.changes.clear();
+        let needs = self.state.frame(now_ms, dt_ms, &mut self.changes);
         self.animating = needs.keep_animating;
 
         let Some(g) = &mut self.gfx else { return };
+        g.renderer.update_instances(&g.gpu, &self.changes);
         let (status, texture) = match g.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) => (AcquireStatus::Success, Some(t)),
             wgpu::CurrentSurfaceTexture::Suboptimal(t) => (AcquireStatus::Suboptimal, Some(t)),

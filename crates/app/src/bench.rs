@@ -112,13 +112,16 @@ struct Offscreen {
     renderer: Renderer,
     view: wgpu::TextureView,
     size: (u32, u32),
+    changes: Vec<(u32, floorlight_render::BlockInstance)>,
 }
 
 impl Offscreen {
     /// Draws one frame and waits for the GPU. Returns the frame time in ms.
     fn draw(&mut self, state: &mut AppState, now_ms: u64, dt_ms: f32) -> (f32, bool) {
         let t0 = Instant::now();
-        let needs = state.frame(now_ms, dt_ms);
+        self.changes.clear();
+        let needs = state.frame(now_ms, dt_ms, &mut self.changes);
+        self.renderer.update_instances(&self.gpu, &self.changes);
         let camera = state.camera.uniform(self.size);
         let cmd = self.renderer.render(&self.gpu, &self.view, &camera);
         self.gpu.queue.submit([cmd]);
@@ -154,6 +157,7 @@ pub fn run_bench(
     );
     let objects = object_instances(house, renderer.palette());
     renderer.set_house(&gpu, geometry, &objects);
+    state.set_scene(house, &objects);
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("bench target"),
         size: wgpu::Extent3d {
@@ -174,6 +178,7 @@ pub fn run_bench(
         renderer,
         view,
         size,
+        changes: Vec::with_capacity(64),
     };
     let viewport = Vec2::new(size.0 as f32, size.1 as f32);
 
@@ -201,7 +206,9 @@ pub fn run_bench(
                 return Err("no Home Assistant connection within 10 s".into());
             }
             waker.wait(Duration::from_millis(100));
-            state.on_server_msgs(client, now_ms());
+            if state.on_server_msgs(client, now_ms()) {
+                off.draw(state, now_ms(), 16.0);
+            }
         }
         // settle: the snapshot and anything right after it
         let settle = Instant::now() + Duration::from_millis(500);
@@ -255,7 +262,7 @@ pub fn run_bench(
         }
         BenchScenario::Toggle => {
             let lamp = first_lamp_centre(house).ok_or("the house has no lamp to tap")?;
-            for _ in 0..timing.taps {
+            for n in 0..timing.taps {
                 let due = Instant::now() + timing.tap_interval;
                 let tap = project(state.camera.view_proj(viewport), lamp, viewport)
                     .ok_or("the lamp is behind the camera")?;
@@ -266,6 +273,16 @@ pub fn run_bench(
                     frame_count += 1;
                     probe.on_present(now_us());
                 } else {
+                    if n == 0 {
+                        let hit = state.entity_at(tap, viewport).cloned();
+                        let view = hit
+                            .as_ref()
+                            .and_then(|e| state.replica.view(e))
+                            .map(|v| v.state.clone());
+                        return Err(format!(
+                            "the first tap at {tap} did nothing: entity {hit:?}, state {view:?}"
+                        ));
+                    }
                     // nothing drawn: drop the mark so it does not attach to a later frame
                     probe.discard_input();
                 }
@@ -352,5 +369,27 @@ mod tests {
             t.elapsed() < Duration::from_secs(1),
             "a pending wake returns at once"
         );
+    }
+}
+
+#[cfg(test)]
+mod tap_tests {
+    use super::*;
+
+    #[test]
+    fn projected_lamp_is_pickable_at_bench_size() {
+        let house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let mut state = AppState::new(floorlight_render::OrbitCamera::framing(
+            crate::state::house_bounds(&house).unwrap(),
+        ));
+        state.bind_house(&house);
+        let objects = object_instances(&house, &Palette::blueprint_dark_placeholder());
+        state.set_scene(&house, &objects);
+        let vp = Vec2::new(1920.0, 1080.0);
+        let lamp = first_lamp_centre(&house).unwrap();
+        let px = project(state.camera.view_proj(vp), lamp, vp).unwrap();
+        assert!(state.entity_at(px, vp).is_some(), "{px}");
     }
 }

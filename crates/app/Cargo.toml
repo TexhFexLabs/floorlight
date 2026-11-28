@@ -42,6 +42,8 @@ winit = { workspace = true, features = ["rwh_06", "x11", "wayland", "wayland-dlo
 
 [dev-dependencies]
 floorlight-testkit.workspace = true
+floorlight-render = { workspace = true, features = ["offscreen"] }
+pollster.workspace = true
 
 [lints]
 workspace = true

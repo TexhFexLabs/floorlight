@@ -7,7 +7,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use floorlight_core::BenchReport;
 use floorlight_testkit::{MockEntity, MockHa, NoiseTraffic, Scenario};
@@ -72,6 +73,23 @@ pub fn mock_entities(house: &floorlight_house::House) -> Vec<MockEntity> {
         .collect()
 }
 
+/// The entity the mock flips during `toggle` to measure HA change → present: the last
+/// bound light or switch that is not the tapped lamp's.
+pub fn flip_target(house: &floorlight_house::House) -> Option<String> {
+    let tapped = house.floors.iter().find_map(|f| {
+        f.objects
+            .iter()
+            .find(|o| matches!(o.kind, floorlight_house::ObjectKind::Lamp(_)))
+            .and_then(|o| o.entity.as_ref().map(|e| e.0.to_string()))
+    });
+    mock_entities(house)
+        .into_iter()
+        .map(|m| m.entity_id)
+        .filter(|id| id.starts_with("light.") || id.starts_with("switch."))
+        .filter(|id| Some(id) != tapped.as_ref())
+        .next_back()
+}
+
 pub fn bench_dir(root: &Path, venue: &str) -> PathBuf {
     root.join("target/bench").join(venue)
 }
@@ -117,15 +135,36 @@ pub fn run(root: &Path, a: &BenchArgs) -> Result<BenchReport, String> {
     let _ = std::fs::remove_file(&out);
 
     let started = Instant::now();
-    let status = Command::new(&bin)
-        .args(["--bench", &a.scenario, "--size", &a.size, "--house"])
-        .arg(&a.house)
-        .env("FLOORLIGHT_HA_URL", &mock.url)
-        .env("FLOORLIGHT_CREDENTIALS", &creds)
-        .env("FLOORLIGHT_BENCH_OUT", &out)
-        .env("FLOORLIGHT_LOG", "warn")
-        .status()
-        .map_err(|e| format!("{}: {e}", bin.display()))?;
+    let flip = (a.scenario == "toggle")
+        .then(|| flip_target(&house))
+        .flatten();
+    let stop = AtomicBool::new(false);
+    let status = std::thread::scope(|scope| {
+        if let Some(id) = &flip {
+            let (mock, stop) = (&mock, &stop);
+            scope.spawn(move || {
+                // outside changes every 300 ms, between the app's taps
+                std::thread::sleep(Duration::from_millis(2_150));
+                let mut on = false;
+                while !stop.load(Ordering::Acquire) {
+                    on = !on;
+                    mock.set_state(id, if on { "on" } else { "off" });
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+            });
+        }
+        let status = Command::new(&bin)
+            .args(["--bench", &a.scenario, "--size", &a.size, "--house"])
+            .arg(&a.house)
+            .env("FLOORLIGHT_HA_URL", &mock.url)
+            .env("FLOORLIGHT_CREDENTIALS", &creds)
+            .env("FLOORLIGHT_BENCH_OUT", &out)
+            .env("FLOORLIGHT_LOG", "warn")
+            .status();
+        stop.store(true, Ordering::Release);
+        status
+    })
+    .map_err(|e| format!("{}: {e}", bin.display()))?;
     let _ = std::fs::remove_dir_all(&tmp);
     if !status.success() {
         return Err(format!(
