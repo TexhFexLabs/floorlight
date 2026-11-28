@@ -67,7 +67,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☐ | P1.2.3 | Bench runner and budget checker | M |  |
 | ☑ | P1.3.1 | Entity model and cache | M |  |
 | ☑ | P1.3.2 | Protocol messages | S |  |
-| ☐ | P1.3.3 | Replica and optimistic commands | M |  |
+| ☑ | P1.3.3 | Replica and optimistic commands | M |  |
 | ☐ | P1.3.4 | In-process transport and wake hook | S |  |
 | ☐ | P1.4.1 | HA protocol types | M |  |
 | ☐ | P1.4.2 | Sans-io HA client state machine | M |  |

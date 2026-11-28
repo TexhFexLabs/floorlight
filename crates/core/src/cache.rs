@@ -162,7 +162,7 @@ impl EntityCache {
 }
 
 /// Sets `key` in a key-sorted attribute list, replacing the value in place when present.
-fn set_attr(attrs: &mut Attributes, key: &str, value: &AttrValue) {
+pub(crate) fn set_attr(attrs: &mut Attributes, key: &str, value: &AttrValue) {
     match attrs.binary_search_by(|(k, _)| (**k).cmp(key)) {
         Ok(i) => {
             if attrs[i].1 != *value {
