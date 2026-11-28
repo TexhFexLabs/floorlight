@@ -11,10 +11,13 @@ publish.workspace = true
 [dependencies]
 floorlight-house.workspace = true
 floorlight-protocol.workspace = true
+bytemuck = { workspace = true, features = ["derive"] }
+glam = { workspace = true, features = ["std", "bytemuck"] }
 tracing = { workspace = true, features = ["std"] }
 wgpu = { workspace = true, features = ["std", "wgsl", "vulkan", "metal", "gles"] }
 
 [dev-dependencies]
+glam = { workspace = true, features = ["std"] }
 pollster.workspace = true
 
 [lints]

@@ -80,7 +80,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P1.5.4 | Floors, ceilings and edges | M |  |
 | ☐ | P1.6.1 | App shell and render on demand | M |  |
 | ☑ | P1.6.2 | GPU device setup with Pi limits | M |  |
-| ☐ | P1.6.3 | Block, wall and edge pipelines | L |  |
+| ☑ | P1.6.3 | Block, wall and edge pipelines | L |  |
 | ☐ | P1.6.4 | Headless snapshot tests | M |  |
 | ☐ | P1.6.5 | Camera and gestures | M | 👤 |
 | ☐ | P1.6.6 | Picking | S |  |

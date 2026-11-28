@@ -3,7 +3,11 @@
 pub mod gpu;
 pub mod limits;
 pub mod mem;
+pub mod renderer;
+pub mod scene;
 
-pub use gpu::{GpuContext, GpuError, GpuOptions};
+pub use gpu::{DEPTH_FORMAT, GpuContext, GpuError, GpuOptions, OFFSCREEN_FORMAT};
 pub use limits::{cap_limits, pi_limits};
 pub use mem::{GpuAllocation, GpuMemTracker, TrackedBuffer, TrackedTexture, texture_bytes};
+pub use renderer::Renderer;
+pub use scene::*;

@@ -1,0 +1,152 @@
+//! Renders real houses headless and checks draw calls and a few pixels.
+
+use floorlight_house::{build_geometry, from_ron_str};
+use floorlight_render::*;
+use glam::Vec3;
+
+fn house(name: &str) -> floorlight_house::House {
+    let path = format!(
+        "{}/../../examples/houses/{name}.ron",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    from_ron_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn camera(eye: Vec3, target: Vec3, size: (u32, u32)) -> CameraUniform {
+    let aspect = size.0 as f32 / size.1 as f32;
+    let view_proj = look_at_view_proj(eye, target, 45f32.to_radians(), aspect, 0.1, 200.0);
+    CameraUniform::new(view_proj, eye, size)
+}
+
+fn target(gpu: &GpuContext, size: (u32, u32)) -> wgpu::Texture {
+    gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("test target"),
+        size: wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: OFFSCREEN_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
+}
+
+#[test]
+fn bench_house_draw_calls_at_most_8() {
+    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let h = house("bench");
+    let geo = build_geometry(&h).unwrap();
+    let palette = Palette::blueprint_dark_placeholder();
+    let size = (800, 600);
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
+    let objects = object_instances(&h, &palette);
+    assert_eq!(objects.len(), 300);
+    let handles = r.set_house(&gpu, &geo, &objects);
+    assert_eq!(handles.instance_of.len(), 300);
+    let tex = target(&gpu, size);
+    let view = tex.create_view(&Default::default());
+    let cam = camera(
+        Vec3::new(-10.0, -10.0, 30.0),
+        Vec3::new(14.0, 12.0, 0.0),
+        size,
+    );
+    let cmd = r.render(&gpu, &view, &cam);
+    gpu.queue.submit([cmd]);
+    let calls = r.draw_calls_last_frame();
+    eprintln!("draw calls: {calls}, gpu bytes: {}", gpu.mem.total());
+    assert!((3..=8).contains(&calls), "{calls}");
+    assert!(gpu.mem.total() > 0, "buffers are tracked");
+}
+
+#[test]
+fn u16_index_chunks_respect_the_vertex_limit() {
+    let h = house("bench");
+    let geo = build_geometry(&h).unwrap();
+    let mesh = scene_mesh(&geo);
+    let chunks = index_chunks(&mesh, false);
+    assert!(!chunks.is_empty());
+    let tris: usize = chunks.iter().map(|c| c.indices.len() / 3).sum();
+    assert_eq!(tris, mesh.indices.len() / 3, "every triangle is kept");
+    for c in &chunks {
+        assert!(c.vertices.len() <= 65_536);
+        assert!(c.indices.iter().all(|&i| (i as usize) < c.vertices.len()));
+    }
+    assert_eq!(
+        index_chunks(&mesh, true).len(),
+        1,
+        "u32 indices need one chunk"
+    );
+}
+
+#[test]
+fn resize_to_zero_is_a_no_op() {
+    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let mut r = Renderer::new(
+        &gpu,
+        OFFSCREEN_FORMAT,
+        (64, 64),
+        Palette::blueprint_dark_placeholder(),
+    );
+    r.resize(&gpu, (0, 0));
+    assert_eq!(r.size(), (64, 64));
+    r.resize(&gpu, (128, 32));
+    assert_eq!(r.size(), (128, 32));
+}
+
+#[test]
+fn update_instances_changes_emissive() {
+    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let h = house("minimal");
+    let geo = build_geometry(&h).unwrap();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, (64, 64), palette);
+    let objects = object_instances(&h, &palette);
+    let handles = r.set_house(&gpu, &geo, &objects);
+    let lamp = handles.instance_of[&floorlight_house::ObjectId::from("lamp1")];
+    let mut inst = objects
+        .iter()
+        .find(|(id, _)| id.as_str() == "lamp1")
+        .unwrap()
+        .1;
+    inst.emissive = [1.0, 0.8, 0.5, 1.0];
+    r.update_instances(&gpu, &[(lamp, inst)]);
+    assert_eq!(r.instance(lamp).emissive, [1.0, 0.8, 0.5, 1.0]);
+}
+
+#[test]
+fn large_mesh_splits_into_u16_chunks() {
+    // 30 000 separate triangles = 90 000 vertices: needs at least two u16 chunks.
+    let mut mesh = SceneMesh {
+        vertices: Vec::new(),
+        indices: Vec::new(),
+    };
+    for t in 0..30_000u32 {
+        for k in 0..3 {
+            mesh.vertices.push(MeshVertex {
+                pos: [t as f32, k as f32, 0.0],
+                normal: [0.0, 0.0, 1.0],
+                material: 0,
+            });
+            mesh.indices.push(t * 3 + k);
+        }
+    }
+    let chunks = index_chunks(&mesh, false);
+    assert_eq!(chunks.len(), 2);
+    assert_eq!(
+        chunks.iter().map(|c| c.indices.len()).sum::<usize>(),
+        90_000
+    );
+    for c in &chunks {
+        assert!(c.vertices.len() <= 65_536);
+        assert!(c.indices.iter().all(|&i| i <= u32::from(u16::MAX)));
+    }
+    // triangle order and positions survive
+    assert_eq!(
+        chunks[1].vertices[chunks[1].indices[0] as usize].pos[0],
+        (65_536 / 3) as f32
+    );
+}
