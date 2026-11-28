@@ -1,5 +1,7 @@
 # floorlight
 
+[![CI](https://github.com/TexhFexLabs/floorlight/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TexhFexLabs/floorlight/actions/workflows/ci.yml)
+
 > ⚠️ **Early stage – not usable yet.** The specification and plan are done; implementation is starting.
 
 floorlight shows your home as an interactive **3D model** and controls it through **Home Assistant**.
@@ -19,7 +21,7 @@ everything house-specific lives in configuration and house files.
 | Specification | [docs/SPEC.md](docs/SPEC.md) |
 | Decisions (ADRs) | [docs/decisions/](docs/decisions/README.md) |
 | Plan and progress | [docs/plan/README.md](docs/plan/README.md) |
-| Code | not started |
+| Code | phase 1 in progress |
 
 Target platforms: Linux x86_64 and aarch64 (Raspberry Pi 5 target, Pi 4 minimum – not yet verified on hardware),
 macOS for development and testing, modern browsers via the hub.
