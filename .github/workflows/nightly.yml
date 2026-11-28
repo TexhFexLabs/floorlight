@@ -20,8 +20,9 @@ env:
 
 jobs:
   # macOS minutes count 10x on private repos, so macOS runs only here (ADR 0025).
+  # `macos-latest`: GitHub retires pinned macOS images (macos-14 is gone).
   macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
