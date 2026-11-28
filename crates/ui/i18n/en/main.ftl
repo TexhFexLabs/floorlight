@@ -20,3 +20,4 @@ panel-turn-off = Turn off
 panel-brightness = Brightness
 panel-color-temp = Colour temperature
 panel-color = Colour
+ha-disconnected-tooltip = Not connected to Home Assistant. Controls work again once the connection is back.

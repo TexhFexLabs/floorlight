@@ -158,3 +158,50 @@ fn fits_small_and_portrait() {
         }
     }
 }
+
+/// Review focus 4: the connection drops while a slider is dragged. Nothing goes out, and
+/// the pending final value is dropped, never sent after the reconnect.
+#[test]
+fn disconnect_drops_the_pending_slider_value() {
+    let ctx = egui::Context::default();
+    let registry = DeviceRegistry::builtin();
+    let i18n = I18n::new("en");
+    let id = EntityRef::new(SourceId(0), "light.a");
+    let state = light(Some(&["brightness"]), vec![]);
+    let mut panel = DetailPanel::new("lamp1".into());
+    // a drag in progress: one value went out, the next is pending
+    assert!(panel.memory.brightness.offer(40.0, 0).is_some());
+    assert!(panel.memory.brightness.offer(45.0, 10).is_none());
+    panel.memory.local_brightness = Some(45.0);
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(800.0, 480.0),
+        )),
+        ..Default::default()
+    };
+    let mut commands = None;
+    let mut full = ctx.run_ui(raw, |ui| {
+        let out = panel.show(
+            ui,
+            PanelLayout::Side,
+            Some(PanelTarget {
+                id: &id,
+                state: &state,
+                kind: registry.by_id("light").unwrap(),
+            }),
+            &i18n,
+            20,
+            false,
+        );
+        commands = Some(out.commands);
+    });
+    full.textures_delta.clear();
+    assert_eq!(commands.unwrap().len(), 0);
+    assert_eq!(
+        panel.memory.brightness.finish(),
+        None,
+        "the pending value is gone"
+    );
+    assert_eq!(panel.memory.local_brightness, None);
+}

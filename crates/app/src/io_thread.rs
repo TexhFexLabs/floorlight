@@ -136,6 +136,7 @@ struct Io {
     core: Core,
     out: Outputs,
     msgs: Vec<ServerMsg>,
+    outbox: Outbox,
     socket: Option<HaSocket>,
     open_at_ms: Option<u64>,
     /// The UI end is gone; nothing left to serve.
@@ -161,6 +162,7 @@ impl Io {
             core: Core::new(),
             out: Outputs::default(),
             msgs: Vec::new(),
+            outbox: Outbox::default(),
             socket: None,
             open_at_ms: None,
             ui_gone: false,
@@ -284,14 +286,12 @@ impl Io {
                     }
                 }
             }
-            for msg in self.msgs.drain(..) {
-                match self.server.send(msg) {
-                    Ok(()) => {}
-                    Err(SendError::Full) => {
-                        tracing::error!("UI queue full; a server message was dropped");
-                    }
-                    Err(SendError::Closed) => self.ui_gone = true,
-                }
+            if self
+                .outbox
+                .deliver(&self.server, &mut self.msgs, &self.core)
+                .is_err()
+            {
+                self.ui_gone = true;
             }
             match self.socket.take() {
                 Some(socket) if close => {
@@ -308,6 +308,76 @@ impl Io {
     }
 }
 
+/// The UI end of the in-process pair is gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UiGone;
+
+/// Delivers server messages to the UI and keeps it in sync when the queue overflows
+/// (phase 1 review M1): a dropped message marks the UI as desynced, and the next delivery
+/// sends the connection state and a full snapshot first.
+#[derive(Debug, Default)]
+pub struct Outbox {
+    pub desynced: bool,
+}
+
+impl Outbox {
+    /// Sends `msgs` (draining it). Entity messages that a resync snapshot already covers
+    /// are dropped; command results still go out if there is room.
+    pub fn deliver(
+        &mut self,
+        server: &ServerEnd,
+        msgs: &mut Vec<ServerMsg>,
+        core: &Core,
+    ) -> Result<(), UiGone> {
+        let resync = self.desynced;
+        if resync {
+            let snapshot = [
+                ServerMsg::ConnectionState(core.connection()),
+                ServerMsg::Snapshot {
+                    entities: core.snapshot(),
+                },
+            ];
+            for msg in snapshot {
+                match server.send(msg) {
+                    Ok(()) => {}
+                    Err(SendError::Full) => {
+                        // still no room: try again on the next delivery
+                        msgs.clear();
+                        return Ok(());
+                    }
+                    Err(SendError::Closed) => return Err(UiGone),
+                }
+            }
+            self.desynced = false;
+        }
+        for msg in msgs.drain(..) {
+            let covered = matches!(
+                msg,
+                ServerMsg::Snapshot { .. }
+                    | ServerMsg::EntityDelta(_)
+                    | ServerMsg::ConnectionState(_)
+            );
+            if (resync || self.desynced) && covered {
+                continue;
+            }
+            match server.send(msg) {
+                Ok(()) => {}
+                Err(SendError::Full) if !resync => {
+                    tracing::warn!("UI queue full; resyncing with a snapshot");
+                    self.desynced = true;
+                }
+                Err(SendError::Full) => {
+                    tracing::warn!(
+                        "UI queue full right after a resync; a command result was dropped"
+                    );
+                }
+                Err(SendError::Closed) => return Err(UiGone),
+            }
+        }
+        Ok(())
+    }
+}
+
 async fn recv_opt(socket: &mut Option<HaSocket>) -> Received {
     match socket {
         Some(s) => tokio_transport::recv(s).await,
@@ -319,5 +389,82 @@ async fn sleep_until_opt(at: Option<tokio::time::Instant>) {
     match at {
         Some(at) => tokio::time::sleep_until(at).await,
         None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use floorlight_core::{ClientEnd, in_proc_pair};
+    use floorlight_protocol::{ConnectionState, EntityDiff, EntityRef, EntityState};
+
+    use super::*;
+
+    struct NoWake;
+    impl Waker for NoWake {
+        fn wake(&self) {}
+    }
+
+    fn entity(id: &str, state: &str) -> EntityDiff {
+        EntityDiff::Add {
+            id: EntityRef::new(SourceId(0), id),
+            state: EntityState {
+                state: state.into(),
+                attributes: vec![],
+                last_changed: 0.0,
+                last_updated: 0.0,
+            },
+        }
+    }
+
+    fn drain(c: &ClientEnd) -> Vec<ServerMsg> {
+        std::iter::from_fn(|| c.try_recv()).collect()
+    }
+
+    /// Phase 1 review M1: a message dropped on a full UI queue must not leave the replica
+    /// out of sync; the next delivery with room sends a fresh snapshot.
+    #[test]
+    fn full_queue_resyncs() {
+        let mut core = Core::new();
+        let mut ignored = Vec::new();
+        let diffs = [entity("light.a", "off"), entity("light.b", "on")];
+        core.on_ha(
+            HaEvents {
+                diffs: &diffs,
+                snapshot_complete: true,
+                results: &[],
+                state: Some(ConnectionState::Connected),
+            },
+            &mut ignored,
+        );
+        let (server, client) = in_proc_pair(Arc::new(NoWake), Arc::new(NoWake), 2);
+        let mut outbox = Outbox::default();
+        let mut msgs: Vec<ServerMsg> = (0..5)
+            .map(|_| ServerMsg::EntityDelta(vec![entity("light.a", "on")]))
+            .collect();
+        assert_eq!(outbox.deliver(&server, &mut msgs, &core), Ok(()));
+        assert!(msgs.is_empty());
+        assert!(outbox.desynced);
+        assert_eq!(drain(&client).len(), 2, "the queue held two");
+        // room again: the next delivery resyncs before anything else
+        let mut msgs = vec![ServerMsg::EntityDelta(vec![entity("light.b", "off")])];
+        assert_eq!(outbox.deliver(&server, &mut msgs, &core), Ok(()));
+        assert!(!outbox.desynced);
+        let got = drain(&client);
+        assert!(
+            matches!(&got[..], [ServerMsg::ConnectionState(ConnectionState::Connected), ServerMsg::Snapshot { entities }] if entities.len() == 2),
+            "{got:?}"
+        );
+        // the delta behind the resync waits for the next round (the queue holds 2)
+        assert!(!outbox.desynced);
+    }
+
+    #[test]
+    fn closed_ui_is_reported() {
+        let core = Core::new();
+        let (server, client) = in_proc_pair(Arc::new(NoWake), Arc::new(NoWake), 2);
+        drop(client);
+        let mut outbox = Outbox::default();
+        let mut msgs = vec![ServerMsg::ConnectionState(ConnectionState::Connecting)];
+        assert_eq!(outbox.deliver(&server, &mut msgs, &core), Err(UiGone));
     }
 }

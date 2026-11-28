@@ -118,6 +118,10 @@ impl DetailPanel {
         now_ms: u64,
         enabled: bool,
     ) -> PanelOutput {
+        if !enabled {
+            // disconnected: no command queue (SPEC §9), so a pending slider value is dropped
+            self.memory.reset();
+        }
         let screen = ui.max_rect();
         let extent = layout.extent(screen.width(), screen.height());
         let panel = match layout {

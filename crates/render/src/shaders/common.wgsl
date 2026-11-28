@@ -9,7 +9,8 @@ struct Colors {
     wall: vec4<f32>,
     floor: vec4<f32>,
     edge: vec4<f32>,
-    unused: vec4<f32>,
+    // x: desaturation (0 normal … 1 grey, while disconnected), yzw unused
+    params: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -19,4 +20,10 @@ struct Colors {
 fn shade(color: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let key = normalize(vec3<f32>(0.4, 0.3, 0.86));
     return color * (0.55 + 0.45 * max(dot(normalize(n), key), 0.0));
+}
+
+// Greys the colour out by `colors.params.x` (disconnected, P2.1.6).
+fn finish(c: vec3<f32>) -> vec4<f32> {
+    let grey = vec3<f32>(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)) * 0.6);
+    return vec4<f32>(mix(c, grey, colors.params.x), 1.0);
 }

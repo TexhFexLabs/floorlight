@@ -25,6 +25,9 @@ pub struct GestureOutcome {
     pub open_panel: Option<ObjectId>,
     /// Ask the user before running this object's tap (`DeviceKind::requires_confirmation`).
     pub confirm: Option<ObjectId>,
+    /// A tap or long press hit a device while controls are disabled (disconnected): show
+    /// why.
+    pub blocked: bool,
 }
 
 impl GestureOutcome {
@@ -38,6 +41,7 @@ impl GestureOutcome {
     /// Combines the outcomes of several gestures handled in one batch.
     pub fn merge(&mut self, other: Self) {
         self.redraw |= other.redraw;
+        self.blocked |= other.blocked;
         if other.open_panel.is_some() {
             self.open_panel = other.open_panel;
         }
@@ -351,6 +355,14 @@ impl AppState {
             Gesture::Pan(d) => self.camera.pan(d.x, d.y, viewport),
             Gesture::Zoom { factor, center } => self.camera.zoom(factor, center, viewport),
             Gesture::Release => self.camera.release(),
+            Gesture::Tap(px) | Gesture::LongPress(px) if !self.controls_enabled() => {
+                return GestureOutcome {
+                    blocked: self
+                        .binding_at(px, viewport)
+                        .is_some_and(|b| self.bindings[b].entity.is_some()),
+                    ..GestureOutcome::default()
+                };
+            }
             Gesture::Tap(px) => return self.tap(px, viewport, end, now_ms),
             Gesture::LongPress(px) => {
                 return GestureOutcome {
@@ -432,14 +444,23 @@ impl AppState {
         ))
     }
 
+    /// Taps, panels and commands work only while connected (SPEC §9: no command queue).
+    pub fn controls_enabled(&self) -> bool {
+        self.replica.connection() == floorlight_protocol::ConnectionState::Connected
+    }
+
     /// Sends a command: the optimistic state is in the replica at once (so the next frame
-    /// shows it), the command goes to the core. Returns `true` (a frame is needed).
+    /// shows it), the command goes to the core. Returns `true` (a frame is needed); `false`
+    /// and nothing is sent while disconnected.
     pub fn send_command(
         &mut self,
         cmd: floorlight_protocol::Command,
         end: &ClientEnd,
         now_ms: u64,
     ) -> bool {
+        if !self.controls_enabled() {
+            return false;
+        }
         let msg = self.replica.command(cmd, now_ms);
         if let Err(e) = end.send(msg) {
             // the optimistic state reverts on the timeout
@@ -1003,6 +1024,46 @@ mod tests {
             "the optimistic brightness is drawn at once"
         );
         assert!((changes[0].1.emissive[3] - 128.0 / 255.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn disconnected_taps_and_panels_are_blocked() {
+        let (mut app, s, c, house) = minimal_scene();
+        let px = lamp_px(&app, &house);
+        assert!(app.controls_enabled());
+        s.send(ServerMsg::ConnectionState(ConnectionState::Reconnecting {
+            attempt: 1,
+            retry_in_ms: 1000,
+        }))
+        .unwrap();
+        assert!(app.on_server_msgs(&c, 5), "the banner needs a frame");
+        assert!(!app.controls_enabled());
+        let tap = app.on_gesture(Gesture::Tap(px), VP, &c, 10);
+        assert!(tap.blocked && !tap.redraw);
+        assert!(s.try_recv().is_none(), "no command while disconnected");
+        let press = app.on_gesture(Gesture::LongPress(px), VP, &c, 10);
+        assert!(press.blocked);
+        assert_eq!(press.open_panel, None);
+        // the camera still moves
+        assert!(
+            app.on_gesture(Gesture::Orbit(Vec2::new(3.0, 0.0)), VP, &c, 11)
+                .redraw
+        );
+        // a tap on empty space is not "blocked" (nothing would have happened anyway)
+        assert!(
+            !app.on_gesture(Gesture::Tap(Vec2::new(2.0, 2.0)), VP, &c, 12)
+                .blocked
+        );
+        // reconnect restores everything without a restart
+        s.send(ServerMsg::ConnectionState(ConnectionState::Connected))
+            .unwrap();
+        app.on_server_msgs(&c, 20);
+        assert!(app.controls_enabled());
+        assert!(app.on_gesture(Gesture::Tap(px), VP, &c, 30).redraw);
+        assert!(matches!(
+            s.try_recv(),
+            Some(floorlight_protocol::ClientMsg::Command { .. })
+        ));
     }
 
     #[test]

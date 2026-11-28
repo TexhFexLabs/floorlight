@@ -90,6 +90,8 @@ pub struct UiState {
     pub i18n: I18n,
     /// The open detail panel, if any.
     pub panel: Option<floorlight_ui::DetailPanel>,
+    /// "Disconnected" hint at this logical position, until this time.
+    pub blocked_hint: Option<(Vec2, Instant)>,
     pub hud: DebugHud,
     pub stats: FrameStats,
     rss: RssSampler,
@@ -100,6 +102,7 @@ impl UiState {
         Self {
             i18n,
             panel: None,
+            blocked_hint: None,
             hud: DebugHud::default(),
             stats: FrameStats::new(),
             rss: RssSampler::default(),
@@ -134,6 +137,9 @@ pub struct Shell {
     egui_repaint_at: Option<Instant>,
     fatal: Option<String>,
 }
+
+/// How long the "disconnected" hint stays after a blocked tap.
+const BLOCKED_HINT: Duration = Duration::from_secs(2);
 
 /// Runs the shell until the window closes.
 pub fn run(
@@ -321,6 +327,13 @@ impl Shell {
 
         let Some(g) = &mut self.gfx else { return };
         g.renderer.update_instances(&g.gpu, &self.changes);
+        // greyed out while disconnected (P2.1.6); a no-op unless the state changed
+        let grey = if self.state.controls_enabled() {
+            0.0
+        } else {
+            1.0
+        };
+        g.renderer.set_desaturation(&g.gpu, grey);
         let (status, texture) = match g.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) => (AcquireStatus::Success, Some(t)),
             wgpu::CurrentSurfaceTexture::Suboptimal(t) => (AcquireStatus::Suboptimal, Some(t)),
@@ -434,6 +447,13 @@ impl Shell {
                 .state
                 .on_gesture(gesture, viewport, &self.client, now_ms);
             redraw |= out.redraw;
+            if out.blocked
+                && let floorlight_ui::Gesture::Tap(p) | floorlight_ui::Gesture::LongPress(p) =
+                    gesture
+            {
+                self.ui.blocked_hint = Some((p, Instant::now() + BLOCKED_HINT));
+                redraw = true;
+            }
             if let Some(object) = out.open_panel {
                 self.ui.panel = Some(floorlight_ui::DetailPanel::new(object));
                 redraw = true;
@@ -666,6 +686,24 @@ fn draw_egui(
                 now_ms,
                 connection == ConnectionState::Connected,
             ));
+        }
+        if let Some((pos, until)) = ui.blocked_hint {
+            let now = Instant::now();
+            if now < until {
+                let hint = ui.i18n.t("ha-disconnected-tooltip");
+                egui::Area::new(egui::Id::unique("blocked-hint"))
+                    .fixed_pos(egui::pos2(pos.x + 12.0, pos.y + 12.0))
+                    .order(egui::Order::Tooltip)
+                    .show(root.ctx(), |area| {
+                        egui::Frame::popup(area.style()).show(area, |area| {
+                            area.label(hint.as_ref());
+                        });
+                    });
+                // one more frame to take it away again
+                root.ctx().request_repaint_after(until - now);
+            } else {
+                ui.blocked_hint = None;
+            }
         }
         ui.hud.show(root.ctx(), &ui.i18n, &ui.stats, rss, gpu_bytes);
     });

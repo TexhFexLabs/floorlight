@@ -47,5 +47,5 @@ fn vs_main(v: VsIn) -> @builtin(position) vec4<f32> {
 
 @fragment
 fn fs_main() -> @location(0) vec4<f32> {
-    return vec4<f32>(colors.edge.rgb, 1.0);
+    return finish(colors.edge.rgb);
 }

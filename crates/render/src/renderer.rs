@@ -18,7 +18,8 @@ struct ColorsUniform {
     wall: [f32; 4],
     floor: [f32; 4],
     edge: [f32; 4],
-    unused: [f32; 4],
+    /// x: desaturation.
+    params: [f32; 4],
 }
 
 impl From<&Palette> for ColorsUniform {
@@ -27,7 +28,7 @@ impl From<&Palette> for ColorsUniform {
             wall: p.wall,
             floor: p.floor,
             edge: p.edge,
-            unused: [0.0; 4],
+            params: [0.0; 4],
         }
     }
 }
@@ -51,7 +52,8 @@ pub struct Renderer {
     msaa: u32,
     palette: Palette,
     globals: TrackedBuffer,
-    _colors: TrackedBuffer,
+    colors: TrackedBuffer,
+    desaturation: f32,
     bind_group: wgpu::BindGroup,
     wall_pipeline: wgpu::RenderPipeline,
     block_pipeline: wgpu::RenderPipeline,
@@ -421,7 +423,8 @@ impl Renderer {
             msaa,
             palette,
             globals,
-            _colors: colors,
+            colors,
+            desaturation: 0.0,
             bind_group,
             wall_pipeline,
             block_pipeline,
@@ -528,6 +531,30 @@ impl Renderer {
                 &gpu.mem,
             )
         });
+    }
+
+    /// Greys the whole scene out (0 = normal, 1 = grey): controls are disabled while the
+    /// connection is down (P2.1.6). Writes the uniform only when the value changes.
+    pub fn set_desaturation(&mut self, gpu: &GpuContext, amount: f32) {
+        let amount = if amount.is_finite() {
+            amount.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if amount == self.desaturation {
+            return;
+        }
+        self.desaturation = amount;
+        let offset = std::mem::offset_of!(ColorsUniform, params) as u64;
+        gpu.queue.write_buffer(
+            &self.colors.buffer,
+            offset,
+            bytemuck::bytes_of(&[amount, 0.0, 0.0, 0.0]),
+        );
+    }
+
+    pub fn desaturation(&self) -> f32 {
+        self.desaturation
     }
 
     /// The current CPU copy of an instance.

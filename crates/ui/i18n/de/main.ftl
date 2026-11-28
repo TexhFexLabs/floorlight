@@ -20,3 +20,4 @@ panel-turn-off = Ausschalten
 panel-brightness = Helligkeit
 panel-color-temp = Farbtemperatur
 panel-color = Farbe
+ha-disconnected-tooltip = Keine Verbindung zu Home Assistant. Die Bedienung geht wieder, sobald die Verbindung zurück ist.
