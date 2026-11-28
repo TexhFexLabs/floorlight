@@ -34,3 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Wall extrusion with mitered junction footprints (bevel at sharp reflex corners), door and
   window holes with sill, lintel and reveal faces, hinge pivots, room floors, a shadow-only
   ceiling slab per floor and feature edges for the outline pass (P1.5.2–P1.5.4).
+- Measurement tooling: allocation-free `FrameStats` histogram (0.25 ms buckets to 100 ms),
+  `LatencyProbe` and `StartupMarks` in `floorlight-core`; `rss_bytes()` in `floorlight-app`
+  and the `GpuMemTracker` with tracked buffer/texture wrappers in `floorlight-render`
+  (P1.2.1, P1.2.2).
