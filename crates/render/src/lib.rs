@@ -1,5 +1,6 @@
 //! wgpu renderer: instancing, edges, picking.
 
+pub mod camera;
 pub mod gpu;
 pub mod limits;
 pub mod mem;
@@ -8,6 +9,7 @@ pub mod offscreen;
 pub mod renderer;
 pub mod scene;
 
+pub use camera::{Aabb, OrbitCamera, Ray};
 pub use gpu::{DEPTH_FORMAT, GpuContext, GpuError, GpuOptions, OFFSCREEN_FORMAT};
 pub use limits::{cap_limits, pi_limits};
 pub use mem::{GpuAllocation, GpuMemTracker, TrackedBuffer, TrackedTexture, texture_bytes};

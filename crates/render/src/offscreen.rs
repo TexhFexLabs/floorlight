@@ -11,7 +11,7 @@ use image::RgbaImage;
 
 use crate::gpu::{GpuContext, OFFSCREEN_FORMAT};
 use crate::renderer::Renderer;
-use crate::scene::{CameraUniform, look_at_view_proj};
+use crate::scene::CameraUniform;
 
 /// A pixel differs when any channel differs by more than this.
 pub const CHANNEL_TOLERANCE: u8 = 8;
@@ -92,23 +92,7 @@ pub fn render_offscreen(
 
 /// The fixed snapshot camera: yaw 45°, pitch 55°, framing the box `min…max`.
 pub fn iso_camera(min: Vec3, max: Vec3, size: (u32, u32)) -> CameraUniform {
-    let (yaw, pitch) = (45f32.to_radians(), 55f32.to_radians());
-    let fov = 45f32.to_radians();
-    let centre = (min + max) * 0.5;
-    let radius = (max - min).length() * 0.5;
-    let dist = radius / (fov * 0.5).sin() * 1.05;
-    let dir = Vec3::new(
-        -yaw.cos() * pitch.cos(),
-        -yaw.sin() * pitch.cos(),
-        pitch.sin(),
-    );
-    let eye = centre + dir * dist;
-    let aspect = size.0 as f32 / size.1 as f32;
-    CameraUniform::new(
-        look_at_view_proj(eye, centre, fov, aspect, 0.1, dist * 4.0),
-        eye,
-        size,
-    )
+    crate::camera::OrbitCamera::framing(crate::camera::Aabb { min, max }).uniform(size)
 }
 
 /// Which reference set applies to this adapter.

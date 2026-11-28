@@ -10,8 +10,9 @@ publish.workspace = true
 
 [dependencies]
 floorlight-core.workspace = true
-floorlight-render.workspace = true
 floorlight-protocol.workspace = true
+floorlight-render.workspace = true
+glam = { workspace = true, features = ["std"] }
 
 [lints]
 workspace = true

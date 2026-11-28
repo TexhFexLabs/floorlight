@@ -36,6 +36,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | To-do | PR | What to test / decide | Since |
 |---|---|---|---|
 | P1.1.5 | [#1](https://github.com/TexhFexLabs/floorlight/pull/1) | Run `cargo xtask docker-test` on the M4 Pro and report exit code and duration | 2026-11-28 |
+| P1.6.5 | WP1.6 PR | Camera feel (trackpad and mouse) on the Mac. Testable once the app shell P1.6.1 exists (blocked on the `futures-util` question in #3) | 2026-11-28 |
 
 ## Owner checkpoints (when you are needed)
 
@@ -82,7 +83,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P1.6.2 | GPU device setup with Pi limits | M |  |
 | ☑ | P1.6.3 | Block, wall and edge pipelines | L |  |
 | ☑ | P1.6.4 | Headless snapshot tests | M |  |
-| ☐ | P1.6.5 | Camera and gestures | M | 👤 |
+| ☑ | P1.6.5 | Camera and gestures | M | 👤 |
 | ☐ | P1.6.6 | Picking | S |  |
 | ☐ | P1.6.7 | egui integration, HUD and i18n foundation | S |  |
 | ☐ | P1.7.1 | Tap a lamp, see it in the next frame | M | 👤 🧪 |
