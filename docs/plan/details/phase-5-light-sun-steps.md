@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. In this project the owner chose native execution (CLAUDE.md): one session implements every task itself; a fresh agent reviews the finished phase.
 
-**Status:** draft, awaiting owner approval (questions Q1–Q3 below).
+**Status:** approved by the owner on 2026-11-29 (Q1: A, Q2: A, Q3: A).
 
 **Goal:** lit lamps glow (billboard, floor decal, spot cone, LED line glow) in one additive instanced pass; the live sun throws a cached shadow map through the real windows; Blueprint dark and light themes come from theme files and switch at sunrise and sunset; quality presets trade MSAA, shadow size and render scale.
 
