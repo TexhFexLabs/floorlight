@@ -235,6 +235,19 @@ pub enum ServerMsg {
     /// The server dashboards (P4.4.3): after `House` on hello and to every session when an
     /// admin changes them.
     Dashboards(crate::dash::Dashboards),
+    /// The live sun (P5.2.1), computed on the core host from HA's location. `None`: no
+    /// location known. Broadcast when it moved ≥ 1° or day/night flipped; sent on hello
+    /// after `House`/`Dashboards` and before `Snapshot`.
+    Sun(Option<SunState>),
+}
+
+/// Where the sun stands (P5.2.1): azimuth clockwise from geographic north, elevation above
+/// the horizon (refraction corrected), and whether it is day (elevation ≥ −0.833°).
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct SunState {
+    pub azimuth_deg: f32,
+    pub elevation_deg: f32,
+    pub day: bool,
 }
 
 /// Where an entity list came from.
@@ -419,6 +432,12 @@ mod tests {
 
     fn server_msgs() -> Vec<ServerMsg> {
         vec![
+            ServerMsg::Sun(Some(SunState {
+                azimuth_deg: 149.36,
+                elevation_deg: 58.16,
+                day: true,
+            })),
+            ServerMsg::Sun(None),
             ServerMsg::Hello {
                 version: PROTOCOL_VERSION,
                 error: None,

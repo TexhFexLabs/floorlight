@@ -41,6 +41,7 @@ fn core_with(picture: &str) -> Core {
             results: &[],
             state: None,
             events: &[],
+            location: None,
         },
         &mut Vec::new(),
     );
@@ -351,6 +352,7 @@ fn non_media_entities_get_no_artwork() {
             results: &[],
             state: None,
             events: &[],
+            location: None,
         },
         &mut Vec::new(),
     );

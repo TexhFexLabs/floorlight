@@ -87,6 +87,7 @@ fn connected_core() -> Core {
             results: &[],
             state: Some(ConnectionState::Connected),
             events: &[],
+            location: None,
         },
         &mut Vec::new(),
     );
@@ -600,5 +601,60 @@ fn dashboards_reach_every_role_but_only_admin_sets_them() {
         aq.drain()
             .iter()
             .any(|m| m == &ServerMsg::Dashboards(updated.clone()))
+    );
+}
+
+fn sun(az: f32) -> ServerMsg {
+    ServerMsg::Sun(Some(floorlight_protocol::SunState {
+        azimuth_deg: az,
+        elevation_deg: 30.0,
+        day: true,
+    }))
+}
+
+/// P5.2.1: the sun is broadcast like an HA event.
+#[test]
+fn sun_is_broadcast_to_every_session() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let (_, qa) = remote(&mut f, &mut core, Role::Viewer, 16);
+    let (_, qb) = remote(&mut f, &mut core, Role::Admin, 16);
+    f.deliver(&core, &mut vec![sun(180.0)]);
+    assert_eq!(qa.drain(), [sun(180.0)]);
+    assert_eq!(qb.drain(), [sun(180.0)]);
+}
+
+/// P5.2.1: a stalled session gets the current sun with its resync.
+#[test]
+fn resync_sends_the_current_sun() {
+    let mut core = connected_core();
+    core.on_ha(
+        HaEvents {
+            diffs: &[],
+            snapshot_complete: false,
+            results: &[],
+            state: None,
+            events: &[],
+            location: Some(floorlight_core::sun::Location {
+                latitude: 52.52,
+                longitude: 13.405,
+                elevation_m: 34.0,
+            }),
+        },
+        &mut Vec::new(),
+    );
+    let mut sent = Vec::new();
+    core.tick(1_782_036_000_000, &mut sent);
+    let mut f = Fanout::new();
+    let (slow, qs) = remote(&mut f, &mut core, Role::Viewer, SESSION_QUEUE);
+    let mut msgs: Vec<ServerMsg> = (0..300).map(|_| change("light.a", "on")).collect();
+    f.deliver(&core, &mut msgs);
+    assert!(f.is_desynced(slow));
+    qs.drain();
+    f.resync(&core);
+    let got = qs.drain();
+    assert!(
+        got.iter().any(|m| matches!(m, ServerMsg::Sun(Some(_)))),
+        "{got:?}"
     );
 }

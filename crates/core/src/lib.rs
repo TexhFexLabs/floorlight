@@ -8,6 +8,7 @@ pub mod core;
 pub mod history;
 pub mod metrics;
 pub mod replica;
+pub mod sun;
 pub mod throttle;
 pub mod transport;
 pub mod visual;

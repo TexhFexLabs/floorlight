@@ -1008,6 +1008,7 @@ dependencies = [
  "floorlight-protocol",
  "serde",
  "serde_json",
+ "solar-positioning",
  "tracing",
 ]
 
@@ -3252,6 +3253,12 @@ dependencies = [
  "libc",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "solar-positioning"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "595a21771fd3b30fdbfab716fe06c2854e3ba382216d879e2f9f3a4adde03210"
 
 [[package]]
 name = "spirv"
