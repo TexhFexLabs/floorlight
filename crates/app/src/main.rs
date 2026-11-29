@@ -11,7 +11,7 @@ use floorlight_app::credentials::load_credentials;
 use floorlight_app::house_host::HouseHost;
 use floorlight_app::io_thread::{HostFiles, HubListen, IoConfig, IoParts, IoThread, IoWake};
 use floorlight_app::paths::Paths;
-use floorlight_app::shell::{self, ProxyWaker, Scene, UiState, UserEvent};
+use floorlight_app::shell::{self, PairingFlow, ProxyWaker, Scene, UiState, UserEvent};
 use floorlight_app::state::AppState;
 use floorlight_core::{IN_PROC_CAPACITY, in_proc_pair};
 use floorlight_protocol::{ClientMsg, PROTOCOL_VERSION};
@@ -79,6 +79,9 @@ fn run(start: Instant) -> Result<(), String> {
         }
         None => {}
     }
+    if args.role == Role::Client {
+        return run_client(&args, &paths, start);
+    }
     // hub-wide settings live in hub.toml on the core host (P3.1.5)
     let unix_s = floorlight_app::hub_cli::unix_ms() / 1000;
     split_settings(&paths.config_file(), &paths.hub_config_file(), unix_s)
@@ -123,13 +126,18 @@ fn run(start: Instant) -> Result<(), String> {
         let wake = IoWake::new();
         let waker = BenchWaker::new();
         let (server, client) = in_proc_pair(wake.clone(), waker.clone(), IN_PROC_CAPACITY);
-        let _io = start_io(server, wake, host)?;
+        // `--remote`: the same toggle through a hub over TLS (P3.2.1)
+        let _io: Box<dyn std::any::Any> = if args.remote {
+            remote_bench_link(&args, &paths, cfg.clone(), host, server, wake)?
+        } else {
+            Box::new(start_io(server, wake, host)?)
+        };
         client
             .send(ClientMsg::Hello {
                 version: PROTOCOL_VERSION,
             })
             .map_err(|e| e.to_string())?;
-        let report = run_bench(
+        let mut report = run_bench(
             scenario,
             args.size.unwrap_or((1920, 1080)),
             &house,
@@ -140,6 +148,9 @@ fn run(start: Instant) -> Result<(), String> {
             start,
             BenchTiming::default(),
         )?;
+        if args.remote {
+            report.scenario = "toggle-remote".into();
+        }
         let json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
         match std::env::var_os("FLOORLIGHT_BENCH_OUT") {
             Some(path) => std::fs::write(&path, json)
@@ -180,6 +191,218 @@ fn run(start: Instant) -> Result<(), String> {
         },
         start,
     )
+}
+
+/// `--role client --connect host[:port]` (P3.2.1): the UI with a pinned link to a hub.
+/// The house and every state come from the hub; the first run pairs.
+fn run_client(
+    args: &floorlight_app::args::Args,
+    paths: &Paths,
+    start: Instant,
+) -> Result<(), String> {
+    use floorlight_app::credentials::{HubCredentials, load_hub, save_hub};
+    use floorlight_app::hub_client::{self, HubLink, HubTarget, LinkConfig};
+    let connect = args
+        .connect
+        .as_deref()
+        .ok_or("--role client needs --connect")?;
+    let (host, port) = floorlight_app::args::parse_target(connect)?;
+    let target = HubTarget { host, port };
+    let address = target.address();
+    let creds_path = credentials_path(paths);
+    let stored = load_hub(&creds_path, &address).map_err(|e| e.to_string())?;
+
+    // an empty house until the hub sends its own (rev 0 = not known yet)
+    let house = floorlight_house::House {
+        schema: floorlight_house::model::SCHEMA_VERSION,
+        name: String::new(),
+        north_deg: 0.0,
+        units: Default::default(),
+        floors: Vec::new(),
+        views: Vec::new(),
+    };
+    let geometry = floorlight_house::build_geometry(&house)
+        .map_err(|e| format!("cannot build house geometry: {e}"))?;
+    let state = AppState::new(OrbitCamera::framing(
+        floorlight_app::state::bounds_or_default(&house),
+    ));
+    let event_loop = EventLoop::<UserEvent>::with_user_event()
+        .build()
+        .map_err(|e| format!("cannot start the event loop: {e}"))?;
+    let wake = IoWake::new();
+    let (server, client) = in_proc_pair(
+        wake.clone(),
+        ProxyWaker::new(event_loop.create_proxy()),
+        IN_PROC_CAPACITY,
+    );
+    let mut ui = UiState::new(I18n::new(ui_language()));
+    ui.touch_editor = args.touch_editor;
+    ui.kiosk = args.kiosk;
+    ui.config_path = paths.config_file();
+    // admin devices manage the hub from here too; the hub checks every message's role
+    ui.hub = true;
+    let _link = match stored {
+        Some(c) => Some(HubLink::spawn(
+            LinkConfig {
+                target: target.clone(),
+                token: c.token,
+                fingerprint: c.fingerprint,
+            },
+            server,
+            wake,
+        )?),
+        None => {
+            let fingerprint = hub_client::probe_fingerprint(&target)?;
+            tracing::info!(
+                certificate = %floorlight_hub::pairing::format_fingerprint(&fingerprint),
+                "not paired with {address} yet"
+            );
+            let pair_target = target.clone();
+            let link_target = target.clone();
+            let link_address = address.clone();
+            ui.pairing = Some(PairingFlow {
+                panel: floorlight_ui::panels::pairing::PairingPanel::new(&device_name()),
+                address: address.clone(),
+                fingerprint,
+                pair: std::sync::Arc::new(move |code, name| {
+                    hub_client::pair(&pair_target, fingerprint, &code, &name)
+                }),
+                proxy: event_loop.create_proxy(),
+                start: Some(Box::new(move |res| {
+                    save_hub(
+                        &creds_path,
+                        &HubCredentials {
+                            address: link_address,
+                            token: res.token.to_string(),
+                            fingerprint,
+                        },
+                    )
+                    .map_err(|e| e.to_string())?;
+                    let link = HubLink::spawn(
+                        LinkConfig {
+                            target: link_target,
+                            token: res.token.to_string(),
+                            fingerprint,
+                        },
+                        server,
+                        wake,
+                    )?;
+                    Ok(Box::new(link) as Box<dyn std::any::Any>)
+                })),
+                guard: None,
+                request: None,
+            });
+            None
+        }
+    };
+    shell::run(
+        event_loop,
+        state,
+        client,
+        Scene {
+            house,
+            geometry,
+            path: paths.houses_dir.join("hub.ron"),
+            rev: 0,
+        },
+        ui,
+        start,
+    )
+}
+
+/// The bench's link to a hub: the paired hub at `--connect`, or a hub with this core
+/// started on loopback TLS in this process (the in-process hub pairs a fresh device).
+fn remote_bench_link(
+    args: &floorlight_app::args::Args,
+    paths: &Paths,
+    cfg: IoConfig,
+    house: HouseHost,
+    server: floorlight_core::ServerEnd,
+    wake: std::sync::Arc<IoWake>,
+) -> Result<Box<dyn std::any::Any>, String> {
+    use floorlight_app::hub_client::{self, HubLink, HubTarget, LinkConfig};
+    if let Some(connect) = &args.connect {
+        let (host, port) = floorlight_app::args::parse_target(connect)?;
+        let target = HubTarget { host, port };
+        let c = floorlight_app::credentials::load_hub(&credentials_path(paths), &target.address())
+            .map_err(|e| e.to_string())?
+            .ok_or("not paired with that hub: run `floorlight --role client --connect …` once")?;
+        let link = HubLink::spawn(
+            LinkConfig {
+                target,
+                token: c.token,
+                fingerprint: c.fingerprint,
+            },
+            server,
+            wake,
+        )?;
+        return Ok(Box::new(link));
+    }
+    let dir = std::env::temp_dir().join(format!("floorlight-bench-hub-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cert = floorlight_hub::server::HubCert::load_or_create(&dir).map_err(|e| e.to_string())?;
+    let fingerprint = cert.fingerprint();
+    let mut registry = floorlight_hub::registry::Registry::open(dir.join("devices.toml"))
+        .map_err(|e| e.to_string())?;
+    let code = registry.issue(
+        floorlight_protocol::Role::Controller,
+        floorlight_app::hub_cli::unix_ms(),
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let hub = IoThread::spawn_with(
+        cfg,
+        IoParts {
+            local: None,
+            hub: Some(HubListen {
+                listener,
+                registry,
+                cli_secret: String::new(),
+                tls: Some(cert),
+                lock: None,
+            }),
+            house: Some(house),
+            settings: None,
+        },
+        IoWake::new(),
+    )
+    .map_err(|e| e.to_string())?;
+    let target = HubTarget {
+        host: "127.0.0.1".into(),
+        port,
+    };
+    let res = hub_client::pair(&target, fingerprint, &code.code, "bench")?;
+    let link = HubLink::spawn(
+        LinkConfig {
+            target,
+            token: res.token.to_string(),
+            fingerprint,
+        },
+        server,
+        wake,
+    )?;
+    // the link stops before the hub
+    Ok(Box::new((link, hub, TempDir(dir))))
+}
+
+/// Removes a directory when dropped.
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A default name for the device list: the host name, else "floorlight".
+fn device_name() -> String {
+    std::process::Command::new("hostname")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "floorlight".into())
 }
 
 /// The house this core host serves: `--import <file>` (a new, unsaved house from another

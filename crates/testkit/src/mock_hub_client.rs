@@ -52,10 +52,14 @@ impl MockHubClient {
         let port = req.uri().port_u16().unwrap_or(80);
         let stream = TcpStream::connect((host.as_str(), port)).map_err(|e| e.to_string())?;
         stream.set_nodelay(true).map_err(|e| e.to_string())?;
+        // the handshake gets the full timeout (slow CI runners); reads poll afterwards
         stream
-            .set_read_timeout(Some(Duration::from_millis(50)))
+            .set_read_timeout(Some(RECV_TIMEOUT))
             .map_err(|e| e.to_string())?;
         let (ws, _) = tungstenite::client::client(req, stream).map_err(|e| e.to_string())?;
+        ws.get_ref()
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .map_err(|e| e.to_string())?;
         Ok(Self { ws })
     }
 

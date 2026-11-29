@@ -110,11 +110,23 @@ impl IoWake {
         Arc::new(Self::default())
     }
 
-    fn stopping(&self) -> bool {
+    pub(crate) fn stopping(&self) -> bool {
         self.stop.load(Ordering::Acquire)
     }
 
-    fn request_stop(&self) {
+    /// Resolves on the next wake-up (a UI message).
+    pub(crate) async fn notified(&self) {
+        self.notify.notified().await;
+    }
+
+    /// Resolves once a stop is requested.
+    pub(crate) async fn stopped(&self) {
+        if !self.stopping() {
+            self.stop_notify.notified().await;
+        }
+    }
+
+    pub(crate) fn request_stop(&self) {
         self.stop.store(true, Ordering::Release);
         self.stop_notify.notify_one();
         self.notify.notify_one();

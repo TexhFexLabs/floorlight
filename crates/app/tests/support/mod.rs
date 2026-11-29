@@ -13,6 +13,7 @@ use floorlight_app::io_thread::{HostFiles, HubListen, IoConfig, IoParts, IoThrea
 use floorlight_core::{ClientEnd, IN_PROC_CAPACITY, Waker, in_proc_pair};
 use floorlight_ha::Token;
 use floorlight_hub::registry::Registry;
+use floorlight_hub::server::HubCert;
 use floorlight_protocol::{PairRequest, PairResponse, Role, ServerMsg};
 use floorlight_testkit::{MockEntity, MockHa, MockHaHandle, MockHubClient, Scenario};
 
@@ -33,7 +34,11 @@ pub fn mock() -> MockHaHandle {
 }
 
 pub struct TestHub {
-    pub io: IoThread,
+    pub io: Option<IoThread>,
+    /// The hub certificate (TLS and plain HTTP share the port).
+    pub fingerprint: [u8; 32],
+    ha_url: String,
+    ha_token: String,
     /// `host:port`
     pub addr: String,
     pub url: String,
@@ -76,41 +81,20 @@ pub fn start(mock: &MockHaHandle, with_ui: bool) -> TestHub {
     let codes = [Role::Viewer, Role::Controller, Role::Admin].map(|r| registry.issue(r, now_ms()));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap().to_string();
-    let wake = IoWake::new();
-    let (server, local) = if with_ui {
-        let (s, c) = in_proc_pair(wake.clone(), Arc::new(NoWake), IN_PROC_CAPACITY);
-        (Some(s), Some(c))
-    } else {
-        (None, None)
-    };
     let house_file = dir.join("home.ron");
     std::fs::write(&house_file, MINIMAL).unwrap();
-    let house = HouseHost::open(&house_file, &dir.join("backups")).unwrap();
-    let io = IoThread::spawn_with(
-        IoConfig {
-            ha_url: mock.url.clone(),
-            token: Token::new(mock.token()),
-            ca_file: None,
-        },
-        IoParts {
-            local: server,
-            hub: Some(HubListen {
-                listener,
-                registry,
-                cli_secret: SECRET.into(),
-                tls: None,
-                lock: None,
-            }),
-            house: Some(house),
-            settings: Some(HostFiles {
-                hub_toml: dir.join("hub.toml"),
-                hub: HubConfig::default(),
-                credentials: dir.join("credentials.toml"),
-            }),
-        },
-        wake,
-    )
-    .expect("io thread");
+    let (io, local) = spawn(
+        &dir,
+        &house_file,
+        mock.url.clone(),
+        mock.token(),
+        listener,
+        registry,
+        with_ui,
+    );
+    let fingerprint = HubCert::load_or_create(&dir.join("hub"))
+        .unwrap()
+        .fingerprint();
     let [viewer, controller, admin] = codes.map(|c| {
         floorlight_testkit::pair(
             &addr,
@@ -123,7 +107,10 @@ pub fn start(mock: &MockHaHandle, with_ui: bool) -> TestHub {
         .expect("pairing")
     });
     TestHub {
-        io,
+        io: Some(io),
+        fingerprint,
+        ha_url: mock.url.clone(),
+        ha_token: mock.token().into(),
         url: format!("ws://{addr}/ws"),
         addr,
         dir,
@@ -135,7 +122,87 @@ pub fn start(mock: &MockHaHandle, with_ui: bool) -> TestHub {
     }
 }
 
+/// The hub's I/O thread on `listener`, with TLS from `dir/hub`.
+fn spawn(
+    dir: &std::path::Path,
+    house_file: &std::path::Path,
+    ha_url: String,
+    ha_token: &str,
+    listener: TcpListener,
+    registry: Registry,
+    with_ui: bool,
+) -> (IoThread, Option<ClientEnd>) {
+    let wake = IoWake::new();
+    let (server, local) = if with_ui {
+        let (s, c) = in_proc_pair(wake.clone(), Arc::new(NoWake), IN_PROC_CAPACITY);
+        (Some(s), Some(c))
+    } else {
+        (None, None)
+    };
+    let house = HouseHost::open(house_file, &dir.join("backups")).unwrap();
+    let tls = HubCert::load_or_create(&dir.join("hub")).unwrap();
+    let io = IoThread::spawn_with(
+        IoConfig {
+            ha_url,
+            token: Token::new(ha_token),
+            ca_file: None,
+        },
+        IoParts {
+            local: server,
+            hub: Some(HubListen {
+                listener,
+                registry,
+                cli_secret: SECRET.into(),
+                tls: Some(tls),
+                lock: None,
+            }),
+            house: Some(house),
+            settings: Some(HostFiles {
+                hub_toml: dir.join("hub.toml"),
+                hub: HubConfig::default(),
+                credentials: dir.join("credentials.toml"),
+            }),
+        },
+        wake,
+    )
+    .expect("io thread");
+    (io, local)
+}
+
 impl TestHub {
+    /// Stops the hub (the port closes).
+    pub fn stop(&mut self) {
+        if let Some(io) = self.io.take() {
+            io.shutdown();
+        }
+    }
+
+    /// Starts the hub again on the same port, with the same devices and certificate.
+    pub fn restart(&mut self) {
+        self.stop();
+        let registry = Registry::open(self.dir.join("hub").join("devices.toml")).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let listener = loop {
+            match TcpListener::bind(&self.addr) {
+                Ok(l) => break l,
+                Err(_) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20))
+                }
+                Err(e) => panic!("cannot bind {}: {e}", self.addr),
+            }
+        };
+        let (io, _) = spawn(
+            &self.dir,
+            &self.house_file,
+            self.ha_url.clone(),
+            &self.ha_token,
+            listener,
+            registry,
+            false,
+        );
+        self.io = Some(io);
+    }
+
     /// A client with `token` that has received its first snapshot.
     pub fn client(&self, token: &str) -> MockHubClient {
         let deadline = Instant::now() + Duration::from_secs(5);

@@ -9,6 +9,7 @@ idle_frames = 0
 idle_cpu_percent = 2.0
 rss_mb = 250
 startup_ms = 2000
+toggle_remote_extra_ms = 5.0  # toggle --remote over loopback TLS vs. toggle (P3.2.1)
 
 [venue.pi5]  # unverified until hardware
 tap_to_present_p95_ms = 33.0

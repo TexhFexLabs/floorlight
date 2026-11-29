@@ -99,6 +99,8 @@ pub struct AppState {
     hub_settings: Option<floorlight_protocol::HubSettings>,
     /// The answer to the last `SetHaCredentials`, until the shell shows it.
     credentials_result: Option<(bool, Option<Box<str>>)>,
+    /// The hub refused our protocol version (client role).
+    protocol_error: Option<Box<str>>,
     /// Entity → what shows it.
     slots_of: HashMap<EntityRef, Vec<Target>>,
     /// The instances as uploaded (emissive off), by slot.
@@ -260,6 +262,7 @@ impl AppState {
             pair_code: None,
             hub_settings: None,
             credentials_result: None,
+            protocol_error: None,
             slots_of: HashMap::new(),
             base: Vec::new(),
             entity_of_key: HashMap::new(),
@@ -357,6 +360,11 @@ impl AppState {
     /// The hub-wide settings, once the core sent them.
     pub fn hub_settings(&self) -> Option<&floorlight_protocol::HubSettings> {
         self.hub_settings.as_ref()
+    }
+
+    /// The hub's version error, once.
+    pub fn take_protocol_error(&mut self) -> Option<Box<str>> {
+        self.protocol_error.take()
     }
 
     /// The answer to the last `SetHaCredentials`, once.
@@ -732,6 +740,11 @@ impl AppState {
                 }
                 ServerMsg::HubSettings(s) => {
                     self.hub_settings = Some(s);
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::Hello { error: Some(e), .. } => {
+                    self.protocol_error = Some(e);
                     changed = true;
                     continue;
                 }

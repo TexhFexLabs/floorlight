@@ -34,6 +34,9 @@ pub struct VenueBudget {
     pub idle_cpu_percent: Option<f32>,
     pub rss_mb: Option<f32>,
     pub startup_ms: Option<f32>,
+    /// `toggle-remote` input → present p95 may exceed the local `toggle` p95 by this much
+    /// (P3.2.1: the LAN adds at most 5 ms).
+    pub toggle_remote_extra_ms: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +56,9 @@ impl VenueBudget {
         }
     }
 }
+
+/// Reads one measurement from a report.
+type Metric = fn(&BenchReport) -> Option<f32>;
 
 /// One line of the result table.
 #[derive(Debug, Clone, PartialEq)]
@@ -150,6 +156,33 @@ pub fn check(
                 value,
                 ok,
             });
+        }
+        // relative to the local toggle of the same run (P3.2.1)
+        // (tap → present is optimistic; ws → present includes the hub hop)
+        if r.scenario == "toggle-remote" {
+            let local = reports.iter().find(|x| x.scenario == "toggle");
+            let pairs: [(&'static str, Metric); 2] = [
+                ("input_to_present_p95_ms", |x| x.input_to_present_p95_ms),
+                ("ws_to_present_p95_ms", |x| x.ws_to_present_p95_ms),
+            ];
+            for (metric, get) in pairs {
+                let limit = match (mode, budget.toggle_remote_extra_ms, local.and_then(get)) {
+                    (Mode::Absolute, Some(extra), Some(l)) => Some(l + extra),
+                    _ => None,
+                };
+                let value = get(r);
+                rows.push(Row {
+                    scenario: r.scenario.clone(),
+                    metric,
+                    limit,
+                    value,
+                    ok: match (limit, value) {
+                        (None, _) => true,
+                        (Some(_), None) => false,
+                        (Some(l), Some(v)) => v <= l,
+                    },
+                });
+            }
         }
         // the hard RAM ceiling holds everywhere
         if mode != Mode::ReportOnly {
@@ -392,6 +425,45 @@ mod tests {
         r.rss_mb = 600.0;
         let rows = check(&b, &global(), &[r], None).unwrap();
         assert!(rows.iter().any(|r| r.metric == "rss_max_mb" && !r.ok));
+    }
+
+    #[test]
+    fn remote_toggle_is_judged_against_the_local_one() {
+        let b = VenueBudget {
+            toggle_remote_extra_ms: Some(5.0),
+            ..VenueBudget::default()
+        };
+        let toggle = |name: &str, ms: f32| BenchReport {
+            scenario: name.into(),
+            input_to_present_p95_ms: Some(ms),
+            ..orbit(1.0)
+        };
+        let rows = check(
+            &b,
+            &global(),
+            &[toggle("toggle", 10.0), toggle("toggle-remote", 14.9)],
+            None,
+        )
+        .unwrap();
+        let remote = rows
+            .iter()
+            .find(|r| r.scenario == "toggle-remote" && r.metric == "input_to_present_p95_ms")
+            .unwrap();
+        assert_eq!(remote.limit, Some(15.0));
+        assert!(remote.ok);
+        let rows = check(
+            &b,
+            &global(),
+            &[toggle("toggle", 10.0), toggle("toggle-remote", 15.1)],
+            None,
+        )
+        .unwrap();
+        assert!(rows.iter().any(|r| r.scenario == "toggle-remote" && !r.ok));
+        // without the local run there is nothing to compare with
+        let rows = check(&b, &global(), &[toggle("toggle-remote", 99.0)], None).unwrap();
+        assert!(rows.iter().all(|r| r.scenario != "toggle-remote"
+            || r.metric != "input_to_present_p95_ms"
+            || r.ok));
     }
 
     #[test]
