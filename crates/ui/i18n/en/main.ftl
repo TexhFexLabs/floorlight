@@ -116,6 +116,11 @@ walls-auto = Walls auto
 walls-high = High
 walls-low = Low
 view-exploded = Exploded
+markers-title = Markers
+markers-none = None
+markers-important = Important
+markers-all = All
+
 views-title = Views
 views-save = Save view
 views-home = Home view of this floor

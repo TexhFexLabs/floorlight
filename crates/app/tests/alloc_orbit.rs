@@ -4,7 +4,7 @@
 //! changes, and every 60 frames a door contact flips, which runs the swing animation. The
 //! orbit turns walls in and out of the cutaway (P2.3.1).
 //!
-//! Two scopes are measured over 300 frames after 60 warm-up frames:
+//! Three scopes are measured over 300 frames after 60 warm-up frames:
 //! - **ours**: input → `AppState` (camera, replica tick, instance changes, door swing) →
 //!   camera uniform. This must be exactly zero.
 //! - **frame**: ours plus the queue writes of the uploads (`queue.write_buffer` /
@@ -12,6 +12,8 @@
 //!   wgpu frame. wgpu's own allocations are measured and printed (ADR 0036); the soak test
 //!   bounds them. Staging the uploads into the CPU mirrors is floorlight code and counts as
 //!   "ours".
+//! - **overlays** (P4.1.1): `OverlaySet::update` with one overlay per object of the bench
+//!   house (selection, projection, fade and collision layout). This must be exactly zero.
 
 use std::time::Instant;
 
@@ -26,6 +28,10 @@ use floorlight_render::{
 };
 use floorlight_ui::Gesture;
 use floorlight_ui::app::state::{AppState, house_bounds};
+use floorlight_ui::overlay::{
+    Importance, MarkerDensity, OVERLAY_MAX_DIST_M, OverlayCtx, OverlaySet, OverlayView,
+    OverlayWidget,
+};
 use glam::Vec2;
 
 #[global_allocator]
@@ -127,6 +133,10 @@ fn steady_orbit_render_path_zero_alloc() {
             last_updated: None,
         }])
     };
+    let mut overlays = OverlaySet::with_widgets(&house, bench_overlays(&house));
+    assert!(overlays.len() > 8, "the bench house has objects");
+    let mut overlay_allocs = 0u64;
+    let mut overlay_shown = 0usize;
     let start = Instant::now();
 
     let mut ours = 0u64;
@@ -163,6 +173,25 @@ fn steady_orbit_render_path_zero_alloc() {
         renderer.stage_slot_states(&slot_changes);
         let camera = app.camera.uniform(SIZE);
         let b1 = blocks();
+        // --- overlays
+        let o0 = blocks();
+        overlay_shown += overlays
+            .update(
+                &app.camera,
+                viewport,
+                OverlayView {
+                    replica: &app.replica,
+                    density: MarkerDensity::All,
+                    active_floor: app.active_floor(),
+                    exploded: app.exploded(),
+                    // the framing camera sees the whole bench house from farther than
+                    // the default 30 m: measure with every overlay in range
+                    max_dist: OVERLAY_MAX_DIST_M.max(3.0 * app.camera.pose().distance),
+                    label_dist: 12.0,
+                },
+            )
+            .len();
+        let o1 = blocks();
         // --- wgpu: the queue writes themselves
         renderer.flush_uploads(&gpu);
         let cmd = renderer.render(&gpu, &view, &camera);
@@ -171,7 +200,8 @@ fn steady_orbit_render_path_zero_alloc() {
         let b2 = blocks();
         if measure {
             ours += b1 - b0;
-            frame_total += b2 - b0;
+            frame_total += b2 - b0 - (o1 - o0);
+            overlay_allocs += o1 - o0;
         }
     }
     eprintln!(
@@ -184,4 +214,52 @@ fn steady_orbit_render_path_zero_alloc() {
         ours, 0,
         "floorlight's render path, core and replica must not allocate"
     );
+    assert!(overlay_shown > 0, "overlays were placed during the orbit");
+    assert_eq!(
+        overlay_allocs, 0,
+        "the overlay layout must not allocate in a steady orbit"
+    );
+}
+
+/// A 100 × 40 px overlay above every object of the house.
+struct ObjectMarker {
+    anchor: glam::Vec3,
+    floor: usize,
+    priority: u8,
+}
+
+impl OverlayWidget for ObjectMarker {
+    fn anchor(&self) -> glam::Vec3 {
+        self.anchor
+    }
+    fn priority(&self) -> u8 {
+        self.priority
+    }
+    fn importance(&self, _: &floorlight_core::Replica) -> Importance {
+        Importance::Normal
+    }
+    fn size_hint(&self) -> egui::Vec2 {
+        egui::vec2(100.0, 40.0)
+    }
+    fn ui(&self, _: &mut egui::Ui, _: &mut OverlayCtx<'_>) {}
+    fn floor(&self) -> usize {
+        self.floor
+    }
+    fn entities(&self) -> &[EntityRef] {
+        &[]
+    }
+}
+
+fn bench_overlays(house: &floorlight_house::House) -> Vec<Box<dyn OverlayWidget>> {
+    let mut v: Vec<Box<dyn OverlayWidget>> = Vec::new();
+    for (fi, f) in house.floors.iter().enumerate() {
+        for (i, o) in f.objects.iter().enumerate() {
+            v.push(Box::new(ObjectMarker {
+                anchor: glam::Vec3::new(o.pos.0, o.pos.1, f.elevation + o.pos.2 + o.size.2),
+                floor: fi,
+                priority: (i % 5) as u8,
+            }));
+        }
+    }
+    v
 }

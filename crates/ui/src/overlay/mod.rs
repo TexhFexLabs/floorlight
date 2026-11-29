@@ -1,0 +1,428 @@
+//! Overlays in the 3D scene (P4.1.1): information and controls anchored at a world point,
+//! drawn at constant screen size over the 3D pass.
+//!
+//! [`OverlaySet`] holds the widgets of one house. Each drawn frame it selects the
+//! candidates (visibility, marker density, floor, distance, zoom), projects them and hands
+//! them to the [`layout::OverlayLayout`] solver, which fades them with distance and hides
+//! the lower priority one of two overlapping overlays, with a hysteresis against flicker.
+//! [`draw_overlays`] then paints the placements with egui.
+
+pub mod layout;
+
+use std::collections::HashMap;
+
+use floorlight_core::Replica;
+use floorlight_house::{House, ObjectId, OverlayVisibility};
+use floorlight_protocol::{Command, EntityRef};
+use floorlight_render::OrbitCamera;
+use floorlight_render::views::{FloorView, FloorVisual, floor_states_into};
+use glam::{Vec2, Vec3};
+
+pub use layout::{Candidate, HYSTERESIS_PX, OverlayLayout, Placement};
+
+use crate::{DeviceRegistry, I18n};
+
+/// Overlays farther than this from the camera are hidden (plan D5).
+pub const OVERLAY_MAX_DIST_M: f32 = 30.0;
+
+/// Stable per house: the index in the [`OverlaySet`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub struct OverlayId(pub u32);
+
+/// Whether an overlay is shown with the "Important" marker density and in the exploded view.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Importance {
+    Normal,
+    Important,
+}
+
+/// The viewer's marker density (a per-device preference).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum MarkerDensity {
+    None,
+    Important,
+    #[default]
+    All,
+}
+
+impl MarkerDensity {
+    /// The `config.toml` / `localStorage` spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Important => "important",
+            Self::All => "all",
+        }
+    }
+
+    /// The inverse of [`MarkerDensity::as_str`].
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "none" => Some(Self::None),
+            "important" => Some(Self::Important),
+            "all" => Some(Self::All),
+            _ => None,
+        }
+    }
+}
+
+/// Slider throttles and local values of the controls on overlays, per overlay.
+#[derive(Default)]
+pub struct OverlayMemory {
+    panels: HashMap<OverlayId, crate::panel::PanelMemory>,
+}
+
+impl OverlayMemory {
+    /// The memory of overlay `id`, created on first use.
+    pub fn of(&mut self, id: OverlayId) -> &mut crate::panel::PanelMemory {
+        self.panels.entry(id).or_default()
+    }
+
+    /// Forgets everything (a new house).
+    pub fn clear(&mut self) {
+        self.panels.clear();
+    }
+}
+
+/// What a widget gets while it draws itself.
+pub struct OverlayCtx<'a> {
+    /// The overlay being drawn.
+    pub id: OverlayId,
+    pub replica: &'a Replica,
+    pub i18n: &'a I18n,
+    pub now_ms: u64,
+    /// `false` while disconnected: controls are shown but disabled.
+    pub enabled: bool,
+    /// From the distance fade.
+    pub alpha: f32,
+    pub memory: &'a mut OverlayMemory,
+    /// Commands the widget's controls produced this frame.
+    pub commands: &'a mut Vec<Command>,
+    /// Set to open an object's detail panel.
+    pub open_panel: &'a mut Option<ObjectId>,
+}
+
+/// One kind of overlay.
+pub trait OverlayWidget: Send + Sync {
+    /// World-space anchor (the normal, not exploded, floor position).
+    fn anchor(&self) -> Vec3;
+    /// Higher wins collisions.
+    fn priority(&self) -> u8;
+    fn importance(&self, replica: &Replica) -> Importance;
+    /// Logical px; constant on screen.
+    fn size_hint(&self) -> egui::Vec2;
+    fn ui(&self, ui: &mut egui::Ui, ctx: &mut OverlayCtx<'_>);
+    /// Index of the floor in the house.
+    fn floor(&self) -> usize;
+    /// The entities it shows (for the redraw policy).
+    fn entities(&self) -> &[EntityRef];
+    fn visibility(&self) -> OverlayVisibility {
+        OverlayVisibility::Always
+    }
+    /// For [`OverlayVisibility::WhenActive`]: whether the device is active now.
+    fn active(&self, _replica: &Replica) -> bool {
+        true
+    }
+    /// Shown only while the camera is closer than [`OverlayView::label_dist`].
+    fn needs_zoom(&self) -> bool {
+        false
+    }
+}
+
+/// The view state the selection rules depend on.
+#[derive(Clone, Copy)]
+pub struct OverlayView<'a> {
+    pub replica: &'a Replica,
+    pub density: MarkerDensity,
+    pub active_floor: Option<usize>,
+    pub exploded: bool,
+    pub max_dist: f32,
+    pub label_dist: f32,
+}
+
+/// The overlays of one house and the per-frame buffers.
+#[derive(Default)]
+pub struct OverlaySet {
+    widgets: Vec<Box<dyn OverlayWidget>>,
+    /// (elevation, height) per floor, for the exploded offsets.
+    floors: Vec<(f32, f32)>,
+    visuals: Vec<FloorVisual>,
+    cands: Vec<Candidate>,
+    layout: OverlayLayout,
+}
+
+impl OverlaySet {
+    /// The built-in overlays of `house`. Widgets register here (Tasks 4.1.3 and later).
+    pub fn from_house(house: &House, registry: &DeviceRegistry) -> Self {
+        let _ = registry;
+        Self::with_widgets(house, Vec::new())
+    }
+
+    /// A set with the given widgets (tests and custom builds).
+    pub fn with_widgets(house: &House, widgets: Vec<Box<dyn OverlayWidget>>) -> Self {
+        let n = widgets.len();
+        Self {
+            widgets,
+            floors: house
+                .floors
+                .iter()
+                .map(|f| (f.elevation, f.height))
+                .collect(),
+            visuals: Vec::with_capacity(house.floors.len()),
+            cands: Vec::with_capacity(n),
+            layout: OverlayLayout::new(),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.widgets.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.widgets.is_empty()
+    }
+
+    /// All widgets with their ids.
+    pub fn iter(&self) -> impl Iterator<Item = (OverlayId, &dyn OverlayWidget)> {
+        self.widgets
+            .iter()
+            .enumerate()
+            .map(|(i, w)| (OverlayId(i as u32), w.as_ref()))
+    }
+
+    pub fn widget(&self, id: OverlayId) -> &dyn OverlayWidget {
+        self.widgets[id.0 as usize].as_ref()
+    }
+
+    /// Whether `w` passes the selection rules that do not depend on the camera.
+    pub fn selected(w: &dyn OverlayWidget, view: &OverlayView<'_>) -> bool {
+        match w.visibility() {
+            OverlayVisibility::Never => return false,
+            OverlayVisibility::WhenActive if !w.active(view.replica) => return false,
+            _ => {}
+        }
+        match view.density {
+            MarkerDensity::None => return false,
+            MarkerDensity::Important => {
+                if w.importance(view.replica) != Importance::Important {
+                    return false;
+                }
+            }
+            MarkerDensity::All => {}
+        }
+        if view.exploded {
+            let filter = FloorView::Exploded.overlays();
+            if filter == floorlight_render::views::OverlayFilter::ImportantOnly
+                && w.importance(view.replica) != Importance::Important
+            {
+                return false;
+            }
+        } else if let Some(a) = view.active_floor
+            && w.floor() != a
+        {
+            return false;
+        }
+        true
+    }
+
+    /// Selects, projects and lays out the overlays for this frame. Allocation-free once
+    /// the buffers have grown.
+    pub fn update(
+        &mut self,
+        camera: &OrbitCamera,
+        viewport: Vec2,
+        view: OverlayView<'_>,
+    ) -> &[Placement] {
+        let view_proj = camera.view_proj(viewport);
+        let eye = camera.eye();
+        if view.exploded {
+            floor_states_into(&self.floors, FloorView::Exploded, &mut self.visuals);
+        } else {
+            self.visuals.clear();
+        }
+        self.cands.clear();
+        for (i, w) in self.widgets.iter().enumerate() {
+            let w = w.as_ref();
+            if !Self::selected(w, &view) {
+                continue;
+            }
+            let lift = self.visuals.get(w.floor()).map_or(0.0, |v| v.z_offset);
+            let anchor = w.anchor() + Vec3::Z * lift;
+            let dist = anchor.distance(eye);
+            if dist.is_nan() || dist >= view.max_dist {
+                continue;
+            }
+            if w.needs_zoom() && dist > view.label_dist {
+                continue;
+            }
+            let Some(centre) = crate::app::state::project(view_proj, anchor, viewport) else {
+                continue;
+            };
+            let s = w.size_hint();
+            let size = Vec2::new(s.x, s.y);
+            // entirely off screen
+            let (min, max) = (centre - size * 0.5, centre + size * 0.5);
+            if max.x < 0.0 || max.y < 0.0 || min.x > viewport.x || min.y > viewport.y {
+                continue;
+            }
+            self.cands.push(Candidate {
+                id: OverlayId(i as u32),
+                centre,
+                size,
+                priority: w.priority(),
+                dist,
+            });
+        }
+        self.layout.solve(&self.cands, view.max_dist)
+    }
+
+    /// The placements of the last [`OverlaySet::update`].
+    pub fn shown(&self) -> &[Placement] {
+        self.layout.placed()
+    }
+}
+
+/// The egui id of an overlay's area.
+pub fn area_id(id: OverlayId) -> egui::Id {
+    egui::Id::unique(("overlay", id.0))
+}
+
+/// Paints the shown overlays behind every panel and dialog (`Order::Background`).
+pub fn draw_overlays(ctx: &egui::Context, set: &OverlaySet, octx: &mut OverlayCtx<'_>) {
+    for p in set.shown() {
+        let w = set.widget(p.id);
+        octx.id = p.id;
+        octx.alpha = p.alpha;
+        let size = egui::vec2(p.max.x - p.min.x, p.max.y - p.min.y);
+        egui::Area::new(area_id(p.id))
+            .order(egui::Order::Background)
+            .fixed_pos(egui::pos2(p.min.x, p.min.y))
+            .constrain(false)
+            // the distance fade is the only fade: egui's fade-in would cost frames each
+            // time an overlay appears
+            .fade_in(false)
+            .show(ctx, |ui| {
+                ui.multiply_opacity(p.alpha);
+                ui.set_max_size(size);
+                w.ui(ui, octx);
+            });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    static DRAWN: AtomicUsize = AtomicUsize::new(0);
+
+    struct Dot(Vec<EntityRef>);
+    impl OverlayWidget for Dot {
+        fn anchor(&self) -> Vec3 {
+            Vec3::ZERO
+        }
+        fn priority(&self) -> u8 {
+            1
+        }
+        fn importance(&self, _: &Replica) -> Importance {
+            Importance::Normal
+        }
+        fn size_hint(&self) -> egui::Vec2 {
+            egui::vec2(40.0, 20.0)
+        }
+        fn ui(&self, ui: &mut egui::Ui, _: &mut OverlayCtx<'_>) {
+            DRAWN.fetch_add(1, Ordering::Relaxed);
+            ui.label("dot");
+        }
+        fn floor(&self) -> usize {
+            0
+        }
+        fn entities(&self) -> &[EntityRef] {
+            &self.0
+        }
+    }
+
+    fn house() -> House {
+        floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
+            .unwrap()
+    }
+
+    /// Plan Task 4.1.1 `overlays_draw_without_a_window`: one overlay paints one area with
+    /// its id, and painting it does not ask egui for another frame (no repaint loop).
+    #[test]
+    fn overlays_draw_without_a_window() {
+        let house = house();
+        let mut set = OverlaySet::with_widgets(&house, vec![Box::new(Dot(vec![]))]);
+        let bounds = crate::app::state::house_bounds(&house).unwrap();
+        let camera = OrbitCamera::framing(bounds);
+        let replica = Replica::new();
+        let viewport = Vec2::new(800.0, 600.0);
+        let shown = set.update(
+            &camera,
+            viewport,
+            OverlayView {
+                replica: &replica,
+                density: MarkerDensity::All,
+                active_floor: None,
+                exploded: false,
+                max_dist: OVERLAY_MAX_DIST_M,
+                label_dist: 12.0,
+            },
+        );
+        assert_eq!(shown.len(), 1);
+        let ctx = egui::Context::default();
+        let i18n = I18n::new("en");
+        let mut memory = OverlayMemory::default();
+        let mut commands = Vec::new();
+        let mut open = None;
+        let before = DRAWN.load(Ordering::Relaxed);
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        // egui settles a new context in its first frames; the steady state is what matters
+        const PASSES: usize = 3;
+        let mut out = None;
+        for _ in 0..PASSES {
+            let mut full = ctx.run_ui(raw.clone(), |root| {
+                let mut octx = OverlayCtx {
+                    id: OverlayId(0),
+                    replica: &replica,
+                    i18n: &i18n,
+                    now_ms: 0,
+                    enabled: true,
+                    alpha: 1.0,
+                    memory: &mut memory,
+                    commands: &mut commands,
+                    open_panel: &mut open,
+                };
+                draw_overlays(root.ctx(), &set, &mut octx);
+            });
+            full.textures_delta.clear();
+            out = Some(full);
+        }
+        assert_eq!(DRAWN.load(Ordering::Relaxed) - before, PASSES);
+        assert!(ctx.memory(|m| m.area_rect(area_id(OverlayId(0)))).is_some());
+        let delay = out.unwrap().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        assert!(
+            delay > std::time::Duration::from_secs(1),
+            "overlays must not keep egui repainting: {delay:?}"
+        );
+    }
+
+    #[test]
+    fn density_round_trips() {
+        for d in [
+            MarkerDensity::None,
+            MarkerDensity::Important,
+            MarkerDensity::All,
+        ] {
+            assert_eq!(MarkerDensity::parse(d.as_str()), Some(d));
+        }
+        assert_eq!(MarkerDensity::parse("x"), None);
+    }
+}

@@ -20,7 +20,7 @@ use floorlight_protocol::{ClientMsg, ConnectionState, PROTOCOL_VERSION, SaveOutc
 use floorlight_render::{GpuContext, Palette, Renderer, fit_surface, object_instances};
 use glam::Vec2;
 
-use super::host::{Host, SetPinError};
+use super::host::{DevicePrefs, Host, SetPinError};
 use super::state::{
     AcquireAction, AcquireStatus, AppState, SurfaceAction, acquire_action, next_wake_ms,
     surface_action,
@@ -30,6 +30,10 @@ use super::touch_ui::TouchRequest;
 use crate::editor::floors::floor_switcher;
 use crate::editor::tools::Tool;
 use crate::editor::{Editor, EditorScope, EditorView};
+use crate::overlay::{
+    MarkerDensity, OVERLAY_MAX_DIST_M, OverlayCtx, OverlayId, OverlayMemory, OverlaySet,
+    OverlayView, draw_overlays,
+};
 use crate::{
     DebugHud, Gesture, GestureRecognizer, I18n, PanelLayout, PanelOutput, PanelTarget,
     PointerEvent, connection_banner,
@@ -232,6 +236,13 @@ pub struct Shell {
     redraw: bool,
     route: PointerRoute,
     palette: Palette,
+    /// The house's overlays (P4.1.1), rebuilt with the scene.
+    overlays: OverlaySet,
+    overlay_memory: OverlayMemory,
+    /// Commands from controls on overlays, sent after the frame.
+    overlay_cmds: Vec<floorlight_protocol::Command>,
+    /// This device's viewer preferences; read from the host on the first frame.
+    prefs: Option<DevicePrefs>,
 }
 
 impl Shell {
@@ -267,6 +278,10 @@ impl Shell {
             redraw: false,
             route: PointerRoute::default(),
             palette: Palette::blueprint_dark_placeholder(),
+            overlays: OverlaySet::default(),
+            overlay_memory: OverlayMemory::default(),
+            overlay_cmds: Vec::new(),
+            prefs: None,
         };
         shell.bind_scene();
         if let Err(e) = shell.client.send(ClientMsg::Hello {
@@ -461,6 +476,24 @@ impl Shell {
         self.animating = needs.keep_animating || walls;
 
         let viewport = self.viewport();
+        let prefs = *self.prefs.get_or_insert_with(|| host.prefs());
+        let mut new_prefs = prefs;
+        let show_overlays = self.editor.is_none();
+        if show_overlays {
+            self.overlays.update(
+                &self.state.camera,
+                viewport,
+                OverlayView {
+                    replica: &self.state.replica,
+                    density: prefs.marker_density,
+                    active_floor: self.state.active_floor(),
+                    exploded,
+                    max_dist: OVERLAY_MAX_DIST_M,
+                    label_dist: prefs.room_label_dist_m,
+                },
+            );
+        }
+        let mut overlay_open = None;
         let Some(g) = &mut self.gfx else { return false };
         g.renderer.update_instances(&g.gpu, &self.changes);
         g.renderer.set_slot_states(&g.gpu, &self.slot_changes);
@@ -510,6 +543,11 @@ impl Shell {
                         house: &self.scene.house,
                         editor: self.editor.as_mut(),
                         now_ms,
+                        overlays: show_overlays.then_some(&self.overlays),
+                        overlay_memory: &mut self.overlay_memory,
+                        overlay_cmds: &mut self.overlay_cmds,
+                        overlay_open: &mut overlay_open,
+                        prefs: &mut new_prefs,
                     },
                     self.window_size,
                     host,
@@ -552,6 +590,7 @@ impl Shell {
         if let Some(out) = panel_out {
             self.apply_panel(out, now_ms);
         }
+        self.apply_overlays(overlay_open, new_prefs, now_ms, host);
         let pending: Vec<_> = self
             .editor
             .as_mut()
@@ -644,6 +683,33 @@ impl Shell {
         }
         self.flush(host);
         presented
+    }
+
+    /// Sends the commands of controls on overlays, opens the panel an overlay asked for
+    /// and stores changed preferences.
+    fn apply_overlays(
+        &mut self,
+        open: Option<floorlight_house::ObjectId>,
+        prefs: DevicePrefs,
+        now_ms: u64,
+        host: &mut dyn Host,
+    ) {
+        let mut redraw = false;
+        for cmd in std::mem::take(&mut self.overlay_cmds) {
+            redraw |= self.state.send_command(cmd, &self.client, now_ms);
+        }
+        if let Some(object) = open {
+            self.ui.panel = Some(crate::DetailPanel::new(object));
+            redraw = true;
+        }
+        if Some(prefs) != self.prefs {
+            self.prefs = Some(prefs);
+            host.set_prefs(&prefs);
+            redraw = true;
+        }
+        if redraw {
+            self.request_redraw();
+        }
     }
 
     /// Sends the panel's commands and closes it on request.
@@ -1124,6 +1190,8 @@ impl Shell {
             &floorlight_render::slots::SlotLayout::of(&self.scene.geometry),
         ));
         self.state.set_floors(&self.scene.house);
+        self.overlays = OverlaySet::from_house(&self.scene.house, &self.state.registry);
+        self.overlay_memory.clear();
         objects
     }
 
@@ -1272,6 +1340,7 @@ fn wall_toggle(
     i18n: &I18n,
     mode: &mut floorlight_render::views::WallMode,
     exploded: &mut bool,
+    density: &mut MarkerDensity,
 ) {
     use floorlight_render::views::WallMode;
     egui::Area::new(egui::Id::unique("wall-toggle"))
@@ -1296,6 +1365,19 @@ fn wall_toggle(
                     if ui.add(b).clicked() {
                         *exploded = !*exploded;
                     }
+                    ui.separator();
+                    ui.menu_button(i18n.t("markers-title"), |ui| {
+                        for (d, key) in [
+                            (MarkerDensity::None, "markers-none"),
+                            (MarkerDensity::Important, "markers-important"),
+                            (MarkerDensity::All, "markers-all"),
+                        ] {
+                            if ui.radio(*density == d, i18n.t(key)).clicked() {
+                                *density = d;
+                                ui.close();
+                            }
+                        }
+                    });
                 });
             });
         });
@@ -1410,6 +1492,12 @@ struct EguiFrame<'a> {
     house: &'a House,
     editor: Option<&'a mut Editor>,
     now_ms: u64,
+    /// `None` in the editor.
+    overlays: Option<&'a OverlaySet>,
+    overlay_memory: &'a mut OverlayMemory,
+    overlay_cmds: &'a mut Vec<floorlight_protocol::Command>,
+    overlay_open: &'a mut Option<floorlight_house::ObjectId>,
+    prefs: &'a mut DevicePrefs,
 }
 
 /// A gesture while the editor is open. Returns whether a frame is needed and the edit it
@@ -1596,8 +1684,28 @@ fn draw_egui(
         house,
         mut editor,
         now_ms,
+        overlays,
+        overlay_memory,
+        overlay_cmds,
+        overlay_open,
+        prefs,
     } = frame;
     let mut full = ctx.run_ui(raw, |root| {
+        // behind everything else (Order::Background), after the 3D pass
+        if let Some(set) = overlays {
+            let mut octx = OverlayCtx {
+                id: OverlayId(0),
+                replica: &app.replica,
+                i18n: &ui.i18n,
+                now_ms,
+                enabled: connection == ConnectionState::Connected,
+                alpha: 1.0,
+                memory: overlay_memory,
+                commands: overlay_cmds,
+                open_panel: overlay_open,
+            };
+            draw_overlays(root.ctx(), set, &mut octx);
+        }
         connection_banner(root, &ui.i18n, connection);
         host.host_ui(root.ctx(), &ui.i18n);
         ui.egui_free_rect = Some(root.available_rect_before_wrap());
@@ -1675,7 +1783,13 @@ fn draw_egui(
             {
                 ui.floor_request = Some(choice);
             }
-            wall_toggle(root.ctx(), &ui.i18n, &mut ui.wall_mode, &mut ui.exploded);
+            wall_toggle(
+                root.ctx(),
+                &ui.i18n,
+                &mut ui.wall_mode,
+                &mut ui.exploded,
+                &mut prefs.marker_density,
+            );
             ui.view_choice = views_menu(root.ctx(), &ui.i18n, house);
             if viewer_import_allowed(ui.touch_editor) {
                 egui::Area::new(egui::Id::unique("viewer-import"))

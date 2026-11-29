@@ -242,6 +242,43 @@ impl DeviceConfig {
         self.table.get("touch_editor")?.get("pin")?.as_str()
     }
 
+    /// The viewer preferences (`[viewer]`, P4.1.1); missing or invalid values keep their
+    /// defaults.
+    pub fn prefs(&self) -> floorlight_ui::app::DevicePrefs {
+        let mut p = floorlight_ui::app::DevicePrefs::default();
+        if let Some(t) = self.table.get("viewer").and_then(|v| v.as_table()) {
+            for (k, v) in t {
+                let text = match v {
+                    toml::Value::String(s) => s.clone(),
+                    toml::Value::Float(f) => f.to_string(),
+                    toml::Value::Integer(i) => i.to_string(),
+                    _ => continue,
+                };
+                if !p.set(k, &text) {
+                    tracing::warn!(key = %k, "ignoring an invalid [viewer] setting");
+                }
+            }
+        }
+        p
+    }
+
+    pub fn set_prefs(&mut self, p: &floorlight_ui::app::DevicePrefs) {
+        let section = self
+            .table
+            .entry("viewer")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        if let Some(t) = section.as_table_mut() {
+            t.insert(
+                "marker_density".into(),
+                toml::Value::String(p.marker_density.as_str().into()),
+            );
+            t.insert(
+                "room_label_distance_m".into(),
+                toml::Value::Float(f64::from(p.room_label_dist_m)),
+            );
+        }
+    }
+
     pub fn set_touch_pin(&mut self, pin_hash: Option<&str>) {
         let section = self
             .table
@@ -338,5 +375,32 @@ mod tests {
         c.save(&path).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "{mode:o}");
+    }
+
+    #[test]
+    fn viewer_prefs_round_trip() {
+        use floorlight_ui::app::DevicePrefs;
+        use floorlight_ui::overlay::MarkerDensity;
+        let path = tempdir("viewer").join("config.toml");
+        let mut c = DeviceConfig::load(&path).unwrap();
+        assert_eq!(c.prefs(), DevicePrefs::default());
+        let p = DevicePrefs {
+            marker_density: MarkerDensity::None,
+            room_label_dist_m: 7.5,
+        };
+        c.set_touch_pin(Some("sha256$00$11"));
+        c.set_prefs(&p);
+        c.save(&path).unwrap();
+        let back = DeviceConfig::load(&path).unwrap();
+        assert_eq!(back.prefs(), p);
+        assert_eq!(back.touch_pin(), Some("sha256$00$11"));
+        std::fs::write(
+            &path,
+            "[viewer]\nmarker_density = 3\nroom_label_distance_m = 9\n",
+        )
+        .unwrap();
+        let odd = DeviceConfig::load(&path).unwrap().prefs();
+        assert_eq!(odd.marker_density, MarkerDensity::All);
+        assert_eq!(odd.room_label_dist_m, 9.0);
     }
 }

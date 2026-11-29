@@ -6,6 +6,7 @@ pub mod editor;
 pub mod gesture;
 pub mod hud;
 pub mod i18n;
+pub mod overlay;
 pub mod panel;
 pub mod panels;
 

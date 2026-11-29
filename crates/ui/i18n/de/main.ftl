@@ -116,6 +116,11 @@ walls-auto = Wände auto
 walls-high = Hoch
 walls-low = Niedrig
 view-exploded = Explodiert
+markers-title = Marker
+markers-none = Keine
+markers-important = Wichtige
+markers-all = Alle
+
 views-title = Ansichten
 views-save = Ansicht speichern
 views-home = Startansicht dieser Etage
