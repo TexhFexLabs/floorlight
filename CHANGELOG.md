@@ -123,6 +123,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (old `config.toml` files are split, with a backup) and are editable by admins (P3.1.5). HA
   credentials can be set through the hub only over TLS or on the hub machine itself, and
   `floorlight import <file|bundle> [--with-secrets]` works without a window (P3.1.6).
+- Client role (phase 3, WP3.2): `floorlight --role client --connect host[:port]` shows a
+  pairing dialog on the first run (the hub certificate's fingerprint to compare and the code),
+  stores token and fingerprint in `credentials.toml` `[hub]` (0600) and then connects over TLS
+  pinned to that certificate. Losing the hub shows the same banner and backoff as losing HA; a
+  version mismatch or a revoked device stops with a message. `cargo xtask bench --scenario
+  toggle --remote [--connect <hub>]` measures through a hub; `budget-check` allows the remote
+  toggle 5 ms more than the local one (P3.2.1).
 
 ### Fixed
 

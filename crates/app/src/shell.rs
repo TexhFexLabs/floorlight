@@ -45,10 +45,35 @@ use crate::state::{
 };
 
 /// Events the I/O side sends into the winit loop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UserEvent {
     /// Server messages are waiting in the [`ClientEnd`].
     Wake,
+    /// The first-run pairing of the client role finished (P3.2.1).
+    Paired(Result<floorlight_protocol::PairResponse, String>),
+}
+
+/// Pairs in the background: `(code, device name)` → the hub's answer.
+pub type PairFn = std::sync::Arc<
+    dyn Fn(String, String) -> Result<floorlight_protocol::PairResponse, String> + Send + Sync,
+>;
+
+/// Starts the hub link with the new token; the returned guard lives as long as the shell.
+pub type StartLink =
+    Box<dyn FnOnce(floorlight_protocol::PairResponse) -> Result<Box<dyn std::any::Any>, String>>;
+
+/// The client role's first run: the pairing dialog until the hub gave us a token.
+pub struct PairingFlow {
+    pub panel: floorlight_ui::panels::pairing::PairingPanel,
+    pub address: String,
+    pub fingerprint: [u8; 32],
+    pub pair: PairFn,
+    pub proxy: EventLoopProxy<UserEvent>,
+    pub start: Option<StartLink>,
+    /// The running link, once paired.
+    pub guard: Option<Box<dyn std::any::Any>>,
+    /// What the dialog asked for this frame.
+    pub request: Option<floorlight_ui::panels::pairing::PairingAction>,
 }
 
 /// The client-side [`Waker`]: one `Wake` user event per non-empty batch.
@@ -138,6 +163,8 @@ pub struct UiState {
     pub view_save_done: Option<(String, bool)>,
     /// This process runs the hub (`hub+app`): the editor offers the devices panel.
     pub hub: bool,
+    /// The client role's first-run pairing, if it is still needed.
+    pub pairing: Option<PairingFlow>,
     pub devices: floorlight_ui::panels::devices::DevicesPanel,
     /// What the devices panel asked for this frame.
     pub devices_action: Option<floorlight_ui::panels::devices::DevicesAction>,
@@ -168,6 +195,7 @@ impl UiState {
             start_in_editor: false,
             import_request: false,
             hub: false,
+            pairing: None,
             devices: Default::default(),
             devices_action: None,
             hub_settings: Default::default(),
@@ -560,6 +588,15 @@ impl Shell {
             if let Err(e) = self.client.send(msg) {
                 tracing::warn!(error = %e, "device request could not be queued");
             }
+        }
+        if let Some(p) = &mut self.ui.pairing
+            && let Some(req) = p.request.take()
+        {
+            let pair = p.pair.clone();
+            let proxy = p.proxy.clone();
+            std::thread::spawn(move || {
+                let _ = proxy.send_event(UserEvent::Paired(pair(req.code, req.name)));
+            });
         }
         if let Some(a) = self.ui.hub_settings_action.take() {
             use floorlight_ui::panels::hub_settings::HubSettingsAction;
@@ -1015,6 +1052,15 @@ impl Shell {
         match floorlight_house::model::from_ron_str(doc) {
             Ok(house) => {
                 tracing::info!(rev, "house changed on the core host; reloading");
+                if self.scene.rev == 0 {
+                    // the first house from a hub (client role): frame it
+                    self.state.camera = floorlight_render::OrbitCamera::framing(
+                        crate::state::bounds_or_default(&house),
+                    );
+                    if let Some(pose) = crate::state::home_pose(&house, 0) {
+                        self.state.camera.set_pose(pose);
+                    }
+                }
                 self.scene.house = house;
                 self.scene.rev = rev;
                 self.geometry.invalidate_all();
@@ -1200,6 +1246,35 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.ui.notice_text = Some((text, Instant::now() + Duration::from_secs(6)));
                     self.request_redraw();
                 }
+                if let Some(e) = self.state.take_protocol_error() {
+                    let mut args = floorlight_ui::FluentArgs::new();
+                    args.set("error", e.to_string());
+                    let text = self
+                        .ui
+                        .i18n
+                        .t_args("protocol-mismatch", Some(&args))
+                        .into_owned();
+                    self.ui.notice_text = Some((text, Instant::now() + Duration::from_secs(3600)));
+                    self.request_redraw();
+                }
+            }
+            UserEvent::Paired(result) => {
+                if let Some(p) = &mut self.ui.pairing {
+                    match result.and_then(|res| match p.start.take() {
+                        Some(start) => start(res),
+                        None => Err("already paired".into()),
+                    }) {
+                        Ok(guard) => {
+                            tracing::info!("paired with the hub");
+                            p.guard = Some(guard);
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "pairing failed");
+                            p.panel.failed(e);
+                        }
+                    }
+                }
+                self.request_redraw();
             }
         }
     }
@@ -1686,6 +1761,13 @@ fn draw_egui(
     } = frame;
     let mut full = g.egui.ctx.run_ui(raw, |root| {
         connection_banner(root, &ui.i18n, connection);
+        if let Some(p) = &mut ui.pairing
+            && p.guard.is_none()
+        {
+            p.request = p
+                .panel
+                .show(root.ctx(), &ui.i18n, &p.address, &p.fingerprint);
+        }
         if let Some(e) = editor.as_mut() {
             let vp = root.max_rect().size();
             let (touch_pin, save_view, import, devices, settings) =

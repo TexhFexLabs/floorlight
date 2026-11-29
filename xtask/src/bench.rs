@@ -25,6 +25,21 @@ pub struct BenchArgs {
     pub bin: Option<PathBuf>,
     /// Runs; the run with the median frame p95 is reported (noisy shared runners).
     pub repeat: u32,
+    /// `toggle` through a hub over TLS (P3.2.1); the report is `toggle-remote`.
+    pub remote: bool,
+    /// With `--remote`: the paired hub to measure against, instead of one in-process.
+    pub connect: Option<String>,
+}
+
+impl BenchArgs {
+    /// The report's scenario name (and file stem).
+    pub fn report_name(&self) -> String {
+        if self.remote {
+            format!("{}-remote", self.scenario)
+        } else {
+            self.scenario.clone()
+        }
+    }
 }
 
 pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchArgs, String> {
@@ -35,6 +50,8 @@ pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchA
         size: "1920x1080".into(),
         bin: None,
         repeat: 1,
+        remote: false,
+        connect: None,
     };
     while let Some(flag) = it.next() {
         let mut v = || it.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -51,8 +68,16 @@ pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchA
                     .filter(|n: &u32| *n >= 1)
                     .ok_or("--repeat needs a number ≥ 1")?;
             }
+            "--remote" => a.remote = true,
+            "--connect" => a.connect = Some(v()?),
             other => return Err(format!("unknown flag `{other}`")),
         }
+    }
+    if a.remote && a.scenario != "toggle" {
+        return Err("--remote works with --scenario toggle only".into());
+    }
+    if a.connect.is_some() && !a.remote {
+        return Err("--connect needs --remote".into());
     }
     if !["idle", "orbit", "toggle", "startup"].contains(&a.scenario.as_str()) {
         return Err("--scenario must be idle, orbit, toggle or startup".into());
@@ -123,7 +148,7 @@ pub fn run(root: &Path, a: &BenchArgs) -> Result<BenchReport, String> {
     }
     let report = median_report(runs).ok_or("no bench run")?;
     if a.repeat > 1 {
-        let out = bench_dir(root, &a.venue).join(format!("{}.json", a.scenario));
+        let out = bench_dir(root, &a.venue).join(format!("{}.json", a.report_name()));
         std::fs::write(
             &out,
             serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?,
@@ -174,7 +199,7 @@ fn run_once(root: &Path, a: &BenchArgs) -> Result<BenchReport, String> {
         &creds,
         &format!("[home_assistant]\ntoken = \"{}\"\n", mock.token()),
     )?;
-    let out = dir.join(format!("{}.json", a.scenario));
+    let out = dir.join(format!("{}.json", a.report_name()));
     let _ = std::fs::remove_file(&out);
 
     let started = Instant::now();
@@ -196,9 +221,16 @@ fn run_once(root: &Path, a: &BenchArgs) -> Result<BenchReport, String> {
                 }
             });
         }
-        let status = Command::new(&bin)
-            .args(["--bench", &a.scenario, "--size", &a.size, "--house"])
-            .arg(&a.house)
+        let mut cmd = Command::new(&bin);
+        cmd.args(["--bench", &a.scenario, "--size", &a.size, "--house"])
+            .arg(&a.house);
+        if a.remote {
+            cmd.arg("--remote");
+        }
+        if let Some(c) = &a.connect {
+            cmd.args(["--connect", c]);
+        }
+        let status = cmd
             .env("FLOORLIGHT_HA_URL", &mock.url)
             .env("FLOORLIGHT_CREDENTIALS", &creds)
             .env("FLOORLIGHT_BENCH_OUT", &out)

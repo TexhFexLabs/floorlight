@@ -58,8 +58,11 @@ pub struct Args {
     pub kiosk: bool,
     /// The hub port (`hub`, `hub+app`); default 7420.
     pub port: Option<u16>,
-    /// `--connect host[:port]` for `--role client`.
+    /// `--connect host[:port]` for `--role client` (and `--bench toggle --remote`).
     pub connect: Option<String>,
+    /// `--bench toggle --remote`: measure through a hub over loopback TLS (or the hub at
+    /// `--connect`).
+    pub remote: bool,
 }
 
 /// `ws://` or `wss://`, the only schemes the HA WebSocket API uses.
@@ -74,7 +77,7 @@ pub fn validate_ha_url(url: &str) -> Result<(), String> {
 }
 
 pub const USAGE: &str = "usage: floorlight [--house <file.ron>] [--ha-url <ws(s)://host:port/api/websocket>] \
-[--role standalone|hub|hub+app|client] [--port <n>] [--connect <host[:port]>] [--bench idle|orbit|toggle|startup] [--size <W>x<H>] [--ca-file <ca.pem>] \
+[--role standalone|hub|hub+app|client] [--port <n>] [--connect <host[:port]>] [--bench idle|orbit|toggle|startup] [--remote] [--size <W>x<H>] [--ca-file <ca.pem>] \
 [--touch-editor] [--import <file.sh3>] [--kiosk]
        floorlight hub pair --role viewer|controller|admin [--port <n>]
        floorlight import <file.ron|file.sh3|bundle.floorlight> [--with-secrets]";
@@ -164,9 +167,13 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--kiosk" => args.kiosk = true,
             "--port" => args.port = Some(parse_port(&value("--port")?)?),
             "--connect" => args.connect = Some(value("--connect")?),
+            "--remote" => args.remote = true,
             "-h" | "--help" => return Err(USAGE.to_string()),
             other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
         }
+    }
+    if args.remote && args.bench != Some(BenchScenario::Toggle) {
+        return Err("--remote works with --bench toggle only".into());
     }
     if args.role == Role::Client && args.connect.is_none() {
         return Err(format!(
@@ -246,6 +253,12 @@ mod tests {
         assert!(a.kiosk);
         let a = parse_args(std::iter::empty()).unwrap();
         assert!(a.import.is_none() && !a.kiosk);
+    }
+
+    #[test]
+    fn remote_bench_flag() {
+        assert!(parse(&["--bench", "toggle", "--remote"]).unwrap().remote);
+        assert!(parse(&["--bench", "orbit", "--remote"]).is_err());
     }
 
     #[test]
