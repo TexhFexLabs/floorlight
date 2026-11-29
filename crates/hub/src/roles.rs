@@ -9,7 +9,7 @@ use floorlight_protocol::{ClientMsg, Role};
 /// - admin: everything (house edits, the entity list for the editor, settings, devices)
 pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
     match msg {
-        ClientMsg::Hello { .. } => true,
+        ClientMsg::Hello { .. } | ClientMsg::GetHouse => true,
         ClientMsg::Command { .. } => role >= Role::Controller,
         ClientMsg::SaveHouse { .. }
         | ClientMsg::ListEntities { .. }

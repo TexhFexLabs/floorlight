@@ -131,7 +131,7 @@ fn upstream_id(u: Option<Routed>) -> CommandId {
 fn hello_is_answered_with_welcome_before_snapshot() {
     let mut core = connected_core();
     let mut f = Fanout::new();
-    f.set_house_rev(7);
+    f.set_house(7, "(house)");
     let q = Queue::new(16);
     let s = f.open(Role::Viewer, Lane::Remote(Box::new(q.clone())));
     f.on_client(&mut core, s, hello());
@@ -145,6 +145,7 @@ fn hello_is_answered_with_welcome_before_snapshot() {
                     role: Role::Viewer,
                     house_rev: 7
                 },
+                ServerMsg::House { rev: 7, .. },
                 ServerMsg::ConnectionState(ConnectionState::Connected),
                 ServerMsg::Snapshot { entities },
             ] if entities.len() == 2
@@ -411,4 +412,62 @@ fn revoking_closes_the_device_sessions() {
     f.close_device(DeviceId(1));
     assert!(!f.is_open(a));
     assert!(f.is_open(b));
+}
+
+/// P3.1.4: a save goes to the house host; a new revision reaches everyone else.
+#[test]
+fn house_saves_are_routed_and_broadcast() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    f.set_house(1, "v1");
+    let (a, qa) = remote(&mut f, &mut core, Role::Admin, 16);
+    let (b, qb) = remote(&mut f, &mut core, Role::Viewer, 16);
+    assert_eq!(
+        f.on_client(
+            &mut core,
+            a,
+            ClientMsg::SaveHouse {
+                base_revision: 1,
+                doc: "v2".into()
+            }
+        ),
+        Some(Routed::SaveHouse {
+            session: a,
+            base: 1,
+            doc: "v2".into()
+        })
+    );
+    assert_eq!(
+        f.on_client(
+            &mut core,
+            b,
+            ClientMsg::SaveHouse {
+                base_revision: 1,
+                doc: "x".into()
+            }
+        ),
+        None,
+        "viewers cannot save"
+    );
+    f.house_saved(a, 2, "v2", &core);
+    assert!(qa.drain().is_empty(), "the saver already has its document");
+    assert_eq!(
+        qb.drain(),
+        [
+            ServerMsg::HouseRevision { rev: 2 },
+            ServerMsg::House {
+                rev: 2,
+                doc: "v2".into()
+            }
+        ]
+    );
+    // any role may ask for the current house
+    assert_eq!(f.on_client(&mut core, b, ClientMsg::GetHouse), None);
+    assert_eq!(
+        qb.drain(),
+        [ServerMsg::House {
+            rev: 2,
+            doc: "v2".into()
+        }]
+    );
 }

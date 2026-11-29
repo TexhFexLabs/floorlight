@@ -55,6 +55,13 @@ pub enum Routed {
     Upstream(Upstream),
     /// To the hub host (device management); the host answers with [`Fanout::send_to`].
     Admin(SessionId, AdminRequest),
+    /// To the house host: an admin saves the whole house on top of `base`. The host answers
+    /// with `SaveResult` and, on success, calls [`Fanout::house_saved`].
+    SaveHouse {
+        session: SessionId,
+        base: u64,
+        doc: Box<str>,
+    },
 }
 
 /// Hub-level requests from admin sessions.
@@ -101,7 +108,8 @@ pub struct Fanout {
     next_global: u32,
     commands: Vec<Pending>,
     lists: Vec<Pending>,
-    house_rev: u64,
+    /// The current house document and its revision.
+    house: Option<(u64, Box<str>)>,
     scratch: Vec<ServerMsg>,
     gone: Vec<SessionId>,
 }
@@ -175,15 +183,52 @@ impl Fanout {
             next_global: 1,
             commands: Vec::new(),
             lists: Vec::new(),
-            house_rev: 0,
+            house: None,
             scratch: Vec::new(),
             gone: Vec::new(),
         }
     }
 
-    /// The house revision announced in `Welcome`.
-    pub fn set_house_rev(&mut self, rev: u64) {
-        self.house_rev = rev;
+    /// The current house, announced in `Welcome` and sent as `House` to every new session.
+    pub fn set_house(&mut self, rev: u64, doc: &str) {
+        self.house = Some((rev, doc.into()));
+    }
+
+    fn house_rev(&self) -> u64 {
+        self.house.as_ref().map_or(0, |(r, _)| *r)
+    }
+
+    fn house_msg(&self) -> Option<ServerMsg> {
+        self.house.as_ref().map(|(rev, doc)| ServerMsg::House {
+            rev: *rev,
+            doc: doc.clone(),
+        })
+    }
+
+    /// `saver` stored revision `rev`: every other greeted session gets `HouseRevision`
+    /// and the new document (the saver already has it).
+    pub fn house_saved(&mut self, saver: SessionId, rev: u64, doc: &str, core: &Core) {
+        self.set_house(rev, doc);
+        for i in 0..self.sessions.len() {
+            let s = &mut self.sessions[i];
+            if s.id == saver || !s.greeted {
+                continue;
+            }
+            let msgs = [
+                ServerMsg::HouseRevision { rev },
+                ServerMsg::House {
+                    rev,
+                    doc: doc.into(),
+                },
+            ];
+            for m in msgs {
+                if s.push(m, core).is_err() {
+                    self.gone.push(s.id);
+                    break;
+                }
+            }
+        }
+        self.close_gone();
     }
 
     /// Adds a session. A `Local` lane is always `admin`, whatever `role` says.
@@ -319,6 +364,22 @@ impl Fanout {
             return Some(Routed::Admin(s, req));
         }
         let msg = match msg {
+            ClientMsg::GetHouse => {
+                if let Some(m) = self.house_msg() {
+                    self.reply(i, m, core);
+                }
+                return None;
+            }
+            ClientMsg::SaveHouse { base_revision, doc } => {
+                return Some(Routed::SaveHouse {
+                    session: s,
+                    base: base_revision,
+                    doc,
+                });
+            }
+            other => other,
+        };
+        let msg = match msg {
             ClientMsg::Command { id, cmd } => {
                 let global = self.next_global();
                 push_pending(&mut self.commands, global, s, id.0);
@@ -358,10 +419,14 @@ impl Fanout {
             if n == 0 && !refused {
                 let welcome = ServerMsg::Welcome {
                     role,
-                    house_rev: self.house_rev,
+                    house_rev: self.house_rev(),
                 };
                 if let Some(i) = self.index(s) {
                     self.reply(i, welcome, core);
+                }
+                // every role needs the house to render it
+                if let (Some(m), Some(i)) = (self.house_msg(), self.index(s)) {
+                    self.reply(i, m, core);
                 }
             }
         }
@@ -412,7 +477,9 @@ impl Fanout {
                 ServerMsg::Hello { .. }
                 | ServerMsg::Welcome { .. }
                 | ServerMsg::Devices(_)
-                | ServerMsg::PairCode { .. } => {
+                | ServerMsg::PairCode { .. }
+                | ServerMsg::House { .. }
+                | ServerMsg::SaveResult { .. } => {
                     tracing::debug!("a per-session reply without a session; dropped");
                 }
                 broadcast => self.broadcast(broadcast, core),

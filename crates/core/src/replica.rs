@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use floorlight_protocol::{
     ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, EntityDiff, EntityRef,
-    EntityState, OptimisticPatch, Role, ServerMsg,
+    EntityState, OptimisticPatch, Role, SaveOutcome, ServerMsg,
 };
 
 use crate::cache::{EntityCache, EntityKey, set_attr};
@@ -45,6 +45,12 @@ pub struct Replica {
     scratch: Vec<EntityKey>,
     /// The role the core granted this session (`Welcome`); `None` before it arrives.
     role: Option<Role>,
+    /// The latest house document and its revision.
+    house: Option<(u64, Box<str>)>,
+    house_changed: bool,
+    /// The document of the save in flight (base revision, doc).
+    saving: Option<(u64, Box<str>)>,
+    save_result: Option<(u64, SaveOutcome)>,
 }
 
 impl Default for Replica {
@@ -64,6 +70,10 @@ impl Replica {
             next_cmd: 1,
             scratch: Vec::new(),
             role: None,
+            house: None,
+            house_changed: false,
+            saving: None,
+            save_result: None,
         }
     }
 
@@ -76,6 +86,23 @@ impl Replica {
             | ServerMsg::Devices(_)
             | ServerMsg::PairCode { .. } => {}
             ServerMsg::Welcome { role, .. } => self.role = Some(*role),
+            ServerMsg::House { rev, doc } => {
+                if self.house.as_ref().is_none_or(|(r, _)| r != rev) {
+                    self.house = Some((*rev, doc.clone()));
+                    self.house_changed = true;
+                }
+            }
+            ServerMsg::SaveResult {
+                base_revision,
+                outcome,
+            } => {
+                let sent = self.saving.take_if(|(b, _)| b == base_revision);
+                if let (SaveOutcome::Saved { rev }, Some((_, doc))) = (outcome, sent) {
+                    // our own document is the new revision; nothing to reload
+                    self.house = Some((*rev, doc));
+                }
+                self.save_result = Some((*base_revision, outcome.clone()));
+            }
             ServerMsg::ConnectionState(state) => {
                 self.connection = *state;
                 if *state != ConnectionState::Connected {
@@ -198,6 +225,35 @@ impl Replica {
 
     pub fn connection(&self) -> ConnectionState {
         self.connection
+    }
+
+    /// The latest house document (RON) and its revision.
+    pub fn house(&self) -> Option<(u64, &str)> {
+        self.house.as_ref().map(|(r, d)| (*r, &**d))
+    }
+
+    /// `true` once after another revision of the house arrived.
+    pub fn take_house_changed(&mut self) -> bool {
+        std::mem::take(&mut self.house_changed)
+    }
+
+    /// Records a save of `doc` on top of `base` and returns the message to send.
+    pub fn save_house(&mut self, base: u64, doc: Box<str>) -> ClientMsg {
+        self.saving = Some((base, doc.clone()));
+        ClientMsg::SaveHouse {
+            base_revision: base,
+            doc,
+        }
+    }
+
+    /// `true` while a save waits for its result.
+    pub fn is_saving(&self) -> bool {
+        self.saving.is_some()
+    }
+
+    /// The result of the last save, once.
+    pub fn take_save_result(&mut self) -> Option<(u64, SaveOutcome)> {
+        self.save_result.take()
     }
 
     /// The role granted by the core or hub, once its `Welcome` arrived.
@@ -355,6 +411,58 @@ mod tests {
             last_changed: Some(1.0),
             last_updated: Some(1.0),
         }])
+    }
+
+    #[test]
+    fn replica_holds_the_latest_house() {
+        let mut rep = Replica::new();
+        assert_eq!(rep.house(), None);
+        let house = |rev: u64, doc: &str| ServerMsg::House {
+            rev,
+            doc: doc.into(),
+        };
+        rep.apply(&house(1, "one"), 0);
+        assert_eq!(rep.house(), Some((1, "one")));
+        assert!(rep.take_house_changed());
+        assert!(!rep.take_house_changed());
+        // the same revision again changes nothing
+        rep.apply(&house(1, "one"), 0);
+        assert!(!rep.take_house_changed());
+        // our own save becomes the new revision without a reload
+        let msg = rep.save_house(1, "two".into());
+        assert!(matches!(
+            msg,
+            ClientMsg::SaveHouse {
+                base_revision: 1,
+                ..
+            }
+        ));
+        assert!(rep.is_saving());
+        rep.apply(
+            &ServerMsg::SaveResult {
+                base_revision: 1,
+                outcome: SaveOutcome::Saved { rev: 2 },
+            },
+            0,
+        );
+        assert_eq!(rep.house(), Some((2, "two")));
+        assert!(!rep.take_house_changed());
+        assert!(!rep.is_saving());
+        assert_eq!(
+            rep.take_save_result(),
+            Some((1, SaveOutcome::Saved { rev: 2 }))
+        );
+        // a conflict keeps the hub's house
+        rep.save_house(2, "mine".into());
+        rep.apply(&house(3, "theirs"), 0);
+        rep.apply(
+            &ServerMsg::SaveResult {
+                base_revision: 2,
+                outcome: SaveOutcome::Conflict { current: 3 },
+            },
+            0,
+        );
+        assert_eq!(rep.house(), Some((3, "theirs")));
     }
 
     #[test]

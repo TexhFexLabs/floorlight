@@ -68,6 +68,19 @@ pub enum Role {
     Admin,
 }
 
+/// What became of a `SaveHouse`.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum SaveOutcome {
+    /// Stored as revision `rev`.
+    Saved { rev: u64 },
+    /// Someone else saved first; the house is now at `current`.
+    Conflict { current: u64 },
+    /// The document is not a valid house.
+    Invalid { message: Box<str> },
+    /// The core host could not write it (disk, permissions).
+    Failed { message: Box<str> },
+}
+
 /// A paired device on the hub.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct DeviceId(pub u32);
@@ -139,6 +152,17 @@ pub enum ServerMsg {
         role: Role,
         house_rev: u64,
     },
+    /// The current house document (RON), after `Welcome`, on `GetHouse` and on every new
+    /// revision saved by another session.
+    House {
+        rev: u64,
+        doc: Box<str>,
+    },
+    /// The answer to this session's `SaveHouse`.
+    SaveResult {
+        base_revision: u64,
+        outcome: SaveOutcome,
+    },
     /// The answer to `ClientMsg::ListDevices` and `RevokeDevice` (admin).
     Devices(Vec<DeviceInfo>),
     /// A new pairing code (admin, `ClientMsg::IssueCode`).
@@ -189,6 +213,8 @@ pub enum ClientMsg {
     ListEntities {
         req: u32,
     },
+    /// Any role: the current house document.
+    GetHouse,
     /// Admin: the paired devices.
     ListDevices,
     /// Admin: revokes a device; its open sessions are closed at once.
@@ -318,6 +344,30 @@ mod tests {
                 role: Role::Controller,
                 house_rev: 3,
             },
+            ServerMsg::House {
+                rev: 2,
+                doc: "(schema: 1)".into(),
+            },
+            ServerMsg::SaveResult {
+                base_revision: 1,
+                outcome: SaveOutcome::Saved { rev: 2 },
+            },
+            ServerMsg::SaveResult {
+                base_revision: 1,
+                outcome: SaveOutcome::Conflict { current: 3 },
+            },
+            ServerMsg::SaveResult {
+                base_revision: 1,
+                outcome: SaveOutcome::Invalid {
+                    message: "bad".into(),
+                },
+            },
+            ServerMsg::SaveResult {
+                base_revision: 1,
+                outcome: SaveOutcome::Failed {
+                    message: "disk".into(),
+                },
+            },
             ServerMsg::Devices(vec![DeviceInfo {
                 id: DeviceId(2),
                 name: "Kitchen".into(),
@@ -347,6 +397,7 @@ mod tests {
                 base_revision: 4,
                 doc: "(schema: 1)".into(),
             },
+            ClientMsg::GetHouse,
             ClientMsg::ListDevices,
             ClientMsg::RevokeDevice { id: DeviceId(3) },
             ClientMsg::IssueCode {

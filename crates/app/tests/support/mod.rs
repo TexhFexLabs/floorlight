@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use floorlight_app::io_thread::{HubListen, IoConfig, IoThread, IoWake};
+use floorlight_app::house_host::HouseHost;
+use floorlight_app::io_thread::{HubListen, IoConfig, IoParts, IoThread, IoWake};
 use floorlight_core::{ClientEnd, IN_PROC_CAPACITY, Waker, in_proc_pair};
 use floorlight_ha::Token;
 use floorlight_hub::registry::Registry;
@@ -15,6 +16,8 @@ use floorlight_protocol::{PairRequest, PairResponse, Role, ServerMsg};
 use floorlight_testkit::{MockEntity, MockHa, MockHaHandle, MockHubClient, Scenario};
 
 pub const SECRET: &str = "test-cli-secret";
+
+pub const MINIMAL: &str = include_str!("../../../../examples/houses/minimal.ron");
 
 pub struct NoWake;
 impl Waker for NoWake {
@@ -34,6 +37,8 @@ pub struct TestHub {
     pub addr: String,
     pub url: String,
     pub dir: PathBuf,
+    /// The hub's house file.
+    pub house_file: PathBuf,
     pub viewer: PairResponse,
     pub controller: PairResponse,
     pub admin: PairResponse,
@@ -77,19 +82,25 @@ pub fn start(mock: &MockHaHandle, with_ui: bool) -> TestHub {
     } else {
         (None, None)
     };
+    let house_file = dir.join("home.ron");
+    std::fs::write(&house_file, MINIMAL).unwrap();
+    let house = HouseHost::open(&house_file, &dir.join("backups")).unwrap();
     let io = IoThread::spawn_with(
         IoConfig {
             ha_url: mock.url.clone(),
             token: Token::new(mock.token()),
             ca_file: None,
         },
-        server,
-        Some(HubListen {
-            listener,
-            registry,
-            cli_secret: SECRET.into(),
-            tls: None,
-        }),
+        IoParts {
+            local: server,
+            hub: Some(HubListen {
+                listener,
+                registry,
+                cli_secret: SECRET.into(),
+                tls: None,
+            }),
+            house: Some(house),
+        },
         wake,
     )
     .expect("io thread");
@@ -109,6 +120,7 @@ pub fn start(mock: &MockHaHandle, with_ui: bool) -> TestHub {
         url: format!("ws://{addr}/ws"),
         addr,
         dir,
+        house_file,
         viewer,
         controller,
         admin,

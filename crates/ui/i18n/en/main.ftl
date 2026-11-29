@@ -138,3 +138,5 @@ role-viewer = Viewer
 role-controller = Controller
 role-admin = Admin
 devices-fingerprint = Native clients show this certificate fingerprint while pairing; it must match:
+house-conflict = Someone else saved the house first. Your version was saved as { $path }; the current house is shown.
+house-conflict-lost = Someone else saved the house first, and your version could not be exported: { $error }

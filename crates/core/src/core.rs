@@ -129,9 +129,9 @@ impl Core {
             }
             ClientMsg::Command { id, cmd } => Some(Upstream::Command(id, cmd)),
             ClientMsg::ListEntities { req } => Some(Upstream::ListEntities(req)),
-            ClientMsg::SaveHouse { .. } => {
-                // House edits through the core arrive with the hub (P3.1.4).
-                tracing::warn!("SaveHouse is not supported yet; ignored");
+            ClientMsg::SaveHouse { .. } | ClientMsg::GetHouse => {
+                // the house belongs to the core host (`floorlight_hub::fanout` routes it)
+                tracing::debug!("house message reached the core; ignored");
                 None
             }
             ClientMsg::ListDevices

@@ -20,7 +20,9 @@ use floorlight_hub::registry::Registry;
 
 use crate::hub_cli::unix_ms;
 use floorlight_hub::server::{self, HubEvent, ServerConfig};
-use floorlight_protocol::{Role, ServerMsg, SourceId};
+use floorlight_protocol::{Role, SaveOutcome, ServerMsg, SourceId};
+
+use crate::house_host::HouseHost;
 use tokio::sync::{Notify, mpsc};
 
 /// The interval of the HA client's clock tick (pings, missed-pong detection).
@@ -29,11 +31,34 @@ const TICK: Duration = Duration::from_secs(1);
 /// What the I/O thread connects to.
 #[derive(Debug, Clone)]
 pub struct IoConfig {
-    /// `ws://…/api/websocket` or `wss://…/api/websocket`.
+    /// `ws://…/api/websocket` or `wss://…/api/websocket`; empty: no Home Assistant (the
+    /// thread still serves the house and the hub).
     pub ha_url: String,
     pub token: Token,
     /// Extra PEM CA certificates trusted for `wss://` (on top of the platform roots).
     pub ca_file: Option<PathBuf>,
+}
+
+impl IoConfig {
+    /// No Home Assistant configured.
+    pub fn without_ha() -> Self {
+        Self {
+            ha_url: String::new(),
+            token: Token::new(""),
+            ca_file: None,
+        }
+    }
+}
+
+/// What runs next to the core besides Home Assistant.
+#[derive(Default)]
+pub struct IoParts {
+    /// The in-process UI (`standalone`, `hub+app`).
+    pub local: Option<ServerEnd>,
+    /// The hub server (`hub`, `hub+app`).
+    pub hub: Option<HubListen>,
+    /// The house file this core host owns.
+    pub house: Option<HouseHost>,
 }
 
 /// The hub server the I/O thread runs next to the core (`hub`, `hub+app`).
@@ -99,16 +124,18 @@ impl IoThread {
     /// Starts the thread for `standalone`. `wake` must be the server-side waker `server`
     /// was created with.
     pub fn spawn(cfg: IoConfig, server: ServerEnd, wake: Arc<IoWake>) -> Result<Self, IoError> {
-        Self::spawn_with(cfg, Some(server), None, wake)
+        Self::spawn_with(
+            cfg,
+            IoParts {
+                local: Some(server),
+                ..IoParts::default()
+            },
+            wake,
+        )
     }
 
-    /// Starts the thread with an optional in-process UI and an optional hub server.
-    pub fn spawn_with(
-        cfg: IoConfig,
-        local: Option<ServerEnd>,
-        hub: Option<HubListen>,
-        wake: Arc<IoWake>,
-    ) -> Result<Self, IoError> {
+    /// Starts the thread with its parts (UI lane, hub server, house).
+    pub fn spawn_with(cfg: IoConfig, parts: IoParts, wake: Arc<IoWake>) -> Result<Self, IoError> {
         let ca = match &cfg.ca_file {
             None => None,
             Some(path) => Some(std::fs::read(path).map_err(|e| IoError::CaFile {
@@ -126,7 +153,8 @@ impl IoThread {
         let handle = std::thread::Builder::new()
             .name("floorlight-io".into())
             .spawn(move || {
-                rt.block_on(Io::new(cfg, tls, local, w).run(hub));
+                let IoParts { local, hub, house } = parts;
+                rt.block_on(Io::new(cfg, tls, local, house, w).run(hub));
             })
             .map_err(|e| IoError::Runtime(e.to_string()))?;
         Ok(Self {
@@ -179,6 +207,7 @@ struct Io {
     has_ui: bool,
     hub_rx: Option<mpsc::Receiver<HubEvent>>,
     registry: Option<Registry>,
+    house: Option<HouseHost>,
     socket: Option<HaSocket>,
     open_at_ms: Option<u64>,
     /// The UI end is gone; nothing left to serve.
@@ -186,8 +215,17 @@ struct Io {
 }
 
 impl Io {
-    fn new(cfg: IoConfig, tls: TlsConfig, local: Option<ServerEnd>, wake: Arc<IoWake>) -> Self {
+    fn new(
+        cfg: IoConfig,
+        tls: TlsConfig,
+        local: Option<ServerEnd>,
+        house: Option<HouseHost>,
+        wake: Arc<IoWake>,
+    ) -> Self {
         let mut fanout = Fanout::new();
+        if let Some(h) = &house {
+            fanout.set_house(h.rev(), h.doc());
+        }
         let has_ui = local.is_some();
         if let Some(end) = local {
             fanout.open(Role::Admin, Lane::Local(end));
@@ -212,6 +250,7 @@ impl Io {
             has_ui,
             hub_rx: None,
             registry: None,
+            house,
             socket: None,
             open_at_ms: None,
             ui_gone: false,
@@ -243,7 +282,11 @@ impl Io {
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let now = self.now_ms();
-        self.ha.start(now, &mut self.out);
+        if self.url.is_empty() {
+            tracing::warn!("no Home Assistant URL; serving the house only");
+        } else {
+            self.ha.start(now, &mut self.out);
+        }
         loop {
             self.flush().await;
             if self.wake.stopping() || self.ui_gone {
@@ -370,6 +413,32 @@ impl Io {
         }
     }
 
+    /// A save from `session` on top of `base`: the sender gets the result, everyone else
+    /// the new revision.
+    fn save_house(&mut self, session: SessionId, base: u64, doc: &str) {
+        let outcome = match self.house.as_mut() {
+            Some(h) => h.save(base, doc),
+            None => SaveOutcome::Failed {
+                message: "this core has no house file".into(),
+            },
+        };
+        let saved = match &outcome {
+            SaveOutcome::Saved { rev } => Some(*rev),
+            _ => None,
+        };
+        self.fanout.send_to(
+            session,
+            ServerMsg::SaveResult {
+                base_revision: base,
+                outcome,
+            },
+            &self.core,
+        );
+        if let (Some(rev), Some(h)) = (saved, &self.house) {
+            self.fanout.house_saved(session, rev, h.doc(), &self.core);
+        }
+    }
+
     /// Answers a device-management request from an admin session.
     fn admin(&mut self, s: SessionId, req: AdminRequest) {
         let (reply, revoked) = match self.registry.as_mut() {
@@ -388,6 +457,9 @@ impl Io {
         let now_ms = self.now_ms();
         let up = match routed {
             Some(Routed::Admin(s, req)) => return self.admin(s, req),
+            Some(Routed::SaveHouse { session, base, doc }) => {
+                return self.save_house(session, base, &doc);
+            }
             Some(Routed::Upstream(up)) => Some(up),
             None => None,
         };

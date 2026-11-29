@@ -7,7 +7,8 @@ use std::time::Instant;
 use floorlight_app::args::{Cli, Role, parse_args, validate_ha_url};
 use floorlight_app::bench::{BenchTiming, BenchWaker, run_bench};
 use floorlight_app::credentials::load_credentials;
-use floorlight_app::io_thread::{HubListen, IoConfig, IoThread, IoWake};
+use floorlight_app::house_host::HouseHost;
+use floorlight_app::io_thread::{HubListen, IoConfig, IoParts, IoThread, IoWake};
 use floorlight_app::paths::Paths;
 use floorlight_app::shell::{self, ProxyWaker, Scene, UiState, UserEvent};
 use floorlight_app::state::AppState;
@@ -53,61 +54,29 @@ fn run(start: Instant) -> Result<(), String> {
         return run_headless_hub(&args, &paths);
     }
 
-    // `--import <file>`: a new, unsaved house from another format, opened in the editor
-    let (house, house_path) = match &args.import {
-        Some(src) => {
-            let imp = floorlight_app::import::import_file(src)
-                .map_err(|e| format!("cannot import {}: {e}", src.display()))?;
-            tracing::info!(report = ?imp.report, "house imported");
-            (
-                imp.house,
-                floorlight_app::import::new_house_path(&paths.houses_dir, src),
-            )
-        }
-        None => {
-            let path = args
-                .house
-                .clone()
-                .unwrap_or_else(|| paths.houses_dir.join("home.ron"));
-            let house = floorlight_house::io::load_with_backup(&path, &paths.backups_dir)
-                .map_err(|e| format!("cannot load house {}: {e}", path.display()))?;
-            (house, path)
-        }
-    };
+    // the core host owns the house file (plan D2); the UI starts from the same document
+    let host = open_house(&args, &paths)?;
+    let house = host.house().clone();
+    let house_path = host.path().to_path_buf();
+    let house_rev = host.rev();
     let geometry = floorlight_house::build_geometry(&house)
         .map_err(|e| format!("cannot build house geometry: {e}"))?;
     let bounds = floorlight_app::state::bounds_or_default(&house);
-
-    let ha_url = args
-        .ha_url
-        .clone()
-        .or_else(|| std::env::var("FLOORLIGHT_HA_URL").ok());
-    if let Some(url) = &ha_url {
-        validate_ha_url(url)?;
-    }
-    let ca_file = args
-        .ca_file
-        .clone()
-        .or_else(|| std::env::var_os("FLOORLIGHT_CA_FILE").map(PathBuf::from));
+    let cfg = ha_config(&args, &paths)?;
     let role = args.role;
     let port = args.port;
-    let start_io = |server, wake| -> Result<Option<IoThread>, String> {
-        let Some(ha_url) = ha_url.clone() else {
-            if role.serves() {
-                return Err("--role hub+app needs --ha-url for now".into());
-            }
-            tracing::warn!("no --ha-url given; running without Home Assistant");
-            return Ok(None);
-        };
-        let cfg = io_config(ha_url, ca_file.clone(), &paths)?;
+    let start_io = |server, wake, house| -> Result<IoThread, String> {
         let hub = if role.serves() {
             Some(bind_hub(port, &paths)?)
         } else {
             None
         };
-        IoThread::spawn_with(cfg, Some(server), hub, wake)
-            .map(Some)
-            .map_err(|e| e.to_string())
+        let parts = IoParts {
+            local: Some(server),
+            hub,
+            house: Some(house),
+        };
+        IoThread::spawn_with(cfg.clone(), parts, wake).map_err(|e| e.to_string())
     };
     let mut state = AppState::new(OrbitCamera::framing(bounds));
     // start at the ground floor's home view, if the house has one
@@ -120,7 +89,7 @@ fn run(start: Instant) -> Result<(), String> {
         let wake = IoWake::new();
         let waker = BenchWaker::new();
         let (server, client) = in_proc_pair(wake.clone(), waker.clone(), IN_PROC_CAPACITY);
-        let _io = start_io(server, wake)?;
+        let _io = start_io(server, wake, host)?;
         client
             .send(ClientMsg::Hello {
                 version: PROTOCOL_VERSION,
@@ -155,7 +124,7 @@ fn run(start: Instant) -> Result<(), String> {
         ProxyWaker::new(event_loop.create_proxy()),
         IN_PROC_CAPACITY,
     );
-    let _io = start_io(server, wake)?;
+    let _io = start_io(server, wake, host)?;
     shell::run(
         event_loop,
         state,
@@ -163,8 +132,8 @@ fn run(start: Instant) -> Result<(), String> {
         Scene {
             house,
             geometry,
-            path: house_path.clone(),
-            backups: paths.backups_dir.clone(),
+            path: house_path,
+            rev: house_rev,
         },
         {
             let mut ui = UiState::new(I18n::new(ui_language()));
@@ -177,6 +146,46 @@ fn run(start: Instant) -> Result<(), String> {
         },
         start,
     )
+}
+
+/// The house this core host serves: `--import <file>` (a new, unsaved house from another
+/// format, saved next to the others), else `--house`, else `houses/home.ron`.
+fn open_house(args: &floorlight_app::args::Args, paths: &Paths) -> Result<HouseHost, String> {
+    match &args.import {
+        Some(src) => {
+            let imp = floorlight_app::import::import_file(src)
+                .map_err(|e| format!("cannot import {}: {e}", src.display()))?;
+            tracing::info!(report = ?imp.report, "house imported");
+            let path = floorlight_app::import::new_house_path(&paths.houses_dir, src);
+            Ok(HouseHost::with_house(&path, &paths.backups_dir, imp.house))
+        }
+        None => {
+            let path = args
+                .house
+                .clone()
+                .unwrap_or_else(|| paths.houses_dir.join("home.ron"));
+            HouseHost::open(&path, &paths.backups_dir)
+        }
+    }
+}
+
+/// The Home Assistant connection from `--ha-url` (or `FLOORLIGHT_HA_URL`) and
+/// `credentials.toml`; without a URL the core runs without Home Assistant.
+fn ha_config(args: &floorlight_app::args::Args, paths: &Paths) -> Result<IoConfig, String> {
+    let ha_url = args
+        .ha_url
+        .clone()
+        .or_else(|| std::env::var("FLOORLIGHT_HA_URL").ok());
+    let Some(ha_url) = ha_url else {
+        tracing::warn!("no --ha-url given; running without Home Assistant");
+        return Ok(IoConfig::without_ha());
+    };
+    validate_ha_url(&ha_url)?;
+    let ca_file = args
+        .ca_file
+        .clone()
+        .or_else(|| std::env::var_os("FLOORLIGHT_CA_FILE").map(PathBuf::from));
+    io_config(ha_url, ca_file, paths)
 }
 
 fn io_config(ha_url: String, ca_file: Option<PathBuf>, paths: &Paths) -> Result<IoConfig, String> {
@@ -230,20 +239,14 @@ fn bind_hub(port: Option<u16>, paths: &Paths) -> Result<HubListen, String> {
 /// `--role hub`: the core and the hub server, no window. Runs until the process is
 /// stopped (Ctrl-C or the service manager).
 fn run_headless_hub(args: &floorlight_app::args::Args, paths: &Paths) -> Result<(), String> {
-    let ha_url = args
-        .ha_url
-        .clone()
-        .or_else(|| std::env::var("FLOORLIGHT_HA_URL").ok())
-        .ok_or("--role hub needs --ha-url for now")?;
-    validate_ha_url(&ha_url)?;
-    let ca_file = args
-        .ca_file
-        .clone()
-        .or_else(|| std::env::var_os("FLOORLIGHT_CA_FILE").map(PathBuf::from));
-    let cfg = io_config(ha_url, ca_file, paths)?;
-    let hub = bind_hub(args.port, paths)?;
-    let io =
-        IoThread::spawn_with(cfg, None, Some(hub), IoWake::new()).map_err(|e| e.to_string())?;
+    let house = open_house(args, paths)?;
+    let cfg = ha_config(args, paths)?;
+    let parts = IoParts {
+        local: None,
+        hub: Some(bind_hub(args.port, paths)?),
+        house: Some(house),
+    };
+    let io = IoThread::spawn_with(cfg, parts, IoWake::new()).map_err(|e| e.to_string())?;
     io.join();
     Ok(())
 }

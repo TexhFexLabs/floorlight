@@ -138,3 +138,5 @@ role-viewer = Betrachter
 role-controller = Bediener
 role-admin = Admin
 devices-fingerprint = Native Clients zeigen beim Koppeln diesen Zertifikats-Fingerabdruck; er muss übereinstimmen:
+house-conflict = Jemand anderes hat das Haus zuerst gespeichert. Deine Version liegt in { $path }; das aktuelle Haus wird angezeigt.
+house-conflict-lost = Jemand anderes hat das Haus zuerst gespeichert, und deine Version konnte nicht exportiert werden: { $error }
