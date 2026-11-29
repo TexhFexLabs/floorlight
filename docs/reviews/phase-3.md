@@ -105,3 +105,16 @@ None.
 - TLS: `PinnedVerifier` checks the end-entity hash and the handshake signatures. The probe connection refuses every certificate and carries no data.
 - wasm rule, the `ui::app` move (D7) with `shell_runs_without_a_window`, and `alloc_orbit` after the move.
 - First load 2.48 MiB gzip ≤ 5 MiB (measured here); binary 23.0 MiB ≤ 40 MiB (from #27, not re-measured).
+
+## Fix status (wp/3.R-review-fixes)
+
+| Finding | Status | Commit |
+|---|---|---|
+| I1 | fixed: the HA URL changes only with `SetHaCredentials` (new token, transport guard) | `fix(app): change the HA URL only together with the token` |
+| I2 | fixed: a run's first revision is the wall clock in ms, above every earlier run | `fix(app): never reuse a house revision after a hub restart` |
+| I3 | fixed: `Welcome` fails a save in flight; both links answer a save dropped offline with `Failed` | `fix(core): give up a save whose session was lost` |
+| I4 | fixed: the I/O loop drains the UI lane after a stop | `fix(app): handle the UI's last messages before the I/O loop stops` |
+| I5 | fixed: the newest dropped `House` and `SaveResult` are sent after the resync snapshot | `fix(hub): resend the house and the save result after a resync` |
+| I6 | fixed: hub ping + `Heartbeat` every 10 s, sessions closed after 30 s of silence; the browser reconnects after 25 s of silence | `fix(hub): ping sessions and close silent ones; …` |
+| I7 | fixed: the overlay records the interval between presented frames | `fix(web): show the time between frames in the stats overlay` |
+| M1–M12, N1–N5 | open: listed for the owner in the PR; none blocks phase 4 | – |
