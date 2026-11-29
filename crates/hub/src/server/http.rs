@@ -39,6 +39,9 @@ pub async fn pair(
     body: Bytes,
 ) -> Response {
     if is_form(&headers) {
+        if !st.web.is_on() {
+            return StatusCode::NOT_FOUND.into_response();
+        }
         return pair_form(st, conn, &headers, &body, &kept_query(uri.query())).await;
     }
     let Ok(req) = decode::<PairRequest>(&body) else {
@@ -251,7 +254,10 @@ async fn pair_form(
 
 /// `GET /pair`: the pairing page. Only known error codes are shown, nothing from the
 /// request is echoed into the page.
-pub async fn pair_page(uri: Uri) -> Response {
+pub async fn pair_page(State(st): State<AppState>, uri: Uri) -> Response {
+    if !st.web.is_on() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let msg = match uri.query().and_then(|q| form_value(q, "error")).as_deref() {
         Some("wrong") => "Wrong or expired code. · Falscher oder abgelaufener Code.",
         Some("locked") => {
@@ -294,6 +300,9 @@ pub fn cookie_token(headers: &HeaderMap) -> Option<&str> {
 
 /// `GET /`: the web client for a paired browser, otherwise the pairing page.
 pub async fn root(State(st): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
+    if !st.web.is_on() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let to_pair = || redirect(&format!("/pair{}", kept_query(uri.query())));
     let Some(token) = cookie_token(&headers).map(str::to_owned) else {
         return to_pair();
@@ -315,6 +324,9 @@ pub async fn root(State(st): State<AppState>, uri: Uri, headers: HeaderMap) -> R
 /// The web client asks after an upgrade that failed before any frame, to tell a revoked
 /// or expired pairing (go to `/pair`) from a hub that is down (keep retrying; review M3).
 pub async fn auth(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if !st.web.is_on() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let paired = match cookie_token(&headers).map(str::to_owned) {
         Some(token) => st.hub.authenticate(token).await.is_some(),
         None => false,
@@ -335,7 +347,10 @@ fn accept_encoding(headers: &HeaderMap) -> Option<&str> {
 
 /// Every other `GET`: an embedded file (the client's script and wasm, the manifest, the
 /// service worker, icons) or `404`.
-pub async fn asset(uri: Uri, headers: HeaderMap) -> Response {
+pub async fn asset(State(st): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
+    if !st.web.is_on() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     super::web_assets::serve(uri.path(), accept_encoding(&headers))
 }
 

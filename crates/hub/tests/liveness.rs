@@ -54,6 +54,7 @@ async fn silent_sessions_close_and_healthy_ones_get_heartbeats() {
             listener,
             cli_secret: String::new(),
             tls: None,
+            web: Default::default(),
         },
         handle,
     ));

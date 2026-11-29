@@ -55,6 +55,7 @@ async fn hub() -> Hub {
             listener,
             cli_secret: String::new(),
             tls: Some(cert),
+            web: Default::default(),
         },
         handle,
     ));

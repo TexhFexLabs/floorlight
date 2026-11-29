@@ -171,6 +171,7 @@ fn major_mismatch_is_a_clear_error() {
                     listener,
                     cli_secret: String::new(),
                     tls: Some(cert),
+                    web: Default::default(),
                 },
                 handle,
             ));

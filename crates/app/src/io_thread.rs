@@ -19,7 +19,7 @@ use floorlight_hub::fanout::{AdminRequest, Fanout, Lane, Routed, SessionId};
 use floorlight_hub::registry::Registry;
 
 use crate::hub_cli::unix_ms;
-use floorlight_hub::server::{self, HubEvent, ServerConfig};
+use floorlight_hub::server::{self, HubEvent, ServerConfig, WebSwitch};
 use floorlight_protocol::{HubSettings, Role, SaveOutcome, ServerMsg, SourceId};
 
 use crate::config::HubConfig;
@@ -251,6 +251,8 @@ struct Io {
     hub_lock: Option<std::fs::File>,
     house: Option<HouseHost>,
     settings: Option<HostFiles>,
+    /// The `web` hub setting, shared with the server (review M4).
+    web: WebSwitch,
     /// Kept to rebuild the HA client when the URL changes.
     token: Token,
     jitter_seed: u64,
@@ -294,6 +296,7 @@ impl Io {
             token: cfg.token,
             jitter_seed,
             settings: None,
+            web: WebSwitch::default(),
             core: Core::new(),
             out: Outputs::default(),
             msgs: Vec::new(),
@@ -323,10 +326,16 @@ impl Io {
             let mut registry = hub.registry;
             registry.set_fingerprint(hub.tls.as_ref().map(|c| c.fingerprint()));
             self.registry = Some(registry);
+            let web_on = self
+                .settings
+                .as_ref()
+                .is_none_or(|f| f.hub.web.unwrap_or(true));
+            self.web.set(web_on);
             let cfg = ServerConfig {
                 listener: hub.listener,
                 cli_secret: hub.cli_secret,
                 tls: hub.tls,
+                web: self.web.clone(),
             };
             tokio::spawn(async move {
                 if let Err(e) = server::serve(cfg, handle).await {
@@ -524,6 +533,7 @@ impl Io {
         if let Some(new) = change {
             match cfg.apply(&new) {
                 Ok(()) => {
+                    self.web.set(cfg.web.unwrap_or(true));
                     if let Err(e) = cfg.save(path) {
                         tracing::error!(error = %e, "cannot save hub.toml");
                     }

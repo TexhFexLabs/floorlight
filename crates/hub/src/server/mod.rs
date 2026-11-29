@@ -166,12 +166,40 @@ pub struct ServerConfig {
     pub cli_secret: String,
     /// The certificate for TLS on the same port; `None` serves plain HTTP only.
     pub tls: Option<HubCert>,
+    /// The `web` hub setting: serve the browser client and its pairing form.
+    pub web: WebSwitch,
+}
+
+/// The `web` hub setting as the server sees it; the I/O loop flips it when an admin
+/// changes the setting (review M4). The default is on.
+#[derive(Clone, Debug)]
+pub struct WebSwitch(Arc<std::sync::atomic::AtomicBool>);
+
+impl Default for WebSwitch {
+    fn default() -> Self {
+        Self::new(true)
+    }
+}
+
+impl WebSwitch {
+    pub fn new(on: bool) -> Self {
+        Self(Arc::new(std::sync::atomic::AtomicBool::new(on)))
+    }
+
+    pub fn set(&self, on: bool) {
+        self.0.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 #[derive(Clone)]
 struct AppState {
     hub: HubHandle,
     cli_secret: Arc<str>,
+    web: WebSwitch,
 }
 
 /// Runs the hub's HTTP server until the I/O loop goes away.
@@ -190,6 +218,7 @@ pub async fn serve(cfg: ServerConfig, hub: HubHandle) -> std::io::Result<()> {
     let app = router(AppState {
         hub: hub.clone(),
         cli_secret: cfg.cli_secret.into(),
+        web: cfg.web,
     });
     let closed = hub.tx.clone();
     listener::accept_loop(listener, tls, app, async move { closed.closed().await }).await;
