@@ -126,6 +126,20 @@ pub struct HubSettings {
 pub struct DeviceId(pub u32);
 
 /// A paired device as admins see it. Never carries its token.
+/// The HA login flow's state for the settings (P6.2.1).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum HaLoginState {
+    /// HA asks for a code from this MFA module.
+    NeedMfa {
+        module: Box<str>,
+    },
+    Done,
+    /// `invalid-auth`, `invalid-code`, `network`, `busy`, `insecure-transport`, `expired`, …
+    Failed {
+        code: Box<str>,
+    },
+}
+
 /// How a house backup came to be (P6.1.3).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum BackupKind {
@@ -314,6 +328,9 @@ pub enum ServerMsg {
     },
     /// The house's backups, newest first (P6.1.3), to the asking session.
     Backups(Vec<BackupEntry>),
+    /// Where an HA login (`ClientMsg::HaLogin`) stands (P6.2.1); `Failed` is also sent to
+    /// every session when a refresh token was revoked (code `expired`).
+    HaLoginState(HaLoginState),
 }
 
 /// Where the sun stands (P5.2.1): azimuth clockwise from geographic north, elevation above
@@ -425,6 +442,17 @@ pub enum ClientMsg {
     RestoreBackup {
         name: Box<str>,
     },
+    /// Sign in to HA with username and password (P6.2.1, admin, secure transport only).
+    HaLogin {
+        url: Box<str>,
+        username: Box<str>,
+        password: Secret,
+    },
+    /// The MFA code the login asked for.
+    HaLoginMfa {
+        code: Secret,
+    },
+    HaLoginCancel,
 }
 
 /// One series of the 24 h history (P4.4.2): 1-minute buckets as `[min, avg, max]`, oldest

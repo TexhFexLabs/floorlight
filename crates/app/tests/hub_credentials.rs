@@ -122,3 +122,148 @@ fn a_bad_url_is_refused() {
         .unwrap();
     assert_eq!(result_of(&mut admin), (false, Some("invalid-url".into())));
 }
+
+fn login_state(c: &mut MockHubClient) -> floorlight_protocol::HaLoginState {
+    match c
+        .recv_until(|m| matches!(m, ServerMsg::HaLoginState(_)))
+        .unwrap()
+    {
+        ServerMsg::HaLoginState(s) => s,
+        _ => unreachable!(),
+    }
+}
+
+fn mock_with_user(mfa: Option<&str>, ttl: u64) -> MockHaHandle {
+    floorlight_testkit::MockHa::start(floorlight_testkit::Scenario {
+        users: vec![floorlight_testkit::MockUser {
+            username: "felix".into(),
+            password: "pw-placeholder".into(),
+            mfa_code: mfa.map(Into::into),
+        }],
+        access_ttl_s: ttl,
+        ..floorlight_testkit::Scenario::default()
+    })
+}
+
+fn login(target: &MockHaHandle, password: &str) -> ClientMsg {
+    ClientMsg::HaLogin {
+        url: target.url.clone().into(),
+        username: "felix".into(),
+        password: Secret(password.into()),
+    }
+}
+
+fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !ok() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Phase 6 plan, Task 6.2.1: username/password through the hub; tokens 0600; HA
+/// reconnects with the issued access token.
+#[test]
+fn login_success_connects() {
+    use floorlight_protocol::HaLoginState;
+    let first = mock();
+    let ha = mock_with_user(None, 1800);
+    let hub = start(&first, false);
+    let mut admin = admin_with(&hub, &[]);
+    admin.send(&login(&ha, "pw-placeholder")).unwrap();
+    assert_eq!(login_state(&mut admin), HaLoginState::Done);
+    let creds = load_credentials(&hub.dir.join("credentials.toml")).unwrap();
+    assert!(creds.ha_refresh.is_some());
+    assert_eq!(
+        ha.issued_access_tokens(),
+        [creds.ha_token.expose().to_owned()]
+    );
+    wait_for("the reconnect", || ha.connection_count() >= 1);
+}
+
+#[test]
+fn login_with_mfa_through_the_hub() {
+    use floorlight_protocol::HaLoginState;
+    let first = mock();
+    let ha = mock_with_user(Some("123456"), 1800);
+    let hub = start(&first, false);
+    let mut admin = admin_with(&hub, &[]);
+    admin.send(&login(&ha, "pw-placeholder")).unwrap();
+    assert!(matches!(
+        login_state(&mut admin),
+        HaLoginState::NeedMfa { .. }
+    ));
+    admin
+        .send(&ClientMsg::HaLoginMfa {
+            code: Secret("123456".into()),
+        })
+        .unwrap();
+    assert_eq!(login_state(&mut admin), HaLoginState::Done);
+}
+
+#[test]
+fn wrong_password_writes_nothing() {
+    use floorlight_protocol::HaLoginState;
+    let first = mock();
+    let ha = mock_with_user(None, 1800);
+    let hub = start(&first, false);
+    let mut admin = admin_with(&hub, &[]);
+    admin.send(&login(&ha, "wrong")).unwrap();
+    assert_eq!(
+        login_state(&mut admin),
+        HaLoginState::Failed {
+            code: "invalid-auth".into()
+        }
+    );
+    assert!(!hub.dir.join("credentials.toml").exists());
+}
+
+#[test]
+fn proxied_plain_http_cannot_log_in() {
+    use floorlight_protocol::HaLoginState;
+    let first = mock();
+    let ha = mock_with_user(None, 1800);
+    let hub = start(&first, false);
+    let mut admin = admin_with(&hub, &[("x-forwarded-for", "192.168.1.20")]);
+    admin.send(&login(&ha, "pw-placeholder")).unwrap();
+    assert_eq!(
+        login_state(&mut admin),
+        HaLoginState::Failed {
+            code: "insecure-transport".into()
+        }
+    );
+    assert!(ha.token_requests().is_empty());
+}
+
+/// Short-lived access tokens are renewed in the background; a revoked refresh token
+/// tells every session to sign in again and is not retried.
+#[test]
+fn expired_access_is_refreshed_and_revocation_reported() {
+    use floorlight_protocol::HaLoginState;
+    let first = mock();
+    let ha = mock_with_user(None, 2);
+    let hub = start(&first, false);
+    let mut admin = admin_with(&hub, &[]);
+    admin.send(&login(&ha, "pw-placeholder")).unwrap();
+    assert_eq!(login_state(&mut admin), HaLoginState::Done);
+    wait_for("a refresh", || {
+        ha.token_requests().iter().any(|g| g == "refresh_token")
+    });
+    let creds = load_credentials(&hub.dir.join("credentials.toml")).unwrap();
+    wait_for("the stored renewed token", || {
+        load_credentials(&hub.dir.join("credentials.toml")).is_ok_and(|c| {
+            ha.issued_access_tokens().last().map(String::as_str) == Some(c.ha_token.expose())
+        })
+    });
+    let _ = creds;
+    ha.revoke_refresh_tokens();
+    assert_eq!(
+        login_state(&mut admin),
+        HaLoginState::Failed {
+            code: "expired".into()
+        }
+    );
+    let n = ha.token_requests().len();
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(ha.token_requests().len(), n, "no retry after a revocation");
+}

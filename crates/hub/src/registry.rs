@@ -128,7 +128,10 @@ impl Registry {
             | AdminRequest::ExportBundle { .. }
             | AdminRequest::ImportBundle { .. }
             | AdminRequest::ListBackups
-            | AdminRequest::RestoreBackup(_) => {
+            | AdminRequest::RestoreBackup(_)
+            | AdminRequest::HaLogin { .. }
+            | AdminRequest::HaLoginMfa(_)
+            | AdminRequest::HaLoginCancel => {
                 // the core host answers these itself (it owns `hub.toml`)
                 (ServerMsg::Devices(self.store.list()), None)
             }

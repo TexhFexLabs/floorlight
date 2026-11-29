@@ -8,7 +8,10 @@ use serde::Deserialize;
 /// Secrets loaded from `credentials.toml`.
 #[derive(Debug, Clone)]
 pub struct Credentials {
+    /// A long-lived token, or the last access token of a login (P6.2.1).
     pub ha_token: Token,
+    /// The login's refresh token: the access token is renewed with it (P6.2.1).
+    pub ha_refresh: Option<Token>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -31,7 +34,10 @@ struct File {
 
 #[derive(Deserialize)]
 struct HomeAssistant {
+    #[serde(default)]
     token: String,
+    #[serde(default)]
+    refresh_token: Option<String>,
 }
 
 /// Loads `credentials.toml`. On Unix, refuses files that group or others can access.
@@ -74,14 +80,35 @@ pub fn load_credentials(path: &Path) -> Result<Credentials, CredentialsError> {
             None => CredentialsError::Parse(e.message().to_string()),
         }
     })?;
+    let ha = file.home_assistant;
+    if ha.token.is_empty() && ha.refresh_token.is_none() {
+        return Err(CredentialsError::Parse(
+            "[home_assistant] needs a token".into(),
+        ));
+    }
     Ok(Credentials {
-        ha_token: Token::new(&file.home_assistant.token),
+        ha_token: Token::new(&ha.token),
+        ha_refresh: ha
+            .refresh_token
+            .filter(|r| !r.is_empty())
+            .map(|r| Token::new(&r)),
     })
 }
 
 /// Stores the HA token in `credentials.toml` (mode 0600), keeping the file's other
 /// sections. Refuses an existing file that others can read (as [`load_credentials`]).
 pub fn save_ha_token(path: &Path, token: &str) -> Result<(), CredentialsError> {
+    save_ha(path, token, None)
+}
+
+/// Stores a login's tokens (P6.2.1): the access token and the refresh token.
+pub fn save_ha_login(path: &Path, access: &str, refresh: &str) -> Result<(), CredentialsError> {
+    save_ha(path, access, Some(refresh))
+}
+
+/// `refresh`: `Some` stores it, `None` removes a stored one (a long-lived token replaces a
+/// login).
+fn save_ha(path: &Path, token: &str, refresh: Option<&str>) -> Result<(), CredentialsError> {
     let io = |e: floorlight_hub::store::StoreError| CredentialsError::Io {
         path: path.to_path_buf(),
         msg: e.to_string(),
@@ -102,6 +129,14 @@ pub fn save_ha_token(path: &Path, token: &str) -> Result<(), CredentialsError> {
         .or_insert_with(|| toml::Value::Table(toml::Table::new()));
     if let Some(t) = ha.as_table_mut() {
         t.insert("token".into(), toml::Value::String(token.into()));
+        match refresh {
+            Some(r) => {
+                t.insert("refresh_token".into(), toml::Value::String(r.into()));
+            }
+            None => {
+                t.remove("refresh_token");
+            }
+        }
     }
     let text = toml::to_string(&table).map_err(|e| CredentialsError::Parse(e.to_string()))?;
     floorlight_hub::store::write_private(path, text.as_bytes()).map_err(io)
@@ -203,6 +238,34 @@ mod tests {
 
     use super::*;
 
+    /// Phase 6 plan, Task 6.2.1: a login stores access and refresh token; a long-lived
+    /// token replaces the login again.
+    #[test]
+    fn login_tokens_round_trip() {
+        let dir = std::env::temp_dir().join(format!("fl-cred-login-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("credentials.toml");
+        save_ha_login(&p, "acc-placeholder", "ref-placeholder").unwrap();
+        let c = load_credentials(&p).unwrap();
+        assert_eq!(c.ha_token.expose(), "acc-placeholder");
+        assert_eq!(
+            c.ha_refresh.as_ref().map(Token::expose),
+            Some("ref-placeholder")
+        );
+        save_ha_token(&p, "long-lived").unwrap();
+        let c = load_credentials(&p).unwrap();
+        assert!(c.ha_refresh.is_none());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+    }
+
     /// A fresh directory under the system temp dir (no `tempfile` dependency).
     fn tempdir(name: &str) -> PathBuf {
         let dir =
@@ -259,7 +322,10 @@ mod tests {
         let path = write(&dir, "[home_assistant]\ntoken = \"abc.def\"\n", 0o600);
         let creds = load_credentials(&path).unwrap();
         assert_eq!(creds.ha_token.expose(), "abc.def");
-        assert_eq!(format!("{creds:?}"), "Credentials { ha_token: Token(***) }");
+        assert_eq!(
+            format!("{creds:?}"),
+            "Credentials { ha_token: Token(***), ha_refresh: None }"
+        );
     }
 
     #[test]

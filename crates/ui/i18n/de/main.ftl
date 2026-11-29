@@ -335,3 +335,25 @@ backups-kind-daily = täglich
 backups-kind-migration = vor einem Update
 backups-restore = Wiederherstellen
 backups-restore-confirm = Wirklich wiederherstellen (das aktuelle Haus wird gesichert)
+
+# HA login (P6.2.1)
+ha-login-title = Bei Home Assistant anmelden
+ha-login-user = Benutzername
+ha-login-password = Passwort
+ha-login-sign-in = Anmelden
+ha-login-mfa = Gib den Code aus { $module } ein.
+ha-login-confirm = Bestätigen
+ha-login-done = Angemeldet. floorlight erneuert den Zugang selbst.
+ha-login-or-token = Oder speichere unten einen langlebigen Zugangstoken.
+ha-login-failed-invalid-auth = Benutzername oder Passwort falsch.
+ha-login-failed-invalid-code = Falscher Code.
+ha-login-failed-aborted = Home Assistant hat die Anmeldung abgebrochen. Versuch es noch einmal.
+ha-login-failed-network = Home Assistant ist unter dieser Adresse nicht erreichbar.
+ha-login-failed-http = Home Assistant hat mit einem Fehler geantwortet.
+ha-login-failed-unexpected = Home Assistant hat unerwartet geantwortet.
+ha-login-failed-busy = Eine Anmeldung läuft schon.
+ha-login-failed-insecure-transport = Die Anmeldung braucht eine sichere Verbindung (HTTPS oder dieses Gerät).
+ha-login-failed-invalid-url = Die Adresse muss mit ws:// oder wss:// beginnen.
+ha-login-failed-write-failed = Die Anmeldung konnte nicht gespeichert werden.
+ha-login-failed-expired = Von Home Assistant abgemeldet. Melde dich neu an.
+ha-login-failed-no-login = Keine Anmeldung wartet auf einen Code.

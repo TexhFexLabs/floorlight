@@ -269,6 +269,12 @@ impl HaClient {
     }
 
     /// Requests the first socket.
+    /// A new access token (a refresh, P6.2.1): used from the next `auth` on; the running
+    /// session stays.
+    pub fn set_token(&mut self, token: Token) {
+        self.cfg.token = token;
+    }
+
     pub fn start(&mut self, now_ms: u64, out: &mut Outputs) {
         self.phase = Phase::Down;
         out.open_socket_at_ms = Some(now_ms);
@@ -654,6 +660,25 @@ mod tests {
     #[test]
     fn token_debug_is_redacted() {
         assert_eq!(format!("{:?}", Token::new("abc")), "Token(***)");
+    }
+
+    /// Phase 6 plan, Task 6.2.1: a refreshed access token is used for the next `auth`.
+    #[test]
+    fn set_token_is_used_on_the_next_auth() {
+        let mut c = client();
+        c.set_token(Token::new("fresh-token"));
+        let mut out = Outputs::default();
+        c.start(100, &mut out);
+        input(&mut c, Input::Opened { now_ms: 110 });
+        let out = text(
+            &mut c,
+            json!({"type":"auth_required","ha_version":"2026.11.0"}),
+            120,
+        );
+        assert_eq!(
+            sent(&out),
+            vec![json!({"type":"auth","access_token":"fresh-token"})]
+        );
     }
 
     #[test]

@@ -304,3 +304,76 @@ fn backups_tab_lists_and_restores() {
             .any(|m| matches!(m, ClientMsg::RestoreBackup { name } if name.starts_with("home.")))
     );
 }
+
+/// Phase 6 plan, Task 6.2.1: the HA tab walks through password and MFA.
+#[test]
+fn login_form_walks_through_mfa() {
+    let (mut shell, server, mut host) = open_settings((1920, 1080), Role::Admin, "en");
+    server
+        .send(ServerMsg::HubSettings(floorlight_protocol::HubSettings {
+            ha_url: Some("ws://ha.local:8123/api/websocket".into()),
+            theme: None,
+            theme_dark: None,
+            theme_light: None,
+            port: 7420,
+            web: true,
+            has_token: false,
+            credentials_allowed: true,
+        }))
+        .unwrap();
+    shell.wake(190, &mut host);
+    shell.ui.settings.tab = Tab::HomeAssistant;
+    let out = shell.ui_pass_for_test(200, &mut host);
+    assert!(
+        texts(&out).iter().any(|t| t == "Sign in to Home Assistant"),
+        "{:?}",
+        texts(&out)
+    );
+    drain(&server);
+    shell.ui.settings_action = Some(SettingsAction::HaLogin {
+        url: "ws://ha.local:8123/api/websocket".into(),
+        username: "felix".into(),
+        password: "pw".into(),
+    });
+    shell.ui_pass_for_test(216, &mut host);
+    assert!(
+        drain(&server)
+            .iter()
+            .any(|m| matches!(m, ClientMsg::HaLogin { username, .. } if &**username == "felix"))
+    );
+    server
+        .send(ServerMsg::HaLoginState(
+            floorlight_protocol::HaLoginState::NeedMfa {
+                module: "Authenticator app".into(),
+            },
+        ))
+        .unwrap();
+    shell.wake(220, &mut host);
+    let out = shell.ui_pass_for_test(232, &mut host);
+    assert!(
+        texts(&out).iter().any(|t| t.contains("Authenticator app")),
+        "{:?}",
+        texts(&out)
+    );
+    shell.ui.settings_action = Some(SettingsAction::HaLoginMfa("123456".into()));
+    shell.ui_pass_for_test(248, &mut host);
+    assert!(
+        drain(&server)
+            .iter()
+            .any(|m| matches!(m, ClientMsg::HaLoginMfa { .. }))
+    );
+    server
+        .send(ServerMsg::HaLoginState(
+            floorlight_protocol::HaLoginState::Failed {
+                code: "invalid-code".into(),
+            },
+        ))
+        .unwrap();
+    shell.wake(250, &mut host);
+    let out = shell.ui_pass_for_test(264, &mut host);
+    assert!(
+        texts(&out).iter().any(|t| t == "Wrong code."),
+        "{:?}",
+        texts(&out)
+    );
+}

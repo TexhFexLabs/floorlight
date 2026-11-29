@@ -548,6 +548,7 @@ fn io_config(ha_url: String, ca_file: Option<PathBuf>, paths: &Paths) -> Result<
     Ok(IoConfig {
         ha_url,
         token: creds.ha_token,
+        refresh: creds.ha_refresh,
         ca_file,
     })
 }

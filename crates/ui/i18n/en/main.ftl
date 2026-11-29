@@ -335,3 +335,25 @@ backups-kind-daily = daily
 backups-kind-migration = before an update
 backups-restore = Restore
 backups-restore-confirm = Really restore (the current house is backed up)
+
+# HA login (P6.2.1)
+ha-login-title = Sign in to Home Assistant
+ha-login-user = Username
+ha-login-password = Password
+ha-login-sign-in = Sign in
+ha-login-mfa = Enter the code from { $module }.
+ha-login-confirm = Confirm
+ha-login-done = Signed in. floorlight renews the access on its own.
+ha-login-or-token = Or store a long-lived access token below.
+ha-login-failed-invalid-auth = Wrong username or password.
+ha-login-failed-invalid-code = Wrong code.
+ha-login-failed-aborted = Home Assistant ended the sign-in. Try again.
+ha-login-failed-network = Home Assistant is not reachable at this address.
+ha-login-failed-http = Home Assistant answered with an error.
+ha-login-failed-unexpected = Home Assistant answered in an unexpected way.
+ha-login-failed-busy = A sign-in is already running.
+ha-login-failed-insecure-transport = Signing in needs a secure connection (HTTPS or this device).
+ha-login-failed-invalid-url = The address must start with ws:// or wss://.
+ha-login-failed-write-failed = The sign-in could not be stored.
+ha-login-failed-expired = Signed out of Home Assistant. Sign in again.
+ha-login-failed-no-login = No sign-in is waiting for a code.

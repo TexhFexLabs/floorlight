@@ -111,6 +111,14 @@ pub enum AdminRequest {
     /// House backups (P6.1.3): the core host owns the house file.
     ListBackups,
     RestoreBackup(Box<str>),
+    /// The HA login flow (P6.2.1).
+    HaLogin {
+        url: Box<str>,
+        username: Box<str>,
+        password: Secret,
+    },
+    HaLoginMfa(Secret),
+    HaLoginCancel,
 }
 
 /// How a session reached the hub, for the credential guard (P3.1.6).
@@ -550,6 +558,17 @@ impl Fanout {
                 text: text.clone(),
             }),
             ClientMsg::ListBackups => Some(AdminRequest::ListBackups),
+            ClientMsg::HaLogin {
+                url,
+                username,
+                password,
+            } => Some(AdminRequest::HaLogin {
+                url: url.clone(),
+                username: username.clone(),
+                password: password.clone(),
+            }),
+            ClientMsg::HaLoginMfa { code } => Some(AdminRequest::HaLoginMfa(code.clone())),
+            ClientMsg::HaLoginCancel => Some(AdminRequest::HaLoginCancel),
             ClientMsg::RestoreBackup { name } => Some(AdminRequest::RestoreBackup(name.clone())),
             ClientMsg::ExportBundle { with_secrets } => Some(AdminRequest::ExportBundle {
                 with_secrets: *with_secrets,
@@ -722,7 +741,7 @@ impl Fanout {
         self.close_gone();
     }
 
-    fn broadcast(&mut self, msg: ServerMsg, core: &Core) {
+    pub fn broadcast(&mut self, msg: ServerMsg, core: &Core) {
         let last = self.sessions.iter().rposition(|s| s.greeted);
         let Some(last) = last else { return };
         for i in 0..last {

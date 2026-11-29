@@ -208,10 +208,12 @@ pub fn parse_tokens(status: u16, body: &str) -> Result<Tokens, LoginError> {
     })
 }
 
-/// Whether a token issued at `issued_mono_ms` (a monotonic clock) is due for a refresh.
+/// Whether a token issued at `issued_mono_ms` (a monotonic clock) is due for a refresh:
+/// [`REFRESH_MARGIN_MS`] before it expires, or at half its life for short-lived tokens.
 pub fn refresh_due(issued_mono_ms: u64, expires_in_s: u64, now_mono_ms: u64) -> bool {
     let life = expires_in_s.saturating_mul(1000);
-    now_mono_ms.saturating_sub(issued_mono_ms) + REFRESH_MARGIN_MS >= life
+    let margin = REFRESH_MARGIN_MS.min(life / 2);
+    now_mono_ms.saturating_sub(issued_mono_ms) + margin >= life
 }
 
 #[cfg(test)]
@@ -308,5 +310,8 @@ mod tests {
         assert!(!refresh_due(0, 1800, 1_679_000));
         assert!(refresh_due(0, 1800, 1_680_000));
         assert!(refresh_due(1_000, 1800, 5_000_000));
+        // short-lived tokens renew at half their life, not in a loop
+        assert!(!refresh_due(0, 3, 1_400));
+        assert!(refresh_due(0, 3, 1_500));
     }
 }
