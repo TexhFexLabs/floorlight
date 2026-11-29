@@ -172,11 +172,11 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P5.2.2 | Shadow map | L | 👤 🧪 |
 | ☑ | P5.3.1 | Theme files, dark/light, auto switch | M | 👤 |
 | ☑ | P5.3.2 | Quality presets | S |  |
-| ☐ | P5.F.1 | Debug HUD and climate display overlap (owner feedback) | S |  |
-| ☐ | P5.F.2 | Sensor objects show their value (badge, sparkline) | M |  |
-| ☐ | P5.F.3 | Heatmap shows nothing | S |  |
-| ☐ | P5.F.4 | Slider drags orbit the camera | S |  |
-| ☐ | P5.F.5 | Empty side lists | S |  |
+| ☑ | P5.F.1 | Debug HUD and climate display overlap (owner feedback) | S |  |
+| ☑ | P5.F.2 | Sensor objects show their value (badge, sparkline) | M |  |
+| ☑ | P5.F.3 | Heatmap shows nothing | S |  |
+| ☑ | P5.F.4 | Slider drags orbit the camera | S |  |
+| ☑ | P5.F.5 | Empty side lists | S |  |
 
 ### [Phase 6 – V1 completion](phase-6-v1-completion.md)
 
