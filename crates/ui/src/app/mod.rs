@@ -5,6 +5,7 @@
 pub mod host;
 #[cfg(feature = "winit")]
 pub mod input;
+pub mod redraw;
 pub mod shell;
 pub mod state;
 pub mod touch_lock;

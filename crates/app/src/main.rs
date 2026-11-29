@@ -157,7 +157,6 @@ fn run(start: Instant) -> Result<(), String> {
     if let Some(pose) = floorlight_ui::app::state::home_pose(&house, 0) {
         state.camera.set_pose(pose);
     }
-    state.bind_house(&house);
 
     if let Some(scenario) = args.bench {
         let wake = IoWake::new();

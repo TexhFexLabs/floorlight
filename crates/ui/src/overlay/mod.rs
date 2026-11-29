@@ -116,6 +116,10 @@ pub trait OverlayWidget: Send + Sync {
     fn floor(&self) -> usize;
     /// The entities it shows (for the redraw policy).
     fn entities(&self) -> &[EntityRef];
+    /// How it shows them: numbers refresh at the numeric cadence (P4.1.2).
+    fn class(&self) -> crate::app::redraw::Class {
+        crate::app::redraw::Class::Discrete
+    }
     fn visibility(&self) -> OverlayVisibility {
         OverlayVisibility::Always
     }

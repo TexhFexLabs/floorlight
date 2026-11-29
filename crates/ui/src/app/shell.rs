@@ -493,6 +493,12 @@ impl Shell {
                 },
             );
         }
+        // nothing on an overlay is visible in the editor
+        if show_overlays {
+            self.state.overlays_shown(&self.overlays);
+        } else {
+            self.state.policy.clear_visible(super::redraw::Vis::OVERLAY);
+        }
         let mut overlay_open = None;
         let Some(g) = &mut self.gfx else { return false };
         g.renderer.update_instances(&g.gpu, &self.changes);
@@ -591,6 +597,8 @@ impl Shell {
             self.apply_panel(out, now_ms);
         }
         self.apply_overlays(overlay_open, new_prefs, now_ms, host);
+        self.state
+            .panel_shown(self.ui.panel.as_ref().map(|p| &p.object));
         let pending: Vec<_> = self
             .editor
             .as_mut()
@@ -1192,6 +1200,7 @@ impl Shell {
         self.state.set_floors(&self.scene.house);
         self.overlays = OverlaySet::from_house(&self.scene.house, &self.state.registry);
         self.overlay_memory.clear();
+        self.state.bind_overlays(&self.overlays);
         objects
     }
 
@@ -1316,6 +1325,10 @@ impl Shell {
         if deadline_due && self.state.tick(now_ms) {
             self.request_redraw();
         }
+        // a throttled numeric value is due (P4.1.2)
+        if self.state.policy.take_due(now_ms) {
+            self.request_redraw();
+        }
         self.flush(host);
     }
 
@@ -1330,6 +1343,7 @@ impl Shell {
             self.gestures.next_poll_ms(),
             self.state.replica.next_deadline_ms(),
             self.egui_repaint_at,
+            self.state.next_wake_ms(),
         ])
     }
 }

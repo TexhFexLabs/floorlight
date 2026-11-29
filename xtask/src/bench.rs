@@ -16,6 +16,8 @@ use floorlight_testkit::{MockEntity, MockHa, NoiseTraffic, Scenario};
 
 /// Noise on entities nothing is bound to: 20 changes per second over 100 sensors.
 pub const NOISE: (u32, u32) = (20, 100);
+/// `idle-live`: 50 changes/s on 200 unbound sensors (P4.1.2).
+pub const NOISE_LIVE: (u32, u32) = (50, 200);
 
 pub struct BenchArgs {
     pub scenario: String,
@@ -79,8 +81,8 @@ pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchA
     if a.connect.is_some() && !a.remote {
         return Err("--connect needs --remote".into());
     }
-    if !["idle", "orbit", "toggle", "startup"].contains(&a.scenario.as_str()) {
-        return Err("--scenario must be idle, orbit, toggle or startup".into());
+    if !["idle", "idle-live", "orbit", "toggle", "startup"].contains(&a.scenario.as_str()) {
+        return Err("--scenario must be idle, idle-live, orbit, toggle or startup".into());
     }
     if a.venue.is_empty() {
         return Err("--venue is required (lavapipe, mac, zimaboard, pi4, pi5)".into());
@@ -162,6 +164,19 @@ pub fn run(root: &Path, a: &BenchArgs) -> Result<BenchReport, String> {
     Ok(report)
 }
 
+/// The mock's background traffic for `scenario`: `idle-live` adds the visible live sensor
+/// on top of more noise (P4.1.2).
+pub fn noise_for(scenario: &str) -> NoiseTraffic {
+    let live = scenario == "idle-live";
+    let (rate, count) = if live { NOISE_LIVE } else { NOISE };
+    NoiseTraffic {
+        changes_per_sec: rate,
+        entity_prefix: "sensor.bench_noise_".into(),
+        entity_count: count,
+        live: live.then(|| (crate::gen_house::BENCH_LIVE_SENSOR.to_string(), 1)),
+    }
+}
+
 fn run_once(root: &Path, a: &BenchArgs) -> Result<BenchReport, String> {
     let house =
         floorlight_house::io::load(&a.house).map_err(|e| format!("{}: {e}", a.house.display()))?;
@@ -182,11 +197,7 @@ fn run_once(root: &Path, a: &BenchArgs) -> Result<BenchReport, String> {
 
     let mock = MockHa::start(Scenario {
         entities: mock_entities(&house),
-        noise: Some(NoiseTraffic {
-            changes_per_sec: NOISE.0,
-            entity_prefix: "sensor.bench_noise_".into(),
-            entity_count: NOISE.1,
-        }),
+        noise: Some(noise_for(&a.scenario)),
         ..Scenario::default()
     });
 
@@ -400,5 +411,21 @@ mod tests {
             e.iter()
                 .all(|m| !m.entity_id.starts_with("sensor.bench_noise_"))
         );
+    }
+
+    #[test]
+    fn idle_live_adds_the_live_sensor() {
+        let n = noise_for("idle-live");
+        assert_eq!((n.changes_per_sec, n.entity_count), NOISE_LIVE);
+        assert_eq!(
+            n.live,
+            Some((crate::gen_house::BENCH_LIVE_SENSOR.to_string(), 1))
+        );
+        assert_eq!(noise_for("idle").live, None);
+        let args = ["--scenario", "idle-live", "--venue", "mac"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>();
+        assert!(parse(&root(), args.into_iter()).is_ok());
     }
 }

@@ -124,7 +124,6 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
     if let Some(pose) = home_pose(&house, 0) {
         state.camera.set_pose(pose);
     }
-    state.bind_house(&house);
     let server = Rc::new(server);
     let backend = if demo {
         Backend::Demo(MockCore::new(&house, rev))

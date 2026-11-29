@@ -69,4 +69,7 @@ pub struct NoiseTraffic {
     /// e.g. `sensor.noise_`; entities `<prefix>0 … <prefix>{count-1}` are created.
     pub entity_prefix: String,
     pub entity_count: u32,
+    /// One more entity whose numeric state walks up and down at this rate (changes per
+    /// second): a visible sensor among the noise (P4.1.2 `idle-live`).
+    pub live: Option<(String, u32)>,
 }

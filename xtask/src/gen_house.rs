@@ -269,11 +269,21 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
     }
 }
 
+/// The live sensor of the `idle-live` bench, on the ground floor's first room.
+pub const BENCH_LIVE_SENSOR: &str = "sensor.bench_live_temp";
+
 /// The reference scene: 2 floors, ~200 walls, 300 objects, 150 bound entities.
 pub fn bench_house(seed: u64) -> House {
     let mut rng = Rng::new(seed);
     let mut n = Counters::default();
-    let eg = floor(&mut rng, "eg", "Ground floor", 0.0, &mut n);
+    let mut eg = floor(&mut rng, "eg", "Ground floor", 0.0, &mut n);
+    // the visible badge of the `idle-live` bench (P4.1.2)
+    if let Some(r) = eg.rooms.first_mut() {
+        r.climate = Some(floorlight_house::RoomClimate {
+            temperature: Some(floorlight_house::Entity(BENCH_LIVE_SENSOR.into())),
+            ..Default::default()
+        });
+    }
     let og = floor(&mut rng, "og", "Upper floor", FLOOR_HEIGHT + SLAB, &mut n);
     let views = [&eg, &og]
         .iter()
@@ -347,6 +357,17 @@ mod tests {
         assert_eq!(from_ron_str(&text).unwrap(), bench_house(42));
         assert_eq!(text, to_ron_string(&bench_house(42)));
         assert_ne!(text, to_ron_string(&bench_house(7)), "the seed matters");
+    }
+
+    #[test]
+    fn first_room_shows_the_live_sensor() {
+        let h = bench_house(42);
+        let c = h.floors[0].rooms[0].climate.as_ref().unwrap();
+        assert_eq!(
+            c.temperature.as_ref().unwrap().0.as_ref(),
+            BENCH_LIVE_SENSOR
+        );
+        assert!(h.floors[1].rooms.iter().all(|r| r.climate.is_none()));
     }
 
     #[test]

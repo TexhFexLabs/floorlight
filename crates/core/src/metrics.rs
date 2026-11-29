@@ -100,8 +100,12 @@ impl FrameStats {
 pub struct LatencyProbe {
     pub input_to_present: FrameStats,
     pub ws_to_present: FrameStats,
+    /// Tap → the state HA confirmed, in ms (report only, review M11). A list, not a
+    /// [`FrameStats`]: HA round trips often take longer than its 100 ms range. Bench only.
+    pub input_to_confirmed: Vec<f32>,
     input_us: Option<u64>,
     ws_us: Option<u64>,
+    confirm_us: Option<u64>,
 }
 
 impl LatencyProbe {
@@ -120,6 +124,40 @@ impl LatencyProbe {
     /// Drops a pending input mark: the input caused no frame.
     pub fn discard_input(&mut self) {
         self.input_us = None;
+    }
+
+    /// A tap whose HA confirmation is awaited.
+    pub fn mark_confirm(&mut self, now_us: u64) {
+        self.confirm_us = Some(now_us);
+    }
+
+    /// HA confirmed the tapped state.
+    pub fn on_confirmed(&mut self, now_us: u64) {
+        if let Some(t) = self.confirm_us.take() {
+            self.input_to_confirmed
+                .push(now_us.saturating_sub(t) as f32 / 1000.0);
+        }
+    }
+
+    /// The nearest-rank 95th percentile of [`LatencyProbe::input_to_confirmed`].
+    pub fn confirmed_p95(&self) -> Option<f32> {
+        let mut v = self.input_to_confirmed.clone();
+        if v.is_empty() {
+            return None;
+        }
+        v.sort_unstable_by(f32::total_cmp);
+        let rank = ((0.95 * v.len() as f32).ceil() as usize).clamp(1, v.len());
+        Some(v[rank - 1])
+    }
+
+    /// Something else changed the entity first: this tap is not measured.
+    pub fn discard_confirm(&mut self) {
+        self.confirm_us = None;
+    }
+
+    /// Whether a confirmation is awaited.
+    pub fn awaits_confirm(&self) -> bool {
+        self.confirm_us.is_some()
     }
 
     pub fn on_present(&mut self, now_us: u64) {
@@ -287,5 +325,27 @@ mod tests {
         assert_eq!(m.first_frame_us, Some(1_600));
         assert_eq!(m.startup_ms(), Some(1.5));
         assert_eq!(m.first_state_ms(), Some(2.0));
+    }
+
+    #[test]
+    fn confirm_probe_records_round_trip() {
+        let mut p = LatencyProbe::new();
+        p.mark_confirm(1_000);
+        assert!(p.awaits_confirm());
+        p.on_confirmed(251_000);
+        assert!(!p.awaits_confirm());
+        assert_eq!(p.input_to_confirmed.len(), 1);
+        assert_eq!(p.confirmed_p95(), Some(250.0));
+        // a take-over by someone else is not measured
+        p.mark_confirm(300_000);
+        p.discard_confirm();
+        p.on_confirmed(400_000);
+        assert_eq!(p.input_to_confirmed.len(), 1);
+        for ms in 1..=19 {
+            p.mark_confirm(0);
+            p.on_confirmed(ms * 1_000);
+        }
+        // 20 samples: 1..19 ms and 250 ms; rank 19 is 19 ms
+        assert_eq!(p.confirmed_p95(), Some(19.0));
     }
 }

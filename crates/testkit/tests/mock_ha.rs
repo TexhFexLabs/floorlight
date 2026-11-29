@@ -258,6 +258,7 @@ fn noise_emits_roughly_n_per_second() {
             changes_per_sec: 50,
             entity_prefix: "sensor.noise_".into(),
             entity_count: 10,
+            live: None,
         }),
         ..scenario()
     };
@@ -276,4 +277,40 @@ fn noise_emits_roughly_n_per_second() {
         changes += ev["event"]["c"].as_object().map_or(0, |m| m.len());
     }
     assert!((80..=120).contains(&changes), "{changes} changes in 2 s");
+}
+
+#[test]
+fn live_sensor_walks_once_per_second() {
+    let s = Scenario {
+        noise: Some(NoiseTraffic {
+            changes_per_sec: 20,
+            entity_prefix: "sensor.noise_".into(),
+            entity_count: 10,
+            live: Some(("sensor.live_temp".into(), 2)),
+        }),
+        ..scenario()
+    };
+    let token = s.token.clone();
+    let ha = MockHa::start(s);
+    let mut ws = connect(&ha.url);
+    let a = subscribed(&mut ws, &token);
+    let first: f64 = a["sensor.live_temp"]["s"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(first.is_finite());
+    let t0 = Instant::now();
+    let mut values = Vec::new();
+    while t0.elapsed() < Duration::from_millis(2_200) {
+        let ev = recv(&mut ws);
+        if let Some(c) = ev["event"]["c"]["sensor.live_temp"]["+"]["s"].as_str() {
+            values.push(c.parse::<f64>().expect("a number"));
+        }
+    }
+    assert!((3..=5).contains(&values.len()), "{values:?}");
+    assert!(
+        values.windows(2).all(|w| (w[0] - w[1]).abs() <= 0.5),
+        "{values:?}"
+    );
 }
