@@ -145,8 +145,12 @@ pub fn form_decode(v: &str) -> Option<String> {
         match b[i] {
             b'+' => out.push(b' '),
             b'%' if i + 2 < b.len() => {
-                let hex = std::str::from_utf8(&b[i + 1..i + 3]).ok()?;
-                out.push(u8::from_str_radix(hex, 16).ok()?);
+                // exactly two hex digits (`from_str_radix` alone would take a sign)
+                let hex = &b[i + 1..i + 3];
+                if !hex.iter().all(u8::is_ascii_hexdigit) {
+                    return None;
+                }
+                out.push(u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?);
                 i += 2;
             }
             c => out.push(c),
@@ -376,6 +380,10 @@ mod tests {
         assert_eq!(form_value("code=123456", "code").as_deref(), Some("123456"));
         assert_eq!(form_value("code=1", "name"), None);
         assert_eq!(form_decode("%zz"), None);
+        // review N5: exactly two hex digits, no sign
+        assert_eq!(form_decode("%+1"), None);
+        assert_eq!(form_decode("%-1x"), None);
+        assert_eq!(form_decode("%4a").as_deref(), Some("J"));
         assert_eq!(form_decode("50%"), Some("50%".into()));
     }
 
