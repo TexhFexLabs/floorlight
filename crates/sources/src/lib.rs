@@ -95,6 +95,21 @@ impl HaEntitySource {
         self.pending.clear();
     }
 
+    /// Unbinds from `store` every series not in `keep`; the kept ones and their history
+    /// stay.
+    pub fn retain(&mut self, store: &mut HistoryStore, keep: &[EntityRef]) {
+        self.series.retain(|(_, id)| {
+            let stays = keep.contains(id);
+            if !stays {
+                store.unbind(id);
+            }
+            stays
+        });
+        self.by_id.retain(|id, _| keep.contains(id));
+        let live: Vec<SeriesId> = self.series.iter().map(|(s, _)| *s).collect();
+        self.pending.retain(|p| live.contains(&p.series));
+    }
+
     fn push(&mut self, id: &EntityRef, state: &str, t: Option<f64>) {
         let (Some(&series), Some(value), Some(t_s)) = (self.by_id.get(id), numeric(state), t)
         else {

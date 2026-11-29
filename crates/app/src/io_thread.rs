@@ -267,6 +267,8 @@ struct Io {
     ui_gone: bool,
     /// The custom CA file's contents (artwork from the HA origin trusts it too).
     ca_pem: Option<Vec<u8>>,
+    /// The 24 h history and its recorder backfill (P4.4.2).
+    history: crate::history_host::HistoryHost,
     /// Media artwork (P4.2.1); fetches run in `spawn_blocking` and report through
     /// `art_tx` into the loop.
     artwork: crate::artwork::Artwork,
@@ -299,7 +301,12 @@ impl Io {
             cfg.token.clone(),
             crate::artwork::ArtworkTrust::default(),
         );
+        let mut history = crate::history_host::HistoryHost::new();
+        if let Some(h) = &house {
+            history.bind(crate::history_host::series_for(h.house(), &[]));
+        }
         Self {
+            history,
             ca_pem: None,
             artwork,
             art_tx,
@@ -343,6 +350,22 @@ impl Io {
                 absolute_ca_pem: None,
             },
         );
+    }
+
+    /// Sends the next recorder batch, if one may go now (P4.4.2).
+    fn request_history(&mut self, now_ms: u64) {
+        if let Some((req, entities, start, end)) = self.history.next_request(now_ms) {
+            self.ha.handle(
+                Input::History {
+                    req,
+                    entities: &entities,
+                    start_unix_s: start,
+                    end_unix_s: end,
+                    now_ms,
+                },
+                &mut self.out,
+            );
+        }
     }
 
     /// Starts the queued artwork fetches off the loop.
@@ -425,6 +448,7 @@ impl Io {
                 _ = tick.tick() => {
                     let now_ms = self.now_ms();
                     self.ha.handle(Input::Tick { now_ms }, &mut self.out);
+                    self.request_history(now_ms);
                     self.fanout.resync(&self.core);
                 }
                 () = sleep_until_opt(reconnect_due) => {
@@ -566,6 +590,9 @@ impl Io {
         );
         if let (Some(rev), Some(h)) = (saved, &self.house) {
             self.fanout.house_saved(session, rev, h.doc(), &self.core);
+            // new climate or station entities get a series (P4.4.2)
+            self.history
+                .bind(crate::history_host::series_for(h.house(), &[]));
         }
     }
 
@@ -700,6 +727,11 @@ impl Io {
             Some(Routed::SaveHouse { session, base, doc }) => {
                 return self.save_house(session, base, &doc);
             }
+            Some(Routed::History { session, entities }) => {
+                let reply = ServerMsg::History(self.history.answer(&entities));
+                self.fanout.send_to(session, reply, &self.core);
+                return;
+            }
             Some(Routed::Artwork { session, entity }) => {
                 if let Some(reply) = self.artwork.request(session, &entity, &self.core, now_ms) {
                     self.fanout.send_to(session, reply, &self.core);
@@ -743,6 +775,15 @@ impl Io {
                 },
                 &mut self.msgs,
             );
+            self.history.on_ha(
+                &self.out.diffs,
+                self.out.snapshot_complete,
+                self.now_ms(),
+                unix_s(),
+            );
+            if let Some((req, r)) = self.out.history.take() {
+                self.history.on_result(req, r);
+            }
             if let Some((req, result)) = self.out.entity_list.take() {
                 self.core.on_entity_list(req, result, &mut self.msgs);
             }
@@ -816,4 +857,11 @@ async fn sleep_until_opt(at: Option<tokio::time::Instant>) {
         Some(at) => tokio::time::sleep_until(at).await,
         None => std::future::pending().await,
     }
+}
+
+/// Wall-clock time in Unix seconds (the recorder period; the sans-io crates get it passed).
+fn unix_s() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }

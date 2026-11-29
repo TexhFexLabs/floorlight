@@ -518,3 +518,25 @@ fn viewer_may_ask_for_artwork() {
         })
     );
 }
+
+/// P4.4.2: every role may ask for history; the core host answers the asking session.
+#[test]
+fn viewer_may_ask_for_history() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let (v, _q) = remote(&mut f, &mut core, Role::Viewer, 16);
+    let got = f.on_client(
+        &mut core,
+        v,
+        ClientMsg::GetHistory {
+            entities: vec![r("sensor.cpu")],
+        },
+    );
+    assert_eq!(
+        got,
+        Some(Routed::History {
+            session: v,
+            entities: vec![r("sensor.cpu")],
+        })
+    );
+}

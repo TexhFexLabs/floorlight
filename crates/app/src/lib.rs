@@ -6,6 +6,7 @@ pub mod bench;
 pub mod config;
 pub mod credentials;
 pub mod file_browser;
+pub mod history_host;
 pub mod house_host;
 pub mod hub_cli;
 pub mod hub_client;

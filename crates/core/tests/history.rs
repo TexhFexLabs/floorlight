@@ -95,3 +95,59 @@ fn nothing_touches_the_disk() {
     let src = include_str!("../src/history.rs");
     assert!(!src.contains("std::fs"), "history is RAM only (ADR 0038)");
 }
+
+#[test]
+fn export_import_roundtrip() {
+    let mut h = HistoryStore::new();
+    let s = h.bind(&r("sensor.a")).unwrap();
+    h.record(s, T0, 1.0);
+    h.record(s, T0 + 60.0, 3.0);
+    let e = h.export(s);
+    assert_eq!(e.buckets.len(), MINUTES);
+    assert_eq!(e.end_minute, (T0 / 60.0) as u32 + 1);
+    let mut m = HistoryStore::new();
+    m.import(&e);
+    let ms = m.series(&r("sensor.a")).unwrap();
+    let got: Vec<Bucket> = m.buckets(ms).1.collect();
+    let want: Vec<Bucket> = h.buckets(s).1.collect();
+    assert_eq!(format!("{got:?}"), format!("{want:?}"));
+    // live values continue on the mirror
+    m.record(ms, T0 + 120.0, 7.0);
+    assert_eq!(m.buckets(ms).1.last().unwrap().avg, 7.0);
+}
+
+/// The client mirror (P4.4.2): `History` imports, its own deltas record, `Welcome` clears.
+#[test]
+fn replica_mirror_follows_deltas() {
+    use floorlight_core::Replica;
+    use floorlight_protocol::{EntityDiff, Role, ServerMsg};
+    let mut src = HistoryStore::new();
+    let s = src.bind(&r("sensor.a")).unwrap();
+    src.record(s, T0, 1.0);
+    let mut rep = Replica::new();
+    rep.apply(&ServerMsg::History(vec![src.export(s)]), 0);
+    let ms = rep.history().series(&r("sensor.a")).expect("imported");
+    rep.apply(
+        &ServerMsg::EntityDelta(vec![EntityDiff::Change {
+            id: r("sensor.a"),
+            state: Some("9.5".into()),
+            set_attrs: vec![],
+            remove_attrs: vec![],
+            last_changed: Some(T0 + 60.0),
+            last_updated: Some(T0 + 60.0),
+        }]),
+        0,
+    );
+    assert_eq!(rep.history().buckets(ms).1.last().unwrap().avg, 9.5);
+    rep.apply(
+        &ServerMsg::Welcome {
+            role: Role::Admin,
+            house_rev: 0,
+        },
+        0,
+    );
+    assert!(
+        rep.history().series(&r("sensor.a")).is_none(),
+        "a new session asks again"
+    );
+}

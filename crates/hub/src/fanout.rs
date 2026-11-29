@@ -70,6 +70,12 @@ pub enum Routed {
         session: SessionId,
         entity: floorlight_protocol::EntityRef,
     },
+    /// To the core host: the 24 h history of these entities (P4.4.2), answered with
+    /// [`Fanout::send_to`].
+    History {
+        session: SessionId,
+        entities: Vec<floorlight_protocol::EntityRef>,
+    },
 }
 
 /// Hub-level requests from admin sessions.
@@ -467,6 +473,12 @@ impl Fanout {
             ClientMsg::GetArtwork { entity } => {
                 return Some(Routed::Artwork { session: s, entity });
             }
+            ClientMsg::GetHistory { entities } => {
+                return Some(Routed::History {
+                    session: s,
+                    entities,
+                });
+            }
             other => other,
         };
         let msg = match msg {
@@ -573,6 +585,7 @@ impl Fanout {
                 | ServerMsg::HubSettings(_)
                 | ServerMsg::CredentialsResult { .. }
                 | ServerMsg::Artwork { .. }
+                | ServerMsg::History(_)
                 | ServerMsg::Heartbeat => {
                     tracing::debug!("a per-session reply without a session; dropped");
                 }

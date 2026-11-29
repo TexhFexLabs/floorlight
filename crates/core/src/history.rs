@@ -91,6 +91,14 @@ pub struct HistoryStore {
     newest_s: f64,
 }
 
+impl std::fmt::Debug for HistoryStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HistoryStore")
+            .field("series", &self.by_id.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for HistoryStore {
     fn default() -> Self {
         Self::new()
@@ -304,6 +312,63 @@ impl HistoryStore {
             ring[minute % MINUTES]
         });
         (head, it)
+    }
+
+    /// The series for the protocol (P4.4.2).
+    pub fn export(&self, s: SeriesId) -> floorlight_protocol::SeriesHistory {
+        let id = self.get(s).map_or_else(
+            || EntityRef::new(floorlight_protocol::SourceId(0), "?"),
+            |x| x.id.clone(),
+        );
+        let (end_minute, it) = self.buckets(s);
+        floorlight_protocol::SeriesHistory {
+            id,
+            end_minute,
+            buckets: it.map(|b| [b.min, b.avg, b.max]).collect(),
+        }
+    }
+
+    /// A series from the core host (the client mirror). Binds it if needed; a full store
+    /// skips it.
+    pub fn import(&mut self, h: &floorlight_protocol::SeriesHistory) {
+        let Ok(s) = self.bind(&h.id) else {
+            return;
+        };
+        let newest = f64::from(h.end_minute) * 60.0;
+        if h.buckets.iter().any(|b| !b[1].is_nan()) {
+            self.newest_s = self.newest_s.max(newest);
+        }
+        let Some(series) = self.get_mut(s) else {
+            return;
+        };
+        series.ring.fill(Bucket::EMPTY);
+        let n = h.buckets.len().min(MINUTES);
+        for (k, b) in h.buckets[h.buckets.len() - n..].iter().enumerate() {
+            let minute = h.end_minute + 1 + (MINUTES - n + k) as u32;
+            series.ring[Series::slot(minute)] = Bucket {
+                min: b[0],
+                avg: b[1],
+                max: b[2],
+            };
+        }
+        series.head = Some(h.end_minute);
+        let head = series.ring[Series::slot(h.end_minute)];
+        // the head bucket continues with the imported average as one sample
+        (series.sum, series.n) = if head.is_empty() {
+            (0.0, 0)
+        } else {
+            (f64::from(head.avg), 1)
+        };
+        series.revision = series.revision.wrapping_add(1);
+    }
+
+    /// Forgets every series (keeps the rings for reuse).
+    pub fn clear(&mut self) {
+        let ids: Vec<EntityRef> = self.by_id.keys().cloned().collect();
+        for id in ids {
+            self.unbind(&id);
+        }
+        self.newest_s = f64::NEG_INFINITY;
     }
 
     /// Bumps on every change (chart caches compare it).

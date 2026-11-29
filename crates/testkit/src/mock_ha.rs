@@ -52,6 +52,9 @@ struct Shared {
     http_requests: Mutex<Vec<(String, Option<String>)>>,
     /// `subscribe_events` subscriptions: event type, subscription id, outbound queue.
     event_subscribers: Mutex<Vec<(String, u64, Sender<String>)>>,
+    /// The canned recorder history and the history requests seen (entity ids).
+    history: Vec<(String, Vec<(f64, String)>)>,
+    history_requests: Mutex<Vec<Vec<String>>>,
 }
 
 /// A scripted HTTP response.
@@ -219,6 +222,8 @@ impl MockHa {
             http_routes: Mutex::new(BTreeMap::new()),
             http_requests: Mutex::new(Vec::new()),
             event_subscribers: Mutex::new(Vec::new()),
+            history: scenario.history,
+            history_requests: Mutex::new(Vec::new()),
         });
 
         let mut threads = Vec::new();
@@ -344,6 +349,11 @@ impl MockHaHandle {
                     )
                     .is_ok()
         });
+    }
+
+    /// The entity ids of every recorder history request so far.
+    pub fn history_requests(&self) -> Vec<Vec<String>> {
+        lock(&self.shared.history_requests).clone()
     }
 
     /// Every HTTP request so far: path and `Authorization` header.
@@ -675,6 +685,34 @@ fn handle(
             lock(&shared.subscribers).push((id, tx.clone()));
             let snapshot = shared.full_state();
             conn.send_json(json!({"id": id, "type": "event", "event": snapshot}));
+        }
+        "history/history_during_period" => {
+            let ids: Vec<String> = msg["entity_ids"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect();
+            lock(&shared.history_requests).push(ids.clone());
+            std::thread::sleep(Duration::from_millis(shared.faults.history_delay_ms));
+            if shared.faults.history_error {
+                conn.send_json(json!({
+                    "id": id, "type": "result", "success": false,
+                    "error": {"code": "unknown_error", "message": "recorder unavailable"}
+                }));
+            } else {
+                let result: Map<String, Value> = shared
+                    .history
+                    .iter()
+                    .filter(|(e, _)| ids.contains(e))
+                    .map(|(e, pts)| {
+                        let rows: Vec<Value> =
+                            pts.iter().map(|(t, s)| json!({"s": s, "lu": t})).collect();
+                        (e.clone(), Value::Array(rows))
+                    })
+                    .collect();
+                conn.send_json(json!({"id": id, "type": "result", "success": true, "result": result}));
+            }
         }
         "subscribe_events" => {
             let ty = msg["event_type"].as_str().unwrap_or("").to_owned();
