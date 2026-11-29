@@ -57,6 +57,19 @@ mod tests {
     }
 
     #[test]
+    fn fingerprints_parse_back() {
+        let fp = [0xa1; 32];
+        let s = super::format_fingerprint(&fp);
+        assert_eq!(super::parse_fingerprint(&s), Some(fp));
+        assert_eq!(
+            super::parse_fingerprint(&s.to_lowercase().replace(' ', ":")),
+            Some(fp)
+        );
+        assert_eq!(super::parse_fingerprint("AB12"), None);
+        assert_eq!(super::parse_fingerprint(&"zz".repeat(32)), None);
+    }
+
+    #[test]
     fn ct_eq_compares() {
         assert!(super::ct_eq(b"abc", b"abc"));
         assert!(!super::ct_eq(b"abc", b"abd"));
@@ -99,6 +112,23 @@ pub fn fp_proof(code: &str, fingerprint: &[u8; 32]) -> [u8; 32] {
     let mut out = [0; 32];
     out.copy_from_slice(tag.as_ref());
     out
+}
+
+/// Parses a fingerprint as [`format_fingerprint`] prints it (spaces and colons ignored,
+/// any case).
+pub fn parse_fingerprint(s: &str) -> Option<[u8; 32]> {
+    let hex: String = s
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != ':')
+        .collect();
+    if hex.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok()?;
+    }
+    Some(out)
 }
 
 /// SHA-256 of a token, as stored.

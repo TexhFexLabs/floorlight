@@ -129,9 +129,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pinned to that certificate. Losing the hub shows the same banner and backoff as losing HA; a
   version mismatch or a revoked device stops with a message. `cargo xtask bench --scenario
   toggle --remote [--connect <hub>]` measures through a hub; `budget-check` allows the remote
-  toggle 5 ms more than the local one (P3.2.1).
+  toggle 5 ms more than the local one (P3.2.1). `floorlight pair --connect <hub> --code <code>
+  [--fingerprint <…>]` pairs without a window (kiosks, scripts); it checks the fingerprint
+  before anything is sent.
 
 ### Fixed
+
+- The client role noticed a lost hub only when the TCP connection closed; behind a pulled
+  cable it stayed "connected". The hub link now pings every 5 s and reconnects after 15 s
+  without any frame (found in the ZimaBoard test, P3.2.1). `xtask bench --remote --connect`
+  uses this machine's pairing instead of the mock credentials.
 
 - Phase 2 review (`docs/reviews/phase-2.md`): object ids are unique across the whole house
   (two floors reusing an id bound both lamps to one object) (C1); the Sweet Home 3D import

@@ -182,12 +182,65 @@ pub fn pair(
     })
 }
 
+/// `floorlight pair` (no window): reads the hub's fingerprint, checks it against
+/// `expected` or asks `confirm` with it (formatted as the hub prints it), then pairs and
+/// stores `[hub]` in `credentials`. Nothing is sent before the fingerprint is accepted.
+pub fn pair_headless(
+    target: &HubTarget,
+    code: &str,
+    name: &str,
+    expected: Option<[u8; 32]>,
+    confirm: impl FnOnce(&str) -> bool,
+    credentials: &std::path::Path,
+) -> Result<floorlight_protocol::Role, String> {
+    let fp = probe_fingerprint(target)?;
+    let shown = floorlight_hub::pairing::format_fingerprint(&fp);
+    match expected {
+        Some(e) if e != fp => {
+            return Err(format!(
+                "the hub's certificate {shown} does not match the given fingerprint"
+            ));
+        }
+        Some(_) => {}
+        None if !confirm(&shown) => return Err("pairing cancelled".into()),
+        None => {}
+    }
+    let res = pair(target, fp, code, name)?;
+    crate::credentials::save_hub(
+        credentials,
+        &crate::credentials::HubCredentials {
+            address: target.address(),
+            token: res.token.to_string(),
+            fingerprint: fp,
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(res.role)
+}
+
 /// What the link connects with.
 #[derive(Clone)]
 pub struct LinkConfig {
     pub target: HubTarget,
     pub token: String,
     pub fingerprint: [u8; 32],
+}
+
+/// How the link notices a hub that went silent (a pulled cable leaves the TCP connection
+/// open): it pings every `ping_every`; nothing received for `timeout` means lost.
+#[derive(Clone, Copy, Debug)]
+pub struct Liveness {
+    pub ping_every: Duration,
+    pub timeout: Duration,
+}
+
+impl Default for Liveness {
+    fn default() -> Self {
+        Self {
+            ping_every: Duration::from_secs(5),
+            timeout: Duration::from_secs(15),
+        }
+    }
 }
 
 /// The client role's I/O thread. Dropping it stops and joins the thread.
@@ -199,11 +252,21 @@ pub struct HubLink {
 impl HubLink {
     /// Starts the link. `wake` must be the server-side waker `server` was created with.
     pub fn spawn(cfg: LinkConfig, server: ServerEnd, wake: Arc<IoWake>) -> Result<Self, String> {
+        Self::spawn_with(cfg, server, wake, Liveness::default())
+    }
+
+    /// [`spawn`](Self::spawn) with a custom liveness check (tests use short times).
+    pub fn spawn_with(
+        cfg: LinkConfig,
+        server: ServerEnd,
+        wake: Arc<IoWake>,
+        liveness: Liveness,
+    ) -> Result<Self, String> {
         let rt = runtime()?;
         let w = wake.clone();
         let handle = std::thread::Builder::new()
             .name("floorlight-hub-link".into())
-            .spawn(move || rt.block_on(Link::new(cfg, server, w).run()))
+            .spawn(move || rt.block_on(Link::new(cfg, server, w, liveness).run()))
             .map_err(|e| e.to_string())?;
         Ok(Self {
             handle: Some(handle),
@@ -229,12 +292,13 @@ struct Link {
     wake: Arc<IoWake>,
     backoff: Backoff,
     attempt: u32,
+    liveness: Liveness,
     /// Stop retrying (version mismatch, refused token); the UI keeps the message.
     fatal: bool,
 }
 
 impl Link {
-    fn new(cfg: LinkConfig, ui: ServerEnd, wake: Arc<IoWake>) -> Self {
+    fn new(cfg: LinkConfig, ui: ServerEnd, wake: Arc<IoWake>, liveness: Liveness) -> Self {
         let seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos() as u64);
@@ -244,6 +308,7 @@ impl Link {
             wake,
             backoff: Backoff::new(seed),
             attempt: 0,
+            liveness,
             fatal: false,
         }
     }
@@ -332,9 +397,27 @@ impl Link {
         if sink.send(Message::Binary(hello.into())).await.is_err() {
             return;
         }
+        let mut ping = tokio::time::interval(self.liveness.ping_every);
+        ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut last_seen = tokio::time::Instant::now();
         loop {
             tokio::select! {
-                frame = stream.next() => match frame {
+                _ = ping.tick() => {
+                    if last_seen.elapsed() > self.liveness.timeout {
+                        tracing::warn!("the hub stopped answering; reconnecting");
+                        return;
+                    }
+                    // a send into a dead connection may block: bound it by the timeout
+                    let sent = tokio::time::timeout(
+                        self.liveness.timeout,
+                        sink.send(Message::Ping(Vec::new().into())),
+                    )
+                    .await;
+                    if !matches!(sent, Ok(Ok(()))) {
+                        return;
+                    }
+                }
+                frame = stream.next() => match frame.inspect(|f| if f.is_ok() { last_seen = tokio::time::Instant::now(); }) {
                     Some(Ok(Message::Binary(b))) => match decode::<ServerMsg>(&b) {
                         Ok(ServerMsg::Hello { error: Some(e), .. }) => {
                             tracing::error!(error = %e, "the hub speaks another protocol version");

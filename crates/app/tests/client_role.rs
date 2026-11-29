@@ -286,3 +286,171 @@ fn pairing_stores_token_and_pin() {
     )));
     assert_eq!(rep.role(), Some(Role::Controller));
 }
+
+/// `floorlight pair` without a window: the fingerprint must match before anything is sent.
+#[test]
+fn headless_pairing_checks_the_fingerprint() {
+    let mock = mock();
+    let hub = start(&mock, false);
+    let mut admin = hub.client(&hub.admin.token);
+    admin
+        .send(&ClientMsg::IssueCode {
+            role: Role::Controller,
+        })
+        .unwrap();
+    let ServerMsg::PairCode { code, .. } = admin
+        .recv_until(|m| matches!(m, ServerMsg::PairCode { .. }))
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    let t = target(&hub);
+    let creds = hub.dir.join("headless-credentials.toml");
+    let wrong = hub_client::pair_headless(&t, &code, "kiosk", Some([1; 32]), |_| true, &creds);
+    assert!(wrong.unwrap_err().contains("does not match"));
+    assert!(!creds.exists(), "nothing stored after a mismatch");
+    let declined = hub_client::pair_headless(&t, &code, "kiosk", None, |_| false, &creds);
+    assert!(declined.is_err());
+    let mut shown = String::new();
+    let role = hub_client::pair_headless(
+        &t,
+        &code,
+        "kiosk",
+        None,
+        |fp| {
+            shown = fp.to_string();
+            true
+        },
+        &creds,
+    )
+    .unwrap();
+    assert_eq!(role, Role::Controller);
+    assert_eq!(
+        shown,
+        floorlight_hub::pairing::format_fingerprint(&hub.fingerprint)
+    );
+    let stored = load_hub(&creds, &t.address()).unwrap().unwrap();
+    assert_eq!(stored.fingerprint, hub.fingerprint);
+    // the same, with the fingerprint given up front
+    let mut admin2 = hub.client(&hub.admin.token);
+    admin2
+        .send(&ClientMsg::IssueCode { role: Role::Viewer })
+        .unwrap();
+    let ServerMsg::PairCode { code, .. } = admin2
+        .recv_until(|m| matches!(m, ServerMsg::PairCode { .. }))
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    let parsed = floorlight_hub::pairing::parse_fingerprint(&shown).unwrap();
+    assert_eq!(
+        hub_client::pair_headless(&t, &code, "kiosk", Some(parsed), |_| false, &creds),
+        Ok(Role::Viewer)
+    );
+}
+
+/// A pulled cable: the hub's TCP connection stays open but nothing arrives any more. The
+/// link must notice on its own (ADR 0010: same banner as losing HA).
+#[test]
+fn a_silent_hub_is_detected_and_reconnected() {
+    use floorlight_app::hub_client::Liveness;
+    use floorlight_hub::server::HubCert;
+    let dir = std::env::temp_dir().join(format!("fl-silenthub-{}", std::process::id()));
+    let cert = HubCert::load_or_create(&dir).unwrap();
+    let fingerprint = cert.fingerprint();
+    let config = cert.server_config().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let accepted = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let seen = accepted.clone();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async move {
+            listener.set_nonblocking(true).unwrap();
+            let l = tokio::net::TcpListener::from_std(listener).unwrap();
+            let acceptor = tokio_rustls::TlsAcceptor::from(config);
+            let mut held = Vec::new();
+            loop {
+                let (tcp, _) = l.accept().await.unwrap();
+                let tls = acceptor.accept(tcp).await.unwrap();
+                let ws = tokio_tungstenite::accept_async(tls).await.unwrap();
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                // never read, never write: like a hub behind a pulled cable
+                held.push(ws);
+            }
+        });
+    });
+    let wake = IoWake::new();
+    let (server, c) = in_proc_pair(wake.clone(), Arc::new(NoWake), IN_PROC_CAPACITY);
+    let _l = HubLink::spawn_with(
+        LinkConfig {
+            target: HubTarget {
+                host: "127.0.0.1".into(),
+                port,
+            },
+            token: "t".into(),
+            fingerprint,
+        },
+        server,
+        wake,
+        Liveness {
+            ping_every: Duration::from_millis(100),
+            timeout: Duration::from_millis(400),
+        },
+    )
+    .unwrap();
+    let mut rep = Replica::new();
+    assert!(pump(&c, &mut rep, |m, _| matches!(
+        m,
+        ServerMsg::ConnectionState(ConnectionState::Reconnecting { attempt: 1, .. })
+    )));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while accepted.load(std::sync::atomic::Ordering::SeqCst) < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        accepted.load(std::sync::atomic::Ordering::SeqCst) >= 2,
+        "the link reconnected after the silence"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The real hub answers the pings: an idle but healthy link stays connected.
+#[test]
+fn an_idle_hub_stays_connected() {
+    use floorlight_app::hub_client::Liveness;
+    let mock = mock();
+    let hub = start(&mock, false);
+    let wake = IoWake::new();
+    let (server, c) = in_proc_pair(wake.clone(), Arc::new(NoWake), IN_PROC_CAPACITY);
+    let _l = HubLink::spawn_with(
+        LinkConfig {
+            target: target(&hub),
+            token: hub.viewer.token.to_string(),
+            fingerprint: hub.fingerprint,
+        },
+        server,
+        wake,
+        Liveness {
+            ping_every: Duration::from_millis(100),
+            timeout: Duration::from_millis(400),
+        },
+    )
+    .unwrap();
+    let mut rep = Replica::new();
+    assert!(pump(&c, &mut rep, |m, _| matches!(
+        m,
+        ServerMsg::Snapshot { .. }
+    )));
+    // well past the timeout without any hub traffic but the pongs
+    let reconnected = pump(&c, &mut rep, |m, _| {
+        matches!(
+            m,
+            ServerMsg::ConnectionState(ConnectionState::Reconnecting { .. })
+        )
+    });
+    assert!(!reconnected, "pongs keep a healthy link alive");
+}

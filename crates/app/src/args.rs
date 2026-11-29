@@ -37,6 +37,14 @@ pub enum Cli {
     HubPair { role: floorlight_protocol::Role },
     /// `floorlight import <file> [--with-secrets]`: a house or bundle, without a window.
     Import { file: PathBuf, with_secrets: bool },
+    /// `floorlight pair --connect <host[:port]> --code <code> [--name <n>]
+    /// [--fingerprint <hex>]`: pairs the client role without a window.
+    Pair {
+        connect: String,
+        code: String,
+        name: Option<String>,
+        fingerprint: Option<[u8; 32]>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -80,7 +88,8 @@ pub const USAGE: &str = "usage: floorlight [--house <file.ron>] [--ha-url <ws(s)
 [--role standalone|hub|hub+app|client] [--port <n>] [--connect <host[:port]>] [--bench idle|orbit|toggle|startup] [--remote] [--size <W>x<H>] [--ca-file <ca.pem>] \
 [--touch-editor] [--import <file.sh3>] [--kiosk]
        floorlight hub pair --role viewer|controller|admin [--port <n>]
-       floorlight import <file.ron|file.sh3|bundle.floorlight> [--with-secrets]";
+       floorlight import <file.ron|file.sh3|bundle.floorlight> [--with-secrets]
+       floorlight pair --connect <host[:port]> --code <123456> [--name <device>] [--fingerprint <AB12 CD34 …>]";
 
 /// Parses `1920x1080`.
 pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
@@ -106,6 +115,36 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             return Err(format!("expected `hub pair`\n{USAGE}"));
         }
         return parse_hub_pair(it, args);
+    }
+    if it.peek().map(String::as_str) == Some("pair") {
+        it.next();
+        let (mut connect, mut code, mut name, mut fingerprint) = (None, None, None, None);
+        while let Some(flag) = it.next() {
+            let v = it
+                .next()
+                .ok_or_else(|| format!("{flag} needs a value\n{USAGE}"))?;
+            match flag.as_str() {
+                "--connect" => connect = Some(v),
+                "--code" => code = Some(v),
+                "--name" => name = Some(v),
+                "--fingerprint" => {
+                    fingerprint = Some(
+                        floorlight_hub::pairing::parse_fingerprint(&v)
+                            .ok_or("--fingerprint must be the 64 hex digits the hub prints")?,
+                    );
+                }
+                other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
+            }
+        }
+        let connect = connect.ok_or_else(|| format!("pair needs --connect\n{USAGE}"))?;
+        parse_target(&connect)?;
+        args.cli = Some(Cli::Pair {
+            connect,
+            code: code.ok_or_else(|| format!("pair needs --code\n{USAGE}"))?,
+            name,
+            fingerprint,
+        });
+        return Ok(args);
     }
     if it.peek().map(String::as_str) == Some("import") {
         it.next();
@@ -277,6 +316,46 @@ mod tests {
         assert!(parse_target("").is_err());
         assert!(parse_target("h:0").is_err());
         assert!(parse_target(":7420").is_err());
+    }
+
+    #[test]
+    fn pair_command() {
+        let a = parse(&["pair", "--connect", "zima:7420", "--code", "123456"]).unwrap();
+        assert!(
+            matches!(a.cli, Some(Cli::Pair { ref connect, fingerprint: None, .. }) if connect == "zima:7420")
+        );
+        let fp = "AB".repeat(32);
+        let a = parse(&[
+            "pair",
+            "--connect",
+            "zima",
+            "--code",
+            "1",
+            "--fingerprint",
+            &fp,
+        ])
+        .unwrap();
+        assert!(matches!(
+            a.cli,
+            Some(Cli::Pair {
+                fingerprint: Some([0xab, ..]),
+                ..
+            })
+        ));
+        assert!(parse(&["pair", "--code", "1"]).is_err());
+        assert!(parse(&["pair", "--connect", "zima"]).is_err());
+        assert!(
+            parse(&[
+                "pair",
+                "--connect",
+                "zima",
+                "--code",
+                "1",
+                "--fingerprint",
+                "x"
+            ])
+            .is_err()
+        );
     }
 
     #[test]

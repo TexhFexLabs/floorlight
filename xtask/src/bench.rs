@@ -230,9 +230,15 @@ fn run_once(root: &Path, a: &BenchArgs) -> Result<BenchReport, String> {
         if let Some(c) = &a.connect {
             cmd.args(["--connect", c]);
         }
+        if a.connect.is_none() {
+            cmd.env("FLOORLIGHT_HA_URL", &mock.url)
+                .env("FLOORLIGHT_CREDENTIALS", &creds);
+        } else {
+            // a real hub: its HA, and this machine's pairing in credentials.toml
+            cmd.env_remove("FLOORLIGHT_HA_URL")
+                .env_remove("FLOORLIGHT_CREDENTIALS");
+        }
         let status = cmd
-            .env("FLOORLIGHT_HA_URL", &mock.url)
-            .env("FLOORLIGHT_CREDENTIALS", &creds)
             .env("FLOORLIGHT_BENCH_OUT", &out)
             .env("FLOORLIGHT_LOG", "warn")
             .status();
