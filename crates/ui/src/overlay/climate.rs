@@ -2,7 +2,6 @@
 //! values of a room, one per line, under the room's name.
 
 use floorlight_core::Replica;
-use floorlight_house::RoomClimate;
 use floorlight_protocol::EntityRef;
 use glam::Vec3;
 
@@ -27,7 +26,12 @@ pub struct ClimateBadge {
 
 impl ClimateBadge {
     /// `None` when the room has no sensor bound.
-    pub fn new(anchor: Vec3, floor: usize, room: &str, climate: &RoomClimate) -> Option<Self> {
+    pub fn new(
+        anchor: Vec3,
+        floor: usize,
+        room: &str,
+        climate: &crate::climate::RoomClimateView,
+    ) -> Option<Self> {
         let mut entities = Vec::new();
         let mut kinds = Vec::new();
         let mut co2 = None;
@@ -41,12 +45,12 @@ impl ClimateBadge {
                 if kind == ValueKind::Co2 {
                     co2 = Some(entities.len());
                 }
-                entities.push(e.to_ref());
+                entities.push(e.clone());
                 kinds.push(kind);
             }
         }
         for e in &climate.values {
-            entities.push(e.to_ref());
+            entities.push(e.clone());
             kinds.push(ValueKind::Generic);
         }
         (!entities.is_empty()).then(|| Self {

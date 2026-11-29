@@ -29,17 +29,23 @@ fn temp(
 
 /// The badge's area: the overlay whose widget shows the sensor entity.
 fn badge_rect(shell: &floorlight_ui::app::shell::Shell) -> egui::Rect {
-    let set = OverlaySet::from_house(
+    // the same set the shell builds: with the replica, so the room badge counts too
+    let mut replica = floorlight_core::Replica::new();
+    replica.apply(
+        &floorlight_protocol::ServerMsg::Snapshot {
+            entities: vec![temp("21.5")],
+        },
+        0,
+    );
+    let set = OverlaySet::from_house_with_dashboards(
         &house_with_objects(SENSOR),
         &floorlight_ui::DeviceRegistry::builtin(),
+        None,
+        Some(&replica),
     );
     let (id, _) = set
         .iter()
-        .find(|(_, w)| {
-            w.entities()
-                .iter()
-                .any(|e| e.id.as_str() == "sensor.office_temperature")
-        })
+        .find(|(_, w)| w.priority() == floorlight_ui::overlay::sensor::SENSOR_BADGE_PRIORITY)
         .expect("sensor widget");
     shell
         .egui_ctx()

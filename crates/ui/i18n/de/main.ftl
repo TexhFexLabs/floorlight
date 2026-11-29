@@ -243,3 +243,8 @@ hud-quality = Qualität
 
 # sensor objects (P5.F.2)
 sensor-no-history = Noch kein Verlauf
+
+# heatmap without sources (P5.F.3)
+heat-no-sources-temperature = Kein Raum hat einen Temperatursensor. Stelle ein Sensor-Objekt in einen Raum oder binde einen in den Raumeinstellungen.
+heat-no-sources-humidity = Kein Raum hat einen Feuchtesensor. Stelle ein Sensor-Objekt in einen Raum oder binde einen in den Raumeinstellungen.
+heat-no-sources-co2 = Kein Raum hat einen CO₂-Sensor. Stelle ein Sensor-Objekt in einen Raum oder binde einen in den Raumeinstellungen.

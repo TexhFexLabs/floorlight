@@ -251,6 +251,11 @@ pub struct Shell {
     /// A frame is wanted; the host is asked once per entry point.
     redraw: bool,
     route: PointerRoute,
+    /// Bound sensor objects and the value kind last seen (P5.F.3).
+    climate_kinds: Vec<(
+        floorlight_protocol::EntityRef,
+        Option<crate::overlay::format::ValueKind>,
+    )>,
     /// The object whose panel asked for history last (P5.F.2).
     history_panel: Option<floorlight_house::ObjectId>,
     palette: Palette,
@@ -306,6 +311,7 @@ impl Shell {
             redraw: false,
             route: PointerRoute::default(),
             history_panel: None,
+            climate_kinds: Vec::new(),
             palette: Palette::blueprint_dark_placeholder(),
             overlays: OverlaySet::default(),
             overlay_memory: OverlayMemory::default(),
@@ -596,6 +602,7 @@ impl Shell {
                         overlay_dashboard: &mut overlay_dashboard,
                         prefs: &mut new_prefs,
                         artwork: &mut self.artwork,
+                        heat_sources: self.heat.sources(),
                     },
                     self.window_size,
                     host,
@@ -652,6 +659,10 @@ impl Shell {
         let prefs = *self.prefs.get_or_insert_with(|| host.prefs());
         // the heatmap follows the preference; its rooms follow their sensors (never per
         // frame: only when a bound value changed)
+        if self.sensor_kinds_changed() {
+            self.rebuild_overlays();
+            self.heat_stale = true;
+        }
         let heat = prefs.heatmap.filter(|_| self.editor.is_none());
         if self.heat_stale || self.heat.value() != heat {
             self.heat_stale = false;
@@ -898,6 +909,7 @@ impl Shell {
                 overlay_dashboard: &mut overlay_dashboard,
                 prefs: &mut new_prefs,
                 artwork: &mut self.artwork,
+                heat_sources: self.heat.sources(),
             },
             info,
             host,
@@ -913,6 +925,36 @@ impl Shell {
             host,
         );
         full
+    }
+
+    /// Rebuilds the overlays from the house, the dashboards and the replica.
+    fn rebuild_overlays(&mut self) {
+        self.overlays = OverlaySet::from_house_with_dashboards(
+            &self.scene.house,
+            &self.state.registry,
+            self.state.replica.dashboards(),
+            Some(&self.state.replica),
+        );
+        self.state.bind_overlays(&self.overlays);
+    }
+
+    /// Whether a sensor object's value kind changed (its first state arrived, or HA
+    /// changed its `device_class`): room climate badges and the heatmap depend on it
+    /// (P5.F.3). Allocation-free; a handful of lookups per frame.
+    fn sensor_kinds_changed(&mut self) -> bool {
+        let mut changed = false;
+        for (e, kind) in &mut self.climate_kinds {
+            let now = self
+                .state
+                .replica
+                .view(e)
+                .map(crate::overlay::format::kind_of);
+            if now != *kind {
+                *kind = now;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Asks the core host once for the 24 h history of a sensor whose panel just opened
@@ -1292,12 +1334,7 @@ impl Shell {
         let rev = self.state.replica.dashboards_rev();
         if rev != self.overlays_dash_rev {
             self.overlays_dash_rev = rev;
-            self.overlays = OverlaySet::from_house_with_dashboards(
-                &self.scene.house,
-                &self.state.registry,
-                self.state.replica.dashboards(),
-            );
-            self.state.bind_overlays(&self.overlays);
+            self.rebuild_overlays();
         }
         let open = self.editor.is_none() && self.ui.dashboard.is_open();
         self.state
@@ -1530,13 +1567,9 @@ impl Shell {
         ));
         self.state.set_floors(&self.scene.house);
         self.overlays_dash_rev = self.state.replica.dashboards_rev();
-        self.overlays = OverlaySet::from_house_with_dashboards(
-            &self.scene.house,
-            &self.state.registry,
-            self.state.replica.dashboards(),
-        );
+        self.climate_kinds = sensor_kinds(&self.scene.house);
+        self.rebuild_overlays();
         self.overlay_memory.clear();
-        self.state.bind_overlays(&self.overlays);
         self.heat_stale = true;
         objects
     }
@@ -1921,6 +1954,8 @@ struct EguiFrame<'a> {
     overlay_dashboard: &'a mut Option<Box<str>>,
     prefs: &'a mut DevicePrefs,
     artwork: &'a mut crate::overlay::artwork::ArtworkCache,
+    /// Rooms that feed the heatmap's value (the legend explains an empty one).
+    heat_sources: usize,
 }
 
 /// A gesture while the editor is open. Returns whether a frame is needed and the edit it
@@ -2108,6 +2143,7 @@ fn build_ui(
         overlay_dashboard,
         prefs,
         artwork,
+        heat_sources,
     } = frame;
     let mut full = ctx.run_ui(raw, |root| {
         // behind everything else (Order::Background), after the 3D pass
@@ -2245,7 +2281,7 @@ fn build_ui(
                     prefs,
                 );
                 if let Some(v) = prefs.heatmap {
-                    crate::heat::legend(root.ctx(), &mut ui.chrome, &ui.i18n, v);
+                    crate::heat::legend(root.ctx(), &mut ui.chrome, &ui.i18n, v, heat_sources);
                 }
                 ui.view_choice = views_menu(root.ctx(), &mut ui.chrome, &ui.i18n, house);
                 if viewer_import_allowed(ui.touch_editor) {
@@ -2472,6 +2508,30 @@ fn apply_sun(
         sun.map(|x| floorlight_render::sun_direction(&x, house.north_deg)),
         sun.is_some_and(|x| x.day),
     );
+}
+
+/// The bound sensor objects of `house` that may feed a room's climate (P5.F.3).
+fn sensor_kinds(
+    house: &House,
+) -> Vec<(
+    floorlight_protocol::EntityRef,
+    Option<crate::overlay::format::ValueKind>,
+)> {
+    use floorlight_house::{ObjectKind, SensorKind};
+    house
+        .floors
+        .iter()
+        .flat_map(|f| &f.objects)
+        .filter(|o| {
+            matches!(
+                o.kind,
+                ObjectKind::Sensor(SensorKind::Climate | SensorKind::Generic)
+            )
+        })
+        .filter_map(|o| o.entity.as_ref().map(floorlight_house::Entity::to_ref))
+        .filter(|e| e.domain() == "sensor")
+        .map(|e| (e, None))
+        .collect()
 }
 
 #[cfg(test)]

@@ -41,20 +41,12 @@ impl HeatState {
             self.field = None;
             return;
         };
-        for (fi, f) in house.floors.iter().enumerate() {
-            for (ri, r) in f.rooms.iter().enumerate() {
-                let Some(c) = &r.climate else { continue };
-                let e = match value {
-                    HeatValue::Temperature => &c.temperature,
-                    HeatValue::Humidity => &c.humidity,
-                    HeatValue::Co2 => &c.co2,
-                };
-                if let Some(e) = e {
-                    let id = e.to_ref();
-                    policy.bind(&id, Vis::HEAT, Class::Numeric);
-                    policy.set_visible(&id, Vis::HEAT, true);
-                    self.rooms.push((fi, ri, id));
-                }
+        // explicit room sensors and sensor objects inside rooms (P5.F.3)
+        for c in crate::climate::effective_climate(house, replica) {
+            if let Some(id) = c.for_heat(value) {
+                policy.bind(id, Vis::HEAT, Class::Numeric);
+                policy.set_visible(id, Vis::HEAT, true);
+                self.rooms.push((c.floor, c.room, id.clone()));
             }
         }
         let mut field = HeatField::for_house(house);
@@ -90,6 +82,11 @@ impl HeatState {
                 self.upload = true;
             }
         }
+    }
+
+    /// How many rooms feed the current value (0: the legend explains why it is empty).
+    pub fn sources(&self) -> usize {
+        self.rooms.len()
     }
 
     /// Whether the renderer needs [`HeatState::field_mut`] uploaded; clears the flag.
@@ -170,6 +167,7 @@ pub fn legend(
     chrome: &mut crate::chrome::Chrome,
     i18n: &I18n,
     value: HeatValue,
+    sources: usize,
 ) {
     let labels = legend_labels(value, i18n.lang());
     chrome.show_with(
@@ -184,6 +182,17 @@ pub fn legend(
                     .find(|(v, _)| *v == Some(value))
                     .map_or("heat-title", |(_, k)| k);
                 ui.label(egui::RichText::new(i18n.t(key)).small());
+                if sources == 0 {
+                    // nothing to show: say why and how to fix it (P5.F.3)
+                    let hint = match value {
+                        HeatValue::Temperature => "heat-no-sources-temperature",
+                        HeatValue::Humidity => "heat-no-sources-humidity",
+                        HeatValue::Co2 => "heat-no-sources-co2",
+                    };
+                    ui.set_max_width(260.0);
+                    ui.label(egui::RichText::new(i18n.t(hint)).small());
+                    return;
+                }
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(180.0, 10.0), egui::Sense::hover());
                 let n = 36;

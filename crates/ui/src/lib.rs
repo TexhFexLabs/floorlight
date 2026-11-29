@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod chrome;
+pub mod climate;
 pub mod dashboard;
 pub mod devices;
 pub mod editor;
