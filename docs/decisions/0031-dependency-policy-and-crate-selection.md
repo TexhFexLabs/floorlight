@@ -206,3 +206,27 @@ A `[profile.web]` (release, `opt-level = "z"`, full LTO, no `strip` so wasm-bind
 `floorlight-hub` gets the feature `web-assets` (`floorlight-app`: `web`). Its `build.rs` embeds `dist/` with `include_bytes!`. Without `dist/` it warns and embeds nothing, so `cargo clippy --all-features` works without a web build; release builds set `FLOORLIGHT_REQUIRE_WEB=1`, which turns the warning into an error.
 
 Rejected: brotli (a new crate; gzip meets the 5 MiB budget, see the PR), `trunk` (another build tool with its own config; the xtask is about 200 lines), serving `dist/` from disk at runtime (the hub binary would no longer be self-contained).
+
+## Addendum 13 (2026-11-29, P4.2.1) [C]
+Decided by Claude on the owner's delegation (phase 4 plan, Q2: option A). The core host fetches media artwork from Home Assistant (SPEC §14 names `ureq`).
+
+| Crate | Used by | Why | Version and features |
+|---|---|---|---|
+| `ureq` 3 (pinned `=3.5.2`) | `floorlight-app` (core host only) | one blocking HTTPS GET per artwork, run in `spawn_blocking` with a 5 s timeout and a 4 MiB body cap | `default-features = false`, `rustls-no-provider` (the `ring` provider the rest of the app uses is passed in, so no second crypto backend), `platform-verifier` |
+
+New in `Cargo.lock`: `ureq`, `ureq-proto`, `utf8-zero`. `rustls`, `rustls-platform-verifier` and `ring` are the versions already in the tree (`cargo tree -d -p floorlight-app` shows no new duplicate from `ureq`).
+
+Trust: `ureq` takes either the platform verifier or a fixed root list, not both. Requests to the HA origin use the custom CA file when one is configured (that is the case where HA has a private certificate) and the platform verifier otherwise; absolute `https://` artwork URLs (streaming CDNs) always use the platform verifier and never carry the HA token.
+
+Rejected: a hand-written HTTP/1.1 client over `tokio-rustls` (chunked bodies, redirects and timeouts are where such code goes wrong), `hyper`'s client (the `client` feature of an already-present crate, but more code around connection handling than one `ureq` call).
+
+## Addendum 14 (2026-11-29, P4.2.1) [C]
+Decided by Claude on the owner's delegation (phase 4 plan, Q2: option A).
+
+| Crate | Used by | Why | Version and features |
+|---|---|---|---|
+| `image` 0.25 (already pinned `0.25.10`, until now a dev and `offscreen` dependency) | `floorlight-app` (core host only), now a runtime dependency | decodes PNG and JPEG artwork and scales it into 256 × 256 (Triangle filter) | `default-features = false`, `png`, `jpeg` (`zune-jpeg` was already in the lock file) |
+
+Nothing new enters `Cargo.lock`. `png` brings its own `miniz_oxide` 0.8 next to the 0.9 that `flate2` uses; both were already in the lock file through the render snapshots.
+
+Rejected: decoding on the client (the HA token and URL must stay on the core host, and the web client would need the decoders in its wasm), WebP and GIF (HA's media proxies serve JPEG or PNG).

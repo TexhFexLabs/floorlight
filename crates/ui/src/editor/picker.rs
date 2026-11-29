@@ -14,6 +14,8 @@ pub enum Target {
     OpeningContact,
     /// A room's climate sensor (P4.1.3): numeric sensors only.
     Climate,
+    /// A media player object's remote (P4.2.3).
+    Remote,
 }
 
 /// The domains a target accepts.
@@ -32,6 +34,7 @@ pub fn accepts(target: &Target) -> Box<dyn Fn(&str) -> bool> {
             Box::new(|d| d == "binary_sensor")
         }
         Target::Climate => Box::new(|d| d == "sensor"),
+        Target::Remote => Box::new(|d| d == "remote"),
         Target::Object(ObjectKind::Sensor(_)) => {
             Box::new(|d| d == "sensor" || d == "binary_sensor")
         }

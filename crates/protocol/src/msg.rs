@@ -219,6 +219,15 @@ pub enum ServerMsg {
     /// The hub is alive: sent to every remote session every 10 s. Browsers cannot see
     /// WebSocket pings, so they rely on this to notice a dead hub (review I6).
     Heartbeat,
+    /// The answer to `ClientMsg::GetArtwork` (P4.2.1): the entity's `entity_picture`,
+    /// fitted into `size` (256 × 256), RGBA8 row by row. Empty `rgba`: not available.
+    /// `key` is [`artwork_key`] of the picture URL the image belongs to.
+    Artwork {
+        entity: EntityRef,
+        key: u64,
+        size: (u16, u16),
+        rgba: Vec<u8>,
+    },
 }
 
 /// Where an entity list came from.
@@ -280,6 +289,18 @@ pub enum ClientMsg {
     IssueCode {
         role: Role,
     },
+    /// Any role: the artwork of a media player (P4.2.1). The core host fetches it from
+    /// HA; the client never sees the HA URL or token.
+    GetArtwork {
+        entity: EntityRef,
+    },
+}
+
+/// FNV-1a 64 of an `entity_picture` URL: both sides name an artwork by it.
+pub fn artwork_key(url: &str) -> u64 {
+    url.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// A message could not be decoded.
@@ -306,6 +327,28 @@ pub fn decode<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, DecodeError>
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn artwork_key_is_fnv1a() {
+        // the published FNV-1a 64 test vectors
+        assert_eq!(artwork_key(""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(artwork_key("a"), 0xaf63_dc4c_8601_ec8c);
+        assert_ne!(artwork_key("/api/x?t=1"), artwork_key("/api/x?t=2"));
+    }
+
+    #[test]
+    fn artwork_messages_roundtrip() {
+        let e = EntityRef::new(crate::SourceId(0), "media_player.tv");
+        let m = ServerMsg::Artwork {
+            entity: e.clone(),
+            key: 7,
+            size: (2, 1),
+            rgba: vec![1; 8],
+        };
+        assert_eq!(decode::<ServerMsg>(&encode(&m)).unwrap(), m);
+        let c = ClientMsg::GetArtwork { entity: e };
+        assert_eq!(decode::<ClientMsg>(&encode(&c)).unwrap(), c);
+    }
     use super::*;
     use crate::entity::{AttrValue, EntityDiff, EntityRef, EntityState, SourceId};
 

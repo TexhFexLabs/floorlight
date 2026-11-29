@@ -39,6 +39,7 @@ fn obj(kind: ObjectKind) -> Object {
         fov: None,
         device: None,
         points: Vec::new(),
+        remote: None,
     }
 }
 
@@ -298,4 +299,36 @@ fn room_climate_slots_bind_and_clear() {
         )
         .is_err()
     );
+}
+
+/// P4.1.1: an object's overlay visibility is set in the editor; `Always` removes the field.
+#[test]
+fn overlay_visibility_is_edited() {
+    use floorlight_house::OverlayVisibility;
+    let mut h = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    let set = |v| EditCommand::SetOverlay {
+        floor: FloorId::from("eg"),
+        id: ObjectId::from("sofa"),
+        visibility: v,
+    };
+    let sofa = |h: &floorlight_house::House| {
+        h.floors[0]
+            .objects
+            .iter()
+            .find(|o| o.id.as_str() == "sofa")
+            .unwrap()
+            .overlay
+            .clone()
+    };
+    s.apply(&mut h, set(OverlayVisibility::WhenActive)).unwrap();
+    assert_eq!(
+        sofa(&h).map(|p| p.visibility),
+        Some(OverlayVisibility::WhenActive)
+    );
+    assert!(to_ron_string(&h).contains("WhenActive"));
+    s.apply(&mut h, set(OverlayVisibility::Always)).unwrap();
+    assert_eq!(sofa(&h), None, "the default is not written");
+    s.undo(&mut h);
+    assert!(sofa(&h).is_some());
 }

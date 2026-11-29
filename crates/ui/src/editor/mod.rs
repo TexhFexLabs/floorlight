@@ -412,7 +412,7 @@ impl Editor {
             return true;
         }
         match cmd {
-            EditCommand::SetEntity { .. } => true,
+            EditCommand::SetEntity { .. } | EditCommand::SetOverlay { .. } => true,
             EditCommand::SetObjectTransform {
                 floor, id, size, ..
             } => house

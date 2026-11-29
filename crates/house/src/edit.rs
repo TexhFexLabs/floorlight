@@ -88,6 +88,13 @@ pub enum EditCommand {
         floor: FloorId,
         id: ObjectId,
     },
+    /// Whether an object's overlay shows always, when its device is active, or never
+    /// (P4.1.1). `Always` (the default) removes the field.
+    SetOverlay {
+        floor: FloorId,
+        id: ObjectId,
+        visibility: crate::model::OverlayVisibility,
+    },
     /// The polyline of an LED strip.
     SetObjectPoints {
         floor: FloorId,
@@ -149,6 +156,8 @@ pub enum EntityTarget {
     OpeningContact(WallId, OpeningId),
     /// One of a room's climate sensors (P4.1.3).
     RoomClimate(RoomId, ClimateSlot),
+    /// A media player object's remote (P4.2.3).
+    ObjectRemote(ObjectId),
 }
 
 /// Which sensor of a room's climate binding.
@@ -361,6 +370,7 @@ pub fn new_object(
             fov: None,
             device: None,
             points: Vec::new(),
+            remote: None,
         };
     };
     let ceiling = floor.height;
@@ -406,6 +416,7 @@ pub fn new_object(
         fov,
         device: None,
         points,
+        remote: None,
     }
 }
 
@@ -457,7 +468,8 @@ impl EditCommand {
             | Self::SetObjectTransform { floor, .. }
             | Self::DeleteObject { floor, .. }
             | Self::SetObjectPoints { floor, .. }
-            | Self::SetEntity { floor, .. } => {
+            | Self::SetEntity { floor, .. }
+            | Self::SetOverlay { floor, .. } => {
                 if !out.contains(floor) {
                     out.push(floor.clone());
                 }
@@ -623,6 +635,18 @@ impl EditCommand {
             Self::SetObjectPoints { floor, id, points } => {
                 object_mut(floor_mut(house, floor)?, id)?.points = points.clone();
             }
+            Self::SetOverlay {
+                floor,
+                id,
+                visibility,
+            } => {
+                let o = object_mut(floor_mut(house, floor)?, id)?;
+                o.overlay = (*visibility != crate::model::OverlayVisibility::Always).then_some(
+                    crate::model::OverlayPrefs {
+                        visibility: *visibility,
+                    },
+                );
+            }
             Self::SetEntity {
                 floor,
                 target,
@@ -631,6 +655,7 @@ impl EditCommand {
                 let f = floor_mut(house, floor)?;
                 match target {
                     EntityTarget::Object(id) => object_mut(f, id)?.entity = entity.clone(),
+                    EntityTarget::ObjectRemote(id) => object_mut(f, id)?.remote = entity.clone(),
                     EntityTarget::OpeningContact(w, o) => {
                         opening_mut(wall_mut(f, w)?, o)?.contact = entity.clone();
                     }

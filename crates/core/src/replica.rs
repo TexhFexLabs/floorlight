@@ -87,7 +87,8 @@ impl Replica {
             | ServerMsg::PairCode { .. }
             | ServerMsg::HubSettings(_)
             | ServerMsg::CredentialsResult { .. }
-            | ServerMsg::Heartbeat => {}
+            | ServerMsg::Heartbeat
+            | ServerMsg::Artwork { .. } => {}
             ServerMsg::Welcome { role, .. } => {
                 self.role = Some(*role);
                 // a new session: a save in flight (or its answer) went down with the old
@@ -236,6 +237,13 @@ impl Replica {
 
     pub fn id_of(&self, key: EntityKey) -> Option<&EntityRef> {
         self.cache.id_of(key)
+    }
+
+    /// Every known entity with the state the UI shows (overlays applied).
+    pub fn entities(&self) -> impl Iterator<Item = (&EntityRef, &EntityState)> {
+        self.cache
+            .iter()
+            .filter_map(|(k, id, _)| Some((id, self.view_by_key(k)?)))
     }
 
     pub fn connection(&self) -> ConnectionState {

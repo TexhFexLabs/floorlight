@@ -240,3 +240,19 @@ fn double_click_in_a_room_opens_its_climate_form() {
     let cmd = e.pending.pop().unwrap();
     assert!(e.apply(&mut h, cmd).is_some());
 }
+
+/// P4.1.1: the touch editor may set an object's overlay visibility too.
+#[test]
+fn overlay_visibility_is_allowed_in_the_touch_editor() {
+    use floorlight_house::{ObjectId, OverlayVisibility};
+    use floorlight_ui::editor::EditorScope;
+    let mut h = house();
+    let mut e = Editor::new(&h, VP);
+    e.scope = EditorScope::Touch;
+    let cmd = EditCommand::SetOverlay {
+        floor: FloorId::from("eg"),
+        id: ObjectId::from("sofa"),
+        visibility: OverlayVisibility::Never,
+    };
+    assert!(e.apply(&mut h, cmd).is_some());
+}

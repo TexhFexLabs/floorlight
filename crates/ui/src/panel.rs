@@ -45,6 +45,9 @@ pub struct PanelMemory {
     pub local_brightness: Option<f64>,
     pub local_kelvin: Option<f64>,
     pub local_hs: Option<[f64; 2]>,
+    /// Media volume (P4.2.1).
+    pub volume: Throttle<f64>,
+    pub local_volume: Option<f64>,
 }
 
 impl Default for PanelMemory {
@@ -56,6 +59,8 @@ impl Default for PanelMemory {
             local_brightness: None,
             local_kelvin: None,
             local_hs: None,
+            volume: Throttle::new(SLIDER_MIN_INTERVAL_MS),
+            local_volume: None,
         }
     }
 }
@@ -72,6 +77,12 @@ pub struct PanelTarget<'a> {
     pub id: &'a EntityRef,
     pub state: &'a EntityState,
     pub kind: &'a dyn DeviceKind,
+    /// The entity's artwork, if any (media players).
+    pub artwork: Option<egui::TextureId>,
+    /// Every entity (media groups).
+    pub replica: Option<&'a floorlight_core::Replica>,
+    /// The object's assigned remote, if any.
+    pub object_remote: Option<&'a EntityRef>,
 }
 
 /// What the panel produced in one frame.
@@ -157,6 +168,9 @@ impl DetailPanel {
                         now_ms,
                         enabled,
                         memory,
+                        artwork: t.artwork,
+                        replica: t.replica,
+                        object_remote: t.object_remote,
                     };
                     out.commands = t.kind.panel(ui, &mut ctx);
                 }

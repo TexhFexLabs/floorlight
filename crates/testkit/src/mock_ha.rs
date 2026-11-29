@@ -46,6 +46,19 @@ struct Shared {
     connections: AtomicU32,
     kick_generation: AtomicU64,
     shutdown: AtomicBool,
+    /// Plain HTTP routes on the same port (artwork, P4.2.1): path → response.
+    http_routes: Mutex<BTreeMap<String, HttpRoute>>,
+    /// Every HTTP request: path and `Authorization` header.
+    http_requests: Mutex<Vec<(String, Option<String>)>>,
+}
+
+/// A scripted HTTP response.
+#[derive(Clone, Debug)]
+pub struct HttpRoute {
+    pub content_type: String,
+    pub body: Vec<u8>,
+    /// Waits this long before answering.
+    pub delay_ms: u64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -201,6 +214,8 @@ impl MockHa {
             connections: AtomicU32::new(0),
             kick_generation: AtomicU64::new(0),
             shutdown: AtomicBool::new(false),
+            http_routes: Mutex::new(BTreeMap::new()),
+            http_requests: Mutex::new(Vec::new()),
         });
 
         let mut threads = Vec::new();
@@ -287,6 +302,35 @@ pub struct MockHaHandle {
 }
 
 impl MockHaHandle {
+    /// The HTTP origin of the mock (`http://127.0.0.1:<port>` or `https://localhost:<port>`).
+    pub fn http_base(&self) -> String {
+        let rest = self.url.split_once("://").map_or("", |(_, r)| r);
+        let host = rest.split('/').next().unwrap_or(rest);
+        let scheme = if self.url.starts_with("wss://") {
+            "https"
+        } else {
+            "http"
+        };
+        format!("{scheme}://{host}")
+    }
+
+    /// Serves `body` at `path` (with the query) over plain HTTP on the same port.
+    pub fn serve_http(&self, path: &str, content_type: &str, body: Vec<u8>, delay_ms: u64) {
+        lock(&self.shared.http_routes).insert(
+            path.into(),
+            HttpRoute {
+                content_type: content_type.into(),
+                body,
+                delay_ms,
+            },
+        );
+    }
+
+    /// Every HTTP request so far: path and `Authorization` header.
+    pub fn http_requests(&self) -> Vec<(String, Option<String>)> {
+        lock(&self.shared.http_requests).clone()
+    }
+
     /// Changes an entity as if something outside floorlight did it.
     pub fn set_state(&self, entity_id: &str, state: &str) {
         self.shared.change(entity_id, Some(state), &Map::new());
@@ -392,7 +436,7 @@ impl std::io::Write for Stream {
 }
 
 struct Conn {
-    ws: WebSocket<Stream>,
+    ws: WebSocket<Replay>,
     sent: u32,
     drop_after: Option<u32>,
     alive: bool,
@@ -425,9 +469,112 @@ impl Conn {
     }
 }
 
-fn serve(stream: Stream, shared: &Arc<Shared>) {
+/// A stream that first replays the request head already read from it.
+struct Replay {
+    head: Vec<u8>,
+    pos: usize,
+    inner: Stream,
+}
+
+impl Replay {
+    fn tcp(&self) -> &TcpStream {
+        self.inner.tcp()
+    }
+}
+
+impl std::io::Read for Replay {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos < self.head.len() {
+            let n = buf.len().min(self.head.len() - self.pos);
+            buf[..n].copy_from_slice(&self.head[self.pos..self.pos + n]);
+            self.pos += n;
+            return Ok(n);
+        }
+        self.inner.read(buf)
+    }
+}
+
+impl std::io::Write for Replay {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Reads up to the end of the request head (at most 16 KiB).
+fn read_head(stream: &mut Stream) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    let mut buf = [0u8; 1024];
+    while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+        let n = stream.read(&mut buf).ok()?;
+        if n == 0 || head.len() > 16 * 1024 {
+            return None;
+        }
+        head.extend_from_slice(&buf[..n]);
+    }
+    Some(head)
+}
+
+/// Answers a plain HTTP request from the scripted routes and closes.
+fn serve_http(mut stream: Stream, head: &[u8], shared: &Shared) {
+    use std::io::Write;
+    let text = String::from_utf8_lossy(head);
+    let path = text
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .unwrap_or("")
+        .to_string();
+    let auth = text.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.trim()
+            .eq_ignore_ascii_case("authorization")
+            .then(|| v.trim().to_string())
+    });
+    lock(&shared.http_requests).push((path.clone(), auth));
+    let route = lock(&shared.http_routes).get(&path).cloned();
+    let reply = match route {
+        Some(r) => {
+            std::thread::sleep(Duration::from_millis(r.delay_ms));
+            let mut out = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                r.content_type,
+                r.body.len()
+            )
+            .into_bytes();
+            out.extend_from_slice(&r.body);
+            out
+        }
+        None => {
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+        }
+    };
+    let _ = stream.write_all(&reply);
+    let _ = stream.flush();
+}
+
+fn serve(mut stream: Stream, shared: &Arc<Shared>) {
     let _ = stream.tcp().set_nonblocking(false);
     let _ = stream.tcp().set_nodelay(true);
+    let Some(head) = read_head(&mut stream) else {
+        return;
+    };
+    let upgrade = String::from_utf8_lossy(&head)
+        .to_ascii_lowercase()
+        .contains("upgrade: websocket");
+    if !upgrade {
+        serve_http(stream, &head, shared);
+        return;
+    }
+    let stream = Replay {
+        head,
+        pos: 0,
+        inner: stream,
+    };
     let Ok(ws) = tungstenite::accept(stream) else {
         return;
     };

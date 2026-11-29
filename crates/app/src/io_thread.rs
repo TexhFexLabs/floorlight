@@ -194,6 +194,8 @@ impl IoThread {
                     settings,
                 } = parts;
                 let mut io = Io::new(cfg, tls, local, house, w);
+                io.ca_pem = ca;
+                io.reset_artwork();
                 io.settings = settings;
                 rt.block_on(io.run(hub));
             })
@@ -263,6 +265,13 @@ struct Io {
     open_at_ms: Option<u64>,
     /// The UI end is gone; nothing left to serve.
     ui_gone: bool,
+    /// The custom CA file's contents (artwork from the HA origin trusts it too).
+    ca_pem: Option<Vec<u8>>,
+    /// Media artwork (P4.2.1); fetches run in `spawn_blocking` and report through
+    /// `art_tx` into the loop.
+    artwork: crate::artwork::Artwork,
+    art_tx: tokio::sync::mpsc::UnboundedSender<(u64, Result<crate::artwork::Rgba256, String>)>,
+    art_rx: tokio::sync::mpsc::UnboundedReceiver<(u64, Result<crate::artwork::Rgba256, String>)>,
 }
 
 impl Io {
@@ -284,7 +293,17 @@ impl Io {
         let jitter_seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos() as u64);
+        let (art_tx, art_rx) = tokio::sync::mpsc::unbounded_channel();
+        let artwork = crate::artwork::Artwork::new(
+            &cfg.ha_url,
+            cfg.token.clone(),
+            crate::artwork::ArtworkTrust::default(),
+        );
         Self {
+            ca_pem: None,
+            artwork,
+            art_tx,
+            art_rx,
             url: cfg.ha_url,
             tls,
             wake,
@@ -311,6 +330,30 @@ impl Io {
             connecting: None,
             open_at_ms: None,
             ui_gone: false,
+        }
+    }
+
+    /// A new artwork service for the current HA URL, token and CA (cache dropped).
+    fn reset_artwork(&mut self) {
+        self.artwork = crate::artwork::Artwork::new(
+            &self.url,
+            self.token.clone(),
+            crate::artwork::ArtworkTrust {
+                ha_ca_pem: self.ca_pem.clone(),
+                absolute_ca_pem: None,
+            },
+        );
+    }
+
+    /// Starts the queued artwork fetches off the loop.
+    fn spawn_artwork(&mut self) {
+        for job in self.artwork.take_jobs() {
+            let tx = self.art_tx.clone();
+            tokio::task::spawn_blocking(move || {
+                let result = crate::artwork::fetch(&job);
+                // the loop is gone: nobody waits for the image any more
+                let _ = tx.send((job.key, result));
+            });
         }
     }
 
@@ -394,6 +437,13 @@ impl Io {
                 r = join_opt(&mut self.connecting) => {
                     self.connecting = None;
                     self.on_connected(r);
+                }
+                Some((key, result)) = self.art_rx.recv() => {
+                    let now_ms = self.now_ms();
+                    for (s, msg) in self.artwork.on_fetched(key, result, now_ms) {
+                        self.fanout.send_to(s, msg, &self.core);
+                    }
+                    self.spawn_artwork();
                 }
             }
         }
@@ -610,6 +660,7 @@ impl Io {
         }
         self.open_at_ms = None;
         self.url = url;
+        self.reset_artwork();
         self.ha = HaClient::new(HaClientConfig {
             token: self.token.clone(),
             source: SourceId(0),
@@ -648,6 +699,12 @@ impl Io {
             Some(Routed::Admin(s, req)) => return self.admin(s, req),
             Some(Routed::SaveHouse { session, base, doc }) => {
                 return self.save_house(session, base, &doc);
+            }
+            Some(Routed::Artwork { session, entity }) => {
+                if let Some(reply) = self.artwork.request(session, &entity, &self.core, now_ms) {
+                    self.fanout.send_to(session, reply, &self.core);
+                }
+                return self.spawn_artwork();
             }
             Some(Routed::Upstream(up)) => Some(up),
             None => None,

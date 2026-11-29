@@ -330,6 +330,7 @@ impl Builder {
             fov: None,
             device: None,
             points: Vec::new(),
+            remote: None,
         });
     }
 

@@ -9,5 +9,5 @@ pub use entity::{
 pub use msg::{
     ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, DecodeError, DeviceId,
     DeviceInfo, EntityInfo, HubSettings, ListSource, OptimisticPatch, PROTOCOL_VERSION,
-    PairRequest, PairResponse, Role, SaveOutcome, Secret, ServerMsg, decode, encode,
+    PairRequest, PairResponse, Role, SaveOutcome, Secret, ServerMsg, artwork_key, decode, encode,
 };

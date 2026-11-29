@@ -494,3 +494,26 @@ fn house_saves_are_routed_and_broadcast() {
         }]
     );
 }
+
+/// P4.2.1: every role may ask for artwork; the request goes to the core host with the
+/// asking session, never upstream to HA.
+#[test]
+fn viewer_may_ask_for_artwork() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let (v, _q) = remote(&mut f, &mut core, Role::Viewer, 16);
+    let got = f.on_client(
+        &mut core,
+        v,
+        ClientMsg::GetArtwork {
+            entity: r("media_player.tv"),
+        },
+    );
+    assert_eq!(
+        got,
+        Some(Routed::Artwork {
+            session: v,
+            entity: r("media_player.tv"),
+        })
+    );
+}

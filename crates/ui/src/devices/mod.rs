@@ -11,6 +11,7 @@ use crate::I18n;
 mod contact;
 mod generic;
 mod light;
+pub mod media;
 mod switch;
 
 pub use contact::{Contact, OPENING_CLASSES};
@@ -28,6 +29,12 @@ pub struct PanelCtx<'a> {
     pub enabled: bool,
     /// Slider throttles and drag state that survive between frames.
     pub memory: &'a mut crate::panel::PanelMemory,
+    /// The entity's artwork, once the core host sent it (media players, P4.2.1).
+    pub artwork: Option<egui::TextureId>,
+    /// Every entity, for panels that list other players (Sonos groups, P4.2.2).
+    pub replica: Option<&'a Replica>,
+    /// The remote assigned to the object in the house file (P4.2.3).
+    pub object_remote: Option<&'a EntityRef>,
 }
 
 /// One kind of device.
@@ -70,6 +77,7 @@ impl DeviceRegistry {
         reg.register(Box::new(Light));
         reg.register(Box::new(Switch));
         reg.register(Box::new(Contact));
+        reg.register(Box::new(media::Media));
         reg.register(Box::new(OnOff));
         reg
     }

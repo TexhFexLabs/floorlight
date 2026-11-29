@@ -323,7 +323,18 @@ impl Editor {
         let label = i18n.t(&kind_key(&o.kind)).into_owned();
         let (id, form) = self.object_form.as_mut().expect("set above");
         let (mut commit, mut delete, mut redraw, mut choose) = (false, false, false, false);
+        let mut choose_remote = false;
         let entity = o.entity.as_ref().map(|e| e.0.to_string());
+        let is_media = o
+            .entity
+            .as_ref()
+            .is_some_and(|e| e.0.starts_with("media_player."));
+        let remote = o.remote.as_ref().map(|e| e.0.to_string());
+        let visibility = o
+            .overlay
+            .as_ref()
+            .map_or_else(Default::default, |p| p.visibility);
+        let mut new_visibility = visibility;
         let kind = o.kind.clone();
         let is_strip =
             o.kind == floorlight_house::ObjectKind::Lamp(floorlight_house::LampKind::LedStrip);
@@ -361,6 +372,24 @@ impl Editor {
                     choose = ui.button(i18n.t("picker-choose")).clicked();
                 });
                 ui.horizontal(|ui| {
+                    use floorlight_house::OverlayVisibility as V;
+                    ui.label(i18n.t("editor-overlay"));
+                    for (v, key) in [
+                        (V::Always, "editor-overlay-always"),
+                        (V::WhenActive, "editor-overlay-when-active"),
+                        (V::Never, "editor-overlay-never"),
+                    ] {
+                        ui.radio_value(&mut new_visibility, v, i18n.t(key));
+                    }
+                });
+                if is_media {
+                    ui.horizontal(|ui| {
+                        ui.label(i18n.t("editor-remote"));
+                        ui.monospace(remote.as_deref().unwrap_or("–"));
+                        choose_remote = ui.button(i18n.t("picker-choose")).clicked();
+                    });
+                }
+                ui.horizontal(|ui| {
                     delete = ui.button(i18n.t("editor-delete")).clicked();
                     if is_strip && ui.button(i18n.t("editor-redraw-strip")).clicked() {
                         redraw = true;
@@ -375,6 +404,18 @@ impl Editor {
         if choose {
             let assign = floorlight_house::edit::EntityTarget::Object(id.clone());
             self.open_picker(floor, assign, super::picker::Target::Object(kind));
+            return;
+        }
+        if new_visibility != visibility {
+            self.pending.push(EditCommand::SetOverlay {
+                floor: floor.clone(),
+                id: id.clone(),
+                visibility: new_visibility,
+            });
+        }
+        if choose_remote {
+            let assign = floorlight_house::edit::EntityTarget::ObjectRemote(id.clone());
+            self.open_picker(floor, assign, super::picker::Target::Remote);
             return;
         }
         if delete {
