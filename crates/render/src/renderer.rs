@@ -4,6 +4,7 @@ use bytemuck::{Pod, Zeroable};
 use floorlight_house::{HouseGeometry, Mesh};
 use glam::Vec3;
 
+use crate::glow::{GlowInstance, cone_mesh, glow_color, glow_instances};
 use crate::gpu::{DEPTH_FORMAT, GpuContext};
 use crate::mem::{TrackedBuffer, TrackedTexture};
 use crate::scene::{
@@ -156,8 +157,24 @@ pub struct Renderer {
     pending_slot_rows: Option<(u32, u32)>,
     chunks: Vec<MeshChunk>,
     edges: Option<(TrackedBuffer, u32)>,
+    glow: GlowPass,
     targets: Targets,
     draw_calls: u32,
+}
+
+/// The lamp glow pass (P5.1.1): quad kinds `0..cone_start`, cones after.
+struct GlowPass {
+    quad_pipeline: wgpu::RenderPipeline,
+    cone_pipeline: wgpu::RenderPipeline,
+    cone: (TrackedBuffer, TrackedBuffer, u32),
+    instances: Vec<GlowInstance>,
+    cone_start: u32,
+    /// Per block instance slot: the (up to two) glows that follow it.
+    of_slot: Vec<[u32; 2]>,
+    buf: Option<TrackedBuffer>,
+    /// Staged but not yet written glows: the inclusive range.
+    pending: Option<(u32, u32)>,
+    cones: bool,
 }
 
 /// Grows an inclusive range to contain `i`.
@@ -415,6 +432,199 @@ const INSTANCE_ATTRS: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
 ];
 const EDGE_ATTRS: [wgpu::VertexAttribute; 3] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32];
+const GLOW_ATTRS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+    1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Uint32x4
+];
+const CONE_ATTRS: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x3];
+
+/// Additive, depth tested, no depth write; the target's alpha stays.
+fn glow_pipeline(
+    gpu: &GpuContext,
+    layout: &wgpu::PipelineLayout,
+    format: wgpu::TextureFormat,
+    msaa: u32,
+    module: &wgpu::ShaderModule,
+    cone: bool,
+) -> wgpu::RenderPipeline {
+    let instance = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<GlowInstance>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &GLOW_ATTRS,
+    };
+    let cone_layout = wgpu::VertexBufferLayout {
+        array_stride: 12,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &CONE_ATTRS,
+    };
+    let quad_buffers = [Some(instance.clone())];
+    let cone_buffers = [Some(cone_layout), Some(instance)];
+    let (vs, fs, buffers, cull): (_, _, &[_], _) = if cone {
+        ("vs_cone", "fs_cone", &cone_buffers, Some(wgpu::Face::Back))
+    } else {
+        ("vs_quad", "fs_quad", &quad_buffers, None)
+    };
+    let add = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    };
+    let keep = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    };
+    gpu.device
+        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(if cone { "glow cones" } else { "glow quads" }),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module,
+                entry_point: Some(vs),
+                compilation_options: Default::default(),
+                buffers,
+            },
+            primitive: wgpu::PrimitiveState {
+                cull_mode: cull,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: msaa,
+                ..Default::default()
+            },
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some(fs),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState {
+                        color: add,
+                        alpha: keep,
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+}
+
+impl GlowPass {
+    fn new(
+        gpu: &GpuContext,
+        layout: &wgpu::PipelineLayout,
+        format: wgpu::TextureFormat,
+        msaa: u32,
+    ) -> Self {
+        let module = shader(gpu, "glow", include_str!("shaders/glow.wgsl"));
+        let (v, i) = cone_mesh();
+        let cone = (
+            TrackedBuffer::with_data(
+                &gpu.device,
+                "cone",
+                wgpu::BufferUsages::VERTEX,
+                bytemuck::cast_slice(&v),
+                &gpu.mem,
+            ),
+            TrackedBuffer::with_data(
+                &gpu.device,
+                "cone",
+                wgpu::BufferUsages::INDEX,
+                bytemuck::cast_slice(&i),
+                &gpu.mem,
+            ),
+            i.len() as u32,
+        );
+        Self {
+            quad_pipeline: glow_pipeline(gpu, layout, format, msaa, &module, false),
+            cone_pipeline: glow_pipeline(gpu, layout, format, msaa, &module, true),
+            cone,
+            instances: Vec::new(),
+            cone_start: 0,
+            of_slot: Vec::new(),
+            buf: None,
+            pending: None,
+            cones: true,
+        }
+    }
+
+    fn set(&mut self, gpu: &GpuContext, objects: &SceneObjects) {
+        let (instances, cone_start, of_slot) = glow_instances(&objects.glows, &objects.instances);
+        self.buf = (!instances.is_empty()).then(|| {
+            TrackedBuffer::with_data(
+                &gpu.device,
+                "glows",
+                wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                bytemuck::cast_slice(&instances),
+                &gpu.mem,
+            )
+        });
+        self.instances = instances;
+        self.cone_start = cone_start;
+        self.of_slot = of_slot;
+        self.pending = None;
+    }
+
+    /// Copies an emitter's state into its glows. No allocation.
+    fn stage(&mut self, slot: u32, inst: &BlockInstance) {
+        let Some(pair) = self.of_slot.get(slot as usize) else {
+            return;
+        };
+        for &g in pair {
+            if let Some(dst) = self.instances.get_mut(g as usize) {
+                dst.color = glow_color(inst.emissive);
+                dst.meta[1] = inst.slot[0];
+                self.pending = Some(widen(self.pending, g));
+            }
+        }
+    }
+
+    fn flush(&mut self, gpu: &GpuContext) {
+        if let (Some((a, b)), Some(buf)) = (self.pending.take(), &self.buf) {
+            let (s, e) = (a as usize, (b as usize + 1).min(self.instances.len()));
+            if s < e {
+                gpu.queue.write_buffer(
+                    &buf.buffer,
+                    a as u64 * std::mem::size_of::<GlowInstance>() as u64,
+                    bytemuck::cast_slice(&self.instances[s..e]),
+                );
+            }
+        }
+    }
+
+    /// Records the glow draws; returns how many were issued.
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) -> u32 {
+        let Some(buf) = &self.buf else {
+            return 0;
+        };
+        let n = self.instances.len() as u32;
+        let split = self.cone_start.min(n);
+        let mut calls = 0;
+        if split > 0 {
+            pass.set_pipeline(&self.quad_pipeline);
+            pass.set_vertex_buffer(0, buf.buffer.slice(..));
+            pass.draw(0..6, 0..split);
+            calls += 1;
+        }
+        if self.cones && split < n {
+            let (v, i, count) = &self.cone;
+            pass.set_pipeline(&self.cone_pipeline);
+            pass.set_vertex_buffer(0, v.buffer.slice(..));
+            pass.set_vertex_buffer(1, buf.buffer.slice(..));
+            pass.set_index_buffer(i.buffer.slice(..), wgpu::IndexFormat::Uint16);
+            pass.draw_indexed(0..*count, 0, split..n);
+            calls += 1;
+        }
+        calls
+    }
+}
 
 struct PipelineSpec<'a> {
     label: &'a str,
@@ -662,6 +872,7 @@ impl Renderer {
                 cull: None,
             },
         );
+        let glow = GlowPass::new(gpu, &layout, color_format, msaa);
         let cube = ShapeMesh::new(gpu, "cube", unit_cube());
         let cylinder = ShapeMesh::new(gpu, "cylinder", unit_cylinder(CYLINDER_SEGMENTS));
         Self {
@@ -690,6 +901,7 @@ impl Renderer {
             pending_slot_rows: None,
             chunks: Vec::new(),
             edges: None,
+            glow,
             targets: make_targets(gpu, color_format, msaa, size),
             draw_calls: 0,
         }
@@ -800,6 +1012,22 @@ impl Renderer {
                 &gpu.mem,
             )
         });
+        self.glow.set(gpu, objects);
+    }
+
+    /// Draws spot cones or not (quality presets, P5.3.2).
+    pub fn set_cones(&mut self, on: bool) {
+        self.glow.cones = on;
+    }
+
+    /// Number of glow instances (quads and cones).
+    pub fn glow_count(&self) -> u32 {
+        self.glow.instances.len() as u32
+    }
+
+    /// The CPU copy of the glow instances (quad kinds first, then cones).
+    pub fn glow_instances(&self) -> &[GlowInstance] {
+        &self.glow.instances
     }
 
     /// Which slot each wall and floor uses (valid after `set_house`).
@@ -828,7 +1056,9 @@ impl Renderer {
 
     /// Whether staged instance or slot changes wait for [`Self::flush_uploads`].
     pub fn has_pending_uploads(&self) -> bool {
-        self.pending_instances.is_some() || self.pending_slot_rows.is_some()
+        self.pending_instances.is_some()
+            || self.pending_slot_rows.is_some()
+            || self.glow.pending.is_some()
     }
 
     /// Writes everything staged since the last flush: one `write_buffer` for the changed
@@ -845,6 +1075,7 @@ impl Renderer {
                 );
             }
         }
+        self.glow.flush(gpu);
         if let Some((a, b)) = self.pending_slot_rows.take() {
             let rows = (self.slots.states.len() as u32).div_ceil(slots::SLOT_ROW);
             let end = (b + 1).min(rows);
@@ -948,6 +1179,7 @@ impl Renderer {
             if let Some(dst) = self.instances.get_mut(slot as usize) {
                 *dst = inst;
                 self.pending_instances = Some(widen(self.pending_instances, slot));
+                self.glow.stage(slot, &inst);
             }
         }
     }
@@ -1026,6 +1258,7 @@ impl Renderer {
                 pass.draw(0..6, 0..*count);
                 calls += 1;
             }
+            calls += self.glow.draw(&mut pass);
         }
         self.draw_calls = calls;
         encoder.finish()

@@ -337,3 +337,142 @@ fn heatmap_temperature() {
     let off = render_offscreen(&gpu, &mut r, &camera, SIZE);
     assert_eq!(compare(&off, &plain).differing, 0);
 }
+
+/// Sets every lamp emitter of `objects` to `colour(i)` (i = lamp index in file order).
+fn light_lamps(
+    house: &floorlight_house::House,
+    objects: &mut SceneObjects,
+    colour: impl Fn(usize) -> [f32; 4],
+) {
+    let lamps = house
+        .floors
+        .iter()
+        .flat_map(|f| &f.objects)
+        .filter(|o| matches!(o.kind, floorlight_house::ObjectKind::Lamp(_)));
+    for (i, lamp) in lamps.enumerate() {
+        let slots = objects.slots_of(&lamp.id).unwrap().to_vec();
+        for (slot, role) in slots {
+            if role == floorlight_house::PartRole::Emitter {
+                objects.instances[slot as usize].emissive = colour(i);
+            }
+        }
+    }
+}
+
+const WARM_WHITE: [f32; 4] = [1.0, 0.82, 0.48, 1.0];
+
+/// Counts pixels that got brighter than in `base` (the glow is additive).
+fn brighter(base: &RgbaImage, img: &RgbaImage) -> usize {
+    base.pixels()
+        .zip(img.pixels())
+        .filter(|(a, b)| {
+            let sum = |p: &image::Rgba<u8>| p.0[..3].iter().map(|&c| u32::from(c)).sum::<u32>();
+            sum(b) > sum(a) + 20
+        })
+        .count()
+}
+
+/// P5.1.1: one lamp of each type, warm white at full brightness: billboards, floor decals,
+/// the spot cone and the LED line glow.
+#[test]
+fn glow_lamps_on() {
+    let (gpu, img) = render_with("devices", |house, objects| {
+        light_lamps(house, objects, |_| WARM_WHITE)
+    });
+    drop(gpu);
+    let (gpu, flat) = render_with("devices", |house, objects| {
+        light_lamps(house, objects, |_| WARM_WHITE);
+        objects.glows.clear();
+    });
+    sanity(&img);
+    let glow = brighter(&flat, &img);
+    assert!(glow > 2_000, "the glow lights up {glow} pixels");
+    check("glow_lamps_on", &gpu, &img);
+}
+
+/// P5.1.1: red, green and blue lamps at 30 % brightness keep their hue.
+#[test]
+fn glow_colours() {
+    const RGB: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let (gpu, img) = render_with("devices", |house, objects| {
+        light_lamps(house, objects, |i| {
+            let [r, g, b] = RGB[i % 3];
+            [r, g, b, 0.3]
+        })
+    });
+    sanity(&img);
+    check("glow_colours", &gpu, &img);
+}
+
+/// P5.1.1: glows follow their floor in the exploded view (bench house, every lamp on).
+#[test]
+fn glow_cutaway() {
+    use floorlight_render::slots::SlotState;
+    use floorlight_render::views::{FloorView, PLINTH_M, floor_states, wall_infos};
+    let house = from_ron_str(include_str!("../../../examples/houses/bench.ron")).unwrap();
+    let geo = build_geometry(&house).unwrap();
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    let mut objects = object_instances(&house, &palette);
+    light_lamps(&house, &mut objects, |_| WARM_WHITE);
+    r.set_house(&gpu, &geo, &objects);
+    let layout = r.slot_layout().clone();
+    let walls = wall_infos(&house, &layout);
+    let levels: Vec<(f32, f32)> = house
+        .floors
+        .iter()
+        .map(|f| (f.elevation, f.height))
+        .collect();
+    let fl = floor_states(&levels, FloorView::Exploded);
+    let mut states: Vec<(u32, SlotState)> = walls
+        .iter()
+        .map(|w| {
+            let f = fl[w.floor];
+            (
+                w.slot,
+                SlotState {
+                    cap_z: w.base_z + PLINTH_M,
+                    z_offset: f.z_offset,
+                    dim: f.dim,
+                    visible: 1.0,
+                },
+            )
+        })
+        .collect();
+    for (i, f) in fl.iter().enumerate() {
+        states.push((
+            layout.floor_slot(i),
+            SlotState {
+                z_offset: f.z_offset,
+                dim: f.dim,
+                ..SlotState::NORMAL
+            },
+        ));
+    }
+    r.set_slot_states(&gpu, &states);
+    let (min, mut max) = bounds(&geo);
+    max.z += fl.last().map_or(0.0, |f| f.z_offset);
+    let camera = iso_camera(min, max, SIZE);
+    let img = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    sanity(&img);
+    // hiding the upper floor removes its glows too
+    let upper = layout.floor_slot(house.floors.len() - 1);
+    r.set_slot_states(
+        &gpu,
+        &[(
+            upper,
+            SlotState {
+                z_offset: fl.last().unwrap().z_offset,
+                visible: 0.0,
+                ..SlotState::NORMAL
+            },
+        )],
+    );
+    let hidden = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    assert!(
+        brighter(&hidden, &img) > 500,
+        "the upper floor's glows are gone"
+    );
+    check("glow_cutaway", &gpu, &img);
+}

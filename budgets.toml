@@ -5,7 +5,8 @@
 # tap_to_confirmed_p95_ms is report-only: tap → HA-confirmed state, including the hub and
 # HA round trip (review M11).
 # idle_live_*: the idle window with 50 changes/s on 200 unbound sensors and 1 change/s on
-# one visible climate badge (P4.1.2).
+# one visible climate badge (P4.1.2). `orbit_frame_p95_ms` also applies to `orbit-lit`
+# (every lamp of the bench house on, so all 40 glows are drawn; P5.1.1).
 
 [venue.zimaboard]   # absolute, real Intel GPU (self-hosted runner)
 tap_to_present_p95_ms = 20.0
