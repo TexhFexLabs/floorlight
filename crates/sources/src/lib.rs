@@ -4,6 +4,8 @@
 //! [`HistoryStore`]. Push sources (the HA entity source, fed by the existing connection)
 //! hand over what arrived; poll sources (Prometheus, Glances; phase 7) fetch when due.
 
+pub mod backfill;
+
 use std::collections::HashMap;
 
 use floorlight_core::history::{HistoryStore, SeriesId};
