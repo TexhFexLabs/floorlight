@@ -471,7 +471,7 @@ impl Io {
                 reply,
             } => {
                 if let Some(r) = self.registry.as_mut() {
-                    let _ = reply.send(r.pair(&req, &cert_fp, unix_ms()));
+                    let _ = reply.send(r.pair(&req, cert_fp.as_ref(), unix_ms()));
                 }
             }
             HubEvent::IssueCode { role, reply } => {

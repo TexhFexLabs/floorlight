@@ -40,11 +40,11 @@ async fn silent_sessions_close_and_healthy_ones_get_heartbeats() {
     for name in ["healthy", "stalled"] {
         let code = registry.issue(Role::Viewer, now_ms()).code;
         let req = PairRequest {
+            fp_proof: Some(floorlight_hub::pairing::fp_proof(&code, &[0; 32])),
             code,
             name: name.into(),
-            fp_proof: None,
         };
-        tokens.push(registry.pair(&req, &[0; 32], now_ms()).unwrap().token);
+        tokens.push(registry.pair(&req, Some(&[0; 32]), now_ms()).unwrap().token);
     }
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap().to_string();

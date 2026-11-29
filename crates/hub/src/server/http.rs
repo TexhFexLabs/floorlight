@@ -47,9 +47,9 @@ pub async fn pair(
     let Ok(req) = decode::<PairRequest>(&body) else {
         return (StatusCode::BAD_REQUEST, "expected a pairing request").into_response();
     };
-    // the certificate this connection was served with (zeros over plain HTTP, where a
-    // fingerprint proof can never match)
-    let cert_fp = conn.cert_fp;
+    // the certificate this connection was served with (zeros over plain HTTP); the
+    // request's proof must be over it (ADR 0037, review M10)
+    let cert_fp = Some(conn.cert_fp);
     let answer = st
         .hub
         .ask(|reply| HubEvent::Pair {
@@ -225,7 +225,8 @@ async fn pair_form(
         name: name.into(),
         fp_proof: None,
     };
-    let cert_fp = conn.cert_fp;
+    // a browser cannot see the certificate: no proof (ADR 0037)
+    let cert_fp = None;
     let answer = st
         .hub
         .ask(|reply| HubEvent::Pair {

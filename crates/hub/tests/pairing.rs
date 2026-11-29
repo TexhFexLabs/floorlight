@@ -12,7 +12,7 @@ fn req(code: &str) -> PairRequest {
     PairRequest {
         code: code.into(),
         name: "Mac".into(),
-        fp_proof: None,
+        fp_proof: Some(fp_proof(code, &FP)),
     }
 }
 
@@ -23,12 +23,12 @@ fn code_is_six_digits_and_single_use() {
     assert_eq!(code.code.len(), 6);
     assert!(code.code.bytes().all(|b| b.is_ascii_digit()));
     assert_eq!(code.expires_ms, 1_000 + CODE_TTL_MS);
-    let (token, role) = p.redeem(&req(&code.code), &FP, 2_000).unwrap();
+    let (token, role) = p.redeem(&req(&code.code), Some(&FP), 2_000).unwrap();
     assert_eq!(role, Role::Controller);
     assert_eq!(token.as_str().len(), 64);
     assert!(token.as_str().bytes().all(|b| b.is_ascii_hexdigit()));
     assert_eq!(
-        p.redeem(&req(&code.code), &FP, 2_001),
+        p.redeem(&req(&code.code), Some(&FP), 2_001),
         Err(PairError::Wrong),
         "a second pairing with the same code fails"
     );
@@ -39,8 +39,8 @@ fn tokens_and_codes_differ() {
     let mut p = Pairing::new();
     let a = p.issue(Role::Viewer, 0);
     let b = p.issue(Role::Viewer, 0);
-    let (ta, _) = p.redeem(&req(&a.code), &FP, 1).unwrap();
-    let (tb, _) = p.redeem(&req(&b.code), &FP, 1).unwrap();
+    let (ta, _) = p.redeem(&req(&a.code), Some(&FP), 1).unwrap();
+    let (tb, _) = p.redeem(&req(&b.code), Some(&FP), 1).unwrap();
     assert_ne!(ta.as_str(), tb.as_str());
 }
 
@@ -51,12 +51,12 @@ fn expired_code_is_wrong_and_counts() {
     let late = CODE_TTL_MS + 1;
     for _ in 0..PAIR_MAX_FAILS {
         assert_eq!(
-            p.redeem(&req(&code.code), &FP, late),
+            p.redeem(&req(&code.code), Some(&FP), late),
             Err(PairError::Expired)
         );
     }
     assert_eq!(
-        p.redeem(&req(&code.code), &FP, late),
+        p.redeem(&req(&code.code), Some(&FP), late),
         Err(PairError::Locked {
             until_ms: late + PAIR_LOCK_MS
         })
@@ -73,24 +73,27 @@ fn five_wrong_codes_lock_for_a_minute() {
         "000000"
     };
     for _ in 0..PAIR_MAX_FAILS {
-        assert_eq!(p.redeem(&req(wrong), &FP, 10), Err(PairError::Wrong));
+        assert_eq!(p.redeem(&req(wrong), Some(&FP), 10), Err(PairError::Wrong));
     }
     assert_eq!(
-        p.redeem(&req(&code.code), &FP, 10 + 59_000),
+        p.redeem(&req(&code.code), Some(&FP), 10 + 59_000),
         Err(PairError::Locked {
             until_ms: 10 + PAIR_LOCK_MS
         }),
         "even the right code is refused while locked"
     );
-    assert!(p.redeem(&req(&code.code), &FP, 10 + 60_000).is_ok());
+    assert!(p.redeem(&req(&code.code), Some(&FP), 10 + 60_000).is_ok());
 }
 
 #[test]
 fn malformed_codes_count_as_wrong() {
     let mut p = Pairing::new();
     p.issue(Role::Viewer, 0);
-    assert_eq!(p.redeem(&req(""), &FP, 1), Err(PairError::Wrong));
-    assert_eq!(p.redeem(&req("12345a"), &FP, 1), Err(PairError::Wrong));
+    assert_eq!(p.redeem(&req(""), Some(&FP), 1), Err(PairError::Wrong));
+    assert_eq!(
+        p.redeem(&req("12345a"), Some(&FP), 1),
+        Err(PairError::Wrong)
+    );
 }
 
 #[test]
@@ -101,13 +104,32 @@ fn proof_over_the_seen_fingerprint_is_checked() {
     let mut r = req(&code.code);
     r.fp_proof = Some(fp_proof(&code.code, &mitm));
     assert_eq!(
-        p.redeem(&r, &FP, 1),
+        p.redeem(&r, Some(&FP), 1),
         Err(PairError::FingerprintMismatch),
         "the client saw another certificate"
     );
     // the code was not consumed by the refused attempt
     r.fp_proof = Some(fp_proof(&code.code, &FP));
-    assert!(p.redeem(&r, &FP, 2).is_ok());
+    assert!(p.redeem(&r, Some(&FP), 2).is_ok());
+}
+
+/// Review M10: a native request must carry the proof; dropping it (as a man in the
+/// middle who forwards the request would) is a mismatch and counts as a failure. Only
+/// the browser form (no certificate to see) goes without.
+#[test]
+fn a_native_request_without_a_proof_is_refused() {
+    let mut p = Pairing::new();
+    let code = p.issue(Role::Admin, 0);
+    let mut r = req(&code.code);
+    r.fp_proof = None;
+    for t in 1..PAIR_MAX_FAILS {
+        assert_eq!(
+            p.redeem(&r, Some(&FP), u64::from(t)),
+            Err(PairError::FingerprintMismatch)
+        );
+    }
+    // the browser form: no proof expected, and the code still works
+    assert!(p.redeem(&r, None, 10).is_ok());
 }
 
 fn temp_dir(name: &str) -> std::path::PathBuf {
@@ -123,7 +145,7 @@ fn store_keeps_only_hashes() {
     let path = dir.join("hub").join("devices.toml");
     let mut p = Pairing::new();
     let code = p.issue(Role::Controller, 0);
-    let (token, role) = p.redeem(&req(&code.code), &FP, 1).unwrap();
+    let (token, role) = p.redeem(&req(&code.code), Some(&FP), 1).unwrap();
     let mut store = DeviceStore::load(&path).unwrap();
     assert!(store.is_empty());
     let id = store.add("Kitchen", role, &token, 1_700_000_000_000);
@@ -160,7 +182,7 @@ fn device_ids_are_never_reused() {
     let mut p = Pairing::new();
     let mut token = || {
         let code = p.issue(Role::Viewer, 0);
-        p.redeem(&req(&code.code), &FP, 1).unwrap().0
+        p.redeem(&req(&code.code), Some(&FP), 1).unwrap().0
     };
     let mut store = DeviceStore::load(&path).unwrap();
     let a = store.add("a", Role::Viewer, &token(), 1);
@@ -186,7 +208,7 @@ fn last_seen_is_written_at_most_every_ten_minutes() {
     let path = dir.join("devices.toml");
     let mut r = Registry::open(path.clone()).unwrap();
     let code = r.issue(Role::Viewer, 0);
-    let res = r.pair(&req(&code.code), &[0; 32], 0).unwrap();
+    let res = r.pair(&req(&code.code), Some(&FP), 0).unwrap();
     let on_disk = || {
         let s = DeviceStore::load(&path).unwrap();
         s.list()[0].last_seen_ms

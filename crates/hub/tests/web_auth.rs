@@ -69,7 +69,7 @@ async fn hub() -> Hub {
                     cert_fp,
                     reply,
                 } => {
-                    let _ = reply.send(registry.pair(&req, &cert_fp, now_ms()));
+                    let _ = reply.send(registry.pair(&req, cert_fp.as_ref(), now_ms()));
                 }
                 HubEvent::Auth { token, reply } => {
                     let _ = reply.send(registry.authenticate(&token, now_ms()));

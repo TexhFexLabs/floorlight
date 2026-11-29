@@ -97,11 +97,12 @@ pub enum HubEvent {
         token: String,
         reply: oneshot::Sender<Option<(DeviceId, Role)>>,
     },
-    /// `POST /pair`. `cert_fp` is the fingerprint of the certificate this connection was
-    /// served with (all zeros over plain HTTP).
+    /// `POST /pair`. `cert_fp` is, for a native client, the fingerprint of the
+    /// certificate this connection was served with (all zeros over plain HTTP), which its
+    /// required `fp_proof` must match; `None` for the browser form (no proof).
     Pair {
         req: PairRequest,
-        cert_fp: [u8; 32],
+        cert_fp: Option<[u8; 32]>,
         reply: oneshot::Sender<Result<PairResponse, PairError>>,
     },
     /// `POST /local/code` from the `floorlight hub pair` command.

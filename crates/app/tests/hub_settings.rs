@@ -97,9 +97,9 @@ fn web_off_stops_serving_the_browser_client() {
     let res = floorlight_testkit::pair(
         &hub.addr,
         &floorlight_protocol::PairRequest {
+            fp_proof: Some(support::plain_proof(&code)),
             code,
             name: "native".into(),
-            fp_proof: None,
         },
     )
     .expect("native pairing");

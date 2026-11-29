@@ -26,6 +26,12 @@ impl Waker for NoWake {
     fn wake(&self) {}
 }
 
+/// The pairing proof of a native client over plain HTTP, where no certificate is seen
+/// (the hub checks it against the all-zero fingerprint; review M10).
+pub fn plain_proof(code: &str) -> [u8; 32] {
+    floorlight_hub::pairing::fp_proof(code, &[0; 32])
+}
+
 pub fn mock() -> MockHaHandle {
     MockHa::start(Scenario {
         entities: vec![MockEntity::new("light.demo", "off")],
@@ -104,9 +110,9 @@ pub fn start_with_ha(ha_url: &str, ha_token: &str, with_ui: bool) -> TestHub {
         floorlight_testkit::pair(
             &addr,
             &PairRequest {
+                fp_proof: Some(plain_proof(&c.code)),
                 code: c.code,
                 name: "test".into(),
-                fp_proof: None,
             },
         )
         .expect("pairing")

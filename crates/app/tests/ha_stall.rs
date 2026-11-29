@@ -59,9 +59,9 @@ fn pairing_and_welcome_are_answered_while_ha_hangs() {
     floorlight_testkit::pair(
         &hub.addr,
         &PairRequest {
+            fp_proof: Some(support::plain_proof(&code)),
             code,
             name: "late".into(),
-            fp_proof: None,
         },
     )
     .expect("pairing");

@@ -57,7 +57,7 @@ impl Registry {
     pub fn pair(
         &mut self,
         req: &PairRequest,
-        cert_fp: &[u8; 32],
+        cert_fp: Option<&[u8; 32]>,
         now_ms: u64,
     ) -> Result<PairResponse, PairError> {
         let (token, role) = self.pairing.redeem(req, cert_fp, now_ms)?;

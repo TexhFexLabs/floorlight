@@ -238,12 +238,15 @@ impl Pairing {
         e
     }
 
-    /// Checks a pairing request against the issued codes. `cert_fp` is the fingerprint of
-    /// the certificate this connection was served with (checked against `fp_proof`).
+    /// Checks a pairing request against the issued codes. `cert_fp` is, for a native
+    /// client, the fingerprint of the certificate this connection was served with (all
+    /// zeros over plain HTTP): `fp_proof` is required and must match it (ADR 0037,
+    /// review M10). `None` is the browser's pairing form, which cannot see the
+    /// certificate and sends no proof.
     pub fn redeem(
         &mut self,
         req: &PairRequest,
-        cert_fp: &[u8; 32],
+        cert_fp: Option<&[u8; 32]>,
         now_ms: u64,
     ) -> Result<(Token, Role), PairError> {
         if now_ms < self.locked_until_ms {
@@ -262,9 +265,12 @@ impl Pairing {
         if now_ms > self.codes[i].expires_ms {
             return Err(self.fail(PairError::Expired, now_ms));
         }
-        if let Some(proof) = req.fp_proof {
+        if let Some(cert_fp) = cert_fp {
             let key = hmac::Key::new(hmac::HMAC_SHA256, self.codes[i].code.as_bytes());
-            if hmac::verify(&key, cert_fp, &proof).is_err() {
+            let proven = req
+                .fp_proof
+                .is_some_and(|proof| hmac::verify(&key, cert_fp, &proof).is_ok());
+            if !proven {
                 return Err(self.fail(PairError::FingerprintMismatch, now_ms));
             }
         }

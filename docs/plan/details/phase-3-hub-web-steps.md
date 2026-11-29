@@ -205,7 +205,7 @@ None. All phase 2 findings are fixed (`docs/reviews/phase-2.md`).
 - Produces:
   - `hub::server::tls::{HubCert { load_or_create(dir) -> Result<Self>, fingerprint() -> [u8; 32], server_config() -> Arc<rustls::ServerConfig> }, user_cert(cert: &Path, key: &Path) -> Result<HubCert>}`. The self-signed certificate is ECDSA P-256 (rcgen with the `ring` backend). It is valid for 10 years, SAN = hostname + `localhost`, stored as `hub/cert.pem` and `hub/key.pem` (0600).
   - The listener peeks one byte: `0x16` → TLS accept, anything else → plain HTTP. Hub config `tls_cert` / `tls_key` switch to user files; the pinned fingerprint is then theirs.
-  - `fp_proof = HMAC-SHA256(key = code, msg = fingerprint seen by the client)` (`ring::hmac`). `redeem` recomputes it with the hub's own fingerprint and refuses on mismatch (`FingerprintMismatch`, counts as a wrong attempt).
+  - `fp_proof = HMAC-SHA256(key = code, msg = fingerprint seen by the client)` (`ring::hmac`). `redeem` recomputes it with the hub's own fingerprint and refuses on mismatch (`FingerprintMismatch`, counts as a wrong attempt). A native request without a proof is refused the same way; only the browser form sends none (review M10).
   - `app::pin::PinnedVerifier(fingerprint: [u8; 32])`: a `rustls::client::danger::ServerCertVerifier` that accepts exactly the end-entity certificate with that SHA-256 and verifies the handshake signatures with the provider's algorithms.
   - The client's `credentials.toml` gains `[hub] address, token, fingerprint`.
 - [ ] **Step 1: ADR addendum 10.**
