@@ -7,6 +7,7 @@ struct VsIn {
     @location(5) m3: vec4<f32>,
     @location(6) color: vec4<f32>,
     @location(7) emissive: vec4<f32>,
+    // x: slot (floor, or wall for leaves); y: 1 = apply the slot's height cap
     @location(8) slot: vec4<u32>,
 };
 
@@ -23,6 +24,10 @@ fn vs_main(v: VsIn) -> VsOut {
     // the object's floor: z offset (exploded view), dim, visibility (P2.3.2)
     let st = slot_state(v.slot.x);
     var world = model * vec4<f32>(v.pos, 1.0);
+    // door leaves and window sashes (slot.y = 1) are pressed down with their wall
+    if (v.slot.y == 1u) {
+        world.z = min(world.z, st.x);
+    }
     world.z = world.z + st.y;
     // Normal of a scaled, rotated box: M * (n / s²) is parallel to R * n.
     let s2 = vec3<f32>(dot(v.m0.xyz, v.m0.xyz), dot(v.m1.xyz, v.m1.xyz), dot(v.m2.xyz, v.m2.xyz));
