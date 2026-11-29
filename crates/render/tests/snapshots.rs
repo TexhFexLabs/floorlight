@@ -584,13 +584,13 @@ fn sun_times_of_day() {
                 let hit = floor_hit(w, dir);
                 let lit = brightness_at(&img, &cam, hit);
                 assert!(
-                    lit > base + 15,
+                    lit > base + 40,
                     "{name}: patch at {hit} {lit} vs shadow {base}"
                 );
                 // the other window's room stays dark
                 let other = if w == south { west_dark } else { east_dark };
                 let o = brightness_at(&img, &cam, other);
-                assert!(o + 15 < lit, "{name}: {other} is lit too ({o})");
+                assert!(o + 40 < lit, "{name}: {other} is lit too ({o})");
             }
             None => {
                 let o = brightness_at(

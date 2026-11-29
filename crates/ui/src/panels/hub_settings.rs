@@ -3,7 +3,7 @@
 //! P6.1.1 folds this into the settings UI.
 
 use floorlight_protocol::HubSettings;
-use floorlight_protocol::theme::ThemeMode;
+use floorlight_protocol::theme::{ThemeEntry, ThemeMode};
 
 use crate::I18n;
 
@@ -88,7 +88,7 @@ impl HubSettingsPanel {
         ctx: &egui::Context,
         i18n: &I18n,
         current: Option<&HubSettings>,
-        themes: &[Box<str>],
+        themes: &[ThemeEntry],
     ) -> Option<HubSettingsAction> {
         if !self.open {
             return None;
@@ -131,20 +131,22 @@ impl HubSettingsPanel {
                             }
                         });
                     ui.end_row();
-                    for (key, pick, salt) in [
+                    for (key, pick, salt, dark) in [
                         (
                             "hub-settings-theme-dark",
                             &mut d.theme_dark,
                             "hub-theme-dark",
+                            true,
                         ),
                         (
                             "hub-settings-theme-light",
                             &mut d.theme_light,
                             "hub-theme-light",
+                            false,
                         ),
                     ] {
                         ui.label(i18n.t(key));
-                        theme_picker(ui, salt, pick, themes, i18n);
+                        theme_picker(ui, salt, pick, themes, dark, i18n);
                         ui.end_row();
                     }
                     ui.label(i18n.t("hub-settings-port"));
@@ -215,12 +217,14 @@ fn mode_key(m: ThemeMode) -> &'static str {
     }
 }
 
-/// A combo of the available themes; the first entry is "built-in" (`None`).
+/// A combo of the available themes of one base (dark or light, review N5); the first
+/// entry is "built-in" (`None`).
 fn theme_picker(
     ui: &mut egui::Ui,
     salt: &str,
     pick: &mut Option<String>,
-    themes: &[Box<str>],
+    themes: &[ThemeEntry],
+    dark: bool,
     i18n: &I18n,
 ) {
     let builtin = i18n.t("hub-settings-theme-builtin").to_string();
@@ -228,8 +232,8 @@ fn theme_picker(
         .selected_text(pick.clone().unwrap_or_else(|| builtin.clone()))
         .show_ui(ui, |ui| {
             ui.selectable_value(pick, None, builtin.clone());
-            for t in themes {
-                ui.selectable_value(pick, Some(t.to_string()), t.to_string());
+            for t in themes.iter().filter(|t| t.dark == dark) {
+                ui.selectable_value(pick, Some(t.name.to_string()), t.name.to_string());
             }
         });
 }
@@ -281,7 +285,11 @@ mod tests {
         assert_eq!(p.open(), HubSettingsAction::Refresh);
         let s = settings();
         let mut out = ctx.run_ui(egui::RawInput::default(), |root| {
-            assert_eq!(p.show(root.ctx(), &i18n, Some(&s), &["Paper".into()]), None);
+            let paper = ThemeEntry {
+                name: "Paper".into(),
+                dark: false,
+            };
+            assert_eq!(p.show(root.ctx(), &i18n, Some(&s), &[paper]), None);
         });
         // no GPU here: the font atlas upload is dropped on purpose
         out.textures_delta.clear();

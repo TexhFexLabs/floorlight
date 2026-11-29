@@ -361,6 +361,25 @@ pub fn shadow_bounds(geo: &HouseGeometry) -> (Vec3, Vec3) {
     }
 }
 
+/// The world bounds of every block instance (the unit cube's corners), `None` without
+/// instances.
+pub fn instance_bounds(instances: &[BlockInstance]) -> Option<(Vec3, Vec3)> {
+    let mut out: Option<(Vec3, Vec3)> = None;
+    for inst in instances {
+        let m = Mat4::from_cols_array_2d(&inst.model);
+        for i in 0..8 {
+            let c = Vec3::new(
+                if i & 1 == 0 { -0.5 } else { 0.5 },
+                if i & 2 == 0 { -0.5 } else { 0.5 },
+                if i & 4 == 0 { -0.5 } else { 0.5 },
+            );
+            let p = m.transform_point3(c);
+            out = Some(out.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))));
+        }
+    }
+    out
+}
+
 /// A draw-call sized piece of a mesh with its own vertices.
 pub struct IndexChunk {
     pub vertices: Vec<MeshVertex>,
@@ -471,6 +490,18 @@ mod tests {
             lamp.iter()
                 .any(|&(slot, role)| slot < scene.cylinder_start && role == PartRole::Body)
         );
+    }
+
+    /// Review N2: objects outside the walls (garden lamps, terrace furniture) widen the
+    /// shadow bounds.
+    #[test]
+    fn instance_bounds_cover_every_object() {
+        let mut house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+        house.floors[0].objects[1].pos = (12.0, -3.0, 0.0);
+        let scene = object_instances(&house, &Palette::blueprint_dark_placeholder());
+        let (lo, hi) = instance_bounds(&scene.instances).unwrap();
+        assert!(hi.x > 12.5 && lo.y < -3.0, "{lo} {hi}");
+        assert_eq!(instance_bounds(&[]), None);
     }
 
     /// Phase 2 review M5: a leaf uses its wall's slot (so it drops with the cutaway), with

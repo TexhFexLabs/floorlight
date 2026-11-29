@@ -76,7 +76,16 @@ pub(crate) mod tests {
             mode,
             dark: palette("D", true),
             light: palette("L", false),
-            available: vec!["D".into(), "L".into()],
+            available: vec![
+                floorlight_protocol::theme::ThemeEntry {
+                    name: "D".into(),
+                    dark: true,
+                },
+                floorlight_protocol::theme::ThemeEntry {
+                    name: "L".into(),
+                    dark: false,
+                },
+            ],
         }
     }
 

@@ -110,7 +110,8 @@ fn shade(color: vec3<f32>, n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
         return color * 0.45;
     }
     let lambert = max(dot(normalize(n), light.dir.xyz), 0.0);
-    return color * (0.55 + 0.45 * lambert * sun_visibility(world));
+    // owner decision 2026-11-29: a stronger sun patch than the old 0.55 + 0.45 · lambert
+    return color * (0.4 + 0.8 * lambert * sun_visibility(world));
 }
 
 // Greys the colour out by `colors.params.x` (disconnected, P2.1.6).

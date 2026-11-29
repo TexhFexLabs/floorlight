@@ -677,7 +677,10 @@ fn theme(name: &str) -> floorlight_protocol::theme::ThemeSpec {
         mode: floorlight_protocol::theme::ThemeMode::Auto,
         dark: p.clone(),
         light: p,
-        available: vec![name.into()],
+        available: vec![floorlight_protocol::theme::ThemeEntry {
+            name: name.into(),
+            dark: true,
+        }],
     }
 }
 

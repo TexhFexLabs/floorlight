@@ -462,6 +462,22 @@ fn shadow_renders_only_when_dirty() {
     assert_eq!(r.shadow_renders(), 5);
 }
 
+/// Review N1: "day" starts at −0.833° apparent elevation, but the direction is still below
+/// the horizon there: no shadow pass from below.
+#[test]
+fn no_shadow_pass_from_below_the_horizon() {
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let size = (64, 64);
+    let h = house("minimal");
+    let geo = build_geometry(&h).unwrap();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
+    r.set_house(&gpu, &geo, &object_instances(&h, &palette));
+    r.set_sun(&gpu, Some(sun_dir(300.0, -0.5)), true);
+    frame(&gpu, &mut r, size);
+    assert_eq!(r.shadow_renders(), 0);
+}
+
 /// The ceiling slab is never drawn, but it casts: with the sun straight above, the room's
 /// floor is in shadow, seen from above through the (missing) ceiling.
 #[test]
