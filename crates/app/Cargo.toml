@@ -20,6 +20,8 @@ path = "src/main.rs"
 default = ["file-dialog"]
 # Native file dialog for imports on the desktop (kiosk mode uses the in-app browser).
 file-dialog = ["dep:rfd"]
+# The browser client served by the hub (P3.3.3; run `cargo xtask web-build` first).
+web = ["floorlight-hub/web-assets"]
 
 [dependencies]
 floorlight-core.workspace = true

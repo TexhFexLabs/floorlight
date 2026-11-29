@@ -250,12 +250,26 @@ pub async fn root(State(st): State<AppState>, headers: HeaderMap) -> Response {
     if st.hub.authenticate(token).await.is_none() {
         return redirect("/pair");
     }
-    // the embedded web client lands with P3.3.3
-    (
-        StatusCode::NOT_FOUND,
-        "this hub was built without the web client",
-    )
-        .into_response()
+    if !super::web_assets::embedded() {
+        return (
+            StatusCode::NOT_FOUND,
+            "this hub was built without the web client (cargo xtask web-build, --features web)",
+        )
+            .into_response();
+    }
+    super::web_assets::serve("index.html", accept_encoding(&headers))
+}
+
+fn accept_encoding(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+}
+
+/// Every other `GET`: an embedded file (the client's script and wasm, the manifest, the
+/// service worker, icons) or `404`.
+pub async fn asset(uri: Uri, headers: HeaderMap) -> Response {
+    super::web_assets::serve(uri.path(), accept_encoding(&headers))
 }
 
 #[cfg(test)]

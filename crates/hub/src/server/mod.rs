@@ -11,6 +11,7 @@
 mod http;
 pub mod listener;
 pub mod tls;
+pub mod web_assets;
 
 pub use crate::fanout::Transport;
 pub use http::SECRET_HEADER;
@@ -175,6 +176,7 @@ fn router(state: AppState) -> Router {
         .route("/", get(http::root))
         .route("/pair", post(http::pair).get(http::pair_page))
         .route("/local/code", post(http::local_code))
+        .fallback(get(http::asset))
         .layer(axum::extract::DefaultBodyLimit::max(http::MAX_BODY))
         .with_state(state)
 }

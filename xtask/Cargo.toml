@@ -14,6 +14,7 @@ floorlight-testkit.workspace = true
 serde = { workspace = true, features = ["std", "derive"] }
 serde_json = { workspace = true, features = ["std"] }
 toml = { workspace = true, features = ["std", "parse", "serde"] }
+flate2 = { workspace = true, features = ["zlib-rs"] }
 
 [lints]
 workspace = true

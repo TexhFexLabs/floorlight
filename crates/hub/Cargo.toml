@@ -10,6 +10,8 @@ publish.workspace = true
 
 [features]
 # The axum glue (native only). The sans-io parts (fanout, roles) build without it.
+# The browser client from `dist/`, embedded at build time (P3.3.3; `cargo xtask web-build`).
+web-assets = ["server"]
 server = ["dep:axum", "dep:hyper", "dep:hyper-util", "dep:tower-service", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util", "dep:rustls", "dep:tokio-rustls", "dep:rcgen"]
 
 [dependencies]

@@ -191,3 +191,18 @@ Decided by Claude on the owner's delegation. The browser client runs the shell s
 New internal edges: `floorlight-ui` uses `wgpu` and `egui-wgpu` (the shell owns the surface and the 2D pass) and, behind its new `winit` feature, `winit` (the window-event mapping both hosts share). All three were already pinned and in the tree. `floorlight-ui` stays wasm32-clean; CI checks it with and without `winit`.
 
 Rejected: `console_error_panic_hook` (a three-line `std::panic::set_hook` does the same), `eframe` (a second app framework next to the shared shell), `web-time` (the shell's clock is injected as `now_ms`; winit's `ControlFlow::wait_duration` avoids constructing an `Instant` on the web).
+
+## Addendum 12 (2026-11-29, P3.3.3) [C]
+Decided by Claude on the owner's delegation. Build tools for the browser client; nothing new enters `Cargo.lock`.
+
+| Tool or crate | Used by | Why | Version and features |
+|---|---|---|---|
+| `wasm-bindgen-cli` | `cargo xtask web-build`, CI job `web` | the JS glue for the wasm module | exactly the `wasm-bindgen` crate version (`0.2.130`); xtask refuses another version and prints the install command |
+| `wasm-opt` (binaryen) | `cargo xtask web-build` (not with `--dev`), CI job `web` | `-Oz`, strips debug sections | any recent binaryen; only the wasm features rustc emits by default are enabled, so the output runs in Safari 26+ and older Chromium |
+| `flate2` 1 (pinned `=1.1.11`, already in the tree through `zip`) | `xtask` | the `.gz` sibling of every web asset (level 9) | `default-features = false`, `zlib-rs` (the backend `zip` already uses) |
+
+A `[profile.web]` (release, `opt-level = "z"`, full LTO, no `strip` so wasm-bindgen still sees the target features) builds the wasm. The plan named a per-package `opt-level` override; a profile also shrinks the dependencies (wgpu, egui), which make up most of the module, and leaves the native release build untouched.
+
+`floorlight-hub` gets the feature `web-assets` (`floorlight-app`: `web`). Its `build.rs` embeds `dist/` with `include_bytes!`. Without `dist/` it warns and embeds nothing, so `cargo clippy --all-features` works without a web build; release builds set `FLOORLIGHT_REQUIRE_WEB=1`, which turns the warning into an error.
+
+Rejected: brotli (a new crate; gzip meets the 5 MiB budget, see the PR), `trunk` (another build tool with its own config; the xtask is about 200 lines), serving `dist/` from disk at runtime (the hub binary would no longer be self-contained).
