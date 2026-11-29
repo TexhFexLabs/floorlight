@@ -81,7 +81,9 @@ fn pair_error(e: PairError) -> Response {
     (status, e.to_string()).into_response()
 }
 
-/// `POST /local/code?role=<role>` from loopback with the CLI secret → `"<code> <expires_ms>"`.
+/// `POST /local/code?role=<role>` from loopback with the CLI secret →
+/// `"<code> <expires_ms> [<fingerprint hex>]"`: the fingerprint of the certificate the
+/// hub serves, which is what the user compares (ADR 0037, review M5).
 pub async fn local_code(
     State(st): State<AppState>,
     Extension(conn): Extension<ConnInfo>,
@@ -110,7 +112,13 @@ pub async fn local_code(
         .ask(|reply| HubEvent::IssueCode { role, reply })
         .await
     {
-        Some(c) => format!("{} {}\n", c.code, c.expires_ms).into_response(),
+        Some(c) => {
+            let fp = st
+                .fingerprint
+                .map(|fp| format!(" {}", crate::pairing::hex(&fp)))
+                .unwrap_or_default();
+            format!("{} {}{fp}\n", c.code, c.expires_ms).into_response()
+        }
         None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }

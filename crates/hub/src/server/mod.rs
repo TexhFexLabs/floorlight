@@ -200,6 +200,8 @@ struct AppState {
     hub: HubHandle,
     cli_secret: Arc<str>,
     web: WebSwitch,
+    /// The certificate this server presents (`None`: plain HTTP only).
+    fingerprint: Option<[u8; 32]>,
 }
 
 /// Runs the hub's HTTP server until the I/O loop goes away.
@@ -219,6 +221,7 @@ pub async fn serve(cfg: ServerConfig, hub: HubHandle) -> std::io::Result<()> {
         hub: hub.clone(),
         cli_secret: cfg.cli_secret.into(),
         web: cfg.web,
+        fingerprint: tls.as_ref().map(|(_, fp)| *fp),
     });
     let closed = hub.tx.clone();
     listener::accept_loop(listener, tls, app, async move { closed.closed().await }).await;

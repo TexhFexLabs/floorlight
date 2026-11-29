@@ -69,11 +69,22 @@ pub fn request_code(hub_dir: &Path, port: Option<u16>, role: Role) -> Result<(),
     if status != 200 {
         return Err(format!("the hub refused (HTTP {status}): {}", body.trim()));
     }
-    let mut parts = body.split_whitespace();
-    let code = parts.next().ok_or("empty answer from the hub")?;
-    let fp = floorlight_hub::server::tls::stored_fingerprint(hub_dir);
+    let (code, served) = parse_code_answer(&body).ok_or("empty answer from the hub")?;
+    // the certificate the hub serves (it may be the user's own, `tls_cert`); an older
+    // hub does not say, so fall back to the generated one
+    let fp = served.or_else(|| floorlight_hub::server::tls::stored_fingerprint(hub_dir));
     println!("{}", code_line(code, role, fp.as_ref()));
     Ok(())
+}
+
+/// `"<code> <expires_ms> [<fingerprint hex>]"` → the code and the served fingerprint.
+fn parse_code_answer(body: &str) -> Option<(&str, Option<[u8; 32]>)> {
+    let mut parts = body.split_whitespace();
+    let code = parts.next()?;
+    let fp = parts
+        .nth(1)
+        .and_then(floorlight_hub::pairing::parse_fingerprint);
+    Some((code, fp))
 }
 
 /// `POST /local/code?role=…` on loopback with the secret. Plain HTTP/1.1, no client crate.
@@ -115,6 +126,17 @@ mod tests {
             line.starts_with("pairing code 012345 (viewer, valid 5 min) · certificate ABAB ABAB "),
             "{line}"
         );
+    }
+
+    #[test]
+    fn the_served_fingerprint_is_read_from_the_answer() {
+        let hex = "ab".repeat(32);
+        assert_eq!(
+            parse_code_answer(&format!("012345 99 {hex}\n")),
+            Some(("012345", Some([0xab; 32])))
+        );
+        assert_eq!(parse_code_answer("012345 99\n"), Some(("012345", None)));
+        assert_eq!(parse_code_answer(""), None);
     }
 
     #[test]
