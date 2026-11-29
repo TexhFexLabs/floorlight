@@ -298,7 +298,7 @@ None. All phase 2 findings are fixed (`docs/reviews/phase-2.md`).
     - `.sh3` → converted;
     - `.floorlight` → a minimal bundle reader: zip with `manifest.toml` (format 1), `config.toml`, `houses/`, `themes/`, as in SPEC §10.3.
 
-    Secrets in a bundle are ignored unless `--with-secrets` is given. The bundle export comes in P6.1.2. It works without a window and without a running hub, and refuses if `hub.toml` is locked by a running hub (lock file `hub/lock`).
+    Secrets in a bundle are ignored unless `--with-secrets` is given. The bundle export comes in P6.1.2. It works without a window and without a running hub, and refuses while a running core host (`standalone`, `hub` or `hub+app`, which own the house file) holds the lock file `hub/lock` (review N4).
   - The HA login flow through the hub waits for P6.2.1. This task covers the token path only (ruling).
 - [ ] **Step 1: Failing tests.**
   - `credentials.rs::guard`, a table test:

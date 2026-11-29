@@ -90,7 +90,8 @@ pub struct HubListen {
     pub cli_secret: String,
     /// TLS on the hub port; `None` serves plain HTTP only.
     pub tls: Option<floorlight_hub::server::HubCert>,
-    /// `hub/lock`, held while the hub runs (`floorlight import` refuses meanwhile).
+    /// `hub/lock`, held while the hub runs (`floorlight import` refuses meanwhile); `None`
+    /// when the caller holds it already (`hub+app`, like `standalone`).
     pub lock: Option<std::fs::File>,
 }
 

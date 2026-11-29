@@ -124,7 +124,10 @@ fn run(start: Instant) -> Result<(), String> {
         return run_headless_hub(&args, &paths, hub_cfg);
     }
 
-    // the core host owns the house file (plan D2); the UI starts from the same document
+    // the core host owns the house file (plan D2) and holds the lock that keeps
+    // `floorlight import` from writing under it (review N4) until the process ends
+    let _core_lock = floorlight_app::import::hold_hub_lock(&paths.hub_dir())?;
+    // the UI starts from the same document
     let host = open_house(&args, &paths, &hub_cfg)?;
     let house = host.house().clone();
     let house_path = host.path().to_path_buf();
@@ -136,7 +139,8 @@ fn run(start: Instant) -> Result<(), String> {
     let role = args.role;
     let start_io = |server, wake, house| -> Result<IoThread, String> {
         let hub = if role.serves() {
-            Some(bind_hub(&args, &paths, &hub_cfg)?)
+            // `_core_lock` above already holds hub/lock
+            Some(bind_hub(&args, &paths, &hub_cfg, None)?)
         } else {
             None
         };
@@ -532,13 +536,13 @@ fn bind_hub(
     args: &floorlight_app::args::Args,
     paths: &Paths,
     hub: &HubConfig,
+    lock: Option<std::fs::File>,
 ) -> Result<HubListen, String> {
     let port = args
         .port
         .or(hub.port)
         .unwrap_or(floorlight_hub::server::HUB_PORT);
     let hub_dir = paths.hub_dir();
-    let lock = floorlight_app::import::hold_hub_lock(&hub_dir)?;
     let mut registry = floorlight_hub::registry::Registry::open(hub_dir.join("devices.toml"))
         .map_err(|e| e.to_string())?;
     let cli_secret = floorlight_app::hub_cli::write_secret(&hub_dir)?;
@@ -569,7 +573,7 @@ fn bind_hub(
         registry,
         cli_secret,
         tls: Some(cert),
-        lock: Some(lock),
+        lock,
     })
 }
 
@@ -584,7 +588,12 @@ fn run_headless_hub(
     let cfg = ha_config(args, paths, &hub_cfg)?;
     let parts = IoParts {
         local: None,
-        hub: Some(bind_hub(args, paths, &hub_cfg)?),
+        hub: Some(bind_hub(
+            args,
+            paths,
+            &hub_cfg,
+            Some(floorlight_app::import::hold_hub_lock(&paths.hub_dir())?),
+        )?),
         house: Some(house),
         settings: Some(host_files(paths, hub_cfg)),
     };

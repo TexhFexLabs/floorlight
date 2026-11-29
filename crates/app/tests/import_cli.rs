@@ -157,5 +157,10 @@ fn a_running_hub_blocks_the_import() {
     let src = home.file("home.ron", MINIMAL.as_bytes());
     let o = home.run(&["import", src.to_str().unwrap()]);
     assert!(!o.status.success());
-    assert!(text(&o).contains("running hub"), "{}", text(&o));
+    let t = text(&o);
+    // review N4: any core host (standalone too) holds the lock, and the message says so
+    assert!(
+        t.contains("standalone or hub") && t.contains("stop it first"),
+        "{t}"
+    );
 }
