@@ -1509,7 +1509,7 @@ fn draw_egui(
         mut editor,
         now_ms,
     } = frame;
-    let full = g.egui.ctx.run_ui(raw, |root| {
+    let mut full = g.egui.ctx.run_ui(raw, |root| {
         connection_banner(root, &ui.i18n, connection);
         if let Some(e) = editor.as_mut() {
             let vp = root.max_rect().size();
@@ -1717,6 +1717,8 @@ fn draw_egui(
     for id in &full.textures_delta.free {
         g.egui.renderer.free_texture(id);
     }
+    // applied above; egui 0.37 asserts (debug builds) that a dropped delta was handled
+    full.textures_delta.clear();
     cmds.push(encoder.finish());
     let repaint = full
         .viewport_output
