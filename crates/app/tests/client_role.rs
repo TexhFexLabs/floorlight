@@ -286,3 +286,65 @@ fn pairing_stores_token_and_pin() {
     )));
     assert_eq!(rep.role(), Some(Role::Controller));
 }
+
+/// `floorlight pair` without a window: the fingerprint must match before anything is sent.
+#[test]
+fn headless_pairing_checks_the_fingerprint() {
+    let mock = mock();
+    let hub = start(&mock, false);
+    let mut admin = hub.client(&hub.admin.token);
+    admin
+        .send(&ClientMsg::IssueCode {
+            role: Role::Controller,
+        })
+        .unwrap();
+    let ServerMsg::PairCode { code, .. } = admin
+        .recv_until(|m| matches!(m, ServerMsg::PairCode { .. }))
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    let t = target(&hub);
+    let creds = hub.dir.join("headless-credentials.toml");
+    let wrong = hub_client::pair_headless(&t, &code, "kiosk", Some([1; 32]), |_| true, &creds);
+    assert!(wrong.unwrap_err().contains("does not match"));
+    assert!(!creds.exists(), "nothing stored after a mismatch");
+    let declined = hub_client::pair_headless(&t, &code, "kiosk", None, |_| false, &creds);
+    assert!(declined.is_err());
+    let mut shown = String::new();
+    let role = hub_client::pair_headless(
+        &t,
+        &code,
+        "kiosk",
+        None,
+        |fp| {
+            shown = fp.to_string();
+            true
+        },
+        &creds,
+    )
+    .unwrap();
+    assert_eq!(role, Role::Controller);
+    assert_eq!(
+        shown,
+        floorlight_hub::pairing::format_fingerprint(&hub.fingerprint)
+    );
+    let stored = load_hub(&creds, &t.address()).unwrap().unwrap();
+    assert_eq!(stored.fingerprint, hub.fingerprint);
+    // the same, with the fingerprint given up front
+    let mut admin2 = hub.client(&hub.admin.token);
+    admin2
+        .send(&ClientMsg::IssueCode { role: Role::Viewer })
+        .unwrap();
+    let ServerMsg::PairCode { code, .. } = admin2
+        .recv_until(|m| matches!(m, ServerMsg::PairCode { .. }))
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    let parsed = floorlight_hub::pairing::parse_fingerprint(&shown).unwrap();
+    assert_eq!(
+        hub_client::pair_headless(&t, &code, "kiosk", Some(parsed), |_| false, &creds),
+        Ok(Role::Viewer)
+    );
+}

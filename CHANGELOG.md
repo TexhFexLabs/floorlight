@@ -129,7 +129,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pinned to that certificate. Losing the hub shows the same banner and backoff as losing HA; a
   version mismatch or a revoked device stops with a message. `cargo xtask bench --scenario
   toggle --remote [--connect <hub>]` measures through a hub; `budget-check` allows the remote
-  toggle 5 ms more than the local one (P3.2.1).
+  toggle 5 ms more than the local one (P3.2.1). `floorlight pair --connect <hub> --code <code>
+  [--fingerprint <…>]` pairs without a window (kiosks, scripts); it checks the fingerprint
+  before anything is sent.
 
 ### Fixed
 

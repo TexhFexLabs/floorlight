@@ -170,17 +170,8 @@ pub fn load_hub(path: &Path, address: &str) -> Result<Option<HubCredentials>, Cr
     if addr != address {
         return Ok(None);
     }
-    let hex: String = fp.chars().filter(char::is_ascii_hexdigit).collect();
-    let mut fingerprint = [0u8; 32];
-    if hex.len() != 64 {
-        return Err(CredentialsError::Parse(
-            "[hub] fingerprint is not a SHA-256".into(),
-        ));
-    }
-    for (i, b) in fingerprint.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
-            .map_err(|_| CredentialsError::Parse("[hub] fingerprint is not hex".into()))?;
-    }
+    let fingerprint = floorlight_hub::pairing::parse_fingerprint(fp)
+        .ok_or_else(|| CredentialsError::Parse("[hub] fingerprint is not a SHA-256".into()))?;
     Ok(Some(HubCredentials {
         address: addr.into(),
         token: token.into(),

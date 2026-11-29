@@ -37,14 +37,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 
 | To-do | PR | What to test / decide | Since |
 |---|---|---|---|
-| P2.1.2 | [#18](https://github.com/TexhFexLabs/floorlight/pull/18) | Lamp types look (snapshots `lamps_on`/`lamps_off`), colour fidelity | 2026-11-28 |
-| P2.1.3 | [#18](https://github.com/TexhFexLabs/floorlight/pull/18) | Door/window swing direction and 300 ms timing with a real contact | 2026-11-28 |
-| P2.1.5 | [#18](https://github.com/TexhFexLabs/floorlight/pull/18) | Detail panel usability at 800×480 and 1080×1920 against the real lamp | 2026-11-28 |
-| P2.2.2 | [#19](https://github.com/TexhFexLabs/floorlight/pull/19) | Draw your own ground floor with the editor (snapping, lengths, rooms, openings) | 2026-11-28 |
 | P2.2.9 | [#19](https://github.com/TexhFexLabs/floorlight/pull/19) | Touch editor with PIN (mouse emulation only; not verified on touch hardware) | 2026-11-28 |
-| P2.3.1 | [#20](https://github.com/TexhFexLabs/floorlight/pull/20) | Cutaway: plinth height, 250 ms, which walls Auto lowers | 2026-11-29 |
-| P2.3.2 | [#20](https://github.com/TexhFexLabs/floorlight/pull/20) | Floor views: readability of the dimmed lower floor, exploded gap | 2026-11-29 |
-| P2.4.1 | [#21](https://github.com/TexhFexLabs/floorlight/pull/21) | Optional: import one of your own Sweet Home 3D files | 2026-11-29 |
 | P3.2.1 | [#25](https://github.com/TexhFexLabs/floorlight/pull/25) | Mac as a client of the ZimaBoard hub: pair (compare the fingerprint), toggle, pull the hub's cable for 10 s, `cargo xtask bench --scenario toggle --remote --connect <zima>` | 2026-11-29 |
 
 ## Owner checkpoints (when you are needed)

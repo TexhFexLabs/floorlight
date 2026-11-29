@@ -52,6 +52,38 @@ fn run(start: Instant) -> Result<(), String> {
         Some(Cli::HubPair { role }) => {
             return floorlight_app::hub_cli::request_code(&paths.hub_dir(), args.port, *role);
         }
+        Some(Cli::Pair {
+            connect,
+            code,
+            name,
+            fingerprint,
+        }) => {
+            let (host, port) = floorlight_app::args::parse_target(connect)?;
+            let target = floorlight_app::hub_client::HubTarget { host, port };
+            let name = name.clone().unwrap_or_else(device_name);
+            let role = floorlight_app::hub_client::pair_headless(
+                &target,
+                code,
+                &name,
+                *fingerprint,
+                |shown| {
+                    use std::io::Write;
+                    println!("hub certificate {shown}");
+                    print!("Does this match the line the hub printed next to the code? [y/N] ");
+                    let _ = std::io::stdout().flush();
+                    let mut answer = String::new();
+                    std::io::stdin().read_line(&mut answer).is_ok()
+                        && matches!(answer.trim(), "y" | "Y" | "yes" | "j" | "ja")
+                },
+                &credentials_path(&paths),
+            )?;
+            println!(
+                "paired with {} as {}; start with `floorlight --role client --connect {connect}`",
+                target.address(),
+                floorlight_hub::roles::name(role)
+            );
+            return Ok(());
+        }
         Some(Cli::Import { file, with_secrets }) => {
             let hub_cfg = HubConfig::load(&paths.hub_config_file()).map_err(|e| e.to_string())?;
             let houses = hub_cfg
