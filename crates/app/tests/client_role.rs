@@ -147,6 +147,40 @@ fn a_revoked_device_stops_retrying() {
     )));
 }
 
+/// Review M6: a hub that presents another certificate (re-generated, or a renewed
+/// `tls_cert`) is a final error that says to pair again, not an endless retry.
+#[test]
+fn a_changed_hub_certificate_stops_retrying() {
+    let mock = mock();
+    let hub = start(&mock, false);
+    let wake = IoWake::new();
+    let (server, c) = in_proc_pair(wake.clone(), Arc::new(NoWake), IN_PROC_CAPACITY);
+    let mut pinned = hub.fingerprint;
+    pinned[0] ^= 1;
+    let _l = HubLink::spawn(
+        LinkConfig {
+            target: target(&hub),
+            token: hub.viewer.token.to_string(),
+            fingerprint: pinned,
+        },
+        server,
+        wake,
+    )
+    .unwrap();
+    let mut rep = Replica::new();
+    assert!(pump(&c, &mut rep, |m, _| matches!(
+        m,
+        ServerMsg::ConnectionState(ConnectionState::CertificateChanged)
+    )));
+    let retried = pump(&c, &mut rep, |m, _| {
+        matches!(
+            m,
+            ServerMsg::ConnectionState(ConnectionState::Reconnecting { .. })
+        )
+    });
+    assert!(!retried, "no retry after a certificate change");
+}
+
 /// A stub hub that answers every `Hello` with a version error.
 #[test]
 fn major_mismatch_is_a_clear_error() {

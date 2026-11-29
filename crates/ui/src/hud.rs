@@ -18,6 +18,7 @@ pub fn banner_text(i18n: &I18n, state: ConnectionState) -> Option<String> {
         }
         ConnectionState::AuthFailed => i18n.t("conn-auth-failed"),
         ConnectionState::Disconnected => i18n.t("conn-disconnected"),
+        ConnectionState::CertificateChanged => i18n.t("conn-cert-changed"),
     };
     Some(s.into_owned())
 }
@@ -28,7 +29,10 @@ pub fn connection_banner(ui: &mut egui::Ui, i18n: &I18n, state: ConnectionState)
     let Some(text) = banner_text(i18n, state) else {
         return;
     };
-    let error = matches!(state, ConnectionState::AuthFailed);
+    let error = matches!(
+        state,
+        ConnectionState::AuthFailed | ConnectionState::CertificateChanged
+    );
     let fill = if error {
         egui::Color32::from_rgb(140, 32, 32)
     } else {
