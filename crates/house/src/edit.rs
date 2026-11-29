@@ -88,6 +88,13 @@ pub enum EditCommand {
         floor: FloorId,
         id: ObjectId,
     },
+    /// Whether an object's overlay shows always, when its device is active, or never
+    /// (P4.1.1). `Always` (the default) removes the field.
+    SetOverlay {
+        floor: FloorId,
+        id: ObjectId,
+        visibility: crate::model::OverlayVisibility,
+    },
     /// The polyline of an LED strip.
     SetObjectPoints {
         floor: FloorId,
@@ -461,7 +468,8 @@ impl EditCommand {
             | Self::SetObjectTransform { floor, .. }
             | Self::DeleteObject { floor, .. }
             | Self::SetObjectPoints { floor, .. }
-            | Self::SetEntity { floor, .. } => {
+            | Self::SetEntity { floor, .. }
+            | Self::SetOverlay { floor, .. } => {
                 if !out.contains(floor) {
                     out.push(floor.clone());
                 }
@@ -626,6 +634,18 @@ impl EditCommand {
             }
             Self::SetObjectPoints { floor, id, points } => {
                 object_mut(floor_mut(house, floor)?, id)?.points = points.clone();
+            }
+            Self::SetOverlay {
+                floor,
+                id,
+                visibility,
+            } => {
+                let o = object_mut(floor_mut(house, floor)?, id)?;
+                o.overlay = (*visibility != crate::model::OverlayVisibility::Always).then_some(
+                    crate::model::OverlayPrefs {
+                        visibility: *visibility,
+                    },
+                );
             }
             Self::SetEntity {
                 floor,
