@@ -332,6 +332,7 @@ impl Builder {
             points: Vec::new(),
             remote: None,
             station: None,
+            server: None,
         });
     }
 

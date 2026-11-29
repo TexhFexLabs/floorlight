@@ -159,6 +159,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (P4.3.1); the HydroNode profile adds an incident badge by severity, the air quality band as
   accent and the analysis with live `hydronode_*` events, which the core now subscribes to and
   forwards; `cargo xtask capture-ha` records a redacted fixture (P4.3.2).
+- Phase 4, server dashboards (WP4.4): `DataSource` trait, `HaEntitySource` and 24 h
+  in-memory ring buffers (`HistoryStore`, 4.5 MiB cap per ADR 0038, allocation-free live
+  recording) (P4.4.1); batched HA recorder backfill (`history/history_during_period`) on
+  the core host with client mirroring via `GetHistory` (P4.4.2); viewer "3D | Dashboard"
+  tab bar, server tabs + horizontal swipe, responsive tile grid with thresholds, cached
+  24 h sparklines, detail min/max line charts, admin dashboard setup persisted in
+  `hub.toml` `[[dashboards.servers]]` (P4.4.3); server object mini overlay (CPU/RAM bars,
+  worst-tile status dot, warning marker at `Important` density, tap to open its dashboard)
+  (P4.4.4).
 
 ### Fixed
 

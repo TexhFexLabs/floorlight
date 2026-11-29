@@ -225,3 +225,4 @@ dash-setup-remove-server = Remove server
 dash-setup-warn = Warn
 dash-setup-crit = Crit
 dash-setup-add-generic = Add generic sensor:
+editor-server = Server dashboard

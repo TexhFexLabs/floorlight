@@ -131,6 +131,8 @@ struct ObjectBinding {
     /// A valid explicit device kind id from the house file.
     explicit: Option<&'static str>,
     object: ObjectKind,
+    /// Dashboard server id linked to a server object (P4.4.4).
+    server: Option<Box<str>>,
 }
 
 /// Something an entity drives.
@@ -323,6 +325,7 @@ impl AppState {
                 entity,
                 explicit,
                 object: o.kind.clone(),
+                server: o.server.clone(),
             });
         }
         for leaf in &scene.leaves {
@@ -977,6 +980,16 @@ impl AppState {
             Gesture::Swipe(_) => return GestureOutcome::default(),
             Gesture::Release => self.camera.release(),
             Gesture::Tap(px) | Gesture::LongPress(px) if !self.controls_enabled() => {
+                if let Gesture::Tap(p) = g
+                    && let Some(b) = self.binding_at(p, viewport)
+                    && let Some(srv) = self.bindings[b].server.clone()
+                {
+                    return GestureOutcome {
+                        redraw: true,
+                        open_dashboard: Some(srv),
+                        ..GestureOutcome::default()
+                    };
+                }
                 return GestureOutcome {
                     blocked: self
                         .binding_at(px, viewport)
@@ -1007,6 +1020,14 @@ impl AppState {
             return GestureOutcome::default();
         };
         let binding = &self.bindings[b];
+        // ADR 0012 / P4.4.4: a tap on a server object opens its dashboard page (no toggle).
+        if let Some(server) = binding.server.clone() {
+            return GestureOutcome {
+                redraw: true,
+                open_dashboard: Some(server),
+                ..GestureOutcome::default()
+            };
+        }
         let (Some(kind), Some(entity)) = (self.kind_of(binding), binding.entity.as_ref()) else {
             return GestureOutcome::default();
         };

@@ -156,7 +156,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P4.4.1 | DataSource trait, HA source and history buffers | M |  |
 | ☑ | P4.4.2 | Backfill from the HA recorder | S |  |
 | ☑ | P4.4.3 | Dashboard page | M | 👤 |
-| ☐ | P4.4.4 | Server object mini overlay | S |  |
+| ☑ | P4.4.4 | Server object mini overlay | S |  |
 
 ### [Phase 5 – Light and sun](phase-5-light-sun.md)
 

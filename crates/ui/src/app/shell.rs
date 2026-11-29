@@ -255,6 +255,8 @@ pub struct Shell {
     heat_stale: bool,
     /// Media artwork textures (P4.2.1).
     artwork: crate::overlay::artwork::ArtworkCache,
+    /// `replica.dashboards_rev()` when `overlays` were last built (P4.4.4).
+    overlays_dash_rev: u32,
 }
 
 impl Shell {
@@ -297,6 +299,7 @@ impl Shell {
             heat: crate::heat::HeatState::default(),
             heat_stale: true,
             artwork: Default::default(),
+            overlays_dash_rev: 0,
         };
         shell.bind_scene();
         if let Err(e) = shell.client.send(ClientMsg::Hello {
@@ -533,6 +536,7 @@ impl Shell {
             self.state.policy.clear_visible(super::redraw::Vis::OVERLAY);
         }
         let mut overlay_open = None;
+        let mut overlay_dashboard = None;
         for (key, size, rgba) in self.state.take_artwork() {
             self.artwork.insert(&self.egui_ctx, key, size, &rgba);
         }
@@ -597,6 +601,7 @@ impl Shell {
                         overlay_memory: &mut self.overlay_memory,
                         overlay_cmds: &mut self.overlay_cmds,
                         overlay_open: &mut overlay_open,
+                        overlay_dashboard: &mut overlay_dashboard,
                         prefs: &mut new_prefs,
                         artwork: &mut self.artwork,
                     },
@@ -641,7 +646,7 @@ impl Shell {
         if let Some(out) = panel_out {
             self.apply_panel(out, now_ms);
         }
-        self.apply_overlays(overlay_open, new_prefs, now_ms, host);
+        self.apply_overlays(overlay_open, overlay_dashboard, new_prefs, now_ms, host);
         for entity in self.artwork.take_wanted() {
             if let Err(e) = self.client.send(ClientMsg::GetArtwork { entity }) {
                 tracing::warn!(error = %e, "artwork request could not be queued");
@@ -762,6 +767,7 @@ impl Shell {
     fn apply_overlays(
         &mut self,
         open: Option<floorlight_house::ObjectId>,
+        open_dashboard: Option<Box<str>>,
         prefs: DevicePrefs,
         now_ms: u64,
         host: &mut dyn Host,
@@ -772,6 +778,14 @@ impl Shell {
         }
         if let Some(object) = open {
             self.ui.panel = Some(crate::DetailPanel::new(object));
+            redraw = true;
+        }
+        if let Some(server_id) = open_dashboard
+            && self
+                .ui
+                .dashboard
+                .open_server(&server_id, self.state.replica.dashboards())
+        {
             redraw = true;
         }
         if Some(prefs) != self.prefs {
@@ -1092,6 +1106,16 @@ impl Shell {
 
     /// Updates `Vis::DASHBOARD` and sends one `GetHistory` when the dashboard page is open.
     fn sync_dashboard(&mut self) {
+        let rev = self.state.replica.dashboards_rev();
+        if rev != self.overlays_dash_rev {
+            self.overlays_dash_rev = rev;
+            self.overlays = OverlaySet::from_house_with_dashboards(
+                &self.scene.house,
+                &self.state.registry,
+                self.state.replica.dashboards(),
+            );
+            self.state.bind_overlays(&self.overlays);
+        }
         let open = self.editor.is_none() && self.ui.dashboard.is_open();
         self.state
             .dashboards_shown(open, self.ui.dashboard.selected);
@@ -1303,7 +1327,12 @@ impl Shell {
             &floorlight_render::slots::SlotLayout::of(&self.scene.geometry),
         ));
         self.state.set_floors(&self.scene.house);
-        self.overlays = OverlaySet::from_house(&self.scene.house, &self.state.registry);
+        self.overlays_dash_rev = self.state.replica.dashboards_rev();
+        self.overlays = OverlaySet::from_house_with_dashboards(
+            &self.scene.house,
+            &self.state.registry,
+            self.state.replica.dashboards(),
+        );
         self.overlay_memory.clear();
         self.state.bind_overlays(&self.overlays);
         self.heat_stale = true;
@@ -1657,6 +1686,7 @@ struct EguiFrame<'a> {
     overlay_memory: &'a mut OverlayMemory,
     overlay_cmds: &'a mut Vec<floorlight_protocol::Command>,
     overlay_open: &'a mut Option<floorlight_house::ObjectId>,
+    overlay_dashboard: &'a mut Option<Box<str>>,
     prefs: &'a mut DevicePrefs,
     artwork: &'a mut crate::overlay::artwork::ArtworkCache,
 }
@@ -1851,6 +1881,7 @@ fn draw_egui(
         overlay_memory,
         overlay_cmds,
         overlay_open,
+        overlay_dashboard,
         prefs,
         artwork,
     } = frame;
@@ -1867,6 +1898,7 @@ fn draw_egui(
                 memory: overlay_memory,
                 commands: overlay_cmds,
                 open_panel: overlay_open,
+                open_dashboard: overlay_dashboard,
                 artwork,
             };
             draw_overlays(root.ctx(), set, &mut octx);
@@ -1944,7 +1976,7 @@ fn draw_egui(
             e.show_opening_form(root.ctx(), &ui.i18n, house);
             e.show_floors(root.ctx(), &ui.i18n, house);
             e.show_library(root.ctx(), &ui.i18n);
-            e.show_object_form(root.ctx(), &ui.i18n, house);
+            e.show_object_form(root.ctx(), &ui.i18n, house, app.replica.dashboards());
             e.show_picker(root.ctx(), &ui.i18n, app.entities());
             if let Some(Some(i)) = floor_switcher(root.ctx(), &ui.i18n, house, Some(e.floor), false)
             {

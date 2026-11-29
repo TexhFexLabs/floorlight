@@ -41,6 +41,7 @@ fn obj(kind: ObjectKind) -> Object {
         points: Vec::new(),
         remote: None,
         station: None,
+        server: None,
     }
 }
 

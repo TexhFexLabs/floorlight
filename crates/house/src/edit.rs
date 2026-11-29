@@ -101,6 +101,12 @@ pub enum EditCommand {
         id: ObjectId,
         binding: Option<crate::model::StationBinding>,
     },
+    /// Links (or unlinks) a server object to a dashboard server id (P4.4.4).
+    SetObjectServer {
+        floor: FloorId,
+        id: ObjectId,
+        server: Option<Box<str>>,
+    },
     /// The polyline of an LED strip.
     SetObjectPoints {
         floor: FloorId,
@@ -379,6 +385,7 @@ pub fn new_object(
             points: Vec::new(),
             remote: None,
             station: None,
+            server: None,
         };
     };
     let ceiling = floor.height;
@@ -426,6 +433,7 @@ pub fn new_object(
         points,
         remote: None,
         station: None,
+        server: None,
     }
 }
 
@@ -479,7 +487,8 @@ impl EditCommand {
             | Self::SetObjectPoints { floor, .. }
             | Self::SetEntity { floor, .. }
             | Self::SetOverlay { floor, .. }
-            | Self::SetStation { floor, .. } => {
+            | Self::SetStation { floor, .. }
+            | Self::SetObjectServer { floor, .. } => {
                 if !out.contains(floor) {
                     out.push(floor.clone());
                 }
@@ -647,6 +656,9 @@ impl EditCommand {
             }
             Self::SetStation { floor, id, binding } => {
                 object_mut(floor_mut(house, floor)?, id)?.station = binding.clone();
+            }
+            Self::SetObjectServer { floor, id, server } => {
+                object_mut(floor_mut(house, floor)?, id)?.server = server.clone();
             }
             Self::SetOverlay {
                 floor,
