@@ -724,7 +724,7 @@ impl Shell {
     /// "Import …": the native dialog on the desktop, the confined browser in kiosk mode.
     fn pick_import(&mut self) {
         #[cfg(feature = "file-dialog")]
-        if !self.ui.kiosk {
+        if import_route(self.ui.kiosk, true) == ImportRoute::NativeDialog {
             if let Some(path) = rfd::FileDialog::new()
                 .add_filter("Sweet Home 3D", &["sh3", "SH3"])
                 .pick_file()
@@ -763,9 +763,15 @@ impl Shell {
                 self.rebuild_scene(&[]);
                 let vp = Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32)
                     / self.scale as f32;
-                let mut e = Editor::new(&self.scene.house, vp);
-                e.dirty = true;
-                self.editor = Some(e);
+                if self.ui.kiosk {
+                    // no editor on a kiosk (review I3): the imported house is saved at once
+                    self.editor = None;
+                    self.save_house();
+                } else {
+                    let mut e = Editor::new(&self.scene.house, vp);
+                    e.dirty = true;
+                    self.editor = Some(e);
+                }
                 let r = &imp.report;
                 let skipped: u32 = r.skipped.values().sum();
                 let mut args = floorlight_ui::FluentArgs::new();
@@ -1291,6 +1297,29 @@ pub fn save_before_replacing(editor: Option<&Editor>) -> bool {
     editor.is_some_and(|e| e.dirty)
 }
 
+/// How an import picks its file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportRoute {
+    NativeDialog,
+    /// The in-app browser confined to `/media` and `/run/media`.
+    Browser,
+}
+
+/// Kiosk mode (or a build without the `file-dialog` feature) uses the confined browser.
+pub fn import_route(kiosk: bool, file_dialog: bool) -> ImportRoute {
+    if kiosk || !file_dialog {
+        ImportRoute::Browser
+    } else {
+        ImportRoute::NativeDialog
+    }
+}
+
+/// The viewer offers "Import …" unless editing is PIN-protected (`--touch-editor`), where
+/// replacing the house must go through the PIN (review M12).
+pub fn viewer_import_allowed(touch_editor: bool) -> bool {
+    !touch_editor
+}
+
 /// What the `E` key does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditorKey {
@@ -1534,6 +1563,15 @@ fn draw_egui(
             }
             wall_toggle(root.ctx(), &ui.i18n, &mut ui.wall_mode, &mut ui.exploded);
             ui.view_choice = views_menu(root.ctx(), &ui.i18n, house);
+            if viewer_import_allowed(ui.touch_editor) {
+                egui::Area::new(egui::Id::unique("viewer-import"))
+                    .anchor(egui::Align2::LEFT_TOP, egui::vec2(8.0, 48.0))
+                    .show(root.ctx(), |area| {
+                        if area.button(ui.i18n.t("import-button")).clicked() {
+                            ui.import_request = true;
+                        }
+                    });
+            }
             if ui.touch_editor && ui.pin_entry.is_none() {
                 ui.touch_request = crate::touch_ui::edit_button(root.ctx(), &ui.i18n);
             }
@@ -1698,6 +1736,25 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Phase 2 review M12/M13: the import is reachable from the viewer (not only the
+    /// editor), except on PIN-protected touch devices; kiosk mode uses the confined
+    /// browser, the desktop the native dialog.
+    #[test]
+    fn import_routes() {
+        assert!(viewer_import_allowed(false));
+        assert!(
+            !viewer_import_allowed(true),
+            "touch editor: only through the PIN"
+        );
+        assert_eq!(import_route(false, true), ImportRoute::NativeDialog);
+        assert_eq!(import_route(true, true), ImportRoute::Browser);
+        assert_eq!(
+            import_route(false, false),
+            ImportRoute::Browser,
+            "built without file-dialog"
+        );
+    }
 
     /// Phase 2 review I2: replacing the house (import) saves unsaved edits first.
     #[test]
