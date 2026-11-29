@@ -97,7 +97,12 @@ fn metrics(r: &BenchReport, b: &VenueBudget) -> Vec<(&'static str, Option<f32>, 
         }
         // every lamp on (P5.1.1) keeps the orbit budget
         "orbit" | "orbit-lit" => {
-            m.push(("frame_p95_ms", Some(r.frame_p95_ms), b.orbit_frame_p95_ms))
+            m.push(("frame_p95_ms", Some(r.frame_p95_ms), b.orbit_frame_p95_ms));
+            // frames that re-render the sun's shadow map (P5.2.2): report only
+            if r.shadow_frame_p95_ms.is_some() {
+                m.push(("shadow_frame_p95_ms", r.shadow_frame_p95_ms, None));
+                m.push(("shadow_renders", r.shadow_renders.map(|n| n as f32), None));
+            }
         }
         "idle" => {
             m.push((
@@ -130,6 +135,13 @@ fn noise_floor(metric: &str) -> f32 {
     }
 }
 
+/// Metrics that are measured and shown but never gated.
+const REPORT_ONLY: [&str; 3] = [
+    "tap_to_confirmed_p95_ms",
+    "shadow_frame_p95_ms",
+    "shadow_renders",
+];
+
 pub fn check(
     budget: &VenueBudget,
     global: &Global,
@@ -142,6 +154,7 @@ pub fn check(
         for (metric, value, abs_limit) in metrics(r, budget) {
             let limit = match mode {
                 Mode::ReportOnly => None,
+                _ if REPORT_ONLY.contains(&metric) => None,
                 Mode::Absolute => abs_limit,
                 Mode::Relative => {
                     let pct = budget.regression_pct.unwrap_or(20.0);
@@ -329,6 +342,26 @@ mod tests {
         assert_eq!(b.venue["lavapipe"].mode().unwrap(), Mode::ReportOnly);
         assert_eq!(b.venue["mac"].mode().unwrap(), Mode::ReportOnly);
         assert_eq!(b.global.binary_mb, 40.0);
+    }
+
+    /// P5.2.2: shadow-map frames are reported next to the orbit, without a limit.
+    #[test]
+    fn shadow_frames_are_report_only() {
+        let b = VenueBudget {
+            orbit_frame_p95_ms: Some(16.7),
+            ..VenueBudget::default()
+        };
+        let r = BenchReport {
+            shadow_frame_p95_ms: Some(40.0),
+            shadow_renders: Some(9),
+            ..orbit(10.0)
+        };
+        let rows = check(&b, &global(), &[r], None).unwrap();
+        let row = rows
+            .iter()
+            .find(|r| r.metric == "shadow_frame_p95_ms")
+            .expect("reported");
+        assert_eq!((row.value, row.limit, row.ok), (Some(40.0), None, true));
     }
 
     /// P5.1.1: `orbit-lit` (every lamp on) has the orbit budget, and a missing report fails.
