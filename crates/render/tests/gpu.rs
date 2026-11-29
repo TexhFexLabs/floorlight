@@ -1,5 +1,7 @@
 //! Needs a GPU adapter: lavapipe in CI (`WGPU_BACKEND=vulkan`), Metal on the Mac.
 
+mod common;
+
 use floorlight_render::{GpuContext, GpuOptions, MAX_SURFACE_DIMENSION, cap_limits};
 
 #[test]
@@ -48,4 +50,19 @@ fn msaa_can_be_disabled() {
     }))
     .unwrap();
     assert_eq!(gpu.msaa, 1);
+}
+
+/// The GPU test binaries share one context per process and use it one test at a time:
+/// creating and dropping a lavapipe device while other threads render on their own
+/// devices crashed the `pipelines` binary with SIGSEGV on CI (P4.1.1 carry-over).
+#[test]
+fn shared_headless_is_one_context_per_process() {
+    let first = {
+        let gpu = common::gpu();
+        &*gpu as *const GpuContext as usize
+    };
+    let gpu = common::gpu();
+    assert_eq!(&*gpu as *const GpuContext as usize, first);
+    // one test at a time
+    assert!(common::try_gpu().is_none());
 }

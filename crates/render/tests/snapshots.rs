@@ -1,5 +1,9 @@
 //! Headless render snapshots of the example houses (P1.6.4).
 
+mod common;
+
+use std::sync::MutexGuard;
+
 use floorlight_house::{HouseGeometry, build_geometry, from_ron_str};
 use floorlight_render::offscreen::*;
 use floorlight_render::*;
@@ -8,7 +12,7 @@ use image::RgbaImage;
 
 const SIZE: (u32, u32) = (800, 600);
 
-fn render(name: &str) -> (GpuContext, RgbaImage) {
+fn render(name: &str) -> (MutexGuard<'static, GpuContext>, RgbaImage) {
     render_with(name, |_, _| {})
 }
 
@@ -16,14 +20,14 @@ fn render(name: &str) -> (GpuContext, RgbaImage) {
 fn render_with(
     name: &str,
     edit: impl FnOnce(&floorlight_house::House, &mut SceneObjects),
-) -> (GpuContext, RgbaImage) {
+) -> (MutexGuard<'static, GpuContext>, RgbaImage) {
     let path = format!(
         "{}/../../examples/houses/{name}.ron",
         env!("CARGO_MANIFEST_DIR")
     );
     let house = from_ron_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let geo = build_geometry(&house).unwrap();
-    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let gpu = common::gpu();
     let palette = Palette::blueprint_dark_placeholder();
     let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
     let mut objects = object_instances(&house, &palette);
@@ -184,7 +188,7 @@ fn cutaway_four_angles() {
     );
     let house = from_ron_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let geo = build_geometry(&house).unwrap();
-    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let gpu = common::gpu();
     let palette = Palette::blueprint_dark_placeholder();
     let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
     r.set_house(&gpu, &geo, &object_instances(&house, &palette));
@@ -237,7 +241,7 @@ fn floor_views() {
     let house = from_ron_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert!(house.floors.len() >= 2);
     let geo = build_geometry(&house).unwrap();
-    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let gpu = common::gpu();
     let palette = Palette::blueprint_dark_placeholder();
     let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
     r.set_house(&gpu, &geo, &object_instances(&house, &palette));
@@ -288,4 +292,48 @@ fn floor_views() {
         sanity(&img);
         check(name, &gpu, &img);
     }
+}
+
+/// P4.1.4: the minimal house split into two rooms at 17 °C (west) and 27 °C (east).
+#[test]
+fn heatmap_temperature() {
+    let mut house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+    let f = &mut house.floors[0];
+    f.nodes.insert("h1".into(), (2.5, 0.0));
+    f.nodes.insert("h2".into(), (2.5, 4.0));
+    let mut east = f.rooms[0].clone();
+    f.rooms[0].boundary = ["n1", "h1", "h2", "n4"].map(Into::into).to_vec();
+    east.id = "r2".into();
+    east.boundary = ["h1", "n2", "n3", "h2"].map(Into::into).to_vec();
+    f.rooms.push(east);
+    let geo = build_geometry(&house).unwrap();
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    r.set_house(&gpu, &geo, &object_instances(&house, &palette));
+    let (min, max) = bounds(&geo);
+    let camera = iso_camera(min, max, SIZE);
+    let plain = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    let mut field = heat::HeatField::for_house(&house);
+    let scale = heat::HeatValue::Temperature.scale();
+    let fl = &house.floors[0];
+    field.set_room(0, &fl.rooms[0], &fl.nodes, Some(17.0), scale);
+    field.set_room(0, &fl.rooms[1], &fl.nodes, Some(27.0), scale);
+    r.set_heat_field(&gpu, Some(&mut field));
+    let img = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    // the floors are tinted: cold blue and hot red both appear
+    let (mut blue, mut red) = (0, 0);
+    for (a, b) in plain.pixels().zip(img.pixels()) {
+        if a != b {
+            let [r, _, bl, _] = b.0.map(i32::from);
+            blue += u32::from(bl > r + 40);
+            red += u32::from(r > bl + 40);
+        }
+    }
+    assert!(blue > 500 && red > 500, "blue {blue}, red {red}");
+    check("heatmap_temperature", &gpu, &img);
+    // off again: back to the plain look
+    r.set_heat_field(&gpu, None);
+    let off = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    assert_eq!(compare(&off, &plain).differing, 0);
 }

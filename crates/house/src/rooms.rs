@@ -90,6 +90,51 @@ pub fn room_bounds(floor: &Floor, room: &crate::model::Room) -> Option<(Vec2, Ve
     Some(pts.fold((first, first), |(lo, hi), q| (lo.min(q), hi.max(q))))
 }
 
+/// Where a room's label goes (P4.1.3): the area centroid if it lies inside the room,
+/// otherwise the inside point of a 16 × 16 grid over the room's bounds that is farthest
+/// from every edge (L-shaped rooms).
+pub fn label_point(floor: &Floor, room: &crate::model::Room) -> Option<Vec2> {
+    let pts: Vec<Vec2> = room
+        .boundary
+        .iter()
+        .filter_map(|n| floor.nodes.get(n).map(|&q| Vec2::from(q)))
+        .collect();
+    if pts.len() < 3 {
+        return None;
+    }
+    let area = signed_area(&pts);
+    if area.abs() > 1e-6 {
+        let mut c = Vec2::ZERO;
+        for i in 0..pts.len() {
+            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+            c += (a + b) * a.perp_dot(b);
+        }
+        let c = c / (6.0 * area);
+        if contains(&pts, c) {
+            return Some(c);
+        }
+    }
+    let (lo, hi) = room_bounds(floor, room)?;
+    let edge_dist = |p: Vec2| {
+        (0..pts.len())
+            .map(|i| {
+                let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+                let ab = b - a;
+                let t = ((p - a).dot(ab) / ab.length_squared().max(1e-12)).clamp(0.0, 1.0);
+                p.distance(a + ab * t)
+            })
+            .fold(f32::MAX, f32::min)
+    };
+    const N: usize = 16;
+    let step = (hi - lo) / N as f32;
+    (0..N * N)
+        .map(|i| lo + step * Vec2::new((i % N) as f32 + 0.5, (i / N) as f32 + 0.5))
+        .filter(|&p| contains(&pts, p))
+        .map(|p| (edge_dist(p), p))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, p)| p)
+}
+
 /// The boundary nodes (counter-clockwise) of the smallest closed region around `p`.
 pub fn detect_room(floor: &Floor, p: Vec2) -> Result<Vec<NodeId>, RoomError> {
     let pos = |n: &NodeId| floor.nodes.get(n).map(|&q| Vec2::from(q));
@@ -159,4 +204,64 @@ pub fn detect_room(floor: &Floor, p: Vec2) -> Result<Vec<NodeId>, RoomError> {
     Err(RoomError::NotClosed {
         gaps: gaps.into_iter().cloned().collect(),
     })
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::*;
+    use crate::model::Room;
+
+    fn floor_with(points: &[(f32, f32)]) -> (Floor, Room) {
+        let mut f: Floor =
+            crate::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .unwrap()
+                .floors
+                .remove(0);
+        f.nodes.clear();
+        let boundary: Vec<NodeId> = points
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| {
+                let id = NodeId::from(format!("q{i}").as_str());
+                f.nodes.insert(id.clone(), p);
+                id
+            })
+            .collect();
+        let room = Room {
+            id: "r".into(),
+            name: "L".into(),
+            boundary,
+            climate: None,
+        };
+        (f, room)
+    }
+
+    #[test]
+    fn label_point_of_an_l_room_is_inside() {
+        // an L whose area centroid lies outside it: a thin, long L
+        let (f, room) = floor_with(&[
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 1.0),
+            (1.0, 1.0),
+            (1.0, 10.0),
+            (0.0, 10.0),
+        ]);
+        let pts: Vec<Vec2> = room
+            .boundary
+            .iter()
+            .map(|n| Vec2::from(f.nodes[n]))
+            .collect();
+        let p = label_point(&f, &room).unwrap();
+        assert!(contains(&pts, p), "{p} lies outside the room");
+        // and not hugging an edge
+        assert!(p.x > 0.2 && p.y > 0.2, "{p}");
+    }
+
+    #[test]
+    fn label_point_of_a_rectangle_is_its_centre() {
+        let (f, room) = floor_with(&[(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)]);
+        let p = label_point(&f, &room).unwrap();
+        assert!((p - Vec2::new(2.0, 1.0)).length() < 1e-4, "{p}");
+    }
 }

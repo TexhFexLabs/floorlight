@@ -1,6 +1,6 @@
 //! Platform-independent app logic: testable without winit or a GPU.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use floorlight_core::{ClientEnd, EntityKey, Replica};
 use floorlight_house::{House, ObjectId, ObjectKind, PartRole};
@@ -8,6 +8,7 @@ use floorlight_protocol::{EntityRef, ServerMsg};
 use floorlight_render::{BlockInstance, OrbitCamera, PickSet, SceneObjects, Tween, object_model};
 use glam::{Vec2, Vec3, Vec4};
 
+use super::redraw::{Class, Redraw, RedrawPolicy, Vis};
 use crate::{DeviceKind, DeviceRegistry, Gesture};
 
 /// What the next frame needs.
@@ -56,8 +57,11 @@ pub struct AppState {
     pub replica: Replica,
     pub camera: OrbitCamera,
     pub picks: PickSet,
-    /// Entities something in the house is bound to; only their changes need a frame.
-    bound: HashSet<EntityRef>,
+    /// What shows which entity, and whether it is visible (P4.1.2): only changes to
+    /// visible bindings need a frame.
+    pub policy: RedrawPolicy,
+    /// Every entity the 3D scene shows (objects, opening contacts) with its floor.
+    scene_floors: Vec<(EntityRef, usize)>,
     /// Bound entities whose view changed since the last frame.
     dirty: Vec<EntityKey>,
     scratch: Vec<EntityKey>,
@@ -236,7 +240,8 @@ impl AppState {
             replica: Replica::new(),
             camera,
             picks: PickSet::new(),
-            bound: HashSet::new(),
+            policy: RedrawPolicy::new(),
+            scene_floors: Vec::new(),
             dirty: Vec::new(),
             scratch: Vec::new(),
             registry: DeviceRegistry::builtin(),
@@ -332,7 +337,23 @@ impl AppState {
             .map(|((id, m), f)| (id.clone(), *m, *f))
             .collect();
         self.refresh_picks();
-        self.bind_entities(self.slots_of.keys().cloned().collect::<Vec<_>>());
+        self.scene_floors.clear();
+        for (fi, f) in house.floors.iter().enumerate() {
+            let objects = f.objects.iter().filter_map(|o| o.entity.as_ref());
+            let contacts = f
+                .walls
+                .iter()
+                .flat_map(|w| &w.openings)
+                .filter_map(|o| o.contact.as_ref());
+            for e in objects.chain(contacts) {
+                self.scene_floors.push((e.to_ref(), fi));
+            }
+        }
+        self.policy.clear_bound(Vis::SCENE);
+        for (e, _) in &self.scene_floors {
+            self.policy.bind(e, Vis::SCENE, Class::Discrete);
+        }
+        self.refresh_scene_visibility();
         // anything already known must show up in the first frame
         for e in self.slots_of.keys() {
             if let Some(k) = self.replica.key_of(e)
@@ -521,12 +542,14 @@ impl AppState {
             s.visible = -1.0;
         }
         self.refresh_picks();
+        self.refresh_scene_visibility();
     }
 
     /// Stacks all floors (or not).
     pub fn set_exploded(&mut self, exploded: bool) {
         self.exploded = exploded;
         self.refresh_picks();
+        self.refresh_scene_visibility();
     }
 
     pub fn exploded(&self) -> bool {
@@ -659,6 +682,64 @@ impl AppState {
     pub fn set_active_floor(&mut self, floor: Option<usize>) {
         self.active_floor = floor;
         self.refresh_picks();
+        self.refresh_scene_visibility();
+    }
+
+    /// The scene's visibility bits follow the floor view: hidden floors are not visible,
+    /// the exploded view shows every floor.
+    fn refresh_scene_visibility(&mut self) {
+        let states = floorlight_render::views::floor_states(&self.floors, self.floor_view());
+        self.policy.clear_visible(Vis::SCENE);
+        for (e, f) in &self.scene_floors {
+            // floors not known yet (no `set_floors`): visible
+            let on = states.get(*f).is_none_or(|v| v.visible);
+            self.policy.set_visible(e, Vis::SCENE, on);
+        }
+    }
+
+    /// Binds the entities of every overlay (P4.1.2); call when the set is rebuilt.
+    pub fn bind_overlays(&mut self, set: &crate::overlay::OverlaySet) {
+        self.policy.clear_bound(Vis::OVERLAY);
+        for (_, w) in set.iter() {
+            for e in w.entities() {
+                self.policy.bind(e, Vis::OVERLAY, w.class());
+            }
+        }
+    }
+
+    /// The overlays drawn this frame are visible, and so is every "when active" overlay:
+    /// its device becoming active must bring it up at once. Allocation-free.
+    pub fn overlays_shown(&mut self, set: &crate::overlay::OverlaySet) {
+        self.policy.clear_visible(Vis::OVERLAY);
+        for p in set.shown() {
+            for e in set.widget(p.id).entities() {
+                self.policy.set_visible(e, Vis::OVERLAY, true);
+            }
+        }
+        for (_, w) in set.iter() {
+            if w.visibility() == floorlight_house::OverlayVisibility::WhenActive {
+                for e in w.entities() {
+                    self.policy.set_visible(e, Vis::OVERLAY, true);
+                }
+            }
+        }
+    }
+
+    /// The open detail panel's object, if any: its entity is visible.
+    pub fn panel_shown(&mut self, object: Option<&ObjectId>) {
+        self.policy.clear_visible(Vis::PANEL);
+        let entity = object
+            .and_then(|o| self.binding_of.get(o))
+            .and_then(|&b| self.bindings[b].entity.as_ref());
+        if let Some(e) = entity {
+            self.policy.bind(e, Vis::PANEL, Class::Discrete);
+            self.policy.set_visible(e, Vis::PANEL, true);
+        }
+    }
+
+    /// When a throttled numeric change is due (the shell's timer draws it then).
+    pub fn next_wake_ms(&self) -> Option<u64> {
+        self.policy.next_due_ms()
     }
 
     fn refresh_picks(&mut self) {
@@ -706,23 +787,6 @@ impl AppState {
             self.registry
                 .resolve(b.explicit, id.domain(), view, &b.object),
         )
-    }
-
-    /// Declares the entities the house shows. Changes to any other entity never trigger a
-    /// frame (SPEC §8.4 redraw policy; overlays and panels extend this in P4.1.2).
-    pub fn bind_entities(&mut self, ids: impl IntoIterator<Item = EntityRef>) {
-        self.bound = ids.into_iter().collect();
-    }
-
-    /// Every entity reference of every object in the house.
-    pub fn bind_house(&mut self, house: &floorlight_house::House) {
-        self.bind_entities(
-            house
-                .floors
-                .iter()
-                .flat_map(|f| f.objects.iter())
-                .filter_map(|o| o.entity.as_ref().map(floorlight_house::Entity::to_ref)),
-        );
     }
 
     /// Applies every queued server message. Returns `true` when something visible changed
@@ -785,31 +849,43 @@ impl AppState {
             }
             self.replica.apply(&msg, now_ms);
         }
-        changed | self.collect_dirty()
+        changed | self.collect_dirty(now_ms)
     }
 
     /// Moves the replica's dirty keys that are bound (or no longer resolvable, i.e.
-    /// removed) into `self.dirty`. Returns `true` if any were.
-    fn collect_dirty(&mut self) -> bool {
+    /// removed) into `self.dirty`, so the next frame applies them whether or not they are
+    /// visible. Returns `true` if one of them needs a frame now ([`Redraw::Now`]); a
+    /// throttled one is kept as the policy's due time.
+    fn collect_dirty(&mut self, now_ms: u64) -> bool {
         self.scratch.clear();
         self.replica.drain_dirty(&mut self.scratch);
-        let before = self.dirty.len();
+        let mut now = false;
         for &key in &self.scratch {
-            let visible = match self.replica.id_of(key) {
-                Some(id) if self.bound.contains(id) => {
+            let redraw = match self.replica.id_of(key) {
+                Some(id) if self.policy.is_bound(id) => {
                     // clones only the first time a key is seen
                     self.entity_of_key.entry(key).or_insert_with(|| id.clone());
-                    true
+                    Some(
+                        self.policy
+                            .on_change(id, self.replica.view_by_key(key), now_ms),
+                    )
                 }
-                Some(_) => false,
-                // removed: visible if it was bound
-                None => self.entity_of_key.contains_key(&key),
+                Some(_) => None,
+                // removed: shown again in its uploaded look if it was bound
+                None => self
+                    .entity_of_key
+                    .get(&key)
+                    .map(|id| self.policy.on_change(id, None, now_ms)),
             };
-            if visible && !self.dirty.contains(&key) {
+            let Some(redraw) = redraw else {
+                continue;
+            };
+            now |= redraw == Redraw::Now;
+            if !self.dirty.contains(&key) {
                 self.dirty.push(key);
             }
         }
-        self.dirty.len() > before
+        now
     }
 
     /// Reverts timed-out commands and collects what became visible, without drawing.
@@ -818,8 +894,7 @@ impl AppState {
     /// frame is needed.
     pub fn tick(&mut self, now_ms: u64) -> bool {
         self.replica.tick(now_ms);
-        self.collect_dirty();
-        !self.dirty.is_empty()
+        self.collect_dirty(now_ms)
     }
 
     /// Bound entities whose view changed since the last frame.
@@ -951,7 +1026,7 @@ impl AppState {
             tracing::warn!(error = %e, "command could not be queued");
         }
         // the optimistic patch changed the view, whether or not the key was dirty already
-        self.collect_dirty();
+        self.collect_dirty(now_ms);
         true
     }
 
@@ -965,7 +1040,8 @@ impl AppState {
         changes: &mut Vec<(u32, BlockInstance)>,
     ) -> FrameNeeds {
         self.replica.tick(now_ms);
-        self.collect_dirty();
+        self.collect_dirty(now_ms);
+        self.policy.frame_drawn(now_ms);
         for &key in &self.dirty {
             let Some(id) = self.replica.id_of(key).or(self.entity_of_key.get(&key)) else {
                 continue;
@@ -1290,7 +1366,9 @@ mod tests {
     #[test]
     fn only_bound_entities_request_a_redraw() {
         let (mut app, s, c) = setup();
-        app.bind_entities([EntityRef::new(SourceId(0), "light.demo")]);
+        let demo = EntityRef::new(SourceId(0), "light.demo");
+        app.policy.bind(&demo, Vis::SCENE, Class::Discrete);
+        app.policy.set_visible(&demo, Vis::SCENE, true);
         s.send(ServerMsg::ConnectionState(ConnectionState::Connected))
             .unwrap();
         s.send(ServerMsg::Snapshot {

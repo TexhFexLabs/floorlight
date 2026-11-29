@@ -5,6 +5,8 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BenchScenario {
     Idle,
+    /// `idle` with live traffic on a visible sensor (P4.1.2).
+    IdleLive,
     Orbit,
     Toggle,
     Startup,
@@ -193,6 +195,7 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--bench" => {
                 args.bench = Some(match value("--bench")?.as_str() {
                     "idle" => BenchScenario::Idle,
+                    "idle-live" => BenchScenario::IdleLive,
                     "orbit" => BenchScenario::Orbit,
                     "toggle" => BenchScenario::Toggle,
                     "startup" => BenchScenario::Startup,

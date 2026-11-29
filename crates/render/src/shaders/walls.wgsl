@@ -10,6 +10,9 @@ struct VsOut {
     @location(0) normal: vec3<f32>,
     @location(1) @interpolate(flat) material: u32,
     @location(2) @interpolate(flat) dim: f32,
+    // the heatmap (P4.1.4): world x/y and the floor slot
+    @location(3) world: vec2<f32>,
+    @location(4) @interpolate(flat) slot: u32,
 };
 
 @vertex
@@ -23,6 +26,8 @@ fn vs_main(v: VsIn) -> VsOut {
     out.normal = v.normal;
     out.material = v.material;
     out.dim = st.z;
+    out.world = v.pos.xy;
+    out.slot = v.slot;
     return out;
 }
 
@@ -31,6 +36,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var base = colors.wall.rgb;
     if (in.material == 1u) {
         base = colors.floor.rgb;
+        // only the top faces of the floor slabs
+        if (in.normal.z > 0.5) {
+            base = heat_tint(base, in.world, in.slot);
+        }
     }
     return finish(mix(colors.background.rgb, shade(base, in.normal), in.dim));
 }

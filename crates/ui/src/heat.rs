@@ -1,0 +1,301 @@
+//! The heatmap's toolbar menu and legend (P4.1.4).
+
+use floorlight_core::{EntityKey, Replica};
+use floorlight_house::House;
+use floorlight_protocol::EntityRef;
+use floorlight_render::heat::{HeatField, HeatValue};
+
+use crate::I18n;
+use crate::app::redraw::{Class, RedrawPolicy, Vis};
+
+/// The heatmap's field and the room sensors that fill it.
+#[derive(Default)]
+pub struct HeatState {
+    value: Option<HeatValue>,
+    field: Option<HeatField>,
+    /// (floor, room index, sensor) for the current value.
+    rooms: Vec<(usize, usize, EntityRef)>,
+    upload: bool,
+}
+
+impl HeatState {
+    /// What it shows now.
+    pub fn value(&self) -> Option<HeatValue> {
+        self.value
+    }
+
+    /// Shows `value` for `house` (or nothing): rebuilds the field from the replica's
+    /// current values and binds the sensors (visible while on).
+    pub fn configure(
+        &mut self,
+        house: &House,
+        value: Option<HeatValue>,
+        replica: &Replica,
+        policy: &mut RedrawPolicy,
+    ) {
+        self.value = value;
+        self.rooms.clear();
+        policy.clear_bound(Vis::HEAT);
+        self.upload = true;
+        let Some(value) = value else {
+            self.field = None;
+            return;
+        };
+        for (fi, f) in house.floors.iter().enumerate() {
+            for (ri, r) in f.rooms.iter().enumerate() {
+                let Some(c) = &r.climate else { continue };
+                let e = match value {
+                    HeatValue::Temperature => &c.temperature,
+                    HeatValue::Humidity => &c.humidity,
+                    HeatValue::Co2 => &c.co2,
+                };
+                if let Some(e) = e {
+                    let id = e.to_ref();
+                    policy.bind(&id, Vis::HEAT, Class::Numeric);
+                    policy.set_visible(&id, Vis::HEAT, true);
+                    self.rooms.push((fi, ri, id));
+                }
+            }
+        }
+        let mut field = HeatField::for_house(house);
+        for (fi, ri, id) in &self.rooms {
+            let f = &house.floors[*fi];
+            field.set_room(
+                *fi,
+                &f.rooms[*ri],
+                &f.nodes,
+                room_value(replica, id),
+                value.scale(),
+            );
+        }
+        self.field = Some(field);
+    }
+
+    /// Updates the rooms whose sensor is among `dirty` (call before the frame applies
+    /// them). Never per frame: only when a bound value changed.
+    pub fn apply_changes(&mut self, house: &House, replica: &Replica, dirty: &[EntityKey]) {
+        let (Some(value), Some(field)) = (self.value, self.field.as_mut()) else {
+            return;
+        };
+        for (fi, ri, id) in &self.rooms {
+            let hit = replica.key_of(id).is_some_and(|k| dirty.contains(&k));
+            if hit && let Some(f) = house.floors.get(*fi) {
+                field.set_room(
+                    *fi,
+                    &f.rooms[*ri],
+                    &f.nodes,
+                    room_value(replica, id),
+                    value.scale(),
+                );
+                self.upload = true;
+            }
+        }
+    }
+
+    /// Whether the renderer needs [`HeatState::field_mut`] uploaded; clears the flag.
+    pub fn take_upload(&mut self) -> bool {
+        std::mem::take(&mut self.upload)
+    }
+
+    /// The field, `None` while off.
+    pub fn field_mut(&mut self) -> Option<&mut HeatField> {
+        self.field.as_mut()
+    }
+}
+
+fn room_value(replica: &Replica, id: &EntityRef) -> Option<f32> {
+    replica
+        .view(id)
+        .and_then(crate::overlay::format::numeric)
+        .map(|v| v as f32)
+}
+
+/// The menu entries: off, then the three values.
+const CHOICES: [(Option<HeatValue>, &str); 4] = [
+    (None, "heat-off"),
+    (Some(HeatValue::Temperature), "heat-temperature"),
+    (Some(HeatValue::Humidity), "heat-humidity"),
+    (Some(HeatValue::Co2), "heat-co2"),
+];
+
+/// The "Heatmap" menu in the viewer toolbar. Returns the new choice when it changed.
+pub fn heat_menu(
+    ui: &mut egui::Ui,
+    i18n: &I18n,
+    current: Option<HeatValue>,
+) -> Option<Option<HeatValue>> {
+    let mut choice = None;
+    ui.menu_button(i18n.t("heat-title"), |ui| {
+        for (v, key) in CHOICES {
+            if ui.radio(current == v, i18n.t(key)).clicked() {
+                if v != current {
+                    choice = Some(v);
+                }
+                ui.close();
+            }
+        }
+    });
+    choice
+}
+
+fn unit(value: HeatValue) -> &'static str {
+    match value {
+        HeatValue::Temperature => "°C",
+        HeatValue::Humidity => "%",
+        HeatValue::Co2 => "ppm",
+    }
+}
+
+/// The legend's min, mid and max labels, e.g. `16 °C`, `22 °C`, `28 °C`.
+pub fn legend_labels(value: HeatValue, lang: &str) -> [String; 3] {
+    let (lo, hi) = value.scale();
+    let fmt = |v: f32| {
+        // the scales are whole numbers except a possible .5 middle
+        let mut s = if v.fract() == 0.0 {
+            format!("{v:.0}")
+        } else {
+            format!("{v:.1}")
+        };
+        if lang == "de" {
+            s = s.replace('.', ",");
+        }
+        format!("{s} {}", unit(value))
+    };
+    [fmt(lo), fmt((lo + hi) / 2.0), fmt(hi)]
+}
+
+/// The legend bar at the bottom left: the colour ramp with min, mid and max.
+pub fn legend(ctx: &egui::Context, i18n: &I18n, value: HeatValue) {
+    let labels = legend_labels(value, i18n.lang());
+    egui::Area::new(egui::Id::unique("heat-legend"))
+        .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(8.0, -8.0))
+        .order(egui::Order::Middle)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                let key = CHOICES
+                    .iter()
+                    .find(|(v, _)| *v == Some(value))
+                    .map_or("heat-title", |(_, k)| k);
+                ui.label(egui::RichText::new(i18n.t(key)).small());
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(180.0, 10.0), egui::Sense::hover());
+                let n = 36;
+                for i in 0..n {
+                    let t0 = i as f32 / n as f32;
+                    let x0 = rect.left() + rect.width() * t0;
+                    let x1 = rect.left() + rect.width() * (i + 1) as f32 / n as f32;
+                    let r = egui::Rect::from_min_max(
+                        egui::pos2(x0, rect.top()),
+                        egui::pos2(x1, rect.bottom()),
+                    );
+                    ui.painter().rect_filled(r, 0.0, ramp(t0 + 0.5 / n as f32));
+                }
+                ui.horizontal(|ui| {
+                    ui.set_width(180.0);
+                    ui.label(egui::RichText::new(&labels[0]).small());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(egui::RichText::new(&labels[2]).small());
+                        ui.add_space(30.0);
+                        ui.label(egui::RichText::new(&labels[1]).small());
+                    });
+                });
+            });
+        });
+}
+
+/// The shader's ramp (blue → cyan → green → yellow → red), for the legend.
+pub fn ramp(t: f32) -> egui::Color32 {
+    const STOPS: [[f32; 3]; 5] = [
+        [0.15, 0.30, 0.95],
+        [0.10, 0.80, 0.90],
+        [0.20, 0.80, 0.30],
+        [0.95, 0.85, 0.20],
+        [0.95, 0.25, 0.15],
+    ];
+    let x = t.clamp(0.0, 1.0) * 4.0;
+    let i = (x.floor() as usize).min(3);
+    let f = x - i as f32;
+    let c: [u8; 3] = std::array::from_fn(|k| {
+        ((STOPS[i][k] + (STOPS[i + 1][k] - STOPS[i][k]) * f) * 255.0).round() as u8
+    });
+    egui::Color32::from_rgb(c[0], c[1], c[2])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legend_uses_the_locale() {
+        assert_eq!(
+            legend_labels(HeatValue::Temperature, "de"),
+            ["16 °C", "22 °C", "28 °C"]
+        );
+        assert_eq!(
+            legend_labels(HeatValue::Co2, "en"),
+            ["400 ppm", "1000 ppm", "1600 ppm"]
+        );
+        assert_eq!(legend_labels(HeatValue::Humidity, "de")[1], "50 %");
+    }
+
+    #[test]
+    fn state_binds_the_chosen_sensors_and_tracks_changes() {
+        use floorlight_house::{Entity, RoomClimate};
+        use floorlight_protocol::{EntityState, ServerMsg, SourceId};
+        let mut house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .unwrap();
+        house.floors[0].rooms[0].climate = Some(RoomClimate {
+            temperature: Some(Entity("sensor.t".into())),
+            ..Default::default()
+        });
+        let t = EntityRef::new(SourceId(0), "sensor.t");
+        let mut replica = Replica::new();
+        let snap = |v: &str| ServerMsg::Snapshot {
+            entities: vec![(
+                t.clone(),
+                EntityState {
+                    state: v.into(),
+                    attributes: vec![],
+                    last_changed: 0.0,
+                    last_updated: 0.0,
+                },
+            )],
+        };
+        replica.apply(&snap("17"), 0);
+        let mut policy = RedrawPolicy::new();
+        let mut h = HeatState::default();
+        h.configure(&house, Some(HeatValue::Humidity), &replica, &mut policy);
+        assert!(!policy.is_bound(&t), "no humidity sensor");
+        h.configure(&house, Some(HeatValue::Temperature), &replica, &mut policy);
+        assert!(policy.is_visible(&t));
+        assert!(h.take_upload());
+        let covered = |h: &mut HeatState| {
+            *h.field_mut()
+                .unwrap()
+                .layer(0)
+                .iter()
+                .find(|x| x[1] == 255)
+                .unwrap()
+        };
+        assert_eq!(covered(&mut h)[0], 21); // (17 - 16) / 12
+        replica.apply(&snap("28"), 0);
+        let mut dirty = Vec::new();
+        replica.drain_dirty(&mut dirty);
+        h.apply_changes(&house, &replica, &dirty);
+        assert!(h.take_upload());
+        assert_eq!(covered(&mut h)[0], 255);
+        h.apply_changes(&house, &replica, &[]);
+        assert!(!h.take_upload(), "nothing changed, nothing uploaded");
+        h.configure(&house, None, &replica, &mut policy);
+        assert!(!policy.is_bound(&t));
+        assert!(h.field_mut().is_none());
+    }
+
+    #[test]
+    fn ramp_ends_are_blue_and_red() {
+        let lo = ramp(0.0);
+        let hi = ramp(1.0);
+        assert!(lo.b() > lo.r() && hi.r() > hi.b());
+    }
+}

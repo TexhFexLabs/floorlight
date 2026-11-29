@@ -1,5 +1,7 @@
 //! Renders real houses headless and checks draw calls and a few pixels.
 
+mod common;
+
 use floorlight_house::{build_geometry, from_ron_str};
 use floorlight_render::*;
 use glam::Vec3;
@@ -37,7 +39,7 @@ fn target(gpu: &GpuContext, size: (u32, u32)) -> wgpu::Texture {
 
 #[test]
 fn bench_house_draw_calls_at_most_8() {
-    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let gpu = common::gpu();
     let h = house("bench");
     let geo = build_geometry(&h).unwrap();
     let palette = Palette::blueprint_dark_placeholder();
@@ -83,7 +85,7 @@ fn u16_index_chunks_respect_the_vertex_limit() {
 
 #[test]
 fn resize_to_zero_is_a_no_op() {
-    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let gpu = common::gpu();
     let mut r = Renderer::new(
         &gpu,
         OFFSCREEN_FORMAT,
@@ -98,7 +100,7 @@ fn resize_to_zero_is_a_no_op() {
 
 #[test]
 fn update_instances_changes_emissive() {
-    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let gpu = common::gpu();
     let h = house("minimal");
     let geo = build_geometry(&h).unwrap();
     let palette = Palette::blueprint_dark_placeholder();
@@ -118,7 +120,7 @@ fn update_instances_changes_emissive() {
 /// Phase 2 review M14: staging fills the CPU mirror and waits for the flush.
 #[test]
 fn staged_uploads_wait_for_the_flush() {
-    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let gpu = common::gpu();
     let h = house("minimal");
     let geo = build_geometry(&h).unwrap();
     let palette = Palette::blueprint_dark_placeholder();
@@ -177,7 +179,7 @@ fn large_mesh_splits_into_u16_chunks() {
 #[test]
 fn desaturation_greys_out_lit_lamps() {
     use floorlight_render::offscreen::{iso_camera, render_offscreen};
-    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let gpu = common::gpu();
     let h = house("minimal");
     let geo = build_geometry(&h).unwrap();
     let palette = Palette::blueprint_dark_placeholder();
@@ -211,7 +213,7 @@ fn desaturation_greys_out_lit_lamps() {
 fn slot_states_lower_walls_and_hide_floors() {
     use floorlight_render::offscreen::{iso_camera, render_offscreen};
     use floorlight_render::slots::SlotState;
-    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let gpu = common::gpu();
     let h = house("minimal");
     let geo = build_geometry(&h).unwrap();
     let palette = Palette::blueprint_dark_placeholder();
@@ -264,7 +266,7 @@ fn slot_states_lower_walls_and_hide_floors() {
 fn objects_follow_their_floor_slot() {
     use floorlight_render::offscreen::{iso_camera, render_offscreen};
     use floorlight_render::slots::SlotState;
-    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let gpu = common::gpu();
     let h = house("minimal");
     let geo = build_geometry(&h).unwrap();
     let palette = Palette::blueprint_dark_placeholder();

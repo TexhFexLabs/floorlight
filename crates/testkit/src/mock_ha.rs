@@ -170,6 +170,15 @@ impl MockHa {
                 },
             )
             .collect();
+        if let Some((id, _)) = scenario.noise.as_ref().and_then(|n| n.live.as_ref()) {
+            entities.entry(id.clone()).or_insert_with(|| Entity {
+                state: "21.0".into(),
+                attributes: [("unit_of_measurement".to_string(), json!("°C"))]
+                    .into_iter()
+                    .collect(),
+                last_changed: t,
+            });
+        }
         if let Some(noise) = &scenario.noise {
             for i in 0..noise.entity_count {
                 entities.insert(
@@ -204,6 +213,38 @@ impl MockHa {
         threads.push(std::thread::spawn(move || {
             accept_loop(&listener, &s, tls.as_ref())
         }));
+        if let Some((id, rate)) = scenario
+            .noise
+            .as_ref()
+            .and_then(|n| n.live.clone())
+            .filter(|(_, r)| *r > 0)
+        {
+            let s = shared.clone();
+            threads.push(std::thread::spawn(move || {
+                let period = Duration::from_secs_f64(1.0 / f64::from(rate));
+                let start = Instant::now();
+                // a reproducible random walk in 0.1 steps around 21.0
+                let mut tenths: i64 = 210;
+                let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+                let mut n: u64 = 1;
+                while !s.shutdown.load(Ordering::Acquire) {
+                    let due = start + period.mul_f64(n as f64);
+                    let now = Instant::now();
+                    if now < due {
+                        std::thread::sleep((due - now).min(POLL * 5));
+                        continue;
+                    }
+                    seed = seed
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1_442_695_040_888_963_407);
+                    let up = (seed >> 63) == 1;
+                    tenths = (tenths + if up { 1 } else { -1 }).clamp(150, 300);
+                    let value = format!("{}.{}", tenths / 10, tenths % 10);
+                    s.change(&id, Some(&value), &Map::new());
+                    n += 1;
+                }
+            }));
+        }
         if let Some(noise) = scenario
             .noise
             .filter(|n| n.changes_per_sec > 0 && n.entity_count > 0)

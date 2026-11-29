@@ -5,11 +5,12 @@
 pub mod host;
 #[cfg(feature = "winit")]
 pub mod input;
+pub mod redraw;
 pub mod shell;
 pub mod state;
 pub mod touch_lock;
 pub mod touch_ui;
 
-pub use host::{Host, SetPinError};
+pub use host::{DevicePrefs, Host, SetPinError};
 pub use shell::{Key, Modifiers, Scene, Shell, UiState};
 pub use state::AppState;

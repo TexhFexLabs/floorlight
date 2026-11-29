@@ -3,6 +3,7 @@
 pub mod anim;
 pub mod camera;
 pub mod gpu;
+pub mod heat;
 pub mod limits;
 pub mod mem;
 #[cfg(feature = "offscreen")]

@@ -140,9 +140,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the hub, which serves it as an installable PWA (P3.3.3). `?stats=1` shows the frame-time
   p95 and the graphics API for device tests (P3.3.4). Remote-access guide for Tailscale and
   Caddy (P3.3.5). `cargo xtask mock-ha` runs a mock Home Assistant for manual tests.
+- Phase 4, overlays (WP4.1): an overlay framework in `floorlight-ui::overlay` (projected
+  anchors at constant screen size, distance fade, priority collision with a 4 px hysteresis,
+  marker density None / Important / All as a device preference) (P4.1.1); a redraw policy
+  that draws only for visible bindings and refreshes numbers at most once per second, with
+  the `idle-live` bench and a report-only `tap_to_confirmed_p95_ms` (P4.1.2); room labels and
+  climate badges with temperature, humidity, CO₂ and further values, edited in a new room
+  form (P4.1.3); a per-floor heatmap of temperature, humidity or CO₂ with a legend (P4.1.4).
 
 ### Fixed
 
+- The render tests share one headless GPU context per test binary: parallel device
+  creation and teardown crashed the `pipelines` binary with SIGSEGV on lavapipe CI.
 - Phase 3 review (I1–I7): an admin can no longer redirect the stored HA token with a new
   URL; house revisions are unique across hub restarts; a lost save no longer blocks the
   editor; the save on window close survives a busy I/O loop; a stalled client gets the

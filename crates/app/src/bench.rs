@@ -8,6 +8,8 @@
 //! - `startup`: exit after the first frame.
 //! - `idle`: no input for [`IDLE_SECS`] while the mock HA sends noise on unbound
 //!   entities; reports frames drawn (must be 0) and CPU use.
+//! - `idle-live`: `idle` with the house's overlays and one live sensor on a visible
+//!   climate badge (P4.1.2); reports frames per second (≤ 1) and CPU use.
 //! - `orbit`: [`ORBIT_SECS`] of continuous orbit at 1 px/ms.
 //! - `toggle`: [`TAPS`] taps on the first lamp, [`TAP_INTERVAL_MS`] apart.
 
@@ -21,6 +23,7 @@ use floorlight_render::{
     GpuContext, GpuOptions, OFFSCREEN_FORMAT, Palette, Renderer, object_instances,
 };
 use floorlight_ui::Gesture;
+use floorlight_ui::overlay::{OVERLAY_MAX_DIST_M, OverlaySet, OverlayView};
 use glam::Vec2;
 
 use crate::args::BenchScenario;
@@ -28,6 +31,8 @@ use crate::mem::{cpu_time_ms, rss_bytes};
 use floorlight_ui::app::AppState;
 
 pub const IDLE_SECS: u64 = 60;
+/// `idle-live` looks at the first overlay from this far away.
+pub const IDLE_LIVE_DISTANCE_M: f32 = 8.0;
 pub const ORBIT_SECS: u64 = 10;
 pub const TAPS: u32 = 100;
 pub const TAP_INTERVAL_MS: u64 = 300;
@@ -233,6 +238,62 @@ pub fn run_bench(
                 .map(|(a, b)| ((b.saturating_sub(a)) as f64 / wall_ms * 100.0) as f32);
             frame_count += idle_frames;
         }
+        BenchScenario::IdleLive => {
+            let mut overlays = OverlaySet::from_house(house, &state.registry);
+            state.bind_overlays(&overlays);
+            // look at the first overlay from close by, so it is on screen and in range
+            if let Some((_, w)) = overlays.iter().find(|(_, w)| !w.entities().is_empty()) {
+                let pose = state.camera.pose();
+                state.camera.set_pose(floorlight_render::CameraPose {
+                    target: w.anchor(),
+                    distance: IDLE_LIVE_DISTANCE_M,
+                    ..pose
+                });
+            }
+            let prefs = floorlight_ui::app::DevicePrefs::default();
+            let mut layout = |state: &mut AppState| {
+                overlays.update(
+                    &state.camera,
+                    viewport,
+                    OverlayView {
+                        replica: &state.replica,
+                        density: prefs.marker_density,
+                        active_floor: state.active_floor(),
+                        exploded: state.exploded(),
+                        max_dist: OVERLAY_MAX_DIST_M,
+                        label_dist: prefs.room_label_dist_m,
+                    },
+                );
+                state.overlays_shown(&overlays);
+            };
+            off.draw(state, now_ms(), 16.0);
+            layout(state);
+            let cpu0 = cpu_time_ms();
+            let t0 = Instant::now();
+            let mut idle_frames = 0;
+            while t0.elapsed() < timing.idle {
+                let mut wait = timing.idle.saturating_sub(t0.elapsed());
+                if let Some(due) = state.next_wake_ms() {
+                    wait = wait.min(Duration::from_millis(due.saturating_sub(now_ms())));
+                }
+                waker.wait(wait);
+                let mut draw = state.on_server_msgs(client, now_ms());
+                draw |= state.policy.take_due(now_ms());
+                if draw {
+                    let (ms, _) = off.draw(state, now_ms(), 16.0);
+                    layout(state);
+                    frames.record_ms(ms);
+                    idle_frames += 1;
+                }
+            }
+            let wall_s = t0.elapsed().as_secs_f64();
+            report.idle_frames = Some(idle_frames);
+            report.frames_per_s = Some((idle_frames as f64 / wall_s) as f32);
+            report.cpu_percent = cpu0
+                .zip(cpu_time_ms())
+                .map(|(a, b)| ((b.saturating_sub(a)) as f64 / (wall_s * 1000.0) * 100.0) as f32);
+            frame_count += idle_frames;
+        }
         BenchScenario::Orbit => {
             frames.reset();
             let t0 = Instant::now();
@@ -254,11 +315,15 @@ pub fn run_bench(
         }
         BenchScenario::Toggle => {
             let lamp = first_lamp_centre(house).ok_or("the house has no lamp to tap")?;
+            let mut confirm: Option<(floorlight_protocol::EntityRef, std::sync::Arc<str>)> = None;
             for n in 0..timing.taps {
                 let due = Instant::now() + timing.tap_interval;
                 let tap = project(state.camera.view_proj(viewport), lamp, viewport)
                     .ok_or("the lamp is behind the camera")?;
-                probe.mark_input(now_us());
+                let tapped_us = now_us();
+                probe.mark_input(tapped_us);
+                // the previous tap was never confirmed before this one
+                probe.discard_confirm();
                 if state
                     .on_gesture(Gesture::Tap(tap), viewport, client, now_ms())
                     .redraw
@@ -267,6 +332,15 @@ pub fn run_bench(
                     frames.record_ms(ms);
                     frame_count += 1;
                     probe.on_present(now_us());
+                    // what the tap commanded: the optimistic state
+                    confirm = state.entity_at(tap, viewport).cloned().and_then(|e| {
+                        let s = state.replica.view(&e)?.state.clone();
+                        Some((e, s))
+                    });
+                    if confirm.is_some() {
+                        // from the tap, like input → present
+                        probe.mark_confirm(tapped_us);
+                    }
                 } else {
                     if n == 0 {
                         let hit = state.entity_at(tap, viewport).cloned();
@@ -291,11 +365,13 @@ pub fn run_bench(
                         frame_count += 1;
                         probe.on_present(now_us());
                     }
+                    check_confirm(state, &mut probe, confirm.as_ref(), now_us());
                 }
             }
             let p95 = |s: &FrameStats| (s.count() > 0).then(|| s.p95());
             report.input_to_present_p95_ms = p95(&probe.input_to_present);
             report.ws_to_present_p95_ms = p95(&probe.ws_to_present);
+            report.tap_to_confirmed_p95_ms = probe.confirmed_p95();
         }
     }
 
@@ -308,9 +384,35 @@ pub fn run_bench(
     Ok(report)
 }
 
+/// Records the tap → confirmed time once HA's state for the tapped entity is no longer
+/// pending: the commanded state counts, anything else (the outside flip thread took over)
+/// is discarded.
+fn check_confirm(
+    state: &AppState,
+    probe: &mut LatencyProbe,
+    tapped: Option<&(floorlight_protocol::EntityRef, std::sync::Arc<str>)>,
+    now_us: u64,
+) {
+    let Some((id, want)) = tapped else { return };
+    if !probe.awaits_confirm() {
+        return;
+    }
+    let Some(key) = state.replica.key_of(id) else {
+        return;
+    };
+    if state.replica.is_pending(key) {
+        return;
+    }
+    match state.replica.view(id) {
+        Some(v) if v.state == *want => probe.on_confirmed(now_us),
+        _ => probe.discard_confirm(),
+    }
+}
+
 pub fn scenario_name(s: BenchScenario) -> &'static str {
     match s {
         BenchScenario::Idle => "idle",
+        BenchScenario::IdleLive => "idle-live",
         BenchScenario::Orbit => "orbit",
         BenchScenario::Toggle => "toggle",
         BenchScenario::Startup => "startup",
@@ -381,7 +483,6 @@ mod tap_tests {
         let mut state = AppState::new(floorlight_render::OrbitCamera::framing(
             floorlight_ui::app::state::house_bounds(&house).unwrap(),
         ));
-        state.bind_house(&house);
         let objects = object_instances(&house, &Palette::blueprint_dark_placeholder());
         state.set_scene(&house, &objects);
         let vp = Vec2::new(1920.0, 1080.0);

@@ -3,6 +3,7 @@
 pub mod floors;
 pub mod gizmo;
 pub mod picker;
+pub mod room_form;
 pub mod symbols;
 pub mod tools;
 
@@ -55,6 +56,8 @@ pub struct Editor {
     pub snap_enabled: bool,
     /// A detected room waiting for its name.
     pub room_prompt: Option<RoomPrompt>,
+    /// The form of an existing room (P4.1.3).
+    pub room_form: Option<room_form::RoomForm>,
     /// Open wall ends of the last failed room detection, drawn in red.
     pub gaps: Vec<floorlight_house::NodeId>,
     /// Edits made through the editor's own widgets, for the shell to apply.
@@ -125,6 +128,7 @@ impl Editor {
             hover: None,
             snap_enabled: true,
             room_prompt: None,
+            room_form: None,
             gaps: Vec::new(),
             pending: Vec::new(),
             drag: None,
@@ -430,7 +434,16 @@ impl Editor {
             return;
         };
         self.gaps.clear();
-        match detect_room(f, self.plan.screen_to_floor(px, viewport)) {
+        let at = self.plan.screen_to_floor(px, viewport);
+        if let Some(r) = floorlight_house::rooms::room_at(f, at) {
+            self.room_form = Some(room_form::RoomForm {
+                floor: f.id.clone(),
+                room: r.id.clone(),
+                name: r.name.clone(),
+            });
+            return;
+        }
+        match detect_room(f, at) {
             Ok(boundary) => {
                 self.room_prompt = Some(RoomPrompt {
                     floor: f.id.clone(),

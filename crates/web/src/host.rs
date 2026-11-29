@@ -124,7 +124,6 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
     if let Some(pose) = home_pose(&house, 0) {
         state.camera.set_pose(pose);
     }
-    state.bind_house(&house);
     let server = Rc::new(server);
     let backend = if demo {
         Backend::Demo(MockCore::new(&house, rev))
@@ -175,6 +174,13 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
     Ok(())
 }
 
+/// The `localStorage` item that holds the viewer preferences (`k=v;k=v`).
+const PREFS_KEY: &str = "floorlight.prefs";
+
+fn local_storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok().flatten()
+}
+
 struct WebHost {
     window: Option<Arc<Window>>,
     egui: Option<egui_winit::State>,
@@ -210,6 +216,22 @@ impl Host for WebHost {
 
     fn unix_ms(&self) -> u64 {
         js_sys::Date::now() as u64
+    }
+
+    fn prefs(&mut self) -> floorlight_ui::app::DevicePrefs {
+        local_storage()
+            .and_then(|s| s.get_item(PREFS_KEY).ok().flatten())
+            .map(|t| floorlight_ui::app::DevicePrefs::parse_pairs(&t))
+            .unwrap_or_default()
+    }
+
+    fn set_prefs(&mut self, prefs: &floorlight_ui::app::DevicePrefs) {
+        // private windows may refuse storage: the preference then lasts for this page only
+        if let Some(s) = local_storage()
+            && let Err(e) = s.set_item(PREFS_KEY, &prefs.to_pairs())
+        {
+            console_error(&format!("cannot store the viewer preferences: {e:?}"));
+        }
     }
 
     /// A conflicting save becomes a download (P3.1.4).

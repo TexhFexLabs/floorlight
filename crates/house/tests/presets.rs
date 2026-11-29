@@ -247,3 +247,55 @@ fn transforming_a_strip_moves_its_points() {
     assert!(close(o.points[0], (2.0, 1.5)), "{:?}", o.points);
     assert!(close(o.points[1], (2.0, 3.5)), "{:?}", o.points);
 }
+
+/// P4.1.3: a room's climate sensors are bound through `SetEntity` too.
+#[test]
+fn room_climate_slots_bind_and_clear() {
+    use floorlight_house::edit::{ClimateSlot, EntityTarget};
+    let mut h = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+    let room = h.floors[0].rooms[0].id.clone();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    let set = |slot, e: Option<&str>| EditCommand::SetEntity {
+        floor: FloorId::from("eg"),
+        target: EntityTarget::RoomClimate(room.clone(), slot),
+        entity: e.map(|e| Entity(e.into())),
+    };
+    s.apply(&mut h, set(ClimateSlot::Temperature, Some("sensor.t")))
+        .unwrap();
+    s.apply(&mut h, set(ClimateSlot::Co2, Some("sensor.co2")))
+        .unwrap();
+    // an index past the end appends
+    s.apply(&mut h, set(ClimateSlot::Value(9), Some("sensor.p1")))
+        .unwrap();
+    s.apply(&mut h, set(ClimateSlot::Value(9), Some("sensor.p2")))
+        .unwrap();
+    s.apply(&mut h, set(ClimateSlot::Value(0), Some("sensor.p0")))
+        .unwrap();
+    let c = h.floors[0].rooms[0].climate.clone().unwrap();
+    assert_eq!(c.temperature.unwrap().0.as_ref(), "sensor.t");
+    assert_eq!(c.co2.unwrap().0.as_ref(), "sensor.co2");
+    let values: Vec<_> = c.values.iter().map(|e| e.0.as_ref()).collect();
+    assert_eq!(values, ["sensor.p0", "sensor.p2"]);
+    s.apply(&mut h, set(ClimateSlot::Value(0), None)).unwrap();
+    s.apply(&mut h, set(ClimateSlot::Value(0), None)).unwrap();
+    s.apply(&mut h, set(ClimateSlot::Temperature, None))
+        .unwrap();
+    s.apply(&mut h, set(ClimateSlot::Co2, None)).unwrap();
+    assert_eq!(
+        h.floors[0].rooms[0].climate, None,
+        "nothing bound: no climate"
+    );
+    s.undo(&mut h);
+    assert!(h.floors[0].rooms[0].climate.is_some());
+    assert!(
+        s.apply(
+            &mut h,
+            EditCommand::SetEntity {
+                floor: FloorId::from("eg"),
+                target: EntityTarget::RoomClimate("nope".into(), ClimateSlot::Humidity),
+                entity: None,
+            }
+        )
+        .is_err()
+    );
+}

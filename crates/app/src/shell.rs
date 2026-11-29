@@ -195,6 +195,27 @@ impl Host for NativeHost {
             .map_err(|e| SetPinError::Failed(e.to_string()))
     }
 
+    fn prefs(&mut self) -> floorlight_ui::app::DevicePrefs {
+        match crate::config::DeviceConfig::load(&self.opts.config_path) {
+            Ok(c) => c.prefs(),
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot read the viewer preferences");
+                Default::default()
+            }
+        }
+    }
+
+    fn set_prefs(&mut self, prefs: &floorlight_ui::app::DevicePrefs) {
+        use crate::config::DeviceConfig;
+        let saved = DeviceConfig::load(&self.opts.config_path).and_then(|mut c| {
+            c.set_prefs(prefs);
+            c.save(&self.opts.config_path)
+        });
+        if let Err(e) = saved {
+            tracing::warn!(error = %e, "cannot store the viewer preferences");
+        }
+    }
+
     fn host_ui(&mut self, ctx: &egui::Context, i18n: &I18n) {
         if let Some(p) = &mut self.opts.pairing
             && p.guard.is_none()

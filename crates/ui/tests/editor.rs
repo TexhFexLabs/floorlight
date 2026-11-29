@@ -212,3 +212,31 @@ fn touch_scope_allows_only_moving_and_assigning() {
     };
     assert!(e.apply(&mut h, assign).is_some());
 }
+
+/// P4.1.3: a double click inside an existing room opens its form, whose sensor buttons
+/// open the picker for that climate slot (sensors only).
+#[test]
+fn double_click_in_a_room_opens_its_climate_form() {
+    use floorlight_house::edit::{ClimateSlot, EntityTarget};
+    use floorlight_ui::editor::picker::{Target, accepts};
+    let mut h = house();
+    let mut e = Editor::new(&h, VP);
+    let px = e.plan.floor_to_screen(Vec2::new(2.5, 2.0), VP);
+    e.double_click_room(&h, px, VP);
+    assert!(e.room_prompt.is_none(), "no second room over the first");
+    let form = e.room_form.as_ref().expect("the room form");
+    assert_eq!(form.room.as_str(), "r1");
+    e.choose_climate(ClimateSlot::Co2);
+    let p = e.picker.as_ref().expect("the picker");
+    assert_eq!(
+        p.assign,
+        EntityTarget::RoomClimate("r1".into(), ClimateSlot::Co2)
+    );
+    assert_eq!(p.target, Target::Climate);
+    let ok = accepts(&p.target);
+    assert!(ok("sensor") && !ok("light") && !ok("binary_sensor"));
+    // clearing queues the edit
+    e.clear_climate(ClimateSlot::Co2);
+    let cmd = e.pending.pop().unwrap();
+    assert!(e.apply(&mut h, cmd).is_some());
+}

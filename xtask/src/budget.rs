@@ -32,6 +32,9 @@ pub struct VenueBudget {
     pub orbit_frame_p95_ms: Option<f32>,
     pub idle_frames: Option<u64>,
     pub idle_cpu_percent: Option<f32>,
+    /// `idle-live` (P4.1.2): frames per second and CPU with live traffic.
+    pub idle_live_frames_per_s: Option<f32>,
+    pub idle_live_cpu_percent: Option<f32>,
     pub rss_mb: Option<f32>,
     pub startup_ms: Option<f32>,
     /// `toggle-remote` input → present p95 may exceed the local `toggle` p95 by this much
@@ -87,6 +90,10 @@ fn metrics(r: &BenchReport, b: &VenueBudget) -> Vec<(&'static str, Option<f32>, 
                 r.ws_to_present_p95_ms,
                 b.ws_to_present_p95_ms,
             ));
+            // report only (review M11): the HA round trip is not floorlight's budget
+            if r.tap_to_confirmed_p95_ms.is_some() {
+                m.push(("tap_to_confirmed_p95_ms", r.tap_to_confirmed_p95_ms, None));
+            }
         }
         "orbit" => m.push(("frame_p95_ms", Some(r.frame_p95_ms), b.orbit_frame_p95_ms)),
         "idle" => {
@@ -96,6 +103,10 @@ fn metrics(r: &BenchReport, b: &VenueBudget) -> Vec<(&'static str, Option<f32>, 
                 b.idle_frames.map(|f| f as f32),
             ));
             m.push(("cpu_percent", r.cpu_percent, b.idle_cpu_percent));
+        }
+        "idle-live" => {
+            m.push(("frames_per_s", r.frames_per_s, b.idle_live_frames_per_s));
+            m.push(("cpu_percent", r.cpu_percent, b.idle_live_cpu_percent));
         }
         "startup" => m.push(("startup_ms", r.startup_ms, b.startup_ms)),
         _ => {}
@@ -110,6 +121,7 @@ fn noise_floor(metric: &str) -> f32 {
     match metric {
         "cpu_percent" => 0.5,
         "idle_frames" => 0.0,
+        "frames_per_s" => 0.2,
         "rss_mb" => 5.0,
         _ => 0.5, // milliseconds
     }
@@ -222,6 +234,9 @@ fn budgeted_scenarios(b: &VenueBudget) -> Vec<&'static str> {
     }
     if b.idle_frames.is_some() || b.idle_cpu_percent.is_some() {
         s.push("idle");
+    }
+    if b.idle_live_frames_per_s.is_some() || b.idle_live_cpu_percent.is_some() {
+        s.push("idle-live");
     }
     if b.startup_ms.is_some() {
         s.push("startup");
@@ -464,6 +479,45 @@ mod tests {
         assert!(rows.iter().all(|r| r.scenario != "toggle-remote"
             || r.metric != "input_to_present_p95_ms"
             || r.ok));
+    }
+
+    #[test]
+    fn idle_live_rows_and_report_only_confirm() {
+        let b = VenueBudget {
+            idle_live_frames_per_s: Some(1.0),
+            idle_live_cpu_percent: Some(2.0),
+            tap_to_present_p95_ms: Some(20.0),
+            ..VenueBudget::default()
+        };
+        let live = BenchReport {
+            scenario: "idle-live".into(),
+            frames_per_s: Some(0.9),
+            cpu_percent: Some(2.5),
+            ..orbit(1.0)
+        };
+        let rows = check(&b, &global(), &[live], None).unwrap();
+        let fps = rows.iter().find(|r| r.metric == "frames_per_s").unwrap();
+        assert_eq!((fps.limit, fps.ok), (Some(1.0), true));
+        let cpu = rows
+            .iter()
+            .find(|r| r.scenario == "idle-live" && r.metric == "cpu_percent")
+            .unwrap();
+        assert_eq!((cpu.limit, cpu.ok), (Some(2.0), false));
+        let toggle = BenchReport {
+            scenario: "toggle".into(),
+            input_to_present_p95_ms: Some(10.0),
+            tap_to_confirmed_p95_ms: Some(900.0),
+            ..orbit(1.0)
+        };
+        let rows = check(&b, &global(), &[toggle], None).unwrap();
+        let confirm = rows
+            .iter()
+            .find(|r| r.metric == "tap_to_confirmed_p95_ms")
+            .unwrap();
+        assert_eq!(confirm.limit, None, "report-only");
+        assert!(confirm.ok);
+        // a missing idle-live report fails where it has a budget
+        assert!(rows.iter().any(|r| r.scenario == "idle-live" && !r.ok));
     }
 
     #[test]

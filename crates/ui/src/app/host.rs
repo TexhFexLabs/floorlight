@@ -7,6 +7,89 @@
 use floorlight_house::import::Import;
 
 use crate::I18n;
+use crate::overlay::MarkerDensity;
+
+/// The default distance below which room labels show (plan Task 4.1.3).
+pub const ROOM_LABEL_DIST_M: f32 = 12.0;
+/// The range a device may choose for [`DevicePrefs::room_label_dist_m`].
+pub const ROOM_LABEL_DIST_RANGE_M: (f32, f32) = (4.0, 40.0);
+
+/// Viewer preferences of this device (native: `config.toml`; web: `localStorage`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct DevicePrefs {
+    pub marker_density: MarkerDensity,
+    pub room_label_dist_m: f32,
+    /// What the heatmap shows; `None` = off (P4.1.4).
+    pub heatmap: Option<floorlight_render::heat::HeatValue>,
+}
+
+impl Default for DevicePrefs {
+    fn default() -> Self {
+        Self {
+            marker_density: MarkerDensity::All,
+            room_label_dist_m: ROOM_LABEL_DIST_M,
+            heatmap: None,
+        }
+    }
+}
+
+impl DevicePrefs {
+    /// Reads `k=v;k=v` (the web client's storage format); unknown keys and bad values keep
+    /// their defaults.
+    pub fn parse_pairs(text: &str) -> Self {
+        let mut p = Self::default();
+        for (k, v) in text.split(';').filter_map(|kv| kv.split_once('=')) {
+            p.set(k.trim(), v.trim());
+        }
+        p
+    }
+
+    /// The inverse of [`DevicePrefs::parse_pairs`].
+    pub fn to_pairs(&self) -> String {
+        format!(
+            "marker_density={};room_label_distance_m={};heatmap={}",
+            self.marker_density.as_str(),
+            self.room_label_dist_m,
+            self.heatmap.map_or("none", |h| h.as_str())
+        )
+    }
+
+    /// Sets one preference from its stored spelling. Returns `false` if the key is unknown
+    /// or the value is invalid (the preference is unchanged then).
+    pub fn set(&mut self, key: &str, value: &str) -> bool {
+        match key {
+            "marker_density" => match MarkerDensity::parse(value) {
+                Some(d) => {
+                    self.marker_density = d;
+                    true
+                }
+                None => false,
+            },
+            "room_label_distance_m" => match value.parse::<f32>() {
+                Ok(d) if d.is_finite() => {
+                    let (lo, hi) = ROOM_LABEL_DIST_RANGE_M;
+                    self.room_label_dist_m = d.clamp(lo, hi);
+                    true
+                }
+                _ => false,
+            },
+            "heatmap" => match value {
+                "none" => {
+                    self.heatmap = None;
+                    true
+                }
+                v => match floorlight_render::heat::HeatValue::parse(v) {
+                    Some(h) => {
+                        self.heatmap = Some(h);
+                        true
+                    }
+                    None => false,
+                },
+            },
+            _ => false,
+        }
+    }
+}
 
 /// Why a new touch editor PIN was not stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,9 +162,44 @@ pub trait Host {
         ))
     }
 
+    /// This device's viewer preferences.
+    fn prefs(&mut self) -> DevicePrefs {
+        DevicePrefs::default()
+    }
+
+    /// Stores this device's viewer preferences. The default keeps them in memory only.
+    fn set_prefs(&mut self, prefs: &DevicePrefs) {
+        let _ = prefs;
+    }
+
     /// Dialogs the host owns (the client role's pairing, the kiosk file browser), drawn
     /// in the shell's 2D pass.
     fn host_ui(&mut self, ctx: &egui::Context, i18n: &I18n) {
         let _ = (ctx, i18n);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefs_round_trip_and_clamp() {
+        let p = DevicePrefs {
+            marker_density: MarkerDensity::Important,
+            room_label_dist_m: 8.5,
+            heatmap: Some(floorlight_render::heat::HeatValue::Co2),
+        };
+        assert_eq!(DevicePrefs::parse_pairs(&p.to_pairs()), p);
+        let off = DevicePrefs::default();
+        assert_eq!(DevicePrefs::parse_pairs(&off.to_pairs()), off);
+        let q = DevicePrefs::parse_pairs("room_label_distance_m=100;marker_density=bogus;x=1");
+        assert_eq!(q.room_label_dist_m, 40.0);
+        assert_eq!(q.marker_density, MarkerDensity::All);
+        assert_eq!(DevicePrefs::parse_pairs(""), DevicePrefs::default());
+        assert_eq!(
+            DevicePrefs::parse_pairs("room_label_distance_m=NaN").room_label_dist_m,
+            ROOM_LABEL_DIST_M
+        );
     }
 }

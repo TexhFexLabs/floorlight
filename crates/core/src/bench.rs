@@ -18,8 +18,16 @@ pub struct BenchReport {
     pub frame_p99_ms: f32,
     pub input_to_present_p95_ms: Option<f32>,
     pub ws_to_present_p95_ms: Option<f32>,
-    /// Frames drawn during the idle window (should be 0).
+    /// Frames drawn during the idle window (should be 0; `idle-live`: the throttled
+    /// refreshes of the visible live sensor).
     pub idle_frames: Option<u64>,
+    /// `idle-live`: frames per second over the idle window (P4.1.2).
+    #[serde(default)]
+    pub frames_per_s: Option<f32>,
+    /// `toggle`: tap → HA-confirmed state, including the hub and HA round trip. Report
+    /// only (review M11).
+    #[serde(default)]
+    pub tap_to_confirmed_p95_ms: Option<f32>,
     /// CPU use of the process during the measured window, in % of one core.
     pub cpu_percent: Option<f32>,
     pub rss_mb: f32,

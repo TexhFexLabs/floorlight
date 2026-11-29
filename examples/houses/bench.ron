@@ -1429,6 +1429,9 @@ House(
                         "n1_1",
                         "n0_1",
                     ],
+                    climate: Some(RoomClimate(
+                        temperature: Some(Entity("sensor.bench_live_temp")),
+                    )),
                 ),
                 Room(
                     id: "eg.r1_0",
