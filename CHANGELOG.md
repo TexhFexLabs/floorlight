@@ -171,6 +171,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Phase 4 review (C1, I1, I2, I4, M2, N1): the 24 h history no longer freezes after a gap
+  or a quiet sensor at startup (samples are clamped against the wall clock, not the newest
+  sample); artwork decoding refuses images over 4096 px per side and runs with a 64 MiB
+  limit; artwork is served for media players only (no camera or person pictures for
+  viewers); the dashboard sync no longer allocates or rewrites the scene bits on every
+  frame and wake; `capture-ha` also redacts addresses with ports, host paths and the
+  location; a non-ASCII UTC offset no longer panics the ISO 8601 parser.
 - The render tests share one headless GPU context per test binary: parallel device
   creation and teardown crashed the `pipelines` binary with SIGSEGV on lavapipe CI.
 - Phase 3 review (I1–I7): an admin can no longer redirect the stored HA token with a new
