@@ -276,3 +276,29 @@ fn dashboard_cadence_is_five_seconds() {
     p.set_visible(&id, Vis::OVERLAY, true);
     assert_eq!(p.on_change(&id, Some(&st("12")), 200), Redraw::At(1_000));
 }
+
+/// Review I2: the shell syncs the dashboard page on every frame and wake. While the page
+/// is open the scene is hidden, also after a floor switch; closing it brings the scene
+/// back.
+#[test]
+fn dashboard_page_hides_the_scene_until_closed() {
+    let house = bench();
+    let (mut app, s, c) = setup(&house, &[]);
+    s.send(change("light.bench_0", "on")).unwrap();
+    assert!(app.on_server_msgs(&c, 10), "the scene lamp is visible");
+    for _ in 0..3 {
+        app.dashboards_shown(false, 0);
+    }
+    app.dashboards_shown(true, 0);
+    app.set_active_floor(Some(0));
+    app.dashboards_shown(true, 0);
+    s.send(change("light.bench_0", "off")).unwrap();
+    assert!(
+        !app.on_server_msgs(&c, 20),
+        "hidden behind the dashboard page"
+    );
+    app.dashboards_shown(false, 0);
+    app.set_active_floor(None);
+    s.send(change("light.bench_0", "on")).unwrap();
+    assert!(app.on_server_msgs(&c, 30), "visible again");
+}

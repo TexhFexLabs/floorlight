@@ -65,6 +65,11 @@ pub struct AppState {
     /// What shows which entity, and whether it is visible (P4.1.2): only changes to
     /// visible bindings need a frame.
     pub policy: RedrawPolicy,
+    /// The dashboard page was closed at the last `dashboards_shown`: the scene bits are
+    /// current and need no rewrite (review I2).
+    dash_closed: bool,
+    /// Reused by `refresh_scene_visibility`.
+    scene_vis_buf: Vec<floorlight_render::views::FloorVisual>,
     /// Every entity the 3D scene shows (objects, opening contacts) with its floor.
     scene_floors: Vec<(EntityRef, usize)>,
     /// Bound entities whose view changed since the last frame.
@@ -250,6 +255,8 @@ impl AppState {
             camera,
             picks: PickSet::new(),
             policy: RedrawPolicy::new(),
+            dash_closed: true, // the app starts on the scene page
+            scene_vis_buf: Vec::new(),
             artwork_inbox: Vec::new(),
             scene_floors: Vec::new(),
             dirty: Vec::new(),
@@ -699,13 +706,19 @@ impl AppState {
     /// The scene's visibility bits follow the floor view: hidden floors are not visible,
     /// the exploded view shows every floor.
     fn refresh_scene_visibility(&mut self) {
-        let states = floorlight_render::views::floor_states(&self.floors, self.floor_view());
         self.policy.clear_visible(Vis::SCENE);
+        if !self.dash_closed {
+            // the dashboard page covers the scene; closing it refreshes the bits
+            return;
+        }
+        let mut states = std::mem::take(&mut self.scene_vis_buf);
+        floorlight_render::views::floor_states_into(&self.floors, self.floor_view(), &mut states);
         for (e, f) in &self.scene_floors {
             // floors not known yet (no `set_floors`): visible
             let on = states.get(*f).is_none_or(|v| v.visible);
             self.policy.set_visible(e, Vis::SCENE, on);
         }
+        self.scene_vis_buf = states;
     }
 
     /// Binds the entities of every overlay (P4.1.2); call when the set is rebuilt.
@@ -760,12 +773,21 @@ impl AppState {
     }
 
     /// Updates `Vis::DASHBOARD` visibility for the dashboard page (P4.4.3).
+    ///
+    /// The shell calls this on every frame and every wake. With the page closed only the
+    /// open → closed transition does work, so the steady path is allocation-free and
+    /// leaves the scene bits alone (review I2).
     pub fn dashboards_shown(&mut self, open: bool, selected: usize) {
-        self.policy.clear_visible(Vis::DASHBOARD);
         if !open {
-            self.refresh_scene_visibility();
+            if !self.dash_closed {
+                self.dash_closed = true;
+                self.policy.clear_visible(Vis::DASHBOARD);
+                self.refresh_scene_visibility();
+            }
             return;
         }
+        self.dash_closed = false;
+        self.policy.clear_visible(Vis::DASHBOARD);
         self.policy.clear_visible(Vis::SCENE);
         self.policy.clear_visible(Vis::OVERLAY);
         self.policy.clear_visible(Vis::HEAT);
