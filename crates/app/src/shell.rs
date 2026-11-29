@@ -1501,6 +1501,7 @@ fn draw_egui(
         None
     };
     let gpu_bytes = g.gpu.mem.total();
+    let background = g.renderer.palette().background;
     let mut panel_out = None;
     let EguiFrame {
         app,
@@ -1553,7 +1554,7 @@ fn draw_egui(
                 ui.floor_request = Some(Some(i));
             }
             if e.view == EditorView::Plan {
-                e.draw_plan(root, house, Vec2::new(vp.x, vp.y));
+                e.draw_plan(root, house, Vec2::new(vp.x, vp.y), background);
             }
         } else {
             if let Some(choice) =

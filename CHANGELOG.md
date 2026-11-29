@@ -125,6 +125,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SH3D report ignores settings elements and group children keep their level; the registry
   listing times out after 10 s and hides disabled entities; the viewer offers "Import …" and a
   kiosk import saves directly; the allocation test counts the upload staging as ours.
+- The editor's plan view shows doors and windows again: seen from above at full wall height
+  the lintel hid them, so the plan overlay now draws floor-plan symbols (a gap in the wall,
+  the door leaf with its swing arc, the window's glazing lines).
 - The ceiling outline was built from a random hash-map start, so the same house produced
   different (equivalent) mesh bytes; geometry is deterministic now.
 
