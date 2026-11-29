@@ -57,6 +57,9 @@ impl VenueBudget {
     }
 }
 
+/// Reads one measurement from a report.
+type Metric = fn(&BenchReport) -> Option<f32>;
+
 /// One line of the result table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
@@ -158,7 +161,7 @@ pub fn check(
         // (tap → present is optimistic; ws → present includes the hub hop)
         if r.scenario == "toggle-remote" {
             let local = reports.iter().find(|x| x.scenario == "toggle");
-            let pairs: [(&'static str, fn(&BenchReport) -> Option<f32>); 2] = [
+            let pairs: [(&'static str, Metric); 2] = [
                 ("input_to_present_p95_ms", |x| x.input_to_present_p95_ms),
                 ("ws_to_present_p95_ms", |x| x.ws_to_present_p95_ms),
             ];
