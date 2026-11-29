@@ -165,7 +165,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ✓ | ID | To-do | Size | Flags |
 |---|---|---|---|---|
 | ☑ | P5.1.1 | Glow, decal and cone | M | 👤 |
-| ☐ | P5.2.1 | Sun position | S |  |
+| ☑ | P5.2.1 | Sun position | S |  |
 | ☐ | P5.2.2 | Shadow map | L | 👤 🧪 |
 | ☐ | P5.3.1 | Theme files, dark/light, auto switch | M | 👤 |
 | ☐ | P5.3.2 | Quality presets | S |  |
