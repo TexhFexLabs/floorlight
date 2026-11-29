@@ -50,7 +50,13 @@ fn orbit_reports_shadow_frames_separately() {
         "orbit: {} frames, p95 {:.2} ms; {renders} shadow renders, p95 {:?} ms",
         report.frames, report.frame_p95_ms, report.shadow_frame_p95_ms
     );
-    assert!(renders >= 2, "the first frame and every 60th: {renders}");
+    // the first orbit frame and every 60th after it (slow adapters draw fewer than 60
+    // frames in this short run, so the count follows the frames, not the clock)
+    assert!(
+        (1..=report.frames / 60 + 1).contains(&renders),
+        "{renders} renders in {} frames",
+        report.frames
+    );
     assert!(report.shadow_frame_p95_ms.is_some());
     assert!(report.frames > renders);
 }
