@@ -26,7 +26,12 @@ pub struct HaEvents<'a> {
     pub snapshot_complete: bool,
     pub results: &'a [(CommandId, CommandOutcome)],
     pub state: Option<ConnectionState>,
+    /// HA events (P4.3.2); only [`FORWARDED_EVENTS`] reach the clients.
+    pub events: &'a [floorlight_protocol::HaEvent],
 }
+
+/// The HA event types the core forwards to its clients (the HydroNode profile, P4.3.2).
+pub const FORWARDED_EVENTS: [&str; 2] = ["hydronode_incident", "hydronode_analysis"];
 
 /// The core state shared by every client.
 #[derive(Debug)]
@@ -97,6 +102,11 @@ impl Core {
                 .collect();
             if !applied.is_empty() {
                 out.push(ServerMsg::EntityDelta(applied));
+            }
+        }
+        for e in ev.events {
+            if FORWARDED_EVENTS.contains(&&*e.event_type) {
+                out.push(ServerMsg::HaEvent(e.clone()));
             }
         }
         for (id, outcome) in ev.results {
@@ -269,7 +279,41 @@ mod tests {
             snapshot_complete,
             results,
             state,
+            events: &[],
         }
+    }
+
+    #[test]
+    fn only_whitelisted_events_are_forwarded() {
+        use floorlight_protocol::{AttrValue, HaEvent};
+        let mut c = Core::new();
+        let e = |t: &str| HaEvent {
+            event_type: t.into(),
+            time_s: 1.0,
+            data: AttrValue::Null,
+        };
+        let events = [
+            e("state_changed"),
+            e("hydronode_analysis"),
+            e("call_service"),
+            e("hydronode_incident"),
+        ];
+        let mut out = Vec::new();
+        c.on_ha(
+            HaEvents {
+                events: &events,
+                ..ev(&[], false, &[], None)
+            },
+            &mut out,
+        );
+        let types: Vec<&str> = out
+            .iter()
+            .filter_map(|m| match m {
+                ServerMsg::HaEvent(e) => Some(&*e.event_type),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(types, ["hydronode_analysis", "hydronode_incident"]);
     }
 
     fn connected_core() -> Core {

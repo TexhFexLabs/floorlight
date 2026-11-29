@@ -1,5 +1,7 @@
 //! Widget profiles (P4.3.1): device-specific extras on a station widget — a badge, an
-//! accent colour, importance and panel content. HydroNode registers in P4.3.2.
+//! accent colour, importance and panel content.
+
+pub mod hydronode;
 
 use floorlight_core::Replica;
 use floorlight_house::StationBinding;
@@ -60,9 +62,11 @@ pub struct ProfileRegistry {
 }
 
 impl ProfileRegistry {
-    /// The built-in profiles (none yet; HydroNode comes with P4.3.2).
+    /// The built-in profiles: HydroNode (P4.3.2).
     pub fn builtin() -> Self {
-        Self::default()
+        let mut r = Self::default();
+        r.register(Box::new(hydronode::HydroNode));
+        r
     }
 
     pub fn register(&mut self, p: Box<dyn WidgetProfile>) {

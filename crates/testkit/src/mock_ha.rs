@@ -50,6 +50,8 @@ struct Shared {
     http_routes: Mutex<BTreeMap<String, HttpRoute>>,
     /// Every HTTP request: path and `Authorization` header.
     http_requests: Mutex<Vec<(String, Option<String>)>>,
+    /// `subscribe_events` subscriptions: event type, subscription id, outbound queue.
+    event_subscribers: Mutex<Vec<(String, u64, Sender<String>)>>,
 }
 
 /// A scripted HTTP response.
@@ -216,6 +218,7 @@ impl MockHa {
             shutdown: AtomicBool::new(false),
             http_routes: Mutex::new(BTreeMap::new()),
             http_requests: Mutex::new(Vec::new()),
+            event_subscribers: Mutex::new(Vec::new()),
         });
 
         let mut threads = Vec::new();
@@ -324,6 +327,23 @@ impl MockHaHandle {
                 delay_ms,
             },
         );
+    }
+
+    /// Fires an HA event to every connection subscribed to `event_type`.
+    pub fn fire_event(&self, event_type: &str, data: Value) {
+        let fired = "2026-11-29T12:00:00.000000+00:00";
+        lock(&self.shared.event_subscribers).retain(|(ty, sub, tx)| {
+            ty != event_type
+                || tx
+                    .send(
+                        json!({"id": sub, "type": "event", "event": {
+                            "event_type": event_type, "data": data, "origin": "LOCAL",
+                            "time_fired": fired
+                        }})
+                        .to_string(),
+                    )
+                    .is_ok()
+        });
     }
 
     /// Every HTTP request so far: path and `Authorization` header.
@@ -655,6 +675,11 @@ fn handle(
             lock(&shared.subscribers).push((id, tx.clone()));
             let snapshot = shared.full_state();
             conn.send_json(json!({"id": id, "type": "event", "event": snapshot}));
+        }
+        "subscribe_events" => {
+            let ty = msg["event_type"].as_str().unwrap_or("").to_owned();
+            lock(&shared.event_subscribers).push((ty, id, tx.clone()));
+            conn.send_json(json!({"id": id, "type": "result", "success": true, "result": null}));
         }
         "get_config" => conn.send_json(json!({
             "id": id, "type": "result", "success": true,

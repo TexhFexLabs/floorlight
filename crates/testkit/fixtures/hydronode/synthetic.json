@@ -1,0 +1,33 @@
+{
+  "source": "synthetic, written from SPEC §16 (the public HydroNode integration README); replace or extend with fixtures captured from a real HA",
+  "states": [
+    {"entity_id": "sensor.garden_bme_temperature", "state": "18.4",
+     "attributes": {"friendly_name": "Garden BME Temperature", "device_class": "temperature", "unit_of_measurement": "°C"}},
+    {"entity_id": "sensor.garden_soil_moisture", "state": "31",
+     "attributes": {"friendly_name": "Garden Soil Moisture", "device_class": "moisture", "unit_of_measurement": "%"}},
+    {"entity_id": "sensor.garden_incidents_open", "state": "1",
+     "attributes": {"friendly_name": "Garden Incidents open", "incidents": [
+       {"sensor_name": "Soil", "channel": "moisture", "category": "dry_soil", "severity": "high",
+        "lifecycle": "open", "since": "2026-11-29T08:00:00+00:00", "last_seen": "2026-11-29T11:55:00+00:00",
+        "action_required": true}
+     ]}},
+    {"entity_id": "binary_sensor.garden_incident", "state": "on",
+     "attributes": {"friendly_name": "Garden Incident", "device_class": "problem"}},
+    {"entity_id": "sensor.garden_bme_analysis", "state": "warning",
+     "attributes": {"friendly_name": "Garden BME Analysis", "summary": "Air is fine, soil is drying out.",
+       "findings": ["Soil moisture fell below 35 % overnight."],
+       "recommendations": ["Water the bed this evening."],
+       "generated_at": "2026-11-29T11:00:00+00:00", "source": "local", "should_alert": false,
+       "environment_score": 71}},
+    {"entity_id": "sensor.garden_bme_air_quality_index", "state": "42",
+     "attributes": {"friendly_name": "Garden BME Air quality index", "band": "good", "limiting_pollutant": "pm25"}}
+  ],
+  "events": [
+    {"event_type": "hydronode_analysis", "data": {
+      "analysisId": "a-2", "stationId": "garden", "severity": "high",
+      "summary": "Soil is dry.", "findings": ["Soil moisture 28 %."],
+      "recommendations": ["Water now."],
+      "airQuality": {"value": 40, "band": "good", "limitingPollutant": "pm25"},
+      "environmentScore": 64}}
+  ]
+}

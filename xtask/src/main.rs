@@ -2,6 +2,7 @@
 
 mod bench;
 mod budget;
+mod capture;
 mod docker;
 mod gen_house;
 mod web;
@@ -14,7 +15,7 @@ fn main() -> ExitCode {
         None | Some("help" | "--help" | "-h") => {
             println!(
                 "usage: cargo xtask <command>\n\ncommands:\n  \
-                 bench            --scenario idle|orbit|toggle|startup --venue <v> [--house <ron>] [--size WxH] [--bin <path>] [--repeat <n>]\n  \
+                 bench            --scenario idle|idle-live|orbit|toggle|startup --venue <v> [--house <ron>] [--size WxH] [--bin <path>] [--repeat <n>]\n  \
                  budget-check     --venue <v> [--dir <reports>] [--baseline <dir>]\n  \
                  size-check       <binary>: release binary against the size budget\n  \
                  docker-test      run fmt, clippy and test in the Linux CI container (lavapipe)\n  \
@@ -22,10 +23,21 @@ fn main() -> ExitCode {
                  web-build        [--dev]: the browser client in dist/\n  \
                  web-size-check   dist/size.json against the 5 MiB first-load budget\n  \
                  mock-ha          [--house <ron>]: a mock Home Assistant for manual tests (prints URL and token)\n  \
+                 capture-ha       --out <file> [--entities <glob,…>] [--events <type,…>] [--minutes <n>]: redacted HA fixture (FLOORLIGHT_HA_URL)\n  \
                  help             show this message"
             );
             ExitCode::SUCCESS
         }
+        Some("capture-ha") => match capture::parse(args).and_then(|a| capture::capture(&a)) {
+            Ok(n) => {
+                println!("{n} states and events captured");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("capture-ha: {e}");
+                ExitCode::FAILURE
+            }
+        },
         Some("gen-bench-house") => match gen_house::write_bench_house(&repo_root()) {
             Ok(path) => {
                 println!("wrote {}", path.display());

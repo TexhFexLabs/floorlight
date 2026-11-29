@@ -15,6 +15,11 @@ serde = { workspace = true, features = ["std", "derive"] }
 serde_json = { workspace = true, features = ["std"] }
 toml = { workspace = true, features = ["std", "parse", "serde"] }
 flate2 = { workspace = true, features = ["zlib-rs"] }
+# `capture-ha` (P4.3.2): the app's own HA transport; all already in the tree
+floorlight-ha = { workspace = true, features = ["tokio"] }
+tokio = { workspace = true, features = ["rt", "time", "net"] }
+tokio-tungstenite = { workspace = true }
+futures-util = { workspace = true, features = ["sink"] }
 
 [lints]
 workspace = true

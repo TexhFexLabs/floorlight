@@ -2,6 +2,7 @@
 //!
 //! Test-only code: it may use threads, locks and blocking I/O freely.
 
+pub mod fixtures;
 pub mod mock_ha;
 pub mod mock_hub_client;
 pub mod scenario;

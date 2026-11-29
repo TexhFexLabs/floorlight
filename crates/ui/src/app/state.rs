@@ -862,6 +862,8 @@ impl AppState {
                 }
                 continue;
             }
+            // forwarded HA events are rare (HydroNode): the panel shows them at once
+            changed |= matches!(msg, ServerMsg::HaEvent(_));
             self.replica.apply(&msg, now_ms);
         }
         changed | self.collect_dirty(now_ms)

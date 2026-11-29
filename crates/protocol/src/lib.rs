@@ -4,7 +4,8 @@ pub mod entity;
 pub mod msg;
 
 pub use entity::{
-    AttrValue, Attributes, EntityDiff, EntityId, EntityRef, EntityState, SourceId, attr,
+    AttrValue, Attributes, EntityDiff, EntityId, EntityRef, EntityState, HaEvent, SourceId, attr,
+    attr_map,
 };
 pub use msg::{
     ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, DecodeError, DeviceId,
