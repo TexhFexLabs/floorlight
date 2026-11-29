@@ -14,6 +14,19 @@ pub struct Scenario {
     /// The recorder's answer to `history/history_during_period`: per entity, points of
     /// (Unix seconds, state) (P4.4.2).
     pub history: Vec<(String, Vec<(f64, String)>)>,
+    /// Users for `/auth/login_flow` (P6.2.1).
+    pub users: Vec<MockUser>,
+    /// Lifetime of access tokens the login flow issues (seconds).
+    pub access_ttl_s: u64,
+}
+
+/// A Home Assistant user for the login flow (P6.2.1).
+#[derive(Debug, Clone)]
+pub struct MockUser {
+    pub username: String,
+    pub password: String,
+    /// A TOTP-like code the MFA step asks for.
+    pub mfa_code: Option<String>,
 }
 
 impl Default for Scenario {
@@ -25,6 +38,8 @@ impl Default for Scenario {
             faults: Faults::default(),
             noise: None,
             history: Vec::new(),
+            users: Vec::new(),
+            access_ttl_s: 1800,
         }
     }
 }

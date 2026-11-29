@@ -7,6 +7,7 @@ pub mod bundle;
 pub mod config;
 pub mod credentials;
 pub mod file_browser;
+pub mod ha_auth;
 pub mod history_host;
 pub mod house_host;
 pub mod hub_cli;

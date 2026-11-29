@@ -3,6 +3,7 @@
 pub mod backoff;
 pub mod client;
 pub mod compressed;
+pub mod login;
 pub mod time;
 #[cfg(feature = "tokio")]
 pub mod tokio_transport;

@@ -55,6 +55,23 @@ struct Shared {
     /// The canned recorder history and the history requests seen (entity ids).
     history: Vec<(String, Vec<(f64, String)>)>,
     history_requests: Mutex<Vec<Vec<String>>>,
+    /// The login flow (P6.2.1).
+    auth: Mutex<AuthState>,
+    users: Vec<crate::scenario::MockUser>,
+    access_ttl_s: u64,
+}
+
+/// Login flows, codes and tokens the mock issued (P6.2.1).
+#[derive(Default)]
+struct AuthState {
+    next: u64,
+    /// flow id → (user index once known, waiting for the MFA code)
+    flows: BTreeMap<String, (Option<usize>, bool)>,
+    codes: BTreeMap<String, usize>,
+    access: Vec<String>,
+    refresh: Vec<String>,
+    /// `grant_type` of every `/auth/token` request.
+    token_requests: Vec<String>,
 }
 
 /// A scripted HTTP response.
@@ -224,6 +241,9 @@ impl MockHa {
             event_subscribers: Mutex::new(Vec::new()),
             history: scenario.history,
             history_requests: Mutex::new(Vec::new()),
+            auth: Mutex::new(AuthState::default()),
+            users: scenario.users,
+            access_ttl_s: scenario.access_ttl_s,
         });
 
         let mut threads = Vec::new();
@@ -389,6 +409,21 @@ impl MockHaHandle {
     /// The token the mock accepts.
     pub fn token(&self) -> &str {
         &self.shared.token
+    }
+
+    /// Revokes every refresh token the login flow issued (P6.2.1).
+    pub fn revoke_refresh_tokens(&self) {
+        lock(&self.shared.auth).refresh.clear();
+    }
+
+    /// The `grant_type` of every `/auth/token` request so far.
+    pub fn token_requests(&self) -> Vec<String> {
+        lock(&self.shared.auth).token_requests.clone()
+    }
+
+    /// The access tokens the login flow issued, oldest first.
+    pub fn issued_access_tokens(&self) -> Vec<String> {
+        lock(&self.shared.auth).access.clone()
     }
 }
 
@@ -597,7 +632,12 @@ fn serve(mut stream: Stream, shared: &Arc<Shared>) {
         .to_ascii_lowercase()
         .contains("upgrade: websocket");
     if !upgrade {
-        serve_http(stream, &head, shared);
+        let text = String::from_utf8_lossy(&head);
+        if text.starts_with("POST /auth/") {
+            serve_auth(stream, head, shared);
+        } else {
+            serve_http(stream, &head, shared);
+        }
         return;
     }
     let stream = Replay {
@@ -663,7 +703,9 @@ fn handle(
     let ty = msg["type"].as_str().unwrap_or("");
     let id = msg["id"].as_u64();
     if ty == "auth" {
-        if !shared.faults.bad_auth && msg["access_token"].as_str() == Some(shared.token.as_str()) {
+        let given = msg["access_token"].as_str().unwrap_or("");
+        let issued = lock(&shared.auth).access.iter().any(|t| t == given);
+        if !shared.faults.bad_auth && (given == shared.token || issued) {
             *authed = true;
             conn.send_json(json!({"type": "auth_ok", "ha_version": shared.ha_version}));
         } else {
@@ -819,4 +861,146 @@ fn call_service(id: u64, msg: &Value, shared: &Shared, conn: &mut Conn, rx: &Rec
     // Like HA: the state change reaches subscribers before the service result.
     drain(conn, rx);
     conn.send_json(json!({"id": id, "type": "result", "success": true, "result": {"context": {"id": "01MOCK"}}}));
+}
+
+/// `/auth/login_flow`, `/auth/login_flow/<id>` and `/auth/token` (P6.2.1), shaped like
+/// Home Assistant's answers.
+fn serve_auth(mut stream: Stream, mut head: Vec<u8>, shared: &Shared) {
+    use std::io::{Read, Write};
+    let end = head
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map_or(head.len(), |p| p + 4);
+    let text = String::from_utf8_lossy(&head[..end]).into_owned();
+    let path = text.split_whitespace().nth(1).unwrap_or("").to_owned();
+    let len: usize = text
+        .lines()
+        .find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim()
+                .eq_ignore_ascii_case("content-length")
+                .then(|| v.trim().parse().ok())?
+        })
+        .unwrap_or(0)
+        .min(64 * 1024);
+    let mut buf = [0u8; 1024];
+    while head.len() < end + len {
+        match stream.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => head.extend_from_slice(&buf[..n]),
+        }
+    }
+    let body = String::from_utf8_lossy(&head[end..(end + len).min(head.len())]).into_owned();
+    let json_body: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+    let (status, reply) = auth_reply(shared, &path, &body, &json_body);
+    let reply = reply.to_string();
+    let reason = if status == 200 { "OK" } else { "Bad Request" };
+    let out = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+        reply.len()
+    );
+    let _ = stream.write_all(out.as_bytes());
+    let _ = stream.flush();
+}
+
+fn form_value<'a>(body: &'a str, key: &str) -> Option<&'a str> {
+    body.split('&').find_map(|kv| {
+        let (k, v) = kv.split_once('=')?;
+        (k == key).then_some(v)
+    })
+}
+
+fn auth_reply(shared: &Shared, path: &str, body: &str, json_body: &Value) -> (u16, Value) {
+    let mut a = lock(&shared.auth);
+    if path == "/auth/login_flow" {
+        a.next += 1;
+        let id = format!("flow{}", a.next);
+        a.flows.insert(id.clone(), (None, false));
+        return (
+            200,
+            json!({"type": "form", "flow_id": id, "handler": ["homeassistant", null], "step_id": "init",
+                   "data_schema": [{"name": "username", "type": "string"}, {"name": "password", "type": "string"}],
+                   "errors": {}}),
+        );
+    }
+    if let Some(id) = path.strip_prefix("/auth/login_flow/") {
+        let Some(&(user, mfa)) = a.flows.get(id) else {
+            return (400, json!({"message": "Invalid flow specified"}));
+        };
+        let form = |step: &str, err: Option<&str>| {
+            json!({"type": "form", "flow_id": id, "step_id": step, "data_schema": [],
+                   "errors": err.map_or_else(|| json!({}), |e| json!({"base": e})),
+                   "description_placeholders": {"mfa_module_name": "Authenticator app"}})
+        };
+        let finish = |a: &mut AuthState, u: usize| {
+            a.next += 1;
+            let code = format!("code{}", a.next);
+            a.codes.insert(code.clone(), u);
+            a.flows.remove(id);
+            json!({"type": "create_entry", "flow_id": id, "version": 1, "result": code})
+        };
+        if mfa {
+            let u = user.unwrap_or(0);
+            let ok = shared.users[u].mfa_code.as_deref() == json_body["code"].as_str();
+            return if ok {
+                (200, finish(&mut a, u))
+            } else {
+                (200, form("mfa", Some("invalid_code")))
+            };
+        }
+        let found = shared.users.iter().position(|u| {
+            Some(u.username.as_str()) == json_body["username"].as_str()
+                && Some(u.password.as_str()) == json_body["password"].as_str()
+        });
+        return match found {
+            None => (200, form("init", Some("invalid_auth"))),
+            Some(u) if shared.users[u].mfa_code.is_some() => {
+                a.flows.insert(id.to_owned(), (Some(u), true));
+                (200, form("mfa", None))
+            }
+            Some(u) => (200, finish(&mut a, u)),
+        };
+    }
+    if path == "/auth/token" {
+        let grant = form_value(body, "grant_type").unwrap_or("").to_owned();
+        a.token_requests.push(grant.clone());
+        let ttl = shared.access_ttl_s;
+        a.next += 1;
+        let n = a.next;
+        match grant.as_str() {
+            "authorization_code" => {
+                let code = form_value(body, "code").unwrap_or("");
+                if a.codes.remove(code).is_none() {
+                    return (
+                        400,
+                        json!({"error": "invalid_request", "error_description": "Invalid code"}),
+                    );
+                }
+                let (access, refresh) = (format!("acc{n}"), format!("ref{n}"));
+                a.access.push(access.clone());
+                a.refresh.push(refresh.clone());
+                return (
+                    200,
+                    json!({"access_token": access, "token_type": "Bearer", "refresh_token": refresh, "expires_in": ttl}),
+                );
+            }
+            "refresh_token" => {
+                let r = form_value(body, "refresh_token").unwrap_or("");
+                if !a.refresh.iter().any(|t| t == r) {
+                    return (
+                        400,
+                        json!({"error": "invalid_grant", "error_description": "Invalid refresh token"}),
+                    );
+                }
+                let access = format!("acc{n}");
+                a.access.push(access.clone());
+                return (
+                    200,
+                    json!({"access_token": access, "token_type": "Bearer", "expires_in": ttl}),
+                );
+            }
+            _ => return (400, json!({"error": "unsupported_grant_type"})),
+        }
+    }
+    (404, json!({}))
 }
