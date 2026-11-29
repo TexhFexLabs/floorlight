@@ -10,6 +10,7 @@ pub mod i18n;
 pub mod overlay;
 pub mod panel;
 pub mod panels;
+pub mod profiles;
 
 pub use devices::{DeviceKind, DeviceRegistry, PanelCtx};
 pub use fluent_bundle::FluentArgs;

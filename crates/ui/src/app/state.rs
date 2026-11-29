@@ -1779,6 +1779,7 @@ mod tests {
             id: EntityRef::new(SourceId(0), "light.a"),
             name: "A".into(),
             device: None,
+            device_id: None,
         }];
         // an answer to an older request is ignored
         s.send(ServerMsg::EntityList {

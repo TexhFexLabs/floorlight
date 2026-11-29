@@ -178,6 +178,7 @@ impl Core {
                             _ => id.id.as_str().into(),
                         },
                         device: None,
+                        device_id: None,
                     })
                     .collect();
                 (ListSource::States, list)
@@ -478,6 +479,7 @@ mod tests {
             id: r("light.a"),
             name: "Ceiling".into(),
             device: Some("Hue".into()),
+            device_id: None,
         };
         let mut out = Vec::new();
         c.on_entity_list(1, Ok(vec![info.clone()]), &mut out);

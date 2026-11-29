@@ -4,6 +4,7 @@ pub mod floors;
 pub mod gizmo;
 pub mod picker;
 pub mod room_form;
+pub mod station_form;
 pub mod symbols;
 pub mod tools;
 
@@ -58,6 +59,8 @@ pub struct Editor {
     pub room_prompt: Option<RoomPrompt>,
     /// The form of an existing room (P4.1.3).
     pub room_form: Option<room_form::RoomForm>,
+    /// The "Bind station" form (P4.3.1).
+    pub station_form: Option<station_form::StationForm>,
     /// Open wall ends of the last failed room detection, drawn in red.
     pub gaps: Vec<floorlight_house::NodeId>,
     /// Edits made through the editor's own widgets, for the shell to apply.
@@ -129,6 +132,7 @@ impl Editor {
             snap_enabled: true,
             room_prompt: None,
             room_form: None,
+            station_form: None,
             gaps: Vec::new(),
             pending: Vec::new(),
             drag: None,

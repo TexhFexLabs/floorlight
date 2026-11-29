@@ -2,7 +2,7 @@
 //! the domains the target accepts; prefix matches first.
 
 use floorlight_house::{LampKind, ObjectKind, SensorKind};
-use floorlight_protocol::EntityInfo;
+use floorlight_protocol::{EntityInfo, EntityRef};
 
 /// The most results shown.
 pub const MAX_RESULTS: usize = 50;
@@ -175,4 +175,30 @@ impl super::Editor {
             self.picker = None;
         }
     }
+}
+
+/// The devices in a registry list (id, name), sorted by name. Empty for the state-list
+/// fallback, which has no device ids: the station form then offers a manual list (P4.3.1).
+pub fn station_devices(list: &[EntityInfo]) -> Vec<(Box<str>, Box<str>)> {
+    let mut out: Vec<(Box<str>, Box<str>)> = Vec::new();
+    for e in list {
+        if let Some(d) = &e.device_id
+            && !out.iter().any(|(id, _)| id == d)
+        {
+            let name = e.device.clone().unwrap_or_else(|| d.clone());
+            out.push((d.clone(), name));
+        }
+    }
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    out
+}
+
+/// Every entity of device `device_id`, sorted by name.
+pub fn station_entities(list: &[EntityInfo], device_id: &str) -> Vec<EntityRef> {
+    let mut of: Vec<&EntityInfo> = list
+        .iter()
+        .filter(|e| e.device_id.as_deref() == Some(device_id))
+        .collect();
+    of.sort_by(|a, b| a.name.cmp(&b.name));
+    of.into_iter().map(|e| e.id.clone()).collect()
 }

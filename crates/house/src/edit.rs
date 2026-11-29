@@ -95,6 +95,12 @@ pub enum EditCommand {
         id: ObjectId,
         visibility: crate::model::OverlayVisibility,
     },
+    /// A station object's binding (P4.3.1); `None` unbinds it.
+    SetStation {
+        floor: FloorId,
+        id: ObjectId,
+        binding: Option<crate::model::StationBinding>,
+    },
     /// The polyline of an LED strip.
     SetObjectPoints {
         floor: FloorId,
@@ -334,6 +340,7 @@ pub fn library() -> Vec<ObjectKind> {
             SensorKind::Contact,
             SensorKind::Presence,
             SensorKind::Generic,
+            SensorKind::Station,
         ]
         .map(ObjectKind::Sensor),
     );
@@ -371,6 +378,7 @@ pub fn new_object(
             device: None,
             points: Vec::new(),
             remote: None,
+            station: None,
         };
     };
     let ceiling = floor.height;
@@ -417,6 +425,7 @@ pub fn new_object(
         device: None,
         points,
         remote: None,
+        station: None,
     }
 }
 
@@ -469,7 +478,8 @@ impl EditCommand {
             | Self::DeleteObject { floor, .. }
             | Self::SetObjectPoints { floor, .. }
             | Self::SetEntity { floor, .. }
-            | Self::SetOverlay { floor, .. } => {
+            | Self::SetOverlay { floor, .. }
+            | Self::SetStation { floor, .. } => {
                 if !out.contains(floor) {
                     out.push(floor.clone());
                 }
@@ -634,6 +644,9 @@ impl EditCommand {
             }
             Self::SetObjectPoints { floor, id, points } => {
                 object_mut(floor_mut(house, floor)?, id)?.points = points.clone();
+            }
+            Self::SetStation { floor, id, binding } => {
+                object_mut(floor_mut(house, floor)?, id)?.station = binding.clone();
             }
             Self::SetOverlay {
                 floor,

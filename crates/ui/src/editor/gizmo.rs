@@ -276,6 +276,7 @@ pub fn kind_key(kind: &floorlight_house::ObjectKind) -> String {
             SensorKind::Contact => "obj-sensor-contact",
             SensorKind::Presence => "obj-sensor-presence",
             SensorKind::Generic => "obj-sensor-generic",
+            SensorKind::Station => "obj-sensor-station",
         }
         .into(),
     }
@@ -324,6 +325,12 @@ impl Editor {
         let (id, form) = self.object_form.as_mut().expect("set above");
         let (mut commit, mut delete, mut redraw, mut choose) = (false, false, false, false);
         let mut choose_remote = false;
+        let mut bind_station = false;
+        let is_station = matches!(
+            o.kind,
+            floorlight_house::ObjectKind::Sensor(floorlight_house::SensorKind::Station)
+        );
+        let station = o.station.clone();
         let entity = o.entity.as_ref().map(|e| e.0.to_string());
         let is_media = o
             .entity
@@ -382,6 +389,9 @@ impl Editor {
                         ui.radio_value(&mut new_visibility, v, i18n.t(key));
                     }
                 });
+                if is_station {
+                    bind_station = ui.button(i18n.t("station-bind")).clicked();
+                }
                 if is_media {
                     ui.horizontal(|ui| {
                         ui.label(i18n.t("editor-remote"));
@@ -412,6 +422,11 @@ impl Editor {
                 id: id.clone(),
                 visibility: new_visibility,
             });
+        }
+        if bind_station {
+            let id = id.clone();
+            self.open_station_form(floor, id, station);
+            return;
         }
         if choose_remote {
             let assign = floorlight_house::edit::EntityTarget::ObjectRemote(id.clone());

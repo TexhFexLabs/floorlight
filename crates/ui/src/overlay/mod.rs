@@ -13,6 +13,7 @@ pub mod format;
 pub mod layout;
 pub mod media;
 pub mod room;
+pub mod station;
 
 use std::collections::HashMap;
 
@@ -194,6 +195,24 @@ impl OverlaySet {
                 }) {
                     widgets.push(Box::new(b));
                 }
+            }
+        }
+        // station widgets (P4.3.1), indoors or outdoors
+        let profiles = std::sync::Arc::new(crate::profiles::ProfileRegistry::builtin());
+        for (fi, f) in house.floors.iter().enumerate() {
+            for o in &f.objects {
+                let Some(b) = &o.station else { continue };
+                if b.shown.is_empty() {
+                    continue;
+                }
+                let top = f.elevation + o.pos.2 + o.size.2 + MEDIA_CARD_LIFT_M;
+                widgets.push(Box::new(station::StationWidget::new(
+                    Vec3::new(o.pos.0, o.pos.1, top),
+                    fi,
+                    o.id.clone(),
+                    b.clone(),
+                    profiles.clone(),
+                )));
             }
         }
         // media cards above media players (P4.2.1)

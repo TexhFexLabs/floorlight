@@ -103,6 +103,7 @@ impl MockCore {
                         id: id.clone(),
                         name: id.id.as_str().into(),
                         device: None,
+                        device_id: None,
                     })
                     .collect(),
             }],

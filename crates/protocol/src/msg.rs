@@ -247,6 +247,9 @@ pub struct EntityInfo {
     pub name: Box<str>,
     /// The device name, if known.
     pub device: Option<Box<str>>,
+    /// The HA device id (registry only; `None` on the state-list fallback). A station
+    /// widget binds every entity of one device (P4.3.1).
+    pub device_id: Option<Box<str>>,
 }
 
 /// Client → core/hub. `Hello` is frozen like [`ServerMsg::Hello`].

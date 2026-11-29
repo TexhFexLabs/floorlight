@@ -1837,6 +1837,7 @@ fn draw_egui(
             }
             e.show_room_prompt(root.ctx(), &ui.i18n);
             e.show_room_form(root.ctx(), &ui.i18n, house);
+            e.show_station_form(root.ctx(), &ui.i18n, app.entities());
             e.show_opening_form(root.ctx(), &ui.i18n, house);
             e.show_floors(root.ctx(), &ui.i18n, house);
             e.show_library(root.ctx(), &ui.i18n);
@@ -1898,7 +1899,27 @@ fn draw_egui(
                 ui.notice = None;
             }
         }
-        if let Some(panel) = &mut ui.panel {
+        // a station has no single entity: its own panel (P4.3.1)
+        let station = ui.panel.as_ref().and_then(|p| {
+            house
+                .floors
+                .iter()
+                .flat_map(|f| &f.objects)
+                .find(|o| o.id == p.object)
+                .and_then(|o| o.station.as_ref())
+        });
+        if let Some(b) = station {
+            let profiles = crate::profiles::ProfileRegistry::builtin();
+            if crate::overlay::station::station_panel(
+                root.ctx(),
+                &ui.i18n,
+                &app.replica,
+                b,
+                &profiles,
+            ) {
+                ui.panel = None;
+            }
+        } else if let Some(panel) = &mut ui.panel {
             let size = root.max_rect().size();
             let remote = house
                 .floors

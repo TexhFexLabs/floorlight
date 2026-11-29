@@ -164,11 +164,13 @@ fn registry_infos(
                     let name = str_of(e, "name")
                         .or_else(|| str_of(e, "original_name"))
                         .unwrap_or_else(|| id.clone());
-                    let device = str_of(e, "device_id").and_then(|d| device_name(&d));
+                    let device_id = str_of(e, "device_id");
+                    let device = device_id.as_deref().and_then(device_name);
                     Some(EntityInfo {
                         id: EntityRef::new(source, &id),
                         name: name.into(),
                         device: device.map(Into::into),
+                        device_id: device_id.map(Into::into),
                     })
                 })
                 .collect()
@@ -784,6 +786,34 @@ mod tests {
         assert_eq!(list[0].device.as_deref(), Some("Living hue"));
         assert_eq!(&*list[1].name, "Coffee");
         assert_eq!(list[1].device, None);
+    }
+
+    /// P4.3.1: a station binds to a device, so the list carries the device id.
+    #[test]
+    fn registry_carries_device_ids() {
+        let mut c = connected(0);
+        let (ents, devs) = registry_req(&mut c);
+        text(
+            &mut c,
+            json!({"id":devs,"type":"result","success":true,"result":[
+                {"id":"dev1","name":"Station","name_by_user":null}
+            ]}),
+            20,
+        );
+        let out = text(
+            &mut c,
+            json!({"id":ents,"type":"result","success":true,"result":[
+                {"entity_id":"sensor.t","name":"Temp","device_id":"dev1"},
+                {"entity_id":"sensor.loose","name":"Loose","device_id":null}
+            ]}),
+            30,
+        );
+        let (_, Ok(list)) = out.entity_list.expect("a list") else {
+            panic!("registry error")
+        };
+        assert_eq!(list[0].device_id.as_deref(), Some("dev1"));
+        assert_eq!(list[0].device.as_deref(), Some("Station"));
+        assert_eq!(list[1].device_id, None);
     }
 
     #[test]
