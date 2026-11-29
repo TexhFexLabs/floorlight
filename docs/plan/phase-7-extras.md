@@ -66,7 +66,7 @@ Legend: see [phase 1](phase-1-foundation.md).
 - **P7.6.2 Wall view:** elevation editing · M
 
 ## WP7.7 Distribution
-- **P7.7.1 `.deb` and tarballs:** amd64 and arm64, built with `cargo-deb` and `cargo-dist`, released through GitHub Releases. Includes systemd units for the kiosk and the hub · M
+- **P7.7.1 `.deb` and tarballs:** amd64 and arm64, built with `cargo-deb` and `cargo-dist`, released through GitHub Releases. Includes systemd units for the kiosk and the hub. The packaging builds run `cargo xtask web-build` and set `FLOORLIGHT_REQUIRE_WEB=1` (phase 3 review N2) · M
 - **P7.7.2 macOS `.app`:** unsigned, distributed through a Homebrew tap (`TexhFexLabs/homebrew-tap`) · M
 
 ## WP7.8 Platform evolution

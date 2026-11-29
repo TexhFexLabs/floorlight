@@ -15,7 +15,9 @@ All names and addresses below are placeholders: `hub.example.ts.net`, `floorligh
    ```
 2. Run it as the hub: `floorlight --role hub` (headless) or `floorlight --role hub+app` (with its own window).
 3. Mint a pairing code on the hub machine: `floorlight hub pair --role controller` (or `viewer`, `admin`). It is valid for 5 minutes and works once.
-4. Open the hub in the browser. Without a pairing you land on `/pair`: enter the code and a name for the device. The browser then keeps a cookie (`fl_token`, HttpOnly, SameSite=Strict, 400 days). Revoke a browser in the editor under **Devices**.
+4. Open the hub in the browser. Without a pairing you land on `/pair`: enter the code and a name for the device. The browser then keeps a cookie (`fl_token`, HttpOnly, SameSite=Strict, 400 days). Revoke a browser in the editor under **Devices**; an open tab of a revoked browser goes back to `/pair`.
+
+The hub setting `web` (on by default) switches the browser client off: with `web = false` the page, its files and the pairing form answer 404. Native clients are not affected.
 
 Add `?stats=1` to the address to see the frame time and the graphics API (WebGPU or WebGL2).
 
@@ -27,6 +29,7 @@ Do not forward port 7420 on your router.
 - **The threat model is a home LAN.** The hub controls your house. It has had no review against attacks from the internet.
 - **The certificate is self-signed.** Browsers warn about it and do not let you install the app or use the service worker. Native floorlight clients pin the certificate's fingerprint instead (ADR 0037); browsers cannot.
 - **Plain HTTP leaks the cookie.** Over plain HTTP the cookie is sent without encryption, and browsers fall back to WebGL2 (WebGPU needs a secure context).
+- **The cookie is not bound to the port.** Browsers send a cookie to every port of a host name, so `fl_token` also goes to any other service on the hub's name or address, for example Home Assistant on `:8123` on the same machine. Such a service could read it from its logs. Give the hub a name of its own (the Tailscale or Caddy name below) if other services share the machine.
 
 The hub accepts Home Assistant credentials only over a secure transport, and treats a request as local only if it comes from the loopback address without `X-Forwarded-For` (see "How the hub reads proxy headers" below).
 
@@ -82,7 +85,7 @@ WebSockets need no extra configuration in Caddy.
 | loopback, plain | no | no | no | yes |
 | any other address | ignored | ignored | only with TLS | no |
 
-Forwarding headers from any peer other than loopback are ignored, because anyone can send them. A proxy on **another** machine therefore always looks insecure and remote to the hub. Run the proxy on the hub machine.
+Forwarding headers from any peer other than loopback are ignored, because anyone can send them. A proxy on **another** machine therefore always looks insecure and remote to the hub. Worse, the browser's WebSocket is **refused** (`403 foreign origin`): the page was loaded over `https`, so its `Origin` is `https://…`, but the hub sees plain HTTP from the proxy and expects `http://…`. The page loads and then never connects. This is the hub's Origin check working as intended, not a bug. Run the proxy on the hub machine.
 
 ## Checked locally
 
