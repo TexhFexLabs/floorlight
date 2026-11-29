@@ -23,6 +23,11 @@ struct ColorsUniform {
     params: [f32; 4],
     /// What dimmed geometry fades toward.
     background: [f32; 4],
+    /// The heatmap (P4.1.4): origin x, y and 1 / extent x, y of the field in world
+    /// metres; all zero = off.
+    heat: [f32; 4],
+    /// The floor slot of each heat layer (8 floors).
+    heat_slots: [[u32; 4]; 2],
 }
 
 impl From<&Palette> for ColorsUniform {
@@ -33,7 +38,77 @@ impl From<&Palette> for ColorsUniform {
             edge: p.edge,
             params: [0.0; 4],
             background: p.background,
+            heat: [0.0; 4],
+            heat_slots: [[u32::MAX; 4]; 2],
         }
+    }
+}
+
+/// The heatmap's layered field on the GPU (a 1 × 1 × 1 empty one while off).
+struct HeatTexture {
+    _texture: TrackedTexture,
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    size: (u32, u32, u32),
+}
+
+impl HeatTexture {
+    fn new(gpu: &GpuContext, size: (u32, u32, u32)) -> Self {
+        let tracked = TrackedTexture::new(
+            &gpu.device,
+            &wgpu::TextureDescriptor {
+                label: Some("heat"),
+                size: wgpu::Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: size.2,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rg8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            &gpu.mem,
+        );
+        let texture = tracked.texture.clone();
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        Self {
+            _texture: tracked,
+            texture,
+            view,
+            size,
+        }
+    }
+
+    fn write_layer(&self, gpu: &GpuContext, layer: u32, texels: &[[u8; 2]]) {
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: layer,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(texels),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(self.size.0 * 2),
+                rows_per_image: Some(self.size.1),
+            },
+            wgpu::Extent3d {
+                width: self.size.0,
+                height: self.size.1,
+                depth_or_array_layers: 1,
+            },
+        );
     }
 }
 
@@ -60,6 +135,10 @@ pub struct Renderer {
     desaturation: f32,
     bgl: wgpu::BindGroupLayout,
     slots: SlotTexture,
+    heat: HeatTexture,
+    heat_sampler: wgpu::Sampler,
+    /// Whether the floors are tinted.
+    heat_on: bool,
     slot_layout: crate::slots::SlotLayout,
     bind_group: wgpu::BindGroup,
     wall_pipeline: wgpu::RenderPipeline,
@@ -249,13 +328,26 @@ impl SlotTexture {
     }
 }
 
+struct BindParts<'a> {
+    globals: &'a TrackedBuffer,
+    colors: &'a TrackedBuffer,
+    slots: &'a SlotTexture,
+    heat: &'a HeatTexture,
+    sampler: &'a wgpu::Sampler,
+}
+
 fn make_bind_group(
     gpu: &GpuContext,
     bgl: &wgpu::BindGroupLayout,
-    globals: &TrackedBuffer,
-    colors: &TrackedBuffer,
-    slots: &SlotTexture,
+    parts: BindParts<'_>,
 ) -> wgpu::BindGroup {
+    let BindParts {
+        globals,
+        colors,
+        slots,
+        heat,
+        sampler,
+    } = parts;
     gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("globals"),
         layout: bgl,
@@ -271,6 +363,14 @@ fn make_bind_group(
             wgpu::BindGroupEntry {
                 binding: 2,
                 resource: wgpu::BindingResource::TextureView(&slots.view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&heat.view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::Sampler(sampler),
             },
         ],
     })
@@ -460,10 +560,45 @@ impl Renderer {
                         },
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2Array,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
                 ],
             });
         let slots = SlotTexture::new(gpu, 1);
-        let bind_group = make_bind_group(gpu, &bgl, &globals, &colors, &slots);
+        let heat = HeatTexture::new(gpu, (1, 1, 1));
+        let heat_sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("heat"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let bind_group = make_bind_group(
+            gpu,
+            &bgl,
+            BindParts {
+                globals: &globals,
+                colors: &colors,
+                slots: &slots,
+                heat: &heat,
+                sampler: &heat_sampler,
+            },
+        );
         let layout = gpu
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -538,6 +673,9 @@ impl Renderer {
             desaturation: 0.0,
             bgl,
             slots,
+            heat,
+            heat_sampler,
+            heat_on: false,
             slot_layout: crate::slots::SlotLayout::default(),
             bind_group,
             wall_pipeline,
@@ -625,7 +763,18 @@ impl Renderer {
             .collect();
         self.slot_layout = crate::slots::SlotLayout::of(geo);
         self.slots = SlotTexture::new(gpu, self.slot_layout.len());
-        self.bind_group = make_bind_group(gpu, &self.bgl, &self.globals, &self.colors, &self.slots);
+        self.rebind(gpu);
+        let mut heat_slots = [[u32::MAX; 4]; 2];
+        for (i, s) in heat_slots.iter_mut().flatten().enumerate() {
+            if i < geo.floors.len() {
+                *s = self.slot_layout.floor_slot(i);
+            }
+        }
+        gpu.queue.write_buffer(
+            &self.colors.buffer,
+            std::mem::offset_of!(ColorsUniform, heat_slots) as u64,
+            bytemuck::bytes_of(&heat_slots),
+        );
         let edges = edge_instances(geo);
         self.edges = (!edges.is_empty()).then(|| {
             (
@@ -727,6 +876,55 @@ impl Renderer {
 
     pub fn desaturation(&self) -> f32 {
         self.desaturation
+    }
+
+    fn rebind(&mut self, gpu: &GpuContext) {
+        self.bind_group = make_bind_group(
+            gpu,
+            &self.bgl,
+            BindParts {
+                globals: &self.globals,
+                colors: &self.colors,
+                slots: &self.slots,
+                heat: &self.heat,
+                sampler: &self.heat_sampler,
+            },
+        );
+    }
+
+    /// Tints the floors with `field` (P4.1.4), or stops tinting with `None`. Uploads only
+    /// the layers that changed (a new size uploads all); never called per frame.
+    pub fn set_heat_field(&mut self, gpu: &GpuContext, field: Option<&mut crate::heat::HeatField>) {
+        let Some(field) = field else {
+            if self.heat_on {
+                self.heat_on = false;
+                self.write_heat_params(gpu, [0.0; 4]);
+            }
+            return;
+        };
+        let (w, h) = field.size();
+        let size = (w, h, field.layer_count() as u32);
+        let mut layers = Vec::new();
+        field.take_dirty_layers(&mut layers);
+        if self.heat.size != size {
+            self.heat = HeatTexture::new(gpu, size);
+            self.rebind(gpu);
+            layers = (0..size.2).collect();
+        }
+        for l in layers {
+            self.heat.write_layer(gpu, l, field.layer(l as usize));
+        }
+        let (o, e) = (field.origin(), field.extent());
+        self.heat_on = true;
+        self.write_heat_params(gpu, [o.x, o.y, 1.0 / e.x, 1.0 / e.y]);
+    }
+
+    fn write_heat_params(&self, gpu: &GpuContext, heat: [f32; 4]) {
+        gpu.queue.write_buffer(
+            &self.colors.buffer,
+            std::mem::offset_of!(ColorsUniform, heat) as u64,
+            bytemuck::bytes_of(&heat),
+        );
     }
 
     /// The current CPU copy of an instance.

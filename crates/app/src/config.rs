@@ -276,6 +276,10 @@ impl DeviceConfig {
                 "room_label_distance_m".into(),
                 toml::Value::Float(f64::from(p.room_label_dist_m)),
             );
+            t.insert(
+                "heatmap".into(),
+                toml::Value::String(p.heatmap.map_or("none", |h| h.as_str()).into()),
+            );
         }
     }
 
@@ -387,6 +391,7 @@ mod tests {
         let p = DevicePrefs {
             marker_density: MarkerDensity::None,
             room_label_dist_m: 7.5,
+            heatmap: Some(floorlight_render::heat::HeatValue::Humidity),
         };
         c.set_touch_pin(Some("sha256$00$11"));
         c.set_prefs(&p);

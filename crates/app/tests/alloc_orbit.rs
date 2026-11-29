@@ -70,6 +70,14 @@ fn steady_orbit_render_path_zero_alloc() {
     );
     let objects = object_instances(&house, renderer.palette());
     renderer.set_house(&gpu, &geo, &objects);
+    // the heatmap is on (P4.1.4): the frames must stay allocation-free with it
+    let mut heat = floorlight_render::heat::HeatField::for_house(&house);
+    for (fi, f) in house.floors.iter().enumerate() {
+        for (i, r) in f.rooms.iter().enumerate() {
+            heat.set_room(fi, r, &f.nodes, Some(16.0 + i as f32), (16.0, 28.0));
+        }
+    }
+    renderer.set_heat_field(&gpu, Some(&mut heat));
     let mut app = AppState::new(OrbitCamera::framing(house_bounds(&house).unwrap()));
     app.set_scene(&house, &objects);
     app.set_walls(floorlight_render::views::wall_infos(

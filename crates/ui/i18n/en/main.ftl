@@ -128,6 +128,12 @@ markers-none = None
 markers-important = Important
 markers-all = All
 
+heat-title = Heatmap
+heat-off = Off
+heat-temperature = Temperature
+heat-humidity = Humidity
+heat-co2 = CO₂
+
 views-title = Views
 views-save = Save view
 views-home = Home view of this floor

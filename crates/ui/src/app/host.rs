@@ -19,6 +19,8 @@ pub const ROOM_LABEL_DIST_RANGE_M: (f32, f32) = (4.0, 40.0);
 pub struct DevicePrefs {
     pub marker_density: MarkerDensity,
     pub room_label_dist_m: f32,
+    /// What the heatmap shows; `None` = off (P4.1.4).
+    pub heatmap: Option<floorlight_render::heat::HeatValue>,
 }
 
 impl Default for DevicePrefs {
@@ -26,6 +28,7 @@ impl Default for DevicePrefs {
         Self {
             marker_density: MarkerDensity::All,
             room_label_dist_m: ROOM_LABEL_DIST_M,
+            heatmap: None,
         }
     }
 }
@@ -44,9 +47,10 @@ impl DevicePrefs {
     /// The inverse of [`DevicePrefs::parse_pairs`].
     pub fn to_pairs(&self) -> String {
         format!(
-            "marker_density={};room_label_distance_m={}",
+            "marker_density={};room_label_distance_m={};heatmap={}",
             self.marker_density.as_str(),
-            self.room_label_dist_m
+            self.room_label_dist_m,
+            self.heatmap.map_or("none", |h| h.as_str())
         )
     }
 
@@ -68,6 +72,19 @@ impl DevicePrefs {
                     true
                 }
                 _ => false,
+            },
+            "heatmap" => match value {
+                "none" => {
+                    self.heatmap = None;
+                    true
+                }
+                v => match floorlight_render::heat::HeatValue::parse(v) {
+                    Some(h) => {
+                        self.heatmap = Some(h);
+                        true
+                    }
+                    None => false,
+                },
             },
             _ => false,
         }
@@ -171,8 +188,11 @@ mod tests {
         let p = DevicePrefs {
             marker_density: MarkerDensity::Important,
             room_label_dist_m: 8.5,
+            heatmap: Some(floorlight_render::heat::HeatValue::Co2),
         };
         assert_eq!(DevicePrefs::parse_pairs(&p.to_pairs()), p);
+        let off = DevicePrefs::default();
+        assert_eq!(DevicePrefs::parse_pairs(&off.to_pairs()), off);
         let q = DevicePrefs::parse_pairs("room_label_distance_m=100;marker_density=bogus;x=1");
         assert_eq!(q.room_label_dist_m, 40.0);
         assert_eq!(q.marker_density, MarkerDensity::All);

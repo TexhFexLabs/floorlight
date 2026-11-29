@@ -24,6 +24,8 @@ impl Vis {
     pub const OVERLAY: u8 = 2;
     pub const PANEL: u8 = 4;
     pub const DASHBOARD: u8 = 8;
+    /// The heatmap's room values (P4.1.4).
+    pub const HEAT: u8 = 16;
 }
 
 /// How a binding shows its entity. When an entity is visible through both, discrete wins.

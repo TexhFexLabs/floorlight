@@ -128,6 +128,12 @@ markers-none = Keine
 markers-important = Wichtige
 markers-all = Alle
 
+heat-title = Heatmap
+heat-off = Aus
+heat-temperature = Temperatur
+heat-humidity = Luftfeuchte
+heat-co2 = CO₂
+
 views-title = Ansichten
 views-save = Ansicht speichern
 views-home = Startansicht dieser Etage

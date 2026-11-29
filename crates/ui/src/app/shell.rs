@@ -243,6 +243,9 @@ pub struct Shell {
     overlay_cmds: Vec<floorlight_protocol::Command>,
     /// This device's viewer preferences; read from the host on the first frame.
     prefs: Option<DevicePrefs>,
+    /// The heatmap (P4.1.4) and whether the house changed under it.
+    heat: crate::heat::HeatState,
+    heat_stale: bool,
 }
 
 impl Shell {
@@ -282,6 +285,8 @@ impl Shell {
             overlay_memory: OverlayMemory::default(),
             overlay_cmds: Vec::new(),
             prefs: None,
+            heat: crate::heat::HeatState::default(),
+            heat_stale: true,
         };
         shell.bind_scene();
         if let Err(e) = shell.client.send(ClientMsg::Hello {
@@ -454,6 +459,25 @@ impl Shell {
         }
         .min(100.0);
         self.last_frame_ms = Some(now_ms);
+        let prefs = *self.prefs.get_or_insert_with(|| host.prefs());
+        // the heatmap follows the preference; its rooms follow their sensors (never per
+        // frame: only when a bound value changed)
+        let heat = prefs.heatmap.filter(|_| self.editor.is_none());
+        if self.heat_stale || self.heat.value() != heat {
+            self.heat_stale = false;
+            self.heat.configure(
+                &self.scene.house,
+                heat,
+                &self.state.replica,
+                &mut self.state.policy,
+            );
+        } else {
+            self.heat.apply_changes(
+                &self.scene.house,
+                &self.state.replica,
+                self.state.dirty_bound(),
+            );
+        }
         self.changes.clear();
         let needs = self.state.frame(now_ms, dt_ms, &mut self.changes);
         self.slot_changes.clear();
@@ -476,7 +500,6 @@ impl Shell {
         self.animating = needs.keep_animating || walls;
 
         let viewport = self.viewport();
-        let prefs = *self.prefs.get_or_insert_with(|| host.prefs());
         let mut new_prefs = prefs;
         let show_overlays = self.editor.is_none();
         if show_overlays {
@@ -501,6 +524,9 @@ impl Shell {
         }
         let mut overlay_open = None;
         let Some(g) = &mut self.gfx else { return false };
+        if self.heat.take_upload() {
+            g.renderer.set_heat_field(&g.gpu, self.heat.field_mut());
+        }
         g.renderer.update_instances(&g.gpu, &self.changes);
         g.renderer.set_slot_states(&g.gpu, &self.slot_changes);
         // greyed out while disconnected (P2.1.6); a no-op unless the state changed
@@ -1201,6 +1227,7 @@ impl Shell {
         self.overlays = OverlaySet::from_house(&self.scene.house, &self.state.registry);
         self.overlay_memory.clear();
         self.state.bind_overlays(&self.overlays);
+        self.heat_stale = true;
         objects
     }
 
@@ -1354,7 +1381,7 @@ fn wall_toggle(
     i18n: &I18n,
     mode: &mut floorlight_render::views::WallMode,
     exploded: &mut bool,
-    density: &mut MarkerDensity,
+    prefs: &mut DevicePrefs,
 ) {
     use floorlight_render::views::WallMode;
     egui::Area::new(egui::Id::unique("wall-toggle"))
@@ -1379,19 +1406,30 @@ fn wall_toggle(
                     if ui.add(b).clicked() {
                         *exploded = !*exploded;
                     }
-                    ui.separator();
+                });
+            });
+        });
+    // overlay markers and the heatmap in a second row: one row does not fit a phone
+    egui::Area::new(egui::Id::unique("view-menus"))
+        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 60.0))
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
                     ui.menu_button(i18n.t("markers-title"), |ui| {
                         for (d, key) in [
                             (MarkerDensity::None, "markers-none"),
                             (MarkerDensity::Important, "markers-important"),
                             (MarkerDensity::All, "markers-all"),
                         ] {
-                            if ui.radio(*density == d, i18n.t(key)).clicked() {
-                                *density = d;
+                            if ui.radio(prefs.marker_density == d, i18n.t(key)).clicked() {
+                                prefs.marker_density = d;
                                 ui.close();
                             }
                         }
                     });
+                    if let Some(v) = crate::heat::heat_menu(ui, i18n, prefs.heatmap) {
+                        prefs.heatmap = v;
+                    }
                 });
             });
         });
@@ -1803,8 +1841,11 @@ fn draw_egui(
                 &ui.i18n,
                 &mut ui.wall_mode,
                 &mut ui.exploded,
-                &mut prefs.marker_density,
+                prefs,
             );
+            if let Some(v) = prefs.heatmap {
+                crate::heat::legend(root.ctx(), &ui.i18n, v);
+            }
             ui.view_choice = views_menu(root.ctx(), &ui.i18n, house);
             if viewer_import_allowed(ui.touch_editor) {
                 egui::Area::new(egui::Id::unique("viewer-import"))
