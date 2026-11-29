@@ -165,12 +165,19 @@ pub fn legend_labels(value: HeatValue, lang: &str) -> [String; 3] {
 }
 
 /// The legend bar at the bottom left: the colour ramp with min, mid and max.
-pub fn legend(ctx: &egui::Context, i18n: &I18n, value: HeatValue) {
+pub fn legend(
+    ctx: &egui::Context,
+    chrome: &mut crate::chrome::Chrome,
+    i18n: &I18n,
+    value: HeatValue,
+) {
     let labels = legend_labels(value, i18n.lang());
-    egui::Area::new(egui::Id::unique("heat-legend"))
-        .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(8.0, -8.0))
-        .order(egui::Order::Middle)
-        .show(ctx, |ui| {
+    chrome.show_with(
+        ctx,
+        crate::chrome::Slot::BottomLeft,
+        "heat-legend",
+        |a| a.order(egui::Order::Middle),
+        |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 let key = CHOICES
                     .iter()
@@ -200,7 +207,8 @@ pub fn legend(ctx: &egui::Context, i18n: &I18n, value: HeatValue) {
                     });
                 });
             });
-        });
+        },
+    );
 }
 
 /// The shader's ramp (blue → cyan → green → yellow → red), for the legend.

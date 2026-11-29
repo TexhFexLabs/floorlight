@@ -11,6 +11,7 @@ use crate::I18n;
 /// houses with two or more floors. Returns the new choice when one was clicked.
 pub fn floor_switcher(
     ctx: &egui::Context,
+    chrome: &mut crate::chrome::Chrome,
     i18n: &I18n,
     house: &House,
     current: Option<usize>,
@@ -20,9 +21,11 @@ pub fn floor_switcher(
         return None;
     }
     let mut choice = None;
-    egui::Area::new(egui::Id::unique("floor-switcher"))
-        .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(8.0, -8.0))
-        .show(ctx, |ui| {
+    chrome.show(
+        ctx,
+        crate::chrome::Slot::BottomLeft,
+        "floor-switcher",
+        |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if allow_all
@@ -41,7 +44,8 @@ pub fn floor_switcher(
                     }
                 });
             });
-        });
+        },
+    );
     choice
 }
 

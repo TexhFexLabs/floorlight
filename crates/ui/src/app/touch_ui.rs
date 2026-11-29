@@ -24,17 +24,19 @@ pub fn push_digit(entry: &mut String, d: char) {
 }
 
 /// The round edit button at the bottom right of the viewer.
-pub fn edit_button(ctx: &egui::Context, i18n: &I18n) -> Option<TouchRequest> {
+pub fn edit_button(
+    ctx: &egui::Context,
+    chrome: &mut crate::chrome::Chrome,
+    i18n: &I18n,
+) -> Option<TouchRequest> {
     let mut req = None;
-    egui::Area::new(egui::Id::unique("touch-edit"))
-        .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -12.0))
-        .show(ctx, |ui| {
-            let b = egui::Button::new(format!("✎ {}", i18n.t("touch-edit")))
-                .min_size(egui::vec2(96.0, 48.0));
-            if ui.add(b).clicked() {
-                req = Some(TouchRequest::OpenPad);
-            }
-        });
+    chrome.show(ctx, crate::chrome::Slot::BottomRight, "touch-edit", |ui| {
+        let b = egui::Button::new(format!("✎ {}", i18n.t("touch-edit")))
+            .min_size(egui::vec2(96.0, 48.0));
+        if ui.add(b).clicked() {
+            req = Some(TouchRequest::OpenPad);
+        }
+    });
     req
 }
 

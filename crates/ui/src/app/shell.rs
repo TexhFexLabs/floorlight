@@ -105,6 +105,8 @@ pub struct UiState {
     pub dashboard_setup: crate::dashboard::setup::DashboardSetup,
     pub dashboard_setup_action: Option<crate::dashboard::setup::DashboardSetupAction>,
     pub hud: DebugHud,
+    /// Places the screen furniture (phase 6 plan, Task 5.F.1).
+    pub chrome: crate::chrome::Chrome,
     /// The root UI's rect left free by panels in the last frame (the 3D view's part).
     pub egui_free_rect: Option<egui::Rect>,
     pub stats: FrameStats,
@@ -145,6 +147,7 @@ impl UiState {
             view_save: None,
             view_save_done: None,
             hud: DebugHud::default(),
+            chrome: crate::chrome::Chrome::default(),
             egui_free_rect: None,
             stats: FrameStats::new(),
             stats_window: None,
@@ -497,83 +500,15 @@ impl Shell {
         }
         .min(100.0);
         self.last_frame_ms = Some(now_ms);
-        let prefs = *self.prefs.get_or_insert_with(|| host.prefs());
-        // the heatmap follows the preference; its rooms follow their sensors (never per
-        // frame: only when a bound value changed)
-        let heat = prefs.heatmap.filter(|_| self.editor.is_none());
-        if self.heat_stale || self.heat.value() != heat {
-            self.heat_stale = false;
-            self.heat.configure(
-                &self.scene.house,
-                heat,
-                &self.state.replica,
-                &mut self.state.policy,
-            );
-        } else {
-            self.heat.apply_changes(
-                &self.scene.house,
-                &self.state.replica,
-                self.state.dirty_bound(),
-            );
-        }
-        // a theme switch (P5.3.1): new themes, a new mode or a day/night flip under Auto
-        if let Some(theme) = self.state.take_theme() {
-            self.apply_theme(&theme);
-        }
-        self.changes.clear();
-        let needs = self.state.frame(now_ms, dt_ms, &mut self.changes);
-        self.slot_changes.clear();
-        // the editor's plan view shows every wall at full height
-        let plan = self
-            .editor
-            .as_ref()
-            .is_some_and(|e| e.view == EditorView::Plan);
-        let mode = if plan {
-            floorlight_render::views::WallMode::AllHigh
-        } else {
-            self.ui.wall_mode
-        };
-        self.state.set_wall_mode(mode);
-        let exploded = self.ui.exploded && self.editor.is_none();
-        if exploded != self.state.exploded() {
-            self.state.set_exploded(exploded);
-        }
-        let walls = self.state.views(now_ms, &mut self.slot_changes);
-        self.animating = needs.keep_animating || walls;
-
-        let viewport = self.viewport();
+        let FramePrep {
+            needs,
+            viewport,
+            show_overlays,
+            prefs,
+        } = self.prepare_frame(now_ms, dt_ms, host);
         let mut new_prefs = prefs;
-        let show_overlays = self.editor.is_none() && !self.ui.dashboard.is_open();
-        if show_overlays {
-            self.overlays.update(
-                &self.state.camera,
-                viewport,
-                OverlayView {
-                    replica: &self.state.replica,
-                    density: prefs.marker_density,
-                    active_floor: self.state.active_floor(),
-                    exploded,
-                    max_dist: OVERLAY_MAX_DIST_M,
-                    label_dist: prefs.room_label_dist_m,
-                },
-            );
-        }
-        // nothing on an overlay is visible in the editor or on the dashboard page
-        if show_overlays {
-            self.state.overlays_shown(&self.overlays);
-        } else {
-            self.state.policy.clear_visible(super::redraw::Vis::OVERLAY);
-        }
         let mut overlay_open = None;
         let mut overlay_dashboard = None;
-        for (key, size, rgba) in self.state.take_artwork() {
-            self.artwork.insert(&self.egui_ctx, key, size, &rgba);
-        }
-        if !self.state.controls_enabled() {
-            // unanswered requests are asked for again after the reconnect
-            self.artwork.forget_requests();
-            self.ui.dashboard.forget_history_request();
-        }
         let Some(g) = &mut self.gfx else { return false };
         if self.quality_pref != Some(prefs.quality) {
             self.quality_pref = Some(prefs.quality);
@@ -697,6 +632,113 @@ impl Shell {
                 tracing::debug!(?status, ?action, "frame skipped");
             }
         }
+        self.finish_frame(
+            panel_out,
+            overlay_open,
+            overlay_dashboard,
+            new_prefs,
+            now_ms,
+            host,
+        );
+        presented
+    }
+
+    /// The CPU half of a frame before the GPU and egui run: heatmap, theme, state, views
+    /// and overlay layout.
+    fn prepare_frame(&mut self, now_ms: u64, dt_ms: f32, host: &mut dyn Host) -> FramePrep {
+        let prefs = *self.prefs.get_or_insert_with(|| host.prefs());
+        // the heatmap follows the preference; its rooms follow their sensors (never per
+        // frame: only when a bound value changed)
+        let heat = prefs.heatmap.filter(|_| self.editor.is_none());
+        if self.heat_stale || self.heat.value() != heat {
+            self.heat_stale = false;
+            self.heat.configure(
+                &self.scene.house,
+                heat,
+                &self.state.replica,
+                &mut self.state.policy,
+            );
+        } else {
+            self.heat.apply_changes(
+                &self.scene.house,
+                &self.state.replica,
+                self.state.dirty_bound(),
+            );
+        }
+        // a theme switch (P5.3.1): new themes, a new mode or a day/night flip under Auto
+        if let Some(theme) = self.state.take_theme() {
+            self.apply_theme(&theme);
+        }
+        self.changes.clear();
+        let needs = self.state.frame(now_ms, dt_ms, &mut self.changes);
+        self.slot_changes.clear();
+        // the editor's plan view shows every wall at full height
+        let plan = self
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.view == EditorView::Plan);
+        let mode = if plan {
+            floorlight_render::views::WallMode::AllHigh
+        } else {
+            self.ui.wall_mode
+        };
+        self.state.set_wall_mode(mode);
+        let exploded = self.ui.exploded && self.editor.is_none();
+        if exploded != self.state.exploded() {
+            self.state.set_exploded(exploded);
+        }
+        let walls = self.state.views(now_ms, &mut self.slot_changes);
+        self.animating = needs.keep_animating || walls;
+
+        let viewport = self.viewport();
+        let show_overlays = self.editor.is_none() && !self.ui.dashboard.is_open();
+        if show_overlays {
+            self.overlays.update(
+                &self.state.camera,
+                viewport,
+                OverlayView {
+                    replica: &self.state.replica,
+                    density: prefs.marker_density,
+                    active_floor: self.state.active_floor(),
+                    exploded,
+                    max_dist: OVERLAY_MAX_DIST_M,
+                    label_dist: prefs.room_label_dist_m,
+                },
+            );
+        }
+        // nothing on an overlay is visible in the editor or on the dashboard page
+        if show_overlays {
+            self.state.overlays_shown(&self.overlays);
+        } else {
+            self.state.policy.clear_visible(super::redraw::Vis::OVERLAY);
+        }
+        for (key, size, rgba) in self.state.take_artwork() {
+            self.artwork.insert(&self.egui_ctx, key, size, &rgba);
+        }
+        if !self.state.controls_enabled() {
+            // unanswered requests are asked for again after the reconnect
+            self.artwork.forget_requests();
+            self.ui.dashboard.forget_history_request();
+        }
+        FramePrep {
+            needs,
+            viewport,
+            show_overlays,
+            prefs,
+        }
+    }
+
+    /// What a frame does after egui ran: panel and overlay actions, editor commands,
+    /// requests to the core host.
+    fn finish_frame(
+        &mut self,
+        panel_out: Option<PanelOutput>,
+        overlay_open: Option<floorlight_house::ObjectId>,
+        overlay_dashboard: Option<Box<str>>,
+        new_prefs: DevicePrefs,
+        now_ms: u64,
+        host: &mut dyn Host,
+    ) {
         if let Some(out) = panel_out {
             self.apply_panel(out, now_ms);
         }
@@ -813,7 +855,60 @@ impl Shell {
             self.request_redraw();
         }
         self.flush(host);
-        presented
+    }
+
+    /// Runs the egui half of a frame without a GPU (tests): the same UI, panel and action
+    /// handling as [`Shell::redraw`], nothing painted.
+    #[doc(hidden)]
+    pub fn ui_pass_for_test(&mut self, now_ms: u64, host: &mut dyn Host) -> egui::FullOutput {
+        let dt_ms = 1000.0 / 60.0;
+        self.last_frame_ms = Some(now_ms);
+        let FramePrep {
+            show_overlays,
+            prefs,
+            ..
+        } = self.prepare_frame(now_ms, dt_ms, host);
+        let mut new_prefs = prefs;
+        let mut overlay_open = None;
+        let mut overlay_dashboard = None;
+        let raw = host.egui_input();
+        let info = UiInfo {
+            rss: None,
+            gpu_bytes: 0,
+            background: [0.0, 0.0, 0.0, 1.0],
+            unix_ms: host.unix_ms(),
+        };
+        let (mut full, panel_out) = build_ui(
+            &self.egui_ctx,
+            raw,
+            &mut self.ui,
+            EguiFrame {
+                app: &self.state,
+                house: &self.scene.house,
+                editor: self.editor.as_mut(),
+                now_ms,
+                overlays: show_overlays.then_some(&self.overlays),
+                overlay_memory: &mut self.overlay_memory,
+                overlay_cmds: &mut self.overlay_cmds,
+                overlay_open: &mut overlay_open,
+                overlay_dashboard: &mut overlay_dashboard,
+                prefs: &mut new_prefs,
+                artwork: &mut self.artwork,
+            },
+            info,
+            host,
+        );
+        // no GPU: the font atlas upload is dropped on purpose
+        full.textures_delta.clear();
+        self.finish_frame(
+            panel_out,
+            overlay_open,
+            overlay_dashboard,
+            new_prefs,
+            now_ms,
+            host,
+        );
+        full
     }
 
     /// Sends the commands of controls on overlays, opens the panel an overlay asked for
@@ -1588,102 +1683,102 @@ impl Shell {
 /// The cutaway toggle at the top right: auto, all high, all low.
 fn wall_toggle(
     ctx: &egui::Context,
+    chrome: &mut crate::chrome::Chrome,
     i18n: &I18n,
     mode: &mut floorlight_render::views::WallMode,
     exploded: &mut bool,
     prefs: &mut DevicePrefs,
 ) {
     use floorlight_render::views::WallMode;
-    egui::Area::new(egui::Id::unique("wall-toggle"))
-        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 8.0))
-        .show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for (m, key) in [
-                        (WallMode::Auto, "walls-auto"),
-                        (WallMode::AllHigh, "walls-high"),
-                        (WallMode::AllLow, "walls-low"),
-                    ] {
-                        let b = egui::Button::selectable(*mode == m, i18n.t(key))
-                            .min_size(egui::vec2(40.0, 32.0));
-                        if ui.add(b).clicked() {
-                            *mode = m;
-                        }
-                    }
-                    ui.separator();
-                    let b = egui::Button::selectable(*exploded, i18n.t("view-exploded"))
+    chrome.show(ctx, crate::chrome::Slot::TopRight, "wall-toggle", |ui| {
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (m, key) in [
+                    (WallMode::Auto, "walls-auto"),
+                    (WallMode::AllHigh, "walls-high"),
+                    (WallMode::AllLow, "walls-low"),
+                ] {
+                    let b = egui::Button::selectable(*mode == m, i18n.t(key))
                         .min_size(egui::vec2(40.0, 32.0));
                     if ui.add(b).clicked() {
-                        *exploded = !*exploded;
+                        *mode = m;
                     }
-                });
+                }
+                ui.separator();
+                let b = egui::Button::selectable(*exploded, i18n.t("view-exploded"))
+                    .min_size(egui::vec2(40.0, 32.0));
+                if ui.add(b).clicked() {
+                    *exploded = !*exploded;
+                }
             });
         });
+    });
     // overlay markers and the heatmap in a second row: one row does not fit a phone
-    egui::Area::new(egui::Id::unique("view-menus"))
-        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 60.0))
-        .show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.menu_button(i18n.t("markers-title"), |ui| {
-                        for (d, key) in [
-                            (MarkerDensity::None, "markers-none"),
-                            (MarkerDensity::Important, "markers-important"),
-                            (MarkerDensity::All, "markers-all"),
-                        ] {
-                            if ui.radio(prefs.marker_density == d, i18n.t(key)).clicked() {
-                                prefs.marker_density = d;
-                                ui.close();
-                            }
+    chrome.show(ctx, crate::chrome::Slot::TopRight, "view-menus", |ui| {
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.menu_button(i18n.t("markers-title"), |ui| {
+                    for (d, key) in [
+                        (MarkerDensity::None, "markers-none"),
+                        (MarkerDensity::Important, "markers-important"),
+                        (MarkerDensity::All, "markers-all"),
+                    ] {
+                        if ui.radio(prefs.marker_density == d, i18n.t(key)).clicked() {
+                            prefs.marker_density = d;
+                            ui.close();
                         }
-                    });
-                    if let Some(v) = crate::heat::heat_menu(ui, i18n, prefs.heatmap) {
-                        prefs.heatmap = v;
                     }
-                    ui.menu_button(i18n.t("settings-quality"), |ui| {
-                        use floorlight_render::Quality;
-                        for (q, key) in [
-                            (Quality::Auto, "settings-quality-auto"),
-                            (Quality::Low, "settings-quality-low"),
-                            (Quality::Medium, "settings-quality-medium"),
-                            (Quality::High, "settings-quality-high"),
-                        ] {
-                            if ui.radio(prefs.quality == q, i18n.t(key)).clicked() {
-                                prefs.quality = q;
-                                ui.close();
-                            }
-                        }
-                    });
                 });
-            });
-        });
-}
-
-/// The saved views of the house, top left; returns the one picked.
-fn views_menu(ctx: &egui::Context, i18n: &I18n, house: &House) -> Option<usize> {
-    if house.views.is_empty() {
-        return None;
-    }
-    let mut choice = None;
-    egui::Area::new(egui::Id::unique("views-menu"))
-        .anchor(egui::Align2::LEFT_TOP, egui::vec2(8.0, 8.0))
-        .show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.menu_button(i18n.t("views-title"), |ui| {
-                    for (i, v) in house.views.iter().enumerate() {
-                        let label = if v.home {
-                            format!("⌂ {}", v.name)
-                        } else {
-                            v.name.clone()
-                        };
-                        if ui.button(label).clicked() {
-                            choice = Some(i);
+                if let Some(v) = crate::heat::heat_menu(ui, i18n, prefs.heatmap) {
+                    prefs.heatmap = v;
+                }
+                ui.menu_button(i18n.t("settings-quality"), |ui| {
+                    use floorlight_render::Quality;
+                    for (q, key) in [
+                        (Quality::Auto, "settings-quality-auto"),
+                        (Quality::Low, "settings-quality-low"),
+                        (Quality::Medium, "settings-quality-medium"),
+                        (Quality::High, "settings-quality-high"),
+                    ] {
+                        if ui.radio(prefs.quality == q, i18n.t(key)).clicked() {
+                            prefs.quality = q;
                             ui.close();
                         }
                     }
                 });
             });
         });
+    });
+}
+
+/// The saved views of the house, top left; returns the one picked.
+fn views_menu(
+    ctx: &egui::Context,
+    chrome: &mut crate::chrome::Chrome,
+    i18n: &I18n,
+    house: &House,
+) -> Option<usize> {
+    if house.views.is_empty() {
+        return None;
+    }
+    let mut choice = None;
+    chrome.show(ctx, crate::chrome::Slot::TopLeft, "views-menu", |ui| {
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            ui.menu_button(i18n.t("views-title"), |ui| {
+                for (i, v) in house.views.iter().enumerate() {
+                    let label = if v.home {
+                        format!("⌂ {}", v.name)
+                    } else {
+                        v.name.clone()
+                    };
+                    if ui.button(label).clicked() {
+                        choice = Some(i);
+                        ui.close();
+                    }
+                }
+            });
+        });
+    });
     choice
 }
 
@@ -1763,6 +1858,22 @@ pub fn editor_key_action(open: bool, touch_editor: bool, kiosk: bool) -> EditorK
 }
 
 /// What the 2D layer reads (and the editor it may change) in one frame.
+/// The result of [`Shell::prepare_frame`].
+struct FramePrep {
+    needs: super::state::FrameNeeds,
+    viewport: Vec2,
+    show_overlays: bool,
+    prefs: DevicePrefs,
+}
+
+/// Host and GPU facts the 2D layer shows.
+struct UiInfo {
+    rss: Option<u64>,
+    gpu_bytes: u64,
+    background: [f32; 4],
+    unix_ms: u64,
+}
+
 struct EguiFrame<'a> {
     app: &'a AppState,
     house: &'a House,
@@ -1934,30 +2045,22 @@ fn timed_notice(ctx: &egui::Context, id: &str, y: f32, text: &str, now: u64, unt
 /// Runs and paints the 2D layer onto `view` (after the 3D pass, `LoadOp::Load`).
 /// Returns the command buffers and when egui wants the next repaint, if soon.
 #[allow(clippy::too_many_arguments)]
-fn draw_egui(
-    g: &mut Gfx,
+/// The 2D layer of one frame (no GPU): overlays, chrome, panels and windows.
+fn build_ui(
     ctx: &egui::Context,
-    view: &wgpu::TextureView,
+    raw: egui::RawInput,
     ui: &mut UiState,
     frame: EguiFrame<'_>,
-    window_size: (u32, u32),
+    info: UiInfo,
     host: &mut dyn Host,
-) -> (
-    Vec<wgpu::CommandBuffer>,
-    Option<Duration>,
-    Option<PanelOutput>,
-) {
+) -> (egui::FullOutput, Option<PanelOutput>) {
     let connection = frame.app.replica.connection();
-    let raw = host.egui_input();
-    // `ps` on macOS is a process spawn: only pay for it while the HUD shows the value
-    let rss = if ui.hud.visible {
-        host.rss_bytes()
-    } else {
-        None
-    };
-    let unix_ms = host.unix_ms();
-    let gpu_bytes = g.gpu.mem.total();
-    let background = g.renderer.palette().background;
+    let UiInfo {
+        rss,
+        gpu_bytes,
+        background,
+        unix_ms,
+    } = info;
     let mut panel_out = None;
     let EguiFrame {
         app,
@@ -1993,6 +2096,7 @@ fn draw_egui(
         connection_banner(root, &ui.i18n, connection);
         host.host_ui(root.ctx(), &ui.i18n);
         ui.egui_free_rect = Some(root.available_rect_before_wrap());
+        ui.chrome.begin(root.available_rect_before_wrap());
         if let Some(e) = editor.as_mut() {
             let vp = root.max_rect().size();
             // the touch editor and its PIN are native only (plan, Task 3.3.1)
@@ -2067,8 +2171,14 @@ fn draw_egui(
             e.show_library(root.ctx(), &ui.i18n);
             e.show_object_form(root.ctx(), &ui.i18n, house, app.replica.dashboards());
             e.show_picker(root.ctx(), &ui.i18n, app.entities());
-            if let Some(Some(i)) = floor_switcher(root.ctx(), &ui.i18n, house, Some(e.floor), false)
-            {
+            if let Some(Some(i)) = floor_switcher(
+                root.ctx(),
+                &mut ui.chrome,
+                &ui.i18n,
+                house,
+                Some(e.floor),
+                false,
+            ) {
                 ui.floor_request = Some(Some(i));
             }
             if e.view == EditorView::Plan {
@@ -2082,33 +2192,43 @@ fn draw_egui(
                 ui.dashboard
                     .show_page(root, &ui.i18n, &app.replica, now_unix_s);
             } else {
-                if let Some(choice) =
-                    floor_switcher(root.ctx(), &ui.i18n, house, app.active_floor(), true)
-                {
+                if let Some(choice) = floor_switcher(
+                    root.ctx(),
+                    &mut ui.chrome,
+                    &ui.i18n,
+                    house,
+                    app.active_floor(),
+                    true,
+                ) {
                     ui.floor_request = Some(choice);
                 }
                 wall_toggle(
                     root.ctx(),
+                    &mut ui.chrome,
                     &ui.i18n,
                     &mut ui.wall_mode,
                     &mut ui.exploded,
                     prefs,
                 );
                 if let Some(v) = prefs.heatmap {
-                    crate::heat::legend(root.ctx(), &ui.i18n, v);
+                    crate::heat::legend(root.ctx(), &mut ui.chrome, &ui.i18n, v);
                 }
-                ui.view_choice = views_menu(root.ctx(), &ui.i18n, house);
+                ui.view_choice = views_menu(root.ctx(), &mut ui.chrome, &ui.i18n, house);
                 if viewer_import_allowed(ui.touch_editor) {
-                    egui::Area::new(egui::Id::unique("viewer-import"))
-                        .anchor(egui::Align2::LEFT_TOP, egui::vec2(8.0, 48.0))
-                        .show(root.ctx(), |area| {
+                    ui.chrome.show(
+                        root.ctx(),
+                        crate::chrome::Slot::TopLeft,
+                        "viewer-import",
+                        |area| {
                             if area.button(ui.i18n.t("import-button")).clicked() {
                                 ui.import_request = true;
                             }
-                        });
+                        },
+                    );
                 }
                 if ui.touch_editor && ui.pin_entry.is_none() {
-                    ui.touch_request = super::touch_ui::edit_button(root.ctx(), &ui.i18n);
+                    ui.touch_request =
+                        super::touch_ui::edit_button(root.ctx(), &mut ui.chrome, &ui.i18n);
                 }
             }
         }
@@ -2199,10 +2319,48 @@ fn draw_egui(
                 ui.blocked_hint = None;
             }
         }
-        ui.hud
-            .show(root.ctx(), &ui.i18n, ui.shown_stats(), rss, gpu_bytes);
+        let mut chrome = std::mem::take(&mut ui.chrome);
+        ui.hud.show(
+            root.ctx(),
+            &mut chrome,
+            &ui.i18n,
+            ui.shown_stats(),
+            rss,
+            gpu_bytes,
+        );
+        ui.chrome = chrome;
     });
     host.egui_output(std::mem::take(&mut full.platform_output));
+    (full, panel_out)
+}
+
+fn draw_egui(
+    g: &mut Gfx,
+    ctx: &egui::Context,
+    view: &wgpu::TextureView,
+    ui: &mut UiState,
+    frame: EguiFrame<'_>,
+    window_size: (u32, u32),
+    host: &mut dyn Host,
+) -> (
+    Vec<wgpu::CommandBuffer>,
+    Option<Duration>,
+    Option<PanelOutput>,
+) {
+    let raw = host.egui_input();
+    // `ps` on macOS is a process spawn: only pay for it while the HUD shows the value
+    let rss = if ui.hud.visible {
+        host.rss_bytes()
+    } else {
+        None
+    };
+    let info = UiInfo {
+        rss,
+        gpu_bytes: g.gpu.mem.total(),
+        background: g.renderer.palette().background,
+        unix_ms: host.unix_ms(),
+    };
+    let (mut full, panel_out) = build_ui(ctx, raw, ui, frame, info, host);
     let primitives = ctx.tessellate(full.shapes, full.pixels_per_point);
     // the surface may be smaller than the window (fit_surface): scale points to it
     let surface_scale = if window_size.0 > 0 {

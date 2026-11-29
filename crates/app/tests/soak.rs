@@ -167,6 +167,7 @@ fn soak_10min_heap_growth_below_1mb() {
         egui_wgpu::RendererOptions::default(),
     );
     let i18n = I18n::new("de");
+    let mut chrome = floorlight_ui::chrome::Chrome::default();
     let hud = DebugHud {
         visible: true,
         backend: "",
@@ -259,11 +260,19 @@ fn soak_10min_heap_growth_below_1mb() {
         };
         let full = egui_ctx.run_ui(raw, |ui| {
             connection_banner(ui, &i18n, app.replica.connection());
+            chrome.begin(ui.available_rect_before_wrap());
             if dashboard.is_open() {
                 dashboard.show_tab_bar(ui.ctx(), &i18n);
                 dashboard.show_page(ui, &i18n, &app.replica, Some(1_700_000_000));
             }
-            hud.show(ui.ctx(), &i18n, &stats, Some(100 << 20), gpu.mem.total());
+            hud.show(
+                ui.ctx(),
+                &mut chrome,
+                &i18n,
+                &stats,
+                Some(100 << 20),
+                gpu.mem.total(),
+            );
         });
         let prims = egui_ctx.tessellate(full.shapes, full.pixels_per_point);
         let screen = egui_wgpu::ScreenDescriptor {
