@@ -157,7 +157,8 @@ pub fn parse_iso8601(s: &str) -> Option<f64> {
         "" | "Z" => 0,
         r if r.len() == 6 && (r.starts_with('+') || r.starts_with('-')) => {
             let sign = if r.starts_with('-') { -1 } else { 1 };
-            sign * (r[1..3].parse::<i64>().ok()? * 3600 + r[4..6].parse::<i64>().ok()? * 60)
+            sign * (r.get(1..3)?.parse::<i64>().ok()? * 3600
+                + r.get(4..6)?.parse::<i64>().ok()? * 60)
         }
         _ => return None,
     };
@@ -269,6 +270,13 @@ pub fn json_to_attrs(o: &Map<String, Value>) -> Attributes {
 #[cfg(test)]
 mod time_tests {
     use super::parse_iso8601;
+
+    /// Review N1: a non-ASCII offset is rejected, not a panic.
+    #[test]
+    fn non_ascii_offset_is_none() {
+        assert_eq!(parse_iso8601("2026-11-29T12:00:00+0é00"), None);
+        assert_eq!(parse_iso8601("2026-11-29T12:00:00+é:00"), None);
+    }
 
     #[test]
     fn iso8601_forms() {

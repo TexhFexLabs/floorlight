@@ -83,7 +83,17 @@ pub fn glob(pattern: &str, s: &str) -> bool {
     true
 }
 
-const DROPPED: [&str; 3] = ["entity_picture", "access_token", "token"];
+/// Keys removed with their values: secrets, and the location of the home (a weather
+/// station's coordinates are the house's, review M2).
+const DROPPED: [&str; 7] = [
+    "entity_picture",
+    "access_token",
+    "token",
+    "latitude",
+    "longitude",
+    "elevation",
+    "gps_accuracy",
+];
 
 fn redact_str(s: &str) -> String {
     s.split_inclusive(char::is_whitespace)
@@ -91,18 +101,23 @@ fn redact_str(s: &str) -> String {
             let core = w.trim_end();
             let tail = &w[core.len()..];
             let t = core.trim_matches(|c: char| {
-                matches!(c, ',' | ';' | '(' | ')' | '"' | '\'' | '<' | '>')
+                matches!(
+                    c,
+                    ',' | ';' | '(' | ')' | '"' | '\'' | '<' | '>' | '.' | '!' | '?'
+                )
             });
             let replaced = if t.contains("://") {
                 Some("<url>")
             } else if t.contains('@') && t.contains('.') {
                 Some("<email>")
-            } else if is_ipv4(t) {
+            } else if is_ipv4(without_port(t)) {
                 Some("<ipv4>")
             } else if is_mac(t) {
                 Some("<mac>")
             } else if is_ipv6(t) {
                 Some("<ipv6>")
+            } else if is_host_path(t) {
+                Some("<host>")
             } else {
                 None
             };
@@ -119,6 +134,31 @@ fn is_ipv4(t: &str) -> bool {
     p.len() == 4
         && p.iter()
             .all(|x| !x.is_empty() && x.len() <= 3 && x.parse::<u8>().is_ok())
+}
+
+/// `192.168.1.20:8123` → `192.168.1.20`.
+fn without_port(t: &str) -> &str {
+    match t.rsplit_once(':') {
+        // an empty port: a trailing colon (`at 10.0.0.7:`)
+        Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) => h,
+        _ => t,
+    }
+}
+
+/// A host name with a path and no scheme: `ha.local/api`.
+fn is_host_path(t: &str) -> bool {
+    let Some((host, _)) = t.split_once('/') else {
+        return false;
+    };
+    let host = without_port(host);
+    let mut labels = host.split('.');
+    let tld_ok = host
+        .rsplit('.')
+        .next()
+        .is_some_and(|l| l.len() >= 2 && l.chars().all(|c| c.is_ascii_alphabetic()));
+    host.contains('.')
+        && tld_ok
+        && labels.all(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
 }
 
 fn is_mac(t: &str) -> bool {
@@ -283,6 +323,37 @@ mod tests {
             "entity ids stay"
         );
         assert!(out.contains("write to <email> please"), "{out}");
+    }
+
+    /// Review M2: addresses with a port or trailing punctuation, bare host paths and the
+    /// station's location are removed too.
+    #[test]
+    fn redacts_ports_punctuation_and_location() {
+        let sample = json!({
+            "attributes": {
+                "base": "192.168.1.20:8123",
+                "msg": "reached at 10.0.0.7.",
+                "path": "ha.local/api/states",
+                "latitude": 52.52,
+                "longitude": 13.405,
+                "elevation": 34,
+                "gps_accuracy": 5
+            }
+        });
+        let out = redact(&sample).to_string();
+        for secret in [
+            "192.168.1.20",
+            "10.0.0.7",
+            "ha.local",
+            "latitude",
+            "longitude",
+            "elevation",
+            "gps_accuracy",
+            "52.52",
+        ] {
+            assert!(!out.contains(secret), "{secret} in {out}");
+        }
+        assert!(out.contains("reached at <ipv4>"), "{out}");
     }
 
     #[test]
