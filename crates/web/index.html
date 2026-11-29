@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#10141a">
+  <title>floorlight</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <style>
+    html, body { margin: 0; height: 100%; background: #10141a; overflow: hidden; }
+    /* winit sizes the canvas buffer from its CSS size (ResizeObserver) */
+    #floorlight { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; outline: none; }
+  </style>
+</head>
+<body>
+  <canvas id="floorlight" tabindex="0"></canvas>
+  <script type="module">
+    import init, { start } from "./{{JS}}";
+    await init();
+    start("floorlight");
+    if (window.isSecureContext && "serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch((e) => console.warn("service worker:", e));
+    }
+  </script>
+</body>
+</html>

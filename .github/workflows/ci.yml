@@ -83,7 +83,30 @@ jobs:
       - run: >-
           cargo check --target wasm32-unknown-unknown
           -p floorlight-protocol -p floorlight-core -p floorlight-ha -p floorlight-house
-          -p floorlight-render -p floorlight-ui -p floorlight-sources
+          -p floorlight-render -p floorlight-ui -p floorlight-sources -p floorlight-web
+      # the shared shell's winit mapping, as the web host uses it (P3.3.1)
+      - run: cargo check --target wasm32-unknown-unknown -p floorlight-ui --features winit
+
+  web:
+    # the browser client (P3.3.3): build, first-load budget, and the hub binary with the
+    # client embedded against the 40 MiB binary budget
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: web
+      - name: Tools (wasm-bindgen CLI pinned to the crate, binaryen)
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends binaryen
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - run: cargo xtask web-build
+      - run: cargo xtask web-size-check
+      - run: cargo build --release -p floorlight-app --features web
+        env:
+          FLOORLIGHT_REQUIRE_WEB: "1"
+      - run: cargo xtask size-check target/release/floorlight
 
   deny:
     runs-on: ubuntu-latest

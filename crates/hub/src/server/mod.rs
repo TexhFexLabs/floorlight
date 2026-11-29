@@ -11,6 +11,7 @@
 mod http;
 pub mod listener;
 pub mod tls;
+pub mod web_assets;
 
 pub use crate::fanout::Transport;
 pub use http::SECRET_HEADER;
@@ -172,8 +173,10 @@ fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(|| async { "ok" }))
         .route("/ws", get(ws_upgrade))
-        .route("/pair", post(http::pair))
+        .route("/", get(http::root))
+        .route("/pair", post(http::pair).get(http::pair_page))
         .route("/local/code", post(http::local_code))
+        .fallback(get(http::asset))
         .layer(axum::extract::DefaultBodyLimit::max(http::MAX_BODY))
         .with_state(state)
 }
@@ -209,6 +212,19 @@ impl Transport {
     }
 }
 
+/// Whether a browser's `Origin` is exactly the hub as the browser reached it:
+/// `http(s)://<Host>`, with the scheme the connection (or the proxy in front) used.
+fn same_origin(origin: &HeaderValue, host: Option<&HeaderValue>, secure: bool) -> bool {
+    let (Ok(origin), Some(Ok(host))) = (origin.to_str(), host.map(HeaderValue::to_str)) else {
+        return false;
+    };
+    let scheme = if secure { "https" } else { "http" };
+    origin
+        .strip_prefix(scheme)
+        .and_then(|o| o.strip_prefix("://"))
+        .is_some_and(|o| !host.is_empty() && o.eq_ignore_ascii_case(host))
+}
+
 /// The token from `Authorization: Bearer <token>`.
 fn bearer(headers: &HeaderMap) -> Option<&str> {
     let v = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
@@ -238,7 +254,19 @@ async fn ws_upgrade(
         }
         _ => return (StatusCode::BAD_REQUEST, "expected a WebSocket upgrade").into_response(),
     };
-    let Some(token) = bearer(headers).map(str::to_string) else {
+    let token = match headers.get(header::ORIGIN) {
+        // a browser (review focus 1): only pages of this very origin may connect, so a
+        // page elsewhere cannot use the owner's cookie (cross-site WebSocket hijacking)
+        Some(origin) => {
+            if !same_origin(origin, headers.get(header::HOST), transport.secure) {
+                return (StatusCode::FORBIDDEN, "foreign origin").into_response();
+            }
+            http::cookie_token(headers).or_else(|| bearer(headers))
+        }
+        // native clients send no Origin and always a bearer token
+        None => bearer(headers),
+    };
+    let Some(token) = token.map(str::to_string) else {
         return (StatusCode::UNAUTHORIZED, "pair this device first").into_response();
     };
     let Some((device, role)) = st.hub.authenticate(token).await else {

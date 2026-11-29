@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 
 use floorlight_app::bench::{first_lamp_centre, project};
 use floorlight_app::io_thread::{IoConfig, IoThread, IoWake};
-use floorlight_app::state::{AppState, house_bounds};
 use floorlight_core::{ClientEnd, IN_PROC_CAPACITY, Waker, in_proc_pair};
 use floorlight_ha::Token;
 use floorlight_house::{House, HouseGeometry, build_geometry, from_ron_str};
@@ -18,6 +17,7 @@ use floorlight_render::{
     object_instances,
 };
 use floorlight_testkit::{Faults, MockEntity, MockHa, MockHaHandle, Scenario};
+use floorlight_ui::app::state::{AppState, house_bounds};
 use floorlight_ui::{Gesture, GestureRecognizer, PointerButton, PointerEvent};
 use glam::Vec2;
 

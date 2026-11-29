@@ -132,6 +132,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   toggle 5 ms more than the local one (P3.2.1). `floorlight pair --connect <hub> --code <code>
   [--fingerprint <…>]` pairs without a window (kiosks, scripts); it checks the fingerprint
   before anything is sent.
+- Web client (WP3.3): the shell shared with the native binary runs in the browser on WebGPU,
+  with WebGL2 as the fallback (`?backend=webgl2` forces it) (P3.3.1). Browsers pair on `/pair`
+  with a code and keep an HttpOnly, SameSite=Strict cookie; the WebSocket accepts browsers
+  only from the hub's own origin (P3.3.2). `cargo xtask web-build` builds, optimises and
+  compresses the client (first load 2.48 MiB gzip, budget 5 MiB); `--features web` embeds it
+  in the hub, which serves it as an installable PWA (P3.3.3). `?stats=1` shows the frame-time
+  p95 and the graphics API for device tests (P3.3.4). Remote-access guide for Tailscale and
+  Caddy (P3.3.5). `cargo xtask mock-ha` runs a mock Home Assistant for manual tests.
 
 ### Fixed
 
@@ -174,6 +182,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   2-CPU Docker: 5.6–6.1 ms on main and on the branch). The budget is unchanged.
 
 ### Changed
+
+- `AppState` and the OS-free shell moved from `floorlight-app` into `floorlight-ui::app`
+  behind a `Host` trait with an injected clock; `floorlight-app` and `floorlight-web` are thin
+  hosts (P3.3.1, plan D7).
 
 - The ZimaBoard bench skips changes that touch only documentation (`docs/**`, `*.md`).
 

@@ -176,3 +176,33 @@ Rejected: `rcgen` with its default `aws_lc_rs` backend (see addendum 3); generat
 P3.1.6 (same PR): `zip` (addendum 7, pinned `=9.9.0`) also becomes a direct dependency of `floorlight-app`, with the same single feature `deflate-flate2-zlib-rs`, to read `.floorlight` bundles in `floorlight import`. Nothing new enters `Cargo.lock`. Entry names go through `ZipFile::enclosed_name`, so a `../` entry refuses the whole bundle (zip slip). The hub lock (`hub/lock`) uses `std::fs::File::try_lock` (stable since Rust 1.89), so no `fs2`/`fd-lock` crate is needed.
 
 P3.2.1 (WP3.2 PR): the client role's hub link makes `tokio-tungstenite` (`handshake`), `tokio-rustls`, `rustls` and `futures-util` direct dependencies of `floorlight-app`, with the same pins and features as above. All were already in its tree through `floorlight-ha` and `floorlight-hub`; nothing new enters `Cargo.lock`.
+
+## Addendum 11 (2026-11-29, P3.3.1) [C]
+Decided by Claude on the owner's delegation. The browser client runs the shell shared with the native binary (`floorlight_ui::app`). Every crate below was already in `Cargo.lock` through `winit` and `wgpu`; nothing new enters the lock file.
+
+| Crate | Used by | Why | Features |
+|---|---|---|---|
+| `wasm-bindgen` 0.2 (pinned `=0.2.130`) | `floorlight-web` (wasm32 only) | the `start(canvas_id)` entry called from `index.html` | `std` |
+| `wasm-bindgen-futures` 0.4 (pinned `=0.4.80`) | `floorlight-web` (wasm32 only) | runs the async adapter and device request (`spawn_local`) | `std` |
+| `web-sys` 0.3 (pinned `=0.3.107`) | `floorlight-web` (wasm32 only) | canvas lookup, `performance.now()` (the injected clock), the query string, the console | `std`, `console`, `Document`, `Element`, `HtmlCanvasElement`, `Location`, `Navigator`, `Performance`, `Window` |
+| `js-sys` 0.3 (pinned `=0.3.107`) | `floorlight-web` (wasm32 only) | `Date.now()` for wall-clock time | `std` |
+| `wgpu` (already pinned) | `floorlight-render`, wasm32 target only | WebGPU first, WebGL2 as the fallback | `webgpu`, `webgl` |
+
+New internal edges: `floorlight-ui` uses `wgpu` and `egui-wgpu` (the shell owns the surface and the 2D pass) and, behind its new `winit` feature, `winit` (the window-event mapping both hosts share). All three were already pinned and in the tree. `floorlight-ui` stays wasm32-clean; CI checks it with and without `winit`.
+
+Rejected: `console_error_panic_hook` (a three-line `std::panic::set_hook` does the same), `eframe` (a second app framework next to the shared shell), `web-time` (the shell's clock is injected as `now_ms`; winit's `ControlFlow::wait_duration` avoids constructing an `Instant` on the web).
+
+## Addendum 12 (2026-11-29, P3.3.3) [C]
+Decided by Claude on the owner's delegation. Build tools for the browser client; nothing new enters `Cargo.lock`.
+
+| Tool or crate | Used by | Why | Version and features |
+|---|---|---|---|
+| `wasm-bindgen-cli` | `cargo xtask web-build`, CI job `web` | the JS glue for the wasm module | exactly the `wasm-bindgen` crate version (`0.2.130`); xtask refuses another version and prints the install command |
+| `wasm-opt` (binaryen) | `cargo xtask web-build` (not with `--dev`), CI job `web` | `-Oz`, strips debug sections | any recent binaryen; only the wasm features rustc emits by default are enabled, so the output runs in Safari 26+ and older Chromium |
+| `flate2` 1 (pinned `=1.1.11`, already in the tree through `zip`) | `xtask` | the `.gz` sibling of every web asset (level 9) | `default-features = false`, `zlib-rs` (the backend `zip` already uses) |
+
+A `[profile.web]` (release, `opt-level = "z"`, full LTO, no `strip` so wasm-bindgen still sees the target features) builds the wasm. The plan named a per-package `opt-level` override; a profile also shrinks the dependencies (wgpu, egui), which make up most of the module, and leaves the native release build untouched.
+
+`floorlight-hub` gets the feature `web-assets` (`floorlight-app`: `web`). Its `build.rs` embeds `dist/` with `include_bytes!`. Without `dist/` it warns and embeds nothing, so `cargo clippy --all-features` works without a web build; release builds set `FLOORLIGHT_REQUIRE_WEB=1`, which turns the warning into an error.
+
+Rejected: brotli (a new crate; gzip meets the 5 MiB budget, see the PR), `trunk` (another build tool with its own config; the xtask is about 200 lines), serving `dist/` from disk at runtime (the hub binary would no longer be self-contained).

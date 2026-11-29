@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use floorlight_app::bench::{first_lamp_centre, project};
-use floorlight_app::state::{AppState, house_bounds};
 use floorlight_core::{IN_PROC_CAPACITY, Waker, in_proc_pair};
 use floorlight_house::{build_geometry, from_ron_str};
 use floorlight_protocol::{
@@ -18,6 +17,7 @@ use floorlight_render::{
     BlockInstance, GpuContext, GpuOptions, OFFSCREEN_FORMAT, OrbitCamera, Palette, Renderer,
     object_instances,
 };
+use floorlight_ui::app::state::{AppState, house_bounds};
 use floorlight_ui::{DebugHud, Gesture, I18n, connection_banner};
 use glam::Vec2;
 
@@ -100,7 +100,10 @@ fn soak_10min_heap_growth_below_1mb() {
         egui_wgpu::RendererOptions::default(),
     );
     let i18n = I18n::new("de");
-    let hud = DebugHud { visible: true };
+    let hud = DebugHud {
+        visible: true,
+        backend: "",
+    };
     let mut stats = floorlight_core::FrameStats::new();
     let lamp = first_lamp_centre(&house).unwrap();
     let mut changes: Vec<(u32, BlockInstance)> = Vec::with_capacity(64);

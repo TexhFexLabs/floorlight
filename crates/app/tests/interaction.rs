@@ -4,13 +4,13 @@
 use std::sync::Arc;
 
 use floorlight_app::bench::{first_lamp_centre, project};
-use floorlight_app::state::{AppState, GestureOutcome, house_bounds};
 use floorlight_core::{ClientEnd, Replica, ServerEnd, VisualState, Waker, in_proc_pair, toggle};
 use floorlight_house::{House, ObjectId, ObjectKind, from_ron_str};
 use floorlight_protocol::{
     ClientMsg, Command, ConnectionState, EntityRef, EntityState, ServerMsg, SourceId,
 };
 use floorlight_render::{OrbitCamera, Palette, object_instances};
+use floorlight_ui::app::state::{AppState, GestureOutcome, house_bounds};
 use floorlight_ui::devices::PanelCtx;
 use floorlight_ui::{DeviceKind, GestureRecognizer, PointerButton, PointerEvent};
 use glam::Vec2;

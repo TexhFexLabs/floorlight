@@ -15,7 +15,6 @@
 
 use std::time::Instant;
 
-use floorlight_app::state::{AppState, house_bounds};
 use floorlight_core::{ClientEnd, IN_PROC_CAPACITY, Waker, in_proc_pair};
 use floorlight_house::{build_geometry, from_ron_str};
 use floorlight_protocol::{
@@ -26,6 +25,7 @@ use floorlight_render::{
     object_instances,
 };
 use floorlight_ui::Gesture;
+use floorlight_ui::app::state::{AppState, house_bounds};
 use glam::Vec2;
 
 #[global_allocator]

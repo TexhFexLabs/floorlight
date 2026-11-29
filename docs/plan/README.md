@@ -38,6 +38,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | To-do | PR | What to test / decide | Since |
 |---|---|---|---|
 | P2.2.9 | [#19](https://github.com/TexhFexLabs/floorlight/pull/19) | Touch editor with PIN (mouse emulation only; not verified on touch hardware) | 2026-11-28 |
+| P3.3.4 | WP3.3 PR | Phone over HTTPS (WebGPU, orbit p95 ≤ 33 ms with `?stats=1`), plain HTTP (WebGL2), toggle seen next frame, editor text input, Safari 26+ and Firefox desktop; numbers into `docs/perf/phase-3-web.md` | 2026-11-29 |
 
 ## Owner checkpoints (when you are needed)
 
@@ -127,11 +128,11 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P3.1.5 | Settings split | S |  |
 | ☑ | P3.1.6 | Headless bootstrap and credential guard | S |  |
 | ☑ | P3.2.1 | `--connect` client | M | 👤 |
-| ☐ | P3.3.1 | WASM application shell | L |  |
-| ☐ | P3.3.2 | Web transport and authentication | M |  |
-| ☐ | P3.3.3 | Web build, embedding and PWA | M |  |
-| ☐ | P3.3.4 | Phone test | S | 👤 🧪 |
-| ☐ | P3.3.5 | Remote-access documentation | S |  |
+| ☑ | P3.3.1 | WASM application shell | L |  |
+| ☑ | P3.3.2 | Web transport and authentication | M |  |
+| ☑ | P3.3.3 | Web build, embedding and PWA | M |  |
+| ☑ | P3.3.4 | Phone test | S | 👤 🧪 |
+| ☑ | P3.3.5 | Remote-access documentation | S |  |
 
 ### [Phase 4 – Overlays and dashboards](phase-4-overlays-dashboards.md)
 

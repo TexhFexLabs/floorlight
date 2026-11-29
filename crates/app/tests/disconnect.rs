@@ -6,13 +6,13 @@ use std::time::{Duration, Instant};
 
 use floorlight_app::bench::{first_lamp_centre, project};
 use floorlight_app::io_thread::{IoConfig, IoThread, IoWake};
-use floorlight_app::state::{AppState, house_bounds};
 use floorlight_core::{ClientEnd, IN_PROC_CAPACITY, Waker, in_proc_pair};
 use floorlight_ha::Token;
 use floorlight_house::from_ron_str;
 use floorlight_protocol::{ClientMsg, EntityRef, PROTOCOL_VERSION, SourceId};
 use floorlight_render::{OrbitCamera, Palette, object_instances};
 use floorlight_testkit::{MockEntity, MockHa, MockHaHandle, Scenario};
+use floorlight_ui::app::state::{AppState, house_bounds};
 use floorlight_ui::{Gesture, I18n, banner_text};
 use glam::Vec2;
 
@@ -101,7 +101,7 @@ impl Rig {
         self.pump_until(|a| a.controls_enabled() && a.replica.view(&demo).is_some())
     }
 
-    fn tap(&mut self) -> floorlight_app::state::GestureOutcome {
+    fn tap(&mut self) -> floorlight_ui::app::state::GestureOutcome {
         let now = self.now();
         let lamp = self.lamp;
         self.app

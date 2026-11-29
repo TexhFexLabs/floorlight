@@ -29,3 +29,7 @@ pollster.workspace = true
 
 [lints]
 workspace = true
+
+# The browser client (P3.3.1, ADR 0031 addendum 11): WebGPU first, WebGL2 as fallback.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { workspace = true, features = ["webgpu", "webgl"] }

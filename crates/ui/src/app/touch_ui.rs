@@ -1,7 +1,7 @@
 //! The touch editor's 2D parts (P2.2.9): the edit button, the PIN pad and the PIN setup
 //! dialog. They only report what the user did; the shell acts on it.
 
-use floorlight_ui::I18n;
+use crate::I18n;
 
 /// What the user asked for this frame.
 #[derive(Clone, Debug, PartialEq, Eq)]

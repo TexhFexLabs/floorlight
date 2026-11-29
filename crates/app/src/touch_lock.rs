@@ -1,8 +1,5 @@
-//! The PIN lock of the touch editor (P2.2.9, ADR 0015): a 4–8 digit PIN, stored as a
-//! salted SHA-256 hash; the editor locks itself after 2 minutes without input.
-
-/// Idle time after which the touch editor locks again.
-pub const TOUCH_LOCK_MS: u64 = 120_000;
+//! The PIN of the touch editor (P2.2.9, ADR 0015): a 4–8 digit PIN, stored as a salted
+//! SHA-256 hash. The lock timing lives in `floorlight_ui::app::touch_lock`.
 
 use std::fmt;
 use std::str::FromStr;
@@ -119,79 +116,6 @@ impl FromStr for PinHash {
     }
 }
 
-/// Wrong PINs in a row before the pad waits.
-pub const MAX_ATTEMPTS: u32 = 5;
-/// How long the pad waits after too many wrong PINs.
-pub const BACKOFF_MS: u64 = 60_000;
-
-/// The result of a PIN entry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Unlock {
-    Ok,
-    Wrong,
-    /// Too many wrong PINs: try again at this time.
-    Wait {
-        until_ms: u64,
-    },
-}
-
-/// Whether the touch editor is unlocked, and until when.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TouchLock {
-    last_input_ms: Option<u64>,
-    wrong: u32,
-    blocked_until_ms: u64,
-}
-
-impl TouchLock {
-    /// Unlocks with the right PIN; returns whether it did.
-    pub fn unlock(&mut self, hash: &PinHash, pin: &str, now_ms: u64) -> bool {
-        self.try_unlock(hash, pin, now_ms) == Unlock::Ok
-    }
-
-    /// Checks a PIN; after [`MAX_ATTEMPTS`] wrong ones every entry waits [`BACKOFF_MS`]
-    /// from the last wrong one.
-    pub fn try_unlock(&mut self, hash: &PinHash, pin: &str, now_ms: u64) -> Unlock {
-        if now_ms < self.blocked_until_ms {
-            return Unlock::Wait {
-                until_ms: self.blocked_until_ms,
-            };
-        }
-        if hash.verify(pin) {
-            self.wrong = 0;
-            self.last_input_ms = Some(now_ms);
-            return Unlock::Ok;
-        }
-        self.wrong += 1;
-        if self.wrong >= MAX_ATTEMPTS {
-            self.wrong = 0;
-            self.blocked_until_ms = now_ms + BACKOFF_MS;
-        }
-        Unlock::Wrong
-    }
-
-    /// Any input while unlocked keeps it unlocked.
-    pub fn on_input(&mut self, now_ms: u64) {
-        if self.last_input_ms.is_some() {
-            self.last_input_ms = Some(now_ms);
-        }
-    }
-
-    pub fn is_unlocked(&self, now_ms: u64) -> bool {
-        self.last_input_ms
-            .is_some_and(|t| now_ms < t + TOUCH_LOCK_MS)
-    }
-
-    /// When it locks by itself (the shell wakes up for it).
-    pub fn next_lock_ms(&self) -> Option<u64> {
-        self.last_input_ms.map(|t| t + TOUCH_LOCK_MS)
-    }
-
-    pub fn lock(&mut self) {
-        self.last_input_ms = None;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,41 +164,5 @@ mod tests {
         assert!(back.verify("1357"));
         assert!("sha256$zz$00".parse::<PinHash>().is_err());
         assert!("md5$00$00".parse::<PinHash>().is_err());
-    }
-
-    #[test]
-    fn locks_after_two_minutes_idle() {
-        let h = PinHash::new("2468").unwrap();
-        let mut lock = TouchLock::default();
-        assert!(!lock.is_unlocked(0));
-        assert!(!lock.unlock(&h, "0000", 0));
-        assert!(lock.unlock(&h, "2468", 0));
-        lock.on_input(60_000);
-        assert!(lock.is_unlocked(179_999));
-        assert_eq!(lock.next_lock_ms(), Some(180_000));
-        assert!(!lock.is_unlocked(180_000));
-        lock.lock();
-        assert_eq!(lock.next_lock_ms(), None);
-    }
-
-    /// Phase 2 review M2: after 5 wrong PINs the pad waits 60 s, so 10⁴ PINs cannot be
-    /// tried quickly.
-    #[test]
-    fn wrong_pins_back_off() {
-        let h = PinHash::new("2468").unwrap();
-        let mut lock = TouchLock::default();
-        for i in 0..MAX_ATTEMPTS {
-            assert_eq!(lock.try_unlock(&h, "0000", i as u64), Unlock::Wrong);
-        }
-        // even the right PIN waits now
-        assert_eq!(
-            lock.try_unlock(&h, "2468", 10),
-            Unlock::Wait {
-                until_ms: 4 + BACKOFF_MS
-            }
-        );
-        assert!(!lock.is_unlocked(10));
-        assert_eq!(lock.try_unlock(&h, "2468", 4 + BACKOFF_MS), Unlock::Ok);
-        assert!(lock.is_unlocked(4 + BACKOFF_MS));
     }
 }

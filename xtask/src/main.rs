@@ -4,6 +4,7 @@ mod bench;
 mod budget;
 mod docker;
 mod gen_house;
+mod web;
 
 use std::process::ExitCode;
 
@@ -18,6 +19,9 @@ fn main() -> ExitCode {
                  size-check       <binary>: release binary against the size budget\n  \
                  docker-test      run fmt, clippy and test in the Linux CI container (lavapipe)\n  \
                  gen-bench-house  write examples/houses/bench.ron (deterministic, seed 42)\n  \
+                 web-build        [--dev]: the browser client in dist/\n  \
+                 web-size-check   dist/size.json against the 5 MiB first-load budget\n  \
+                 mock-ha          [--house <ron>]: a mock Home Assistant for manual tests (prints URL and token)\n  \
                  help             show this message"
             );
             ExitCode::SUCCESS
@@ -44,6 +48,9 @@ fn main() -> ExitCode {
         ),
         Some("budget-check") => report(budget_check(args)),
         Some("size-check") => report(size_check(args)),
+        Some("web-build") => report(web::web_build(&repo_root(), args)),
+        Some("web-size-check") => report(web::web_size_check(&repo_root())),
+        Some("mock-ha") => report(mock_ha(args)),
         Some(other) => {
             eprintln!("unknown xtask command: {other}");
             ExitCode::FAILURE
@@ -119,4 +126,30 @@ fn size_check(mut it: impl Iterator<Item = String>) -> Result<(), String> {
         budgets.global.binary_mb
     );
     Ok(())
+}
+
+/// Runs a mock Home Assistant with the house's entities until Ctrl+C (manual tests of
+/// the hub and the web client without a real HA).
+fn mock_ha(mut it: impl Iterator<Item = String>) -> Result<(), String> {
+    let mut house = repo_root().join("examples/houses/minimal.ron");
+    while let Some(flag) = it.next() {
+        match flag.as_str() {
+            "--house" => house = it.next().ok_or("--house needs a path")?.into(),
+            other => return Err(format!("unknown flag `{other}`")),
+        }
+    }
+    let doc = std::fs::read_to_string(&house).map_err(|e| format!("{}: {e}", house.display()))?;
+    let house = floorlight_house::from_ron_str(&doc).map_err(|e| e.to_string())?;
+    let mock = floorlight_testkit::MockHa::start(floorlight_testkit::Scenario {
+        entities: bench::mock_entities(&house),
+        ..floorlight_testkit::Scenario::default()
+    });
+    println!(
+        "mock HA at {} (token `{}`); Ctrl+C stops it",
+        mock.url,
+        mock.token()
+    );
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(3600));
+    }
 }
