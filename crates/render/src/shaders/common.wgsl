@@ -11,10 +11,23 @@ struct Colors {
     edge: vec4<f32>,
     // x: desaturation (0 normal … 1 grey, while disconnected), yzw unused
     params: vec4<f32>,
+    // what dimmed geometry fades toward
+    background: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var<uniform> colors: Colors;
+// per-slot state (cap_z, z_offset, dim, visible), 256 slots per row (P2.3.1)
+@group(0) @binding(2) var slot_tex: texture_2d<f32>;
+
+fn slot_state(slot: u32) -> vec4<f32> {
+    return textureLoad(slot_tex, vec2<i32>(i32(slot % 256u), i32(slot / 256u)), 0);
+}
+
+// Presses a point down to the slot's cap and lifts it by its offset.
+fn slot_pos(p: vec3<f32>, st: vec4<f32>) -> vec3<f32> {
+    return vec3<f32>(p.xy, min(p.z, st.x) + st.y);
+}
 
 // Flat blueprint shading: a fixed key light plus ambient.
 fn shade(color: vec3<f32>, n: vec3<f32>) -> vec3<f32> {

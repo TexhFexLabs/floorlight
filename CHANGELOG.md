@@ -97,6 +97,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   atomic save with the last 20 backups and a backup before schema migrations (P2.2.8);
   PIN-protected touch editor (`--touch-editor`) that may only move objects and assign
   entities and locks after 2 minutes (P2.2.9).
+- Views (phase 2, WP2.3): wall cutaway — camera-facing walls drop to a 0.30 m plinth over
+  250 ms, with an auto / all high / all low toggle — driven by a per-slot float texture in the
+  vertex shaders, so nothing is rebuilt (P2.3.1); floor views (active floor, below dimmed to
+  25 %, above hidden) and an exploded view (1.5 × height gaps, walls low), animated over
+  300 ms, with objects and picking following their floor (P2.3.2); camera flights, saved
+  views, a home view per floor and double-tap room focus (P2.3.3).
 - House file: optional `Object.device`, `Object.points` and `View.home` (schema stays 1;
   ADR 0013 addendum 1).
 

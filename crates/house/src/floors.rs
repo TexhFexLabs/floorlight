@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use glam::{Vec2, Vec3};
 
-use crate::edges::feature_edges;
+use crate::edges::feature_edges_tagged;
 use crate::mesh::{Mesh, WallMesh};
 use crate::model::{Floor, FloorId, House};
 use crate::openings::{OpeningPivot, opening_pivots};
@@ -30,6 +30,8 @@ pub struct FloorGeometry {
     pub meshes: FloorMeshes,
     /// Line segments for the outline pass (walls and floors).
     pub edges: Vec<[Vec3; 2]>,
+    /// The wall index of each edge (`u32::MAX` for floor outlines).
+    pub edge_tags: Vec<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -108,8 +110,14 @@ pub fn build_floor_geometry(
 ) -> Result<(FloorGeometry, Vec<OpeningPivot>), GeometryError> {
     let walls = build_wall_mesh(f)?;
     let meshes = build_floor_meshes(f)?;
-    let mut edges = feature_edges(&walls.mesh, EDGE_ANGLE_DEG);
-    edges.extend(feature_edges(&meshes.floor, EDGE_ANGLE_DEG));
+    let (mut edges, mut edge_tags): (Vec<_>, Vec<_>) =
+        feature_edges_tagged(&walls.mesh, EDGE_ANGLE_DEG)
+            .into_iter()
+            .unzip();
+    for (e, _) in feature_edges_tagged(&meshes.floor, EDGE_ANGLE_DEG) {
+        edges.push(e);
+        edge_tags.push(u32::MAX);
+    }
     let pivots = opening_pivots(f)?;
     Ok((
         FloorGeometry {
@@ -117,6 +125,7 @@ pub fn build_floor_geometry(
             walls,
             meshes,
             edges,
+            edge_tags,
         },
         pivots,
     ))

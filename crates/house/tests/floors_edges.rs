@@ -290,3 +290,31 @@ fn minimal_house_geometry() {
     assert_eq!(geo.floors[0].id, FloorId::from("eg"));
     assert!((geo.floors[0].meshes.floor.area() - 20.0).abs() < 1e-4);
 }
+
+/// P2.3.1: every feature edge knows its wall (or `u32::MAX` for floor outlines), so the
+/// cutaway can lower a wall's edges with the wall.
+#[test]
+fn edges_carry_their_wall_tag() {
+    let h = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+    let geo = build_geometry(&h).unwrap();
+    let f = &geo.floors[0];
+    assert_eq!(f.edge_tags.len(), f.edges.len());
+    let walls = h.floors[0].walls.len() as u32;
+    assert!(f.edge_tags.iter().any(|&t| t < walls), "wall edges");
+    assert!(f.edge_tags.contains(&u32::MAX), "floor outline edges");
+    assert!(f.edge_tags.iter().all(|&t| t < walls || t == u32::MAX));
+    // an edge at the top of wall w1 (y = -0.12 … 0.12, z = 2.6) belongs to w1
+    let top_w1 = f
+        .edges
+        .iter()
+        .zip(&f.edge_tags)
+        .find(|([a, b], _)| {
+            a.z > 2.59
+                && b.z > 2.59
+                && a.y.abs() < 0.13
+                && b.y.abs() < 0.13
+                && (a.x - b.x).abs() > 1.0
+        })
+        .expect("a top edge along w1");
+    assert_eq!(*top_w1.1, 0);
+}

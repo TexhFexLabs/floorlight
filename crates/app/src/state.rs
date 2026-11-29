@@ -70,6 +70,22 @@ pub struct AppState {
     all_picks: Vec<(ObjectId, glam::Mat4, usize)>,
     /// The floor taps reach; `None` = all floors.
     active_floor: Option<usize>,
+    /// The cutaway: wall mode, walls and their animated caps.
+    wall_mode: floorlight_render::views::WallMode,
+    walls: Vec<floorlight_render::views::WallInfo>,
+    caps: Vec<WallCap>,
+    cap_targets: Vec<f32>,
+    /// Floor views: `(elevation, height)` and slot per floor, animations, and the last
+    /// state sent for every slot.
+    exploded: bool,
+    floors: Vec<(f32, f32)>,
+    floor_slots: Vec<u32>,
+    floor_anims: Vec<FloorAnim>,
+    floor_targets: Vec<floorlight_render::views::FloorVisual>,
+    slot_cache: Vec<floorlight_render::slots::SlotState>,
+    /// Room outlines per floor (for the double-tap focus) and the pose to return to.
+    rooms: Vec<(f32, Vec<RoomOutline>)>,
+    focus_return: Option<floorlight_render::CameraPose>,
     /// The entity list for the picker and the request it answers.
     entities: Option<(
         floorlight_protocol::ListSource,
@@ -101,6 +117,35 @@ struct ObjectBinding {
 enum Target {
     Object(usize),
     Leaf(usize),
+}
+
+/// A room's outline and its x/y bounds (min, max).
+type RoomOutline = (Vec<Vec2>, Vec2, Vec2);
+
+/// One floor's animated look.
+#[derive(Clone, Copy, Debug)]
+struct FloorAnim {
+    placed: bool,
+    target: floorlight_render::views::FloorVisual,
+    dim: Option<Tween>,
+    offset: Option<Tween>,
+    /// The drawn values while no tween runs.
+    dim_now: f32,
+    offset_now: f32,
+}
+
+impl FloorAnim {
+    fn value(t: Option<Tween>, now: f32, now_ms: u64) -> f32 {
+        t.map_or(now, |t| t.value(now_ms))
+    }
+}
+
+/// One wall's cutaway cap: the drawn value, its target and a running tween.
+#[derive(Clone, Copy, Debug)]
+struct WallCap {
+    placed: bool,
+    target: f32,
+    tween: Option<Tween>,
 }
 
 /// How long a door or window takes to swing (ease-out).
@@ -190,6 +235,18 @@ impl AppState {
             leaves: Vec::new(),
             all_picks: Vec::new(),
             active_floor: None,
+            wall_mode: floorlight_render::views::WallMode::Auto,
+            walls: Vec::new(),
+            caps: Vec::new(),
+            cap_targets: Vec::new(),
+            exploded: false,
+            floors: Vec::new(),
+            floor_slots: Vec::new(),
+            floor_anims: Vec::new(),
+            floor_targets: Vec::new(),
+            slot_cache: Vec::new(),
+            rooms: Vec::new(),
+            focus_return: None,
             entities: None,
             entity_req: 0,
             slots_of: HashMap::new(),
@@ -291,6 +348,255 @@ impl AppState {
         self.entities.as_ref().map(|(s, l)| (*s, l.as_slice()))
     }
 
+    /// A double tap: flies to the room under `px`, or back to where it came from when the
+    /// tap is outside every room. Returns `true` if the camera moves.
+    fn focus(&mut self, px: Vec2, viewport: Vec2) -> bool {
+        let floor = self.active_floor.unwrap_or(0);
+        let offset = floorlight_render::views::floor_states(&self.floors, self.floor_view())
+            .get(floor)
+            .map_or(0.0, |v| v.z_offset);
+        let Some((elevation, rooms)) = self.rooms.get(floor) else {
+            return false;
+        };
+        let z = elevation + offset;
+        let ray = self.camera.ray(px, viewport);
+        let hit = (ray.dir.z.abs() > 1e-6)
+            .then(|| (z - ray.origin.z) / ray.dir.z)
+            .filter(|t| *t > 0.0)
+            .map(|t| (ray.origin + ray.dir * t).truncate());
+        let room = hit.and_then(|p| {
+            rooms
+                .iter()
+                .filter(|(pts, ..)| floorlight_house::rooms::contains(pts, p))
+                .min_by(|a, b| {
+                    let area = |r: &RoomOutline| (r.2 - r.1).x * (r.2 - r.1).y;
+                    area(a).total_cmp(&area(b))
+                })
+        });
+        match room {
+            Some((_, lo, hi)) => {
+                let size = (*hi - *lo).max_element().max(1.0);
+                let centre = (*lo + *hi) / 2.0;
+                if self.focus_return.is_none() {
+                    self.focus_return = Some(self.camera.pose());
+                }
+                self.camera.animate_to(floorlight_render::CameraPose {
+                    target: centre.extend(z),
+                    yaw_deg: self.camera.yaw_deg,
+                    pitch_deg: 60.0,
+                    distance: size * 1.6,
+                });
+                true
+            }
+            None => match self.focus_return.take() {
+                Some(back) => {
+                    self.camera.animate_to(back);
+                    true
+                }
+                None => false,
+            },
+        }
+    }
+
+    /// The walls the cutaway animates (after every scene upload).
+    pub fn set_walls(&mut self, walls: Vec<floorlight_render::views::WallInfo>) {
+        self.caps = vec![
+            WallCap {
+                placed: false,
+                target: 0.0,
+                tween: None,
+            };
+            walls.len()
+        ];
+        self.walls = walls;
+    }
+
+    pub fn wall_mode(&self) -> floorlight_render::views::WallMode {
+        self.wall_mode
+    }
+
+    pub fn set_wall_mode(&mut self, mode: floorlight_render::views::WallMode) {
+        self.wall_mode = mode;
+    }
+
+    /// The floors the views animate (after every scene upload).
+    pub fn set_floors(&mut self, house: &floorlight_house::House) {
+        let layout = floorlight_render::slots::SlotLayout::of_house(house);
+        self.floors = house
+            .floors
+            .iter()
+            .map(|f| (f.elevation, f.height))
+            .collect();
+        self.floor_slots = (0..house.floors.len())
+            .map(|i| layout.floor_slot(i))
+            .collect();
+        self.floor_anims = vec![
+            FloorAnim {
+                placed: false,
+                target: floorlight_render::views::FloorVisual::NORMAL,
+                dim: None,
+                offset: None,
+                dim_now: 1.0,
+                offset_now: 0.0,
+            };
+            house.floors.len()
+        ];
+        self.slot_cache = vec![floorlight_render::slots::SlotState::NORMAL; layout.len()];
+        self.rooms = house
+            .floors
+            .iter()
+            .map(|f| {
+                let rooms = f
+                    .rooms
+                    .iter()
+                    .filter_map(|r| {
+                        let pts: Vec<Vec2> = r
+                            .boundary
+                            .iter()
+                            .filter_map(|n| f.nodes.get(n).map(|&q| Vec2::from(q)))
+                            .collect();
+                        let (lo, hi) = floorlight_house::rooms::room_bounds(f, r)?;
+                        Some((pts, lo, hi))
+                    })
+                    .collect();
+                (f.elevation, rooms)
+            })
+            .collect();
+        // the first `views` call sends everything
+        for s in &mut self.slot_cache {
+            s.visible = -1.0;
+        }
+        self.refresh_picks();
+    }
+
+    /// Stacks all floors (or not).
+    pub fn set_exploded(&mut self, exploded: bool) {
+        self.exploded = exploded;
+        self.refresh_picks();
+    }
+
+    pub fn exploded(&self) -> bool {
+        self.exploded
+    }
+
+    /// The current floor view.
+    pub fn floor_view(&self) -> floorlight_render::views::FloorView {
+        use floorlight_render::views::FloorView;
+        if self.exploded {
+            FloorView::Exploded
+        } else {
+            FloorView::Normal {
+                active: self.active_floor,
+            }
+        }
+    }
+
+    /// Advances the cutaway and the floor views and appends the slot states that changed.
+    /// Returns `true` while an animation runs. Allocation-free in steady state.
+    pub fn views(
+        &mut self,
+        now_ms: u64,
+        out: &mut Vec<(u32, floorlight_render::slots::SlotState)>,
+    ) -> bool {
+        use floorlight_render::slots::SlotState;
+        use floorlight_render::views::{
+            CUTAWAY_MS, FLOOR_SWITCH_MS, cutaway_targets, floor_states_into,
+        };
+        let view = self.floor_view();
+        let mut animating = false;
+        // floors
+        floor_states_into(&self.floors, view, &mut self.floor_targets);
+        for (anim, &target) in self.floor_anims.iter_mut().zip(&self.floor_targets) {
+            let dim_target = if target.visible { target.dim } else { 0.0 };
+            if !anim.placed {
+                anim.placed = true;
+                anim.target = target;
+                anim.dim_now = dim_target;
+                anim.offset_now = target.z_offset;
+                continue;
+            }
+            if anim.target != target {
+                let dim_from = FloorAnim::value(anim.dim, anim.dim_now, now_ms);
+                let off_from = FloorAnim::value(anim.offset, anim.offset_now, now_ms);
+                anim.dim = Some(Tween::new(dim_from, dim_target, now_ms, FLOOR_SWITCH_MS));
+                anim.offset = Some(Tween::new(
+                    off_from,
+                    target.z_offset,
+                    now_ms,
+                    FLOOR_SWITCH_MS,
+                ));
+                anim.target = target;
+            }
+            for (t, now) in [
+                (&mut anim.dim, &mut anim.dim_now),
+                (&mut anim.offset, &mut anim.offset_now),
+            ] {
+                if let Some(tw) = *t {
+                    if tw.done(now_ms) {
+                        *now = tw.to;
+                        *t = None;
+                    } else {
+                        animating = true;
+                    }
+                }
+            }
+        }
+        let floor_state = |anims: &[FloorAnim], i: usize, cap_z: f32| {
+            let Some(a) = anims.get(i) else {
+                return SlotState {
+                    cap_z,
+                    ..SlotState::NORMAL
+                };
+            };
+            let dim = FloorAnim::value(a.dim, a.dim_now, now_ms);
+            SlotState {
+                cap_z,
+                z_offset: FloorAnim::value(a.offset, a.offset_now, now_ms),
+                dim: dim.max(0.0),
+                // a floor fading out stays visible until its dim reaches 0
+                visible: if a.target.visible || dim > 1e-3 {
+                    1.0
+                } else {
+                    0.0
+                },
+            }
+        };
+        // walls: cutaway caps on top of their floor's look
+        let mode = view.wall_mode(self.wall_mode);
+        cutaway_targets(&self.walls, self.camera.eye(), mode, &mut self.cap_targets);
+        for ((w, cap), &target) in self.walls.iter().zip(&mut self.caps).zip(&self.cap_targets) {
+            if !cap.placed {
+                *cap = WallCap {
+                    placed: true,
+                    target,
+                    tween: None,
+                };
+            } else if cap.target != target {
+                let from = cap.tween.map_or(cap.target, |t| t.value(now_ms));
+                cap.tween = Some(Tween::new(from, target, now_ms, CUTAWAY_MS));
+                cap.target = target;
+            }
+            let cap_z = match cap.tween {
+                Some(t) if t.done(now_ms) => {
+                    cap.tween = None;
+                    cap.target
+                }
+                Some(t) => {
+                    animating = true;
+                    t.value(now_ms)
+                }
+                None => cap.target,
+            };
+            let st = floor_state(&self.floor_anims, w.floor, cap_z);
+            push_changed(&mut self.slot_cache, out, w.slot, st);
+        }
+        for (i, &slot) in self.floor_slots.iter().enumerate() {
+            let st = floor_state(&self.floor_anims, i, SlotState::NORMAL.cap_z);
+            push_changed(&mut self.slot_cache, out, slot, st);
+        }
+        animating
+    }
+
     /// The floor taps reach (`None` = all floors); later the floor view (P2.3.2).
     pub fn active_floor(&self) -> Option<usize> {
         self.active_floor
@@ -302,11 +608,26 @@ impl AppState {
     }
 
     fn refresh_picks(&mut self) {
+        let view = self.floor_view();
+        let targets = floorlight_render::views::floor_states(&self.floors, view);
         let items: Vec<(ObjectId, glam::Mat4)> = self
             .all_picks
             .iter()
-            .filter(|(.., f)| self.active_floor.is_none_or(|a| a == *f))
-            .map(|(id, m, _)| (id.clone(), *m))
+            .filter_map(|(id, m, f)| {
+                let shown = match view {
+                    floorlight_render::views::FloorView::Normal { active } => {
+                        active.is_none_or(|a| a == *f)
+                    }
+                    floorlight_render::views::FloorView::Exploded => true,
+                };
+                let offset = targets.get(*f).map_or(0.0, |v| v.z_offset);
+                shown.then(|| {
+                    (
+                        id.clone(),
+                        glam::Mat4::from_translation(glam::Vec3::Z * offset) * *m,
+                    )
+                })
+            })
             .collect();
         self.picks.set(&items);
     }
@@ -445,8 +766,7 @@ impl AppState {
                     ..GestureOutcome::default()
                 };
             }
-            // room focus comes with P2.3.3
-            Gesture::DoubleTap(_) => return GestureOutcome::default(),
+            Gesture::DoubleTap(px) => return GestureOutcome::redraw(self.focus(px, viewport)),
         }
         GestureOutcome::redraw(true)
     }
@@ -623,6 +943,44 @@ impl AppState {
         FrameNeeds {
             keep_animating: self.camera.update(dt_ms) | animating,
         }
+    }
+}
+
+/// The camera pose of a floor's home view, if it has one.
+pub fn home_pose(
+    house: &floorlight_house::House,
+    floor: usize,
+) -> Option<floorlight_render::CameraPose> {
+    let f = house.floors.get(floor)?;
+    let v = house.views.iter().find(|v| v.home && v.floor == f.id)?;
+    Some(view_pose(v))
+}
+
+/// The camera pose of a saved view.
+pub fn view_pose(v: &floorlight_house::View) -> floorlight_render::CameraPose {
+    floorlight_render::CameraPose {
+        target: glam::Vec3::new(v.target.0, v.target.1, v.target.2),
+        yaw_deg: v.yaw,
+        pitch_deg: v.pitch,
+        distance: v.dist,
+    }
+}
+
+/// Appends a slot state if it differs from the one sent last.
+fn push_changed(
+    cache: &mut [floorlight_render::slots::SlotState],
+    out: &mut Vec<(u32, floorlight_render::slots::SlotState)>,
+    slot: u32,
+    st: floorlight_render::slots::SlotState,
+) {
+    match cache.get_mut(slot as usize) {
+        Some(c) if *c == st => {}
+        Some(c) => {
+            *c = st;
+            out.push((slot, st));
+        }
+        // no cache (no `set_floors` yet): always send
+        None => out.push((slot, st)),
     }
 }
 
@@ -1210,6 +1568,189 @@ mod tests {
         .unwrap();
         assert!(app.on_server_msgs(&c, 0), "the picker redraws");
         assert_eq!(app.entities(), Some((ListSource::Registry, &list[..])));
+    }
+
+    fn walls_of(house: &floorlight_house::House) -> Vec<floorlight_render::views::WallInfo> {
+        let geo = floorlight_house::build_geometry(house).unwrap();
+        floorlight_render::views::wall_infos(house, &floorlight_render::slots::SlotLayout::of(&geo))
+    }
+
+    #[test]
+    fn cutaway_animates_when_the_camera_turns() {
+        use floorlight_render::views::{CUTAWAY_MS, PLINTH_M, WallMode};
+        let (mut app, _s, _c, house) = minimal_scene();
+        app.set_walls(walls_of(&house));
+        app.set_floors(&house);
+        let mut out = Vec::new();
+        // the first frame places the walls without animating
+        assert!(!app.views(0, &mut out));
+        assert_eq!(
+            out.len(),
+            4 + 1,
+            "every wall and the floor get their first state"
+        );
+        let low_before: Vec<u32> = out
+            .iter()
+            .filter(|(_, s)| (s.cap_z - PLINTH_M).abs() < 1e-4)
+            .map(|(slot, _)| *slot)
+            .collect();
+        assert!(
+            !low_before.is_empty(),
+            "the default view lowers the walls facing it"
+        );
+        out.clear();
+        assert!(!app.views(16, &mut out), "nothing moves");
+        assert!(out.is_empty());
+        // turn the camera around: other walls face it now
+        app.camera.yaw_deg += 180.0;
+        out.clear();
+        assert!(app.views(100, &mut out), "the walls animate");
+        out.clear();
+        assert!(app.views(200, &mut out));
+        assert!(!out.is_empty(), "mid-animation the caps change");
+        out.clear();
+        assert!(
+            !app.views(100 + u64::from(CUTAWAY_MS), &mut out),
+            "done after 250 ms"
+        );
+        // all high
+        app.set_wall_mode(WallMode::AllHigh);
+        out.clear();
+        app.views(1000, &mut out);
+        out.clear();
+        app.views(1000 + u64::from(CUTAWAY_MS), &mut out);
+        assert!(out.iter().all(|(_, s)| s.cap_z > 2.5), "{out:?}");
+    }
+
+    fn two_floors() -> floorlight_house::House {
+        let mut house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let mut upper = house.floors[0].clone();
+        upper.id = "og".into();
+        upper.elevation = 2.6;
+        upper.objects.retain(|o| o.id.as_str() == "lamp1");
+        upper.objects[0].id = "lamp_og".into();
+        upper.objects[0].entity = Some(floorlight_house::Entity("light.upper".into()));
+        for w in &mut upper.walls {
+            w.openings.clear();
+        }
+        house.floors.push(upper);
+        house.views.clear();
+        house
+    }
+
+    #[test]
+    fn floor_views_dim_hide_and_explode() {
+        use floorlight_render::slots::SlotLayout;
+        use floorlight_render::views::{FLOOR_SWITCH_MS, PLINTH_M};
+        let (mut app, _s, c) = setup();
+        let house = two_floors();
+        app.camera = OrbitCamera::framing(house_bounds(&house).unwrap());
+        let objects = floorlight_render::object_instances(
+            &house,
+            &floorlight_render::Palette::blueprint_dark_placeholder(),
+        );
+        app.set_scene(&house, &objects);
+        app.set_walls(walls_of(&house));
+        app.set_floors(&house);
+        let layout = SlotLayout::of_house(&house);
+        let (ground, upper) = (layout.floor_slot(0), layout.floor_slot(1));
+        let mut out = Vec::new();
+        app.views(0, &mut out);
+        let state_of = |out: &[(u32, floorlight_render::slots::SlotState)], slot| {
+            out.iter()
+                .rev()
+                .find(|(s, _)| *s == slot)
+                .map(|(_, st)| *st)
+        };
+        // the ground floor only: the upper floor fades out and hides
+        app.set_active_floor(Some(0));
+        out.clear();
+        assert!(app.views(10, &mut out), "the switch animates");
+        let t_end = 10 + u64::from(FLOOR_SWITCH_MS);
+        out.clear();
+        assert!(!app.views(t_end, &mut out));
+        assert_eq!(
+            state_of(&out, upper).unwrap().visible,
+            0.0,
+            "hidden after the fade"
+        );
+        // the upper floor: the ground floor is dimmed to 25 %
+        app.set_active_floor(Some(1));
+        out.clear();
+        app.views(t_end + 1, &mut out);
+        out.clear();
+        app.views(t_end + 1 + u64::from(FLOOR_SWITCH_MS), &mut out);
+        assert!((state_of(&out, ground).unwrap().dim - 0.25).abs() < 1e-4);
+        // exploded: stacked 1.5 × height apart, walls low
+        app.set_exploded(true);
+        out.clear();
+        let t2 = t_end + 1000;
+        app.views(t2, &mut out);
+        out.clear();
+        app.views(t2 + u64::from(FLOOR_SWITCH_MS), &mut out);
+        let up = state_of(&out, upper).unwrap();
+        assert!((up.z_offset - 1.3).abs() < 1e-4, "{up:?}");
+        let w = layout.wall_slot(1, 0);
+        let wall = state_of(&out, w).unwrap();
+        assert!((wall.cap_z - (2.6 + PLINTH_M)).abs() < 1e-4, "{wall:?}");
+        // taps reach the upper lamp at its exploded height
+        let lamp = crate::bench::first_lamp_centre(&house).unwrap() + glam::Vec3::Z * (2.6 + 1.3);
+        let px = crate::bench::project(app.camera.view_proj(VP), lamp, VP).unwrap();
+        assert_eq!(
+            app.entity_at(px, VP),
+            Some(&EntityRef::new(SourceId(0), "light.upper"))
+        );
+        let _ = c;
+    }
+
+    #[test]
+    fn double_tap_room_focuses_and_back_returns() {
+        let (mut app, _s, c, house) = minimal_scene();
+        app.set_floors(&house);
+        let before = app.camera.pose();
+        // a point on the living room floor, away from the furniture
+        let inside =
+            crate::bench::project(app.camera.view_proj(VP), glam::Vec3::new(1.0, 1.0, 0.0), VP)
+                .unwrap();
+        assert!(app.on_gesture(Gesture::DoubleTap(inside), VP, &c, 0).redraw);
+        for _ in 0..40 {
+            app.camera.update(16.0);
+        }
+        let focused = app.camera.pose();
+        assert!(
+            focused.target.distance(glam::Vec3::new(2.5, 2.0, 0.0)) < 1e-3,
+            "{focused:?}"
+        );
+        assert!((focused.pitch_deg - 60.0).abs() < 1e-3);
+        assert!(focused.distance < before.distance);
+        // a double tap outside any room returns to where we were
+        assert!(
+            app.on_gesture(Gesture::DoubleTap(Vec2::new(2.0, 2.0)), VP, &c, 1000)
+                .redraw
+        );
+        for _ in 0..40 {
+            app.camera.update(16.0);
+        }
+        assert!(app.camera.pose().target.distance(before.target) < 1e-3);
+        // and once more outside: nothing to return to
+        assert!(
+            !app.on_gesture(Gesture::DoubleTap(Vec2::new(2.0, 2.0)), VP, &c, 2000)
+                .redraw
+        );
+    }
+
+    #[test]
+    fn home_view_pose() {
+        let mut house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .unwrap();
+        assert!(home_pose(&house, 0).is_none(), "no home view yet");
+        house.views[0].home = true;
+        let p = home_pose(&house, 0).unwrap();
+        assert_eq!((p.yaw_deg, p.pitch_deg, p.distance), (45.0, 55.0, 10.0));
+        assert_eq!(p.target, glam::Vec3::new(2.5, 2.0, 0.0));
     }
 
     #[test]

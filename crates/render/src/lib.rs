@@ -11,9 +11,11 @@ pub mod pick;
 pub mod plan_camera;
 pub mod renderer;
 pub mod scene;
+pub mod slots;
+pub mod views;
 
 pub use anim::{Tween, ease_out_cubic};
-pub use camera::{Aabb, OrbitCamera, Ray};
+pub use camera::{Aabb, CameraPose, FLY_MS, OrbitCamera, Ray};
 pub use gpu::{DEPTH_FORMAT, GpuContext, GpuError, GpuOptions, OFFSCREEN_FORMAT};
 pub use limits::{MAX_ASSET_TEXTURE, MAX_SURFACE_DIMENSION, cap_limits, fit_surface, pi_limits};
 pub use mem::{GpuAllocation, GpuMemTracker, TrackedBuffer, TrackedTexture, texture_bytes};

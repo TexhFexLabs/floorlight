@@ -10,6 +10,7 @@ use crate::scene::{
     BlockInstance, CameraUniform, EdgeInstance, MeshVertex, Palette, SceneObjects, edge_instances,
     index_chunks, scene_mesh,
 };
+use crate::slots::{self, SlotState};
 
 /// Colours used by the shaders (second uniform).
 #[repr(C)]
@@ -20,6 +21,8 @@ struct ColorsUniform {
     edge: [f32; 4],
     /// x: desaturation.
     params: [f32; 4],
+    /// What dimmed geometry fades toward.
+    background: [f32; 4],
 }
 
 impl From<&Palette> for ColorsUniform {
@@ -29,6 +32,7 @@ impl From<&Palette> for ColorsUniform {
             floor: p.floor,
             edge: p.edge,
             params: [0.0; 4],
+            background: p.background,
         }
     }
 }
@@ -54,6 +58,9 @@ pub struct Renderer {
     globals: TrackedBuffer,
     colors: TrackedBuffer,
     desaturation: f32,
+    bgl: wgpu::BindGroupLayout,
+    slots: SlotTexture,
+    slot_layout: crate::slots::SlotLayout,
     bind_group: wgpu::BindGroup,
     wall_pipeline: wgpu::RenderPipeline,
     block_pipeline: wgpu::RenderPipeline,
@@ -164,6 +171,102 @@ fn unit_cylinder(segments: u16) -> (Vec<[f32; 6]>, Vec<u16>) {
     (v, i)
 }
 
+/// The slot texture and its CPU copy (P2.3.1).
+struct SlotTexture {
+    texture: TrackedTexture,
+    view: wgpu::TextureView,
+    states: Vec<SlotState>,
+}
+
+impl SlotTexture {
+    fn new(gpu: &GpuContext, n: usize) -> Self {
+        let (w, h) = slots::texture_size(n);
+        let texture = TrackedTexture::new(
+            &gpu.device,
+            &wgpu::TextureDescriptor {
+                label: Some("slots"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            &gpu.mem,
+        );
+        let view = texture
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let t = Self {
+            texture,
+            view,
+            states: vec![SlotState::NORMAL; (w * h) as usize],
+        };
+        t.write_rows(gpu, 0, h);
+        t
+    }
+
+    fn write_rows(&self, gpu: &GpuContext, first: u32, last_excl: u32) {
+        let w = slots::SLOT_ROW;
+        let (s, e) = ((first * w) as usize, (last_excl * w) as usize);
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: first,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&self.states[s..e]),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 16),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: last_excl - first,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+}
+
+fn make_bind_group(
+    gpu: &GpuContext,
+    bgl: &wgpu::BindGroupLayout,
+    globals: &TrackedBuffer,
+    colors: &TrackedBuffer,
+    slots: &SlotTexture,
+) -> wgpu::BindGroup {
+    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("globals"),
+        layout: bgl,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals.buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: colors.buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(&slots.view),
+            },
+        ],
+    })
+}
+
 /// A shape mesh for instanced blocks.
 struct ShapeMesh {
     vertices: TrackedBuffer,
@@ -193,15 +296,16 @@ impl ShapeMesh {
     }
 }
 
-const MESH_ATTRS: [wgpu::VertexAttribute; 3] =
-    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32];
+const MESH_ATTRS: [wgpu::VertexAttribute; 4] =
+    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32, 3 => Uint32];
 const CUBE_ATTRS: [wgpu::VertexAttribute; 2] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
-const INSTANCE_ATTRS: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
-    2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4
+const INSTANCE_ATTRS: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
+    2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4,
+    8 => Uint32x4
 ];
-const EDGE_ATTRS: [wgpu::VertexAttribute; 2] =
-    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+const EDGE_ATTRS: [wgpu::VertexAttribute; 3] =
+    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32];
 
 struct PipelineSpec<'a> {
     label: &'a str,
@@ -336,23 +440,21 @@ impl Renderer {
                 label: Some("globals"),
                 entries: &[
                     entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
-                    entry(1, wgpu::ShaderStages::FRAGMENT),
+                    entry(1, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
                 ],
             });
-        let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("globals"),
-            layout: &bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: globals.buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: colors.buffer.as_entire_binding(),
-                },
-            ],
-        });
+        let slots = SlotTexture::new(gpu, 1);
+        let bind_group = make_bind_group(gpu, &bgl, &globals, &colors, &slots);
         let layout = gpu
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -425,6 +527,9 @@ impl Renderer {
             globals,
             colors,
             desaturation: 0.0,
+            bgl,
+            slots,
+            slot_layout: crate::slots::SlotLayout::default(),
             bind_group,
             wall_pipeline,
             block_pipeline,
@@ -507,6 +612,9 @@ impl Renderer {
                 }
             })
             .collect();
+        self.slot_layout = crate::slots::SlotLayout::of(geo);
+        self.slots = SlotTexture::new(gpu, self.slot_layout.len());
+        self.bind_group = make_bind_group(gpu, &self.bgl, &self.globals, &self.colors, &self.slots);
         let edges = edge_instances(geo);
         self.edges = (!edges.is_empty()).then(|| {
             (
@@ -531,6 +639,27 @@ impl Renderer {
                 &gpu.mem,
             )
         });
+    }
+
+    /// Which slot each wall and floor uses (valid after `set_house`).
+    pub fn slot_layout(&self) -> &crate::slots::SlotLayout {
+        &self.slot_layout
+    }
+
+    /// Writes changed slot states; the changed rows go out in one texture write. No
+    /// allocation.
+    pub fn set_slot_states(&mut self, gpu: &GpuContext, changes: &[(u32, SlotState)]) {
+        let mut rows: Option<(u32, u32)> = None;
+        for &(slot, st) in changes {
+            if let Some(dst) = self.slots.states.get_mut(slot as usize) {
+                *dst = st;
+                let row = slot / slots::SLOT_ROW;
+                rows = Some(rows.map_or((row, row), |(a, b)| (a.min(row), b.max(row))));
+            }
+        }
+        if let Some((a, b)) = rows {
+            self.slots.write_rows(gpu, a, b + 1);
+        }
     }
 
     /// Greys the whole scene out (0 = normal, 1 = grey): controls are disabled while the

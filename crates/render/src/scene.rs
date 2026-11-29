@@ -17,6 +17,8 @@ pub struct BlockInstance {
     pub model: [[f32; 4]; 4],
     pub color: [f32; 4],
     pub emissive: [f32; 4],
+    /// `[floor slot, 0, 0, 0]`: the object follows its floor's slot state (P2.3.2).
+    pub slot: [u32; 4],
 }
 
 /// Placeholder colours, all in one place until themes land (P5.3.1). Linear RGB.
@@ -73,6 +75,8 @@ pub struct MeshVertex {
     pub pos: [f32; 3],
     pub normal: [f32; 3],
     pub material: u32,
+    /// The slot of its wall or floor (slot texture, P2.3.1).
+    pub slot: u32,
 }
 
 pub const MATERIAL_WALL: u32 = 0;
@@ -84,6 +88,8 @@ pub const MATERIAL_FLOOR: u32 = 1;
 pub struct EdgeInstance {
     pub a: [f32; 3],
     pub b: [f32; 3],
+    /// The slot of the wall (or floor) the edge belongs to.
+    pub slot: u32,
 }
 
 /// Every object's parts as block instances. Cube instances come first, then cylinder
@@ -157,8 +163,10 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
     let mut pick_floors = Vec::new();
     // object unit space has its base at z 0; the object model centres the cube
     let base = Mat4::from_translation(Vec3::new(0.0, 0.0, -0.5));
+    let layout = crate::slots::SlotLayout::of_house(house);
     for (fi, f) in house.floors.iter().enumerate() {
         let floor = Mat4::from_translation(Vec3::new(0.0, 0.0, f.elevation));
+        let floor_slot = [layout.floor_slot(fi), 0, 0, 0];
         for o in &f.objects {
             parts.clear();
             object_parts(o, &mut parts);
@@ -176,6 +184,7 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
                     model: m.to_cols_array_2d(),
                     color: palette.block,
                     emissive: palette.emissive_off,
+                    slot: floor_slot,
                 };
                 if p.space == PartSpace::Floor {
                     picks.push((o.id.clone(), m));
@@ -209,7 +218,8 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
 
 /// Appends a closed leaf for every opening with a contact entity.
 fn push_leaves(house: &floorlight_house::House, palette: &Palette, out: &mut SceneObjects) {
-    for f in &house.floors {
+    let layout = crate::slots::SlotLayout::of_house(house);
+    for (fi, f) in house.floors.iter().enumerate() {
         let pivots = match opening_pivots(f) {
             Ok(p) => p,
             Err(e) => {
@@ -231,6 +241,7 @@ fn push_leaves(house: &floorlight_house::House, palette: &Palette, out: &mut Sce
                         model: (closed * part).to_cols_array_2d(),
                         color: palette.block,
                         emissive: palette.emissive_off,
+                        slot: [layout.floor_slot(fi), 0, 0, 0],
                     });
                     (slot, part)
                 })
@@ -251,14 +262,20 @@ pub struct SceneMesh {
     pub indices: Vec<u32>,
 }
 
-fn push(out: &mut SceneMesh, m: &Mesh, material: u32) {
+fn push(out: &mut SceneMesh, m: &Mesh, material: u32, slot_of: impl Fn(u32) -> u32) {
     let base = u32::try_from(out.vertices.len()).expect("scene exceeds u32 vertices");
-    out.vertices
-        .extend(m.positions.iter().zip(&m.normals).map(|(p, n)| MeshVertex {
-            pos: *p,
-            normal: *n,
-            material,
-        }));
+    out.vertices.extend(
+        m.positions
+            .iter()
+            .zip(&m.normals)
+            .enumerate()
+            .map(|(i, (p, n))| MeshVertex {
+                pos: *p,
+                normal: *n,
+                material,
+                slot: slot_of(m.wall_index.get(i).copied().unwrap_or(u32::MAX)),
+            }),
+    );
     out.indices.extend(m.indices.iter().map(|i| i + base));
 }
 
@@ -267,9 +284,14 @@ pub fn scene_mesh(geo: &HouseGeometry) -> SceneMesh {
         vertices: Vec::new(),
         indices: Vec::new(),
     };
-    for f in &geo.floors {
-        push(&mut out, &f.walls.mesh, MATERIAL_WALL);
-        push(&mut out, &f.meshes.floor, MATERIAL_FLOOR);
+    let layout = crate::slots::SlotLayout::of(geo);
+    for (fi, f) in geo.floors.iter().enumerate() {
+        push(&mut out, &f.walls.mesh, MATERIAL_WALL, |tag| {
+            layout.slot_of_tag(fi, tag)
+        });
+        push(&mut out, &f.meshes.floor, MATERIAL_FLOOR, |_| {
+            layout.floor_slot(fi)
+        });
     }
     out
 }
@@ -328,12 +350,20 @@ pub fn index_chunks(mesh: &SceneMesh, u32_indices: bool) -> Vec<IndexChunk> {
 
 /// All feature edges of the house.
 pub fn edge_instances(geo: &HouseGeometry) -> Vec<EdgeInstance> {
+    let layout = crate::slots::SlotLayout::of(geo);
     geo.floors
         .iter()
-        .flat_map(|f| &f.edges)
-        .map(|[a, b]| EdgeInstance {
-            a: a.to_array(),
-            b: b.to_array(),
+        .enumerate()
+        .flat_map(|(fi, f)| {
+            let layout = &layout;
+            f.edges
+                .iter()
+                .enumerate()
+                .map(move |(i, [a, b])| EdgeInstance {
+                    a: a.to_array(),
+                    b: b.to_array(),
+                    slot: layout.slot_of_tag(fi, f.edge_tags.get(i).copied().unwrap_or(u32::MAX)),
+                })
         })
         .collect()
 }

@@ -125,6 +125,7 @@ struct Offscreen {
     view: wgpu::TextureView,
     size: (u32, u32),
     changes: Vec<(u32, floorlight_render::BlockInstance)>,
+    slot_changes: Vec<(u32, floorlight_render::slots::SlotState)>,
 }
 
 impl Offscreen {
@@ -133,12 +134,18 @@ impl Offscreen {
         let t0 = Instant::now();
         self.changes.clear();
         let needs = state.frame(now_ms, dt_ms, &mut self.changes);
+        self.slot_changes.clear();
+        let walls = state.views(now_ms, &mut self.slot_changes);
         self.renderer.update_instances(&self.gpu, &self.changes);
+        self.renderer.set_slot_states(&self.gpu, &self.slot_changes);
         let camera = state.camera.uniform(self.size);
         let cmd = self.renderer.render(&self.gpu, &self.view, &camera);
         self.gpu.queue.submit([cmd]);
         let _ = self.gpu.device.poll(wgpu::PollType::wait_indefinitely());
-        (t0.elapsed().as_secs_f32() * 1000.0, needs.keep_animating)
+        (
+            t0.elapsed().as_secs_f32() * 1000.0,
+            needs.keep_animating || walls,
+        )
     }
 }
 
@@ -170,6 +177,11 @@ pub fn run_bench(
     let objects = object_instances(house, renderer.palette());
     renderer.set_house(&gpu, geometry, &objects);
     state.set_scene(house, &objects);
+    state.set_walls(floorlight_render::views::wall_infos(
+        house,
+        renderer.slot_layout(),
+    ));
+    state.set_floors(house);
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("bench target"),
         size: wgpu::Extent3d {
@@ -191,6 +203,7 @@ pub fn run_bench(
         view,
         size,
         changes: Vec::with_capacity(64),
+        slot_changes: Vec::with_capacity(256),
     };
     let viewport = Vec2::new(size.0 as f32, size.1 as f32);
 

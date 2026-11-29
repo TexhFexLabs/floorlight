@@ -63,6 +63,33 @@ fn without_spikes(mut ring: Vec<NodeId>) -> Vec<NodeId> {
     }
 }
 
+/// The room whose outline contains `p` (the smallest one when rooms nest).
+pub fn room_at(floor: &Floor, p: Vec2) -> Option<&crate::model::Room> {
+    floor
+        .rooms
+        .iter()
+        .filter_map(|r| {
+            let pts: Vec<Vec2> = r
+                .boundary
+                .iter()
+                .filter_map(|n| floor.nodes.get(n).map(|&q| Vec2::from(q)))
+                .collect();
+            contains(&pts, p).then(|| (signed_area(&pts).abs(), r))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, r)| r)
+}
+
+/// The x/y bounds (min, max) of a room's outline.
+pub fn room_bounds(floor: &Floor, room: &crate::model::Room) -> Option<(Vec2, Vec2)> {
+    let mut pts = room
+        .boundary
+        .iter()
+        .filter_map(|n| floor.nodes.get(n).map(|&q| Vec2::from(q)));
+    let first = pts.next()?;
+    Some(pts.fold((first, first), |(lo, hi), q| (lo.min(q), hi.max(q))))
+}
+
 /// The boundary nodes (counter-clockwise) of the smallest closed region around `p`.
 pub fn detect_room(floor: &Floor, p: Vec2) -> Result<Vec<NodeId>, RoomError> {
     let pos = |n: &NodeId| floor.nodes.get(n).map(|&q| Vec2::from(q));

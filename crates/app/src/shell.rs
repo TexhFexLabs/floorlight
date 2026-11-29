@@ -114,6 +114,16 @@ pub struct UiState {
     pub touch_request: Option<crate::touch_ui::TouchRequest>,
     /// A short message (Fluent key) shown until the given time.
     pub notice: Option<(&'static str, Instant)>,
+    /// The viewer's cutaway toggle.
+    pub wall_mode: floorlight_render::views::WallMode,
+    /// The viewer's exploded view toggle.
+    pub exploded: bool,
+    /// A saved view picked in the viewer this frame.
+    pub view_choice: Option<usize>,
+    /// The "save view" prompt: name and whether it becomes the floor's home view.
+    pub view_save: Option<(String, bool)>,
+    /// The prompt was confirmed this frame.
+    pub view_save_done: Option<(String, bool)>,
     pub hud: DebugHud,
     pub stats: FrameStats,
     rss: RssSampler,
@@ -132,6 +142,11 @@ impl UiState {
             pin_setup: None,
             touch_request: None,
             notice: None,
+            wall_mode: floorlight_render::views::WallMode::Auto,
+            exploded: false,
+            view_choice: None,
+            view_save: None,
+            view_save_done: None,
             hud: DebugHud::default(),
             stats: FrameStats::new(),
             rss: RssSampler::default(),
@@ -161,6 +176,8 @@ pub struct Shell {
     surface_retries: u32,
     /// Instance updates of the current frame, reused.
     changes: Vec<(u32, floorlight_render::BlockInstance)>,
+    /// Slot texture updates of the current frame (cutaway, floor views), reused.
+    slot_changes: Vec<(u32, floorlight_render::slots::SlotState)>,
     ui: UiState,
     /// egui asked for a repaint at this time (animations, tooltips).
     egui_repaint_at: Option<Instant>,
@@ -202,6 +219,7 @@ pub fn run(
         last_frame: None,
         surface_retries: 0,
         changes: Vec::with_capacity(64),
+        slot_changes: Vec::with_capacity(256),
         ui,
         egui_repaint_at: None,
         fatal: None,
@@ -295,6 +313,11 @@ impl Shell {
         let objects = object_instances(&self.scene.house, renderer.palette());
         renderer.set_house(&gpu, &self.scene.geometry, &objects);
         self.state.set_scene(&self.scene.house, &objects);
+        self.state.set_walls(floorlight_render::views::wall_infos(
+            &self.scene.house,
+            renderer.slot_layout(),
+        ));
+        self.state.set_floors(&self.scene.house);
         let ctx = egui::Context::default();
         ctx.set_visuals(egui::Visuals::dark());
         let input = egui_winit::State::new(
@@ -362,10 +385,28 @@ impl Shell {
         let now_ms = self.now_ms();
         self.changes.clear();
         let needs = self.state.frame(now_ms, dt_ms, &mut self.changes);
-        self.animating = needs.keep_animating;
+        self.slot_changes.clear();
+        // the editor's plan view shows every wall at full height
+        let plan = self
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.view == EditorView::Plan);
+        let mode = if plan {
+            floorlight_render::views::WallMode::AllHigh
+        } else {
+            self.ui.wall_mode
+        };
+        self.state.set_wall_mode(mode);
+        let exploded = self.ui.exploded && self.editor.is_none();
+        if exploded != self.state.exploded() {
+            self.state.set_exploded(exploded);
+        }
+        let walls = self.state.views(now_ms, &mut self.slot_changes);
+        self.animating = needs.keep_animating || walls;
 
         let Some(g) = &mut self.gfx else { return };
         g.renderer.update_instances(&g.gpu, &self.changes);
+        g.renderer.set_slot_states(&g.gpu, &self.slot_changes);
         // greyed out while disconnected (P2.1.6); a no-op unless the state changed
         let grey = if self.state.controls_enabled() {
             0.0
@@ -466,6 +507,35 @@ impl Shell {
         for cmd in pending {
             self.apply_edit(cmd);
         }
+        if let Some(i) = self.ui.view_choice.take()
+            && let Some(v) = self.scene.house.views.get(i)
+        {
+            self.state.camera.animate_to(crate::state::view_pose(v));
+            self.request_redraw();
+        }
+        if let Some((name, home)) = self.ui.view_save_done.take()
+            && let Some(e) = &self.editor
+            && let Some(floor) = self.scene.house.floors.get(e.floor)
+        {
+            let p = self.state.camera.pose();
+            let view = floorlight_house::View {
+                name: name.trim().to_owned(),
+                floor: floor.id.clone(),
+                target: (p.target.x, p.target.y, p.target.z),
+                yaw: p.yaw_deg,
+                pitch: p.pitch_deg,
+                dist: p.distance,
+                home: false,
+            };
+            let mut cmds = vec![floorlight_house::edit::EditCommand::SaveView { view }];
+            if home {
+                cmds.push(floorlight_house::edit::EditCommand::SetHomeView {
+                    floor: floor.id.clone(),
+                    name: name.trim().to_owned(),
+                });
+            }
+            self.apply_edit(floorlight_house::edit::EditCommand::Batch(cmds));
+        }
         if let Some(req) = self.ui.touch_request.take() {
             self.touch_request(req, now_ms);
         }
@@ -479,6 +549,11 @@ impl Shell {
                 self.state.set_active_floor(Some(e.floor));
             } else {
                 self.state.set_active_floor(choice);
+                if let Some(pose) =
+                    choice.and_then(|i| crate::state::home_pose(&self.scene.house, i))
+                {
+                    self.state.camera.animate_to(pose);
+                }
             }
             self.request_redraw();
         }
@@ -743,6 +818,11 @@ impl Shell {
             let objects = object_instances(&self.scene.house, g.renderer.palette());
             g.renderer.set_house(&g.gpu, &self.scene.geometry, &objects);
             self.state.set_scene(&self.scene.house, &objects);
+            self.state.set_walls(floorlight_render::views::wall_infos(
+                &self.scene.house,
+                g.renderer.slot_layout(),
+            ));
+            self.state.set_floors(&self.scene.house);
         }
         self.request_redraw();
     }
@@ -1028,6 +1108,69 @@ pub fn resets_surface_retries(event: &WindowEvent) -> bool {
     )
 }
 
+/// The cutaway toggle at the top right: auto, all high, all low.
+fn wall_toggle(
+    ctx: &egui::Context,
+    i18n: &I18n,
+    mode: &mut floorlight_render::views::WallMode,
+    exploded: &mut bool,
+) {
+    use floorlight_render::views::WallMode;
+    egui::Area::new(egui::Id::unique("wall-toggle"))
+        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 8.0))
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (m, key) in [
+                        (WallMode::Auto, "walls-auto"),
+                        (WallMode::AllHigh, "walls-high"),
+                        (WallMode::AllLow, "walls-low"),
+                    ] {
+                        let b = egui::Button::selectable(*mode == m, i18n.t(key))
+                            .min_size(egui::vec2(40.0, 32.0));
+                        if ui.add(b).clicked() {
+                            *mode = m;
+                        }
+                    }
+                    ui.separator();
+                    let b = egui::Button::selectable(*exploded, i18n.t("view-exploded"))
+                        .min_size(egui::vec2(40.0, 32.0));
+                    if ui.add(b).clicked() {
+                        *exploded = !*exploded;
+                    }
+                });
+            });
+        });
+}
+
+/// The saved views of the house, top left; returns the one picked.
+fn views_menu(ctx: &egui::Context, i18n: &I18n, house: &House) -> Option<usize> {
+    if house.views.is_empty() {
+        return None;
+    }
+    let mut choice = None;
+    egui::Area::new(egui::Id::unique("views-menu"))
+        .anchor(egui::Align2::LEFT_TOP, egui::vec2(8.0, 8.0))
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.menu_button(i18n.t("views-title"), |ui| {
+                    for (i, v) in house.views.iter().enumerate() {
+                        let label = if v.home {
+                            format!("⌂ {}", v.name)
+                        } else {
+                            v.name.clone()
+                        };
+                        if ui.button(label).clicked() {
+                            choice = Some(i);
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        });
+    choice
+}
+
 /// What the 2D layer reads (and the editor it may change) in one frame.
 struct EguiFrame<'a> {
     app: &'a AppState,
@@ -1104,8 +1247,9 @@ fn editor_gesture(
 
 /// The editor's top bar: tools, mode, the wall thickness and the last error. Returns
 /// whether "Touch PIN" was clicked.
-fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> bool {
+fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> (bool, bool) {
     let mut touch_pin = false;
+    let mut save_view = false;
     let full = e.scope == floorlight_ui::editor::EditorScope::Full;
     egui::Panel::top("editor-bar").show(root, |ui| {
         ui.horizontal(|ui| {
@@ -1127,6 +1271,9 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> bool {
             ui.selectable_value(&mut e.tool, Tool::Object, i18n.t("editor-tool-object"));
             ui.toggle_value(&mut e.floors_open, i18n.t("floors-title"));
             touch_pin = ui.button(i18n.t("editor-touch-pin")).clicked();
+            if e.view == EditorView::Preview3d && ui.button(i18n.t("views-save")).clicked() {
+                save_view = true;
+            }
             if e.tool == Tool::Wall {
                 ui.label(i18n.t("editor-thickness"));
                 ui.add(
@@ -1154,7 +1301,7 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> bool {
             }
         });
     });
-    touch_pin
+    (touch_pin, save_view)
 }
 
 /// egui never repaints by itself more often than this while idle (a tooltip fade, say).
@@ -1193,8 +1340,34 @@ fn draw_egui(
         connection_banner(root, &ui.i18n, connection);
         if let Some(e) = editor.as_mut() {
             let vp = root.max_rect().size();
-            if editor_bar(root, &ui.i18n, e) {
+            let (touch_pin, save_view) = editor_bar(root, &ui.i18n, e);
+            if touch_pin {
                 ui.pin_setup = Some(String::new());
+            }
+            if save_view {
+                ui.view_save = Some((String::new(), false));
+            }
+            if let Some((name, home)) = &mut ui.view_save {
+                let mut done = false;
+                let mut cancel = false;
+                egui::Window::new(ui.i18n.t("views-save"))
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                    .show(root.ctx(), |w| {
+                        w.text_edit_singleline(name);
+                        w.checkbox(home, ui.i18n.t("views-home"));
+                        w.horizontal(|w| {
+                            done = w.button(ui.i18n.t("editor-ok")).clicked()
+                                && !name.trim().is_empty();
+                            cancel = w.button(ui.i18n.t("editor-cancel")).clicked();
+                        });
+                    });
+                if done {
+                    ui.view_save_done = ui.view_save.take();
+                } else if cancel {
+                    ui.view_save = None;
+                }
             }
             e.show_room_prompt(root.ctx(), &ui.i18n);
             e.show_opening_form(root.ctx(), &ui.i18n, house);
@@ -1215,6 +1388,8 @@ fn draw_egui(
             {
                 ui.floor_request = Some(choice);
             }
+            wall_toggle(root.ctx(), &ui.i18n, &mut ui.wall_mode, &mut ui.exploded);
+            ui.view_choice = views_menu(root.ctx(), &ui.i18n, house);
             if ui.touch_editor && ui.pin_entry.is_none() {
                 ui.touch_request = crate::touch_ui::edit_button(root.ctx(), &ui.i18n);
             }
