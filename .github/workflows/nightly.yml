@@ -1,10 +1,9 @@
 name: Nightly
 
 on:
+  # schedule and manual runs only: the macOS runner is expensive (ADR 0024 addendum 2)
   schedule:
     - cron: "0 3 * * *"
-  push:
-    branches: [main]
   workflow_dispatch:
 
 concurrency:
