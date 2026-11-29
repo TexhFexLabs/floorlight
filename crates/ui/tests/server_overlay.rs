@@ -155,8 +155,12 @@ fn offline_when_all_unavailable() {
 fn warning_shows_a_marker_at_important_density() {
     let house = house_with_server("zima");
     let dash = zima_dashboards();
-    let mut set =
-        OverlaySet::from_house_with_dashboards(&house, &DeviceRegistry::builtin(), Some(&dash));
+    let mut set = OverlaySet::from_house_with_dashboards(
+        &house,
+        &DeviceRegistry::builtin(),
+        Some(&dash),
+        None,
+    );
     let camera = OrbitCamera::framing(house_bounds(&house).unwrap());
     let vp = Vec2::new(800.0, 600.0);
 
@@ -260,8 +264,12 @@ fn unknown_server_id_shows_nothing() {
     let r = replica_with(dash.clone(), &[("sensor.zima_cpu", "85")]);
     assert_eq!(summary_for("nonexistent", &r), None);
 
-    let mut set =
-        OverlaySet::from_house_with_dashboards(&house, &DeviceRegistry::builtin(), Some(&dash));
+    let mut set = OverlaySet::from_house_with_dashboards(
+        &house,
+        &DeviceRegistry::builtin(),
+        Some(&dash),
+        None,
+    );
     let camera = OrbitCamera::framing(house_bounds(&house).unwrap());
     set.update(
         &camera,

@@ -100,6 +100,8 @@ pub struct PanelOutput {
 pub struct DetailPanel {
     pub object: ObjectId,
     pub memory: PanelMemory,
+    /// The bound entity's id while HA does not know it (the panel names it, P5.F.5).
+    pub missing: Option<String>,
 }
 
 /// The entity's display name: `friendly_name`, else the entity id.
@@ -115,6 +117,7 @@ impl DetailPanel {
         Self {
             object,
             memory: PanelMemory::default(),
+            missing: None,
         }
     }
 
@@ -149,7 +152,11 @@ impl DetailPanel {
         let memory = &mut self.memory;
         let response = panel.show(ui, |ui| {
             ui.horizontal(|ui| {
-                let title = target.as_ref().map_or("", |t| display_name(t.id, t.state));
+                let title = target
+                    .as_ref()
+                    .map(|t| display_name(t.id, t.state))
+                    .or(self.missing.as_deref())
+                    .unwrap_or("");
                 ui.heading(title);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let close = ui
@@ -174,9 +181,16 @@ impl DetailPanel {
                     };
                     out.commands = t.kind.panel(ui, &mut ctx);
                 }
-                None => {
-                    ui.label(i18n.t("panel-gone"));
-                }
+                None => match &self.missing {
+                    Some(e) => {
+                        let mut args = crate::FluentArgs::new();
+                        args.set("entity", e.as_str());
+                        ui.label(i18n.t_args("panel-entity-missing", Some(&args)));
+                    }
+                    None => {
+                        ui.label(i18n.t("panel-gone"));
+                    }
+                },
             });
         });
         out.rect = response.response.rect;

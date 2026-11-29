@@ -111,7 +111,8 @@ impl Replica {
             | ServerMsg::HubSettings(_)
             | ServerMsg::CredentialsResult { .. }
             | ServerMsg::Heartbeat
-            | ServerMsg::Artwork { .. } => {}
+            | ServerMsg::Artwork { .. }
+            | ServerMsg::Refused { .. } => {}
             ServerMsg::HaEvent(e) => {
                 if self.events.len() == EVENT_RING {
                     self.events.pop_back();

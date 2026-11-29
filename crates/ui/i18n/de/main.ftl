@@ -240,3 +240,21 @@ settings-quality-low = Niedrig
 settings-quality-medium = Mittel
 settings-quality-high = Hoch
 hud-quality = Qualität
+
+# sensor objects (P5.F.2)
+sensor-no-history = Noch kein Verlauf
+
+# heatmap without sources (P5.F.3)
+heat-no-sources-temperature = Kein Raum hat einen Temperatursensor. Stelle ein Sensor-Objekt in einen Raum oder binde einen in den Raumeinstellungen.
+heat-no-sources-humidity = Kein Raum hat einen Feuchtesensor. Stelle ein Sensor-Objekt in einen Raum oder binde einen in den Raumeinstellungen.
+heat-no-sources-co2 = Kein Raum hat einen CO₂-Sensor. Stelle ein Sensor-Objekt in einen Raum oder binde einen in den Raumeinstellungen.
+
+# object list (P5.F.5)
+list-objects = Objekte
+list-filter = Suchen …
+list-empty = Noch keine Objekte. Platziere Geräte im Editor (E).
+list-no-match = Nichts gefunden.
+list-button = ☰ Objekte
+list-admin-only = Nur ein Admin-Gerät kann die Home-Assistant-Entitäten laden.
+list-no-devices = Home Assistant hat seine Geräteliste nicht geschickt; wähle die Entitäten direkt.
+panel-entity-missing = { $entity } ist in Home Assistant nicht verfügbar.

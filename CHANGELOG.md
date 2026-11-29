@@ -189,6 +189,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The F3 HUD, the heatmap legend and the floor switcher no longer overlap: screen chrome
+  is stacked in named slots (P5.F.1).
+- Sensor objects show a value badge with a status dot and, in their panel, the value and
+  a 24 h chart (P5.F.2).
+- The heatmap and the room climate badges take sensor objects inside a room into
+  account; without any source the legend says how to set one up (P5.F.3).
+- Dragging a slider in the detail panel no longer orbits the camera (P5.F.4).
+- Side lists are never silently empty: refused entity lists are explained, the device
+  combo falls back to entity groups, the panel names a missing entity, and a searchable
+  object list opens from the top left (P5.F.5).
 - Phase 4 review (C1, I1, I2, I4, M2, M4, N1): a dashboard tile added at runtime is backfilled at once; the 24 h history no longer freezes after a gap
   or a quiet sensor at startup (samples are clamped against the wall clock, not the newest
   sample); artwork decoding refuses images over 4096 px per side and runs with a 64 MiB

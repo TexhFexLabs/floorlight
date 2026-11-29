@@ -1,6 +1,8 @@
 //! egui overlays, panels, HUD and localisation.
 
 pub mod app;
+pub mod chrome;
+pub mod climate;
 pub mod dashboard;
 pub mod devices;
 pub mod editor;
@@ -8,6 +10,7 @@ pub mod gesture;
 pub mod heat;
 pub mod hud;
 pub mod i18n;
+pub mod lists;
 pub mod overlay;
 pub mod panel;
 pub mod panels;

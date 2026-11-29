@@ -27,6 +27,17 @@ pub fn series_for(house: &House, first: &[EntityRef]) -> Vec<EntityRef> {
             }
         }
         for o in &f.objects {
+            // sensor objects show a 24 h chart in their panel (phase 6 plan, Task 5.F.2)
+            if let floorlight_house::ObjectKind::Sensor(
+                floorlight_house::SensorKind::Climate | floorlight_house::SensorKind::Generic,
+            ) = &o.kind
+                && let Some(e) = &o.entity
+            {
+                let e = e.to_ref();
+                if e.domain() == "sensor" {
+                    add(e);
+                }
+            }
             if let Some(b) = &o.station {
                 b.shown
                     .iter()
@@ -144,6 +155,19 @@ mod tests {
         h.answer(&[e(id)])
             .first()
             .map_or(0, |s| s.buckets.iter().filter(|b| !b[1].is_nan()).count())
+    }
+
+    /// Phase 6 plan, Task 5.F.2: sensor objects get a history series, contacts do not.
+    #[test]
+    fn series_for_includes_sensor_objects() {
+        let src = include_str!("../../../examples/houses/minimal.ron").replace(
+            "                Object(id: \"sofa\"",
+            "                Object(id: \"t1\", kind: Sensor(Climate), pos: (1.0, 1.0, 1.0), yaw: 0.0, size: (0.1, 0.1, 0.1), entity: Some(Entity(\"sensor.x\"))),\n                Object(id: \"c1\", kind: Sensor(Contact), pos: (1.0, 1.0, 1.0), yaw: 0.0, size: (0.1, 0.1, 0.1), entity: Some(Entity(\"binary_sensor.door\"))),\n                Object(id: \"sofa\"",
+        );
+        let house = floorlight_house::from_ron_str(&src).unwrap();
+        let s = series_for(&house, &[]);
+        assert!(s.contains(&e("sensor.x")), "{s:?}");
+        assert!(!s.contains(&e("binary_sensor.door")), "{s:?}");
     }
 
     /// Review C1: a quiet sensor first in the snapshot must not freeze the others.

@@ -109,6 +109,8 @@ pub struct AppState {
         Vec<floorlight_protocol::EntityInfo>,
     )>,
     entity_req: u32,
+    /// The hub refused the entity list (not an admin; P5.F.5).
+    entities_refused: bool,
     /// The hub's paired devices and the last pairing code (admin, P3.1.2).
     devices: Option<Vec<floorlight_protocol::DeviceInfo>>,
     pair_code: Option<crate::panels::devices::ShownCode>,
@@ -289,6 +291,7 @@ impl AppState {
             focus_return: None,
             entities: None,
             entity_req: 0,
+            entities_refused: false,
             devices: None,
             pair_code: None,
             hub_settings: None,
@@ -393,6 +396,7 @@ impl AppState {
     /// Asks the core for every entity (for the editor's picker).
     pub fn request_entities(&mut self, end: &ClientEnd) {
         self.entity_req = self.entity_req.wrapping_add(1);
+        self.entities_refused = false;
         if let Err(e) = end.send(floorlight_protocol::ClientMsg::ListEntities {
             req: self.entity_req,
         }) {
@@ -433,6 +437,39 @@ impl AppState {
         &[floorlight_protocol::EntityInfo],
     )> {
         self.entities.as_ref().map(|(s, l)| (*s, l.as_slice()))
+    }
+
+    /// The hub refused the last entity list request: this device is not an admin.
+    pub fn entities_refused(&self) -> bool {
+        self.entities_refused
+    }
+
+    /// Flies to the object `id` (the object list, P5.F.5): the same framing as a room
+    /// focus, around the object's bounds. `false` when the object is unknown.
+    pub fn focus_object(
+        &mut self,
+        house: &floorlight_house::House,
+        id: &floorlight_house::ObjectId,
+    ) -> bool {
+        let Some((f, o)) = house
+            .floors
+            .iter()
+            .find_map(|f| f.objects.iter().find(|o| &o.id == id).map(|o| (f, o)))
+        else {
+            return false;
+        };
+        let centre = glam::Vec3::new(o.pos.0, o.pos.1, f.elevation + o.pos.2 + o.size.2 * 0.5);
+        let size = o.size.0.max(o.size.1).max(o.size.2).max(1.0);
+        if self.focus_return.is_none() {
+            self.focus_return = Some(self.camera.pose());
+        }
+        self.camera.animate_to(floorlight_render::CameraPose {
+            target: centre,
+            yaw_deg: self.camera.yaw_deg,
+            pitch_deg: 50.0,
+            distance: (size * 4.0).max(4.0),
+        });
+        true
     }
 
     /// A double tap: flies to the room under `px`, or back to where it came from when the
@@ -899,6 +936,13 @@ impl AppState {
                 }
                 ServerMsg::CredentialsResult { ok, error } => {
                     self.credentials_result = Some((ok, error));
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::Refused { what } => {
+                    if &*what == "list-entities" {
+                        self.entities_refused = true;
+                    }
                     changed = true;
                     continue;
                 }

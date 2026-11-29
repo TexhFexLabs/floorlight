@@ -68,6 +68,7 @@ impl DebugHud {
     pub fn show(
         &self,
         ctx: &egui::Context,
+        chrome: &mut crate::chrome::Chrome,
         i18n: &I18n,
         stats: &FrameStats,
         rss: Option<u64>,
@@ -78,11 +79,12 @@ impl DebugHud {
         }
         let (fps, p95) = hud_values(stats);
         let mib = |b: u64| b as f64 / (1024.0 * 1024.0);
-        egui::Area::new(egui::Id::unique("floorlight-debug-hud"))
-            // bottom left: clear of the wall toggle and the touch editor button
-            .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(8.0, -8.0))
-            .interactable(false)
-            .show(ctx, |ui| {
+        chrome.show_with(
+            ctx,
+            crate::chrome::Slot::BottomLeft,
+            "floorlight-debug-hud",
+            |a| a.interactable(false),
+            |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     egui::Grid::new("debug-hud-grid").show(ui, |ui| {
                         ui.label(i18n.t("hud-fps"));
@@ -111,7 +113,8 @@ impl DebugHud {
                         ui.end_row();
                     });
                 });
-            });
+            },
+        );
     }
 }
 
@@ -174,7 +177,14 @@ mod tests {
                 backend: "WebGPU",
                 quality: "high",
             }
-            .show(ui.ctx(), &i, &stats, Some(100 << 20), 5 << 20);
+            .show(
+                ui.ctx(),
+                &mut Default::default(),
+                &i,
+                &stats,
+                Some(100 << 20),
+                5 << 20,
+            );
         });
         assert!(!out.shapes.is_empty());
     }
@@ -185,7 +195,7 @@ mod tests {
         let stats = FrameStats::new();
         let out = run(|ui| {
             connection_banner(ui, &i, ConnectionState::Connected);
-            DebugHud::default().show(ui.ctx(), &i, &stats, None, 0);
+            DebugHud::default().show(ui.ctx(), &mut Default::default(), &i, &stats, None, 0);
         });
         assert!(out.shapes.is_empty());
     }

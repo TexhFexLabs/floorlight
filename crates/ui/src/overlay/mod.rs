@@ -13,6 +13,7 @@ pub mod format;
 pub mod layout;
 pub mod media;
 pub mod room;
+pub mod sensor;
 pub mod server;
 pub mod station;
 
@@ -182,20 +183,25 @@ impl OverlaySet {
     /// The built-in overlays of `house`: room labels, climate badges, station widgets,
     /// media cards and server mini overlays.
     pub fn from_house(house: &House, registry: &DeviceRegistry) -> Self {
-        Self::from_house_with_dashboards(house, registry, None)
+        Self::from_house_with_dashboards(house, registry, None, None)
     }
 
     /// Like [`OverlaySet::from_house`], also binding each server object's dashboard tile
-    /// entities so the redraw policy knows about them (P4.4.4).
+    /// entities so the redraw policy knows about them (P4.4.4), and placing room climate
+    /// badges for sensor objects whose kind the replica knows (P5.F.3).
     pub fn from_house_with_dashboards(
         house: &House,
         registry: &DeviceRegistry,
         dashboards: Option<&floorlight_protocol::dash::Dashboards>,
+        replica: Option<&Replica>,
     ) -> Self {
         let _ = registry;
         let mut widgets: Vec<Box<dyn OverlayWidget>> = Vec::new();
+        // explicit room climate, plus sensor objects once their kind is known (P5.F.3)
+        let empty = Replica::new();
+        let climate = crate::climate::effective_climate(house, replica.unwrap_or(&empty));
         for (fi, f) in house.floors.iter().enumerate() {
-            for r in &f.rooms {
+            for (ri, r) in f.rooms.iter().enumerate() {
                 let Some(p) = floorlight_house::rooms::label_point(f, r) else {
                     continue;
                 };
@@ -204,14 +210,18 @@ impl OverlaySet {
                     floor: fi,
                     name: r.name.clone(),
                 }));
-                if let Some(b) = r.climate.as_ref().and_then(|c| {
-                    climate::ClimateBadge::new(
-                        Vec3::new(p.x, p.y, f.elevation + CLIMATE_BADGE_LIFT_M),
-                        fi,
-                        &r.name,
-                        c,
-                    )
-                }) {
+                if let Some(b) = climate
+                    .iter()
+                    .find(|c| c.floor == fi && c.room == ri)
+                    .and_then(|c| {
+                        climate::ClimateBadge::new(
+                            Vec3::new(p.x, p.y, f.elevation + CLIMATE_BADGE_LIFT_M),
+                            fi,
+                            &r.name,
+                            c,
+                        )
+                    })
+                {
                     widgets.push(Box::new(b));
                 }
             }
@@ -231,6 +241,29 @@ impl OverlaySet {
                     o.id.clone(),
                     b.clone(),
                     profiles.clone(),
+                )));
+            }
+        }
+        // value badges above bound sensor objects (phase 6 plan, Task 5.F.2)
+        for (fi, f) in house.floors.iter().enumerate() {
+            for o in &f.objects {
+                let floorlight_house::ObjectKind::Sensor(
+                    floorlight_house::SensorKind::Climate | floorlight_house::SensorKind::Generic,
+                ) = &o.kind
+                else {
+                    continue;
+                };
+                let Some(e) = &o.entity else { continue };
+                let e = e.to_ref();
+                if e.domain() != "sensor" {
+                    continue;
+                }
+                let top = f.elevation + o.pos.2 + o.size.2 + MEDIA_CARD_LIFT_M;
+                widgets.push(Box::new(sensor::SensorBadge::new(
+                    Vec3::new(o.pos.0, o.pos.1, top),
+                    fi,
+                    o.id.clone(),
+                    e,
                 )));
             }
         }

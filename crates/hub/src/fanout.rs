@@ -500,6 +500,9 @@ impl Fanout {
                     message: "this device may not send commands".into(),
                 };
                 self.reply(i, ServerMsg::CommandResult { id, outcome }, core);
+            } else {
+                let what = roles::request_name(&msg).into();
+                self.reply(i, ServerMsg::Refused { what }, core);
             }
             return None;
         }

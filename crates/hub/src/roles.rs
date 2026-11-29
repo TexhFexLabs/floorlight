@@ -26,6 +26,26 @@ pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
     }
 }
 
+/// A request's stable name for [`floorlight_protocol::ServerMsg::Refused`].
+pub fn request_name(msg: &ClientMsg) -> &'static str {
+    match msg {
+        ClientMsg::Hello { .. } => "hello",
+        ClientMsg::GetHouse => "get-house",
+        ClientMsg::GetArtwork { .. } => "get-artwork",
+        ClientMsg::GetHistory { .. } => "get-history",
+        ClientMsg::Command { .. } => "command",
+        ClientMsg::SaveHouse { .. } => "save-house",
+        ClientMsg::ListEntities { .. } => "list-entities",
+        ClientMsg::ListDevices => "list-devices",
+        ClientMsg::RevokeDevice { .. } => "revoke-device",
+        ClientMsg::IssueCode { .. } => "issue-code",
+        ClientMsg::GetHubSettings => "get-hub-settings",
+        ClientMsg::SetHubSettings(_) => "set-hub-settings",
+        ClientMsg::SetHaCredentials { .. } => "set-ha-credentials",
+        ClientMsg::SetDashboards(_) => "set-dashboards",
+    }
+}
+
 /// The role's name in files and on the command line.
 pub fn name(role: Role) -> &'static str {
     match role {

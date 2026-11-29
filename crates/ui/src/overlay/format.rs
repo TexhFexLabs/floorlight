@@ -89,3 +89,56 @@ pub fn format_value(out: &mut String, state: &EntityState, kind: ValueKind, lang
         out.push_str(unit);
     }
 }
+
+/// How a value reads against comfort thresholds (sensor badges, P5.F.2).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Status {
+    Normal,
+    Warn,
+    Alert,
+    /// Not a number (unavailable, unknown).
+    Unknown,
+}
+
+/// CO₂ from this level on is a warning (ppm).
+pub const CO2_WARN_PPM: f64 = 1_000.0;
+/// CO₂ from this level on is an alert (ppm, the climate badge's "important" level).
+pub const CO2_ALERT_PPM: f64 = 1_400.0;
+/// Relative humidity outside this range is a warning (%).
+pub const HUMIDITY_OK: std::ops::RangeInclusive<f64> = 30.0..=65.0;
+/// Temperature outside this range is a warning (°C).
+pub const TEMPERATURE_OK: std::ops::RangeInclusive<f64> = 16.0..=28.0;
+
+/// The status of `value` for `kind`.
+pub fn status(kind: ValueKind, value: Option<f64>) -> Status {
+    let Some(v) = value else {
+        return Status::Unknown;
+    };
+    match kind {
+        ValueKind::Co2 if v >= CO2_ALERT_PPM => Status::Alert,
+        ValueKind::Co2 if v >= CO2_WARN_PPM => Status::Warn,
+        ValueKind::Humidity if !HUMIDITY_OK.contains(&v) => Status::Warn,
+        ValueKind::Temperature if !TEMPERATURE_OK.contains(&v) => Status::Warn,
+        _ => Status::Normal,
+    }
+}
+
+/// The kind of a sensor state: its `device_class`, else its unit.
+pub fn kind_of(state: &EntityState) -> ValueKind {
+    let class = match attr(&state.attributes, "device_class") {
+        Some(AttrValue::Str(c)) => Some(c.as_ref()),
+        _ => None,
+    };
+    let by_class = ValueKind::of_device_class(class);
+    if by_class != ValueKind::Generic {
+        return by_class;
+    }
+    match attr(&state.attributes, "unit_of_measurement") {
+        Some(AttrValue::Str(u)) => match u.as_ref() {
+            "°C" | "°F" | "K" => ValueKind::Temperature,
+            "ppm" => ValueKind::Co2,
+            _ => ValueKind::Generic,
+        },
+        _ => ValueKind::Generic,
+    }
+}

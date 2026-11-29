@@ -240,3 +240,21 @@ settings-quality-low = Low
 settings-quality-medium = Medium
 settings-quality-high = High
 hud-quality = Quality
+
+# sensor objects (P5.F.2)
+sensor-no-history = No history yet
+
+# heatmap without sources (P5.F.3)
+heat-no-sources-temperature = No room has a temperature sensor. Place a sensor object in a room or bind one in the room's settings.
+heat-no-sources-humidity = No room has a humidity sensor. Place a sensor object in a room or bind one in the room's settings.
+heat-no-sources-co2 = No room has a CO₂ sensor. Place a sensor object in a room or bind one in the room's settings.
+
+# object list (P5.F.5)
+list-objects = Objects
+list-filter = Search …
+list-empty = No objects yet. Place devices in the editor (E).
+list-no-match = Nothing matches.
+list-button = ☰ Objects
+list-admin-only = Only an admin device can load the Home Assistant entities.
+list-no-devices = Home Assistant did not send its device registry; choose entities directly.
+panel-entity-missing = { $entity } is not available in Home Assistant.
