@@ -22,6 +22,7 @@ pub enum Tab {
     Hub,
     Devices,
     Bundle,
+    Backups,
 }
 
 impl Tab {
@@ -32,6 +33,7 @@ impl Tab {
             Self::Hub => "settings-tab-hub",
             Self::Devices => "settings-tab-devices",
             Self::Bundle => "settings-tab-bundle",
+            Self::Backups => "settings-tab-backups",
         }
     }
 }
@@ -60,6 +62,10 @@ pub enum SettingsAction {
         with_secrets: bool,
     },
     CancelBundle,
+    /// Ask the core host for the backup list.
+    RefreshBackups,
+    /// Restore this backup (confirmed).
+    RestoreBackup(String),
 }
 
 /// The hub as a client sees it.
@@ -87,6 +93,7 @@ pub struct SettingsView<'a> {
     pub pair_code: Option<&'a ShownCode>,
     /// The last theme import's answer (`Ok` or the error text).
     pub theme_result: Option<&'a Result<(), String>>,
+    pub backups: Option<&'a [floorlight_protocol::BackupEntry]>,
     pub bundle_preview: Option<&'a floorlight_protocol::BundleDiff>,
     pub bundle_result: Option<&'a (bool, Vec<String>)>,
     /// The session's transport may carry credentials.
@@ -113,6 +120,8 @@ pub struct SettingsPanel {
     /// The bundle tab's ticks.
     export_secrets: bool,
     import_secrets: bool,
+    /// The backup waiting for its restore confirmation.
+    confirm_restore: Option<String>,
 }
 
 impl SettingsPanel {
@@ -154,6 +163,7 @@ impl SettingsPanel {
             if hub {
                 t.push(Tab::Devices);
             }
+            t.push(Tab::Backups);
             t.push(Tab::Bundle);
         }
         t
@@ -189,8 +199,11 @@ impl SettingsPanel {
                     for t in &tabs {
                         let b = egui::Button::selectable(self.tab == *t, i18n.t(t.key()))
                             .min_size(egui::vec2(44.0, 36.0));
-                        if ui.add(b).clicked() {
+                        if ui.add(b).clicked() && self.tab != *t {
                             self.tab = *t;
+                            if *t == Tab::Backups {
+                                action = Some(SettingsAction::RefreshBackups);
+                            }
                         }
                     }
                 });
@@ -227,6 +240,11 @@ impl SettingsPanel {
                             }
                         }
                         Tab::Bundle => action = self.bundle_tab(ui, i18n, &v),
+                        Tab::Backups => {
+                            if let Some(a) = self.backups_tab(ui, i18n, &v) {
+                                action = Some(a);
+                            }
+                        }
                         Tab::Devices => {
                             action = self
                                 .devices
@@ -444,6 +462,50 @@ impl SettingsPanel {
             });
     }
 
+    fn backups_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        v: &SettingsView<'_>,
+    ) -> Option<SettingsAction> {
+        let mut action = None;
+        ui.weak(i18n.t("backups-hint"));
+        let Some(list) = v.backups else {
+            ui.label(i18n.t("devices-loading"));
+            return None;
+        };
+        if list.is_empty() {
+            ui.label(i18n.t("backups-none"));
+            return None;
+        }
+        egui::Grid::new("backups-grid")
+            .striped(true)
+            .show(ui, |ui| {
+                for b in list {
+                    ui.label(format_utc(b.unix_ms));
+                    ui.label(i18n.t(match b.kind {
+                        floorlight_protocol::BackupKind::Rolling => "backups-kind-rolling",
+                        floorlight_protocol::BackupKind::Daily => "backups-kind-daily",
+                        floorlight_protocol::BackupKind::Migration => "backups-kind-migration",
+                    }));
+                    ui.weak(format!("{} KiB", b.bytes.div_ceil(1024)));
+                    if self.confirm_restore.as_deref() == Some(&*b.name) {
+                        if ui.button(i18n.t("backups-restore-confirm")).clicked() {
+                            action = Some(SettingsAction::RestoreBackup(b.name.to_string()));
+                            self.confirm_restore = None;
+                        }
+                        if ui.button(i18n.t("editor-cancel")).clicked() {
+                            self.confirm_restore = None;
+                        }
+                    } else if ui.button(i18n.t("backups-restore")).clicked() {
+                        self.confirm_restore = Some(b.name.to_string());
+                    }
+                    ui.end_row();
+                }
+            });
+        action
+    }
+
     fn bundle_tab(
         &mut self,
         ui: &mut egui::Ui,
@@ -581,4 +643,23 @@ fn osk_key(m: OskMode) -> &'static str {
         OskMode::Always => "settings-osk-always",
         OskMode::Never => "settings-osk-never",
     }
+}
+
+/// `YYYY-MM-DD HH:MM UTC` for Unix milliseconds (the backup list).
+pub fn format_utc(unix_ms: u64) -> String {
+    let s = unix_ms / 1000;
+    let z = (s / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02} UTC",
+        s % 86_400 / 3600,
+        s % 3600 / 60
+    )
 }

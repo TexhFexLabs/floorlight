@@ -325,3 +325,13 @@ bundle-themes-new = Neue Themes:
 bundle-themes-kept = Behaltene Themes (existieren schon):
 bundle-config-changes = Geänderte Einstellungen:
 bundle-apply = Übernehmen
+
+# backups (P6.1.3)
+settings-tab-backups = Sicherungen
+backups-hint = Vor jedem Speichern wird das Haus gesichert (die letzten 20, eine pro Tag für 14 Tage, höchstens 50 MB).
+backups-none = Noch keine Sicherungen.
+backups-kind-rolling = vor dem Speichern
+backups-kind-daily = täglich
+backups-kind-migration = vor einem Update
+backups-restore = Wiederherstellen
+backups-restore-confirm = Wirklich wiederherstellen (das aktuelle Haus wird gesichert)

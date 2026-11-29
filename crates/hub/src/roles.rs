@@ -25,7 +25,9 @@ pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
         | ClientMsg::SetDashboards(_)
         | ClientMsg::ImportTheme { .. }
         | ClientMsg::ExportBundle { .. }
-        | ClientMsg::ImportBundle { .. } => role == Role::Admin,
+        | ClientMsg::ImportBundle { .. }
+        | ClientMsg::ListBackups
+        | ClientMsg::RestoreBackup { .. } => role == Role::Admin,
     }
 }
 
@@ -49,6 +51,8 @@ pub fn request_name(msg: &ClientMsg) -> &'static str {
         ClientMsg::ImportTheme { .. } => "import-theme",
         ClientMsg::ExportBundle { .. } => "export-bundle",
         ClientMsg::ImportBundle { .. } => "import-bundle",
+        ClientMsg::ListBackups => "list-backups",
+        ClientMsg::RestoreBackup { .. } => "restore-backup",
     }
 }
 

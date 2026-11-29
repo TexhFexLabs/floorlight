@@ -325,3 +325,13 @@ bundle-themes-new = New themes:
 bundle-themes-kept = Themes kept (they exist):
 bundle-config-changes = Changed settings:
 bundle-apply = Apply
+
+# backups (P6.1.3)
+settings-tab-backups = Backups
+backups-hint = Before every save the house is backed up (last 20, one per day for 14 days, 50 MB at most).
+backups-none = No backups yet.
+backups-kind-rolling = before a save
+backups-kind-daily = daily
+backups-kind-migration = before an update
+backups-restore = Restore
+backups-restore-confirm = Really restore (the current house is backed up)

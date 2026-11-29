@@ -1019,6 +1019,12 @@ impl Shell {
                 self.state.clear_bundle();
                 self.request_redraw();
             }
+            Some(SettingsAction::RefreshBackups) => self.send(ClientMsg::ListBackups),
+            Some(SettingsAction::RestoreBackup(name)) => {
+                // an open editor with unsaved edits keeps them; the restore arrives as a
+                // new house revision and goes through the usual conflict path
+                self.send(ClientMsg::RestoreBackup { name: name.into() });
+            }
             Some(SettingsAction::Dashboards) => {
                 self.ui.dashboard_setup_action = Some(
                     self.ui
@@ -2549,6 +2555,7 @@ fn build_ui(
                 devices: app.devices(),
                 pair_code: app.pair_code(),
                 theme_result: app.theme_imported(),
+                backups: app.backups(),
                 bundle_preview: app.bundle_preview(),
                 bundle_result: app.bundle_result(),
                 secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),

@@ -69,6 +69,7 @@ fn non_admin_sees_only_this_device() {
             Tab::HomeAssistant,
             Tab::Hub,
             Tab::Devices,
+            Tab::Backups,
             Tab::Bundle
         ]
     );
@@ -264,5 +265,42 @@ fn bundle_export_and_import_flow() {
             |m| matches!(m, ClientMsg::ImportBundle { apply: true, bytes, .. } if bytes == &[9, 9])
         ),
         "{sent:?}"
+    );
+}
+
+/// Phase 6 plan, Task 6.1.3: the backups tab lists and restores after a confirmation.
+#[test]
+fn backups_tab_lists_and_restores() {
+    let (mut shell, server, mut host) = open_settings((1920, 1080), Role::Admin, "en");
+    drain(&server);
+    shell.ui.settings_action = Some(SettingsAction::RefreshBackups);
+    shell.ui_pass_for_test(200, &mut host);
+    assert!(
+        drain(&server)
+            .iter()
+            .any(|m| matches!(m, ClientMsg::ListBackups))
+    );
+    server
+        .send(ServerMsg::Backups(vec![floorlight_protocol::BackupEntry {
+            name: "home.0001796040000000-000.ron".into(),
+            unix_ms: 1_796_040_000_000,
+            kind: floorlight_protocol::BackupKind::Rolling,
+            bytes: 2048,
+        }]))
+        .unwrap();
+    shell.wake(210, &mut host);
+    shell.ui.settings.tab = Tab::Backups;
+    let out = shell.ui_pass_for_test(216, &mut host);
+    let t = texts(&out);
+    assert!(t.iter().any(|t| t == "2026-11-30 12:00 UTC"), "{t:?}");
+    assert!(t.iter().any(|t| t == "before a save"), "{t:?}");
+    shell.ui.settings_action = Some(SettingsAction::RestoreBackup(
+        "home.0001796040000000-000.ron".into(),
+    ));
+    shell.ui_pass_for_test(232, &mut host);
+    assert!(
+        drain(&server)
+            .iter()
+            .any(|m| matches!(m, ClientMsg::RestoreBackup { name } if name.starts_with("home.")))
     );
 }

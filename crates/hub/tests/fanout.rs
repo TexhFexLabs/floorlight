@@ -736,3 +736,26 @@ fn themes_are_sent_on_hello_and_broadcast() {
     f.set_theme(theme("B"), &core);
     assert_eq!(q.drain(), [ServerMsg::Theme(Box::new(theme("B")))]);
 }
+
+/// Phase 6 plan, Task 6.1.3: a restored house reaches every session, the asking one too.
+#[test]
+fn house_replaced_reaches_every_session() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let (_a, qa) = remote(&mut f, &mut core, Role::Admin, 16);
+    let (_b, qb) = remote(&mut f, &mut core, Role::Viewer, 16);
+    f.house_replaced(9, "restored", &core);
+    for q in [qa, qb] {
+        let got = q.drain();
+        assert!(
+            matches!(
+                &got[..],
+                [
+                    ServerMsg::HouseRevision { rev: 9 },
+                    ServerMsg::House { rev: 9, .. }
+                ]
+            ),
+            "{got:?}"
+        );
+    }
+}

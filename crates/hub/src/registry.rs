@@ -126,7 +126,9 @@ impl Registry {
             | AdminRequest::SetDashboards(_)
             | AdminRequest::ImportTheme { .. }
             | AdminRequest::ExportBundle { .. }
-            | AdminRequest::ImportBundle { .. } => {
+            | AdminRequest::ImportBundle { .. }
+            | AdminRequest::ListBackups
+            | AdminRequest::RestoreBackup(_) => {
                 // the core host answers these itself (it owns `hub.toml`)
                 (ServerMsg::Devices(self.store.list()), None)
             }

@@ -403,6 +403,27 @@ impl Io {
     /// Loads the built-in and user themes (`<config>/themes/*.toml` next to `hub.toml`)
     /// and sends the spec for the current hub settings to every session (P5.3.1). A
     /// broken theme only logs a warning.
+    /// Restores a house backup (P6.1.3); every session gets the restored house.
+    fn restore_backup(&mut self, s: SessionId, name: &str) {
+        let Some(h) = self.house.as_mut() else {
+            return;
+        };
+        match h.restore(name) {
+            Ok(rev) => {
+                let doc = h.doc().to_owned();
+                self.fanout.house_replaced(rev, &doc, &self.core);
+                self.rebind_history();
+            }
+            Err(e) => tracing::warn!(error = %e, "restore refused"),
+        }
+        let list = self
+            .house
+            .as_ref()
+            .map(HouseHost::backups)
+            .unwrap_or_default();
+        self.fanout.send_to(s, ServerMsg::Backups(list), &self.core);
+    }
+
     /// The files a bundle reads and writes on this core host (P6.1.2).
     fn bundle_paths(&self) -> Option<(PathBuf, PathBuf, PathBuf, PathBuf, PathBuf)> {
         let f = self.settings.as_ref()?;
@@ -934,6 +955,16 @@ impl Io {
             }
             AdminRequest::SetDashboards(d) => return self.set_dashboards(d),
             AdminRequest::ImportTheme { text, .. } => return self.import_theme(s, &text),
+            AdminRequest::ListBackups => {
+                let list = self
+                    .house
+                    .as_ref()
+                    .map(HouseHost::backups)
+                    .unwrap_or_default();
+                self.fanout.send_to(s, ServerMsg::Backups(list), &self.core);
+                return;
+            }
+            AdminRequest::RestoreBackup(name) => return self.restore_backup(s, &name),
             AdminRequest::ExportBundle { with_secrets } => {
                 return self.export_bundle(s, with_secrets);
             }

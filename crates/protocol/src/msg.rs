@@ -126,6 +126,24 @@ pub struct HubSettings {
 pub struct DeviceId(pub u32);
 
 /// A paired device as admins see it. Never carries its token.
+/// How a house backup came to be (P6.1.3).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum BackupKind {
+    Rolling,
+    Daily,
+    Migration,
+}
+
+/// One backup of the house (P6.1.3).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct BackupEntry {
+    pub name: Box<str>,
+    /// Unix milliseconds.
+    pub unix_ms: u64,
+    pub kind: BackupKind,
+    pub bytes: u64,
+}
+
 /// What importing a bundle would change (P6.1.2), shown before it is applied.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct BundleDiff {
@@ -294,6 +312,8 @@ pub enum ServerMsg {
         ok: bool,
         notes: Vec<Box<str>>,
     },
+    /// The house's backups, newest first (P6.1.3), to the asking session.
+    Backups(Vec<BackupEntry>),
 }
 
 /// Where the sun stands (P5.2.1): azimuth clockwise from geographic north, elevation above
@@ -397,6 +417,13 @@ pub enum ClientMsg {
         bytes: Vec<u8>,
         with_secrets: bool,
         apply: bool,
+    },
+    /// List the house's backups (P6.1.3, admin).
+    ListBackups,
+    /// Restore a listed backup (P6.1.3, admin): the current house is backed up first and
+    /// every session gets the restored one.
+    RestoreBackup {
+        name: Box<str>,
     },
 }
 

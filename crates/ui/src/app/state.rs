@@ -115,6 +115,8 @@ pub struct AppState {
     theme_imported: Option<Result<(), String>>,
     /// Bundles (P6.1.2): an export to save, a preview, the last apply's notes.
     bundle_download: Option<(String, Vec<u8>)>,
+    /// The house's backups (P6.1.3).
+    backups: Option<Vec<floorlight_protocol::BackupEntry>>,
     bundle_preview: Option<floorlight_protocol::BundleDiff>,
     bundle_result: Option<(bool, Vec<String>)>,
     /// The hub's paired devices and the last pairing code (admin, P3.1.2).
@@ -300,6 +302,7 @@ impl AppState {
             entities_refused: false,
             theme_imported: None,
             bundle_download: None,
+            backups: None,
             bundle_preview: None,
             bundle_result: None,
             devices: None,
@@ -447,6 +450,11 @@ impl AppState {
         &[floorlight_protocol::EntityInfo],
     )> {
         self.entities.as_ref().map(|(s, l)| (*s, l.as_slice()))
+    }
+
+    /// The house's backups, once the core host listed them (P6.1.3).
+    pub fn backups(&self) -> Option<&[floorlight_protocol::BackupEntry]> {
+        self.backups.as_deref()
     }
 
     /// An exported bundle to hand to the host once (P6.1.2).
@@ -955,6 +963,11 @@ impl AppState {
                 }
                 ServerMsg::HubSettings(s) => {
                     self.hub_settings = Some(s);
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::Backups(list) => {
+                    self.backups = Some(list);
                     changed = true;
                     continue;
                 }

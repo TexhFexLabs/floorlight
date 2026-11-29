@@ -122,7 +122,8 @@ impl Replica {
             | ServerMsg::ThemeImported { .. }
             | ServerMsg::Bundle { .. }
             | ServerMsg::BundlePreview(_)
-            | ServerMsg::BundleApplied { .. } => {}
+            | ServerMsg::BundleApplied { .. }
+            | ServerMsg::Backups(_) => {}
             ServerMsg::HubInfo { version } => self.hub_version = Some(version.clone()),
             ServerMsg::HubLink(s) => self.hub_link = Some(*s),
             ServerMsg::HaEvent(e) => {
