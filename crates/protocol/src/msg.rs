@@ -232,6 +232,9 @@ pub enum ServerMsg {
         size: (u16, u16),
         rgba: Vec<u8>,
     },
+    /// The server dashboards (P4.4.3): after `House` on hello and to every session when an
+    /// admin changes them.
+    Dashboards(crate::dash::Dashboards),
 }
 
 /// Where an entity list came from.
@@ -306,6 +309,9 @@ pub enum ClientMsg {
     GetArtwork {
         entity: EntityRef,
     },
+    /// Admin: replaces the server dashboards (P4.4.3); written to `hub.toml` on the core
+    /// host, then broadcast as `ServerMsg::Dashboards`.
+    SetDashboards(crate::dash::Dashboards),
 }
 
 /// One series of the 24 h history (P4.4.2): 1-minute buckets as `[min, avg, max]`, oldest

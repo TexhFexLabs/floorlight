@@ -196,7 +196,13 @@ impl IoThread {
                 let mut io = Io::new(cfg, tls, local, house, w);
                 io.ca_pem = ca;
                 io.reset_artwork();
+                let dash = settings
+                    .as_ref()
+                    .map(|s| s.hub.dashboards.clone())
+                    .unwrap_or_default();
                 io.settings = settings;
+                io.fanout.set_dashboards(dash, &io.core);
+                io.rebind_history();
                 rt.block_on(io.run(hub));
             })
             .map_err(|e| IoError::Runtime(e.to_string()))?;
@@ -350,6 +356,42 @@ impl Io {
                 absolute_ca_pem: None,
             },
         );
+    }
+
+    /// Binds the history store to dashboard tile entities first, then the house's
+    /// climate and station entities (P4.4.2, P4.4.3).
+    fn rebind_history(&mut self) {
+        let first = self
+            .fanout
+            .dashboards()
+            .map(floorlight_protocol::dash::Dashboards::entities)
+            .unwrap_or_default();
+        let series = match &self.house {
+            Some(h) => crate::history_host::series_for(h.house(), &first),
+            None => first
+                .into_iter()
+                .take(floorlight_core::history::MAX_SERIES)
+                .collect(),
+        };
+        self.history.bind(series);
+    }
+
+    /// Saves server dashboards to `hub.toml`, broadcasts them and re-binds the history
+    /// (P4.4.3).
+    fn set_dashboards(&mut self, d: floorlight_protocol::dash::Dashboards) {
+        if let Some(HostFiles {
+            hub_toml: path,
+            hub: cfg,
+            ..
+        }) = self.settings.as_mut()
+        {
+            cfg.dashboards = d.clone();
+            if let Err(e) = cfg.save(path) {
+                tracing::error!(error = %e, "cannot save hub.toml");
+            }
+        }
+        self.fanout.set_dashboards(d, &self.core);
+        self.rebind_history();
     }
 
     /// Sends the next recorder batch, if one may go now (P4.4.2).
@@ -591,8 +633,7 @@ impl Io {
         if let (Some(rev), Some(h)) = (saved, &self.house) {
             self.fanout.house_saved(session, rev, h.doc(), &self.core);
             // new climate or station entities get a series (P4.4.2)
-            self.history
-                .bind(crate::history_host::series_for(h.house(), &[]));
+            self.rebind_history();
         }
     }
 
@@ -706,6 +747,7 @@ impl Io {
             AdminRequest::SetHaCredentials { url, token } => {
                 return self.set_credentials(s, &url, &token.0);
             }
+            AdminRequest::SetDashboards(d) => return self.set_dashboards(d),
             _ => {}
         }
         let (reply, revoked) = match self.registry.as_mut() {

@@ -56,6 +56,9 @@ pub struct Replica {
     /// The history of the series this client asked for, kept current from its own
     /// deltas (P4.4.2).
     history: crate::history::HistoryStore,
+    /// The server dashboards (P4.4.3) and a counter bumped on every change.
+    dashboards: Option<floorlight_protocol::dash::Dashboards>,
+    dashboards_rev: u32,
 }
 
 /// HA events the replica keeps.
@@ -84,6 +87,8 @@ impl Replica {
             save_result: None,
             events: std::collections::VecDeque::with_capacity(EVENT_RING),
             history: crate::history::HistoryStore::new(),
+            dashboards: None,
+            dashboards_rev: 0,
         }
     }
 
@@ -104,6 +109,10 @@ impl Replica {
                     self.events.pop_back();
                 }
                 self.events.push_front(e.clone());
+            }
+            ServerMsg::Dashboards(d) => {
+                self.dashboards = Some(d.clone());
+                self.dashboards_rev = self.dashboards_rev.wrapping_add(1);
             }
             ServerMsg::History(list) => {
                 for h in list {
@@ -261,6 +270,16 @@ impl Replica {
 
     pub fn id_of(&self, key: EntityKey) -> Option<&EntityRef> {
         self.cache.id_of(key)
+    }
+
+    /// The server dashboards, once the hub sent them (P4.4.3).
+    pub fn dashboards(&self) -> Option<&floorlight_protocol::dash::Dashboards> {
+        self.dashboards.as_ref()
+    }
+
+    /// Bumps whenever new dashboards arrive.
+    pub fn dashboards_rev(&self) -> u32 {
+        self.dashboards_rev
     }
 
     /// The history of the series this client asked for (P4.4.2).

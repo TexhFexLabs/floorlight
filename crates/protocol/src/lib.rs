@@ -1,5 +1,6 @@
 //! Hub/client wire messages (serde + postcard) and the protocol version.
 
+pub mod dash;
 pub mod entity;
 pub mod msg;
 

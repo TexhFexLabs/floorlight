@@ -151,7 +151,8 @@ impl Core {
             ClientMsg::SaveHouse { .. }
             | ClientMsg::GetHouse
             | ClientMsg::GetArtwork { .. }
-            | ClientMsg::GetHistory { .. } => {
+            | ClientMsg::GetHistory { .. }
+            | ClientMsg::SetDashboards(_) => {
                 // the house belongs to the core host (`floorlight_hub::fanout` routes it)
                 tracing::debug!("house message reached the core; ignored");
                 None

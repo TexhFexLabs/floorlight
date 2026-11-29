@@ -10,14 +10,17 @@ use std::time::{Duration, Instant};
 use floorlight_app::bench::{first_lamp_centre, project};
 use floorlight_core::{IN_PROC_CAPACITY, Waker, in_proc_pair};
 use floorlight_house::{build_geometry, from_ron_str};
+use floorlight_protocol::dash::{Dashboards, Metric, ServerDash, Tile};
 use floorlight_protocol::{
-    ClientMsg, Command, CommandOutcome, ConnectionState, EntityDiff, EntityState, ServerMsg,
+    ClientMsg, Command, CommandOutcome, ConnectionState, EntityDiff, EntityRef, EntityState,
+    SeriesHistory, ServerMsg, SourceId,
 };
 use floorlight_render::{
     BlockInstance, GpuContext, GpuOptions, OFFSCREEN_FORMAT, OrbitCamera, Palette, Renderer,
     object_instances,
 };
 use floorlight_ui::app::state::{AppState, house_bounds};
+use floorlight_ui::dashboard::{DashboardPage, Page};
 use floorlight_ui::{DebugHud, Gesture, I18n, connection_banner};
 use glam::Vec2;
 
@@ -58,24 +61,88 @@ fn soak_10min_heap_growth_below_1mb() {
     let mut app = AppState::new(OrbitCamera::framing(house_bounds(&house).unwrap()));
     app.set_scene(&house, &objects);
     let (server, client) = in_proc_pair(Arc::new(NoWake), Arc::new(NoWake), IN_PROC_CAPACITY);
-    let lamp_ref =
-        floorlight_protocol::EntityRef::new(floorlight_protocol::SourceId(0), "light.demo");
+    let lamp_ref = EntityRef::new(SourceId(0), "light.demo");
+    let cpu_ref = EntityRef::new(SourceId(0), "sensor.zima_cpu");
+    let ram_ref = EntityRef::new(SourceId(0), "sensor.zima_ram");
+    let temp_ref = EntityRef::new(SourceId(0), "sensor.zima_temp");
+    let dash_only = std::env::var("FLOORLIGHT_SOAK_DASHBOARD").as_deref() == Ok("1");
     server
         .send(ServerMsg::ConnectionState(ConnectionState::Connected))
         .unwrap();
     server
+        .send(ServerMsg::Dashboards(Dashboards {
+            servers: vec![ServerDash {
+                id: "zima".into(),
+                name: "ZimaBoard".into(),
+                tiles: vec![
+                    Tile::new(Metric::CpuPercent, vec![cpu_ref.clone()]),
+                    Tile::new(Metric::RamPercent, vec![ram_ref.clone()]),
+                    Tile::new(Metric::Temperature, vec![temp_ref.clone()]),
+                ],
+            }],
+        }))
+        .unwrap();
+    server
         .send(ServerMsg::Snapshot {
-            entities: vec![(
-                lamp_ref.clone(),
-                EntityState {
-                    state: "off".into(),
-                    attributes: vec![],
-                    last_changed: 0.0,
-                    last_updated: 0.0,
-                },
-            )],
+            entities: vec![
+                (
+                    lamp_ref.clone(),
+                    EntityState {
+                        state: "off".into(),
+                        attributes: vec![],
+                        last_changed: 0.0,
+                        last_updated: 0.0,
+                    },
+                ),
+                (
+                    cpu_ref.clone(),
+                    EntityState {
+                        state: "42".into(),
+                        attributes: vec![],
+                        last_changed: 0.0,
+                        last_updated: 1_700_000_000.0,
+                    },
+                ),
+                (
+                    ram_ref.clone(),
+                    EntityState {
+                        state: "61".into(),
+                        attributes: vec![],
+                        last_changed: 0.0,
+                        last_updated: 1_700_000_000.0,
+                    },
+                ),
+                (
+                    temp_ref.clone(),
+                    EntityState {
+                        state: "48.5".into(),
+                        attributes: vec![],
+                        last_changed: 0.0,
+                        last_updated: 1_700_000_000.0,
+                    },
+                ),
+            ],
         })
         .unwrap();
+    let hist = [cpu_ref.clone(), ram_ref.clone(), temp_ref.clone()]
+        .into_iter()
+        .map(|id| SeriesHistory {
+            id,
+            end_minute: 28_333_333,
+            buckets: (0..1_440)
+                .map(|k| {
+                    let v = 30.0 + (k % 40) as f32;
+                    [v - 2.0, v, v + 2.0]
+                })
+                .collect(),
+        })
+        .collect();
+    server.send(ServerMsg::History(hist)).unwrap();
+    app.on_server_msgs(&client, 0);
+    let mut dashboard = DashboardPage::new();
+    if dash_only {
+        dashboard.switch_page(Page::Dashboard);
+    }
 
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: None,
@@ -147,22 +214,41 @@ fn soak_10min_heap_growth_below_1mb() {
         app.on_server_msgs(&client, now_ms);
         if Instant::now() >= next_toggle {
             next_toggle += Duration::from_secs(2);
-            let px = project(app.camera.view_proj(viewport), lamp, viewport).unwrap();
-            app.on_gesture(Gesture::Tap(px), viewport, &client, now_ms);
+            if dashboard.is_open() {
+                let v = 35 + ((now_ms / 2_000) % 50);
+                server
+                    .send(ServerMsg::EntityDelta(vec![EntityDiff::Change {
+                        id: cpu_ref.clone(),
+                        state: Some(v.to_string().into()),
+                        set_attrs: vec![],
+                        remove_attrs: vec![],
+                        last_changed: Some(1_700_000_000.0 + now_ms as f64 / 1000.0),
+                        last_updated: Some(1_700_000_000.0 + now_ms as f64 / 1000.0),
+                    }]))
+                    .unwrap();
+            } else {
+                let px = project(app.camera.view_proj(viewport), lamp, viewport).unwrap();
+                app.on_gesture(Gesture::Tap(px), viewport, &client, now_ms);
+            }
         }
-        app.on_gesture(
-            Gesture::Orbit(Vec2::new(3.0, 0.2)),
-            viewport,
-            &client,
-            now_ms,
-        );
+        if !dash_only && start.elapsed() >= total / 2 && !dashboard.is_open() {
+            dashboard.switch_page(Page::Dashboard);
+        }
+        if !dashboard.is_open() {
+            app.on_gesture(
+                Gesture::Orbit(Vec2::new(3.0, 0.2)),
+                viewport,
+                &client,
+                now_ms,
+            );
+        }
         changes.clear();
         let t0 = Instant::now();
         app.frame(now_ms, 16.0, &mut changes);
         renderer.update_instances(&gpu, &changes);
         let scene = renderer.render(&gpu, &view, &app.camera.uniform(SIZE));
 
-        // egui: banner + HUD, tessellated and drawn like the shell does
+        // egui: banner + HUD (+ dashboard page in dashboard soak), tessellated and drawn
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -172,6 +258,10 @@ fn soak_10min_heap_growth_below_1mb() {
         };
         let full = egui_ctx.run_ui(raw, |ui| {
             connection_banner(ui, &i18n, app.replica.connection());
+            if dashboard.is_open() {
+                dashboard.show_tab_bar(ui.ctx(), &i18n);
+                dashboard.show_page(ui, &i18n, &app.replica, Some(1_700_000_000));
+            }
             hud.show(ui.ctx(), &i18n, &stats, Some(100 << 20), gpu.mem.total());
         });
         let prims = egui_ctx.tessellate(full.shapes, full.pixels_per_point);

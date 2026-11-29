@@ -18,6 +18,7 @@ pub const HUB_KEYS: &[&str] = &[
     "houses_dir",
     "theme",
     "thresholds",
+    "dashboards",
     "port",
     "tls_cert",
     "tls_key",
@@ -49,6 +50,12 @@ pub struct HubConfig {
     /// Serve the web client (default on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web: Option<bool>,
+    /// Server dashboards (`[[dashboards.servers]]`, P4.4.3).
+    #[serde(
+        default,
+        skip_serializing_if = "floorlight_protocol::dash::Dashboards::is_empty"
+    )]
+    pub dashboards: floorlight_protocol::dash::Dashboards,
     /// Keys this version does not know; kept on save.
     #[serde(flatten)]
     pub extra: toml::Table,

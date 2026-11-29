@@ -42,6 +42,33 @@ pub enum PointerEvent {
     },
 }
 
+/// Direction of a one-finger horizontal swipe (P4.4.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwipeDir {
+    /// Right-to-left (next server).
+    Left,
+    /// Left-to-right (previous server).
+    Right,
+}
+
+/// Minimum horizontal travel (logical px) for a swipe.
+pub const SWIPE_MIN_PX: f32 = 80.0;
+
+/// Returns `Some` if the drag from `start` to `end` is at least [`SWIPE_MIN_PX`] and
+/// mostly horizontal (`|dx| >= 1.5 * |dy|`).
+pub fn horizontal_swipe(start: Vec2, end: Vec2) -> Option<SwipeDir> {
+    let d = end - start;
+    if d.x.abs() >= SWIPE_MIN_PX && d.x.abs() >= 1.5 * d.y.abs() {
+        Some(if d.x < 0.0 {
+            SwipeDir::Left
+        } else {
+            SwipeDir::Right
+        })
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Gesture {
     Tap(Vec2),
@@ -57,6 +84,8 @@ pub enum Gesture {
         factor: f32,
         center: Vec2,
     },
+    /// A one-finger horizontal swipe (≥ 80 px, mostly horizontal; P4.4.3).
+    Swipe(SwipeDir),
     /// A drag ended (start inertia).
     Release,
 }
@@ -79,6 +108,7 @@ enum Mode {
     },
     Orbit {
         id: u64,
+        start: Vec2,
         last: Vec2,
     },
     Pan {
@@ -210,15 +240,15 @@ impl GestureRecognizer {
                         },
                         b: Touch { id, pos },
                     },
-                    Mode::Orbit { id: first, last } if button == PointerButton::Touch => {
-                        Mode::Two {
-                            a: Touch {
-                                id: first,
-                                pos: last,
-                            },
-                            b: Touch { id, pos },
-                        }
-                    }
+                    Mode::Orbit {
+                        id: first, last, ..
+                    } if button == PointerButton::Touch => Mode::Two {
+                        a: Touch {
+                            id: first,
+                            pos: last,
+                        },
+                        b: Touch { id, pos },
+                    },
                     other => other,
                 };
             }
@@ -234,17 +264,22 @@ impl GestureRecognizer {
                         ..
                     } if *pid == id => {
                         if pos.distance(*start) > Self::TAP_SLOP_PX {
-                            let delta = pos - *start;
+                            let origin = *start;
+                            let delta = pos - origin;
                             if taps(*button) {
                                 out.push(Gesture::Orbit(delta));
-                                self.mode = Mode::Orbit { id, last: pos };
+                                self.mode = Mode::Orbit {
+                                    id,
+                                    start: origin,
+                                    last: pos,
+                                };
                             } else {
                                 out.push(Gesture::Pan(delta));
                                 self.mode = Mode::Pan { id, last: pos };
                             }
                         }
                     }
-                    Mode::Orbit { id: pid, last } if *pid == id => {
+                    Mode::Orbit { id: pid, last, .. } if *pid == id => {
                         out.push(Gesture::Orbit(pos - *last));
                         *last = pos;
                     }
@@ -275,7 +310,7 @@ impl GestureRecognizer {
                     _ => {}
                 }
             }
-            PointerEvent::Up { id, .. } => {
+            PointerEvent::Up { id, pos } => {
                 if !self.is_down(id) {
                     return;
                 }
@@ -309,7 +344,14 @@ impl GestureRecognizer {
                         }
                         self.mode = Mode::Idle;
                     }
-                    Mode::Orbit { id: pid, .. } | Mode::Pan { id: pid, .. } if pid == id => {
+                    Mode::Orbit { id: pid, start, .. } if pid == id => {
+                        if let Some(dir) = horizontal_swipe(start, pos) {
+                            out.push(Gesture::Swipe(dir));
+                        }
+                        out.push(Gesture::Release);
+                        self.mode = Mode::Idle;
+                    }
+                    Mode::Pan { id: pid, .. } if pid == id => {
                         out.push(Gesture::Release);
                         self.mode = Mode::Idle;
                     }

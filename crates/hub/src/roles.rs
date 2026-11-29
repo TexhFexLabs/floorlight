@@ -21,7 +21,8 @@ pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
         | ClientMsg::IssueCode { .. }
         | ClientMsg::GetHubSettings
         | ClientMsg::SetHubSettings(_)
-        | ClientMsg::SetHaCredentials { .. } => role == Role::Admin,
+        | ClientMsg::SetHaCredentials { .. }
+        | ClientMsg::SetDashboards(_) => role == Role::Admin,
     }
 }
 
