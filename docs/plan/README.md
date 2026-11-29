@@ -24,7 +24,7 @@
 
 **Owner feedback 2026-11-29:** WP5.F (bugs found in the owner's test) comes before phase 6; its step-level plan is part of the phase 6 step plan (mode C). UI/design wishes are WP6.6 and P6.1.1.
 
-**Approved step-level plans:** phase 1 (2026-11-28), phase 2 (2026-11-28), phase 3 (2026-11-29, Q1: option A), phase 4 (2026-11-29, Q1: A, Q2: A), phase 5 (2026-11-29, Q1–Q3: A).
+**Approved step-level plans:** phase 1 (2026-11-28), phase 2 (2026-11-28), phase 3 (2026-11-29, Q1: option A), phase 4 (2026-11-29, Q1: A, Q2: A), phase 5 (2026-11-29, Q1–Q3: A), phase 6 incl. WP5.F (2026-11-29, approved in advance by the owner; decisions D1–D12 taken by Claude on the owner's delegation).
 
 **Owner delegation (2026-11-28):** Claude decides open technical questions (choosing the recommended option and recording it in an ADR addendum or a superseding ADR) and merges PRs itself when CI is green and the stack is clean. The owner still runs the 👤 checkpoints.
 
