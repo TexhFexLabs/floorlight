@@ -309,6 +309,44 @@ pub fn scene_mesh(geo: &HouseGeometry) -> SceneMesh {
     out
 }
 
+/// The shadow-only ceiling slabs of every floor (P5.2.2): drawn only into the shadow map.
+pub fn shadow_only_mesh(geo: &HouseGeometry) -> SceneMesh {
+    let mut out = SceneMesh {
+        vertices: Vec::new(),
+        indices: Vec::new(),
+    };
+    for f in &geo.floors {
+        push(
+            &mut out,
+            &f.meshes.ceiling_shadow_only,
+            MATERIAL_FLOOR,
+            |_| 0,
+        );
+    }
+    out
+}
+
+/// The bounds of everything that casts a shadow: walls and ceiling slabs.
+pub fn shadow_bounds(geo: &HouseGeometry) -> (Vec3, Vec3) {
+    let pts = geo.floors.iter().flat_map(|f| {
+        f.walls
+            .mesh
+            .positions
+            .iter()
+            .chain(&f.meshes.floor.positions)
+            .chain(&f.meshes.ceiling_shadow_only.positions)
+    });
+    let (lo, hi) = pts.fold(
+        (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+        |(lo, hi), p| (lo.min(Vec3::from(*p)), hi.max(Vec3::from(*p))),
+    );
+    if lo.x > hi.x {
+        (Vec3::ZERO, Vec3::ONE)
+    } else {
+        (lo, hi)
+    }
+}
+
 /// A draw-call sized piece of a mesh with its own vertices.
 pub struct IndexChunk {
     pub vertices: Vec<MeshVertex>,

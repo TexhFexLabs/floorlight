@@ -399,3 +399,116 @@ fn cones_off_drops_the_cone_draw() {
     r.set_cones(true);
     assert_eq!(draw_calls(&gpu, &mut r, size), with);
 }
+
+fn sun_dir(az: f32, el: f32) -> Vec3 {
+    sun_direction(
+        &floorlight_protocol::SunState {
+            azimuth_deg: az,
+            elevation_deg: el,
+            day: el > 0.0,
+        },
+        0.0,
+    )
+}
+
+fn frame(gpu: &GpuContext, r: &mut Renderer, size: (u32, u32)) {
+    draw_calls(gpu, r, size);
+}
+
+/// Review focus 2 (P5.2.2): the shadow map is rendered only when it is dirty.
+#[test]
+fn shadow_renders_only_when_dirty() {
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let size = (64, 64);
+    let h = house("minimal");
+    let geo = build_geometry(&h).unwrap();
+    let objects = object_instances(&h, &palette);
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
+    r.set_sun(&gpu, Some(sun_dir(200.0, 35.0)), true);
+    r.set_house(&gpu, &geo, &objects);
+    frame(&gpu, &mut r, size);
+    assert_eq!(r.shadow_renders(), 1);
+    assert!(r.last_frame_rendered_shadow());
+    for _ in 0..10 {
+        frame(&gpu, &mut r, size);
+    }
+    assert_eq!(r.shadow_renders(), 1, "nothing moved");
+    assert!(!r.last_frame_rendered_shadow());
+    // the core applies the 1° rule; the renderer re-renders on any change
+    r.set_sun(&gpu, Some(sun_dir(200.5, 35.0)), true);
+    frame(&gpu, &mut r, size);
+    assert_eq!(r.shadow_renders(), 2);
+    r.set_sun(&gpu, Some(sun_dir(200.5, 35.0)), true);
+    frame(&gpu, &mut r, size);
+    assert_eq!(r.shadow_renders(), 2, "the same sun again");
+    r.invalidate_shadow();
+    frame(&gpu, &mut r, size);
+    assert_eq!(r.shadow_renders(), 3);
+    r.set_sun(&gpu, None, false);
+    frame(&gpu, &mut r, size);
+    assert_eq!(r.shadow_renders(), 3);
+    assert!(!r.last_frame_rendered_shadow());
+    // below the horizon: night ambient, no pass
+    r.set_sun(&gpu, Some(sun_dir(300.0, -10.0)), false);
+    r.invalidate_shadow();
+    frame(&gpu, &mut r, size);
+    assert_eq!(r.shadow_renders(), 3);
+    // a new house re-renders it
+    r.set_sun(&gpu, Some(sun_dir(200.0, 35.0)), true);
+    frame(&gpu, &mut r, size);
+    r.set_house(&gpu, &geo, &objects);
+    frame(&gpu, &mut r, size);
+    assert_eq!(r.shadow_renders(), 5);
+}
+
+/// The ceiling slab is never drawn, but it casts: with the sun straight above, the room's
+/// floor is in shadow, seen from above through the (missing) ceiling.
+#[test]
+fn shadow_only_ceiling_casts_but_is_not_drawn() {
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let size = (128, 128);
+    let mut h = house("minimal");
+    h.floors[0].objects.clear();
+    let geo = build_geometry(&h).unwrap();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
+    r.set_house(&gpu, &geo, &object_instances(&h, &palette));
+    let (min, max) = geo
+        .floors
+        .iter()
+        .flat_map(|f| &f.walls.mesh.positions)
+        .fold(
+            (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+            |(lo, hi), p| (lo.min(Vec3::from(*p)), hi.max(Vec3::from(*p))),
+        );
+    let c = (min + max) / 2.0;
+    let cam = CameraUniform::new(
+        look_at_view_proj(
+            Vec3::new(c.x, c.y - 0.01, 20.0),
+            Vec3::new(c.x, c.y, 0.0),
+            30f32.to_radians(),
+            1.0,
+            0.1,
+            100.0,
+        ),
+        Vec3::new(c.x, c.y - 0.01, 20.0),
+        size,
+    );
+    let centre = |r: &mut Renderer| {
+        let img = offscreen::render_offscreen(&gpu, r, &cam, size);
+        let p = img.get_pixel(size.0 / 2, size.1 / 2).0;
+        u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2])
+    };
+    let plain = centre(&mut r);
+    r.set_sun(&gpu, Some(sun_dir(180.0, 89.0)), true);
+    let shaded = centre(&mut r);
+    assert_eq!(r.shadow_renders(), 1);
+    assert!(
+        shaded < plain,
+        "the slab shadows the floor: {plain} → {shaded}"
+    );
+    // the floor is still what is seen (the slab is not drawn): far from the background
+    let bg = palette.background;
+    assert!(shaded > ((bg[0] + bg[1] + bg[2]) * 255.0) as u32 + 15);
+}

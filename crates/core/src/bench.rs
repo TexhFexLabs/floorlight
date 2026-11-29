@@ -33,6 +33,13 @@ pub struct BenchReport {
     pub rss_mb: f32,
     pub gpu_mb: f32,
     pub startup_ms: Option<f32>,
+    /// `orbit`, `orbit-lit`: p95 of the frames that re-rendered the sun's shadow map
+    /// (P5.2.2); those frames are not in `frame_p95_ms`. Report only.
+    #[serde(default)]
+    pub shadow_frame_p95_ms: Option<f32>,
+    /// How often the shadow map was rendered during the run.
+    #[serde(default)]
+    pub shadow_renders: Option<u64>,
 }
 
 #[cfg(test)]

@@ -371,6 +371,12 @@ impl Shell {
         );
         let objects = object_instances(&self.scene.house, &self.palette);
         renderer.set_house(&gpu, &self.scene.geometry, &objects);
+        apply_sun(
+            &mut renderer,
+            &gpu,
+            &self.scene.house,
+            self.state.replica.sun(),
+        );
         let egui = egui_wgpu::Renderer::new(
             &gpu.device,
             gpu.color_format,
@@ -548,6 +554,13 @@ impl Shell {
         let Some(g) = &mut self.gfx else { return false };
         if self.heat.take_upload() {
             g.renderer.set_heat_field(&g.gpu, self.heat.field_mut());
+        }
+        // the sun (P5.2.2): shading, and the shadow map follows moving leaves
+        if let Some(sun) = self.state.take_sun() {
+            apply_sun(&mut g.renderer, &g.gpu, &self.scene.house, sun);
+        }
+        if needs.leaves_moved {
+            g.renderer.invalidate_shadow();
         }
         g.renderer.update_instances(&g.gpu, &self.changes);
         g.renderer.set_slot_states(&g.gpu, &self.slot_changes);
@@ -1314,6 +1327,9 @@ impl Shell {
         let objects = self.bind_scene();
         if let Some(g) = &mut self.gfx {
             g.renderer.set_house(&g.gpu, &self.scene.geometry, &objects);
+            // `north_deg` may have changed
+            let sun = self.state.replica.sun();
+            apply_sun(&mut g.renderer, &g.gpu, &self.scene.house, sun);
         }
         self.request_redraw();
     }
@@ -2178,6 +2194,20 @@ fn draw_egui(
         .map(|v| v.repaint_delay)
         .filter(|d| *d <= MAX_EGUI_REPAINT_DELAY);
     (cmds, repaint, panel_out)
+}
+
+/// Hands the renderer the sun in house coordinates (P5.2.2).
+fn apply_sun(
+    renderer: &mut Renderer,
+    gpu: &floorlight_render::GpuContext,
+    house: &floorlight_house::House,
+    sun: Option<floorlight_protocol::SunState>,
+) {
+    renderer.set_sun(
+        gpu,
+        sun.map(|x| floorlight_render::sun_direction(&x, house.north_deg)),
+        sun.is_some_and(|x| x.day),
+    );
 }
 
 #[cfg(test)]

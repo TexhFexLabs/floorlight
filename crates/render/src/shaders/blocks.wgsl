@@ -16,6 +16,8 @@ struct VsOut {
     @location(0) normal: vec3<f32>,
     @location(1) color: vec4<f32>,
     @location(2) emissive: vec4<f32>,
+    // the uncut, unexploded position for the sun's shadow (P5.2.2)
+    @location(3) wpos: vec3<f32>,
 };
 
 @vertex
@@ -24,6 +26,7 @@ fn vs_main(v: VsIn) -> VsOut {
     // the object's floor: z offset (exploded view), dim, visibility (P2.3.2)
     let st = slot_state(v.slot.x);
     var world = model * vec4<f32>(v.pos, 1.0);
+    let wpos = world.xyz;
     // door leaves and window sashes (slot.y = 1) are pressed down with their wall
     if (v.slot.y == 1u) {
         world.z = min(world.z, st.x);
@@ -40,11 +43,12 @@ fn vs_main(v: VsIn) -> VsOut {
     out.normal = m3 * (v.normal / max(s2, vec3<f32>(1e-12)));
     out.color = vec4<f32>(mix(colors.background.rgb, v.color.rgb, st.z), v.color.a);
     out.emissive = vec4<f32>(v.emissive.rgb, v.emissive.a * st.z);
+    out.wpos = wpos;
     return out;
 }
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let lit = shade(in.color.rgb, in.normal) + in.emissive.rgb * in.emissive.a;
+    let lit = shade(in.color.rgb, in.normal, in.wpos) + in.emissive.rgb * in.emissive.a;
     return finish(lit);
 }

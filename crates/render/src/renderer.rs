@@ -8,8 +8,12 @@ use crate::glow::{GlowInstance, cone_mesh, glow_color, glow_instances};
 use crate::gpu::{DEPTH_FORMAT, GpuContext};
 use crate::mem::{TrackedBuffer, TrackedTexture};
 use crate::scene::{
-    BlockInstance, CameraUniform, EdgeInstance, MeshVertex, Palette, SceneObjects, edge_instances,
-    index_chunks, scene_mesh,
+    BlockInstance, CameraUniform, EdgeInstance, MeshVertex, Palette, SceneMesh, SceneObjects,
+    edge_instances, index_chunks, scene_mesh, shadow_bounds, shadow_only_mesh,
+};
+use crate::shadow::{
+    LightUniform, SHADOW_BIAS_CONSTANT, SHADOW_BIAS_SLOPE, SHADOW_SIZE_HIGH, ShadowMap,
+    light_view_proj,
 };
 use crate::slots::{self, SlotState};
 
@@ -158,8 +162,225 @@ pub struct Renderer {
     chunks: Vec<MeshChunk>,
     edges: Option<(TrackedBuffer, u32)>,
     glow: GlowPass,
+    shadow: ShadowPass,
     targets: Targets,
     draw_calls: u32,
+}
+
+/// The sun's cached shadow map (P5.2.2).
+struct ShadowPass {
+    /// 1 × 1 until a sun is set, then `size`.
+    map: ShadowMap,
+    size: u32,
+    sampler: wgpu::Sampler,
+    light: TrackedBuffer,
+    bind_group: wgpu::BindGroup,
+    mesh_pipeline: wgpu::RenderPipeline,
+    block_pipeline: wgpu::RenderPipeline,
+    /// The shadow-only ceiling slabs.
+    ceiling: Vec<MeshChunk>,
+    bounds: (Vec3, Vec3),
+    sun: Option<Vec3>,
+    day: bool,
+    dirty: bool,
+    renders: u64,
+    last: bool,
+}
+
+impl ShadowPass {
+    fn new(gpu: &GpuContext) -> Self {
+        let light = TrackedBuffer::with_data(
+            &gpu.device,
+            "light",
+            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            bytemuck::bytes_of(&LightUniform::NONE),
+            &gpu.mem,
+        );
+        let bgl = gpu
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("shadow"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+        let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shadow"),
+            layout: &bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: light.buffer.as_entire_binding(),
+            }],
+        });
+        let layout = gpu
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("shadow"),
+                bind_group_layouts: &[Some(&bgl)],
+                immediate_size: 0,
+            });
+        let module = gpu
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("shadow"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("shaders/shadow.wgsl").into()),
+            });
+        let depth_only =
+            |label: &str, entry: &str, buffers: &[Option<wgpu::VertexBufferLayout<'_>>]| {
+                gpu.device
+                    .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                        label: Some(label),
+                        layout: Some(&layout),
+                        vertex: wgpu::VertexState {
+                            module: &module,
+                            entry_point: Some(entry),
+                            compilation_options: Default::default(),
+                            buffers,
+                        },
+                        primitive: Default::default(),
+                        depth_stencil: Some(wgpu::DepthStencilState {
+                            format: DEPTH_FORMAT,
+                            depth_write_enabled: Some(true),
+                            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                            stencil: Default::default(),
+                            bias: wgpu::DepthBiasState {
+                                constant: SHADOW_BIAS_CONSTANT,
+                                slope_scale: SHADOW_BIAS_SLOPE,
+                                clamp: 0.0,
+                            },
+                        }),
+                        multisample: Default::default(),
+                        fragment: None,
+                        multiview_mask: None,
+                        cache: None,
+                    })
+            };
+        let mesh_pipeline = depth_only(
+            "shadow meshes",
+            "vs_mesh",
+            &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<MeshVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &MESH_ATTRS,
+            })],
+        );
+        let block_pipeline = depth_only(
+            "shadow blocks",
+            "vs_block",
+            &[
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: 24,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &CUBE_ATTRS,
+                }),
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<BlockInstance>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &INSTANCE_ATTRS,
+                }),
+            ],
+        );
+        Self {
+            map: ShadowMap::new(gpu, 1),
+            size: SHADOW_SIZE_HIGH,
+            sampler: gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("shadow"),
+                address_mode_u: wgpu::AddressMode::ClampToEdge,
+                address_mode_v: wgpu::AddressMode::ClampToEdge,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                compare: Some(wgpu::CompareFunction::LessEqual),
+                ..Default::default()
+            }),
+            light,
+            bind_group,
+            mesh_pipeline,
+            block_pipeline,
+            ceiling: Vec::new(),
+            bounds: (Vec3::ZERO, Vec3::ONE),
+            sun: None,
+            day: false,
+            dirty: true,
+            renders: 0,
+            last: false,
+        }
+    }
+
+    fn write_light(&self, gpu: &GpuContext) {
+        let u = match self.sun {
+            Some(dir) => LightUniform {
+                view_proj: light_view_proj(dir, self.bounds.0, self.bounds.1).to_cols_array_2d(),
+                dir: dir.normalize_or(Vec3::Z).extend(0.0).to_array(),
+                params: [
+                    1.0,
+                    if self.day { 1.0 } else { 0.0 },
+                    1.0 / self.map.size as f32,
+                    0.0,
+                ],
+            },
+            None => LightUniform::NONE,
+        };
+        gpu.queue
+            .write_buffer(&self.light.buffer, 0, bytemuck::bytes_of(&u));
+    }
+
+    /// Whether this frame renders the map.
+    fn due(&self) -> bool {
+        self.dirty && self.day && self.sun.is_some()
+    }
+}
+
+/// Uploads a mesh as u16 (or u32) index chunks.
+fn make_chunks(gpu: &GpuContext, mesh: &SceneMesh) -> Vec<MeshChunk> {
+    index_chunks(mesh, gpu.index_u32)
+        .into_iter()
+        .map(|c| {
+            let vertices = TrackedBuffer::with_data(
+                &gpu.device,
+                "scene vertices",
+                wgpu::BufferUsages::VERTEX,
+                bytemuck::cast_slice(&c.vertices),
+                &gpu.mem,
+            );
+            let (indices, format) = if gpu.index_u32 {
+                (
+                    TrackedBuffer::with_data(
+                        &gpu.device,
+                        "scene indices",
+                        wgpu::BufferUsages::INDEX,
+                        bytemuck::cast_slice(&c.indices),
+                        &gpu.mem,
+                    ),
+                    wgpu::IndexFormat::Uint32,
+                )
+            } else {
+                let small: Vec<u16> = c.indices.iter().map(|&i| i as u16).collect();
+                (
+                    TrackedBuffer::with_data(
+                        &gpu.device,
+                        "scene indices",
+                        wgpu::BufferUsages::INDEX,
+                        bytemuck::cast_slice(&small),
+                        &gpu.mem,
+                    ),
+                    wgpu::IndexFormat::Uint16,
+                )
+            };
+            MeshChunk {
+                vertices,
+                indices,
+                count: c.indices.len() as u32,
+                format,
+            }
+        })
+        .collect()
 }
 
 /// The lamp glow pass (P5.1.1): quad kinds `0..cone_start`, cones after.
@@ -351,6 +572,7 @@ struct BindParts<'a> {
     slots: &'a SlotTexture,
     heat: &'a HeatTexture,
     sampler: &'a wgpu::Sampler,
+    shadow: &'a ShadowPass,
 }
 
 fn make_bind_group(
@@ -364,6 +586,7 @@ fn make_bind_group(
         slots,
         heat,
         sampler,
+        shadow,
     } = parts;
     gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("globals"),
@@ -388,6 +611,18 @@ fn make_bind_group(
             wgpu::BindGroupEntry {
                 binding: 4,
                 resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(&shadow.map.view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::Sampler(&shadow.sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: shadow.light.buffer.as_entire_binding(),
             },
         ],
     })
@@ -786,6 +1021,23 @@ impl Renderer {
                         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Depth,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 6,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                        count: None,
+                    },
+                    entry(7, wgpu::ShaderStages::FRAGMENT),
                 ],
             });
         let slots = SlotTexture::new(gpu, 1);
@@ -798,6 +1050,7 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let shadow = ShadowPass::new(gpu);
         let bind_group = make_bind_group(
             gpu,
             &bgl,
@@ -807,6 +1060,7 @@ impl Renderer {
                 slots: &slots,
                 heat: &heat,
                 sampler: &heat_sampler,
+                shadow: &shadow,
             },
         );
         let layout = gpu
@@ -902,6 +1156,7 @@ impl Renderer {
             chunks: Vec::new(),
             edges: None,
             glow,
+            shadow,
             targets: make_targets(gpu, color_format, msaa, size),
             draw_calls: 0,
         }
@@ -930,49 +1185,11 @@ impl Renderer {
 
     /// Uploads a house: wall/floor meshes, edges and one block instance per object.
     pub fn set_house(&mut self, gpu: &GpuContext, geo: &HouseGeometry, objects: &SceneObjects) {
-        let mesh = scene_mesh(geo);
-        self.chunks = index_chunks(&mesh, gpu.index_u32)
-            .into_iter()
-            .map(|c| {
-                let vertices = TrackedBuffer::with_data(
-                    &gpu.device,
-                    "scene vertices",
-                    wgpu::BufferUsages::VERTEX,
-                    bytemuck::cast_slice(&c.vertices),
-                    &gpu.mem,
-                );
-                let (indices, format) = if gpu.index_u32 {
-                    (
-                        TrackedBuffer::with_data(
-                            &gpu.device,
-                            "scene indices",
-                            wgpu::BufferUsages::INDEX,
-                            bytemuck::cast_slice(&c.indices),
-                            &gpu.mem,
-                        ),
-                        wgpu::IndexFormat::Uint32,
-                    )
-                } else {
-                    let small: Vec<u16> = c.indices.iter().map(|&i| i as u16).collect();
-                    (
-                        TrackedBuffer::with_data(
-                            &gpu.device,
-                            "scene indices",
-                            wgpu::BufferUsages::INDEX,
-                            bytemuck::cast_slice(&small),
-                            &gpu.mem,
-                        ),
-                        wgpu::IndexFormat::Uint16,
-                    )
-                };
-                MeshChunk {
-                    vertices,
-                    indices,
-                    count: c.indices.len() as u32,
-                    format,
-                }
-            })
-            .collect();
+        self.chunks = make_chunks(gpu, &scene_mesh(geo));
+        self.shadow.ceiling = make_chunks(gpu, &shadow_only_mesh(geo));
+        self.shadow.bounds = shadow_bounds(geo);
+        self.shadow.dirty = true;
+        self.shadow.write_light(gpu);
         self.slot_layout = crate::slots::SlotLayout::of(geo);
         self.slots = SlotTexture::new(gpu, self.slot_layout.len());
         self.rebind(gpu);
@@ -1013,6 +1230,38 @@ impl Renderer {
             )
         });
         self.glow.set(gpu, objects);
+    }
+
+    /// The sun (P5.2.2): the direction toward it ([`crate::sun_direction`]) and whether it
+    /// is day. `None`: no sun known, today's fixed key light. Any change marks the shadow
+    /// map dirty (the core already applies the 1° rule).
+    pub fn set_sun(&mut self, gpu: &GpuContext, sun: Option<Vec3>, day: bool) {
+        if self.shadow.sun == sun && self.shadow.day == day {
+            return;
+        }
+        self.shadow.sun = sun;
+        self.shadow.day = day;
+        self.shadow.dirty = true;
+        if sun.is_some() && self.shadow.map.size != self.shadow.size {
+            self.shadow.map = ShadowMap::new(gpu, self.shadow.size);
+            self.rebind(gpu);
+        }
+        self.shadow.write_light(gpu);
+    }
+
+    /// Re-renders the shadow map in the next frame (a door or window leaf moved).
+    pub fn invalidate_shadow(&mut self) {
+        self.shadow.dirty = true;
+    }
+
+    /// How often the shadow map was rendered.
+    pub fn shadow_renders(&self) -> u64 {
+        self.shadow.renders
+    }
+
+    /// Whether the last frame rendered the shadow map.
+    pub fn last_frame_rendered_shadow(&self) -> bool {
+        self.shadow.last
     }
 
     /// Draws spot cones or not (quality presets, P5.3.2).
@@ -1119,6 +1368,7 @@ impl Renderer {
                 slots: &self.slots,
                 heat: &self.heat,
                 sampler: &self.heat_sampler,
+                shadow: &self.shadow,
             },
         );
     }
@@ -1199,6 +1449,12 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
+        self.shadow.last = self.shadow.due();
+        if self.shadow.last {
+            self.record_shadow(&mut encoder);
+            self.shadow.dirty = false;
+            self.shadow.renders += 1;
+        }
         let [r, g, b, a] = self.palette.background.map(f64::from);
         let (view, resolve) = match &self.targets.msaa_color {
             Some((_, msaa_view)) => (msaa_view, Some(target)),
@@ -1262,6 +1518,46 @@ impl Renderer {
         }
         self.draw_calls = calls;
         encoder.finish()
+    }
+
+    /// The depth-only pass from the sun: walls, floors, ceiling slabs and blocks.
+    fn record_shadow(&self, encoder: &mut wgpu::CommandEncoder) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("shadow"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self.shadow.map.view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_bind_group(0, &self.shadow.bind_group, &[]);
+        pass.set_pipeline(&self.shadow.mesh_pipeline);
+        for c in self.chunks.iter().chain(&self.shadow.ceiling) {
+            pass.set_vertex_buffer(0, c.vertices.buffer.slice(..));
+            pass.set_index_buffer(c.indices.buffer.slice(..), c.format);
+            pass.draw_indexed(0..c.count, 0, 0..1);
+        }
+        if let Some(buf) = &self.instance_buf {
+            pass.set_pipeline(&self.shadow.block_pipeline);
+            pass.set_vertex_buffer(1, buf.buffer.slice(..));
+            let n = self.instances.len() as u32;
+            let split = self.cylinder_start.min(n);
+            for (mesh, range) in [(&self.cube, 0..split), (&self.cylinder, split..n)] {
+                if range.is_empty() {
+                    continue;
+                }
+                pass.set_vertex_buffer(0, mesh.vertices.buffer.slice(..));
+                pass.set_index_buffer(mesh.indices.buffer.slice(..), wgpu::IndexFormat::Uint16);
+                pass.draw_indexed(0..mesh.count, 0, range);
+            }
+        }
     }
 
     pub fn draw_calls_last_frame(&self) -> u32 {

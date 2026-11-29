@@ -476,3 +476,135 @@ fn glow_cutaway() {
     );
     check("glow_cutaway", &gpu, &img);
 }
+
+/// Two rooms (west 0–4 m, east 4–8 m, 5 m deep) with one south window in the east room and
+/// one west window in the west room (P5.2.2).
+const SUN_HOUSE: &str = r#"House(
+    schema: 1,
+    name: "Sun",
+    north_deg: 0.0,
+    units: Metric,
+    floors: [
+        Floor(
+            id: "eg",
+            name: "Ground floor",
+            elevation: 0.0,
+            height: 2.6,
+            nodes: {
+                "n1": (0.0, 0.0), "n2": (4.0, 0.0), "n3": (8.0, 0.0),
+                "n4": (8.0, 5.0), "n5": (4.0, 5.0), "n6": (0.0, 5.0),
+            },
+            walls: [
+                Wall(id: "s1", from: "n1", to: "n2", thickness: 0.24, openings: []),
+                Wall(id: "s2", from: "n2", to: "n3", thickness: 0.24, openings: [
+                    Opening(id: "south", kind: Window, offset: 1.4, width: 1.2, sill: 0.9, height: 1.2, hinge: Left, swing: Inward),
+                ]),
+                Wall(id: "e", from: "n3", to: "n4", thickness: 0.24, openings: []),
+                Wall(id: "n_e", from: "n4", to: "n5", thickness: 0.24, openings: []),
+                Wall(id: "n_w", from: "n5", to: "n6", thickness: 0.24, openings: []),
+                Wall(id: "w", from: "n6", to: "n1", thickness: 0.24, openings: [
+                    Opening(id: "west", kind: Window, offset: 1.5, width: 1.2, sill: 0.9, height: 1.2, hinge: Left, swing: Inward),
+                ]),
+                Wall(id: "mid", from: "n2", to: "n5", thickness: 0.12, openings: []),
+            ],
+            rooms: [
+                Room(id: "west", name: "West", boundary: ["n1", "n2", "n5", "n6"]),
+                Room(id: "east", name: "East", boundary: ["n2", "n3", "n4", "n5"]),
+            ],
+            objects: [],
+        ),
+    ],
+)"#;
+
+/// Where light through a window point `w` lands on the floor (z 0) for sun direction `d`.
+fn floor_hit(w: Vec3, d: Vec3) -> Vec3 {
+    w - d * (w.z / d.z)
+}
+
+/// The mean brightness (r + g + b) of the 5 × 5 pixels around world point `p`.
+fn brightness_at(img: &RgbaImage, cam: &CameraUniform, p: Vec3) -> u32 {
+    let ndc = glam::Mat4::from_cols_array_2d(&cam.view_proj).project_point3(p);
+    let x = ((ndc.x * 0.5 + 0.5) * img.width() as f32) as i64;
+    let y = ((0.5 - ndc.y * 0.5) * img.height() as f32) as i64;
+    let mut sum = 0;
+    for dy in -2..=2 {
+        for dx in -2..=2 {
+            let px = img.get_pixel((x + dx) as u32, (y + dy) as u32).0;
+            sum += u32::from(px[0]) + u32::from(px[1]) + u32::from(px[2]);
+        }
+    }
+    sum / 25
+}
+
+/// P5.2.2: the sun at four times of day. The patch behind the lit window is asserted in
+/// code, so a regenerated snapshot cannot hide a regression.
+#[test]
+fn sun_times_of_day() {
+    let house = from_ron_str(SUN_HOUSE).unwrap();
+    let geo = build_geometry(&house).unwrap();
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    r.set_house(&gpu, &geo, &object_instances(&house, &palette));
+    // from the north and above: the south half of both floors is in view
+    let eye = Vec3::new(4.0, 11.0, 13.0);
+    let cam = CameraUniform::new(
+        look_at_view_proj(
+            eye,
+            Vec3::new(4.0, 2.0, 0.0),
+            45f32.to_radians(),
+            800.0 / 600.0,
+            0.1,
+            100.0,
+        ),
+        eye,
+        SIZE,
+    );
+    let south = Vec3::new(6.0, 0.0, 1.2);
+    let west = Vec3::new(0.0, 2.9, 1.2);
+    let (east_dark, west_dark) = (Vec3::new(7.3, 3.0, 0.0), Vec3::new(1.0, 1.0, 0.0));
+    let sun = |az: f32, el: f32| floorlight_protocol::SunState {
+        azimuth_deg: az,
+        elevation_deg: el,
+        day: el > 0.0,
+    };
+    for (name, s, window, dark) in [
+        ("sun_morning", sun(120.0, 35.0), Some(south), east_dark),
+        ("sun_noon", sun(180.0, 60.0), Some(south), east_dark),
+        ("sun_evening", sun(270.0, 20.0), Some(west), west_dark),
+        ("sun_night", sun(300.0, -10.0), None, west_dark),
+    ] {
+        let dir = sun_direction(&s, house.north_deg);
+        r.set_sun(&gpu, Some(dir), s.day);
+        let img = render_offscreen(&gpu, &mut r, &cam, SIZE);
+        sanity(&img);
+        let base = brightness_at(&img, &cam, dark);
+        match window {
+            Some(w) => {
+                let hit = floor_hit(w, dir);
+                let lit = brightness_at(&img, &cam, hit);
+                assert!(
+                    lit > base + 15,
+                    "{name}: patch at {hit} {lit} vs shadow {base}"
+                );
+                // the other window's room stays dark
+                let other = if w == south { west_dark } else { east_dark };
+                let o = brightness_at(&img, &cam, other);
+                assert!(o + 15 < lit, "{name}: {other} is lit too ({o})");
+            }
+            None => {
+                let o = brightness_at(
+                    &img,
+                    &cam,
+                    floor_hit(south, sun_direction(&sun(180.0, 60.0), 0.0)),
+                );
+                assert!(
+                    o.abs_diff(base) < 15,
+                    "{name}: flat night ambient ({o} vs {base})"
+                );
+            }
+        }
+        check(name, &gpu, &img);
+    }
+    assert_eq!(r.shadow_renders(), 3, "no shadow pass at night");
+}
