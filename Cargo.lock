@@ -975,8 +975,12 @@ dependencies = [
  "futures-util",
  "hyper",
  "hyper-util",
+ "ring",
+ "serde",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
+ "toml",
  "tracing",
 ]
 

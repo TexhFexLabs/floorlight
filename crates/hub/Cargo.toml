@@ -16,6 +16,10 @@ server = ["dep:axum", "dep:hyper", "dep:hyper-util", "dep:tokio", "dep:tokio-tun
 floorlight-core.workspace = true
 floorlight-protocol.workspace = true
 tracing = { workspace = true, features = ["std"] }
+ring.workspace = true
+serde = { workspace = true, features = ["std", "derive"] }
+toml = { workspace = true, features = ["std", "parse", "serde", "display"] }
+thiserror = { workspace = true, features = ["std"] }
 axum = { workspace = true, optional = true, features = ["http1", "tokio"] }
 hyper = { workspace = true, optional = true, features = ["server", "http1"] }
 hyper-util = { workspace = true, optional = true, features = ["tokio"] }

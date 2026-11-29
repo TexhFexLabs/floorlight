@@ -68,6 +68,43 @@ pub enum Role {
     Admin,
 }
 
+/// A paired device on the hub.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct DeviceId(pub u32);
+
+/// A paired device as admins see it. Never carries its token.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct DeviceInfo {
+    pub id: DeviceId,
+    pub name: Box<str>,
+    pub role: Role,
+    /// Unix milliseconds.
+    pub paired_ms: u64,
+    /// Unix milliseconds of the last authenticated connection.
+    pub last_seen_ms: u64,
+}
+
+/// `POST /pair` body (postcard) from a native client.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct PairRequest {
+    /// The 6-digit pairing code.
+    pub code: Box<str>,
+    /// A name for the device list ("Kitchen panel").
+    pub name: Box<str>,
+    /// `HMAC-SHA256(key = code, msg = the certificate fingerprint the client saw)`;
+    /// native clients only (ADR 0037).
+    pub fp_proof: Option<[u8; 32]>,
+}
+
+/// `POST /pair` answer (postcard).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct PairResponse {
+    /// The device token (64 hex characters); the hub keeps only its SHA-256.
+    pub token: Box<str>,
+    pub role: Role,
+    pub device: DeviceId,
+}
+
 /// Core/hub → client.
 ///
 /// The layout of `Hello` is frozen (variant 0, fields unchanged) so that a version
@@ -101,6 +138,15 @@ pub enum ServerMsg {
     Welcome {
         role: Role,
         house_rev: u64,
+    },
+    /// The answer to `ClientMsg::ListDevices` and `RevokeDevice` (admin).
+    Devices(Vec<DeviceInfo>),
+    /// A new pairing code (admin, `ClientMsg::IssueCode`).
+    PairCode {
+        code: Box<str>,
+        role: Role,
+        /// Unix milliseconds.
+        expires_ms: u64,
     },
 }
 
@@ -140,6 +186,16 @@ pub enum ClientMsg {
     /// Asks for every entity (registry first, state list as the fallback).
     ListEntities {
         req: u32,
+    },
+    /// Admin: the paired devices.
+    ListDevices,
+    /// Admin: revokes a device; its open sessions are closed at once.
+    RevokeDevice {
+        id: DeviceId,
+    },
+    /// Admin: a new pairing code for a device with `role`.
+    IssueCode {
+        role: Role,
     },
 }
 
@@ -260,6 +316,18 @@ mod tests {
                 role: Role::Controller,
                 house_rev: 3,
             },
+            ServerMsg::Devices(vec![DeviceInfo {
+                id: DeviceId(2),
+                name: "Kitchen".into(),
+                role: Role::Viewer,
+                paired_ms: 1,
+                last_seen_ms: 2,
+            }]),
+            ServerMsg::PairCode {
+                code: "012345".into(),
+                role: Role::Admin,
+                expires_ms: 9,
+            },
         ]
     }
 
@@ -276,6 +344,11 @@ mod tests {
                 base_revision: 4,
                 doc: "(schema: 1)".into(),
             },
+            ClientMsg::ListDevices,
+            ClientMsg::RevokeDevice { id: DeviceId(3) },
+            ClientMsg::IssueCode {
+                role: Role::Controller,
+            },
         ]
     }
 
@@ -289,6 +362,22 @@ mod tests {
             let bytes = encode(&m);
             assert_eq!(decode::<ClientMsg>(&bytes).unwrap(), m);
         }
+    }
+
+    #[test]
+    fn pairing_bodies_roundtrip() {
+        let req = PairRequest {
+            code: "123456".into(),
+            name: "Mac".into(),
+            fp_proof: Some([7; 32]),
+        };
+        assert_eq!(decode::<PairRequest>(&encode(&req)).unwrap(), req);
+        let res = PairResponse {
+            token: "ab".repeat(32).into(),
+            role: Role::Admin,
+            device: DeviceId(1),
+        };
+        assert_eq!(decode::<PairResponse>(&encode(&res)).unwrap(), res);
     }
 
     #[test]

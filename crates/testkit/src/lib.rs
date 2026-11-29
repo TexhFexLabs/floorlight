@@ -7,5 +7,5 @@ pub mod mock_hub_client;
 pub mod scenario;
 
 pub use mock_ha::{MockHa, MockHaHandle, ServiceCall};
-pub use mock_hub_client::{MockHubClient, RecvError};
+pub use mock_hub_client::{MockHubClient, RecvError, http, pair};
 pub use scenario::{Faults, MockEntity, NoiseTraffic, Scenario};

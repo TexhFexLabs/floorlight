@@ -62,6 +62,11 @@ impl Paths {
     pub fn credentials_file(&self) -> PathBuf {
         self.config_dir.join("credentials.toml")
     }
+
+    /// `~/.config/floorlight/hub/`: the hub's devices, certificate and CLI secret (0600).
+    pub fn hub_dir(&self) -> PathBuf {
+        self.config_dir.join("hub")
+    }
 }
 
 #[cfg(test)]
@@ -83,6 +88,7 @@ mod tests {
             p.credentials_file(),
             Path::new("/r/config/floorlight/credentials.toml")
         );
+        assert_eq!(p.hub_dir(), Path::new("/r/config/floorlight/hub"));
     }
 
     #[test]

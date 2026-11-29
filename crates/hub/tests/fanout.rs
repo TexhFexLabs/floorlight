@@ -6,10 +6,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use floorlight_core::{ClientEnd, Core, HaEvents, SendError, Upstream, Waker, in_proc_pair};
-use floorlight_hub::fanout::{Fanout, Lane, Outlet, SESSION_QUEUE, SessionId};
+use floorlight_hub::fanout::{
+    AdminRequest, Fanout, Lane, Outlet, Routed, SESSION_QUEUE, SessionId,
+};
 use floorlight_protocol::{
-    ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, EntityDiff, EntityRef,
-    EntityState, PROTOCOL_VERSION, Role, ServerMsg, SourceId,
+    ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, DeviceId, EntityDiff,
+    EntityRef, EntityState, PROTOCOL_VERSION, Role, ServerMsg, SourceId,
 };
 
 /// A bounded test outlet the test can read from.
@@ -118,9 +120,9 @@ fn remote(f: &mut Fanout, core: &mut Core, role: Role, cap: usize) -> (SessionId
     (s, q)
 }
 
-fn upstream_id(u: Option<Upstream>) -> CommandId {
+fn upstream_id(u: Option<Routed>) -> CommandId {
     match u {
-        Some(Upstream::Command(id, _)) => id,
+        Some(Routed::Upstream(Upstream::Command(id, _))) => id,
         other => panic!("expected a command upstream, got {other:?}"),
     }
 }
@@ -199,12 +201,12 @@ fn entity_list_requests_are_remapped_too() {
     let mut f = Fanout::new();
     let (a, qa) = remote(&mut f, &mut core, Role::Admin, 16);
     let (b, qb) = remote(&mut f, &mut core, Role::Admin, 16);
-    let Some(Upstream::ListEntities(ra)) =
+    let Some(Routed::Upstream(Upstream::ListEntities(ra))) =
         f.on_client(&mut core, a, ClientMsg::ListEntities { req: 1 })
     else {
         panic!()
     };
-    let Some(Upstream::ListEntities(rb)) =
+    let Some(Routed::Upstream(Upstream::ListEntities(rb))) =
         f.on_client(&mut core, b, ClientMsg::ListEntities { req: 1 })
     else {
         panic!()
@@ -303,7 +305,7 @@ fn local_lane_is_admin() {
     );
     assert!(matches!(
         f.on_client(&mut core, s, ClientMsg::ListEntities { req: 1 }),
-        Some(Upstream::ListEntities(_))
+        Some(Routed::Upstream(Upstream::ListEntities(_)))
     ));
     client.send(toggle(9)).unwrap();
     assert_eq!(f.recv_local(), Some((s, toggle(9))));
@@ -379,4 +381,34 @@ fn closing_drops_pending_results() {
         }],
     );
     assert!(qa.drain().is_empty());
+}
+
+#[test]
+fn device_requests_go_to_the_host_for_admins_only() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let (a, _) = remote(&mut f, &mut core, Role::Admin, 16);
+    let (c, _) = remote(&mut f, &mut core, Role::Controller, 16);
+    assert_eq!(
+        f.on_client(&mut core, a, ClientMsg::IssueCode { role: Role::Viewer }),
+        Some(Routed::Admin(a, AdminRequest::IssueCode(Role::Viewer)))
+    );
+    assert_eq!(
+        f.on_client(&mut core, a, ClientMsg::RevokeDevice { id: DeviceId(4) }),
+        Some(Routed::Admin(a, AdminRequest::RevokeDevice(DeviceId(4))))
+    );
+    assert_eq!(f.on_client(&mut core, c, ClientMsg::ListDevices), None);
+}
+
+#[test]
+fn revoking_closes_the_device_sessions() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let (a, _) = remote(&mut f, &mut core, Role::Viewer, 16);
+    let (b, _) = remote(&mut f, &mut core, Role::Viewer, 16);
+    f.bind_device(a, DeviceId(1));
+    f.bind_device(b, DeviceId(2));
+    f.close_device(DeviceId(1));
+    assert!(!f.is_open(a));
+    assert!(f.is_open(b));
 }

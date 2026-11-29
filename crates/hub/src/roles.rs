@@ -11,7 +11,30 @@ pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
     match msg {
         ClientMsg::Hello { .. } => true,
         ClientMsg::Command { .. } => role >= Role::Controller,
-        ClientMsg::SaveHouse { .. } | ClientMsg::ListEntities { .. } => role == Role::Admin,
+        ClientMsg::SaveHouse { .. }
+        | ClientMsg::ListEntities { .. }
+        | ClientMsg::ListDevices
+        | ClientMsg::RevokeDevice { .. }
+        | ClientMsg::IssueCode { .. } => role == Role::Admin,
+    }
+}
+
+/// The role's name in files and on the command line.
+pub fn name(role: Role) -> &'static str {
+    match role {
+        Role::Viewer => "viewer",
+        Role::Controller => "controller",
+        Role::Admin => "admin",
+    }
+}
+
+/// Parses [`name`]'s output.
+pub fn parse(s: &str) -> Option<Role> {
+    match s {
+        "viewer" => Some(Role::Viewer),
+        "controller" => Some(Role::Controller),
+        "admin" => Some(Role::Admin),
+        _ => None,
     }
 }
 
@@ -39,14 +62,34 @@ mod tests {
         };
         let list = ClientMsg::ListEntities { req: 1 };
         let hello = ClientMsg::Hello { version: 1 };
+        let devices = ClientMsg::ListDevices;
+        let revoke = ClientMsg::RevokeDevice {
+            id: floorlight_protocol::DeviceId(1),
+        };
+        let issue = ClientMsg::IssueCode { role: Role::Admin };
         let expect = [
-            (Role::Viewer, [true, false, false, false]),
-            (Role::Controller, [true, true, false, false]),
-            (Role::Admin, [true, true, true, true]),
+            (
+                Role::Viewer,
+                [true, false, false, false, false, false, false],
+            ),
+            (
+                Role::Controller,
+                [true, true, false, false, false, false, false],
+            ),
+            (Role::Admin, [true; 7]),
         ];
         for (role, want) in expect {
-            let got = [&hello, &cmd, &save, &list].map(|m| allowed(role, m));
+            let got =
+                [&hello, &cmd, &save, &list, &devices, &revoke, &issue].map(|m| allowed(role, m));
             assert_eq!(got, want, "{role:?}");
         }
+    }
+
+    #[test]
+    fn names_roundtrip() {
+        for r in [Role::Viewer, Role::Controller, Role::Admin] {
+            assert_eq!(parse(name(r)), Some(r));
+        }
+        assert_eq!(parse("root"), None);
     }
 }

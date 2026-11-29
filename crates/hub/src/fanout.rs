@@ -13,7 +13,7 @@
 //! The I/O loop is the only owner, so there are no locks.
 
 use floorlight_core::{Core, SendError, ServerEnd, Upstream};
-use floorlight_protocol::{ClientMsg, CommandId, CommandOutcome, Role, ServerMsg};
+use floorlight_protocol::{ClientMsg, CommandId, CommandOutcome, DeviceId, Role, ServerMsg};
 
 use crate::roles;
 
@@ -48,6 +48,23 @@ impl Out {
     }
 }
 
+/// Where a client message goes after the role check.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Routed {
+    /// To Home Assistant, with the hub-wide id.
+    Upstream(Upstream),
+    /// To the hub host (device management); the host answers with [`Fanout::send_to`].
+    Admin(SessionId, AdminRequest),
+}
+
+/// Hub-level requests from admin sessions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdminRequest {
+    ListDevices,
+    RevokeDevice(DeviceId),
+    IssueCode(Role),
+}
+
 /// How a session is connected.
 pub enum Lane {
     /// The in-process UI of `standalone` / `hub+app`. Always `admin`: it is the owner's
@@ -61,6 +78,8 @@ struct Session {
     id: SessionId,
     role: Role,
     outlet: Out,
+    /// The paired device behind a remote session (closed when it is revoked).
+    device: Option<DeviceId>,
     /// Answered `Hello`: receives broadcasts.
     greeted: bool,
     /// A message was dropped on a full outlet; resync before anything else.
@@ -179,6 +198,7 @@ impl Fanout {
             id,
             role,
             outlet,
+            device: None,
             greeted: false,
             desynced: false,
         });
@@ -190,6 +210,34 @@ impl Fanout {
         self.sessions.retain(|x| x.id != s);
         self.commands.retain(|p| p.session != s);
         self.lists.retain(|p| p.session != s);
+    }
+
+    /// Ties a session to the paired device it authenticated as.
+    pub fn bind_device(&mut self, s: SessionId, device: DeviceId) {
+        if let Some(i) = self.index(s) {
+            self.sessions[i].device = Some(device);
+        }
+    }
+
+    /// Closes every session of a revoked device (review focus 5).
+    pub fn close_device(&mut self, device: DeviceId) {
+        let ids: Vec<SessionId> = self
+            .sessions
+            .iter()
+            .filter(|x| x.device == Some(device))
+            .map(|x| x.id)
+            .collect();
+        for s in ids {
+            tracing::info!(session = s.0, device = device.0, "device revoked; closing");
+            self.close(s);
+        }
+    }
+
+    /// Sends a host reply (devices, pairing code, …) to one session.
+    pub fn send_to(&mut self, s: SessionId, msg: ServerMsg, core: &Core) {
+        if let Some(i) = self.index(s) {
+            self.reply(i, msg, core);
+        }
     }
 
     pub fn is_open(&self, s: SessionId) -> bool {
@@ -238,8 +286,8 @@ impl Fanout {
     }
 
     /// One client message: role check, id remap, then the core. Returns the request to
-    /// forward upstream, with its hub-wide id.
-    pub fn on_client(&mut self, core: &mut Core, s: SessionId, msg: ClientMsg) -> Option<Upstream> {
+    /// forward upstream (with its hub-wide id) or to the hub host.
+    pub fn on_client(&mut self, core: &mut Core, s: SessionId, msg: ClientMsg) -> Option<Routed> {
         let i = self.index(s)?;
         if let ClientMsg::Hello { .. } = msg {
             self.hello(core, i, msg);
@@ -260,6 +308,15 @@ impl Fanout {
                 self.reply(i, ServerMsg::CommandResult { id, outcome }, core);
             }
             return None;
+        }
+        let admin = match msg {
+            ClientMsg::ListDevices => Some(AdminRequest::ListDevices),
+            ClientMsg::RevokeDevice { id } => Some(AdminRequest::RevokeDevice(id)),
+            ClientMsg::IssueCode { role } => Some(AdminRequest::IssueCode(role)),
+            _ => None,
+        };
+        if let Some(req) = admin {
+            return Some(Routed::Admin(s, req));
         }
         let msg = match msg {
             ClientMsg::Command { id, cmd } => {
@@ -286,7 +343,7 @@ impl Fanout {
             }
         }
         self.scratch = out;
-        up
+        up.map(Routed::Upstream)
     }
 
     fn hello(&mut self, core: &mut Core, i: usize, msg: ClientMsg) {
@@ -352,8 +409,11 @@ impl Fanout {
                         self.reply(i, reply, core);
                     }
                 }
-                ServerMsg::Hello { .. } | ServerMsg::Welcome { .. } => {
-                    tracing::debug!("a greeting without a session; dropped");
+                ServerMsg::Hello { .. }
+                | ServerMsg::Welcome { .. }
+                | ServerMsg::Devices(_)
+                | ServerMsg::PairCode { .. } => {
+                    tracing::debug!("a per-session reply without a session; dropped");
                 }
                 broadcast => self.broadcast(broadcast, core),
             }

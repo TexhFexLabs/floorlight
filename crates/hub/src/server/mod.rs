@@ -8,7 +8,12 @@
 //! The WebSocket upgrade is done by hand with `tokio-tungstenite` 0.30 on the hyper
 //! upgrade: axum's `ws` feature would pull a second tungstenite major (ADR 0031 addendum 9).
 
+mod http;
+
+pub use http::SECRET_HEADER;
+
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
@@ -16,9 +21,11 @@ use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use floorlight_core::SendError;
-use floorlight_protocol::{ClientMsg, Role, ServerMsg, decode, encode};
+use floorlight_protocol::{
+    ClientMsg, DeviceId, PairRequest, PairResponse, Role, ServerMsg, decode, encode,
+};
 use futures_util::{SinkExt, StreamExt};
 use hyper_util::rt::TokioIo;
 use tokio::sync::{mpsc, oneshot};
@@ -28,6 +35,7 @@ use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role as WsRole, WebSocketConfig};
 
 use crate::fanout::{Outlet, SESSION_QUEUE, SessionId};
+use crate::pairing::{Code, PairError};
 
 /// The default hub port (SPEC §8.2).
 pub const HUB_PORT: u16 = 7420;
@@ -43,11 +51,30 @@ pub const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Events from the connection tasks to the I/O loop.
 pub enum HubEvent {
-    /// A new connection; the I/O loop opens a session and answers with its id.
+    /// A new authenticated connection; the I/O loop opens a session and answers with its
+    /// id.
     Open {
         role: Role,
+        device: DeviceId,
         outlet: RemoteOutlet,
         reply: oneshot::Sender<SessionId>,
+    },
+    /// Which device (and role) a bearer token or cookie belongs to.
+    Auth {
+        token: String,
+        reply: oneshot::Sender<Option<(DeviceId, Role)>>,
+    },
+    /// `POST /pair`. `cert_fp` is the fingerprint of the certificate this connection was
+    /// served with (all zeros over plain HTTP).
+    Pair {
+        req: PairRequest,
+        cert_fp: [u8; 32],
+        reply: oneshot::Sender<Result<PairResponse, PairError>>,
+    },
+    /// `POST /local/code` from the `floorlight hub pair` command.
+    IssueCode {
+        role: Role,
+        reply: oneshot::Sender<Code>,
     },
     /// A decoded client message.
     Msg { session: SessionId, msg: ClientMsg },
@@ -59,6 +86,21 @@ pub enum HubEvent {
 #[derive(Clone)]
 pub struct HubHandle {
     tx: mpsc::Sender<HubEvent>,
+}
+
+impl HubHandle {
+    /// Asks the I/O loop and waits for its answer; `None` if it is gone.
+    async fn ask<T>(&self, ev: impl FnOnce(oneshot::Sender<T>) -> HubEvent) -> Option<T> {
+        let (tx, rx) = oneshot::channel();
+        self.tx.send(ev(tx)).await.ok()?;
+        rx.await.ok()
+    }
+
+    async fn authenticate(&self, token: String) -> Option<(DeviceId, Role)> {
+        self.ask(|reply| HubEvent::Auth { token, reply })
+            .await
+            .flatten()
+    }
 }
 
 /// Events waiting for the I/O loop before connection readers pause.
@@ -86,14 +128,15 @@ impl Outlet for RemoteOutlet {
 pub struct ServerConfig {
     /// Already bound, so the caller knows the port before the server runs.
     pub listener: std::net::TcpListener,
-    /// The role every connection gets. Replaced by device tokens in P3.1.2.
-    pub role: Role,
+    /// The content of `hub/cli.secret`: `POST /local/code` needs it in
+    /// `X-Floorlight-Secret`, so only the hub's OS user can mint codes (plan D6).
+    pub cli_secret: String,
 }
 
 #[derive(Clone)]
 struct AppState {
     hub: HubHandle,
-    role: Role,
+    cli_secret: Arc<str>,
 }
 
 /// Runs the hub's HTTP server until the I/O loop goes away.
@@ -102,7 +145,7 @@ pub async fn serve(cfg: ServerConfig, hub: HubHandle) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::from_std(cfg.listener)?;
     let app = router(AppState {
         hub: hub.clone(),
-        role: cfg.role,
+        cli_secret: cfg.cli_secret.into(),
     });
     let closed = hub.tx.clone();
     axum::serve(
@@ -117,6 +160,9 @@ fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(|| async { "ok" }))
         .route("/ws", get(ws_upgrade))
+        .route("/pair", post(http::pair))
+        .route("/local/code", post(http::local_code))
+        .layer(axum::extract::DefaultBodyLimit::max(http::MAX_BODY))
         .with_state(state)
 }
 
@@ -127,6 +173,16 @@ fn header_has(headers: &HeaderMap, name: header::HeaderName, token: &str) -> boo
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(','))
         .any(|t| t.trim().eq_ignore_ascii_case(token))
+}
+
+/// The token from `Authorization: Bearer <token>`.
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let v = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = v.split_once(' ')?;
+    scheme
+        .eq_ignore_ascii_case("bearer")
+        .then(|| token.trim())
+        .filter(|t| !t.is_empty())
 }
 
 async fn ws_upgrade(State(st): State<AppState>, mut req: Request) -> Response {
@@ -143,9 +199,14 @@ async fn ws_upgrade(State(st): State<AppState>, mut req: Request) -> Response {
         }
         _ => return (StatusCode::BAD_REQUEST, "expected a WebSocket upgrade").into_response(),
     };
+    let Some(token) = bearer(headers).map(str::to_string) else {
+        return (StatusCode::UNAUTHORIZED, "pair this device first").into_response();
+    };
+    let Some((device, role)) = st.hub.authenticate(token).await else {
+        return (StatusCode::UNAUTHORIZED, "unknown or revoked device").into_response();
+    };
     let accept = derive_accept_key(key.as_bytes());
     let upgrade = hyper::upgrade::on(&mut req);
-    let role = st.role;
     let hub = st.hub;
     tokio::spawn(async move {
         match upgrade.await {
@@ -159,7 +220,7 @@ async fn ws_upgrade(State(st): State<AppState>, mut req: Request) -> Response {
                     Some(config),
                 )
                 .await;
-                run_session(ws, role, hub).await;
+                run_session(ws, role, device, hub).await;
             }
             Err(e) => tracing::debug!(error = %e, "WebSocket upgrade failed"),
         }
@@ -194,7 +255,7 @@ fn decode_frame(bytes: &[u8]) -> Option<ClientMsg> {
     Some(msg)
 }
 
-async fn run_session<S>(ws: WebSocketStream<S>, role: Role, hub: HubHandle)
+async fn run_session<S>(ws: WebSocketStream<S>, role: Role, device: DeviceId, hub: HubHandle)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
@@ -202,6 +263,7 @@ where
     let (reply, id) = oneshot::channel();
     let open = HubEvent::Open {
         role,
+        device,
         outlet: RemoteOutlet(out_tx),
         reply,
     };
@@ -261,6 +323,21 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bearer_is_parsed() {
+        let mut h = HeaderMap::new();
+        assert_eq!(bearer(&h), None);
+        h.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer abc"),
+        );
+        assert_eq!(bearer(&h), Some("abc"));
+        h.insert(header::AUTHORIZATION, HeaderValue::from_static("Basic abc"));
+        assert_eq!(bearer(&h), None);
+        h.insert(header::AUTHORIZATION, HeaderValue::from_static("bearer  "));
+        assert_eq!(bearer(&h), None);
+    }
 
     #[test]
     fn oversized_frames_are_refused_unless_they_save_the_house() {

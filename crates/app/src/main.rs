@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use floorlight_app::args::{Role, parse_args, validate_ha_url};
+use floorlight_app::args::{Cli, Role, parse_args, validate_ha_url};
 use floorlight_app::bench::{BenchTiming, BenchWaker, run_bench};
 use floorlight_app::credentials::load_credentials;
 use floorlight_app::io_thread::{HubListen, IoConfig, IoThread, IoWake};
@@ -46,6 +46,9 @@ fn init_logging() {
 fn run(start: Instant) -> Result<(), String> {
     let args = parse_args(std::env::args().skip(1))?;
     let paths = Paths::resolve().map_err(|e| e.to_string())?;
+    if let Some(Cli::HubPair { role }) = args.cli {
+        return floorlight_app::hub_cli::request_code(&paths.hub_dir(), args.port, role);
+    }
     if args.role == Role::Hub {
         return run_headless_hub(&args, &paths);
     }
@@ -98,7 +101,7 @@ fn run(start: Instant) -> Result<(), String> {
         };
         let cfg = io_config(ha_url, ca_file.clone(), &paths)?;
         let hub = if role.serves() {
-            Some(bind_hub(port)?)
+            Some(bind_hub(port, &paths)?)
         } else {
             None
         };
@@ -166,6 +169,7 @@ fn run(start: Instant) -> Result<(), String> {
         {
             let mut ui = UiState::new(I18n::new(ui_language()));
             ui.touch_editor = args.touch_editor;
+            ui.hub = args.role.serves();
             ui.kiosk = args.kiosk;
             ui.start_in_editor = args.import.is_some();
             ui.config_path = paths.config_file();
@@ -187,13 +191,32 @@ fn io_config(ha_url: String, ca_file: Option<PathBuf>, paths: &Paths) -> Result<
     })
 }
 
-/// Binds the hub port on every interface (the hub serves the home network).
-fn bind_hub(port: Option<u16>) -> Result<HubListen, String> {
+/// Binds the hub port on every interface (the hub serves the home network), loads the
+/// paired devices and writes a fresh CLI secret. On the first start it prints a one-time
+/// admin pairing code.
+fn bind_hub(port: Option<u16>, paths: &Paths) -> Result<HubListen, String> {
     let port = port.unwrap_or(floorlight_hub::server::HUB_PORT);
+    let hub_dir = paths.hub_dir();
+    let mut registry = floorlight_hub::registry::Registry::open(hub_dir.join("devices.toml"))
+        .map_err(|e| e.to_string())?;
+    let cli_secret = floorlight_app::hub_cli::write_secret(&hub_dir)?;
     let listener = std::net::TcpListener::bind(("0.0.0.0", port))
         .map_err(|e| format!("cannot listen on port {port}: {e}"))?;
     tracing::info!(port, "hub listening");
-    Ok(HubListen { listener })
+    if registry.is_empty() {
+        let code = registry.issue(
+            floorlight_protocol::Role::Admin,
+            floorlight_app::hub_cli::unix_ms(),
+        );
+        let line = floorlight_app::hub_cli::code_line(&code.code, code.role);
+        println!("{line}");
+        tracing::info!("{line}");
+    }
+    Ok(HubListen {
+        listener,
+        registry,
+        cli_secret,
+    })
 }
 
 /// `--role hub`: the core and the hub server, no window. Runs until the process is
@@ -210,7 +233,7 @@ fn run_headless_hub(args: &floorlight_app::args::Args, paths: &Paths) -> Result<
         .clone()
         .or_else(|| std::env::var_os("FLOORLIGHT_CA_FILE").map(PathBuf::from));
     let cfg = io_config(ha_url, ca_file, paths)?;
-    let hub = bind_hub(args.port)?;
+    let hub = bind_hub(args.port, paths)?;
     let io =
         IoThread::spawn_with(cfg, None, Some(hub), IoWake::new()).map_err(|e| e.to_string())?;
     io.join();

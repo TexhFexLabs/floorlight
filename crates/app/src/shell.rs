@@ -136,6 +136,11 @@ pub struct UiState {
     pub view_save: Option<(String, bool)>,
     /// The prompt was confirmed this frame.
     pub view_save_done: Option<(String, bool)>,
+    /// This process runs the hub (`hub+app`): the editor offers the devices panel.
+    pub hub: bool,
+    pub devices: floorlight_ui::panels::devices::DevicesPanel,
+    /// What the devices panel asked for this frame.
+    pub devices_action: Option<floorlight_ui::panels::devices::DevicesAction>,
     pub hud: DebugHud,
     pub stats: FrameStats,
     rss: RssSampler,
@@ -160,6 +165,9 @@ impl UiState {
             kiosk: false,
             start_in_editor: false,
             import_request: false,
+            hub: false,
+            devices: Default::default(),
+            devices_action: None,
             file_browser: None,
             import_chosen: None,
             notice_text: None,
@@ -534,6 +542,17 @@ impl Shell {
         }
         if std::mem::take(&mut self.ui.import_request) {
             self.pick_import();
+        }
+        if let Some(a) = self.ui.devices_action.take() {
+            use floorlight_ui::panels::devices::DevicesAction;
+            let msg = match a {
+                DevicesAction::Refresh => ClientMsg::ListDevices,
+                DevicesAction::Revoke(id) => ClientMsg::RevokeDevice { id },
+                DevicesAction::IssueCode(role) => ClientMsg::IssueCode { role },
+            };
+            if let Err(e) = self.client.send(msg) {
+                tracing::warn!(error = %e, "device request could not be queued");
+            }
         }
         if let Some(path) = self.ui.import_chosen.take() {
             self.import_house(&path);
@@ -1417,7 +1436,13 @@ fn editor_gesture(
 
 /// The editor's top bar: tools, mode, the wall thickness and the last error. Returns
 /// whether "Touch PIN" was clicked.
-fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> (bool, bool, bool) {
+fn editor_bar(
+    root: &mut egui::Ui,
+    i18n: &I18n,
+    e: &mut Editor,
+    hub: bool,
+) -> (bool, bool, bool, bool) {
+    let mut devices = false;
     let mut touch_pin = false;
     let mut save_view = false;
     let mut import = false;
@@ -1443,6 +1468,7 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> (bool, bool, 
             ui.toggle_value(&mut e.floors_open, i18n.t("floors-title"));
             touch_pin = ui.button(i18n.t("editor-touch-pin")).clicked();
             import = ui.button(i18n.t("import-button")).clicked();
+            devices = hub && ui.button(i18n.t("devices-button")).clicked();
             if e.view == EditorView::Preview3d && ui.button(i18n.t("views-save")).clicked() {
                 save_view = true;
             }
@@ -1473,7 +1499,7 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> (bool, bool, 
             }
         });
     });
-    (touch_pin, save_view, import)
+    (touch_pin, save_view, import, devices)
 }
 
 /// egui never repaints by itself more often than this while idle (a tooltip fade, say).
@@ -1513,8 +1539,20 @@ fn draw_egui(
         connection_banner(root, &ui.i18n, connection);
         if let Some(e) = editor.as_mut() {
             let vp = root.max_rect().size();
-            let (touch_pin, save_view, import) = editor_bar(root, &ui.i18n, e);
+            let (touch_pin, save_view, import, devices) = editor_bar(root, &ui.i18n, e, ui.hub);
             ui.import_request |= import;
+            if devices {
+                ui.devices_action = Some(ui.devices.open());
+            }
+            if let Some(a) = ui.devices.show(
+                root.ctx(),
+                &ui.i18n,
+                app.devices(),
+                app.pair_code(),
+                crate::hub_cli::unix_ms(),
+            ) {
+                ui.devices_action = Some(a);
+            }
             if touch_pin {
                 ui.pin_setup = Some(String::new());
             }

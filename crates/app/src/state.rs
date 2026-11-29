@@ -92,6 +92,9 @@ pub struct AppState {
         Vec<floorlight_protocol::EntityInfo>,
     )>,
     entity_req: u32,
+    /// The hub's paired devices and the last pairing code (admin, P3.1.2).
+    devices: Option<Vec<floorlight_protocol::DeviceInfo>>,
+    pair_code: Option<floorlight_ui::panels::devices::ShownCode>,
     /// Entity → what shows it.
     slots_of: HashMap<EntityRef, Vec<Target>>,
     /// The instances as uploaded (emissive off), by slot.
@@ -249,6 +252,8 @@ impl AppState {
             focus_return: None,
             entities: None,
             entity_req: 0,
+            devices: None,
+            pair_code: None,
             slots_of: HashMap::new(),
             base: Vec::new(),
             entity_of_key: HashMap::new(),
@@ -336,6 +341,16 @@ impl AppState {
         }) {
             tracing::warn!(error = %e, "entity list request could not be queued");
         }
+    }
+
+    /// The paired devices, once the hub sent them.
+    pub fn devices(&self) -> Option<&[floorlight_protocol::DeviceInfo]> {
+        self.devices.as_deref()
+    }
+
+    /// The last pairing code the hub issued for this session.
+    pub fn pair_code(&self) -> Option<&floorlight_ui::panels::devices::ShownCode> {
+        self.pair_code.as_ref()
     }
 
     /// The last entity list and where it came from.
@@ -693,6 +708,27 @@ impl AppState {
             if let ServerMsg::ConnectionState(s) = &msg {
                 changed |= *s != self.replica.connection();
             }
+            let msg = match msg {
+                ServerMsg::Devices(list) => {
+                    self.devices = Some(list);
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::PairCode {
+                    code,
+                    role,
+                    expires_ms,
+                } => {
+                    self.pair_code = Some(floorlight_ui::panels::devices::ShownCode {
+                        code,
+                        role,
+                        expires_ms,
+                    });
+                    changed = true;
+                    continue;
+                }
+                other => other,
+            };
             if let ServerMsg::EntityList {
                 req,
                 source,
@@ -1591,6 +1627,30 @@ mod tests {
         .unwrap();
         assert!(app.on_server_msgs(&c, 0), "the picker redraws");
         assert_eq!(app.entities(), Some((ListSource::Registry, &list[..])));
+    }
+
+    #[test]
+    fn devices_and_pairing_codes_are_kept() {
+        use floorlight_protocol::{DeviceId, DeviceInfo, Role};
+        let (mut app, s, c) = setup();
+        assert!(app.devices().is_none() && app.pair_code().is_none());
+        let list = vec![DeviceInfo {
+            id: DeviceId(1),
+            name: "Mac".into(),
+            role: Role::Admin,
+            paired_ms: 1,
+            last_seen_ms: 2,
+        }];
+        s.send(ServerMsg::Devices(list.clone())).unwrap();
+        s.send(ServerMsg::PairCode {
+            code: "123456".into(),
+            role: Role::Viewer,
+            expires_ms: 9,
+        })
+        .unwrap();
+        assert!(app.on_server_msgs(&c, 0), "the panel redraws");
+        assert_eq!(app.devices(), Some(&list[..]));
+        assert_eq!(app.pair_code().map(|p| &*p.code), Some("123456"));
     }
 
     fn walls_of(house: &floorlight_house::House) -> Vec<floorlight_render::views::WallInfo> {

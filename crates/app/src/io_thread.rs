@@ -15,7 +15,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use floorlight_core::{Core, HaEvents, ServerEnd, Upstream, Waker};
 use floorlight_ha::tokio_transport::{self, HaSocket, Received, TlsConfig, TransportError};
 use floorlight_ha::{HaClient, HaClientConfig, Input, Outputs, Token};
-use floorlight_hub::fanout::{Fanout, Lane};
+use floorlight_hub::fanout::{AdminRequest, Fanout, Lane, Routed, SessionId};
+use floorlight_hub::registry::Registry;
+
+use crate::hub_cli::unix_ms;
 use floorlight_hub::server::{self, HubEvent, ServerConfig};
 use floorlight_protocol::{Role, ServerMsg, SourceId};
 use tokio::sync::{Notify, mpsc};
@@ -37,6 +40,10 @@ pub struct IoConfig {
 pub struct HubListen {
     /// Bound by the caller, so the port is known before the thread starts.
     pub listener: std::net::TcpListener,
+    /// The paired devices and pairing codes (`hub/devices.toml`).
+    pub registry: Registry,
+    /// The content of `hub/cli.secret` (see `floorlight hub pair`).
+    pub cli_secret: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -169,6 +176,7 @@ struct Io {
     /// Started with an in-process UI: when it goes away, the thread ends.
     has_ui: bool,
     hub_rx: Option<mpsc::Receiver<HubEvent>>,
+    registry: Option<Registry>,
     socket: Option<HaSocket>,
     open_at_ms: Option<u64>,
     /// The UI end is gone; nothing left to serve.
@@ -201,6 +209,7 @@ impl Io {
             fanout,
             has_ui,
             hub_rx: None,
+            registry: None,
             socket: None,
             open_at_ms: None,
             ui_gone: false,
@@ -215,10 +224,10 @@ impl Io {
         if let Some(hub) = hub {
             let (handle, rx) = server::channel();
             self.hub_rx = Some(rx);
+            self.registry = Some(hub.registry);
             let cfg = ServerConfig {
                 listener: hub.listener,
-                // device tokens and roles arrive with P3.1.2
-                role: Role::Controller,
+                cli_secret: hub.cli_secret,
             };
             tokio::spawn(async move {
                 if let Err(e) = server::serve(cfg, handle).await {
@@ -306,13 +315,43 @@ impl Io {
         match ev {
             HubEvent::Open {
                 role,
+                device,
                 outlet,
                 reply,
             } => {
                 let s = self.fanout.open(role, Lane::Remote(Box::new(outlet)));
-                tracing::info!(session = s.0, ?role, "hub client connected");
+                self.fanout.bind_device(s, device);
+                tracing::info!(
+                    session = s.0,
+                    device = device.0,
+                    ?role,
+                    "hub client connected"
+                );
                 if reply.send(s).is_err() {
                     self.fanout.close(s);
+                }
+            }
+            HubEvent::Auth { token, reply } => {
+                let found = self
+                    .registry
+                    .as_mut()
+                    .and_then(|r| r.authenticate(&token, unix_ms()));
+                let _ = reply.send(found);
+            }
+            HubEvent::Pair {
+                req,
+                cert_fp,
+                reply,
+            } => {
+                if let Some(r) = self.registry.as_mut() {
+                    let _ = reply.send(r.pair(&req, &cert_fp, unix_ms()));
+                }
+            }
+            HubEvent::IssueCode { role, reply } => {
+                if let Some(r) = self.registry.as_mut() {
+                    let code = r.issue(role, unix_ms());
+                    tracing::info!(?role, "pairing code issued from the command line");
+                    let _ = reply.send(code);
                 }
             }
             HubEvent::Msg { session, msg } => {
@@ -326,9 +365,27 @@ impl Io {
         }
     }
 
-    /// Hands a client request to the HA client.
-    fn forward(&mut self, up: Option<Upstream>) {
+    /// Answers a device-management request from an admin session.
+    fn admin(&mut self, s: SessionId, req: AdminRequest) {
+        let (reply, revoked) = match self.registry.as_mut() {
+            Some(r) => r.admin(req, unix_ms()),
+            // standalone: no hub, no paired devices
+            None => (ServerMsg::Devices(Vec::new()), None),
+        };
+        self.fanout.send_to(s, reply, &self.core);
+        if let Some(device) = revoked {
+            self.fanout.close_device(device);
+        }
+    }
+
+    /// Hands a client request to the HA client or the hub host.
+    fn forward(&mut self, routed: Option<Routed>) {
         let now_ms = self.now_ms();
+        let up = match routed {
+            Some(Routed::Admin(s, req)) => return self.admin(s, req),
+            Some(Routed::Upstream(up)) => Some(up),
+            None => None,
+        };
         match up {
             Some(Upstream::Command(id, cmd)) => self.ha.handle(
                 Input::Command {

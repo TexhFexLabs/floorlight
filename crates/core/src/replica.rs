@@ -72,7 +72,9 @@ impl Replica {
         match msg {
             ServerMsg::Hello { .. }
             | ServerMsg::HouseRevision { .. }
-            | ServerMsg::EntityList { .. } => {}
+            | ServerMsg::EntityList { .. }
+            | ServerMsg::Devices(_)
+            | ServerMsg::PairCode { .. } => {}
             ServerMsg::Welcome { role, .. } => self.role = Some(*role),
             ServerMsg::ConnectionState(state) => {
                 self.connection = *state;

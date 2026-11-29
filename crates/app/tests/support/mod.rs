@@ -1,0 +1,135 @@
+//! A hub on loopback with the mock HA and one paired device per role (P3.1.x tests).
+
+#![allow(dead_code)]
+
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use floorlight_app::io_thread::{HubListen, IoConfig, IoThread, IoWake};
+use floorlight_core::{ClientEnd, IN_PROC_CAPACITY, Waker, in_proc_pair};
+use floorlight_ha::Token;
+use floorlight_hub::registry::Registry;
+use floorlight_protocol::{PairRequest, PairResponse, Role, ServerMsg};
+use floorlight_testkit::{MockEntity, MockHa, MockHaHandle, MockHubClient, Scenario};
+
+pub const SECRET: &str = "test-cli-secret";
+
+pub struct NoWake;
+impl Waker for NoWake {
+    fn wake(&self) {}
+}
+
+pub fn mock() -> MockHaHandle {
+    MockHa::start(Scenario {
+        entities: vec![MockEntity::new("light.demo", "off")],
+        ..Scenario::default()
+    })
+}
+
+pub struct TestHub {
+    pub io: IoThread,
+    /// `host:port`
+    pub addr: String,
+    pub url: String,
+    pub dir: PathBuf,
+    pub viewer: PairResponse,
+    pub controller: PairResponse,
+    pub admin: PairResponse,
+    /// The in-process UI, if started with one (`hub+app`).
+    pub local: Option<ClientEnd>,
+}
+
+impl Drop for TestHub {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn temp_dir(tag: &str) -> PathBuf {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!("fl-hubtest-{tag}-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+/// Starts a hub (optionally with a local UI) and pairs a viewer, a controller and an admin.
+pub fn start(mock: &MockHaHandle, with_ui: bool) -> TestHub {
+    let dir = temp_dir("hub");
+    let mut registry = Registry::open(dir.join("hub").join("devices.toml")).unwrap();
+    let codes = [Role::Viewer, Role::Controller, Role::Admin].map(|r| registry.issue(r, now_ms()));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let wake = IoWake::new();
+    let (server, local) = if with_ui {
+        let (s, c) = in_proc_pair(wake.clone(), Arc::new(NoWake), IN_PROC_CAPACITY);
+        (Some(s), Some(c))
+    } else {
+        (None, None)
+    };
+    let io = IoThread::spawn_with(
+        IoConfig {
+            ha_url: mock.url.clone(),
+            token: Token::new(mock.token()),
+            ca_file: None,
+        },
+        server,
+        Some(HubListen {
+            listener,
+            registry,
+            cli_secret: SECRET.into(),
+        }),
+        wake,
+    )
+    .expect("io thread");
+    let [viewer, controller, admin] = codes.map(|c| {
+        floorlight_testkit::pair(
+            &addr,
+            &PairRequest {
+                code: c.code,
+                name: "test".into(),
+                fp_proof: None,
+            },
+        )
+        .expect("pairing")
+    });
+    TestHub {
+        io,
+        url: format!("ws://{addr}/ws"),
+        addr,
+        dir,
+        viewer,
+        controller,
+        admin,
+        local,
+    }
+}
+
+impl TestHub {
+    /// A client with `token` that has received its first snapshot.
+    pub fn client(&self, token: &str) -> MockHubClient {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut c = loop {
+            match MockHubClient::connect_hello(&self.url, Some(token)) {
+                Ok(c) => break c,
+                Err(_) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
+                Err(e) => panic!("cannot connect: {e}"),
+            }
+        };
+        c.recv_until(|m| matches!(m, ServerMsg::Snapshot { .. }))
+            .expect("snapshot");
+        c
+    }
+}

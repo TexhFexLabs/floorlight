@@ -28,8 +28,16 @@ impl Role {
     }
 }
 
+/// A one-shot command instead of the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cli {
+    /// `floorlight hub pair --role <role>`: ask the running hub for a pairing code.
+    HubPair { role: floorlight_protocol::Role },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Args {
+    pub cli: Option<Cli>,
     pub house: Option<PathBuf>,
     pub bench: Option<BenchScenario>,
     pub role: Role,
@@ -61,7 +69,8 @@ pub fn validate_ha_url(url: &str) -> Result<(), String> {
 
 pub const USAGE: &str = "usage: floorlight [--house <file.ron>] [--ha-url <ws(s)://host:port/api/websocket>] \
 [--role standalone|hub|hub+app] [--port <n>] [--bench idle|orbit|toggle|startup] [--size <W>x<H>] [--ca-file <ca.pem>] \
-[--touch-editor] [--import <file.sh3>] [--kiosk]";
+[--touch-editor] [--import <file.sh3>] [--kiosk]
+       floorlight hub pair --role viewer|controller|admin [--port <n>]";
 
 /// Parses `1920x1080`.
 pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
@@ -81,6 +90,13 @@ pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
 pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut args = Args::default();
     let mut it = it.peekable();
+    if it.peek().map(String::as_str) == Some("hub") {
+        it.next();
+        if it.next().as_deref() != Some("pair") {
+            return Err(format!("expected `hub pair`\n{USAGE}"));
+        }
+        return parse_hub_pair(it, args);
+    }
     while let Some(flag) = it.next() {
         let mut value = |name: &str| {
             it.next()
@@ -119,20 +135,42 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--touch-editor" => args.touch_editor = true,
             "--import" => args.import = Some(PathBuf::from(value("--import")?)),
             "--kiosk" => args.kiosk = true,
-            "--port" => {
-                let v = value("--port")?;
-                args.port = Some(
-                    v.parse::<u16>()
-                        .ok()
-                        .filter(|&p| p != 0)
-                        .ok_or_else(|| format!("--port must be 1–65535, got `{v}`"))?,
-                );
-            }
+            "--port" => args.port = Some(parse_port(&value("--port")?)?),
             "-h" | "--help" => return Err(USAGE.to_string()),
             other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
         }
     }
     Ok(args)
+}
+
+/// `hub pair --role <role> [--port <n>]`.
+fn parse_hub_pair(mut it: impl Iterator<Item = String>, mut args: Args) -> Result<Args, String> {
+    let mut role = None;
+    while let Some(flag) = it.next() {
+        let v = it
+            .next()
+            .ok_or_else(|| format!("{flag} needs a value\n{USAGE}"))?;
+        match flag.as_str() {
+            "--role" => {
+                role =
+                    Some(floorlight_hub::roles::parse(&v).ok_or_else(|| {
+                        format!("unknown role `{v}` (viewer, controller, admin)")
+                    })?);
+            }
+            "--port" => args.port = Some(parse_port(&v)?),
+            other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
+        }
+    }
+    let role = role.ok_or_else(|| format!("hub pair needs --role\n{USAGE}"))?;
+    args.cli = Some(Cli::HubPair { role });
+    Ok(args)
+}
+
+fn parse_port(v: &str) -> Result<u16, String> {
+    v.parse::<u16>()
+        .ok()
+        .filter(|&p| p != 0)
+        .ok_or_else(|| format!("--port must be 1–65535, got `{v}`"))
 }
 
 #[cfg(test)]
@@ -154,6 +192,19 @@ mod tests {
         assert!(a.kiosk);
         let a = parse_args(std::iter::empty()).unwrap();
         assert!(a.import.is_none() && !a.kiosk);
+    }
+
+    #[test]
+    fn hub_pair_command() {
+        use floorlight_protocol::Role as R;
+        let a = parse(&["hub", "pair", "--role", "viewer"]).unwrap();
+        assert_eq!(a.cli, Some(Cli::HubPair { role: R::Viewer }));
+        let a = parse(&["hub", "pair", "--port", "7500", "--role", "admin"]).unwrap();
+        assert_eq!(a.cli, Some(Cli::HubPair { role: R::Admin }));
+        assert_eq!(a.port, Some(7500));
+        assert!(parse(&["hub", "pair"]).is_err());
+        assert!(parse(&["hub", "pair", "--role", "root"]).is_err());
+        assert!(parse(&["hub", "list"]).is_err());
     }
 
     #[test]

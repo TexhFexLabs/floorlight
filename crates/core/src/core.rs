@@ -134,6 +134,13 @@ impl Core {
                 tracing::warn!("SaveHouse is not supported yet; ignored");
                 None
             }
+            ClientMsg::ListDevices
+            | ClientMsg::RevokeDevice { .. }
+            | ClientMsg::IssueCode { .. } => {
+                // device management is the hub's job (`floorlight_hub::fanout`)
+                tracing::debug!("device message reached the core; ignored");
+                None
+            }
         }
     }
 
