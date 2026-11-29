@@ -11,6 +11,8 @@
 //! - `idle-live`: `idle` with the house's overlays and one live sensor on a visible
 //!   climate badge (P4.1.2); reports frames per second (≤ 1) and CPU use.
 //! - `orbit`: [`ORBIT_SECS`] of continuous orbit at 1 px/ms.
+//! - `orbit-lit`: `orbit` with every lamp on (the runner's mock turns the lights on), so
+//!   every lamp glow is drawn (P5.1.1).
 //! - `toggle`: [`TAPS`] taps on the first lamp, [`TAP_INTERVAL_MS`] apart.
 
 use std::sync::{Arc, Condvar, Mutex};
@@ -294,7 +296,16 @@ pub fn run_bench(
                 .map(|(a, b)| ((b.saturating_sub(a)) as f64 / (wall_s * 1000.0) * 100.0) as f32);
             frame_count += idle_frames;
         }
-        BenchScenario::Orbit => {
+        BenchScenario::Orbit | BenchScenario::OrbitLit => {
+            if scenario == BenchScenario::OrbitLit
+                && !off
+                    .renderer
+                    .glow_instances()
+                    .iter()
+                    .any(|g| g.color[3] > 0.0)
+            {
+                return Err("orbit-lit: no lamp is on (the mock must turn the lights on)".into());
+            }
             frames.reset();
             let t0 = Instant::now();
             let mut last = Instant::now();
@@ -414,6 +425,7 @@ pub fn scenario_name(s: BenchScenario) -> &'static str {
         BenchScenario::Idle => "idle",
         BenchScenario::IdleLive => "idle-live",
         BenchScenario::Orbit => "orbit",
+        BenchScenario::OrbitLit => "orbit-lit",
         BenchScenario::Toggle => "toggle",
         BenchScenario::Startup => "startup",
     }

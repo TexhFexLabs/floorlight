@@ -302,3 +302,100 @@ fn objects_follow_their_floor_slot() {
 fn r_floor_slot(geo: &floorlight_house::HouseGeometry) -> u32 {
     floorlight_render::slots::SlotLayout::of(geo).floor_slot(0)
 }
+
+/// Renders one frame of `h` and returns the draw-call count.
+fn draw_calls(gpu: &GpuContext, r: &mut Renderer, size: (u32, u32)) -> u32 {
+    let tex = target(gpu, size);
+    let view = tex.create_view(&Default::default());
+    let cam = camera(Vec3::new(-6.0, -6.0, 10.0), Vec3::new(3.0, 2.0, 0.0), size);
+    let cmd = r.render(gpu, &view, &cam);
+    gpu.queue.submit([cmd]);
+    r.draw_calls_last_frame()
+}
+
+/// Review focus 3 (P5.1.1): 40 lamps flip on in one staged batch; their glows follow the
+/// emissive in the same flush (the allocation side is checked in `alloc_orbit`).
+#[test]
+fn glow_follows_staged_emissive() {
+    let gpu = common::gpu();
+    let h = house("bench");
+    let geo = build_geometry(&h).unwrap();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, (64, 64), palette);
+    let objects = object_instances(&h, &palette);
+    assert_eq!(objects.glows.len(), 40, "the bench house has 40 lamps");
+    r.set_house(&gpu, &geo, &objects);
+    assert_eq!(r.glow_count(), 40);
+    let on = [1.0, 0.82, 0.48, 0.5];
+    let changes: Vec<_> = objects
+        .glows
+        .iter()
+        .map(|g| {
+            let mut inst = objects.instances[g.slot as usize];
+            inst.emissive = on;
+            (g.slot, inst)
+        })
+        .collect();
+    r.stage_instances(&changes);
+    assert!(r.has_pending_uploads());
+    r.flush_uploads(&gpu);
+    assert!(!r.has_pending_uploads());
+    let k = on[3] * GLOW_GAIN;
+    for g in r.glow_instances() {
+        assert_eq!(g.color, [on[0] * k, on[1] * k, on[2] * k, on[3]]);
+    }
+}
+
+#[test]
+fn glow_adds_one_draw_per_kind_group() {
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let size = (64, 64);
+    // devices: quads and one spot cone → + 2, lamps on or off
+    let h = house("devices");
+    let geo = build_geometry(&h).unwrap();
+    let mut objects = object_instances(&h, &palette);
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
+    r.set_house(&gpu, &geo, &objects);
+    let with = draw_calls(&gpu, &mut r, size);
+    objects.glows.clear();
+    let mut bare = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
+    bare.set_house(&gpu, &geo, &objects);
+    let without = draw_calls(&gpu, &mut bare, size);
+    assert_eq!(with, without + 2);
+    // bench: no spots → quads only
+    let h = house("bench");
+    let geo = build_geometry(&h).unwrap();
+    let mut objects = object_instances(&h, &palette);
+    r.set_house(&gpu, &geo, &objects);
+    let with = draw_calls(&gpu, &mut r, size);
+    objects.glows.clear();
+    r.set_house(&gpu, &geo, &objects);
+    assert_eq!(with, draw_calls(&gpu, &mut r, size) + 1);
+    // minimal without lamps → + 0
+    let mut h = house("minimal");
+    h.floors[0]
+        .objects
+        .retain(|o| !matches!(o.kind, floorlight_house::ObjectKind::Lamp(_)));
+    let geo = build_geometry(&h).unwrap();
+    let objects = object_instances(&h, &palette);
+    assert!(objects.glows.is_empty());
+    r.set_house(&gpu, &geo, &objects);
+    assert_eq!(r.glow_count(), 0);
+}
+
+#[test]
+fn cones_off_drops_the_cone_draw() {
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let size = (64, 64);
+    let h = house("devices");
+    let geo = build_geometry(&h).unwrap();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
+    r.set_house(&gpu, &geo, &object_instances(&h, &palette));
+    let with = draw_calls(&gpu, &mut r, size);
+    r.set_cones(false);
+    assert_eq!(draw_calls(&gpu, &mut r, size), with - 1);
+    r.set_cones(true);
+    assert_eq!(draw_calls(&gpu, &mut r, size), with);
+}

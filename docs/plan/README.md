@@ -45,6 +45,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P4.2.3 | WP4.2 PR | Real Apple TV: d-pad, select, menu, home, play/pause from the panel; which entity ids HA uses if the remote is not found | 2026-11-29 |
 | P4.3.2 | WP4.3 PR | Capture HydroNode fixtures from your HA (`cargo xtask capture-ha`), read and share the file; then bind your station and compare badge, AQI accent and panel with the HydroNode app | 2026-11-29 |
 | P4.4.3 | WP4.4 PR | Add ZimaBoard/server via Editor → Dashboards, check auto-mapped tiles and thresholds, inspect layout at full window and 800×480, swipe/tab between servers, open a 24 h chart, restart to verify backfill, and check on iPhone/iPad via the hub | 2026-11-29 |
+| P5.1.1 | WP5.1 PR | Lamp glow optics on the Mac against the real HA (lamps on, Blueprint dark): billboard size/strength, floor decal radius, spot cone visibility, LED line glow; snapshots in the PR. `orbit-lit` ZimaBoard number from the bench job | 2026-11-29 |
 
 ## Owner checkpoints (when you are needed)
 
@@ -162,7 +163,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 
 | ✓ | ID | To-do | Size | Flags |
 |---|---|---|---|---|
-| ☐ | P5.1.1 | Glow, decal and cone | M | 👤 |
+| ☑ | P5.1.1 | Glow, decal and cone | M | 👤 |
 | ☐ | P5.2.1 | Sun position | S |  |
 | ☐ | P5.2.2 | Shadow map | L | 👤 🧪 |
 | ☐ | P5.3.1 | Theme files, dark/light, auto switch | M | 👤 |

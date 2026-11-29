@@ -2,7 +2,8 @@
 //!
 //! The frames carry entity work too (phase 1 review M6): every frame a bound light
 //! changes, and every 60 frames a door contact flips, which runs the swing animation. The
-//! orbit turns walls in and out of the cutaway (P2.3.1).
+//! orbit turns walls in and out of the cutaway (P2.3.1). Every lamp is on, so the lamp
+//! glows (P5.1.1) are staged and drawn in every frame.
 //!
 //! Three scopes are measured over 300 frames after 60 warm-up frames:
 //! - **ours**: input → `AppState` (camera, replica tick, instance changes, door swing) →
@@ -125,10 +126,11 @@ fn steady_orbit_render_path_zero_alloc() {
         .unwrap();
     server
         .send(ServerMsg::Snapshot {
-            entities: vec![
-                entity("light.bench_0", "off"),
-                entity("binary_sensor.bench_door", "off"),
-            ],
+            // every lamp is on (P5.1.1: their glows are staged with them); bench_0 toggles
+            entities: (0..40)
+                .map(|i| entity(&format!("light.bench_{i}"), "on"))
+                .chain([entity("binary_sensor.bench_door", "off")])
+                .collect(),
         })
         .unwrap();
     let change = |id: &str, state: &'static str| {
@@ -219,6 +221,12 @@ fn steady_orbit_render_path_zero_alloc() {
         frame_total as f64 / 300.0
     );
     assert!(swings > 0, "the door swing ran");
+    let lit = renderer
+        .glow_instances()
+        .iter()
+        .filter(|g| g.color[3] > 0.0)
+        .count();
+    assert!(lit >= 39, "the lamp glows were staged: {lit} lit");
     assert!(cutaway_frames > 0, "the cutaway animated while orbiting");
     assert_eq!(
         ours, 0,

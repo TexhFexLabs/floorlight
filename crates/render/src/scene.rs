@@ -109,6 +109,8 @@ pub struct SceneObjects {
     pub pick_floors: Vec<usize>,
     /// The leaves of openings with a contact entity (cube slots, drawn closed).
     pub leaves: Vec<SceneLeaf>,
+    /// The glow of every lamp emitter (P5.1.1).
+    pub glows: Vec<crate::glow::GlowSource>,
 }
 
 /// A door leaf or window sash that a contact sensor animates.
@@ -214,6 +216,9 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
             out.objects[*obj].1.push((slot, *role));
         }
     }
+    let mut glows = Vec::new();
+    crate::glow::glow_sources(house, &out, &mut glows);
+    out.glows = glows;
     out
 }
 

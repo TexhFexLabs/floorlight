@@ -95,7 +95,10 @@ fn metrics(r: &BenchReport, b: &VenueBudget) -> Vec<(&'static str, Option<f32>, 
                 m.push(("tap_to_confirmed_p95_ms", r.tap_to_confirmed_p95_ms, None));
             }
         }
-        "orbit" => m.push(("frame_p95_ms", Some(r.frame_p95_ms), b.orbit_frame_p95_ms)),
+        // every lamp on (P5.1.1) keeps the orbit budget
+        "orbit" | "orbit-lit" => {
+            m.push(("frame_p95_ms", Some(r.frame_p95_ms), b.orbit_frame_p95_ms))
+        }
         "idle" => {
             m.push((
                 "idle_frames",
@@ -231,6 +234,7 @@ fn budgeted_scenarios(b: &VenueBudget) -> Vec<&'static str> {
     }
     if b.orbit_frame_p95_ms.is_some() {
         s.push("orbit");
+        s.push("orbit-lit");
     }
     if b.idle_frames.is_some() || b.idle_cpu_percent.is_some() {
         s.push("idle");
@@ -327,6 +331,31 @@ mod tests {
         assert_eq!(b.global.binary_mb, 40.0);
     }
 
+    /// P5.1.1: `orbit-lit` (every lamp on) has the orbit budget, and a missing report fails.
+    #[test]
+    fn orbit_lit_uses_the_orbit_budget() {
+        let b = VenueBudget {
+            orbit_frame_p95_ms: Some(16.7),
+            ..VenueBudget::default()
+        };
+        let lit = |p95| BenchReport {
+            scenario: "orbit-lit".into(),
+            ..orbit(p95)
+        };
+        let rows = check(&b, &global(), &[orbit(10.0), lit(17.0)], None).unwrap();
+        let bad: Vec<_> = rows.iter().filter(|r| !r.ok).collect();
+        assert_eq!(bad.len(), 1);
+        assert_eq!(
+            (bad[0].scenario.as_str(), bad[0].metric),
+            ("orbit-lit", "frame_p95_ms")
+        );
+        let rows = check(&b, &global(), &[orbit(10.0)], None).unwrap();
+        assert!(
+            rows.iter()
+                .any(|r| r.scenario == "orbit-lit" && r.metric == "report" && !r.ok)
+        );
+    }
+
     #[test]
     fn budget_check_fails_on_exceeded_value() {
         let b = VenueBudget {
@@ -334,9 +363,13 @@ mod tests {
             rss_mb: Some(250.0),
             ..VenueBudget::default()
         };
-        let rows = check(&b, &global(), &[orbit(16.0)], None).unwrap();
+        let lit = BenchReport {
+            scenario: "orbit-lit".into(),
+            ..orbit(16.0)
+        };
+        let rows = check(&b, &global(), &[orbit(16.0), lit.clone()], None).unwrap();
         assert!(rows.iter().all(|r| r.ok));
-        let rows = check(&b, &global(), &[orbit(17.0)], None).unwrap();
+        let rows = check(&b, &global(), &[orbit(17.0), lit], None).unwrap();
         let bad: Vec<_> = rows.iter().filter(|r| !r.ok).collect();
         assert_eq!(bad.len(), 1);
         assert_eq!(bad[0].metric, "frame_p95_ms");

@@ -168,6 +168,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `hub.toml` `[[dashboards.servers]]` (P4.4.3); server object mini overlay (CPU/RAM bars,
   worst-tile status dot, warning marker at `Important` density, tap to open its dashboard)
   (P4.4.4).
+- Phase 5, lamp glow (WP5.1): every lit lamp glows in one extra additive, instanced pass —
+  camera-facing billboard (floor, table, generic lamps), floor decal clipped to the lamp's
+  room (ceiling, pendant, spot), translucent spot cone and LED strip line glow; glow colour
+  and strength follow the emitter's emissive (staged with it, no per-frame allocation) and
+  the cutaway and floor views; bench scenario `orbit-lit` with every bench-house lamp on,
+  checked against the orbit budget (P5.1.1).
 
 ### Fixed
 

@@ -8,6 +8,8 @@ pub enum BenchScenario {
     /// `idle` with live traffic on a visible sensor (P4.1.2).
     IdleLive,
     Orbit,
+    /// `orbit` with every lamp on, so every glow is drawn (P5.1.1).
+    OrbitLit,
     Toggle,
     Startup,
 }
@@ -87,7 +89,7 @@ pub fn validate_ha_url(url: &str) -> Result<(), String> {
 }
 
 pub const USAGE: &str = "usage: floorlight [--house <file.ron>] [--ha-url <ws(s)://host:port/api/websocket>] \
-[--role standalone|hub|hub+app|client] [--port <n>] [--connect <host[:port]>] [--bench idle|orbit|toggle|startup] [--remote] [--size <W>x<H>] [--ca-file <ca.pem>] \
+[--role standalone|hub|hub+app|client] [--port <n>] [--connect <host[:port]>] [--bench idle|idle-live|orbit|orbit-lit|toggle|startup] [--remote] [--size <W>x<H>] [--ca-file <ca.pem>] \
 [--touch-editor] [--import <file.sh3>] [--kiosk]
        floorlight hub pair --role viewer|controller|admin [--port <n>]
        floorlight import <file.ron|file.sh3|bundle.floorlight> [--with-secrets]
@@ -197,6 +199,7 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
                     "idle" => BenchScenario::Idle,
                     "idle-live" => BenchScenario::IdleLive,
                     "orbit" => BenchScenario::Orbit,
+                    "orbit-lit" => BenchScenario::OrbitLit,
                     "toggle" => BenchScenario::Toggle,
                     "startup" => BenchScenario::Startup,
                     other => return Err(format!("unknown bench scenario `{other}`")),
@@ -462,6 +465,16 @@ mod tests {
         assert_eq!(a.bench, Some(BenchScenario::Orbit));
         assert_eq!(a.role, Role::Standalone);
         assert_eq!(a.ha_url.as_deref(), Some("wss://ha:8123/api/websocket"));
+    }
+
+    #[test]
+    fn bench_orbit_lit() {
+        let a = parse(&["--bench", "orbit-lit"]).unwrap();
+        assert_eq!(a.bench, Some(BenchScenario::OrbitLit));
+        assert_eq!(
+            crate::bench::scenario_name(BenchScenario::OrbitLit),
+            "orbit-lit"
+        );
     }
 
     #[test]
