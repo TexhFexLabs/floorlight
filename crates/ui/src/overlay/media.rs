@@ -85,7 +85,12 @@ impl OverlayWidget for MediaCard {
                     ui.vertical(|ui| {
                         let title = text(state, "media_title").unwrap_or(&state.state);
                         ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
-                        if let Some(a) = text(state, "media_artist") {
+                        if let Some(g) = crate::devices::media::grouped(ctx.replica, id) {
+                            ui.label(
+                                egui::RichText::new(format!("⛓ {} · {}", g.count, g.leader))
+                                    .small(),
+                            );
+                        } else if let Some(a) = text(state, "media_artist") {
                             ui.add(egui::Label::new(egui::RichText::new(a).small()).truncate());
                         }
                         ui.add_enabled_ui(enabled, |ui| {

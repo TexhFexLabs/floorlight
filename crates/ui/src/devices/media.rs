@@ -157,6 +157,81 @@ pub fn volume_slider(
     }
 }
 
+/// The players `state` is grouped with (`group_members`; the leader first), or none.
+pub fn group_of(state: &EntityState) -> &[AttrValue] {
+    match attr(&state.attributes, "group_members") {
+        Some(AttrValue::List(m)) => m,
+        _ => &[],
+    }
+}
+
+/// Groups `members` under `leader` (`media_player.join`). No optimistic patch: HA reports
+/// the new `group_members` on every member.
+pub fn join_command(leader: &EntityRef, members: &[EntityRef]) -> Command {
+    let list = members
+        .iter()
+        .map(|m| AttrValue::Str(m.id.as_str().into()))
+        .collect();
+    call(
+        leader,
+        "join",
+        vec![("group_members".into(), AttrValue::List(list))],
+        None,
+    )
+}
+
+/// Takes `member` out of its group (`media_player.unjoin`).
+pub fn unjoin_command(member: &EntityRef) -> Command {
+    call(member, "unjoin", Vec::new(), None)
+}
+
+/// A player's group as its card shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Grouped {
+    pub count: usize,
+    /// The leader's friendly name (or entity id).
+    pub leader: String,
+}
+
+/// `id`'s group, if it is in one with at least one other player.
+pub fn grouped(replica: &Replica, id: &EntityRef) -> Option<Grouped> {
+    let members = group_of(replica.view(id)?);
+    if members.len() < 2 {
+        return None;
+    }
+    let AttrValue::Str(leader) = &members[0] else {
+        return None;
+    };
+    let leader_ref = EntityRef::new(id.source, leader);
+    let name = replica
+        .view(&leader_ref)
+        .and_then(|s| text(s, "friendly_name"))
+        .unwrap_or(leader);
+    Some(Grouped {
+        count: members.len(),
+        leader: name.to_owned(),
+    })
+}
+
+/// The players `id` can be grouped with: every other `media_player.*` that reports
+/// `group_members` (sorted by entity id), with its name.
+pub fn group_candidates(replica: &Replica, id: &EntityRef) -> Vec<(EntityRef, String)> {
+    let mut out: Vec<(EntityRef, String)> = replica
+        .entities()
+        .filter(|(e, s)| {
+            *e != id
+                && e.domain() == "media_player"
+                && attr(&s.attributes, "group_members").is_some()
+        })
+        .map(|(e, s)| {
+            let name = text(s, "friendly_name").unwrap_or(e.id.as_str()).to_owned();
+            (e.clone(), name)
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.id.as_str().cmp(b.0.id.as_str()));
+    out
+}
+
 /// The play/pause button's symbol.
 pub fn play_pause_symbol(state: &EntityState) -> &'static str {
     if is_playing(state) { "⏸" } else { "▶" }
@@ -221,6 +296,30 @@ impl DeviceKind for Media {
             if c.volume {
                 ui.label(i18n.t("panel-volume"));
                 volume_slider(ui, mem, id, state, now, &mut out);
+            }
+            if let Some(replica) = ctx.replica
+                && attr(&state.attributes, "group_members").is_some()
+            {
+                let candidates = group_candidates(replica, id);
+                if !candidates.is_empty() {
+                    ui.label(i18n.t("panel-group"));
+                    let members = group_of(state);
+                    let is_member = |e: &EntityRef| {
+                        members
+                            .iter()
+                            .any(|m| matches!(m, AttrValue::Str(s) if **s == *e.id.as_str()))
+                    };
+                    for (e, name) in candidates {
+                        let mut on = is_member(&e);
+                        if ui.checkbox(&mut on, name).changed() {
+                            out.push(if on {
+                                join_command(id, std::slice::from_ref(&e))
+                            } else {
+                                unjoin_command(&e)
+                            });
+                        }
+                    }
+                }
             }
             if c.source
                 && let Some(AttrValue::List(sources)) = attr(&state.attributes, "source_list")

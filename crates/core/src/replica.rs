@@ -239,6 +239,13 @@ impl Replica {
         self.cache.id_of(key)
     }
 
+    /// Every known entity with the state the UI shows (overlays applied).
+    pub fn entities(&self) -> impl Iterator<Item = (&EntityRef, &EntityState)> {
+        self.cache
+            .iter()
+            .filter_map(|(k, id, _)| Some((id, self.view_by_key(k)?)))
+    }
+
     pub fn connection(&self) -> ConnectionState {
         self.connection
     }

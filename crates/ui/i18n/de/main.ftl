@@ -19,6 +19,7 @@ panel-gone = Diese Entität ist nicht mehr verfügbar.
 panel-last-changed = Zuletzt geändert { $time }
 panel-turn-on = Einschalten
 panel-turn-off = Ausschalten
+panel-group = Gruppe
 panel-volume = Lautstärke
 panel-source = Quelle
 panel-brightness = Helligkeit

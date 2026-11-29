@@ -1909,6 +1909,7 @@ fn draw_egui(
                     artwork: (kind.id() == "media")
                         .then(|| artwork.lookup(&app.replica, id))
                         .flatten(),
+                    replica: Some(&app.replica),
                 });
             panel_out = Some(panel.show(
                 root,

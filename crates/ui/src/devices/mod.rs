@@ -31,6 +31,8 @@ pub struct PanelCtx<'a> {
     pub memory: &'a mut crate::panel::PanelMemory,
     /// The entity's artwork, once the core host sent it (media players, P4.2.1).
     pub artwork: Option<egui::TextureId>,
+    /// Every entity, for panels that list other players (Sonos groups, P4.2.2).
+    pub replica: Option<&'a Replica>,
 }
 
 /// One kind of device.

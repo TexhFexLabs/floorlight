@@ -19,6 +19,7 @@ panel-gone = This entity is no longer available.
 panel-last-changed = Last changed { $time }
 panel-turn-on = Turn on
 panel-turn-off = Turn off
+panel-group = Group
 panel-volume = Volume
 panel-source = Source
 panel-brightness = Brightness

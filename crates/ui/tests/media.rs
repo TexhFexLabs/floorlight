@@ -160,3 +160,122 @@ fn card_is_important_while_playing_and_hidden_when_idle_if_when_active() {
                 && w.visibility() == OverlayVisibility::Always)
     );
 }
+
+// --- Sonos groups (P4.2.2)
+
+fn player(id: &str, name: &str, members: &[&str]) -> (EntityRef, EntityState) {
+    let mut attrs = vec![("friendly_name", AttrValue::Str(name.into()))];
+    if !members.is_empty() || id.contains("sonos") {
+        attrs.push((
+            "group_members",
+            AttrValue::List(
+                members
+                    .iter()
+                    .map(|m| AttrValue::Str((*m).into()))
+                    .collect(),
+            ),
+        ));
+    }
+    (EntityRef::new(SourceId(0), id), st("playing", attrs))
+}
+
+#[test]
+fn join_builds_the_service_call() {
+    use floorlight_ui::devices::media::join_command;
+    let kitchen = EntityRef::new(SourceId(0), "media_player.kitchen");
+    let living = EntityRef::new(SourceId(0), "media_player.living");
+    let Command::CallService {
+        domain,
+        service,
+        target,
+        data,
+        optimistic,
+    } = join_command(&kitchen, &[living]);
+    assert_eq!((&*domain, &*service), ("media_player", "join"));
+    assert_eq!(target, kitchen);
+    assert_eq!(
+        data,
+        vec![(
+            "group_members".into(),
+            AttrValue::List(vec![AttrValue::Str("media_player.living".into())])
+        )]
+    );
+    assert_eq!(optimistic, None, "HA reports the new group on every member");
+}
+
+#[test]
+fn unjoin_targets_the_member() {
+    use floorlight_ui::devices::media::unjoin_command;
+    let living = EntityRef::new(SourceId(0), "media_player.living");
+    let Command::CallService {
+        service,
+        target,
+        data,
+        ..
+    } = unjoin_command(&living);
+    assert_eq!(&*service, "unjoin");
+    assert_eq!(target, living);
+    assert!(data.is_empty());
+}
+
+#[test]
+fn grouped_state_on_every_member() {
+    use floorlight_ui::devices::media::{Grouped, grouped};
+    let members = [
+        "media_player.kitchen",
+        "media_player.living",
+        "media_player.bath",
+    ];
+    let mut r = Replica::new();
+    r.apply(
+        &ServerMsg::Snapshot {
+            entities: vec![
+                player("media_player.kitchen", "Kitchen", &members),
+                player("media_player.living", "Living", &members),
+                player("media_player.bath", "Bath", &members),
+            ],
+        },
+        0,
+    );
+    for m in members {
+        let id = EntityRef::new(SourceId(0), m);
+        assert_eq!(
+            grouped(&r, &id),
+            Some(Grouped {
+                count: 3,
+                leader: "Kitchen".into()
+            }),
+            "{m}"
+        );
+    }
+}
+
+#[test]
+fn players_without_group_members_are_not_candidates() {
+    use floorlight_ui::devices::media::group_candidates;
+    let mut r = Replica::new();
+    r.apply(
+        &ServerMsg::Snapshot {
+            entities: vec![
+                player("media_player.sonos_a", "A", &[]),
+                player("media_player.sonos_b", "B", &[]),
+                player("media_player.tv", "TV", &[]),
+                (
+                    EntityRef::new(SourceId(0), "light.x"),
+                    st("on", vec![("group_members", AttrValue::List(vec![]))]),
+                ),
+            ],
+        },
+        0,
+    );
+    let a = EntityRef::new(SourceId(0), "media_player.sonos_a");
+    let got: Vec<String> = group_candidates(&r, &a)
+        .into_iter()
+        .map(|(e, _)| e.id.as_str().to_owned())
+        .collect();
+    assert_eq!(
+        got,
+        ["media_player.sonos_b"],
+        "not itself, not the TV, not a light"
+    );
+}

@@ -79,6 +79,8 @@ pub struct PanelTarget<'a> {
     pub kind: &'a dyn DeviceKind,
     /// The entity's artwork, if any (media players).
     pub artwork: Option<egui::TextureId>,
+    /// Every entity (media groups).
+    pub replica: Option<&'a floorlight_core::Replica>,
 }
 
 /// What the panel produced in one frame.
@@ -165,6 +167,7 @@ impl DetailPanel {
                         enabled,
                         memory,
                         artwork: t.artwork,
+                        replica: t.replica,
                     };
                     out.commands = t.kind.panel(ui, &mut ctx);
                 }
