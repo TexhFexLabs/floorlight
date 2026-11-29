@@ -10,6 +10,11 @@ use crate::I18n;
 pub enum HubSettingsAction {
     Refresh,
     Save(HubSettings),
+    /// Store the HA URL and token on the core host (P3.1.6).
+    SetCredentials {
+        url: String,
+        token: String,
+    },
 }
 
 /// The editable copy of the settings.
@@ -19,6 +24,8 @@ struct Draft {
     theme: String,
     port: String,
     web: bool,
+    /// A new HA token being typed (never filled from the hub: it never sends it).
+    token: String,
 }
 
 impl Draft {
@@ -28,11 +35,12 @@ impl Draft {
             theme: s.theme.as_deref().unwrap_or_default().into(),
             port: s.port.to_string(),
             web: s.web,
+            token: String::new(),
         }
     }
 
     /// The settings to send; `None` while the port is not a number.
-    fn to_settings(&self, has_token: bool) -> Option<HubSettings> {
+    fn to_settings(&self, base: &HubSettings) -> Option<HubSettings> {
         let opt = |s: &str| {
             let t = s.trim();
             (!t.is_empty()).then(|| t.into())
@@ -42,7 +50,8 @@ impl Draft {
             theme: opt(&self.theme),
             port: self.port.trim().parse().ok().filter(|&p| p != 0)?,
             web: self.web,
-            has_token,
+            has_token: base.has_token,
+            credentials_allowed: base.credentials_allowed,
         })
     }
 }
@@ -112,7 +121,32 @@ impl HubSettingsPanel {
                     ui.end_row();
                 });
                 ui.weak(i18n.t("hub-settings-port-hint"));
-                let settings = d.to_settings(base.has_token);
+                ui.separator();
+                if base.credentials_allowed {
+                    ui.horizontal(|ui| {
+                        ui.label(i18n.t("hub-settings-new-token"));
+                        ui.add(egui::TextEdit::singleline(&mut d.token).password(true));
+                        let ready = !d.token.trim().is_empty() && !d.ha_url.trim().is_empty();
+                        if ui
+                            .add_enabled(
+                                ready,
+                                egui::Button::new(i18n.t("hub-settings-store-token")),
+                            )
+                            .clicked()
+                        {
+                            action = Some(HubSettingsAction::SetCredentials {
+                                url: d.ha_url.trim().into(),
+                                token: std::mem::take(&mut d.token),
+                            });
+                        }
+                    });
+                } else {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(255, 190, 90),
+                        i18n.t("hub-settings-insecure"),
+                    );
+                }
+                let settings = d.to_settings(base);
                 ui.horizontal(|ui| {
                     let changed = settings.as_ref() != Some(base);
                     if ui
@@ -150,6 +184,7 @@ mod tests {
             port: 7420,
             web: true,
             has_token: true,
+            credentials_allowed: false,
         }
     }
 
@@ -157,17 +192,13 @@ mod tests {
     fn draft_roundtrips_and_checks_the_port() {
         let s = settings();
         let mut d = Draft::of(&s);
-        assert_eq!(d.to_settings(true), Some(s.clone()));
+        assert_eq!(d.to_settings(&s), Some(s.clone()));
         d.ha_url = "  ".into();
-        assert_eq!(
-            d.to_settings(true).unwrap().ha_url,
-            None,
-            "blank means none"
-        );
+        assert_eq!(d.to_settings(&s).unwrap().ha_url, None, "blank means none");
         d.port = "x".into();
-        assert_eq!(d.to_settings(true), None);
+        assert_eq!(d.to_settings(&s), None);
         d.port = "0".into();
-        assert_eq!(d.to_settings(true), None);
+        assert_eq!(d.to_settings(&s), None);
     }
 
     #[test]

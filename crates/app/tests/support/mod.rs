@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use floorlight_app::config::HubConfig;
 use floorlight_app::house_host::HouseHost;
-use floorlight_app::io_thread::{HubListen, IoConfig, IoParts, IoThread, IoWake};
+use floorlight_app::io_thread::{HostFiles, HubListen, IoConfig, IoParts, IoThread, IoWake};
 use floorlight_core::{ClientEnd, IN_PROC_CAPACITY, Waker, in_proc_pair};
 use floorlight_ha::Token;
 use floorlight_hub::registry::Registry;
@@ -99,9 +99,14 @@ pub fn start(mock: &MockHaHandle, with_ui: bool) -> TestHub {
                 registry,
                 cli_secret: SECRET.into(),
                 tls: None,
+                lock: None,
             }),
             house: Some(house),
-            settings: Some((dir.join("hub.toml"), HubConfig::default())),
+            settings: Some(HostFiles {
+                hub_toml: dir.join("hub.toml"),
+                hub: HubConfig::default(),
+                credentials: dir.join("credentials.toml"),
+            }),
         },
         wake,
     )

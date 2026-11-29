@@ -81,6 +81,17 @@ pub enum SaveOutcome {
     Failed { message: Box<str> },
 }
 
+/// A secret on the wire (the HA token in `SetHaCredentials`). Its `Debug` never prints it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(pub Box<str>);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(…)")
+    }
+}
+
 /// Hub-wide settings as admins see and edit them: `hub.toml` without the paths that never
 /// leave the hub, and never the HA token (only whether one is stored).
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -93,6 +104,9 @@ pub struct HubSettings {
     pub web: bool,
     /// Read-only: a Home Assistant token is stored on the core host.
     pub has_token: bool,
+    /// Read-only: this connection may send `SetHaCredentials` (TLS, or the hub machine
+    /// itself). Plain HTTP from elsewhere may not; the UI shows a hint (ADR 0009).
+    pub credentials_allowed: bool,
 }
 
 /// A paired device on the hub.
@@ -179,6 +193,12 @@ pub enum ServerMsg {
     },
     /// The answer to `GetHubSettings` and `SetHubSettings` (admin).
     HubSettings(HubSettings),
+    /// The answer to `SetHaCredentials`. `error` is a short code
+    /// (`insecure-transport`, `invalid-url`, `write-failed`).
+    CredentialsResult {
+        ok: bool,
+        error: Option<Box<str>>,
+    },
     /// The answer to `ClientMsg::ListDevices` and `RevokeDevice` (admin).
     Devices(Vec<DeviceInfo>),
     /// A new pairing code (admin, `ClientMsg::IssueCode`).
@@ -235,6 +255,12 @@ pub enum ClientMsg {
     GetHubSettings,
     /// Admin: changes the hub-wide settings (`has_token` is ignored).
     SetHubSettings(HubSettings),
+    /// Admin: the HA URL and long-lived token, written to `credentials.toml` on the core
+    /// host; the HA connection restarts. Refused over plain HTTP from other machines.
+    SetHaCredentials {
+        url: Box<str>,
+        token: Secret,
+    },
     /// Admin: the paired devices.
     ListDevices,
     /// Admin: revokes a device; its open sessions are closed at once.
@@ -394,7 +420,12 @@ mod tests {
                 port: 7420,
                 web: true,
                 has_token: true,
+                credentials_allowed: false,
             }),
+            ServerMsg::CredentialsResult {
+                ok: false,
+                error: Some("insecure-transport".into()),
+            },
             ServerMsg::Devices(vec![DeviceInfo {
                 id: DeviceId(2),
                 name: "Kitchen".into(),
@@ -432,7 +463,12 @@ mod tests {
                 port: 1,
                 web: false,
                 has_token: false,
+                credentials_allowed: true,
             }),
+            ClientMsg::SetHaCredentials {
+                url: "wss://ha/api/websocket".into(),
+                token: Secret("t".into()),
+            },
             ClientMsg::ListDevices,
             ClientMsg::RevokeDevice { id: DeviceId(3) },
             ClientMsg::IssueCode {
@@ -451,6 +487,15 @@ mod tests {
             let bytes = encode(&m);
             assert_eq!(decode::<ClientMsg>(&bytes).unwrap(), m);
         }
+    }
+
+    #[test]
+    fn secrets_are_not_printed() {
+        let m = ClientMsg::SetHaCredentials {
+            url: "ws://ha".into(),
+            token: Secret("tok-SENTINEL".into()),
+        };
+        assert!(!format!("{m:?}").contains("SENTINEL"));
     }
 
     #[test]

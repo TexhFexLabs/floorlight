@@ -79,6 +79,34 @@ pub fn load_credentials(path: &Path) -> Result<Credentials, CredentialsError> {
     })
 }
 
+/// Stores the HA token in `credentials.toml` (mode 0600), keeping the file's other
+/// sections. Refuses an existing file that others can read (as [`load_credentials`]).
+pub fn save_ha_token(path: &Path, token: &str) -> Result<(), CredentialsError> {
+    let io = |e: floorlight_hub::store::StoreError| CredentialsError::Io {
+        path: path.to_path_buf(),
+        msg: e.to_string(),
+    };
+    let mut table = match load_credentials(path) {
+        Ok(_) | Err(CredentialsError::Parse(_)) => {
+            let text = std::fs::read_to_string(path).map_err(|e| CredentialsError::Io {
+                path: path.to_path_buf(),
+                msg: e.to_string(),
+            })?;
+            text.parse::<toml::Table>().unwrap_or_default()
+        }
+        Err(CredentialsError::Missing(_)) => toml::Table::new(),
+        Err(e) => return Err(e),
+    };
+    let ha = table
+        .entry("home_assistant")
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    if let Some(t) = ha.as_table_mut() {
+        t.insert("token".into(), toml::Value::String(token.into()));
+    }
+    let text = toml::to_string(&table).map_err(|e| CredentialsError::Parse(e.to_string()))?;
+    floorlight_hub::store::write_private(path, text.as_bytes()).map_err(io)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -170,6 +198,35 @@ mod tests {
         let err = load_credentials(&path).unwrap_err();
         assert!(matches!(err, CredentialsError::Parse(_)));
         assert!(!err.to_string().contains("super-secret"), "{err}");
+    }
+
+    #[test]
+    fn saving_the_token_keeps_other_sections_and_is_private() {
+        let dir = tempdir("save");
+        let path = write(
+            &dir,
+            "[home_assistant]\ntoken = \"old\"\n\n[hub]\naddress = \"x\"\n",
+            0o600,
+        );
+        save_ha_token(&path, "new.token").unwrap();
+        assert_eq!(
+            load_credentials(&path).unwrap().ha_token.expose(),
+            "new.token"
+        );
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("address = \"x\"")
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let fresh = tempdir("save-new").join("credentials.toml");
+        save_ha_token(&fresh, "t").unwrap();
+        assert_eq!(load_credentials(&fresh).unwrap().ha_token.expose(), "t");
     }
 
     #[test]

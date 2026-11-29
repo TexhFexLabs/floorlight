@@ -93,7 +93,9 @@ impl Registry {
                 }
                 (ServerMsg::Devices(self.store.list()), revoked.then_some(id))
             }
-            AdminRequest::GetHubSettings | AdminRequest::SetHubSettings(_) => {
+            AdminRequest::GetHubSettings
+            | AdminRequest::SetHubSettings(_)
+            | AdminRequest::SetHaCredentials { .. } => {
                 // the core host answers these itself (it owns `hub.toml`)
                 (ServerMsg::Devices(self.store.list()), None)
             }

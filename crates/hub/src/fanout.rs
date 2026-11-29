@@ -14,7 +14,7 @@
 
 use floorlight_core::{Core, SendError, ServerEnd, Upstream};
 use floorlight_protocol::{
-    ClientMsg, CommandId, CommandOutcome, DeviceId, HubSettings, Role, ServerMsg,
+    ClientMsg, CommandId, CommandOutcome, DeviceId, HubSettings, Role, Secret, ServerMsg,
 };
 
 use crate::roles;
@@ -74,6 +74,29 @@ pub enum AdminRequest {
     IssueCode(Role),
     GetHubSettings,
     SetHubSettings(HubSettings),
+    SetHaCredentials { url: Box<str>, token: Secret },
+}
+
+/// How a session reached the hub, for the credential guard (P3.1.6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Transport {
+    /// TLS on this connection, or a proxy on the hub machine that says it got HTTPS.
+    pub secure: bool,
+    /// The hub machine itself, not through a proxy.
+    pub local: bool,
+}
+
+impl Transport {
+    /// The in-process UI.
+    pub const LOCAL: Self = Self {
+        secure: false,
+        local: true,
+    };
+
+    /// HA credentials may only come over TLS or from the hub machine itself.
+    pub fn credentials_allowed(self) -> bool {
+        self.secure || self.local
+    }
 }
 
 /// How a session is connected.
@@ -91,6 +114,7 @@ struct Session {
     outlet: Out,
     /// The paired device behind a remote session (closed when it is revoked).
     device: Option<DeviceId>,
+    transport: Transport,
     /// Answered `Hello`: receives broadcasts.
     greeted: bool,
     /// A message was dropped on a full outlet; resync before anything else.
@@ -239,15 +263,16 @@ impl Fanout {
     pub fn open(&mut self, role: Role, lane: Lane) -> SessionId {
         let id = SessionId(self.next_session);
         self.next_session = self.next_session.wrapping_add(1).max(1);
-        let (role, outlet) = match lane {
-            Lane::Local(end) => (Role::Admin, Out::Local(end)),
-            Lane::Remote(outlet) => (role, Out::Remote(outlet)),
+        let (role, outlet, transport) = match lane {
+            Lane::Local(end) => (Role::Admin, Out::Local(end), Transport::LOCAL),
+            Lane::Remote(outlet) => (role, Out::Remote(outlet), Transport::default()),
         };
         self.sessions.push(Session {
             id,
             role,
             outlet,
             device: None,
+            transport,
             greeted: false,
             desynced: false,
         });
@@ -266,6 +291,18 @@ impl Fanout {
         if let Some(i) = self.index(s) {
             self.sessions[i].device = Some(device);
         }
+    }
+
+    /// Records how a remote session reached the hub.
+    pub fn set_transport(&mut self, s: SessionId, t: Transport) {
+        if let Some(i) = self.index(s) {
+            self.sessions[i].transport = t;
+        }
+    }
+
+    /// How a session reached the hub (`None` once it is closed).
+    pub fn transport(&self, s: SessionId) -> Option<Transport> {
+        self.index(s).map(|i| self.sessions[i].transport)
     }
 
     /// Closes every session of a revoked device (review focus 5).
@@ -361,6 +398,10 @@ impl Fanout {
         let admin = match &msg {
             ClientMsg::GetHubSettings => Some(AdminRequest::GetHubSettings),
             ClientMsg::SetHubSettings(s) => Some(AdminRequest::SetHubSettings(s.clone())),
+            ClientMsg::SetHaCredentials { url, token } => Some(AdminRequest::SetHaCredentials {
+                url: url.clone(),
+                token: token.clone(),
+            }),
             ClientMsg::ListDevices => Some(AdminRequest::ListDevices),
             ClientMsg::RevokeDevice { id } => Some(AdminRequest::RevokeDevice(*id)),
             ClientMsg::IssueCode { role } => Some(AdminRequest::IssueCode(*role)),
@@ -486,7 +527,8 @@ impl Fanout {
                 | ServerMsg::PairCode { .. }
                 | ServerMsg::House { .. }
                 | ServerMsg::SaveResult { .. }
-                | ServerMsg::HubSettings(_) => {
+                | ServerMsg::HubSettings(_)
+                | ServerMsg::CredentialsResult { .. } => {
                     tracing::debug!("a per-session reply without a session; dropped");
                 }
                 broadcast => self.broadcast(broadcast, core),

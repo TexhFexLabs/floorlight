@@ -139,13 +139,18 @@ impl HubConfig {
 
 impl HubConfig {
     /// What admins see (never the token itself, only whether one is stored).
-    pub fn settings(&self, has_token: bool) -> floorlight_protocol::HubSettings {
+    pub fn settings(
+        &self,
+        has_token: bool,
+        credentials_allowed: bool,
+    ) -> floorlight_protocol::HubSettings {
         floorlight_protocol::HubSettings {
             ha_url: self.ha_url.as_deref().map(Into::into),
             theme: self.theme.as_deref().map(Into::into),
             port: self.port.unwrap_or(floorlight_hub::server::HUB_PORT),
             web: self.web.unwrap_or(true),
             has_token,
+            credentials_allowed,
         }
     }
 
@@ -268,7 +273,7 @@ mod tests {
     #[test]
     fn hub_settings_roundtrip_and_validate() {
         let mut h = HubConfig::default();
-        let mut s = h.settings(false);
+        let mut s = h.settings(false, false);
         assert_eq!(s.port, 7420);
         assert!(s.web);
         s.ha_url = Some("ws://ha:8123/api/websocket".into());
@@ -277,7 +282,7 @@ mod tests {
         s.ha_url = Some("http://nope".into());
         assert!(h.apply(&s).is_err());
         assert_eq!(h.ha_url.as_deref(), Some("ws://ha:8123/api/websocket"));
-        assert!(h.settings(true).has_token);
+        assert!(h.settings(true, false).has_token);
     }
 
     #[test]

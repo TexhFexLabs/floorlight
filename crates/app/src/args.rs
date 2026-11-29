@@ -29,10 +29,12 @@ impl Role {
 }
 
 /// A one-shot command instead of the app.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cli {
     /// `floorlight hub pair --role <role>`: ask the running hub for a pairing code.
     HubPair { role: floorlight_protocol::Role },
+    /// `floorlight import <file> [--with-secrets]`: a house or bundle, without a window.
+    Import { file: PathBuf, with_secrets: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -70,7 +72,8 @@ pub fn validate_ha_url(url: &str) -> Result<(), String> {
 pub const USAGE: &str = "usage: floorlight [--house <file.ron>] [--ha-url <ws(s)://host:port/api/websocket>] \
 [--role standalone|hub|hub+app] [--port <n>] [--bench idle|orbit|toggle|startup] [--size <W>x<H>] [--ca-file <ca.pem>] \
 [--touch-editor] [--import <file.sh3>] [--kiosk]
-       floorlight hub pair --role viewer|controller|admin [--port <n>]";
+       floorlight hub pair --role viewer|controller|admin [--port <n>]
+       floorlight import <file.ron|file.sh3|bundle.floorlight> [--with-secrets]";
 
 /// Parses `1920x1080`.
 pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
@@ -96,6 +99,25 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             return Err(format!("expected `hub pair`\n{USAGE}"));
         }
         return parse_hub_pair(it, args);
+    }
+    if it.peek().map(String::as_str) == Some("import") {
+        it.next();
+        let file = it
+            .next()
+            .filter(|f| !f.starts_with("--"))
+            .ok_or_else(|| format!("import needs a file\n{USAGE}"))?;
+        let mut with_secrets = false;
+        for flag in it {
+            match flag.as_str() {
+                "--with-secrets" => with_secrets = true,
+                other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
+            }
+        }
+        args.cli = Some(Cli::Import {
+            file: PathBuf::from(file),
+            with_secrets,
+        });
+        return Ok(args);
     }
     while let Some(flag) = it.next() {
         let mut value = |name: &str| {
@@ -192,6 +214,28 @@ mod tests {
         assert!(a.kiosk);
         let a = parse_args(std::iter::empty()).unwrap();
         assert!(a.import.is_none() && !a.kiosk);
+    }
+
+    #[test]
+    fn import_command() {
+        let a = parse(&["import", "backup.floorlight", "--with-secrets"]).unwrap();
+        assert_eq!(
+            a.cli,
+            Some(Cli::Import {
+                file: PathBuf::from("backup.floorlight"),
+                with_secrets: true
+            })
+        );
+        let a = parse(&["import", "home.ron"]).unwrap();
+        assert!(matches!(
+            a.cli,
+            Some(Cli::Import {
+                with_secrets: false,
+                ..
+            })
+        ));
+        assert!(parse(&["import"]).is_err());
+        assert!(parse(&["import", "x.ron", "--force"]).is_err());
     }
 
     #[test]

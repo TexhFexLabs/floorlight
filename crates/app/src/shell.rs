@@ -566,6 +566,10 @@ impl Shell {
             let msg = match a {
                 HubSettingsAction::Refresh => ClientMsg::GetHubSettings,
                 HubSettingsAction::Save(s) => ClientMsg::SetHubSettings(s),
+                HubSettingsAction::SetCredentials { url, token } => ClientMsg::SetHaCredentials {
+                    url: url.into(),
+                    token: floorlight_protocol::Secret(token.into()),
+                },
             };
             if let Err(e) = self.client.send(msg) {
                 tracing::warn!(error = %e, "settings request could not be queued");
@@ -1182,6 +1186,20 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.request_redraw();
                 }
                 self.sync_house();
+                if let Some((ok, error)) = self.state.take_credentials_result() {
+                    let text = if ok {
+                        self.ui.i18n.t("credentials-stored").into_owned()
+                    } else {
+                        let mut args = floorlight_ui::FluentArgs::new();
+                        args.set("error", error.as_deref().unwrap_or("?").to_string());
+                        self.ui
+                            .i18n
+                            .t_args("credentials-refused", Some(&args))
+                            .into_owned()
+                    };
+                    self.ui.notice_text = Some((text, Instant::now() + Duration::from_secs(6)));
+                    self.request_redraw();
+                }
             }
         }
     }

@@ -172,3 +172,5 @@ The hub runs its own accept loop instead of `axum::serve`: every connection gets
 New in `Cargo.lock` and compiled: `rcgen`, `pem`, `yasna`, `time`, `time-core`, `deranged`, `num-conv`, `powerfmt`, `base64`. `Cargo.lock` also lists `x509-parser` and its parsers (`asn1-rs`, `der-parser`, `nom`, `oid-registry`, …) because rcgen declares them as optional; they are not compiled. All are MIT or Apache-2.0.
 
 Rejected: `rcgen` with its default `aws_lc_rs` backend (see addendum 3); generating the certificate with the `openssl` command at runtime (not present on every hub; tests keep using it for user-certificate fixtures, addendum 5).
+
+P3.1.6 (same PR): `zip` (addendum 7, pinned `=9.9.0`) also becomes a direct dependency of `floorlight-app`, with the same single feature `deflate-flate2-zlib-rs`, to read `.floorlight` bundles in `floorlight import`. Nothing new enters `Cargo.lock`. Entry names go through `ZipFile::enclosed_name`, so a `../` entry refuses the whole bundle (zip slip). The hub lock (`hub/lock`) uses `std::fs::File::try_lock` (stable since Rust 1.89), so no `fs2`/`fd-lock` crate is needed.

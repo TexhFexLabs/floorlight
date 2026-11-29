@@ -37,6 +37,8 @@ serde_json = { workspace = true, features = ["std"] }
 thiserror = { workspace = true, features = ["std"] }
 toml = { workspace = true, features = ["std", "parse", "serde", "display"] }
 ring.workspace = true
+# `.floorlight` bundles (ADR 0031 addendum 10; already in the tree for the SH3D import)
+zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }
 rfd = { workspace = true, optional = true, features = ["xdg-portal"] }
 tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
 tracing = { workspace = true, features = ["std"] }
@@ -49,6 +51,7 @@ winit = { workspace = true, features = ["rwh_06", "x11", "wayland", "wayland-dlo
 
 [dev-dependencies]
 floorlight-testkit.workspace = true
+zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }
 floorlight-render = { workspace = true, features = ["offscreen"] }
 pollster.workspace = true
 dhat.workspace = true

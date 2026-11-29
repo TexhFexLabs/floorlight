@@ -97,6 +97,8 @@ pub struct AppState {
     pair_code: Option<floorlight_ui::panels::devices::ShownCode>,
     /// The hub-wide settings, once the core sent them (admin, P3.1.5).
     hub_settings: Option<floorlight_protocol::HubSettings>,
+    /// The answer to the last `SetHaCredentials`, until the shell shows it.
+    credentials_result: Option<(bool, Option<Box<str>>)>,
     /// Entity → what shows it.
     slots_of: HashMap<EntityRef, Vec<Target>>,
     /// The instances as uploaded (emissive off), by slot.
@@ -257,6 +259,7 @@ impl AppState {
             devices: None,
             pair_code: None,
             hub_settings: None,
+            credentials_result: None,
             slots_of: HashMap::new(),
             base: Vec::new(),
             entity_of_key: HashMap::new(),
@@ -354,6 +357,11 @@ impl AppState {
     /// The hub-wide settings, once the core sent them.
     pub fn hub_settings(&self) -> Option<&floorlight_protocol::HubSettings> {
         self.hub_settings.as_ref()
+    }
+
+    /// The answer to the last `SetHaCredentials`, once.
+    pub fn take_credentials_result(&mut self) -> Option<(bool, Option<Box<str>>)> {
+        self.credentials_result.take()
     }
 
     /// The last pairing code the hub issued for this session.
@@ -724,6 +732,11 @@ impl AppState {
                 }
                 ServerMsg::HubSettings(s) => {
                     self.hub_settings = Some(s);
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::CredentialsResult { ok, error } => {
+                    self.credentials_result = Some((ok, error));
                     changed = true;
                     continue;
                 }

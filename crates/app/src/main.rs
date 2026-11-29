@@ -9,7 +9,7 @@ use floorlight_app::bench::{BenchTiming, BenchWaker, run_bench};
 use floorlight_app::config::{HubConfig, split_settings};
 use floorlight_app::credentials::load_credentials;
 use floorlight_app::house_host::HouseHost;
-use floorlight_app::io_thread::{HubListen, IoConfig, IoParts, IoThread, IoWake};
+use floorlight_app::io_thread::{HostFiles, HubListen, IoConfig, IoParts, IoThread, IoWake};
 use floorlight_app::paths::Paths;
 use floorlight_app::shell::{self, ProxyWaker, Scene, UiState, UserEvent};
 use floorlight_app::state::AppState;
@@ -48,8 +48,36 @@ fn init_logging() {
 fn run(start: Instant) -> Result<(), String> {
     let args = parse_args(std::env::args().skip(1))?;
     let paths = Paths::resolve().map_err(|e| e.to_string())?;
-    if let Some(Cli::HubPair { role }) = args.cli {
-        return floorlight_app::hub_cli::request_code(&paths.hub_dir(), args.port, role);
+    match &args.cli {
+        Some(Cli::HubPair { role }) => {
+            return floorlight_app::hub_cli::request_code(&paths.hub_dir(), args.port, *role);
+        }
+        Some(Cli::Import { file, with_secrets }) => {
+            let hub_cfg = HubConfig::load(&paths.hub_config_file()).map_err(|e| e.to_string())?;
+            let houses = hub_cfg
+                .houses_dir
+                .clone()
+                .unwrap_or_else(|| paths.houses_dir.clone());
+            let credentials = credentials_path(&paths);
+            let hub_toml = paths.hub_config_file();
+            let hub_dir = paths.hub_dir();
+            let report = floorlight_app::import::import_cli(
+                file,
+                *with_secrets,
+                &floorlight_app::import::ImportTargets {
+                    houses_dir: &houses,
+                    config_dir: &paths.config_dir,
+                    hub_dir: &hub_dir,
+                    credentials: &credentials,
+                    hub_toml: &hub_toml,
+                },
+            )?;
+            for line in report {
+                println!("{line}");
+            }
+            return Ok(());
+        }
+        None => {}
     }
     // hub-wide settings live in hub.toml on the core host (P3.1.5)
     let unix_s = floorlight_app::hub_cli::unix_ms() / 1000;
@@ -80,7 +108,7 @@ fn run(start: Instant) -> Result<(), String> {
             local: Some(server),
             hub,
             house: Some(house),
-            settings: Some((paths.hub_config_file(), hub_cfg.clone())),
+            settings: Some(host_files(&paths, hub_cfg.clone())),
         };
         IoThread::spawn_with(cfg.clone(), parts, wake).map_err(|e| e.to_string())
     };
@@ -208,11 +236,23 @@ fn ha_config(
     io_config(ha_url, ca_file, paths)
 }
 
-fn io_config(ha_url: String, ca_file: Option<PathBuf>, paths: &Paths) -> Result<IoConfig, String> {
-    let creds_path = std::env::var_os("FLOORLIGHT_CREDENTIALS")
+/// `credentials.toml`, or `FLOORLIGHT_CREDENTIALS`.
+fn credentials_path(paths: &Paths) -> PathBuf {
+    std::env::var_os("FLOORLIGHT_CREDENTIALS")
         .map(PathBuf::from)
-        .unwrap_or_else(|| paths.credentials_file());
-    let creds = load_credentials(&creds_path).map_err(|e| e.to_string())?;
+        .unwrap_or_else(|| paths.credentials_file())
+}
+
+fn host_files(paths: &Paths, hub: HubConfig) -> HostFiles {
+    HostFiles {
+        hub_toml: paths.hub_config_file(),
+        hub,
+        credentials: credentials_path(paths),
+    }
+}
+
+fn io_config(ha_url: String, ca_file: Option<PathBuf>, paths: &Paths) -> Result<IoConfig, String> {
+    let creds = load_credentials(&credentials_path(paths)).map_err(|e| e.to_string())?;
     Ok(IoConfig {
         ha_url,
         token: creds.ha_token,
@@ -233,6 +273,7 @@ fn bind_hub(
         .or(hub.port)
         .unwrap_or(floorlight_hub::server::HUB_PORT);
     let hub_dir = paths.hub_dir();
+    let lock = floorlight_app::import::hold_hub_lock(&hub_dir)?;
     let mut registry = floorlight_hub::registry::Registry::open(hub_dir.join("devices.toml"))
         .map_err(|e| e.to_string())?;
     let cli_secret = floorlight_app::hub_cli::write_secret(&hub_dir)?;
@@ -263,6 +304,7 @@ fn bind_hub(
         registry,
         cli_secret,
         tls: Some(cert),
+        lock: Some(lock),
     })
 }
 
@@ -279,7 +321,7 @@ fn run_headless_hub(
         local: None,
         hub: Some(bind_hub(args, paths, &hub_cfg)?),
         house: Some(house),
-        settings: Some((paths.hub_config_file(), hub_cfg)),
+        settings: Some(host_files(paths, hub_cfg)),
     };
     let io = IoThread::spawn_with(cfg, parts, IoWake::new()).map_err(|e| e.to_string())?;
     io.join();

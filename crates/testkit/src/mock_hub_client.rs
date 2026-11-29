@@ -30,7 +30,20 @@ pub struct MockHubClient {
 impl MockHubClient {
     /// Connects to `ws://host:port/ws`, with `Authorization: Bearer <token>` if given.
     pub fn connect(url: &str, token: Option<&str>) -> Result<Self, String> {
+        Self::connect_with(url, token, &[])
+    }
+
+    /// [`connect`](Self::connect) with extra request headers (a proxy's `X-Forwarded-*`).
+    pub fn connect_with(
+        url: &str,
+        token: Option<&str>,
+        headers: &[(&'static str, &str)],
+    ) -> Result<Self, String> {
         let mut req = url.into_client_request().map_err(|e| e.to_string())?;
+        for (k, v) in headers {
+            let v = HeaderValue::from_str(v).map_err(|e| e.to_string())?;
+            req.headers_mut().insert(*k, v);
+        }
         if let Some(t) = token {
             let v = HeaderValue::from_str(&format!("Bearer {t}")).map_err(|e| e.to_string())?;
             req.headers_mut().insert("authorization", v);

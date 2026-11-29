@@ -989,6 +989,7 @@ dependencies = [
  "tracing-subscriber",
  "wgpu",
  "winit",
+ "zip",
 ]
 
 [[package]]

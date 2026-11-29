@@ -61,8 +61,15 @@ pub struct IoParts {
     pub hub: Option<HubListen>,
     /// The house file this core host owns.
     pub house: Option<HouseHost>,
-    /// `hub.toml` and its content (hub-wide settings, P3.1.5).
-    pub settings: Option<(PathBuf, HubConfig)>,
+    /// The core host's settings files.
+    pub settings: Option<HostFiles>,
+}
+
+/// `hub.toml` with its content, and `credentials.toml` (P3.1.5, P3.1.6).
+pub struct HostFiles {
+    pub hub_toml: PathBuf,
+    pub hub: HubConfig,
+    pub credentials: PathBuf,
 }
 
 /// The hub server the I/O thread runs next to the core (`hub`, `hub+app`).
@@ -75,6 +82,8 @@ pub struct HubListen {
     pub cli_secret: String,
     /// TLS on the hub port; `None` serves plain HTTP only.
     pub tls: Option<floorlight_hub::server::HubCert>,
+    /// `hub/lock`, held while the hub runs (`floorlight import` refuses meanwhile).
+    pub lock: Option<std::fs::File>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -218,8 +227,10 @@ struct Io {
     has_ui: bool,
     hub_rx: Option<mpsc::Receiver<HubEvent>>,
     registry: Option<Registry>,
+    /// `hub/lock` while the hub runs.
+    hub_lock: Option<std::fs::File>,
     house: Option<HouseHost>,
-    settings: Option<(PathBuf, HubConfig)>,
+    settings: Option<HostFiles>,
     /// Kept to rebuild the HA client when the URL changes.
     token: Token,
     jitter_seed: u64,
@@ -268,6 +279,7 @@ impl Io {
             has_ui,
             hub_rx: None,
             registry: None,
+            hub_lock: None,
             house,
             socket: None,
             open_at_ms: None,
@@ -283,6 +295,8 @@ impl Io {
         if let Some(hub) = hub {
             let (handle, rx) = server::channel();
             self.hub_rx = Some(rx);
+            // held until the I/O thread ends
+            self.hub_lock = hub.lock;
             let mut registry = hub.registry;
             registry.set_fingerprint(hub.tls.as_ref().map(|c| c.fingerprint()));
             self.registry = Some(registry);
@@ -382,11 +396,13 @@ impl Io {
             HubEvent::Open {
                 role,
                 device,
+                transport,
                 outlet,
                 reply,
             } => {
                 let s = self.fanout.open(role, Lane::Remote(Box::new(outlet)));
                 self.fanout.bind_device(s, device);
+                self.fanout.set_transport(s, transport);
                 tracing::info!(
                     session = s.0,
                     device = device.0,
@@ -460,8 +476,17 @@ impl Io {
     /// Hub-wide settings (`hub.toml`), never with the token.
     fn hub_settings(&mut self, s: SessionId, change: Option<HubSettings>) {
         let has_token = !self.token.expose().is_empty();
-        let Some((path, cfg)) = self.settings.as_mut() else {
-            let reply = HubConfig::default().settings(has_token);
+        let allowed = self
+            .fanout
+            .transport(s)
+            .is_some_and(|t| t.credentials_allowed());
+        let Some(HostFiles {
+            hub_toml: path,
+            hub: cfg,
+            ..
+        }) = self.settings.as_mut()
+        else {
+            let reply = HubConfig::default().settings(has_token, allowed);
             self.fanout
                 .send_to(s, ServerMsg::HubSettings(reply), &self.core);
             return;
@@ -480,11 +505,54 @@ impl Io {
                 Err(e) => tracing::warn!(error = %e, "hub settings refused"),
             }
         }
-        let reply = cfg.settings(has_token);
+        let reply = cfg.settings(has_token, allowed);
         self.fanout
             .send_to(s, ServerMsg::HubSettings(reply), &self.core);
         if let Some(url) = restart {
             self.restart_ha(url);
+        }
+    }
+
+    /// `SetHaCredentials`: only over TLS or from the hub machine itself (ADR 0009). The
+    /// token goes to `credentials.toml` (0600), the URL to `hub.toml`; then HA restarts.
+    fn set_credentials(&mut self, s: SessionId, url: &str, token: &str) {
+        let allowed = self
+            .fanout
+            .transport(s)
+            .is_some_and(|t| t.credentials_allowed());
+        let result = if !allowed {
+            Err("insecure-transport")
+        } else if crate::args::validate_ha_url(url.trim()).is_err() || token.trim().is_empty() {
+            Err("invalid-url")
+        } else {
+            match self.settings.as_mut() {
+                None => Err("write-failed"),
+                Some(files) => {
+                    let saved = crate::credentials::save_ha_token(&files.credentials, token.trim())
+                        .map_err(|e| e.to_string())
+                        .and_then(|()| {
+                            files.hub.ha_url = Some(url.trim().into());
+                            files.hub.save(&files.hub_toml).map_err(|e| e.to_string())
+                        });
+                    saved.map_err(|e| {
+                        tracing::error!(error = %e, "cannot store the HA credentials");
+                        "write-failed"
+                    })
+                }
+            }
+        };
+        let ok = result.is_ok();
+        if let Err(code) = result {
+            tracing::warn!(code, "HA credentials refused");
+        }
+        let reply = ServerMsg::CredentialsResult {
+            ok,
+            error: result.err().map(Into::into),
+        };
+        self.fanout.send_to(s, reply, &self.core);
+        if ok {
+            self.token = Token::new(token.trim());
+            self.restart_ha(url.trim().to_string());
         }
     }
 
@@ -514,6 +582,9 @@ impl Io {
         match req {
             AdminRequest::GetHubSettings => return self.hub_settings(s, None),
             AdminRequest::SetHubSettings(new) => return self.hub_settings(s, Some(new)),
+            AdminRequest::SetHaCredentials { url, token } => {
+                return self.set_credentials(s, &url, &token.0);
+            }
             _ => {}
         }
         let (reply, revoked) = match self.registry.as_mut() {

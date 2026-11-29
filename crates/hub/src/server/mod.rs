@@ -12,6 +12,7 @@ mod http;
 pub mod listener;
 pub mod tls;
 
+pub use crate::fanout::Transport;
 pub use http::SECRET_HEADER;
 pub use listener::ConnInfo;
 pub use tls::HubCert;
@@ -59,6 +60,7 @@ pub enum HubEvent {
     Open {
         role: Role,
         device: DeviceId,
+        transport: Transport,
         outlet: RemoteOutlet,
         reply: oneshot::Sender<SessionId>,
     },
@@ -185,6 +187,28 @@ fn header_has(headers: &HeaderMap, name: header::HeaderName, token: &str) -> boo
         .any(|t| t.trim().eq_ignore_ascii_case(token))
 }
 
+impl Transport {
+    /// How a request reached the hub (review focus 3):
+    /// - `secure`: TLS on this connection, or a loopback peer (a proxy on the hub
+    ///   machine) that says `X-Forwarded-Proto: https`;
+    /// - `local`: a loopback peer **without** `X-Forwarded-For` (not proxied).
+    ///
+    /// Forwarding headers from any other peer are ignored: anyone can send them.
+    pub fn of(tls: bool, peer: std::net::IpAddr, headers: &HeaderMap) -> Self {
+        let loopback = peer.is_loopback()
+            || matches!(peer, std::net::IpAddr::V6(v6) if v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()));
+        let forwarded = headers.contains_key("x-forwarded-for");
+        let proxied_https = headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("https"));
+        Self {
+            secure: tls || (loopback && proxied_https),
+            local: loopback && !forwarded,
+        }
+    }
+}
+
 /// The token from `Authorization: Bearer <token>`.
 fn bearer(headers: &HeaderMap) -> Option<&str> {
     let v = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
@@ -195,8 +219,13 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .filter(|t| !t.is_empty())
 }
 
-async fn ws_upgrade(State(st): State<AppState>, mut req: Request) -> Response {
+async fn ws_upgrade(
+    State(st): State<AppState>,
+    axum::Extension(conn): axum::Extension<ConnInfo>,
+    mut req: Request,
+) -> Response {
     let headers = req.headers();
+    let transport = Transport::of(conn.tls, conn.peer.ip(), headers);
     let key = match headers.get(header::SEC_WEBSOCKET_KEY) {
         Some(k)
             if header_has(headers, header::UPGRADE, "websocket")
@@ -230,7 +259,7 @@ async fn ws_upgrade(State(st): State<AppState>, mut req: Request) -> Response {
                     Some(config),
                 )
                 .await;
-                run_session(ws, role, device, hub).await;
+                run_session(ws, role, device, transport, hub).await;
             }
             Err(e) => tracing::debug!(error = %e, "WebSocket upgrade failed"),
         }
@@ -265,8 +294,13 @@ fn decode_frame(bytes: &[u8]) -> Option<ClientMsg> {
     Some(msg)
 }
 
-async fn run_session<S>(ws: WebSocketStream<S>, role: Role, device: DeviceId, hub: HubHandle)
-where
+async fn run_session<S>(
+    ws: WebSocketStream<S>,
+    role: Role,
+    device: DeviceId,
+    transport: Transport,
+    hub: HubHandle,
+) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     let (out_tx, mut out_rx) = mpsc::channel(SESSION_QUEUE);
@@ -274,6 +308,7 @@ where
     let open = HubEvent::Open {
         role,
         device,
+        transport,
         outlet: RemoteOutlet(out_tx),
         reply,
     };
