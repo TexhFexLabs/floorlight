@@ -213,6 +213,14 @@ impl DeviceStore {
         }
     }
 
+    /// The device's last-seen time (in memory).
+    pub fn last_seen(&self, id: DeviceId) -> Option<u64> {
+        self.devices
+            .iter()
+            .find(|(d, _, _)| d.id == id.0)
+            .map(|(d, _, _)| d.last_seen_ms)
+    }
+
     pub fn list(&self) -> Vec<DeviceInfo> {
         self.devices
             .iter()

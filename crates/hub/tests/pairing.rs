@@ -177,6 +177,43 @@ fn device_ids_are_never_reused() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Review M9: every WebSocket connect and every page load authenticates; the last-seen
+/// time reaches the disk at most every 10 minutes per device (SD cards, slow storage).
+#[test]
+fn last_seen_is_written_at_most_every_ten_minutes() {
+    use floorlight_hub::registry::{LAST_SEEN_WRITE_MS, Registry};
+    let dir = temp_dir("seen");
+    let path = dir.join("devices.toml");
+    let mut r = Registry::open(path.clone()).unwrap();
+    let code = r.issue(Role::Viewer, 0);
+    let res = r.pair(&req(&code.code), &[0; 32], 0).unwrap();
+    let on_disk = || {
+        let s = DeviceStore::load(&path).unwrap();
+        s.list()[0].last_seen_ms
+    };
+    let t1 = LAST_SEEN_WRITE_MS + 1;
+    assert!(r.authenticate(&res.token, t1).is_some());
+    assert_eq!(on_disk(), t1, "the first visit after a while is written");
+    assert!(r.authenticate(&res.token, t1 + 30_000).is_some());
+    assert_eq!(on_disk(), t1, "a visit a moment later is not");
+    let list = devices(&mut r);
+    assert_eq!(list[0].last_seen_ms, t1 + 30_000, "but it is shown");
+    let t2 = t1 + LAST_SEEN_WRITE_MS;
+    assert!(r.authenticate(&res.token, t2).is_some());
+    assert_eq!(on_disk(), t2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn devices(r: &mut floorlight_hub::registry::Registry) -> Vec<floorlight_protocol::DeviceInfo> {
+    match r
+        .admin(floorlight_hub::fanout::AdminRequest::ListDevices, 0)
+        .0
+    {
+        floorlight_protocol::ServerMsg::Devices(l) => l,
+        other => panic!("{other:?}"),
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn store_refuses_loose_permissions() {
