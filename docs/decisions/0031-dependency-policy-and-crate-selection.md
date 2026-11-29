@@ -121,3 +121,22 @@ Decided by Claude on the owner's delegation. No new crate enters `Cargo.lock`.
 | `ring` 0.17 (pinned `=0.17.14`, the version rustls already pulls in) | `floorlight-app` | SHA-256 and the system random generator for the salted touch-editor PIN hash (`sha256$<salt>$<hash>` in `config.toml`). | `default-features = false` |
 
 Rejected: `sha2` + `getrandom` (two crates for what `ring` in the tree already does). A memory-hard hash (argon2) was considered and rejected: the PIN is a local convenience lock on a device that is already paired as `admin` (ADR 0015), not a credential, and argon2 would add a new crate.
+
+## Addendum 7 (2026-11-29, P2.4.1) [C]
+Decided by Claude on the owner's delegation. Both crates are listed in SPEC §14 for the Sweet Home 3D import; this addendum records the pins and features.
+
+| Crate | Used by | Why | Features |
+|---|---|---|---|
+| `zip` 9 (pinned `=9.9.0`, MSRV 1.89) | `floorlight-house`, feature `import-sh3d` (native only); dev-dependency for the test fixture | `.sh3` files are zip archives | `default-features = false`, `deflate-flate2-zlib-rs` (inflate in pure Rust; no AES, bzip2, lzma, zstd or time) |
+| `roxmltree` 0.21 (pinned `=0.21.2`) | `floorlight-house`, feature `import-sh3d` | reads `Home.xml` (read-only DOM, no unsafe) | `default-features = false`, `std` |
+
+New in `Cargo.lock`: `zip`, `roxmltree`, and zip's own dependencies `typed-path`, `constant_time_eq`, `zeroize_derive` and `nix` (Unix file modes); `flate2`, `zlib-rs` and `crc32fast` were already in the tree. All pass `cargo deny`. The test fixture is written into an in-memory zip by the tests themselves, so no binary file is checked in.
+
+## Addendum 8 (2026-11-29, P2.4.2) [C]
+Decided by Claude on the owner's delegation.
+
+| Crate | Used by | Why | Features |
+|---|---|---|---|
+| `rfd` 0.18 (pinned `=0.18.0`, MSRV 1.92) | `floorlight-app`, feature `file-dialog` (default on) | the native "open file" dialog for imports on the desktop (macOS: NSOpenPanel; Linux: the XDG desktop portal over D-Bus, so no GTK is linked) | `default-features = false`, `xdg-portal` |
+
+New in `Cargo.lock`: `rfd` and, for macOS, `objc2-uniform-type-identifiers`. On Linux it adds nothing else (`libc`, `percent-encoding`, `pollster`, `raw-window-handle` are already in the tree); on macOS it otherwise uses the `objc2` crates winit already brings. Kiosk mode (`--kiosk`) and builds without `file-dialog` use an in-app browser confined to `/media` and `/run/media` instead. Rejected: `rfd`'s default `wayland` feature (not needed for the portal) and `gtk3` (links GTK).

@@ -117,3 +117,7 @@ view-exploded = Exploded
 views-title = Views
 views-save = Save view
 views-home = Home view of this floor
+import-button = Import …
+import-title = Import a Sweet Home 3D file
+import-empty = No .sh3 files here. Plug in a USB stick.
+import-report = Imported { $walls } walls, { $openings } doors and windows, { $rooms } rooms and { $objects } objects; { $skipped } items skipped. Save with Ctrl/Cmd+S.

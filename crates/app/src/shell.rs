@@ -120,6 +120,18 @@ pub struct UiState {
     pub exploded: bool,
     /// A saved view picked in the viewer this frame.
     pub view_choice: Option<usize>,
+    /// Kiosk mode: imports use the in-app file browser.
+    pub kiosk: bool,
+    /// Open the editor at start (the house was just imported and is not saved yet).
+    pub start_in_editor: bool,
+    /// "Import …" was clicked this frame.
+    pub import_request: bool,
+    /// The open kiosk file browser.
+    pub file_browser: Option<crate::file_browser::FileBrowser>,
+    /// A file picked in the browser this frame.
+    pub import_chosen: Option<std::path::PathBuf>,
+    /// A short message with text, shown until the given time.
+    pub notice_text: Option<(String, Instant)>,
     /// The "save view" prompt: name and whether it becomes the floor's home view.
     pub view_save: Option<(String, bool)>,
     /// The prompt was confirmed this frame.
@@ -145,6 +157,12 @@ impl UiState {
             wall_mode: floorlight_render::views::WallMode::Auto,
             exploded: false,
             view_choice: None,
+            kiosk: false,
+            start_in_editor: false,
+            import_request: false,
+            file_browser: None,
+            import_chosen: None,
+            notice_text: None,
             view_save: None,
             view_save_done: None,
             hud: DebugHud::default(),
@@ -346,6 +364,13 @@ impl Shell {
             },
         });
         self.request_redraw();
+        if std::mem::take(&mut self.ui.start_in_editor) {
+            let vp =
+                Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32) / self.scale as f32;
+            let mut e = Editor::new(&self.scene.house, vp);
+            e.dirty = true;
+            self.editor = Some(e);
+        }
         Ok(())
     }
 
@@ -506,6 +531,12 @@ impl Shell {
             .unwrap_or_default();
         for cmd in pending {
             self.apply_edit(cmd);
+        }
+        if std::mem::take(&mut self.ui.import_request) {
+            self.pick_import();
+        }
+        if let Some(path) = self.ui.import_chosen.take() {
+            self.import_house(&path);
         }
         if let Some(i) = self.ui.view_choice.take()
             && let Some(v) = self.scene.house.views.get(i)
@@ -681,6 +712,69 @@ impl Shell {
             }
             _ => false,
         }
+    }
+
+    /// "Import …": the native dialog on the desktop, the confined browser in kiosk mode.
+    fn pick_import(&mut self) {
+        #[cfg(feature = "file-dialog")]
+        if !self.ui.kiosk {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("Sweet Home 3D", &["sh3", "SH3"])
+                .pick_file()
+            {
+                self.import_house(&path);
+            }
+            return;
+        }
+        let roots = crate::file_browser::KIOSK_ROOTS
+            .iter()
+            .map(std::path::PathBuf::from)
+            .collect();
+        self.ui.file_browser = Some(crate::file_browser::FileBrowser::new(roots, &["sh3"]));
+        self.request_redraw();
+    }
+
+    /// Replaces the house with an imported one, opens it in the editor (unsaved) and shows
+    /// the import report.
+    fn import_house(&mut self, path: &std::path::Path) {
+        match crate::import::import_file(path) {
+            Ok(imp) => {
+                let houses = self.scene.path.parent().map_or_else(
+                    || std::path::PathBuf::from("."),
+                    std::path::Path::to_path_buf,
+                );
+                self.scene.path = crate::import::new_house_path(&houses, path);
+                self.scene.house = imp.house;
+                self.geometry.invalidate_all();
+                self.rebuild_scene(&[]);
+                let vp = Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32)
+                    / self.scale as f32;
+                let mut e = Editor::new(&self.scene.house, vp);
+                e.dirty = true;
+                self.editor = Some(e);
+                let r = &imp.report;
+                let skipped: u32 = r.skipped.values().sum();
+                let mut args = floorlight_ui::FluentArgs::new();
+                args.set("walls", r.walls);
+                args.set("openings", r.openings);
+                args.set("rooms", r.rooms);
+                args.set("objects", r.objects);
+                args.set("skipped", skipped);
+                let text = self
+                    .ui
+                    .i18n
+                    .t_args("import-report", Some(&args))
+                    .into_owned();
+                tracing::info!(report = ?imp.report, path = %path.display(), "house imported");
+                self.ui.notice_text = Some((text, Instant::now() + Duration::from_secs(6)));
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "import failed");
+                self.ui.notice_text =
+                    Some((e.to_string(), Instant::now() + Duration::from_secs(6)));
+            }
+        }
+        self.request_redraw();
     }
 
     /// Acts on what the touch widgets asked for.
@@ -1247,9 +1341,10 @@ fn editor_gesture(
 
 /// The editor's top bar: tools, mode, the wall thickness and the last error. Returns
 /// whether "Touch PIN" was clicked.
-fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> (bool, bool) {
+fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> (bool, bool, bool) {
     let mut touch_pin = false;
     let mut save_view = false;
+    let mut import = false;
     let full = e.scope == floorlight_ui::editor::EditorScope::Full;
     egui::Panel::top("editor-bar").show(root, |ui| {
         ui.horizontal(|ui| {
@@ -1271,6 +1366,7 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> (bool, bool) 
             ui.selectable_value(&mut e.tool, Tool::Object, i18n.t("editor-tool-object"));
             ui.toggle_value(&mut e.floors_open, i18n.t("floors-title"));
             touch_pin = ui.button(i18n.t("editor-touch-pin")).clicked();
+            import = ui.button(i18n.t("import-button")).clicked();
             if e.view == EditorView::Preview3d && ui.button(i18n.t("views-save")).clicked() {
                 save_view = true;
             }
@@ -1301,7 +1397,7 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> (bool, bool) 
             }
         });
     });
-    (touch_pin, save_view)
+    (touch_pin, save_view, import)
 }
 
 /// egui never repaints by itself more often than this while idle (a tooltip fade, say).
@@ -1340,7 +1436,8 @@ fn draw_egui(
         connection_banner(root, &ui.i18n, connection);
         if let Some(e) = editor.as_mut() {
             let vp = root.max_rect().size();
-            let (touch_pin, save_view) = editor_bar(root, &ui.i18n, e);
+            let (touch_pin, save_view, import) = editor_bar(root, &ui.i18n, e);
+            ui.import_request |= import;
             if touch_pin {
                 ui.pin_setup = Some(String::new());
             }
@@ -1401,6 +1498,29 @@ fn draw_egui(
         if let Some(entry) = &mut ui.pin_setup {
             ui.touch_request =
                 crate::touch_ui::pin_setup(root.ctx(), &ui.i18n, entry).or(ui.touch_request.take());
+        }
+        if let Some(fb) = &mut ui.file_browser {
+            let mut open = true;
+            ui.import_chosen = fb.show(root.ctx(), &ui.i18n, &mut open);
+            if !open || ui.import_chosen.is_some() {
+                ui.file_browser = None;
+            }
+        }
+        if let Some((text, until)) = &ui.notice_text {
+            let now = Instant::now();
+            if now < *until {
+                egui::Area::new(egui::Id::unique("notice-text"))
+                    .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 96.0))
+                    .order(egui::Order::Tooltip)
+                    .show(root.ctx(), |area| {
+                        egui::Frame::popup(area.style()).show(area, |area| {
+                            area.label(text.as_str());
+                        });
+                    });
+                root.ctx().request_repaint_after(*until - now);
+            } else {
+                ui.notice_text = None;
+            }
         }
         if let Some((key, until)) = ui.notice {
             let now = Instant::now();

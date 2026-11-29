@@ -29,6 +29,10 @@ pub struct Args {
     pub ca_file: Option<PathBuf>,
     /// Offer the PIN-protected touch editor (move objects, assign entities).
     pub touch_editor: bool,
+    /// Import this file (e.g. a Sweet Home 3D `.sh3`) as a new house at start.
+    pub import: Option<PathBuf>,
+    /// Kiosk mode: imports use the in-app browser on `/media` (P6.3.2 extends it).
+    pub kiosk: bool,
 }
 
 /// `ws://` or `wss://`, the only schemes the HA WebSocket API uses.
@@ -44,7 +48,7 @@ pub fn validate_ha_url(url: &str) -> Result<(), String> {
 
 pub const USAGE: &str = "usage: floorlight [--house <file.ron>] [--ha-url <ws(s)://host:port/api/websocket>] \
 [--role standalone] [--bench idle|orbit|toggle|startup] [--size <W>x<H>] [--ca-file <ca.pem>] \
-[--touch-editor]";
+[--touch-editor] [--import <file.sh3>] [--kiosk]";
 
 /// Parses `1920x1080`.
 pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
@@ -98,6 +102,8 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--ca-file" => args.ca_file = Some(PathBuf::from(value("--ca-file")?)),
             "--size" => args.size = Some(parse_size(&value("--size")?)?),
             "--touch-editor" => args.touch_editor = true,
+            "--import" => args.import = Some(PathBuf::from(value("--import")?)),
+            "--kiosk" => args.kiosk = true,
             "-h" | "--help" => return Err(USAGE.to_string()),
             other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
         }
@@ -108,6 +114,23 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_and_kiosk_flags() {
+        let a = parse_args(
+            ["--import", "/media/usb/home.sh3", "--kiosk"]
+                .map(String::from)
+                .into_iter(),
+        )
+        .unwrap();
+        assert_eq!(
+            a.import.as_deref(),
+            Some(std::path::Path::new("/media/usb/home.sh3"))
+        );
+        assert!(a.kiosk);
+        let a = parse_args(std::iter::empty()).unwrap();
+        assert!(a.import.is_none() && !a.kiosk);
+    }
 
     #[test]
     fn touch_editor_flag() {
