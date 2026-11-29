@@ -240,3 +240,6 @@ settings-quality-low = Low
 settings-quality-medium = Medium
 settings-quality-high = High
 hud-quality = Quality
+
+# sensor objects (P5.F.2)
+sensor-no-history = No history yet

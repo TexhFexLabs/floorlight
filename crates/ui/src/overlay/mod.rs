@@ -13,6 +13,7 @@ pub mod format;
 pub mod layout;
 pub mod media;
 pub mod room;
+pub mod sensor;
 pub mod server;
 pub mod station;
 
@@ -231,6 +232,29 @@ impl OverlaySet {
                     o.id.clone(),
                     b.clone(),
                     profiles.clone(),
+                )));
+            }
+        }
+        // value badges above bound sensor objects (phase 6 plan, Task 5.F.2)
+        for (fi, f) in house.floors.iter().enumerate() {
+            for o in &f.objects {
+                let floorlight_house::ObjectKind::Sensor(
+                    floorlight_house::SensorKind::Climate | floorlight_house::SensorKind::Generic,
+                ) = &o.kind
+                else {
+                    continue;
+                };
+                let Some(e) = &o.entity else { continue };
+                let e = e.to_ref();
+                if e.domain() != "sensor" {
+                    continue;
+                }
+                let top = f.elevation + o.pos.2 + o.size.2 + MEDIA_CARD_LIFT_M;
+                widgets.push(Box::new(sensor::SensorBadge::new(
+                    Vec3::new(o.pos.0, o.pos.1, top),
+                    fi,
+                    o.id.clone(),
+                    e,
                 )));
             }
         }

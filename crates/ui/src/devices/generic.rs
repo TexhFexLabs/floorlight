@@ -33,8 +33,38 @@ impl DeviceKind for Generic {
     }
 
     fn panel(&self, ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) -> Vec<Command> {
-        state_line(ui, ctx);
+        if ctx.id.domain() == "sensor" && crate::overlay::format::numeric(ctx.state).is_some() {
+            sensor_panel(ui, ctx);
+        } else {
+            state_line(ui, ctx);
+        }
         Vec::new()
+    }
+}
+
+/// A numeric sensor's panel (phase 6 plan, Task 5.F.2): the value in large type, then
+/// its 24 h chart from the client's history mirror.
+fn sensor_panel(ui: &mut egui::Ui, ctx: &PanelCtx<'_>) {
+    use crate::overlay::format::{format_value, kind_of};
+    let mut text = String::new();
+    format_value(&mut text, ctx.state, kind_of(ctx.state), ctx.i18n.lang());
+    ui.label(egui::RichText::new(text).size(28.0).strong());
+    ui.add_space(8.0);
+    let empty = ctx.i18n.t("sensor-no-history");
+    match ctx.replica {
+        Some(r) => crate::dashboard::chart::draw_detail_chart(
+            ui,
+            ctx.id,
+            r.history(),
+            None,
+            None,
+            ui.visuals().selection.bg_fill,
+            ctx.i18n.lang(),
+            &empty,
+        ),
+        None => {
+            ui.label(empty.as_ref());
+        }
     }
 }
 

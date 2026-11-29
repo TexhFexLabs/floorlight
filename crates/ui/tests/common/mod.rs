@@ -158,3 +158,32 @@ fn collect(shape: &egui::Shape, out: &mut Vec<String>) {
         _ => {}
     }
 }
+
+/// `minimal.ron` with extra object lines added to the ground floor.
+pub fn house_with_objects(extra: &str) -> House {
+    let src = include_str!("../../../../examples/houses/minimal.ron").replace(
+        "                Object(id: \"sofa\"",
+        &format!("{extra}\n                Object(id: \"sofa\""),
+    );
+    floorlight_house::from_ron_str(&src).unwrap()
+}
+
+/// A primary click at `pos`: press in one UI pass, release in the next (as a real
+/// mouse does).
+pub fn click(shell: &mut Shell, host: &mut FakeHost, pos: egui::Pos2, now_ms: u64) {
+    for pressed in [true, false] {
+        host.events.push(egui::Event::PointerMoved(pos));
+        host.events.push(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        });
+        shell.ui_pass_for_test(now_ms, host);
+    }
+}
+
+/// Every message the shell sent to the core so far.
+pub fn drain(server: &ServerEnd) -> Vec<floorlight_protocol::ClientMsg> {
+    std::iter::from_fn(|| server.try_recv()).collect()
+}

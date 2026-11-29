@@ -251,6 +251,8 @@ pub struct Shell {
     /// A frame is wanted; the host is asked once per entry point.
     redraw: bool,
     route: PointerRoute,
+    /// The object whose panel asked for history last (P5.F.2).
+    history_panel: Option<floorlight_house::ObjectId>,
     palette: Palette,
     /// The house's overlays (P4.1.1), rebuilt with the scene.
     overlays: OverlaySet,
@@ -303,6 +305,7 @@ impl Shell {
             save_queue: None,
             redraw: false,
             route: PointerRoute::default(),
+            history_panel: None,
             palette: Palette::blueprint_dark_placeholder(),
             overlays: OverlaySet::default(),
             overlay_memory: OverlayMemory::default(),
@@ -750,6 +753,7 @@ impl Shell {
         }
         self.state
             .panel_shown(self.ui.panel.as_ref().map(|p| &p.object));
+        self.request_panel_history();
         let pending: Vec<_> = self
             .editor
             .as_mut()
@@ -909,6 +913,36 @@ impl Shell {
             host,
         );
         full
+    }
+
+    /// Asks the core host once for the 24 h history of a sensor whose panel just opened
+    /// (phase 6 plan, Task 5.F.2).
+    fn request_panel_history(&mut self) {
+        let open = self.ui.panel.as_ref().map(|p| p.object.clone());
+        if open == self.history_panel {
+            return;
+        }
+        self.history_panel = open;
+        let Some(id) = &self.history_panel else {
+            return;
+        };
+        let entity = self
+            .scene
+            .house
+            .floors
+            .iter()
+            .flat_map(|f| &f.objects)
+            .find(|o| &o.id == id)
+            .and_then(|o| o.entity.as_ref())
+            .map(floorlight_house::Entity::to_ref)
+            .filter(|e| e.domain() == "sensor");
+        if let Some(e) = entity
+            && let Err(err) = self
+                .client
+                .send(ClientMsg::GetHistory { entities: vec![e] })
+        {
+            tracing::warn!(error = %err, "history request could not be queued");
+        }
     }
 
     /// Sends the commands of controls on overlays, opens the panel an overlay asked for
