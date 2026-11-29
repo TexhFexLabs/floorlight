@@ -101,5 +101,10 @@ fn idle_live_draws_at_most_one_frame_per_second() {
         report.frames_per_s, report.cpu_percent
     );
     assert!(frames <= 5, "{frames} frames in 5 s");
+    // the live sensor's badge is visible: its changes do draw
+    assert!(
+        frames >= 2,
+        "the visible badge refreshed only {frames} times"
+    );
     assert!(report.frames_per_s.unwrap() <= 1.0 + 1e-3);
 }

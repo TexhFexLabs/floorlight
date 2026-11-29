@@ -12,6 +12,8 @@ pub const MAX_RESULTS: usize = 50;
 pub enum Target {
     Object(ObjectKind),
     OpeningContact,
+    /// A room's climate sensor (P4.1.3): numeric sensors only.
+    Climate,
 }
 
 /// The domains a target accepts.
@@ -29,6 +31,7 @@ pub fn accepts(target: &Target) -> Box<dyn Fn(&str) -> bool> {
         Target::Object(ObjectKind::Sensor(SensorKind::Contact)) | Target::OpeningContact => {
             Box::new(|d| d == "binary_sensor")
         }
+        Target::Climate => Box::new(|d| d == "sensor"),
         Target::Object(ObjectKind::Sensor(_)) => {
             Box::new(|d| d == "sensor" || d == "binary_sensor")
         }

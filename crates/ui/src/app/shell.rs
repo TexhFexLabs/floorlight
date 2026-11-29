@@ -1779,6 +1779,7 @@ fn draw_egui(
                 }
             }
             e.show_room_prompt(root.ctx(), &ui.i18n);
+            e.show_room_form(root.ctx(), &ui.i18n, house);
             e.show_opening_form(root.ctx(), &ui.i18n, house);
             e.show_floors(root.ctx(), &ui.i18n, house);
             e.show_library(root.ctx(), &ui.i18n);

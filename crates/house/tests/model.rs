@@ -237,3 +237,44 @@ fn object_ids_are_unique_across_floors() {
         "{err}"
     );
 }
+
+/// Plan Task 4.1.3: the new optional room climate fields change no existing file.
+#[test]
+fn schema1_files_without_phase4_fields_load() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/houses");
+    let mut n = 0;
+    for e in std::fs::read_dir(dir).unwrap() {
+        let path = e.unwrap().path();
+        if path.extension().is_some_and(|x| x == "ron") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let h = from_ron_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            // no new keys are written for a house without the new fields
+            let out = to_ron_string(&h);
+            assert!(
+                !out.contains("co2:") && !out.contains("values:"),
+                "{} gains phase 4 keys",
+                path.display()
+            );
+            assert_eq!(from_ron_str(&out).unwrap(), h);
+            n += 1;
+        }
+    }
+    assert!(n >= 3);
+}
+
+#[test]
+fn room_climate_roundtrips() {
+    let text = with(|h| {
+        h.floors[0].rooms[0].climate = Some(RoomClimate {
+            temperature: Some(Entity("sensor.t".into())),
+            humidity: None,
+            co2: Some(Entity("sensor.co2".into())),
+            values: vec![Entity("sensor.power".into())],
+        });
+    });
+    let back = from_ron_str(&text).unwrap();
+    let c = back.floors[0].rooms[0].climate.as_ref().unwrap();
+    assert_eq!(c.co2.as_ref().unwrap().0.as_ref(), "sensor.co2");
+    assert_eq!(c.values.len(), 1);
+    assert_eq!(to_ron_string(&back), text);
+}

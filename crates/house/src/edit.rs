@@ -147,6 +147,18 @@ pub const NEW_FLOOR_HEIGHT: f32 = 2.60;
 pub enum EntityTarget {
     Object(ObjectId),
     OpeningContact(WallId, OpeningId),
+    /// One of a room's climate sensors (P4.1.3).
+    RoomClimate(RoomId, ClimateSlot),
+}
+
+/// Which sensor of a room's climate binding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClimateSlot {
+    Temperature,
+    Humidity,
+    Co2,
+    /// The `n`-th generic value; an index past the end appends.
+    Value(usize),
 }
 
 /// Changes to an opening; `None` keeps a field. `contact: Some(None)` removes the contact.
@@ -621,6 +633,30 @@ impl EditCommand {
                     EntityTarget::Object(id) => object_mut(f, id)?.entity = entity.clone(),
                     EntityTarget::OpeningContact(w, o) => {
                         opening_mut(wall_mut(f, w)?, o)?.contact = entity.clone();
+                    }
+                    EntityTarget::RoomClimate(room, slot) => {
+                        let r = f
+                            .rooms
+                            .iter_mut()
+                            .find(|r| &r.id == room)
+                            .ok_or_else(|| not_found(room))?;
+                        let c = r.climate.get_or_insert_with(Default::default);
+                        match slot {
+                            ClimateSlot::Temperature => c.temperature = entity.clone(),
+                            ClimateSlot::Humidity => c.humidity = entity.clone(),
+                            ClimateSlot::Co2 => c.co2 = entity.clone(),
+                            ClimateSlot::Value(i) => match (entity, *i < c.values.len()) {
+                                (Some(e), true) => c.values[*i] = e.clone(),
+                                (Some(e), false) => c.values.push(e.clone()),
+                                (None, true) => {
+                                    c.values.remove(*i);
+                                }
+                                (None, false) => {}
+                            },
+                        }
+                        if c.is_empty() {
+                            r.climate = None;
+                        }
                     }
                 }
             }

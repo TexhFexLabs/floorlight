@@ -7,7 +7,10 @@
 //! the lower priority one of two overlapping overlays, with a hysteresis against flicker.
 //! [`draw_overlays`] then paints the placements with egui.
 
+pub mod climate;
+pub mod format;
 pub mod layout;
+pub mod room;
 
 use std::collections::HashMap;
 
@@ -24,6 +27,11 @@ use crate::{DeviceRegistry, I18n};
 
 /// Overlays farther than this from the camera are hidden (plan D5).
 pub const OVERLAY_MAX_DIST_M: f32 = 30.0;
+
+/// Room labels float this far above their floor.
+pub const ROOM_LABEL_LIFT_M: f32 = 0.05;
+/// Climate badges float this far above their floor.
+pub const CLIMATE_BADGE_LIFT_M: f32 = 0.25;
 
 /// Stable per house: the index in the [`OverlaySet`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -156,10 +164,33 @@ pub struct OverlaySet {
 }
 
 impl OverlaySet {
-    /// The built-in overlays of `house`. Widgets register here (Tasks 4.1.3 and later).
+    /// The built-in overlays of `house`: room labels and climate badges (P4.1.3).
     pub fn from_house(house: &House, registry: &DeviceRegistry) -> Self {
         let _ = registry;
-        Self::with_widgets(house, Vec::new())
+        let mut widgets: Vec<Box<dyn OverlayWidget>> = Vec::new();
+        for (fi, f) in house.floors.iter().enumerate() {
+            for r in &f.rooms {
+                let Some(p) = floorlight_house::rooms::label_point(f, r) else {
+                    continue;
+                };
+                widgets.push(Box::new(room::RoomLabel {
+                    anchor: Vec3::new(p.x, p.y, f.elevation + ROOM_LABEL_LIFT_M),
+                    floor: fi,
+                    name: r.name.clone(),
+                }));
+                if let Some(b) = r.climate.as_ref().and_then(|c| {
+                    climate::ClimateBadge::new(
+                        Vec3::new(p.x, p.y, f.elevation + CLIMATE_BADGE_LIFT_M),
+                        fi,
+                        &r.name,
+                        c,
+                    )
+                }) {
+                    widgets.push(Box::new(b));
+                }
+            }
+        }
+        Self::with_widgets(house, widgets)
     }
 
     /// A set with the given widgets (tests and custom builds).

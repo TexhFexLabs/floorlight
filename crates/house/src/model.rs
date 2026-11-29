@@ -164,6 +164,28 @@ pub struct RoomClimate {
     pub temperature: Option<Entity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub humidity: Option<Entity>,
+    /// Carbon dioxide, ppm (P4.1.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub co2: Option<Entity>,
+    /// Further numeric sensors shown on the room's badge, in order (P4.1.3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<Entity>,
+}
+
+impl RoomClimate {
+    /// Every bound entity: temperature, humidity, CO₂, then the values.
+    pub fn entities(&self) -> impl Iterator<Item = &Entity> {
+        self.temperature
+            .iter()
+            .chain(&self.humidity)
+            .chain(&self.co2)
+            .chain(&self.values)
+    }
+
+    /// No sensor is bound.
+    pub fn is_empty(&self) -> bool {
+        self.entities().next().is_none()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
