@@ -3,7 +3,7 @@
 - Date: 2026-11-29
 - Reviewer: an independent agent (MASTER-PROMPT mode B), with a fresh context and read-only access
 - Scope: all of phase 3 as it exists on `wp/3.3-web` (main with #23, #24, #25, #26 merged, plus the open #27), checked against SPEC, the ADRs (0004, 0005, 0006, 0009, 0010, 0026, 0031 addenda 9–12, 0033, 0037), `phase-3-hub-web.md`, the step plan with its fixed values and its five "Review focus" scenarios, and the deviations listed in the #27 description
-- Fixes: none yet (the Status column is for the fix branch)
+- Fixes: see the "Fix status" tables at the end
 
 ## Summary
 
@@ -117,4 +117,26 @@ None.
 | I5 | fixed: the newest dropped `House` and `SaveResult` are sent after the resync snapshot | `fix(hub): resend the house and the save result after a resync` |
 | I6 | fixed: hub ping + `Heartbeat` every 10 s, sessions closed after 30 s of silence; the browser reconnects after 25 s of silence | `fix(hub): ping sessions and close silent ones; …` |
 | I7 | fixed: the overlay records the interval between presented frames | `fix(web): show the time between frames in the stats overlay` |
-| M1–M12, N1–N5 | open: listed for the owner in the PR; none blocks phase 4 | – |
+
+
+## Fix status (wp/3.R2-review-minor)
+
+| Finding | Status | Commit |
+|---|---|---|
+| M1 | fixed: the HA connect runs as a spawned task whose result comes back through the `select!`; each send to HA is bounded by 5 s. Test `ha_stall.rs`: pairing, `Welcome` and a fresh pairing within 1 s while HA never completes the handshake | `fix(app): connect to Home Assistant in a task and bound each send` |
+| M2 | fixed: on a full UI queue the native and the browser link drop the session, so the reconnect resyncs. Tests: `client_role.rs` (capacity-4 pair, a second `Welcome`), `bridge.rs` (capacity-2 pair) | `fix(app): reconnect when the UI queue overflows instead of dropping hub messages` |
+| M3 | fixed: after an attempt that ended before any frame the browser asks the new `GET /auth` and goes to `/pair` on 401 (a network error keeps retrying); `Hello { error }` is final (`AfterClose::Stop`). Tests in `bridge.rs` and `web_auth.rs` | `fix(hub): refuse pairing forms from foreign origins; add GET /auth`, `fix(web): send an unpaired browser to /pair and stop on a version mismatch` |
+| M4 | fixed: a `WebSwitch` shared by the I/O loop and the server; `web = false` → `/`, assets, `/auth`, `/pair` and the form answer 404, native pairing works. Test `hub_settings.rs` | `fix(hub): honour the web setting: no browser client or form pairing when off` |
+| M5 | fixed: `POST /local/code` answers the served fingerprint as a third field, `floorlight hub pair` prints it (falls back to `hub/cert.pem`). Tests: `tls.rs::user_cert_files_are_used`, `hub_cli` unit test | `fix(hub): print the fingerprint of the certificate the hub serves` |
+| M6 | fixed: a pin mismatch is final, reported as the new `ConnectionState::CertificateChanged` (additive, plan D4) with a "pair again" banner. Test `client_role.rs::a_changed_hub_certificate_stops_retrying` | `fix(app): treat a changed hub certificate as final and say to pair again` |
+| M7 | fixed: `devices.toml` keeps `next_id`; `HubEvent::Open` checks the device again. Test `pairing.rs::device_ids_are_never_reused` (the `Open` race has no end-to-end test: the window between `Auth` and `Open` cannot be hit from outside) | `fix(hub): never reuse a device id; refuse a session revoked before it opens` |
+| M8 | fixed: a form whose `Origin` is present and not the hub's own is refused with 403 before the failure counter. Test `web_auth.rs::a_foreign_origin_cannot_post_the_pairing_form` | `fix(hub): refuse pairing forms from foreign origins; add GET /auth` |
+| M9 | fixed: last-seen reaches the disk at most every 10 min per device. Test `pairing.rs::last_seen_is_written_at_most_every_ten_minutes` | `fix(hub): write a device's last-seen time at most every 10 minutes` |
+| M10 | fixed: a native (postcard) request without a proof is a `FingerprintMismatch`; the ADR 0037 rationale is corrected (wording only; an active TLS-terminating attacker can recompute the proof, so only the user's comparison stops it). Test `pairing.rs::a_native_request_without_a_proof_is_refused` | `fix(hub): require the fingerprint proof on native pairing requests` |
+| M11 | not in this branch: goes into the phase 4 plan (report-only `tap_to_confirmed_p95_ms`, P4.1.2) | – |
+| M12 | fixed: `web-build` stamps the build hash into `sw.js`; one cache per build, older ones deleted on `activate`; `/` is cached for offline starts (never the redirect). Test `xtask::web::the_service_worker_cache_is_per_build` | `fix(hub): give the service worker one cache per build and keep the page` |
+| N1 | fixed: the guide says the WebSocket is refused behind a proxy on another machine | `docs(guide): explain the refused socket behind a remote proxy and the port-wide cookie` |
+| N2 | fixed: P6.5.3 and P7.7.1 say to set `FLOORLIGHT_REQUIRE_WEB=1` | same commit |
+| N3 | fixed: the guide explains the port-wide cookie | same commit |
+| N4 | fixed: every core host (`standalone` too) holds `hub/lock`. Test `import_cli.rs` (message) | `fix(app): hold the core lock in standalone too, so import cannot race it` |
+| N5 | fixed: `%XX` needs two hex digits. Unit test in `server/http.rs` | `fix(hub): accept only two hex digits in a form escape` |
