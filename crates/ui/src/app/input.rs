@@ -7,7 +7,7 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, Wind
 use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
 
 use super::host::Host;
-use super::shell::{Key, Modifiers, Shell};
+use super::shell::{Key, Modifiers, PointerPhase, Shell};
 use crate::{PointerButton, PointerEvent};
 
 /// What the host must do after an event.
@@ -81,15 +81,32 @@ pub fn window_event(
         shell.key(key(&k.logical_key), k.repeat, egui_consumed, now_ms, host);
         return WindowAction::Nothing;
     }
-    if egui_consumed
-        && matches!(
-            event,
-            WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::Touch(_)
-        )
+    let scale = shell.scale();
+    // pointer input goes to egui or the 3D view by where the press happens, not by
+    // egui's hover from the last frame (stale with render on demand and on touch, which
+    // froze the web client after a tap on a button)
+    let phase = match event {
+        WindowEvent::MouseInput {
+            state: ElementState::Pressed,
+            ..
+        } => Some((PointerPhase::Press, shell.cursor())),
+        WindowEvent::MouseInput { .. } => Some((PointerPhase::Release, shell.cursor())),
+        WindowEvent::MouseWheel { .. } => Some((PointerPhase::Wheel, shell.cursor())),
+        WindowEvent::Touch(t) => Some((
+            match t.phase {
+                TouchPhase::Started => PointerPhase::Press,
+                TouchPhase::Moved => PointerPhase::Move,
+                TouchPhase::Ended | TouchPhase::Cancelled => PointerPhase::Release,
+            },
+            logical(t.location, scale),
+        )),
+        _ => None,
+    };
+    if let Some((phase, pos)) = phase
+        && shell.pointer_to_egui(phase, pos)
     {
         return WindowAction::Nothing;
     }
-    let scale = shell.scale();
     match event {
         WindowEvent::CloseRequested => {
             shell.close_requested();

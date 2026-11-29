@@ -97,6 +97,8 @@ pub struct UiState {
     pub hub_settings: crate::panels::hub_settings::HubSettingsPanel,
     pub hub_settings_action: Option<crate::panels::hub_settings::HubSettingsAction>,
     pub hud: DebugHud,
+    /// The root UI's rect left free by panels in the last frame (the 3D view's part).
+    pub egui_free_rect: Option<egui::Rect>,
     pub stats: FrameStats,
     /// Frames per window of the HUD's numbers (`None`: since the start). The web
     /// client's `?stats=1` uses 300 (P3.3.4).
@@ -132,6 +134,7 @@ impl UiState {
             view_save: None,
             view_save_done: None,
             hud: DebugHud::default(),
+            egui_free_rect: None,
             stats: FrameStats::new(),
             stats_window: None,
             stats_prev: FrameStats::new(),
@@ -227,6 +230,7 @@ pub struct Shell {
     save_queue: Option<Box<str>>,
     /// A frame is wanted; the host is asked once per entry point.
     redraw: bool,
+    route: PointerRoute,
     palette: Palette,
 }
 
@@ -261,6 +265,7 @@ impl Shell {
             touch_lock: TouchLock::default(),
             save_queue: None,
             redraw: false,
+            route: PointerRoute::default(),
             palette: Palette::blueprint_dark_placeholder(),
         };
         shell.bind_scene();
@@ -1135,6 +1140,15 @@ impl Shell {
         self.pointer(PointerEvent::Move { id: 0, pos }, now_ms, host);
     }
 
+    /// Whether a pointer event at `pos` (logical pixels) belongs to egui; see
+    /// [`PointerRoute`].
+    pub fn pointer_to_egui(&mut self, phase: PointerPhase, pos: Vec2) -> bool {
+        let p = egui::pos2(pos.x, pos.y);
+        let over = over_egui(self.egui_ctx.layer_id_at(p), self.ui.egui_free_rect, p);
+        let using = self.egui_ctx.egui_is_using_pointer();
+        self.route.to_egui(phase, over, using)
+    }
+
     /// The last mouse position (logical pixels).
     pub fn cursor(&self) -> Vec2 {
         self.cursor
@@ -1325,6 +1339,48 @@ pub fn save_before_replacing(editor: Option<&Editor>) -> bool {
 /// replacing the house must go through the PIN (review M12).
 pub fn viewer_import_allowed(touch_editor: bool) -> bool {
     !touch_editor
+}
+
+/// Where a pointer event happens in a press.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerPhase {
+    Press,
+    Move,
+    Release,
+    Wheel,
+}
+
+/// Decides whether pointer input belongs to the 2D layer (egui) or the 3D view. A press
+/// goes to egui if an egui layer is at its position in the last frame's layout or egui
+/// is dragging something; the rest of the press follows it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PointerRoute {
+    egui_press: bool,
+}
+
+impl PointerRoute {
+    pub fn to_egui(&mut self, phase: PointerPhase, over: bool, using: bool) -> bool {
+        match phase {
+            PointerPhase::Press => {
+                self.egui_press = over || using;
+                self.egui_press
+            }
+            PointerPhase::Move => self.egui_press,
+            PointerPhase::Release => std::mem::take(&mut self.egui_press),
+            PointerPhase::Wheel => over || using,
+        }
+    }
+}
+
+/// Whether `pos` is on egui: an area or window, or a panel of the root UI (outside the
+/// rect the panels left free). The same rule as `egui::Context::is_pointer_over_egui`,
+/// but for a given position instead of the last frame's hover.
+pub fn over_egui(layer: Option<egui::LayerId>, free: Option<egui::Rect>, pos: egui::Pos2) -> bool {
+    match layer {
+        None => false,
+        Some(l) if l.order == egui::Order::Background => free.is_some_and(|r| !r.contains(pos)),
+        Some(_) => true,
+    }
 }
 
 /// What the `E` key does.
@@ -1544,10 +1600,12 @@ fn draw_egui(
     let mut full = ctx.run_ui(raw, |root| {
         connection_banner(root, &ui.i18n, connection);
         host.host_ui(root.ctx(), &ui.i18n);
+        ui.egui_free_rect = Some(root.available_rect_before_wrap());
         if let Some(e) = editor.as_mut() {
             let vp = root.max_rect().size();
             // the touch editor and its PIN are native only (plan, Task 3.3.1)
             let clicks = editor_bar(root, &ui.i18n, e, ui.hub, !cfg!(target_arch = "wasm32"));
+            ui.egui_free_rect = Some(root.available_rect_before_wrap());
             if clicks.settings {
                 ui.hub_settings_action = Some(ui.hub_settings.open());
             }
@@ -1866,6 +1924,49 @@ mod tests {
         assert!(
             shell.next_wake_ms().is_some(),
             "the command's timeout is scheduled"
+        );
+    }
+
+    /// Owner test P3.3.4 (web freeze): after a tap on an egui button, every later tap on
+    /// the 3D view was swallowed, because egui's hover state was from the last frame
+    /// (render on demand; touch has no hover). The route now decides by the press
+    /// position against the last frame's layout, and keeps a press where it started.
+    #[test]
+    fn pointer_route_follows_the_press_position() {
+        let mut r = PointerRoute::default();
+        // a press on a button: egui gets the press, the drag and the release
+        assert!(r.to_egui(PointerPhase::Press, true, false));
+        assert!(r.to_egui(PointerPhase::Move, false, false));
+        assert!(r.to_egui(PointerPhase::Release, false, false));
+        // the next press on the 3D view is the shell's, whatever egui saw before
+        assert!(!r.to_egui(PointerPhase::Press, false, false));
+        assert!(
+            !r.to_egui(PointerPhase::Move, true, false),
+            "a drag over a panel"
+        );
+        assert!(!r.to_egui(PointerPhase::Release, true, false));
+        // egui is dragging something (a slider): it keeps the pointer
+        assert!(r.to_egui(PointerPhase::Press, false, true));
+        r.to_egui(PointerPhase::Release, false, false);
+        assert!(r.to_egui(PointerPhase::Wheel, true, false));
+        assert!(!r.to_egui(PointerPhase::Wheel, false, false));
+    }
+
+    #[test]
+    fn over_egui_uses_the_layout() {
+        use egui::{Id, LayerId, Order, Rect, pos2};
+        let free = Some(Rect::from_min_max(pos2(0.0, 40.0), pos2(800.0, 600.0)));
+        let bg = Some(LayerId::new(Order::Background, Id::unique("root")));
+        let area = Some(LayerId::new(Order::Middle, Id::unique("wall-toggle")));
+        assert!(!over_egui(None, free, pos2(10.0, 100.0)));
+        assert!(
+            over_egui(area, free, pos2(10.0, 100.0)),
+            "an area or window"
+        );
+        assert!(!over_egui(bg, free, pos2(10.0, 100.0)), "the free 3D view");
+        assert!(
+            over_egui(bg, free, pos2(10.0, 20.0)),
+            "a top panel (editor bar)"
         );
     }
 
