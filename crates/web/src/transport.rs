@@ -60,7 +60,9 @@ impl WsLink {
     pub fn pump(&self) {
         let inner = self.inner.borrow();
         while let Some(msg) = inner.server.try_recv() {
-            if let (Some(bytes), Some(ws)) = (inner.bridge.outgoing(&msg), &inner.ws)
+            if let Some(reply) = inner.bridge.offline_reply(&msg) {
+                to_ui(&inner.server, reply);
+            } else if let (Some(bytes), Some(ws)) = (inner.bridge.outgoing(&msg), &inner.ws)
                 && let Err(e) = ws.send_with_u8_array(&bytes)
             {
                 web_sys::console::warn_1(&e);

@@ -69,6 +69,23 @@ impl HubBridge {
         (self.open && !matches!(msg, ClientMsg::Hello { .. })).then(|| encode(msg))
     }
 
+    /// The local answer to a message dropped while the socket is closed: a save fails at
+    /// once instead of waiting forever (review I3). Commands need none: the UI blocks
+    /// them while disconnected.
+    pub fn offline_reply(&self, msg: &ClientMsg) -> Option<ServerMsg> {
+        match msg {
+            ClientMsg::SaveHouse { base_revision, .. } if !self.open => {
+                Some(ServerMsg::SaveResult {
+                    base_revision: *base_revision,
+                    outcome: floorlight_protocol::SaveOutcome::Failed {
+                        message: "the hub is not reachable; save again".into(),
+                    },
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// The socket closed or failed to open.
     pub fn closed(&mut self) -> Retry {
         self.open = false;
@@ -149,6 +166,26 @@ mod tests {
             panic!()
         };
         assert_eq!(attempt, 1);
+    }
+
+    /// Review I3: a save dropped while the socket is closed is answered at once, so the
+    /// editor does not wait forever for its result.
+    #[test]
+    fn a_save_while_closed_fails_locally() {
+        let b = HubBridge::new(3);
+        let save = ClientMsg::SaveHouse {
+            base_revision: 9,
+            doc: "(doc)".into(),
+        };
+        assert_eq!(b.outgoing(&save), None);
+        assert!(matches!(
+            b.offline_reply(&save),
+            Some(ServerMsg::SaveResult {
+                base_revision: 9,
+                outcome: floorlight_protocol::SaveOutcome::Failed { .. }
+            })
+        ));
+        assert_eq!(b.offline_reply(&ClientMsg::ListEntities { req: 1 }), None);
     }
 
     #[test]

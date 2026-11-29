@@ -324,14 +324,22 @@ impl Link {
     /// next session (the UI's own `Hello` is replaced by ours on every connect).
     fn drain_offline(&self) {
         while let Some(msg) = self.ui.try_recv() {
-            if let ClientMsg::Command { id, .. } = msg {
-                self.to_ui(ServerMsg::CommandResult {
+            match msg {
+                ClientMsg::Command { id, .. } => self.to_ui(ServerMsg::CommandResult {
                     id,
                     outcome: CommandOutcome::Err {
                         code: "disconnected".into(),
                         message: "the hub is not reachable".into(),
                     },
-                });
+                }),
+                // a save fails at once, so the editor can save again later (review I3)
+                ClientMsg::SaveHouse { base_revision, .. } => self.to_ui(ServerMsg::SaveResult {
+                    base_revision,
+                    outcome: floorlight_protocol::SaveOutcome::Failed {
+                        message: "the hub is not reachable; save again".into(),
+                    },
+                }),
+                _ => {}
             }
         }
     }

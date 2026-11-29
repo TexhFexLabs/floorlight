@@ -87,7 +87,19 @@ impl Replica {
             | ServerMsg::PairCode { .. }
             | ServerMsg::HubSettings(_)
             | ServerMsg::CredentialsResult { .. } => {}
-            ServerMsg::Welcome { role, .. } => self.role = Some(*role),
+            ServerMsg::Welcome { role, .. } => {
+                self.role = Some(*role);
+                // a new session: a save in flight (or its answer) went down with the old
+                // one; give it up so the editor can save again (review I3)
+                if let Some((base, _)) = self.saving.take() {
+                    self.save_result = Some((
+                        base,
+                        SaveOutcome::Failed {
+                            message: "the connection was lost; save again".into(),
+                        },
+                    ));
+                }
+            }
             ServerMsg::House { rev, doc } => {
                 if self.house.as_ref().is_none_or(|(r, _)| r != rev) {
                     self.house = Some((*rev, doc.clone()));
@@ -465,6 +477,35 @@ mod tests {
             0,
         );
         assert_eq!(rep.house(), Some((3, "theirs")));
+    }
+
+    /// Review I3: a new session (`Welcome` after a reconnect) means a save in flight and
+    /// its answer are lost; the replica gives it up, so the editor can save again.
+    #[test]
+    fn a_new_session_fails_the_save_in_flight() {
+        let mut rep = Replica::new();
+        rep.save_house(5, "mine".into());
+        rep.apply(
+            &ServerMsg::Welcome {
+                role: Role::Admin,
+                house_rev: 5,
+            },
+            0,
+        );
+        assert!(!rep.is_saving(), "the next save is sent at once");
+        assert!(matches!(
+            rep.take_save_result(),
+            Some((5, SaveOutcome::Failed { .. }))
+        ));
+        // without a save in flight a Welcome reports nothing
+        rep.apply(
+            &ServerMsg::Welcome {
+                role: Role::Admin,
+                house_rev: 5,
+            },
+            0,
+        );
+        assert_eq!(rep.take_save_result(), None);
     }
 
     #[test]
