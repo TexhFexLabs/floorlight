@@ -19,6 +19,8 @@ pub enum Role {
     Hub,
     /// Core, hub server and the local UI in one process.
     HubApp,
+    /// A UI that connects to a hub (`--connect host[:port]`, P3.2.1).
+    Client,
 }
 
 impl Role {
@@ -56,6 +58,8 @@ pub struct Args {
     pub kiosk: bool,
     /// The hub port (`hub`, `hub+app`); default 7420.
     pub port: Option<u16>,
+    /// `--connect host[:port]` for `--role client`.
+    pub connect: Option<String>,
 }
 
 /// `ws://` or `wss://`, the only schemes the HA WebSocket API uses.
@@ -70,7 +74,7 @@ pub fn validate_ha_url(url: &str) -> Result<(), String> {
 }
 
 pub const USAGE: &str = "usage: floorlight [--house <file.ron>] [--ha-url <ws(s)://host:port/api/websocket>] \
-[--role standalone|hub|hub+app] [--port <n>] [--bench idle|orbit|toggle|startup] [--size <W>x<H>] [--ca-file <ca.pem>] \
+[--role standalone|hub|hub+app|client] [--port <n>] [--connect <host[:port]>] [--bench idle|orbit|toggle|startup] [--size <W>x<H>] [--ca-file <ca.pem>] \
 [--touch-editor] [--import <file.sh3>] [--kiosk]
        floorlight hub pair --role viewer|controller|admin [--port <n>]
        floorlight import <file.ron|file.sh3|bundle.floorlight> [--with-secrets]";
@@ -136,9 +140,10 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
                     "standalone" => Role::Standalone,
                     "hub" => Role::Hub,
                     "hub+app" => Role::HubApp,
+                    "client" => Role::Client,
                     other => {
                         return Err(format!(
-                            "unknown role `{other}` (standalone, hub or hub+app)"
+                            "unknown role `{other}` (standalone, hub, hub+app or client)"
                         ));
                     }
                 }
@@ -158,11 +163,38 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--import" => args.import = Some(PathBuf::from(value("--import")?)),
             "--kiosk" => args.kiosk = true,
             "--port" => args.port = Some(parse_port(&value("--port")?)?),
+            "--connect" => args.connect = Some(value("--connect")?),
             "-h" | "--help" => return Err(USAGE.to_string()),
             other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
         }
     }
+    if args.role == Role::Client && args.connect.is_none() {
+        return Err(format!(
+            "--role client needs --connect <host[:port]>\n{USAGE}"
+        ));
+    }
     Ok(args)
+}
+
+/// `host[:port]` → host and port (default 7420); `[v6]:port` works too.
+pub fn parse_target(s: &str) -> Result<(String, u16), String> {
+    let bad = || format!("--connect must look like host or host:port, got `{s}`");
+    if let Some(rest) = s.strip_prefix('[') {
+        let (host, after) = rest.split_once(']').ok_or_else(bad)?;
+        let port = match after.strip_prefix(':') {
+            Some(p) => parse_port(p)?,
+            None if after.is_empty() => floorlight_hub::server::HUB_PORT,
+            None => return Err(bad()),
+        };
+        return Ok((host.into(), port));
+    }
+    match s.rsplit_once(':') {
+        Some((host, port)) if !host.is_empty() && !host.contains(':') => {
+            Ok((host.into(), parse_port(port)?))
+        }
+        None if !s.is_empty() => Ok((s.into(), floorlight_hub::server::HUB_PORT)),
+        _ => Err(bad()),
+    }
 }
 
 /// `hub pair --role <role> [--port <n>]`.
@@ -214,6 +246,24 @@ mod tests {
         assert!(a.kiosk);
         let a = parse_args(std::iter::empty()).unwrap();
         assert!(a.import.is_none() && !a.kiosk);
+    }
+
+    #[test]
+    fn client_role_and_target() {
+        let a = parse(&["--role", "client", "--connect", "zima.local"]).unwrap();
+        assert_eq!(a.role, Role::Client);
+        assert!(!a.role.serves());
+        assert!(parse(&["--role", "client"]).is_err(), "needs --connect");
+        assert_eq!(parse_target("zima.local"), Ok(("zima.local".into(), 7420)));
+        assert_eq!(
+            parse_target("192.168.1.5:7500"),
+            Ok(("192.168.1.5".into(), 7500))
+        );
+        assert_eq!(parse_target("[fe80::1]:7421"), Ok(("fe80::1".into(), 7421)));
+        assert_eq!(parse_target("[fe80::1]"), Ok(("fe80::1".into(), 7420)));
+        assert!(parse_target("").is_err());
+        assert!(parse_target("h:0").is_err());
+        assert!(parse_target(":7420").is_err());
     }
 
     #[test]

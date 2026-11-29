@@ -107,6 +107,105 @@ pub fn save_ha_token(path: &Path, token: &str) -> Result<(), CredentialsError> {
     floorlight_hub::store::write_private(path, text.as_bytes()).map_err(io)
 }
 
+/// The client role's pairing (`[hub]` in `credentials.toml`, P3.2.1).
+#[derive(Clone, PartialEq, Eq)]
+pub struct HubCredentials {
+    /// `host:port` as given to `--connect`.
+    pub address: String,
+    pub token: String,
+    /// The pinned SHA-256 of the hub certificate (ADR 0037).
+    pub fingerprint: [u8; 32],
+}
+
+impl std::fmt::Debug for HubCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HubCredentials")
+            .field("address", &self.address)
+            .field("token", &"***")
+            .finish_non_exhaustive()
+    }
+}
+
+fn read_table(path: &Path) -> Result<Option<toml::Table>, CredentialsError> {
+    match floorlight_hub::store::check_private(path) {
+        Ok(false) => return Ok(None),
+        Ok(true) => {}
+        Err(floorlight_hub::store::StoreError::InsecurePermissions { mode, .. }) => {
+            return Err(CredentialsError::InsecurePermissions {
+                path: path.to_path_buf(),
+                mode,
+            });
+        }
+        Err(e) => {
+            return Err(CredentialsError::Io {
+                path: path.to_path_buf(),
+                msg: e.to_string(),
+            });
+        }
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| CredentialsError::Io {
+        path: path.to_path_buf(),
+        msg: e.to_string(),
+    })?;
+    text.parse::<toml::Table>()
+        .map(Some)
+        .map_err(|e| CredentialsError::Parse(e.message().to_string()))
+}
+
+/// The stored pairing for `address`, if any (another address means "pair again").
+pub fn load_hub(path: &Path, address: &str) -> Result<Option<HubCredentials>, CredentialsError> {
+    let Some(table) = read_table(path)? else {
+        return Ok(None);
+    };
+    let Some(hub) = table.get("hub").and_then(toml::Value::as_table) else {
+        return Ok(None);
+    };
+    let get = |k: &str| hub.get(k).and_then(toml::Value::as_str);
+    let (Some(addr), Some(token), Some(fp)) = (get("address"), get("token"), get("fingerprint"))
+    else {
+        return Err(CredentialsError::Parse(
+            "[hub] needs address, token and fingerprint".into(),
+        ));
+    };
+    if addr != address {
+        return Ok(None);
+    }
+    let hex: String = fp.chars().filter(char::is_ascii_hexdigit).collect();
+    let mut fingerprint = [0u8; 32];
+    if hex.len() != 64 {
+        return Err(CredentialsError::Parse(
+            "[hub] fingerprint is not a SHA-256".into(),
+        ));
+    }
+    for (i, b) in fingerprint.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
+            .map_err(|_| CredentialsError::Parse("[hub] fingerprint is not hex".into()))?;
+    }
+    Ok(Some(HubCredentials {
+        address: addr.into(),
+        token: token.into(),
+        fingerprint,
+    }))
+}
+
+/// Stores the pairing in `[hub]` (0600), keeping the other sections.
+pub fn save_hub(path: &Path, hub: &HubCredentials) -> Result<(), CredentialsError> {
+    let mut table = read_table(path)?.unwrap_or_default();
+    let mut t = toml::Table::new();
+    t.insert("address".into(), hub.address.clone().into());
+    t.insert("token".into(), hub.token.clone().into());
+    t.insert(
+        "fingerprint".into(),
+        floorlight_hub::pairing::format_fingerprint(&hub.fingerprint).into(),
+    );
+    table.insert("hub".into(), toml::Value::Table(t));
+    let text = toml::to_string(&table).map_err(|e| CredentialsError::Parse(e.to_string()))?;
+    floorlight_hub::store::write_private(path, text.as_bytes()).map_err(|e| CredentialsError::Io {
+        path: path.to_path_buf(),
+        msg: e.to_string(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -227,6 +326,27 @@ mod tests {
         let fresh = tempdir("save-new").join("credentials.toml");
         save_ha_token(&fresh, "t").unwrap();
         assert_eq!(load_credentials(&fresh).unwrap().ha_token.expose(), "t");
+    }
+
+    #[test]
+    fn hub_pairing_roundtrips_privately() {
+        let path = tempdir("hub").join("credentials.toml");
+        assert_eq!(load_hub(&path, "zima:7420").unwrap(), None);
+        let h = HubCredentials {
+            address: "zima:7420".into(),
+            token: "ab".repeat(32),
+            fingerprint: [0xcd; 32],
+        };
+        save_hub(&path, &h).unwrap();
+        assert_eq!(load_hub(&path, "zima:7420").unwrap(), Some(h.clone()));
+        assert_eq!(load_hub(&path, "other:7420").unwrap(), None);
+        assert!(!format!("{h:?}").contains("abab"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
     }
 
     #[test]
