@@ -136,7 +136,9 @@ impl Core {
             }
             ClientMsg::ListDevices
             | ClientMsg::RevokeDevice { .. }
-            | ClientMsg::IssueCode { .. } => {
+            | ClientMsg::IssueCode { .. }
+            | ClientMsg::GetHubSettings
+            | ClientMsg::SetHubSettings(_) => {
                 // device management is the hub's job (`floorlight_hub::fanout`)
                 tracing::debug!("device message reached the core; ignored");
                 None

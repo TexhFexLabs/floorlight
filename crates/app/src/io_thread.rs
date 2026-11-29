@@ -20,7 +20,9 @@ use floorlight_hub::registry::Registry;
 
 use crate::hub_cli::unix_ms;
 use floorlight_hub::server::{self, HubEvent, ServerConfig};
-use floorlight_protocol::{Role, SaveOutcome, ServerMsg, SourceId};
+use floorlight_protocol::{HubSettings, Role, SaveOutcome, ServerMsg, SourceId};
+
+use crate::config::HubConfig;
 
 use crate::house_host::HouseHost;
 use tokio::sync::{Notify, mpsc};
@@ -59,6 +61,8 @@ pub struct IoParts {
     pub hub: Option<HubListen>,
     /// The house file this core host owns.
     pub house: Option<HouseHost>,
+    /// `hub.toml` and its content (hub-wide settings, P3.1.5).
+    pub settings: Option<(PathBuf, HubConfig)>,
 }
 
 /// The hub server the I/O thread runs next to the core (`hub`, `hub+app`).
@@ -153,8 +157,15 @@ impl IoThread {
         let handle = std::thread::Builder::new()
             .name("floorlight-io".into())
             .spawn(move || {
-                let IoParts { local, hub, house } = parts;
-                rt.block_on(Io::new(cfg, tls, local, house, w).run(hub));
+                let IoParts {
+                    local,
+                    hub,
+                    house,
+                    settings,
+                } = parts;
+                let mut io = Io::new(cfg, tls, local, house, w);
+                io.settings = settings;
+                rt.block_on(io.run(hub));
             })
             .map_err(|e| IoError::Runtime(e.to_string()))?;
         Ok(Self {
@@ -208,6 +219,10 @@ struct Io {
     hub_rx: Option<mpsc::Receiver<HubEvent>>,
     registry: Option<Registry>,
     house: Option<HouseHost>,
+    settings: Option<(PathBuf, HubConfig)>,
+    /// Kept to rebuild the HA client when the URL changes.
+    token: Token,
+    jitter_seed: u64,
     socket: Option<HaSocket>,
     open_at_ms: Option<u64>,
     /// The UI end is gone; nothing left to serve.
@@ -239,10 +254,13 @@ impl Io {
             wake,
             start: Instant::now(),
             ha: HaClient::new(HaClientConfig {
-                token: cfg.token,
+                token: cfg.token.clone(),
                 source: SourceId(0),
                 jitter_seed,
             }),
+            token: cfg.token,
+            jitter_seed,
+            settings: None,
             core: Core::new(),
             out: Outputs::default(),
             msgs: Vec::new(),
@@ -439,8 +457,65 @@ impl Io {
         }
     }
 
+    /// Hub-wide settings (`hub.toml`), never with the token.
+    fn hub_settings(&mut self, s: SessionId, change: Option<HubSettings>) {
+        let has_token = !self.token.expose().is_empty();
+        let Some((path, cfg)) = self.settings.as_mut() else {
+            let reply = HubConfig::default().settings(has_token);
+            self.fanout
+                .send_to(s, ServerMsg::HubSettings(reply), &self.core);
+            return;
+        };
+        let mut restart = None;
+        if let Some(new) = change {
+            match cfg.apply(&new) {
+                Ok(url_changed) => {
+                    if let Err(e) = cfg.save(path) {
+                        tracing::error!(error = %e, "cannot save hub.toml");
+                    }
+                    if url_changed {
+                        restart = Some(cfg.ha_url.clone().unwrap_or_default());
+                    }
+                }
+                Err(e) => tracing::warn!(error = %e, "hub settings refused"),
+            }
+        }
+        let reply = cfg.settings(has_token);
+        self.fanout
+            .send_to(s, ServerMsg::HubSettings(reply), &self.core);
+        if let Some(url) = restart {
+            self.restart_ha(url);
+        }
+    }
+
+    /// Drops the HA connection and starts over with `url` (empty: no HA).
+    fn restart_ha(&mut self, url: String) {
+        tracing::info!(%url, "Home Assistant URL changed; reconnecting");
+        let now_ms = self.now_ms();
+        // pending commands fail now instead of timing out
+        self.ha.handle(Input::Closed { now_ms }, &mut self.out);
+        self.out.open_socket_at_ms = None;
+        self.out.close_socket = false;
+        self.socket = None;
+        self.open_at_ms = None;
+        self.url = url;
+        self.ha = HaClient::new(HaClientConfig {
+            token: self.token.clone(),
+            source: SourceId(0),
+            jitter_seed: self.jitter_seed,
+        });
+        if !self.url.is_empty() {
+            self.ha.start(now_ms, &mut self.out);
+        }
+    }
+
     /// Answers a device-management request from an admin session.
     fn admin(&mut self, s: SessionId, req: AdminRequest) {
+        match req {
+            AdminRequest::GetHubSettings => return self.hub_settings(s, None),
+            AdminRequest::SetHubSettings(new) => return self.hub_settings(s, Some(new)),
+            _ => {}
+        }
         let (reply, revoked) = match self.registry.as_mut() {
             Some(r) => r.admin(req, unix_ms()),
             // standalone: no hub, no paired devices

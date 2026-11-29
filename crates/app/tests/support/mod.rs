@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use floorlight_app::config::HubConfig;
 use floorlight_app::house_host::HouseHost;
 use floorlight_app::io_thread::{HubListen, IoConfig, IoParts, IoThread, IoWake};
 use floorlight_core::{ClientEnd, IN_PROC_CAPACITY, Waker, in_proc_pair};
@@ -100,6 +101,7 @@ pub fn start(mock: &MockHaHandle, with_ui: bool) -> TestHub {
                 tls: None,
             }),
             house: Some(house),
+            settings: Some((dir.join("hub.toml"), HubConfig::default())),
         },
         wake,
     )

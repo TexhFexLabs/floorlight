@@ -131,7 +131,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P3.1.2 | Pairing, tokens and roles | M |  |
 | ☑ | P3.1.3 | TLS and certificate pinning | M |  |
 | ☑ | P3.1.4 | House edits through the hub | S |  |
-| ☐ | P3.1.5 | Settings split | S |  |
+| ☑ | P3.1.5 | Settings split | S |  |
 | ☐ | P3.1.6 | Headless bootstrap and credential guard | S |  |
 | ☐ | P3.2.1 | `--connect` client | M | 👤 |
 | ☐ | P3.3.1 | WASM application shell | L |  |

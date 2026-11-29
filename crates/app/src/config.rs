@@ -1,7 +1,58 @@
-//! `config.toml`: device settings edited in the app (SPEC §10.2). This phase reads and
-//! writes the touch editor PIN; unknown keys are kept as they are (P6.1.1 adds the rest).
+//! Settings (SPEC §10.2, ADR 0033, P3.1.5):
+//! - `config.toml` ([`DeviceConfig`]): per device — role, hub address, language, quality,
+//!   marker density, kiosk settings, default view, the touch editor PIN.
+//! - `hub.toml` ([`HubConfig`]): on the core host, editable by admin clients — the HA
+//!   connection, houses, theme, thresholds, port, TLS files, web client.
+//!
+//! An old `config.toml` with hub-wide keys is split on first start ([`split_settings`]);
+//! the original is kept as `config.toml.bak-<unix>`. Unknown keys are kept in both files.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// Keys that belong in `hub.toml`.
+pub const HUB_KEYS: &[&str] = &[
+    "ha_url",
+    "house",
+    "houses_dir",
+    "theme",
+    "thresholds",
+    "port",
+    "tls_cert",
+    "tls_key",
+    "web",
+];
+
+/// Hub-wide settings (`hub.toml` on the core host).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct HubConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ha_url: Option<String>,
+    /// The house file served (default `houses/home.ron`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub house: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub houses_dir: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+    /// Overlay thresholds (phase 4).
+    #[serde(default, skip_serializing_if = "toml::Table::is_empty")]
+    pub thresholds: toml::Table,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// The user's own certificate and key for HTTPS (else the self-signed one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_cert: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_key: Option<PathBuf>,
+    /// Serve the web client (default on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web: Option<bool>,
+    /// Keys this version does not know; kept on save.
+    #[serde(flatten)]
+    pub extra: toml::Table,
+}
 
 /// Device settings; the whole file is kept as a table so unknown keys survive a save.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -19,6 +70,136 @@ pub enum ConfigError {
     },
     #[error("{path}: {message}")]
     Parse { path: String, message: String },
+}
+
+fn read_table(path: &Path) -> Result<Option<(String, toml::Table)>, ConfigError> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(ConfigError::Io {
+                path: path.display().to_string(),
+                source,
+            });
+        }
+    };
+    let table = text
+        .parse::<toml::Table>()
+        .map_err(|e| ConfigError::Parse {
+            path: path.display().to_string(),
+            message: e.to_string(),
+        })?;
+    Ok(Some((text, table)))
+}
+
+/// Writes `text` atomically with mode 0600 (temp file + rename).
+fn write_atomic(path: &Path, text: &str) -> Result<(), ConfigError> {
+    let io = |source| ConfigError::Io {
+        path: path.display().to_string(),
+        source,
+    };
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(io)?;
+    }
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, text).map_err(io)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)).map_err(io)?;
+    }
+    std::fs::rename(&tmp, path).map_err(io)
+}
+
+fn to_text(path: &Path, value: &impl Serialize) -> Result<String, ConfigError> {
+    toml::to_string(value).map_err(|e| ConfigError::Parse {
+        path: path.display().to_string(),
+        message: e.to_string(),
+    })
+}
+
+impl HubConfig {
+    /// Reads `hub.toml`; a missing file is the default.
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let Some((_, table)) = read_table(path)? else {
+            return Ok(Self::default());
+        };
+        table
+            .try_into()
+            .map_err(|e: toml::de::Error| ConfigError::Parse {
+                path: path.display().to_string(),
+                message: e.to_string(),
+            })
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
+        write_atomic(path, &to_text(path, self)?)
+    }
+}
+
+impl HubConfig {
+    /// What admins see (never the token itself, only whether one is stored).
+    pub fn settings(&self, has_token: bool) -> floorlight_protocol::HubSettings {
+        floorlight_protocol::HubSettings {
+            ha_url: self.ha_url.as_deref().map(Into::into),
+            theme: self.theme.as_deref().map(Into::into),
+            port: self.port.unwrap_or(floorlight_hub::server::HUB_PORT),
+            web: self.web.unwrap_or(true),
+            has_token,
+        }
+    }
+
+    /// Takes an admin's changes. Returns whether the HA URL changed (the connection then
+    /// restarts); refuses a URL that is not `ws://` or `wss://`.
+    pub fn apply(&mut self, s: &floorlight_protocol::HubSettings) -> Result<bool, String> {
+        let url = s.ha_url.as_deref().map(str::trim).filter(|u| !u.is_empty());
+        if let Some(u) = url {
+            crate::args::validate_ha_url(u)?;
+        }
+        if s.port == 0 {
+            return Err("the port must be 1–65535".into());
+        }
+        let changed = url != self.ha_url.as_deref();
+        self.ha_url = url.map(Into::into);
+        self.theme = s.theme.as_deref().map(Into::into);
+        self.port = Some(s.port);
+        self.web = Some(s.web);
+        Ok(changed)
+    }
+}
+
+/// Moves hub-wide keys from an old `config.toml` into a new `hub.toml` (P3.1.5). Does
+/// nothing if `hub.toml` exists or `config.toml` has no hub key. The original is kept
+/// byte for byte as `config.toml.bak-<unix_s>`. Returns the backup path if it split.
+pub fn split_settings(
+    config: &Path,
+    hub: &Path,
+    unix_s: u64,
+) -> Result<Option<PathBuf>, ConfigError> {
+    if hub.exists() {
+        return Ok(None);
+    }
+    let Some((text, mut table)) = read_table(config)? else {
+        return Ok(None);
+    };
+    let mut hub_table = toml::Table::new();
+    for key in HUB_KEYS {
+        if let Some(v) = table.remove(*key) {
+            hub_table.insert((*key).into(), v);
+        }
+    }
+    if hub_table.is_empty() {
+        return Ok(None);
+    }
+    let backup = PathBuf::from(format!("{}.bak-{unix_s}", config.display()));
+    std::fs::write(&backup, &text).map_err(|source| ConfigError::Io {
+        path: backup.display().to_string(),
+        source,
+    })?;
+    write_atomic(hub, &to_text(hub, &hub_table)?)?;
+    write_atomic(config, &to_text(config, &table)?)?;
+    tracing::info!(backup = %backup.display(), "split config.toml into config.toml and hub.toml");
+    Ok(Some(backup))
 }
 
 impl DeviceConfig {
@@ -43,28 +224,10 @@ impl DeviceConfig {
         Ok(Self { table })
     }
 
-    /// Writes `config.toml` atomically (temp file + rename).
+    /// Writes `config.toml` atomically (temp file + rename). Owner only: it holds the
+    /// touch-editor PIN hash (review M2).
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
-        let io = |source| ConfigError::Io {
-            path: path.display().to_string(),
-            source,
-        };
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(io)?;
-        }
-        let text = toml::to_string(&self.table).map_err(|e| ConfigError::Parse {
-            path: path.display().to_string(),
-            message: e.to_string(),
-        })?;
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, text).map_err(io)?;
-        // the file holds the touch-editor PIN hash: owner only (review M2)
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)).map_err(io)?;
-        }
-        std::fs::rename(&tmp, path).map_err(io)
+        write_atomic(path, &to_text(path, &self.table)?)
     }
 
     /// The stored touch editor PIN hash (`[touch_editor] pin`).
@@ -100,6 +263,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn hub_settings_roundtrip_and_validate() {
+        let mut h = HubConfig::default();
+        let mut s = h.settings(false);
+        assert_eq!(s.port, 7420);
+        assert!(s.web);
+        s.ha_url = Some("ws://ha:8123/api/websocket".into());
+        assert_eq!(h.apply(&s), Ok(true));
+        assert_eq!(h.apply(&s), Ok(false), "unchanged URL");
+        s.ha_url = Some("http://nope".into());
+        assert!(h.apply(&s).is_err());
+        assert_eq!(h.ha_url.as_deref(), Some("ws://ha:8123/api/websocket"));
+        assert!(h.settings(true).has_token);
     }
 
     #[test]

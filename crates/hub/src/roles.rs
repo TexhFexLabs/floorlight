@@ -15,7 +15,9 @@ pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
         | ClientMsg::ListEntities { .. }
         | ClientMsg::ListDevices
         | ClientMsg::RevokeDevice { .. }
-        | ClientMsg::IssueCode { .. } => role == Role::Admin,
+        | ClientMsg::IssueCode { .. }
+        | ClientMsg::GetHubSettings
+        | ClientMsg::SetHubSettings(_) => role == Role::Admin,
     }
 }
 

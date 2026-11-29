@@ -63,6 +63,11 @@ impl Paths {
         self.config_dir.join("credentials.toml")
     }
 
+    /// `~/.config/floorlight/hub.toml`: hub-wide settings on the core host (P3.1.5).
+    pub fn hub_config_file(&self) -> PathBuf {
+        self.config_dir.join("hub.toml")
+    }
+
     /// `~/.config/floorlight/hub/`: the hub's devices, certificate and CLI secret (0600).
     pub fn hub_dir(&self) -> PathBuf {
         self.config_dir.join("hub")

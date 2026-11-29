@@ -81,6 +81,20 @@ pub enum SaveOutcome {
     Failed { message: Box<str> },
 }
 
+/// Hub-wide settings as admins see and edit them: `hub.toml` without the paths that never
+/// leave the hub, and never the HA token (only whether one is stored).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct HubSettings {
+    pub ha_url: Option<Box<str>>,
+    pub theme: Option<Box<str>>,
+    /// Takes effect after a restart.
+    pub port: u16,
+    /// Serve the web client.
+    pub web: bool,
+    /// Read-only: a Home Assistant token is stored on the core host.
+    pub has_token: bool,
+}
+
 /// A paired device on the hub.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct DeviceId(pub u32);
@@ -163,6 +177,8 @@ pub enum ServerMsg {
         base_revision: u64,
         outcome: SaveOutcome,
     },
+    /// The answer to `GetHubSettings` and `SetHubSettings` (admin).
+    HubSettings(HubSettings),
     /// The answer to `ClientMsg::ListDevices` and `RevokeDevice` (admin).
     Devices(Vec<DeviceInfo>),
     /// A new pairing code (admin, `ClientMsg::IssueCode`).
@@ -215,6 +231,10 @@ pub enum ClientMsg {
     },
     /// Any role: the current house document.
     GetHouse,
+    /// Admin: the hub-wide settings.
+    GetHubSettings,
+    /// Admin: changes the hub-wide settings (`has_token` is ignored).
+    SetHubSettings(HubSettings),
     /// Admin: the paired devices.
     ListDevices,
     /// Admin: revokes a device; its open sessions are closed at once.
@@ -368,6 +388,13 @@ mod tests {
                     message: "disk".into(),
                 },
             },
+            ServerMsg::HubSettings(HubSettings {
+                ha_url: Some("ws://ha:8123/api/websocket".into()),
+                theme: None,
+                port: 7420,
+                web: true,
+                has_token: true,
+            }),
             ServerMsg::Devices(vec![DeviceInfo {
                 id: DeviceId(2),
                 name: "Kitchen".into(),
@@ -398,6 +425,14 @@ mod tests {
                 doc: "(schema: 1)".into(),
             },
             ClientMsg::GetHouse,
+            ClientMsg::GetHubSettings,
+            ClientMsg::SetHubSettings(HubSettings {
+                ha_url: None,
+                theme: Some("dark".into()),
+                port: 1,
+                web: false,
+                has_token: false,
+            }),
             ClientMsg::ListDevices,
             ClientMsg::RevokeDevice { id: DeviceId(3) },
             ClientMsg::IssueCode {

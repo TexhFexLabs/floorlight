@@ -93,6 +93,10 @@ impl Registry {
                 }
                 (ServerMsg::Devices(self.store.list()), revoked.then_some(id))
             }
+            AdminRequest::GetHubSettings | AdminRequest::SetHubSettings(_) => {
+                // the core host answers these itself (it owns `hub.toml`)
+                (ServerMsg::Devices(self.store.list()), None)
+            }
             AdminRequest::IssueCode(role) => {
                 let c = self.pairing.issue(role, now_ms);
                 (

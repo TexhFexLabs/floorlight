@@ -1,0 +1,186 @@
+//! Hub-wide settings (P3.1.5): the HA URL, theme, port and web client. Admin only. The
+//! token itself never reaches a client; the panel only shows whether one is stored.
+//! P6.1.1 folds this into the settings UI.
+
+use floorlight_protocol::HubSettings;
+
+use crate::I18n;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HubSettingsAction {
+    Refresh,
+    Save(HubSettings),
+}
+
+/// The editable copy of the settings.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Draft {
+    ha_url: String,
+    theme: String,
+    port: String,
+    web: bool,
+}
+
+impl Draft {
+    fn of(s: &HubSettings) -> Self {
+        Self {
+            ha_url: s.ha_url.as_deref().unwrap_or_default().into(),
+            theme: s.theme.as_deref().unwrap_or_default().into(),
+            port: s.port.to_string(),
+            web: s.web,
+        }
+    }
+
+    /// The settings to send; `None` while the port is not a number.
+    fn to_settings(&self, has_token: bool) -> Option<HubSettings> {
+        let opt = |s: &str| {
+            let t = s.trim();
+            (!t.is_empty()).then(|| t.into())
+        };
+        Some(HubSettings {
+            ha_url: opt(&self.ha_url),
+            theme: opt(&self.theme),
+            port: self.port.trim().parse().ok().filter(|&p| p != 0)?,
+            web: self.web,
+            has_token,
+        })
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct HubSettingsPanel {
+    pub open: bool,
+    draft: Option<Draft>,
+    /// The settings the draft was made from (a new answer resets the draft).
+    base: Option<HubSettings>,
+}
+
+impl HubSettingsPanel {
+    pub fn open(&mut self) -> HubSettingsAction {
+        self.open = true;
+        self.draft = None;
+        self.base = None;
+        HubSettingsAction::Refresh
+    }
+
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        i18n: &I18n,
+        current: Option<&HubSettings>,
+    ) -> Option<HubSettingsAction> {
+        if !self.open {
+            return None;
+        }
+        if let Some(c) = current
+            && self.base.as_ref() != Some(c)
+        {
+            self.base = Some(c.clone());
+            self.draft = Some(Draft::of(c));
+        }
+        let mut action = None;
+        let mut open = true;
+        egui::Window::new(i18n.t("hub-settings-title"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                let (Some(d), Some(base)) = (self.draft.as_mut(), self.base.as_ref()) else {
+                    ui.label(i18n.t("devices-loading"));
+                    return;
+                };
+                egui::Grid::new("hub-settings-grid").show(ui, |ui| {
+                    ui.label(i18n.t("hub-settings-ha-url"));
+                    ui.text_edit_singleline(&mut d.ha_url);
+                    ui.end_row();
+                    ui.label(i18n.t("hub-settings-token"));
+                    ui.label(i18n.t(if base.has_token {
+                        "hub-settings-token-stored"
+                    } else {
+                        "hub-settings-token-missing"
+                    }));
+                    ui.end_row();
+                    ui.label(i18n.t("hub-settings-theme"));
+                    ui.text_edit_singleline(&mut d.theme);
+                    ui.end_row();
+                    ui.label(i18n.t("hub-settings-port"));
+                    ui.text_edit_singleline(&mut d.port);
+                    ui.end_row();
+                    ui.label(i18n.t("hub-settings-web"));
+                    ui.checkbox(&mut d.web, "");
+                    ui.end_row();
+                });
+                ui.weak(i18n.t("hub-settings-port-hint"));
+                let settings = d.to_settings(base.has_token);
+                ui.horizontal(|ui| {
+                    let changed = settings.as_ref() != Some(base);
+                    if ui
+                        .add_enabled(
+                            settings.is_some() && changed,
+                            egui::Button::new(i18n.t("hub-settings-save")),
+                        )
+                        .clicked()
+                    {
+                        action = settings.clone().map(HubSettingsAction::Save);
+                    }
+                    if settings.is_none() {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(255, 120, 100),
+                            i18n.t("hub-settings-bad-port"),
+                        );
+                    }
+                });
+            });
+        if !open {
+            self.open = false;
+        }
+        action
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings() -> HubSettings {
+        HubSettings {
+            ha_url: Some("ws://ha:8123/api/websocket".into()),
+            theme: None,
+            port: 7420,
+            web: true,
+            has_token: true,
+        }
+    }
+
+    #[test]
+    fn draft_roundtrips_and_checks_the_port() {
+        let s = settings();
+        let mut d = Draft::of(&s);
+        assert_eq!(d.to_settings(true), Some(s.clone()));
+        d.ha_url = "  ".into();
+        assert_eq!(
+            d.to_settings(true).unwrap().ha_url,
+            None,
+            "blank means none"
+        );
+        d.port = "x".into();
+        assert_eq!(d.to_settings(true), None);
+        d.port = "0".into();
+        assert_eq!(d.to_settings(true), None);
+    }
+
+    #[test]
+    fn window_runs_headless() {
+        let ctx = egui::Context::default();
+        let i18n = I18n::new("de");
+        let mut p = HubSettingsPanel::default();
+        assert_eq!(p.open(), HubSettingsAction::Refresh);
+        let s = settings();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |root| {
+            assert_eq!(p.show(root.ctx(), &i18n, Some(&s)), None);
+        });
+        // no GPU here: the font atlas upload is dropped on purpose
+        out.textures_delta.clear();
+    }
+}

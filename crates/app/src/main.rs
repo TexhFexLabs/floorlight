@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use floorlight_app::args::{Cli, Role, parse_args, validate_ha_url};
 use floorlight_app::bench::{BenchTiming, BenchWaker, run_bench};
+use floorlight_app::config::{HubConfig, split_settings};
 use floorlight_app::credentials::load_credentials;
 use floorlight_app::house_host::HouseHost;
 use floorlight_app::io_thread::{HubListen, IoConfig, IoParts, IoThread, IoWake};
@@ -50,24 +51,28 @@ fn run(start: Instant) -> Result<(), String> {
     if let Some(Cli::HubPair { role }) = args.cli {
         return floorlight_app::hub_cli::request_code(&paths.hub_dir(), args.port, role);
     }
+    // hub-wide settings live in hub.toml on the core host (P3.1.5)
+    let unix_s = floorlight_app::hub_cli::unix_ms() / 1000;
+    split_settings(&paths.config_file(), &paths.hub_config_file(), unix_s)
+        .map_err(|e| e.to_string())?;
+    let hub_cfg = HubConfig::load(&paths.hub_config_file()).map_err(|e| e.to_string())?;
     if args.role == Role::Hub {
-        return run_headless_hub(&args, &paths);
+        return run_headless_hub(&args, &paths, hub_cfg);
     }
 
     // the core host owns the house file (plan D2); the UI starts from the same document
-    let host = open_house(&args, &paths)?;
+    let host = open_house(&args, &paths, &hub_cfg)?;
     let house = host.house().clone();
     let house_path = host.path().to_path_buf();
     let house_rev = host.rev();
     let geometry = floorlight_house::build_geometry(&house)
         .map_err(|e| format!("cannot build house geometry: {e}"))?;
     let bounds = floorlight_app::state::bounds_or_default(&house);
-    let cfg = ha_config(&args, &paths)?;
+    let cfg = ha_config(&args, &paths, &hub_cfg)?;
     let role = args.role;
-    let port = args.port;
     let start_io = |server, wake, house| -> Result<IoThread, String> {
         let hub = if role.serves() {
-            Some(bind_hub(port, &paths)?)
+            Some(bind_hub(&args, &paths, &hub_cfg)?)
         } else {
             None
         };
@@ -75,6 +80,7 @@ fn run(start: Instant) -> Result<(), String> {
             local: Some(server),
             hub,
             house: Some(house),
+            settings: Some((paths.hub_config_file(), hub_cfg.clone())),
         };
         IoThread::spawn_with(cfg.clone(), parts, wake).map_err(|e| e.to_string())
     };
@@ -150,20 +156,29 @@ fn run(start: Instant) -> Result<(), String> {
 
 /// The house this core host serves: `--import <file>` (a new, unsaved house from another
 /// format, saved next to the others), else `--house`, else `houses/home.ron`.
-fn open_house(args: &floorlight_app::args::Args, paths: &Paths) -> Result<HouseHost, String> {
+fn open_house(
+    args: &floorlight_app::args::Args,
+    paths: &Paths,
+    hub: &HubConfig,
+) -> Result<HouseHost, String> {
+    let houses_dir = hub
+        .houses_dir
+        .clone()
+        .unwrap_or_else(|| paths.houses_dir.clone());
     match &args.import {
         Some(src) => {
             let imp = floorlight_app::import::import_file(src)
                 .map_err(|e| format!("cannot import {}: {e}", src.display()))?;
             tracing::info!(report = ?imp.report, "house imported");
-            let path = floorlight_app::import::new_house_path(&paths.houses_dir, src);
+            let path = floorlight_app::import::new_house_path(&houses_dir, src);
             Ok(HouseHost::with_house(&path, &paths.backups_dir, imp.house))
         }
         None => {
             let path = args
                 .house
                 .clone()
-                .unwrap_or_else(|| paths.houses_dir.join("home.ron"));
+                .or_else(|| hub.house.clone())
+                .unwrap_or_else(|| houses_dir.join("home.ron"));
             HouseHost::open(&path, &paths.backups_dir)
         }
     }
@@ -171,11 +186,16 @@ fn open_house(args: &floorlight_app::args::Args, paths: &Paths) -> Result<HouseH
 
 /// The Home Assistant connection from `--ha-url` (or `FLOORLIGHT_HA_URL`) and
 /// `credentials.toml`; without a URL the core runs without Home Assistant.
-fn ha_config(args: &floorlight_app::args::Args, paths: &Paths) -> Result<IoConfig, String> {
+fn ha_config(
+    args: &floorlight_app::args::Args,
+    paths: &Paths,
+    hub: &HubConfig,
+) -> Result<IoConfig, String> {
     let ha_url = args
         .ha_url
         .clone()
-        .or_else(|| std::env::var("FLOORLIGHT_HA_URL").ok());
+        .or_else(|| std::env::var("FLOORLIGHT_HA_URL").ok())
+        .or_else(|| hub.ha_url.clone());
     let Some(ha_url) = ha_url else {
         tracing::warn!("no --ha-url given; running without Home Assistant");
         return Ok(IoConfig::without_ha());
@@ -203,14 +223,24 @@ fn io_config(ha_url: String, ca_file: Option<PathBuf>, paths: &Paths) -> Result<
 /// Binds the hub port on every interface (the hub serves the home network), loads the
 /// paired devices and writes a fresh CLI secret. On the first start it prints a one-time
 /// admin pairing code.
-fn bind_hub(port: Option<u16>, paths: &Paths) -> Result<HubListen, String> {
-    let port = port.unwrap_or(floorlight_hub::server::HUB_PORT);
+fn bind_hub(
+    args: &floorlight_app::args::Args,
+    paths: &Paths,
+    hub: &HubConfig,
+) -> Result<HubListen, String> {
+    let port = args
+        .port
+        .or(hub.port)
+        .unwrap_or(floorlight_hub::server::HUB_PORT);
     let hub_dir = paths.hub_dir();
     let mut registry = floorlight_hub::registry::Registry::open(hub_dir.join("devices.toml"))
         .map_err(|e| e.to_string())?;
     let cli_secret = floorlight_app::hub_cli::write_secret(&hub_dir)?;
-    let cert =
-        floorlight_hub::server::HubCert::load_or_create(&hub_dir).map_err(|e| e.to_string())?;
+    let cert = match (&hub.tls_cert, &hub.tls_key) {
+        (Some(c), Some(k)) => floorlight_hub::server::HubCert::user_cert(c, k),
+        _ => floorlight_hub::server::HubCert::load_or_create(&hub_dir),
+    }
+    .map_err(|e| e.to_string())?;
     let fingerprint = cert.fingerprint();
     let listener = std::net::TcpListener::bind(("0.0.0.0", port))
         .map_err(|e| format!("cannot listen on port {port}: {e}"))?;
@@ -238,13 +268,18 @@ fn bind_hub(port: Option<u16>, paths: &Paths) -> Result<HubListen, String> {
 
 /// `--role hub`: the core and the hub server, no window. Runs until the process is
 /// stopped (Ctrl-C or the service manager).
-fn run_headless_hub(args: &floorlight_app::args::Args, paths: &Paths) -> Result<(), String> {
-    let house = open_house(args, paths)?;
-    let cfg = ha_config(args, paths)?;
+fn run_headless_hub(
+    args: &floorlight_app::args::Args,
+    paths: &Paths,
+    hub_cfg: HubConfig,
+) -> Result<(), String> {
+    let house = open_house(args, paths, &hub_cfg)?;
+    let cfg = ha_config(args, paths, &hub_cfg)?;
     let parts = IoParts {
         local: None,
-        hub: Some(bind_hub(args.port, paths)?),
+        hub: Some(bind_hub(args, paths, &hub_cfg)?),
         house: Some(house),
+        settings: Some((paths.hub_config_file(), hub_cfg)),
     };
     let io = IoThread::spawn_with(cfg, parts, IoWake::new()).map_err(|e| e.to_string())?;
     io.join();

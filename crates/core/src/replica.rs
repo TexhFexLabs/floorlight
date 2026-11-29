@@ -84,7 +84,8 @@ impl Replica {
             | ServerMsg::HouseRevision { .. }
             | ServerMsg::EntityList { .. }
             | ServerMsg::Devices(_)
-            | ServerMsg::PairCode { .. } => {}
+            | ServerMsg::PairCode { .. }
+            | ServerMsg::HubSettings(_) => {}
             ServerMsg::Welcome { role, .. } => self.role = Some(*role),
             ServerMsg::House { rev, doc } => {
                 if self.house.as_ref().is_none_or(|(r, _)| r != rev) {

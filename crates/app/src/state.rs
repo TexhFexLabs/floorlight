@@ -95,6 +95,8 @@ pub struct AppState {
     /// The hub's paired devices and the last pairing code (admin, P3.1.2).
     devices: Option<Vec<floorlight_protocol::DeviceInfo>>,
     pair_code: Option<floorlight_ui::panels::devices::ShownCode>,
+    /// The hub-wide settings, once the core sent them (admin, P3.1.5).
+    hub_settings: Option<floorlight_protocol::HubSettings>,
     /// Entity → what shows it.
     slots_of: HashMap<EntityRef, Vec<Target>>,
     /// The instances as uploaded (emissive off), by slot.
@@ -254,6 +256,7 @@ impl AppState {
             entity_req: 0,
             devices: None,
             pair_code: None,
+            hub_settings: None,
             slots_of: HashMap::new(),
             base: Vec::new(),
             entity_of_key: HashMap::new(),
@@ -346,6 +349,11 @@ impl AppState {
     /// The paired devices, once the hub sent them.
     pub fn devices(&self) -> Option<&[floorlight_protocol::DeviceInfo]> {
         self.devices.as_deref()
+    }
+
+    /// The hub-wide settings, once the core sent them.
+    pub fn hub_settings(&self) -> Option<&floorlight_protocol::HubSettings> {
+        self.hub_settings.as_ref()
     }
 
     /// The last pairing code the hub issued for this session.
@@ -711,6 +719,11 @@ impl AppState {
             let msg = match msg {
                 ServerMsg::Devices(list) => {
                     self.devices = Some(list);
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::HubSettings(s) => {
+                    self.hub_settings = Some(s);
                     changed = true;
                     continue;
                 }

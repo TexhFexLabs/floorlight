@@ -13,7 +13,9 @@
 //! The I/O loop is the only owner, so there are no locks.
 
 use floorlight_core::{Core, SendError, ServerEnd, Upstream};
-use floorlight_protocol::{ClientMsg, CommandId, CommandOutcome, DeviceId, Role, ServerMsg};
+use floorlight_protocol::{
+    ClientMsg, CommandId, CommandOutcome, DeviceId, HubSettings, Role, ServerMsg,
+};
 
 use crate::roles;
 
@@ -65,11 +67,13 @@ pub enum Routed {
 }
 
 /// Hub-level requests from admin sessions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AdminRequest {
     ListDevices,
     RevokeDevice(DeviceId),
     IssueCode(Role),
+    GetHubSettings,
+    SetHubSettings(HubSettings),
 }
 
 /// How a session is connected.
@@ -354,10 +358,12 @@ impl Fanout {
             }
             return None;
         }
-        let admin = match msg {
+        let admin = match &msg {
+            ClientMsg::GetHubSettings => Some(AdminRequest::GetHubSettings),
+            ClientMsg::SetHubSettings(s) => Some(AdminRequest::SetHubSettings(s.clone())),
             ClientMsg::ListDevices => Some(AdminRequest::ListDevices),
-            ClientMsg::RevokeDevice { id } => Some(AdminRequest::RevokeDevice(id)),
-            ClientMsg::IssueCode { role } => Some(AdminRequest::IssueCode(role)),
+            ClientMsg::RevokeDevice { id } => Some(AdminRequest::RevokeDevice(*id)),
+            ClientMsg::IssueCode { role } => Some(AdminRequest::IssueCode(*role)),
             _ => None,
         };
         if let Some(req) = admin {
@@ -479,7 +485,8 @@ impl Fanout {
                 | ServerMsg::Devices(_)
                 | ServerMsg::PairCode { .. }
                 | ServerMsg::House { .. }
-                | ServerMsg::SaveResult { .. } => {
+                | ServerMsg::SaveResult { .. }
+                | ServerMsg::HubSettings(_) => {
                     tracing::debug!("a per-session reply without a session; dropped");
                 }
                 broadcast => self.broadcast(broadcast, core),
