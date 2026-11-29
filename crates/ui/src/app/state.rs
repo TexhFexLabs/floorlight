@@ -3,11 +3,12 @@
 use std::collections::{HashMap, HashSet};
 
 use floorlight_core::{ClientEnd, EntityKey, Replica};
-use floorlight_house::{ObjectId, ObjectKind, PartRole};
+use floorlight_house::{House, ObjectId, ObjectKind, PartRole};
 use floorlight_protocol::{EntityRef, ServerMsg};
-use floorlight_render::{BlockInstance, OrbitCamera, PickSet, SceneObjects, Tween};
-use floorlight_ui::{DeviceKind, DeviceRegistry, Gesture};
-use glam::Vec2;
+use floorlight_render::{BlockInstance, OrbitCamera, PickSet, SceneObjects, Tween, object_model};
+use glam::{Vec2, Vec3, Vec4};
+
+use crate::{DeviceKind, DeviceRegistry, Gesture};
 
 /// What the next frame needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,7 +95,7 @@ pub struct AppState {
     entity_req: u32,
     /// The hub's paired devices and the last pairing code (admin, P3.1.2).
     devices: Option<Vec<floorlight_protocol::DeviceInfo>>,
-    pair_code: Option<floorlight_ui::panels::devices::ShownCode>,
+    pair_code: Option<crate::panels::devices::ShownCode>,
     /// The hub-wide settings, once the core sent them (admin, P3.1.5).
     hub_settings: Option<floorlight_protocol::HubSettings>,
     /// The answer to the last `SetHaCredentials`, until the shell shows it.
@@ -373,7 +374,7 @@ impl AppState {
     }
 
     /// The last pairing code the hub issued for this session.
-    pub fn pair_code(&self) -> Option<&floorlight_ui::panels::devices::ShownCode> {
+    pub fn pair_code(&self) -> Option<&crate::panels::devices::ShownCode> {
         self.pair_code.as_ref()
     }
 
@@ -759,7 +760,7 @@ impl AppState {
                     expires_ms,
                     fingerprint,
                 } => {
-                    self.pair_code = Some(floorlight_ui::panels::devices::ShownCode {
+                    self.pair_code = Some(crate::panels::devices::ShownCode {
                         code,
                         role,
                         expires_ms,
@@ -1175,6 +1176,41 @@ pub fn house_bounds(house: &floorlight_house::House) -> Option<floorlight_render
     }))
 }
 
+/// Where a tap must land to hit `target` (world space): its projection in logical px.
+pub fn project(view_proj: glam::Mat4, target: Vec3, viewport: Vec2) -> Option<Vec2> {
+    let clip = view_proj * Vec4::new(target.x, target.y, target.z, 1.0);
+    if clip.w <= 0.0 {
+        return None;
+    }
+    let ndc = clip.truncate() / clip.w;
+    Some(Vec2::new(
+        (ndc.x + 1.0) * 0.5 * viewport.x,
+        (1.0 - ndc.y) * 0.5 * viewport.y,
+    ))
+}
+
+/// The centre of the first lamp's light-emitting part (its head), if the house has a lamp.
+pub fn first_lamp_centre(house: &House) -> Option<Vec3> {
+    house.floors.iter().find_map(|f| {
+        let o = f
+            .objects
+            .iter()
+            .find(|o| matches!(o.kind, ObjectKind::Lamp(_)))?;
+        let mut parts = Vec::new();
+        floorlight_house::object_parts(o, &mut parts);
+        let head = parts
+            .iter()
+            .find(|p| p.role == floorlight_house::PartRole::Emitter)
+            .or(parts.first())?;
+        let local = head.local.transform_point3(Vec3::ZERO);
+        Some(match head.space {
+            floorlight_house::PartSpace::Unit => object_model(o.pos, o.yaw, o.size, f.elevation)
+                .transform_point3(local - Vec3::new(0.0, 0.0, 0.5)),
+            floorlight_house::PartSpace::Floor => local + Vec3::new(0.0, 0.0, f.elevation),
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -1326,7 +1362,7 @@ mod tests {
     fn minimal_scene() -> (AppState, ServerEnd, ClientEnd, floorlight_house::House) {
         let (mut app, s, c) = setup();
         let house =
-            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
                 .unwrap();
         app.camera = OrbitCamera::framing(house_bounds(&house).unwrap());
         let instances = floorlight_render::object_instances(
@@ -1348,8 +1384,8 @@ mod tests {
     }
 
     fn lamp_px(app: &AppState, house: &floorlight_house::House) -> Vec2 {
-        let centre = crate::bench::first_lamp_centre(house).unwrap();
-        crate::bench::project(app.camera.view_proj(VP), centre, VP).unwrap()
+        let centre = first_lamp_centre(house).unwrap();
+        project(app.camera.view_proj(VP), centre, VP).unwrap()
     }
 
     #[test]
@@ -1378,7 +1414,7 @@ mod tests {
     fn object_owns_a_part_range() {
         let (mut app, _s, _c) = setup();
         let mut house =
-            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
                 .unwrap();
         let lamp = house.floors[0]
             .objects
@@ -1397,7 +1433,7 @@ mod tests {
         // both parts pick to the lamp's entity
         for &(slot, _) in parts {
             let model = glam::Mat4::from_cols_array_2d(&objects.instances[slot as usize].model);
-            let px = crate::bench::project(
+            let px = project(
                 app.camera.view_proj(VP),
                 model.transform_point3(glam::Vec3::ZERO),
                 VP,
@@ -1417,7 +1453,7 @@ mod tests {
         // a point inside the floor lamp's box but beside its thin stand (lamp1: pos
         // (4.2, 3.2), size 0.3 × 0.3 × 1.6)
         let side = glam::Vec3::new(4.2 + 0.12, 3.2 - 0.12, 0.5);
-        let px = crate::bench::project(app.camera.view_proj(VP), side, VP).unwrap();
+        let px = project(app.camera.view_proj(VP), side, VP).unwrap();
         assert_eq!(
             app.entity_at(px, VP),
             Some(&EntityRef::new(SourceId(0), "light.demo"))
@@ -1435,7 +1471,7 @@ mod tests {
     ) {
         let (mut app, s, c) = setup();
         let house =
-            floorlight_house::from_ron_str(include_str!("../../../examples/houses/devices.ron"))
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/devices.ron"))
                 .unwrap();
         let objects = floorlight_render::object_instances(
             &house,
@@ -1537,10 +1573,8 @@ mod tests {
             app.panel_target(&ObjectId::from("sofa")).is_none(),
             "no entity, no panel"
         );
-        let cmd = floorlight_ui::devices::light_command(
-            &id,
-            floorlight_ui::devices::LightChange::BrightnessPct(50.0),
-        );
+        let cmd =
+            crate::devices::light_command(&id, crate::devices::LightChange::BrightnessPct(50.0));
         assert!(app.send_command(cmd, &c, 20));
         assert!(matches!(
             s.try_recv(),
@@ -1600,7 +1634,7 @@ mod tests {
     fn active_floor_limits_picking() {
         let (mut app, _s, _c) = setup();
         let mut house =
-            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
                 .unwrap();
         let mut upper = house.floors[0].clone();
         upper.id = "og".into();
@@ -1619,10 +1653,10 @@ mod tests {
             &floorlight_render::Palette::blueprint_dark_placeholder(),
         );
         app.set_scene(&house, &objects);
-        let lamp = crate::bench::first_lamp_centre(&house).unwrap();
+        let lamp = first_lamp_centre(&house).unwrap();
         let vp = app.camera.view_proj(VP);
-        let ground_px = crate::bench::project(vp, lamp, VP).unwrap();
-        let upper_px = crate::bench::project(vp, lamp + glam::Vec3::Z * 2.6, VP).unwrap();
+        let ground_px = project(vp, lamp, VP).unwrap();
+        let upper_px = project(vp, lamp + glam::Vec3::Z * 2.6, VP).unwrap();
         let upper = EntityRef::new(SourceId(0), "light.upper");
         let ground = EntityRef::new(SourceId(0), "light.demo");
         // all floors
@@ -1749,7 +1783,7 @@ mod tests {
 
     fn two_floors() -> floorlight_house::House {
         let mut house =
-            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
                 .unwrap();
         let mut upper = house.floors[0].clone();
         upper.id = "og".into();
@@ -1821,8 +1855,8 @@ mod tests {
         let wall = state_of(&out, w).unwrap();
         assert!((wall.cap_z - (2.6 + PLINTH_M)).abs() < 1e-4, "{wall:?}");
         // taps reach the upper lamp at its exploded height
-        let lamp = crate::bench::first_lamp_centre(&house).unwrap() + glam::Vec3::Z * (2.6 + 1.3);
-        let px = crate::bench::project(app.camera.view_proj(VP), lamp, VP).unwrap();
+        let lamp = first_lamp_centre(&house).unwrap() + glam::Vec3::Z * (2.6 + 1.3);
+        let px = project(app.camera.view_proj(VP), lamp, VP).unwrap();
         assert_eq!(
             app.entity_at(px, VP),
             Some(&EntityRef::new(SourceId(0), "light.upper"))
@@ -1836,9 +1870,7 @@ mod tests {
         app.set_floors(&house);
         let before = app.camera.pose();
         // a point on the living room floor, away from the furniture
-        let inside =
-            crate::bench::project(app.camera.view_proj(VP), glam::Vec3::new(1.0, 1.0, 0.0), VP)
-                .unwrap();
+        let inside = project(app.camera.view_proj(VP), glam::Vec3::new(1.0, 1.0, 0.0), VP).unwrap();
         assert!(app.on_gesture(Gesture::DoubleTap(inside), VP, &c, 0).redraw);
         for _ in 0..40 {
             app.camera.update(16.0);
@@ -1869,7 +1901,7 @@ mod tests {
     #[test]
     fn home_view_pose() {
         let mut house =
-            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
                 .unwrap();
         assert!(home_pose(&house, 0).is_none(), "no home view yet");
         house.views[0].home = true;
@@ -1895,7 +1927,7 @@ mod tests {
         assert_eq!(app.active_floor(), None);
         // a point on the upper floor's floor (z = 2.6)
         let p = glam::Vec3::new(1.0, 1.0, 2.6);
-        let px = crate::bench::project(app.camera.view_proj(VP), p, VP).unwrap();
+        let px = project(app.camera.view_proj(VP), p, VP).unwrap();
         assert!(app.on_gesture(Gesture::DoubleTap(px), VP, &c, 0).redraw);
         for _ in 0..40 {
             app.camera.update(16.0);
@@ -1911,7 +1943,7 @@ mod tests {
     #[test]
     fn empty_house_gets_default_bounds() {
         let mut house =
-            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
                 .unwrap();
         house.floors[0].walls.clear();
         house.floors[0].rooms.clear();
@@ -1919,7 +1951,7 @@ mod tests {
         let b = bounds_or_default(&house);
         assert!(b.max.x > b.min.x && b.max.z > b.min.z);
         let real =
-            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
                 .unwrap();
         assert_eq!(bounds_or_default(&real), house_bounds(&real).unwrap());
     }
@@ -2021,7 +2053,7 @@ mod tests {
     #[test]
     fn bounds_cover_all_floors() {
         let house =
-            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
                 .unwrap();
         let b = house_bounds(&house).unwrap();
         assert_eq!(b.min, Vec3::new(0.0, 0.0, 0.0));

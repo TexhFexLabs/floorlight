@@ -11,11 +11,12 @@ use floorlight_app::credentials::load_credentials;
 use floorlight_app::house_host::HouseHost;
 use floorlight_app::io_thread::{HostFiles, HubListen, IoConfig, IoParts, IoThread, IoWake};
 use floorlight_app::paths::Paths;
-use floorlight_app::shell::{self, PairingFlow, ProxyWaker, Scene, UiState, UserEvent};
-use floorlight_app::state::AppState;
+use floorlight_app::shell::{self, NativeOptions, PairingFlow, ProxyWaker, UserEvent};
 use floorlight_core::{IN_PROC_CAPACITY, in_proc_pair};
 use floorlight_protocol::{ClientMsg, PROTOCOL_VERSION};
 use floorlight_render::OrbitCamera;
+use floorlight_ui::app::state::AppState;
+use floorlight_ui::app::{Scene, UiState};
 use floorlight_ui::{I18n, language_from_locale};
 use winit::event_loop::EventLoop;
 
@@ -130,7 +131,7 @@ fn run(start: Instant) -> Result<(), String> {
     let house_rev = host.rev();
     let geometry = floorlight_house::build_geometry(&house)
         .map_err(|e| format!("cannot build house geometry: {e}"))?;
-    let bounds = floorlight_app::state::bounds_or_default(&house);
+    let bounds = floorlight_ui::app::state::bounds_or_default(&house);
     let cfg = ha_config(&args, &paths, &hub_cfg)?;
     let role = args.role;
     let start_io = |server, wake, house| -> Result<IoThread, String> {
@@ -149,7 +150,7 @@ fn run(start: Instant) -> Result<(), String> {
     };
     let mut state = AppState::new(OrbitCamera::framing(bounds));
     // start at the ground floor's home view, if the house has one
-    if let Some(pose) = floorlight_app::state::home_pose(&house, 0) {
+    if let Some(pose) = floorlight_ui::app::state::home_pose(&house, 0) {
         state.camera.set_pose(pose);
     }
     state.bind_house(&house);
@@ -209,7 +210,6 @@ fn run(start: Instant) -> Result<(), String> {
         Scene {
             house,
             geometry,
-            path: house_path,
             rev: house_rev,
         },
         {
@@ -218,8 +218,13 @@ fn run(start: Instant) -> Result<(), String> {
             ui.hub = args.role.serves();
             ui.kiosk = args.kiosk;
             ui.start_in_editor = args.import.is_some();
-            ui.config_path = paths.config_file();
             ui
+        },
+        NativeOptions {
+            house_path,
+            config_path: paths.config_file(),
+            kiosk: args.kiosk,
+            pairing: None,
         },
         start,
     )
@@ -256,7 +261,7 @@ fn run_client(
     let geometry = floorlight_house::build_geometry(&house)
         .map_err(|e| format!("cannot build house geometry: {e}"))?;
     let state = AppState::new(OrbitCamera::framing(
-        floorlight_app::state::bounds_or_default(&house),
+        floorlight_ui::app::state::bounds_or_default(&house),
     ));
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
@@ -270,7 +275,7 @@ fn run_client(
     let mut ui = UiState::new(I18n::new(ui_language()));
     ui.touch_editor = args.touch_editor;
     ui.kiosk = args.kiosk;
-    ui.config_path = paths.config_file();
+    let mut pairing = None;
     // admin devices manage the hub from here too; the hub checks every message's role
     ui.hub = true;
     let _link = match stored {
@@ -292,7 +297,7 @@ fn run_client(
             let pair_target = target.clone();
             let link_target = target.clone();
             let link_address = address.clone();
-            ui.pairing = Some(PairingFlow {
+            pairing = Some(PairingFlow {
                 panel: floorlight_ui::panels::pairing::PairingPanel::new(&device_name()),
                 address: address.clone(),
                 fingerprint,
@@ -334,10 +339,15 @@ fn run_client(
         Scene {
             house,
             geometry,
-            path: paths.houses_dir.join("hub.ron"),
             rev: 0,
         },
         ui,
+        NativeOptions {
+            house_path: paths.houses_dir.join("hub.ron"),
+            config_path: paths.config_file(),
+            kiosk: args.kiosk,
+            pairing,
+        },
         start,
     )
 }

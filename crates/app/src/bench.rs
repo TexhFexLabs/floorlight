@@ -15,17 +15,17 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use floorlight_core::{BenchReport, ClientEnd, FrameStats, LatencyProbe, Waker};
-use floorlight_house::{House, HouseGeometry, ObjectKind};
+use floorlight_house::{House, HouseGeometry};
 use floorlight_protocol::ConnectionState;
 use floorlight_render::{
-    GpuContext, GpuOptions, OFFSCREEN_FORMAT, Palette, Renderer, object_instances, object_model,
+    GpuContext, GpuOptions, OFFSCREEN_FORMAT, Palette, Renderer, object_instances,
 };
 use floorlight_ui::Gesture;
-use glam::{Vec2, Vec3, Vec4};
+use glam::Vec2;
 
 use crate::args::BenchScenario;
 use crate::mem::{cpu_time_ms, rss_bytes};
-use crate::state::AppState;
+use floorlight_ui::app::AppState;
 
 pub const IDLE_SECS: u64 = 60;
 pub const ORBIT_SECS: u64 = 10;
@@ -84,40 +84,7 @@ impl Default for BenchTiming {
     }
 }
 
-/// Where a tap must land to hit `target` (world space): its projection in logical px.
-pub fn project(view_proj: glam::Mat4, target: Vec3, viewport: Vec2) -> Option<Vec2> {
-    let clip = view_proj * Vec4::new(target.x, target.y, target.z, 1.0);
-    if clip.w <= 0.0 {
-        return None;
-    }
-    let ndc = clip.truncate() / clip.w;
-    Some(Vec2::new(
-        (ndc.x + 1.0) * 0.5 * viewport.x,
-        (1.0 - ndc.y) * 0.5 * viewport.y,
-    ))
-}
-
-/// The centre of the first lamp's light-emitting part (its head), if the house has a lamp.
-pub fn first_lamp_centre(house: &House) -> Option<Vec3> {
-    house.floors.iter().find_map(|f| {
-        let o = f
-            .objects
-            .iter()
-            .find(|o| matches!(o.kind, ObjectKind::Lamp(_)))?;
-        let mut parts = Vec::new();
-        floorlight_house::object_parts(o, &mut parts);
-        let head = parts
-            .iter()
-            .find(|p| p.role == floorlight_house::PartRole::Emitter)
-            .or(parts.first())?;
-        let local = head.local.transform_point3(Vec3::ZERO);
-        Some(match head.space {
-            floorlight_house::PartSpace::Unit => object_model(o.pos, o.yaw, o.size, f.elevation)
-                .transform_point3(local - Vec3::new(0.0, 0.0, 0.5)),
-            floorlight_house::PartSpace::Floor => local + Vec3::new(0.0, 0.0, f.elevation),
-        })
-    })
-}
+pub use floorlight_ui::app::state::{first_lamp_centre, project};
 
 struct Offscreen {
     gpu: GpuContext,
@@ -361,6 +328,7 @@ fn pollster_block_on<F: std::future::Future>(f: F) -> F::Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::Vec3;
 
     #[test]
     fn projection_of_the_target_is_the_viewport_centre() {
@@ -411,7 +379,7 @@ mod tap_tests {
             floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
                 .unwrap();
         let mut state = AppState::new(floorlight_render::OrbitCamera::framing(
-            crate::state::house_bounds(&house).unwrap(),
+            floorlight_ui::app::state::house_bounds(&house).unwrap(),
         ));
         state.bind_house(&house);
         let objects = object_instances(&house, &Palette::blueprint_dark_placeholder());

@@ -1,0 +1,1760 @@
+//! The platform-neutral shell around [`AppState`]: egui composition, the editor, the
+//! touch lock, imports, saves and the frame scheduling (P3.3.1).
+//!
+//! A frame is requested only when
+//! - server messages changed something visible,
+//! - a gesture moved the camera,
+//! - the previous frame is still animating (inertia), or
+//! - the window was resized, exposed or its surface had to be recovered.
+//!
+//! Otherwise the host sleeps until [`Shell::next_wake_ms`] (or forever), so idle means
+//! zero frames. The clock is injected: every entry point takes `now_ms`, the
+//! milliseconds since the host started. Nothing here reads the OS clock.
+
+use core::time::Duration;
+
+use floorlight_core::{ClientEnd, FrameStats};
+use floorlight_house::import::Import;
+use floorlight_house::{GeometryCache, House, HouseGeometry};
+use floorlight_protocol::{ClientMsg, ConnectionState, PROTOCOL_VERSION, SaveOutcome};
+use floorlight_render::{GpuContext, Palette, Renderer, fit_surface, object_instances};
+use glam::Vec2;
+
+use super::host::{Host, SetPinError};
+use super::state::{
+    AcquireAction, AcquireStatus, AppState, SurfaceAction, acquire_action, next_wake_ms,
+    surface_action,
+};
+use super::touch_lock::{TouchLock, Unlock};
+use super::touch_ui::TouchRequest;
+use crate::editor::floors::floor_switcher;
+use crate::editor::tools::Tool;
+use crate::editor::{Editor, EditorScope, EditorView};
+use crate::{
+    DebugHud, Gesture, GestureRecognizer, I18n, PanelLayout, PanelOutput, PanelTarget,
+    PointerEvent, connection_banner,
+};
+
+/// The house the shell shows, already turned into geometry.
+pub struct Scene {
+    pub house: House,
+    pub geometry: HouseGeometry,
+    /// The core host's revision of `house` (0: not known yet).
+    pub rev: u64,
+}
+
+/// The GPU side: surface, 3D renderer and the egui renderer.
+struct Gfx {
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    gpu: GpuContext,
+    renderer: Renderer,
+    egui: egui_wgpu::Renderer,
+}
+
+/// What the 2D layer shows; owned by the shell, read by the egui pass.
+pub struct UiState {
+    pub i18n: I18n,
+    /// The open detail panel, if any.
+    pub panel: Option<crate::DetailPanel>,
+    /// "Disconnected" hint at this logical position, until this time (ms).
+    pub blocked_hint: Option<(Vec2, u64)>,
+    /// A floor chosen in the switcher this frame (`Some(None)` = all floors).
+    pub floor_request: Option<Option<usize>>,
+    /// Offer the PIN-protected touch editor (`--touch-editor`; native only).
+    pub touch_editor: bool,
+    /// The PIN pad is open with these digits.
+    pub pin_entry: Option<String>,
+    /// The PIN setup dialog is open with this text.
+    pub pin_setup: Option<String>,
+    /// What the touch widgets asked for this frame.
+    pub touch_request: Option<TouchRequest>,
+    /// A short message (Fluent key) shown until the given time (ms).
+    pub notice: Option<(&'static str, u64)>,
+    /// The viewer's cutaway toggle.
+    pub wall_mode: floorlight_render::views::WallMode,
+    /// The viewer's exploded view toggle.
+    pub exploded: bool,
+    /// A saved view picked in the viewer this frame.
+    pub view_choice: Option<usize>,
+    /// Kiosk mode: no full editor; an imported house is saved at once.
+    pub kiosk: bool,
+    /// Open the editor at start (the house was just imported and is not saved yet).
+    pub start_in_editor: bool,
+    /// "Import …" was clicked this frame.
+    pub import_request: bool,
+    /// A short message with text, shown until the given time (ms).
+    pub notice_text: Option<(String, u64)>,
+    /// The "save view" prompt: name and whether it becomes the floor's home view.
+    pub view_save: Option<(String, bool)>,
+    /// The prompt was confirmed this frame.
+    pub view_save_done: Option<(String, bool)>,
+    /// This device may manage the hub: the editor offers the devices and settings panels.
+    pub hub: bool,
+    pub devices: crate::panels::devices::DevicesPanel,
+    /// What the devices panel asked for this frame.
+    pub devices_action: Option<crate::panels::devices::DevicesAction>,
+    pub hub_settings: crate::panels::hub_settings::HubSettingsPanel,
+    pub hub_settings_action: Option<crate::panels::hub_settings::HubSettingsAction>,
+    pub hud: DebugHud,
+    pub stats: FrameStats,
+}
+
+impl UiState {
+    pub fn new(i18n: I18n) -> Self {
+        Self {
+            i18n,
+            panel: None,
+            blocked_hint: None,
+            floor_request: None,
+            touch_editor: false,
+            pin_entry: None,
+            pin_setup: None,
+            touch_request: None,
+            notice: None,
+            wall_mode: floorlight_render::views::WallMode::Auto,
+            exploded: false,
+            view_choice: None,
+            kiosk: false,
+            start_in_editor: false,
+            import_request: false,
+            hub: false,
+            devices: Default::default(),
+            devices_action: None,
+            hub_settings: Default::default(),
+            hub_settings_action: None,
+            notice_text: None,
+            view_save: None,
+            view_save_done: None,
+            hud: DebugHud::default(),
+            stats: FrameStats::new(),
+        }
+    }
+}
+
+/// A key press, independent of the windowing library.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key<'a> {
+    /// Text the key produced (`"e"`, `"Z"`, `"5"`).
+    Char(&'a str),
+    F3,
+    Escape,
+    Backspace,
+    Enter,
+    Tab,
+    Other,
+}
+
+/// The modifier keys held down.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    /// Cmd on macOS, the Windows key elsewhere.
+    pub logo: bool,
+}
+
+/// How long the "disconnected" hint stays after a blocked tap.
+const BLOCKED_HINT_MS: u64 = 2_000;
+/// egui never repaints by itself more often than this while idle (a tooltip fade, say).
+const MAX_EGUI_REPAINT_DELAY: Duration = Duration::from_secs(5);
+
+pub struct Shell {
+    pub state: AppState,
+    client: ClientEnd,
+    pub scene: Scene,
+    gfx: Option<Gfx>,
+    egui_ctx: egui::Context,
+    gestures: GestureRecognizer,
+    gesture_buf: Vec<Gesture>,
+    /// Logical cursor position (mouse).
+    cursor: Vec2,
+    scale: f64,
+    /// Physical window size (the surface may be smaller, see `fit_surface`).
+    window_size: (u32, u32),
+    /// Minimised: no surface work until a non-zero resize.
+    suspended: bool,
+    /// The last frame asked for another one (inertia).
+    animating: bool,
+    last_frame_ms: Option<u64>,
+    surface_retries: u32,
+    /// Instance updates of the current frame, reused.
+    changes: Vec<(u32, floorlight_render::BlockInstance)>,
+    /// Slot texture updates of the current frame (cutaway, floor views), reused.
+    slot_changes: Vec<(u32, floorlight_render::slots::SlotState)>,
+    pub ui: UiState,
+    /// egui asked for a repaint at this time (ms; animations, tooltips).
+    egui_repaint_at: Option<u64>,
+    /// The open editor (desktop: `E`), if any.
+    editor: Option<Editor>,
+    /// Per-floor geometry; edits rebuild only the floors they touch.
+    geometry: GeometryCache,
+    modifiers: Modifiers,
+    touch_lock: TouchLock,
+    /// A save that waits for the one in flight (an import right after saving edits).
+    save_queue: Option<Box<str>>,
+    /// A frame is wanted; the host is asked once per entry point.
+    redraw: bool,
+    palette: Palette,
+}
+
+impl Shell {
+    /// A shell without graphics yet ([`Shell::attach_gfx`] once the window exists). It
+    /// greets the core host at once.
+    pub fn new(state: AppState, client: ClientEnd, scene: Scene, ui: UiState) -> Self {
+        let egui_ctx = egui::Context::default();
+        egui_ctx.set_visuals(egui::Visuals::dark());
+        let mut shell = Self {
+            state,
+            client,
+            scene,
+            gfx: None,
+            egui_ctx,
+            gestures: GestureRecognizer::new(),
+            gesture_buf: Vec::with_capacity(8),
+            cursor: Vec2::ZERO,
+            scale: 1.0,
+            window_size: (0, 0),
+            suspended: false,
+            animating: false,
+            last_frame_ms: None,
+            surface_retries: 0,
+            changes: Vec::with_capacity(64),
+            slot_changes: Vec::with_capacity(256),
+            ui,
+            egui_repaint_at: None,
+            editor: None,
+            geometry: GeometryCache::new(),
+            modifiers: Modifiers::default(),
+            touch_lock: TouchLock::default(),
+            save_queue: None,
+            redraw: false,
+            palette: Palette::blueprint_dark_placeholder(),
+        };
+        shell.bind_scene();
+        if let Err(e) = shell.client.send(ClientMsg::Hello {
+            version: PROTOCOL_VERSION,
+        }) {
+            tracing::warn!(error = %e, "cannot greet the core");
+        }
+        shell
+    }
+
+    /// The egui context (hosts build their input state from it).
+    pub fn egui_ctx(&self) -> &egui::Context {
+        &self.egui_ctx
+    }
+
+    /// Whether graphics are attached.
+    pub fn has_gfx(&self) -> bool {
+        self.gfx.is_some()
+    }
+
+    /// The editor, if it is open.
+    pub fn editor(&self) -> Option<&Editor> {
+        self.editor.as_ref()
+    }
+
+    /// Sets up the surface and the renderers once the host has a window and a device.
+    /// `window_size` is in physical pixels.
+    pub fn attach_gfx(
+        &mut self,
+        gpu: GpuContext,
+        surface: wgpu::Surface<'static>,
+        window_size: (u32, u32),
+        scale: f64,
+        host: &mut dyn Host,
+    ) {
+        self.window_size = window_size;
+        self.scale = scale;
+        let max = gpu.device.limits().max_texture_dimension_2d;
+        let (fw, fh) = fit_surface(window_size, max);
+        let caps = surface.get_capabilities(&gpu.adapter);
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: gpu.color_format,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+            width: fw.max(1),
+            height: fh.max(1),
+            present_mode: wgpu::PresentMode::AutoVsync,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: caps
+                .alpha_modes
+                .first()
+                .copied()
+                .unwrap_or(wgpu::CompositeAlphaMode::Auto),
+            view_formats: vec![],
+        };
+        if window_size.0 > 0 && window_size.1 > 0 {
+            surface.configure(&gpu.device, &config);
+        } else {
+            self.suspended = true;
+        }
+        let mut renderer = Renderer::new(
+            &gpu,
+            gpu.color_format,
+            (config.width, config.height),
+            self.palette,
+        );
+        let objects = object_instances(&self.scene.house, &self.palette);
+        renderer.set_house(&gpu, &self.scene.geometry, &objects);
+        let egui = egui_wgpu::Renderer::new(
+            &gpu.device,
+            gpu.color_format,
+            egui_wgpu::RendererOptions::default(),
+        );
+        self.gfx = Some(Gfx {
+            surface,
+            config,
+            gpu,
+            renderer,
+            egui,
+        });
+        self.request_redraw();
+        if std::mem::take(&mut self.ui.start_in_editor) {
+            let mut e = Editor::new(&self.scene.house, self.viewport());
+            e.dirty = true;
+            self.editor = Some(e);
+        }
+        self.flush(host);
+    }
+
+    /// The viewport in logical pixels (gestures, the camera and egui work in these).
+    fn viewport(&self) -> Vec2 {
+        Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32) / self.scale as f32
+    }
+
+    fn request_redraw(&mut self) {
+        self.redraw = true;
+    }
+
+    /// Asks the host for a frame if one is wanted and can be drawn.
+    fn flush(&mut self, host: &mut dyn Host) {
+        if std::mem::take(&mut self.redraw) && !self.suspended {
+            host.request_redraw();
+        }
+    }
+
+    /// The window's physical size changed.
+    pub fn resize(&mut self, size: (u32, u32), host: &mut dyn Host) {
+        let Some(g) = &mut self.gfx else { return };
+        self.window_size = size;
+        let last = (g.config.width, g.config.height);
+        let max = g.gpu.device.limits().max_texture_dimension_2d;
+        let now = fit_surface(size, max);
+        match surface_action(now, if self.suspended { (0, 0) } else { last }) {
+            SurfaceAction::Suspend => self.suspended = true,
+            SurfaceAction::Keep => {}
+            SurfaceAction::Reconfigure((w, h)) => {
+                self.suspended = false;
+                g.config.width = w;
+                g.config.height = h;
+                g.surface.configure(&g.gpu.device, &g.config);
+                g.renderer.resize(&g.gpu, (w, h));
+                self.redraw = true;
+            }
+        }
+        self.flush(host);
+    }
+
+    pub fn set_scale(&mut self, scale: f64) {
+        self.scale = scale;
+    }
+
+    /// The window's physical size and scale before graphics exist (tests, and hosts
+    /// that create the surface later).
+    pub fn set_window(&mut self, size: (u32, u32), scale: f64) {
+        self.window_size = size;
+        self.scale = scale;
+    }
+
+    /// The window was exposed again.
+    pub fn exposed(&mut self, host: &mut dyn Host) {
+        self.request_redraw();
+        self.flush(host);
+    }
+
+    /// A surface that failed to recover is worth another try (review I2).
+    pub fn reset_surface_retries(&mut self) {
+        self.surface_retries = 0;
+    }
+
+    /// Records the time the last presented frame took (the debug HUD).
+    pub fn record_frame_ms(&mut self, ms: f32) {
+        self.ui.stats.record_ms(ms);
+    }
+
+    /// Draws one frame. Returns whether a frame was presented.
+    pub fn redraw(&mut self, now_ms: u64, host: &mut dyn Host) -> bool {
+        if self.suspended {
+            return false;
+        }
+        // After an idle pause the first frame advances time by one nominal frame, not by
+        // the length of the pause (inertia would jump otherwise).
+        let dt_ms = match self.last_frame_ms {
+            Some(t) if self.animating => now_ms.saturating_sub(t) as f32,
+            _ => 1000.0 / 60.0,
+        }
+        .min(100.0);
+        self.last_frame_ms = Some(now_ms);
+        self.changes.clear();
+        let needs = self.state.frame(now_ms, dt_ms, &mut self.changes);
+        self.slot_changes.clear();
+        // the editor's plan view shows every wall at full height
+        let plan = self
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.view == EditorView::Plan);
+        let mode = if plan {
+            floorlight_render::views::WallMode::AllHigh
+        } else {
+            self.ui.wall_mode
+        };
+        self.state.set_wall_mode(mode);
+        let exploded = self.ui.exploded && self.editor.is_none();
+        if exploded != self.state.exploded() {
+            self.state.set_exploded(exploded);
+        }
+        let walls = self.state.views(now_ms, &mut self.slot_changes);
+        self.animating = needs.keep_animating || walls;
+
+        let viewport = self.viewport();
+        let Some(g) = &mut self.gfx else { return false };
+        g.renderer.update_instances(&g.gpu, &self.changes);
+        g.renderer.set_slot_states(&g.gpu, &self.slot_changes);
+        // greyed out while disconnected (P2.1.6); a no-op unless the state changed
+        let grey = if self.state.controls_enabled() {
+            0.0
+        } else {
+            1.0
+        };
+        g.renderer.set_desaturation(&g.gpu, grey);
+        let (status, texture) = match g.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t) => (AcquireStatus::Success, Some(t)),
+            wgpu::CurrentSurfaceTexture::Suboptimal(t) => (AcquireStatus::Suboptimal, Some(t)),
+            wgpu::CurrentSurfaceTexture::Timeout => (AcquireStatus::Timeout, None),
+            wgpu::CurrentSurfaceTexture::Occluded => (AcquireStatus::Occluded, None),
+            wgpu::CurrentSurfaceTexture::Outdated => (AcquireStatus::Outdated, None),
+            wgpu::CurrentSurfaceTexture::Lost => (AcquireStatus::Lost, None),
+            wgpu::CurrentSurfaceTexture::Validation => (AcquireStatus::Validation, None),
+        };
+        let mut panel_out = None;
+        let mut presented = false;
+        match (acquire_action(status, self.surface_retries), texture) {
+            (AcquireAction::Draw | AcquireAction::DrawThenReconfigure, Some(frame)) => {
+                self.surface_retries = 0;
+                let view = frame
+                    .texture
+                    .create_view(&wgpu::TextureViewDescriptor::default());
+                let size = (g.config.width, g.config.height);
+                let camera = match &self.editor {
+                    Some(e) if e.view == EditorView::Plan => {
+                        let f = self.scene.house.floors.get(e.floor);
+                        let (elev, top) =
+                            f.map_or((0.0, 3.0), |f| (f.elevation, f.elevation + f.height));
+                        e.plan.uniform(viewport, size, elev, top)
+                    }
+                    _ => self.state.camera.uniform(size),
+                };
+                let scene = g.renderer.render(&g.gpu, &view, &camera);
+                let (egui_cmds, repaint, panel) = draw_egui(
+                    g,
+                    &self.egui_ctx,
+                    &view,
+                    &mut self.ui,
+                    EguiFrame {
+                        app: &self.state,
+                        house: &self.scene.house,
+                        editor: self.editor.as_mut(),
+                        now_ms,
+                    },
+                    self.window_size,
+                    host,
+                );
+                panel_out = panel;
+                g.gpu.queue.submit(std::iter::once(scene).chain(egui_cmds));
+                self.egui_repaint_at =
+                    repaint.map(|d| now_ms + u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+                host.pre_present();
+                g.gpu.queue.present(frame);
+                if status == AcquireStatus::Suboptimal {
+                    g.surface.configure(&g.gpu.device, &g.config);
+                }
+                presented = true;
+                if self.animating || self.egui_repaint_at.is_some_and(|t| t <= now_ms) {
+                    self.egui_repaint_at = None;
+                    self.redraw = true;
+                }
+            }
+            (AcquireAction::Reconfigure, _) => {
+                self.surface_retries += 1;
+                g.surface.configure(&g.gpu.device, &g.config);
+                self.redraw = true;
+            }
+            (AcquireAction::Recreate, _) => {
+                self.surface_retries += 1;
+                match host.recreate_surface(&g.gpu.instance) {
+                    Some(s) => {
+                        g.surface = s;
+                        g.surface.configure(&g.gpu.device, &g.config);
+                        self.redraw = true;
+                    }
+                    None => tracing::error!("cannot recreate the surface"),
+                }
+            }
+            (action, _) => {
+                tracing::debug!(?status, ?action, "frame skipped");
+            }
+        }
+        if let Some(out) = panel_out {
+            self.apply_panel(out, now_ms);
+        }
+        let pending: Vec<_> = self
+            .editor
+            .as_mut()
+            .map(|e| std::mem::take(&mut e.pending))
+            .unwrap_or_default();
+        for cmd in pending {
+            self.apply_edit(cmd);
+        }
+        if std::mem::take(&mut self.ui.import_request) {
+            host.pick_import();
+            self.request_redraw();
+        }
+        if let Some(result) = host.take_import() {
+            self.adopt_import(result, now_ms);
+        }
+        if let Some(a) = self.ui.devices_action.take() {
+            use crate::panels::devices::DevicesAction;
+            let msg = match a {
+                DevicesAction::Refresh => ClientMsg::ListDevices,
+                DevicesAction::Revoke(id) => ClientMsg::RevokeDevice { id },
+                DevicesAction::IssueCode(role) => ClientMsg::IssueCode { role },
+            };
+            if let Err(e) = self.client.send(msg) {
+                tracing::warn!(error = %e, "device request could not be queued");
+            }
+        }
+        if let Some(a) = self.ui.hub_settings_action.take() {
+            use crate::panels::hub_settings::HubSettingsAction;
+            let msg = match a {
+                HubSettingsAction::Refresh => ClientMsg::GetHubSettings,
+                HubSettingsAction::Save(s) => ClientMsg::SetHubSettings(s),
+                HubSettingsAction::SetCredentials { url, token } => ClientMsg::SetHaCredentials {
+                    url: url.into(),
+                    token: floorlight_protocol::Secret(token.into()),
+                },
+            };
+            if let Err(e) = self.client.send(msg) {
+                tracing::warn!(error = %e, "settings request could not be queued");
+            }
+        }
+        if let Some(i) = self.ui.view_choice.take()
+            && let Some(v) = self.scene.house.views.get(i)
+        {
+            self.state.camera.animate_to(super::state::view_pose(v));
+            self.request_redraw();
+        }
+        if let Some((name, home)) = self.ui.view_save_done.take()
+            && let Some(e) = &self.editor
+            && let Some(floor) = self.scene.house.floors.get(e.floor)
+        {
+            let p = self.state.camera.pose();
+            let view = floorlight_house::View {
+                name: name.trim().to_owned(),
+                floor: floor.id.clone(),
+                target: (p.target.x, p.target.y, p.target.z),
+                yaw: p.yaw_deg,
+                pitch: p.pitch_deg,
+                dist: p.distance,
+                home: false,
+            };
+            let mut cmds = vec![floorlight_house::edit::EditCommand::SaveView { view }];
+            if home {
+                cmds.push(floorlight_house::edit::EditCommand::SetHomeView {
+                    floor: floor.id.clone(),
+                    name: name.trim().to_owned(),
+                });
+            }
+            self.apply_edit(floorlight_house::edit::EditCommand::Batch(cmds));
+        }
+        if let Some(req) = self.ui.touch_request.take() {
+            self.touch_request(req, now_ms, host);
+        }
+        if let Some(choice) = self.ui.floor_request.take() {
+            if let Some(e) = &mut self.editor {
+                if let Some(i) = choice {
+                    e.floor = i;
+                    e.selection = None;
+                    e.wall = Default::default();
+                }
+                self.state.set_active_floor(Some(e.floor));
+            } else {
+                self.state.set_active_floor(choice);
+                if let Some(pose) =
+                    choice.and_then(|i| super::state::home_pose(&self.scene.house, i))
+                {
+                    self.state.camera.animate_to(pose);
+                }
+            }
+            self.request_redraw();
+        }
+        self.flush(host);
+        presented
+    }
+
+    /// Sends the panel's commands and closes it on request.
+    fn apply_panel(&mut self, out: PanelOutput, now_ms: u64) {
+        let mut redraw = out.close;
+        if out.close {
+            self.ui.panel = None;
+        }
+        for cmd in out.commands {
+            redraw |= self.state.send_command(cmd, &self.client, now_ms);
+        }
+        if redraw {
+            self.request_redraw();
+        }
+    }
+
+    /// The modifier keys changed (`Alt` turns snapping off in the editor).
+    pub fn set_modifiers(&mut self, m: Modifiers, host: &mut dyn Host) {
+        self.modifiers = m;
+        if let Some(e) = &mut self.editor {
+            e.snap_enabled = !m.alt;
+            self.request_redraw();
+        }
+        self.flush(host);
+    }
+
+    /// A key press. `consumed`: egui used it (a text field has focus). Returns whether
+    /// the shell used it.
+    pub fn key(
+        &mut self,
+        key: Key<'_>,
+        repeat: bool,
+        consumed: bool,
+        now_ms: u64,
+        host: &mut dyn Host,
+    ) -> bool {
+        let used = if key == Key::F3 && !repeat {
+            self.ui.hud.visible = !self.ui.hud.visible;
+            true
+        } else if key == Key::Escape && self.ui.panel.take().is_some() {
+            true
+        } else {
+            !consumed && self.editor_key(key, now_ms, host)
+        };
+        if used {
+            self.request_redraw();
+        }
+        self.flush(host);
+        used
+    }
+
+    /// Editor keys: `E` opens/closes the editor, `Tab` switches plan / 3D,
+    /// Ctrl/Cmd+Z undoes, Ctrl/Cmd+Shift+Z redoes. Returns `true` if the key was used.
+    fn editor_key(&mut self, key: Key<'_>, now_ms: u64, host: &mut dyn Host) -> bool {
+        let command = self.modifiers.ctrl || self.modifiers.logo;
+        match key {
+            Key::Char(c) if c.eq_ignore_ascii_case("s") && command => {
+                self.save_house();
+                true
+            }
+            Key::Char(c) if c.eq_ignore_ascii_case("e") && !command => {
+                match editor_key_action(self.editor.is_some(), self.ui.touch_editor, self.ui.kiosk)
+                {
+                    EditorKey::Close => {
+                        if self.editor.as_ref().is_some_and(|e| e.dirty) {
+                            self.save_house();
+                        }
+                        self.editor = None;
+                        self.touch_lock.lock();
+                    }
+                    EditorKey::OpenFull => {
+                        // the picker needs the entity list
+                        self.state.request_entities(&self.client);
+                        self.editor = Some(Editor::new(&self.scene.house, self.viewport()));
+                    }
+                    EditorKey::OpenPad => {
+                        self.touch_request(TouchRequest::OpenPad, now_ms, host);
+                    }
+                    EditorKey::Nothing => {}
+                }
+                true
+            }
+            Key::Char(c) if c.eq_ignore_ascii_case("w") && !command => {
+                let Some(e) = &mut self.editor else {
+                    return false;
+                };
+                e.tool = if e.tool == Tool::Wall {
+                    Tool::Select
+                } else {
+                    Tool::Wall
+                };
+                true
+            }
+            Key::Char(c)
+                if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Wall)
+                    && c.chars()
+                        .all(|ch| ch.is_ascii_digit() || ch == '.' || ch == ',') =>
+            {
+                if let Some(e) = &mut self.editor {
+                    c.chars().for_each(|ch| e.wall.type_char(ch));
+                }
+                true
+            }
+            Key::Backspace if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Wall) => {
+                if let Some(e) = &mut self.editor {
+                    e.wall.backspace();
+                }
+                true
+            }
+            Key::Enter if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Wall) => {
+                let vp = self.viewport();
+                if let Some(e) = &mut self.editor
+                    && let (Some(f), Some(h)) = (self.scene.house.floors.get(e.floor), e.hover)
+                {
+                    let cursor = e.plan.screen_to_floor(h, vp);
+                    let opts = e.snap_opts();
+                    e.wall.enter(f, cursor, opts);
+                }
+                true
+            }
+            Key::Escape if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Wall) => {
+                let edit = self.editor.as_mut().and_then(|e| {
+                    let cmd = e.finish_chain(&self.scene.house);
+                    if cmd.is_none() {
+                        e.tool = Tool::Select;
+                    }
+                    cmd
+                });
+                if let Some(cmd) = edit {
+                    self.apply_edit(cmd);
+                }
+                true
+            }
+            Key::Tab if self.editor.is_some() => {
+                if let Some(e) = &mut self.editor {
+                    e.toggle_view();
+                }
+                true
+            }
+            Key::Char(c) if c.eq_ignore_ascii_case("z") && command => {
+                let Some(e) = &mut self.editor else {
+                    return false;
+                };
+                let touched = if self.modifiers.shift {
+                    e.redo(&mut self.scene.house)
+                } else {
+                    e.undo(&mut self.scene.house)
+                };
+                if let Some(floors) = touched {
+                    e.clamp_floor(&self.scene.house);
+                    self.rebuild_scene(&floors);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Replaces the house with an imported one, opens it in the editor (unsaved) and shows
+    /// the import report.
+    fn adopt_import(&mut self, result: Result<Import, String>, now_ms: u64) {
+        match result {
+            Ok(imp) => {
+                if save_before_replacing(self.editor.as_ref()) {
+                    self.save_house();
+                }
+                // the import replaces the core host's house; the host keeps a backup of
+                // the previous version when it is saved (plan, Task 3.1.4)
+                self.scene.house = imp.house;
+                // frame the new house (its coordinates can be anywhere) (review M7)
+                self.state.camera = floorlight_render::OrbitCamera::framing(
+                    super::state::bounds_or_default(&self.scene.house),
+                );
+                self.geometry.invalidate_all();
+                self.rebuild_scene(&[]);
+                if self.ui.kiosk {
+                    // no editor on a kiosk (review I3): the imported house is saved at once
+                    self.editor = None;
+                    self.save_house();
+                } else {
+                    let mut e = Editor::new(&self.scene.house, self.viewport());
+                    e.dirty = true;
+                    self.editor = Some(e);
+                }
+                let r = &imp.report;
+                let skipped: u32 = r.skipped.values().sum();
+                let mut args = crate::FluentArgs::new();
+                args.set("walls", r.walls);
+                args.set("openings", r.openings);
+                args.set("rooms", r.rooms);
+                args.set("objects", r.objects);
+                args.set("skipped", skipped);
+                let text = self
+                    .ui
+                    .i18n
+                    .t_args("import-report", Some(&args))
+                    .into_owned();
+                tracing::info!(report = ?imp.report, "house imported");
+                self.ui.notice_text = Some((text, now_ms + 6_000));
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "import failed");
+                self.ui.notice_text = Some((e, now_ms + 6_000));
+            }
+        }
+        self.request_redraw();
+    }
+
+    /// Acts on what the touch widgets asked for.
+    fn touch_request(&mut self, req: TouchRequest, now_ms: u64, host: &mut dyn Host) {
+        let notice = |ui: &mut UiState, key: &'static str| {
+            ui.notice = Some((key, now_ms + 3_000));
+        };
+        match req {
+            TouchRequest::OpenPad => {
+                if host.has_pin() {
+                    self.ui.pin_entry = Some(String::new());
+                } else {
+                    notice(&mut self.ui, "touch-pin-missing");
+                }
+            }
+            TouchRequest::Submit(pin) => {
+                let result = if host.has_pin() {
+                    Some(self.touch_lock.try_unlock(now_ms, || host.check_pin(&pin)))
+                } else {
+                    None
+                };
+                match result {
+                    Some(Unlock::Wait { .. }) => {
+                        self.ui.pin_entry = Some(String::new());
+                        notice(&mut self.ui, "touch-pin-wait");
+                    }
+                    Some(Unlock::Ok) => {
+                        self.ui.pin_entry = None;
+                        self.state.request_entities(&self.client);
+                        let mut e = Editor::new(&self.scene.house, self.viewport());
+                        e.scope = EditorScope::Touch;
+                        self.editor = Some(e);
+                    }
+                    _ => {
+                        self.ui.pin_entry = Some(String::new());
+                        notice(&mut self.ui, "touch-pin-wrong");
+                    }
+                }
+            }
+            TouchRequest::CancelPad => self.ui.pin_entry = None,
+            TouchRequest::SetPin(pin) => match host.set_pin(&pin) {
+                Ok(()) => {
+                    self.ui.pin_setup = None;
+                    notice(&mut self.ui, "touch-pin-saved");
+                }
+                Err(SetPinError::Format) => notice(&mut self.ui, "touch-pin-bad"),
+                Err(SetPinError::Failed(e)) => {
+                    tracing::error!(error = %e, "saving the PIN failed");
+                    if let Some(ed) = &mut self.editor {
+                        ed.message = Some(e);
+                    }
+                }
+            },
+            TouchRequest::CancelSetup => self.ui.pin_setup = None,
+        }
+        self.request_redraw();
+    }
+
+    /// Closes the touch editor once it has been idle for 2 minutes (saving its edits).
+    fn check_touch_lock(&mut self, now_ms: u64) {
+        let touch = self
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.scope == EditorScope::Touch);
+        if touch && !self.touch_lock.is_unlocked(now_ms) {
+            if self.editor.as_ref().is_some_and(|e| e.dirty) {
+                self.save_house();
+            }
+            self.editor = None;
+            self.touch_lock.lock();
+            self.request_redraw();
+        }
+    }
+
+    /// Saves the house through the core host (`SaveHouse` on top of the known revision);
+    /// the host validates it and keeps a backup. A second save waits for the first.
+    fn save_house(&mut self) {
+        let doc: Box<str> = floorlight_house::model::to_ron_string(&self.scene.house).into();
+        if self.state.replica.is_saving() {
+            self.save_queue = Some(doc);
+            return;
+        }
+        self.send_save(doc);
+    }
+
+    fn send_save(&mut self, doc: Box<str>) {
+        let msg = self.state.replica.save_house(self.scene.rev, doc);
+        if let Err(e) = self.client.send(msg) {
+            tracing::error!(error = %e, "the save could not be queued");
+            if let Some(ed) = &mut self.editor {
+                ed.message = Some(e.to_string());
+            }
+        }
+    }
+
+    /// The window is closing: edits are never lost.
+    pub fn close_requested(&mut self) {
+        if self.editor.as_ref().is_some_and(|e| e.dirty) {
+            self.save_house();
+        }
+    }
+
+    /// Server messages are waiting in the client end.
+    pub fn wake(&mut self, now_ms: u64, host: &mut dyn Host) {
+        if self.state.on_server_msgs(&self.client, now_ms) {
+            self.request_redraw();
+        }
+        self.sync_house(now_ms, host);
+        if let Some((ok, error)) = self.state.take_credentials_result() {
+            let text = if ok {
+                self.ui.i18n.t("credentials-stored").into_owned()
+            } else {
+                let mut args = crate::FluentArgs::new();
+                args.set("error", error.as_deref().unwrap_or("?").to_string());
+                self.ui
+                    .i18n
+                    .t_args("credentials-refused", Some(&args))
+                    .into_owned()
+            };
+            self.ui.notice_text = Some((text, now_ms + 6_000));
+            self.request_redraw();
+        }
+        if let Some(e) = self.state.take_protocol_error() {
+            let mut args = crate::FluentArgs::new();
+            args.set("error", e.to_string());
+            let text = self
+                .ui
+                .i18n
+                .t_args("protocol-mismatch", Some(&args))
+                .into_owned();
+            self.ui.notice_text = Some((text, now_ms + 3_600_000));
+            self.request_redraw();
+        }
+        self.flush(host);
+    }
+
+    /// Acts on save results and on new revisions from other editors.
+    fn sync_house(&mut self, now_ms: u64, host: &mut dyn Host) {
+        let mut reload = false;
+        if let Some((base, outcome)) = self.state.replica.take_save_result() {
+            match outcome {
+                SaveOutcome::Saved { rev } => {
+                    self.scene.rev = rev;
+                    if let Some(e) = &mut self.editor {
+                        e.dirty = false;
+                        e.message = None;
+                    }
+                    if let Some(doc) = self.save_queue.take() {
+                        self.send_save(doc);
+                    }
+                }
+                SaveOutcome::Conflict { current } => {
+                    // nothing is lost: our document goes to a file, then the house reloads
+                    tracing::warn!(base, current, "another editor saved first");
+                    self.save_queue = None;
+                    let doc = floorlight_house::model::to_ron_string(&self.scene.house);
+                    let text = match host.save_conflict(&doc) {
+                        Ok(place) => {
+                            tracing::info!(%place, "conflicting edits exported");
+                            let mut args = crate::FluentArgs::new();
+                            args.set("path", place);
+                            self.ui
+                                .i18n
+                                .t_args("house-conflict", Some(&args))
+                                .into_owned()
+                        }
+                        Err(e) => {
+                            tracing::error!(error = %e, "cannot export the conflicting edits");
+                            let mut args = crate::FluentArgs::new();
+                            args.set("error", e);
+                            self.ui
+                                .i18n
+                                .t_args("house-conflict-lost", Some(&args))
+                                .into_owned()
+                        }
+                    };
+                    self.ui.notice_text = Some((text, now_ms + 10_000));
+                    if let Some(e) = &mut self.editor {
+                        e.dirty = false;
+                    }
+                    reload = true;
+                }
+                SaveOutcome::Invalid { message } | SaveOutcome::Failed { message } => {
+                    tracing::error!(%message, "the house was not saved");
+                    self.save_queue = None;
+                    if let Some(e) = &mut self.editor {
+                        e.message = Some(message.into());
+                    }
+                }
+            }
+            self.request_redraw();
+        }
+        reload |= self.state.replica.take_house_changed();
+        if reload {
+            self.adopt_house();
+        }
+    }
+
+    /// Shows the replica's house if it is newer than ours. Unsaved edits are kept: their
+    /// save conflicts and is exported instead (see `sync_house`).
+    fn adopt_house(&mut self) {
+        let Some((rev, doc)) = self.state.replica.house() else {
+            return;
+        };
+        if rev == self.scene.rev || self.editor.as_ref().is_some_and(|e| e.dirty) {
+            return;
+        }
+        match floorlight_house::model::from_ron_str(doc) {
+            Ok(house) => {
+                tracing::info!(rev, "house changed on the core host; reloading");
+                if self.scene.rev == 0 {
+                    // the first house from a hub (client role): frame it
+                    self.state.camera = floorlight_render::OrbitCamera::framing(
+                        super::state::bounds_or_default(&house),
+                    );
+                    if let Some(pose) = super::state::home_pose(&house, 0) {
+                        self.state.camera.set_pose(pose);
+                    }
+                }
+                self.scene.house = house;
+                self.scene.rev = rev;
+                self.geometry.invalidate_all();
+                self.rebuild_scene(&[]);
+                if self.editor.is_some() {
+                    self.editor = Some(Editor::new(&self.scene.house, self.viewport()));
+                }
+            }
+            Err(e) => tracing::error!(error = %e, rev, "the core host sent an invalid house"),
+        }
+    }
+
+    /// Applies an editor edit (errors show in the editor bar) and rebuilds what it touched.
+    fn apply_edit(&mut self, cmd: floorlight_house::edit::EditCommand) {
+        let Some(e) = &mut self.editor else {
+            return;
+        };
+        if let Some(floors) = e.apply(&mut self.scene.house, cmd) {
+            e.clamp_floor(&self.scene.house);
+            self.rebuild_scene(&floors);
+        }
+        self.request_redraw();
+    }
+
+    /// Re-uploads the house after an edit; only the touched floors' meshes are rebuilt.
+    fn rebuild_scene(&mut self, touched: &[floorlight_house::FloorId]) {
+        for f in touched {
+            self.geometry.invalidate(f);
+        }
+        let geo = match self.geometry.get(&self.scene.house) {
+            Ok(g) => g.clone(),
+            Err(e) => {
+                // EditStack validated the geometry; this would be a bug
+                tracing::error!(error = %e, "edited house has no geometry");
+                return;
+            }
+        };
+        self.scene.geometry = geo;
+        let objects = self.bind_scene();
+        if let Some(g) = &mut self.gfx {
+            g.renderer.set_house(&g.gpu, &self.scene.geometry, &objects);
+        }
+        self.request_redraw();
+    }
+
+    /// Binds the house's objects, walls and floors to the state (no GPU needed: the
+    /// renderer uses the same palette and slot layout). Returns the object instances.
+    fn bind_scene(&mut self) -> floorlight_render::SceneObjects {
+        let objects = object_instances(&self.scene.house, &self.palette);
+        self.state.set_scene(&self.scene.house, &objects);
+        self.state.set_walls(floorlight_render::views::wall_infos(
+            &self.scene.house,
+            &floorlight_render::slots::SlotLayout::of(&self.scene.geometry),
+        ));
+        self.state.set_floors(&self.scene.house);
+        objects
+    }
+
+    /// The mouse moved to `pos` (logical pixels).
+    pub fn cursor_moved(&mut self, pos: Vec2, now_ms: u64, host: &mut dyn Host) {
+        self.cursor = pos;
+        if let Some(e) = &mut self.editor {
+            e.hover = Some(pos);
+            if e.tool != Tool::Select {
+                // live previews follow the pointer
+                self.request_redraw();
+            }
+        }
+        self.pointer(PointerEvent::Move { id: 0, pos }, now_ms, host);
+    }
+
+    /// The last mouse position (logical pixels).
+    pub fn cursor(&self) -> Vec2 {
+        self.cursor
+    }
+
+    /// The window's scale factor (physical / logical pixels).
+    pub fn scale(&self) -> f64 {
+        self.scale
+    }
+
+    /// A pointer event (mouse, touch, wheel) in logical pixels.
+    pub fn pointer(&mut self, ev: PointerEvent, now_ms: u64, host: &mut dyn Host) {
+        self.check_touch_lock(now_ms);
+        self.touch_lock.on_input(now_ms);
+        self.gesture_buf.clear();
+        self.gestures.on_pointer(ev, now_ms, &mut self.gesture_buf);
+        self.apply_gestures(now_ms);
+        self.flush(host);
+    }
+
+    fn apply_gestures(&mut self, now_ms: u64) {
+        // no window size yet: nothing to aim at
+        if self.window_size.0 == 0 || self.window_size.1 == 0 {
+            return;
+        }
+        // gestures and the camera work in logical window pixels, whatever the surface size
+        let viewport = self.viewport();
+        let mut redraw = false;
+        if let Some(editor) = &mut self.editor {
+            let mut edits = Vec::new();
+            for i in 0..self.gesture_buf.len() {
+                let (r, edit) = editor_gesture(
+                    editor,
+                    &mut self.state,
+                    &self.scene.house,
+                    self.gesture_buf[i],
+                    viewport,
+                );
+                redraw |= r;
+                edits.extend(edit);
+            }
+            for cmd in edits {
+                self.apply_edit(cmd);
+            }
+            if redraw {
+                self.request_redraw();
+            }
+            return;
+        }
+        for i in 0..self.gesture_buf.len() {
+            let gesture = self.gesture_buf[i];
+            // with a panel open, a tap on the 3D view only closes the panel
+            if self.ui.panel.is_some() && matches!(gesture, Gesture::Tap(_)) {
+                self.ui.panel = None;
+                redraw = true;
+                continue;
+            }
+            let out = self
+                .state
+                .on_gesture(gesture, viewport, &self.client, now_ms);
+            redraw |= out.redraw;
+            if out.blocked
+                && let Gesture::Tap(p) | Gesture::LongPress(p) = gesture
+            {
+                self.ui.blocked_hint = Some((p, now_ms + BLOCKED_HINT_MS));
+                redraw = true;
+            }
+            if let Some(object) = out.open_panel {
+                self.ui.panel = Some(crate::DetailPanel::new(object));
+                redraw = true;
+            }
+        }
+        if redraw {
+            self.request_redraw();
+        }
+    }
+
+    /// The time from [`Shell::next_wake_ms`] was reached: long-press polls, the touch
+    /// lock, egui's repaint and command timeouts.
+    pub fn timer(&mut self, now_ms: u64, host: &mut dyn Host) {
+        // the touch editor locks itself after 2 minutes without input
+        self.check_touch_lock(now_ms);
+        self.gesture_buf.clear();
+        self.gestures.poll(now_ms, &mut self.gesture_buf);
+        self.apply_gestures(now_ms);
+        if self.egui_repaint_at.is_some_and(|t| t <= now_ms) {
+            self.egui_repaint_at = None;
+            self.request_redraw();
+        }
+        // Revert timed-out commands now, even if no frame can be drawn (minimised):
+        // a deadline left overdue would make the host's loop spin (review I1).
+        let deadline_due = self
+            .state
+            .replica
+            .next_deadline_ms()
+            .is_some_and(|d| d <= now_ms);
+        if deadline_due && self.state.tick(now_ms) {
+            self.request_redraw();
+        }
+        self.flush(host);
+    }
+
+    /// When the host must call [`Shell::timer`] next (ms since start); `None`: only on
+    /// input or server messages (idle = 0 frames).
+    pub fn next_wake_ms(&self) -> Option<u64> {
+        next_wake_ms(&[
+            self.editor
+                .as_ref()
+                .filter(|e| e.scope == EditorScope::Touch)
+                .and_then(|_| self.touch_lock.next_lock_ms()),
+            self.gestures.next_poll_ms(),
+            self.state.replica.next_deadline_ms(),
+            self.egui_repaint_at,
+        ])
+    }
+}
+
+/// The cutaway toggle at the top right: auto, all high, all low.
+fn wall_toggle(
+    ctx: &egui::Context,
+    i18n: &I18n,
+    mode: &mut floorlight_render::views::WallMode,
+    exploded: &mut bool,
+) {
+    use floorlight_render::views::WallMode;
+    egui::Area::new(egui::Id::unique("wall-toggle"))
+        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 8.0))
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (m, key) in [
+                        (WallMode::Auto, "walls-auto"),
+                        (WallMode::AllHigh, "walls-high"),
+                        (WallMode::AllLow, "walls-low"),
+                    ] {
+                        let b = egui::Button::selectable(*mode == m, i18n.t(key))
+                            .min_size(egui::vec2(40.0, 32.0));
+                        if ui.add(b).clicked() {
+                            *mode = m;
+                        }
+                    }
+                    ui.separator();
+                    let b = egui::Button::selectable(*exploded, i18n.t("view-exploded"))
+                        .min_size(egui::vec2(40.0, 32.0));
+                    if ui.add(b).clicked() {
+                        *exploded = !*exploded;
+                    }
+                });
+            });
+        });
+}
+
+/// The saved views of the house, top left; returns the one picked.
+fn views_menu(ctx: &egui::Context, i18n: &I18n, house: &House) -> Option<usize> {
+    if house.views.is_empty() {
+        return None;
+    }
+    let mut choice = None;
+    egui::Area::new(egui::Id::unique("views-menu"))
+        .anchor(egui::Align2::LEFT_TOP, egui::vec2(8.0, 8.0))
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.menu_button(i18n.t("views-title"), |ui| {
+                    for (i, v) in house.views.iter().enumerate() {
+                        let label = if v.home {
+                            format!("⌂ {}", v.name)
+                        } else {
+                            v.name.clone()
+                        };
+                        if ui.button(label).clicked() {
+                            choice = Some(i);
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        });
+    choice
+}
+
+/// Whether the current house must be saved before another one replaces it (an import):
+/// unsaved edits are never dropped (phase 2 review I2).
+pub fn save_before_replacing(editor: Option<&Editor>) -> bool {
+    editor.is_some_and(|e| e.dirty)
+}
+
+/// The viewer offers "Import …" unless editing is PIN-protected (`--touch-editor`), where
+/// replacing the house must go through the PIN (review M12).
+pub fn viewer_import_allowed(touch_editor: bool) -> bool {
+    !touch_editor
+}
+
+/// What the `E` key does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditorKey {
+    OpenFull,
+    Close,
+    /// Ask for the touch editor PIN.
+    OpenPad,
+    Nothing,
+}
+
+/// The `E` key: on a touch or kiosk device the full editor is never reachable; the touch
+/// editor needs the PIN (phase 2 review I3).
+pub fn editor_key_action(open: bool, touch_editor: bool, kiosk: bool) -> EditorKey {
+    match (open, touch_editor, kiosk) {
+        (true, ..) => EditorKey::Close,
+        (false, true, _) => EditorKey::OpenPad,
+        (false, false, true) => EditorKey::Nothing,
+        (false, false, false) => EditorKey::OpenFull,
+    }
+}
+
+/// What the 2D layer reads (and the editor it may change) in one frame.
+struct EguiFrame<'a> {
+    app: &'a AppState,
+    house: &'a House,
+    editor: Option<&'a mut Editor>,
+    now_ms: u64,
+}
+
+/// A gesture while the editor is open. Returns whether a frame is needed and the edit it
+/// produced, if any.
+fn editor_gesture(
+    editor: &mut Editor,
+    state: &mut AppState,
+    house: &House,
+    g: Gesture,
+    viewport: Vec2,
+) -> (bool, Option<floorlight_house::edit::EditCommand>) {
+    let floor = house.floors.get(editor.floor);
+    match (editor.view, editor.tool, g, floor) {
+        (EditorView::Plan, Tool::Wall, Gesture::Tap(p), Some(f)) => {
+            let cursor = editor.plan.screen_to_floor(p, viewport);
+            let opts = editor.snap_opts();
+            editor.wall.click(f, cursor, opts);
+            return (true, None);
+        }
+        (EditorView::Plan, Tool::Wall, Gesture::DoubleTap(_), Some(_)) => {
+            return (true, editor.finish_chain(house));
+        }
+        (EditorView::Plan, Tool::Select, Gesture::DoubleTap(p), Some(_)) => {
+            editor.double_click_room(house, p, viewport);
+            return (true, None);
+        }
+        (EditorView::Plan, Tool::Door | Tool::Window, Gesture::Tap(p), Some(_)) => {
+            return (true, editor.place_opening(house, p, viewport));
+        }
+        (EditorView::Plan, Tool::Object, Gesture::Tap(p), Some(_)) => {
+            return (true, editor.place_object(house, p, viewport));
+        }
+        (EditorView::Plan, Tool::Select | Tool::Object, Gesture::Orbit(d), Some(_)) => {
+            let now = editor.hover.unwrap_or_default();
+            let start = now - d;
+            if editor.drag_object(house, start, now, viewport)
+                || editor.drag_opening(house, start, now, viewport)
+            {
+                return (true, None);
+            }
+        }
+        (EditorView::Plan, _, Gesture::Release, Some(_)) if editor.object_drag.is_some() => {
+            return (true, editor.end_object_drag(house));
+        }
+        (EditorView::Plan, Tool::Select, Gesture::Release, Some(_)) if editor.drag.is_some() => {
+            return (true, editor.end_drag(house));
+        }
+        _ => {}
+    }
+    match (editor.view, g) {
+        (EditorView::Plan, Gesture::Orbit(d) | Gesture::Pan(d)) => editor.plan.pan(d),
+        (EditorView::Plan, Gesture::Zoom { factor, center }) => {
+            editor.plan.zoom(factor, center, viewport);
+        }
+        (EditorView::Plan, Gesture::Tap(p)) => editor.select_at(house, p, viewport),
+        (EditorView::Preview3d, Gesture::Orbit(d)) => state.camera.orbit(d.x, d.y),
+        (EditorView::Preview3d, Gesture::Pan(d)) => state.camera.pan(d.x, d.y, viewport),
+        (EditorView::Preview3d, Gesture::Zoom { factor, center }) => {
+            state.camera.zoom(factor, center, viewport);
+        }
+        (EditorView::Preview3d, Gesture::Release) => state.camera.release(),
+        _ => return (false, None),
+    }
+    (true, None)
+}
+
+/// What the editor bar asked for this frame.
+#[derive(Default)]
+struct BarClicks {
+    touch_pin: bool,
+    save_view: bool,
+    import: bool,
+    devices: bool,
+    settings: bool,
+}
+
+/// The editor's top bar: tools, mode, the wall thickness and the last error.
+fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor, hub: bool, pin: bool) -> BarClicks {
+    let mut clicks = BarClicks::default();
+    let full = e.scope == EditorScope::Full;
+    egui::Panel::top("editor-bar").show(root, |ui| {
+        ui.horizontal(|ui| {
+            ui.strong(i18n.t("editor-title"));
+            if !full {
+                if let Some(msg) = &e.message {
+                    ui.colored_label(egui::Color32::from_rgb(255, 120, 100), msg);
+                }
+                return;
+            }
+            if e.dirty {
+                ui.label(egui::RichText::new(i18n.t("editor-unsaved")).italics())
+                    .on_hover_text(i18n.t("editor-save-hint"));
+            }
+            ui.selectable_value(&mut e.tool, Tool::Select, i18n.t("editor-tool-select"));
+            ui.selectable_value(&mut e.tool, Tool::Wall, i18n.t("editor-tool-wall"));
+            ui.selectable_value(&mut e.tool, Tool::Door, i18n.t("editor-tool-door"));
+            ui.selectable_value(&mut e.tool, Tool::Window, i18n.t("editor-tool-window"));
+            ui.selectable_value(&mut e.tool, Tool::Object, i18n.t("editor-tool-object"));
+            ui.toggle_value(&mut e.floors_open, i18n.t("floors-title"));
+            clicks.touch_pin = pin && ui.button(i18n.t("editor-touch-pin")).clicked();
+            clicks.import = ui.button(i18n.t("import-button")).clicked();
+            clicks.devices = hub && ui.button(i18n.t("devices-button")).clicked();
+            clicks.settings = hub && ui.button(i18n.t("hub-settings-button")).clicked();
+            if e.view == EditorView::Preview3d && ui.button(i18n.t("views-save")).clicked() {
+                clicks.save_view = true;
+            }
+            if e.tool == Tool::Wall {
+                ui.label(i18n.t("editor-thickness"));
+                ui.add(
+                    egui::DragValue::new(&mut e.wall.thickness)
+                        .range(0.05..=1.0)
+                        .speed(0.005)
+                        .fixed_decimals(3)
+                        .suffix(" m"),
+                );
+            }
+            let view = match e.view {
+                EditorView::Plan => "editor-view-plan",
+                EditorView::Preview3d => "editor-view-3d",
+            };
+            ui.label(i18n.t(view));
+            ui.weak(i18n.t("editor-keys"));
+            if let Some(msg) = &e.message {
+                // editor messages are either Fluent keys (`room-…`) or error texts
+                let text = if msg.starts_with("room-") || msg.starts_with("opening-") {
+                    i18n.t(msg).into_owned()
+                } else {
+                    msg.clone()
+                };
+                ui.colored_label(egui::Color32::from_rgb(255, 120, 100), text);
+            }
+        });
+    });
+    clicks
+}
+
+/// Shows `text` at the top centre until `until`; returns `false` once it has expired.
+fn timed_notice(ctx: &egui::Context, id: &str, y: f32, text: &str, now: u64, until: u64) -> bool {
+    if now >= until {
+        return false;
+    }
+    egui::Area::new(egui::Id::unique(id))
+        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, y))
+        .order(egui::Order::Tooltip)
+        .show(ctx, |area| {
+            egui::Frame::popup(area.style()).show(area, |area| {
+                area.label(text);
+            });
+        });
+    ctx.request_repaint_after(Duration::from_millis(until - now));
+    true
+}
+
+/// Runs and paints the 2D layer onto `view` (after the 3D pass, `LoadOp::Load`).
+/// Returns the command buffers and when egui wants the next repaint, if soon.
+#[allow(clippy::too_many_arguments)]
+fn draw_egui(
+    g: &mut Gfx,
+    ctx: &egui::Context,
+    view: &wgpu::TextureView,
+    ui: &mut UiState,
+    frame: EguiFrame<'_>,
+    window_size: (u32, u32),
+    host: &mut dyn Host,
+) -> (
+    Vec<wgpu::CommandBuffer>,
+    Option<Duration>,
+    Option<PanelOutput>,
+) {
+    let connection = frame.app.replica.connection();
+    let raw = host.egui_input();
+    // `ps` on macOS is a process spawn: only pay for it while the HUD shows the value
+    let rss = if ui.hud.visible {
+        host.rss_bytes()
+    } else {
+        None
+    };
+    let unix_ms = host.unix_ms();
+    let gpu_bytes = g.gpu.mem.total();
+    let background = g.renderer.palette().background;
+    let mut panel_out = None;
+    let EguiFrame {
+        app,
+        house,
+        mut editor,
+        now_ms,
+    } = frame;
+    let mut full = ctx.run_ui(raw, |root| {
+        connection_banner(root, &ui.i18n, connection);
+        host.host_ui(root.ctx(), &ui.i18n);
+        if let Some(e) = editor.as_mut() {
+            let vp = root.max_rect().size();
+            // the touch editor and its PIN are native only (plan, Task 3.3.1)
+            let clicks = editor_bar(root, &ui.i18n, e, ui.hub, !cfg!(target_arch = "wasm32"));
+            if clicks.settings {
+                ui.hub_settings_action = Some(ui.hub_settings.open());
+            }
+            if let Some(a) = ui
+                .hub_settings
+                .show(root.ctx(), &ui.i18n, app.hub_settings())
+            {
+                ui.hub_settings_action = Some(a);
+            }
+            ui.import_request |= clicks.import;
+            if clicks.devices {
+                ui.devices_action = Some(ui.devices.open());
+            }
+            if let Some(a) = ui.devices.show(
+                root.ctx(),
+                &ui.i18n,
+                app.devices(),
+                app.pair_code(),
+                unix_ms,
+            ) {
+                ui.devices_action = Some(a);
+            }
+            if clicks.touch_pin {
+                ui.pin_setup = Some(String::new());
+            }
+            if clicks.save_view {
+                ui.view_save = Some((String::new(), false));
+            }
+            if let Some((name, home)) = &mut ui.view_save {
+                let mut done = false;
+                let mut cancel = false;
+                egui::Window::new(ui.i18n.t("views-save"))
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                    .show(root.ctx(), |w| {
+                        w.text_edit_singleline(name);
+                        w.checkbox(home, ui.i18n.t("views-home"));
+                        w.horizontal(|w| {
+                            done = w.button(ui.i18n.t("editor-ok")).clicked()
+                                && !name.trim().is_empty();
+                            cancel = w.button(ui.i18n.t("editor-cancel")).clicked();
+                        });
+                    });
+                if done {
+                    ui.view_save_done = ui.view_save.take();
+                } else if cancel {
+                    ui.view_save = None;
+                }
+            }
+            e.show_room_prompt(root.ctx(), &ui.i18n);
+            e.show_opening_form(root.ctx(), &ui.i18n, house);
+            e.show_floors(root.ctx(), &ui.i18n, house);
+            e.show_library(root.ctx(), &ui.i18n);
+            e.show_object_form(root.ctx(), &ui.i18n, house);
+            e.show_picker(root.ctx(), &ui.i18n, app.entities());
+            if let Some(Some(i)) = floor_switcher(root.ctx(), &ui.i18n, house, Some(e.floor), false)
+            {
+                ui.floor_request = Some(Some(i));
+            }
+            if e.view == EditorView::Plan {
+                e.draw_plan(root, house, Vec2::new(vp.x, vp.y), background);
+            }
+        } else {
+            if let Some(choice) =
+                floor_switcher(root.ctx(), &ui.i18n, house, app.active_floor(), true)
+            {
+                ui.floor_request = Some(choice);
+            }
+            wall_toggle(root.ctx(), &ui.i18n, &mut ui.wall_mode, &mut ui.exploded);
+            ui.view_choice = views_menu(root.ctx(), &ui.i18n, house);
+            if viewer_import_allowed(ui.touch_editor) {
+                egui::Area::new(egui::Id::unique("viewer-import"))
+                    .anchor(egui::Align2::LEFT_TOP, egui::vec2(8.0, 48.0))
+                    .show(root.ctx(), |area| {
+                        if area.button(ui.i18n.t("import-button")).clicked() {
+                            ui.import_request = true;
+                        }
+                    });
+            }
+            if ui.touch_editor && ui.pin_entry.is_none() {
+                ui.touch_request = super::touch_ui::edit_button(root.ctx(), &ui.i18n);
+            }
+        }
+        if let Some(entry) = &mut ui.pin_entry {
+            ui.touch_request =
+                super::touch_ui::pin_pad(root.ctx(), &ui.i18n, entry).or(ui.touch_request.take());
+        }
+        if let Some(entry) = &mut ui.pin_setup {
+            ui.touch_request =
+                super::touch_ui::pin_setup(root.ctx(), &ui.i18n, entry).or(ui.touch_request.take());
+        }
+        if let Some((text, until)) = &ui.notice_text
+            && !timed_notice(root.ctx(), "notice-text", 96.0, text, now_ms, *until)
+        {
+            ui.notice_text = None;
+        }
+        if let Some((key, until)) = ui.notice {
+            let text = ui.i18n.t(key);
+            if !timed_notice(root.ctx(), "notice", 56.0, &text, now_ms, until) {
+                ui.notice = None;
+            }
+        }
+        if let Some(panel) = &mut ui.panel {
+            let size = root.max_rect().size();
+            let target = app
+                .panel_target(&panel.object)
+                .map(|(id, state, kind)| PanelTarget { id, state, kind });
+            panel_out = Some(panel.show(
+                root,
+                PanelLayout::for_size(size.x, size.y),
+                target,
+                &ui.i18n,
+                now_ms,
+                connection == ConnectionState::Connected,
+            ));
+        }
+        if let Some((pos, until)) = ui.blocked_hint {
+            if now_ms < until {
+                let hint = ui.i18n.t("ha-disconnected-tooltip");
+                egui::Area::new(egui::Id::unique("blocked-hint"))
+                    .fixed_pos(egui::pos2(pos.x + 12.0, pos.y + 12.0))
+                    .order(egui::Order::Tooltip)
+                    .show(root.ctx(), |area| {
+                        egui::Frame::popup(area.style()).show(area, |area| {
+                            area.label(hint.as_ref());
+                        });
+                    });
+                // one more frame to take it away again
+                root.ctx()
+                    .request_repaint_after(Duration::from_millis(until - now_ms));
+            } else {
+                ui.blocked_hint = None;
+            }
+        }
+        ui.hud.show(root.ctx(), &ui.i18n, &ui.stats, rss, gpu_bytes);
+    });
+    host.egui_output(std::mem::take(&mut full.platform_output));
+    let primitives = ctx.tessellate(full.shapes, full.pixels_per_point);
+    // the surface may be smaller than the window (fit_surface): scale points to it
+    let surface_scale = if window_size.0 > 0 {
+        g.config.width as f32 / window_size.0 as f32
+    } else {
+        1.0
+    };
+    let screen = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: [g.config.width, g.config.height],
+        pixels_per_point: full.pixels_per_point * surface_scale,
+    };
+    for (id, deltas) in &full.textures_delta.set {
+        for delta in deltas {
+            g.egui
+                .update_texture(&g.gpu.device, &g.gpu.queue, *id, delta);
+        }
+    }
+    let mut encoder = g
+        .gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("egui"),
+        });
+    let mut cmds = g.egui.update_buffers(
+        &g.gpu.device,
+        &g.gpu.queue,
+        &mut encoder,
+        &primitives,
+        &screen,
+    );
+    {
+        let mut pass = encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("egui"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            })
+            .forget_lifetime();
+        g.egui.render(&mut pass, &primitives, &screen);
+    }
+    for id in &full.textures_delta.free {
+        g.egui.free_texture(id);
+    }
+    // applied above; egui 0.37 asserts (debug builds) that a dropped delta was handled
+    full.textures_delta.clear();
+    cmds.push(encoder.finish());
+    let repaint = full
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .map(|v| v.repaint_delay)
+        .filter(|d| *d <= MAX_EGUI_REPAINT_DELAY);
+    (cmds, repaint, panel_out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replacing_the_house_saves_unsaved_edits_first() {
+        let house =
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let mut e = Editor::new(&house, Vec2::new(800.0, 600.0));
+        assert!(!save_before_replacing(None));
+        assert!(!save_before_replacing(Some(&e)));
+        e.dirty = true;
+        assert!(save_before_replacing(Some(&e)));
+    }
+
+    /// Phase 2 review I3: with `--touch-editor` or `--kiosk`, `E` never opens the full
+    /// editor; the touch editor needs the PIN.
+    #[test]
+    fn e_key_respects_the_touch_lock() {
+        use EditorKey::*;
+        assert_eq!(editor_key_action(false, false, false), OpenFull);
+        assert_eq!(editor_key_action(true, false, false), Close);
+        assert_eq!(editor_key_action(false, true, false), OpenPad);
+        assert_eq!(editor_key_action(true, true, false), Close);
+        assert_eq!(
+            editor_key_action(false, false, true),
+            Nothing,
+            "kiosk without touch editor"
+        );
+        assert_eq!(editor_key_action(false, true, true), OpenPad);
+    }
+
+    /// Phase 2 review M12: the import is reachable from the viewer, except on
+    /// PIN-protected touch devices.
+    #[test]
+    fn viewer_import_needs_no_touch_lock() {
+        assert!(viewer_import_allowed(false));
+        assert!(
+            !viewer_import_allowed(true),
+            "touch editor: only through the PIN"
+        );
+    }
+}

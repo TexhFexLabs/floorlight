@@ -1,5 +1,6 @@
 //! egui overlays, panels, HUD and localisation.
 
+pub mod app;
 pub mod devices;
 pub mod editor;
 pub mod gesture;
