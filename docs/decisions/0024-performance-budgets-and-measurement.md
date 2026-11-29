@@ -57,3 +57,11 @@ Why: shared runners vary by up to 80 % between runs of the same code. `main` mea
 
 The absolute budgets on the ZimaBoard stay the authority (SPEC §7). `xtask bench --repeat 3` (median of 3 runs) stays in place, so a stable relative gate can come back later, for example against a median baseline on a dedicated runner. That would need a new addendum.
 
+## Addendum 2 (2026-11-29, owner decision) [U]
+The ZimaBoard budget for `idle-live` CPU is **5 %** of one core (was 2 %). Pure `idle` stays at 2 % (SPEC §7, unchanged).
+
+Why: `idle-live` (P4.1.2) is not idle. It is the idle window with 50 changes/s on 200 unbound sensors plus 1 change/s on a visible climate badge, so the core host decodes and routes real traffic and draws up to one frame per second. It had borrowed the 2 % of pure idle. On the ZimaBoard it measured 2.42 % and 2.63 % with frames at the 1/s limit (PR #33, the phase 4 review I3); the per-message cost was reduced once (review I2). The owner chose 5 % over 3 % (less headroom, red again on noise) and report-only.
+
+The Pi venues keep 2 % until there is Pi hardware (unverified budgets, P7.9.1). New bench scenarios get their budget right away, not a report-only start (owner, 2026-11-29); `orbit-lit` uses the orbit budget.
+
+Also decided on 2026-11-29 to save CI time and cost: the macOS nightly runs only on its schedule and by hand (no longer on every push to `main`); the ZimaBoard bench runs on pushes to `main` and by hand (no longer on every PR push); CI skips pull requests and pushes that change only documentation (`docs/**`, `*.md`).

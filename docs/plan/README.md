@@ -47,7 +47,6 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P4.4.3 | WP4.4 PR | Add ZimaBoard/server via Editor → Dashboards, check auto-mapped tiles and thresholds, inspect layout at full window and 800×480, swipe/tab between servers, open a 24 h chart, restart to verify backfill, and check on iPhone/iPad via the hub | 2026-11-29 |
 | P5.2.2 | WP5.2 PR | Sun and shadow optics on the Mac with your real house and HA location: sun patch strength behind windows (it is faint on the dark floor), night ambient (flat 0.45), look at three times of day; snapshots in the PR | 2026-11-29 |
 | P5.1.1 | WP5.1 PR | Lamp glow optics on the Mac against the real HA (lamps on, Blueprint dark): billboard size/strength, floor decal radius, spot cone visibility, LED line glow; snapshots in the PR. `orbit-lit` ZimaBoard number from the bench job | 2026-11-29 |
-| P4.1.2 🧪 | [#33](https://github.com/TexhFexLabs/floorlight/pull/33) | **Budget decision:** `idle-live` CPU 2.42 % > 2.0 % on the ZimaBoard (frames 1.00/s = limit). Options: A profile and optimise the per-message path (recommended; phase 4 review I3), B accept until P6.5.1, C change the scenario. Review fix I2 removed one per-message cost; the rest needs `perf` on the board | 2026-11-29 |
 
 ## Owner checkpoints (when you are needed)
 
