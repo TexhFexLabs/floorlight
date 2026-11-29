@@ -46,6 +46,20 @@ impl Backfill {
         self.done = series.is_empty();
     }
 
+    /// Adds series bound after the run started (a new dashboard tile). A finished run
+    /// starts again with only them.
+    pub fn extend(&mut self, series: &[EntityRef], now_ms: u64, now_unix_s: i64) {
+        if self.done {
+            self.start(series, now_ms, now_unix_s);
+            return;
+        }
+        for e in series {
+            if !self.series.contains(e) {
+                self.series.push(e.clone());
+            }
+        }
+    }
+
     /// The next batch to request (request id, entities, start, end), if one may go now.
     pub fn next_request(&mut self, now_ms: u64) -> Option<(u32, Vec<EntityRef>, i64, i64)> {
         if self.done {

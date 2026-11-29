@@ -45,6 +45,8 @@ pub struct HistoryHost {
     backfill: Backfill,
     bound: Vec<EntityRef>,
     scratch: Vec<Sample>,
+    /// An HA session delivered its snapshot (its backfill ran or runs).
+    session: bool,
 }
 
 impl Default for HistoryHost {
@@ -61,21 +63,31 @@ impl HistoryHost {
             backfill: Backfill::new(),
             bound: Vec::new(),
             scratch: Vec::new(),
+            session: false,
         }
     }
 
     /// Keeps exactly `series` (a new house or new tiles). History of series that stay is
-    /// kept; new ones start empty until the next backfill.
-    pub fn bind(&mut self, series: Vec<EntityRef>) {
+    /// kept; new ones are backfilled at once if an HA session is up (review M4), else with
+    /// the session's backfill.
+    pub fn bind(&mut self, series: Vec<EntityRef>, now_ms: u64, now_unix_s: i64) {
         if series == self.bound {
             return;
         }
+        let added: Vec<EntityRef> = series
+            .iter()
+            .filter(|e| !self.bound.contains(e))
+            .cloned()
+            .collect();
         self.source.retain(&mut self.store, &series);
         let refused = self.source.bind(&mut self.store, &series);
         if refused > 0 {
             tracing::warn!(refused, "the history is full; some series are not kept");
         }
         self.bound = series;
+        if self.session && !added.is_empty() {
+            self.backfill.extend(&added, now_ms, now_unix_s);
+        }
     }
 
     /// The bound series.
@@ -95,6 +107,7 @@ impl HistoryHost {
         self.source.on_diffs(diffs);
         feed(&mut self.source, &mut self.store, now_ms, &mut self.scratch);
         if snapshot_complete {
+            self.session = true;
             self.backfill.start(&self.bound, now_ms, now_unix_s);
         }
     }
@@ -148,7 +161,7 @@ mod tests {
             },
         };
         let mut h = HistoryHost::new();
-        h.bind(vec![e("sensor.quiet"), e("sensor.cpu")]);
+        h.bind(vec![e("sensor.quiet"), e("sensor.cpu")], 0, now);
         h.on_ha(
             &[
                 add("sensor.quiet", now as f64 - 5.0 * 3600.0),
@@ -167,10 +180,28 @@ mod tests {
         assert_eq!(filled(&h, "sensor.cpu"), 31);
     }
 
+    /// Review M4: a series bound after the session's backfill (a new dashboard tile) is
+    /// backfilled too; before the first snapshot nothing is requested.
+    #[test]
+    fn series_bound_later_are_backfilled() {
+        let mut h = HistoryHost::new();
+        h.bind(vec![e("sensor.a")], 0, 1_000_000);
+        assert!(h.next_request(0).is_none(), "no session yet");
+        h.on_ha(&[], true, 0, 1_000_000);
+        let (req, ids, _, _) = h.next_request(0).expect("the session's backfill");
+        assert_eq!(ids, vec![e("sensor.a")]);
+        h.on_result(req, Ok(Vec::new()));
+        assert!(h.next_request(10).is_none(), "done");
+        h.bind(vec![e("sensor.a"), e("sensor.new")], 20, 1_000_100);
+        let (_, ids, _, end) = h.next_request(20).expect("the new tile");
+        assert_eq!(ids, vec![e("sensor.new")]);
+        assert_eq!(end, 1_000_100);
+    }
+
     #[test]
     fn rebind_keeps_the_history_of_series_that_stay() {
         let mut h = HistoryHost::new();
-        h.bind(vec![e("sensor.a"), e("sensor.b")]);
+        h.bind(vec![e("sensor.a"), e("sensor.b")], 0, 1_000_000);
         h.on_result(0, Ok(Vec::new())); // no request in flight: ignored
         h.backfill.start(&h.bound, 0, 1_000_000);
         let (req, _, _, _) = h.next_request(0).expect("a batch");
@@ -182,7 +213,7 @@ mod tests {
             ]),
         );
         assert_eq!((filled(&h, "sensor.a"), filled(&h, "sensor.b")), (1, 1));
-        h.bind(vec![e("sensor.a"), e("sensor.c")]);
+        h.bind(vec![e("sensor.a"), e("sensor.c")], 0, 1_000_000);
         assert_eq!(filled(&h, "sensor.a"), 1, "kept");
         assert!(h.answer(&[e("sensor.b")]).is_empty(), "dropped");
         assert_eq!(h.answer(&[e("sensor.c")]).len(), 1, "new, empty");

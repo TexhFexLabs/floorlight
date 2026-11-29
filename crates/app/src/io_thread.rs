@@ -309,7 +309,7 @@ impl Io {
         );
         let mut history = crate::history_host::HistoryHost::new();
         if let Some(h) = &house {
-            history.bind(crate::history_host::series_for(h.house(), &[]));
+            history.bind(crate::history_host::series_for(h.house(), &[]), 0, 0);
         }
         Self {
             history,
@@ -373,7 +373,8 @@ impl Io {
                 .take(floorlight_core::history::MAX_SERIES)
                 .collect(),
         };
-        self.history.bind(series);
+        let now_ms = self.now_ms();
+        self.history.bind(series, now_ms, unix_s());
     }
 
     /// Saves server dashboards to `hub.toml`, broadcasts them and re-binds the history

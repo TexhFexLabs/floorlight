@@ -107,4 +107,5 @@ Branch `wp/4.R-review-fixes`.
 | I4 | fixed | `29622d7` | Only `media_player` entities get artwork. Test `non_media_entities_get_no_artwork` |
 | M2 | fixed | `1c3c8de` | Ports, trailing punctuation, scheme-less host paths, and the location keys |
 | N1 | fixed | `1c3c8de` | `r.get(..)` instead of slicing |
-| M1, M3–M9, N2–N6 | open | — | Questions for the owner in the session summary and the review-fix PR |
+| M4 | fixed | (this PR) | `HistoryHost::bind` backfills series added after the session's backfill (`Backfill::extend`); test `series_bound_later_are_backfilled` |
+| M1, M3, M5–M9, N2–N6 | open | — | Questions for the owner in the session summary and the review-fix PR |

@@ -171,7 +171,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Phase 4 review (C1, I1, I2, I4, M2, N1): the 24 h history no longer freezes after a gap
+- Phase 4 review (C1, I1, I2, I4, M2, M4, N1): a dashboard tile added at runtime is backfilled at once; the 24 h history no longer freezes after a gap
   or a quiet sensor at startup (samples are clamped against the wall clock, not the newest
   sample); artwork decoding refuses images over 4096 px per side and runs with a 64 MiB
   limit; artwork is served for media players only (no camera or person pictures for
