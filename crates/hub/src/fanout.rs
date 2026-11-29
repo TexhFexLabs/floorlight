@@ -562,7 +562,8 @@ impl Fanout {
                 | ServerMsg::House { .. }
                 | ServerMsg::SaveResult { .. }
                 | ServerMsg::HubSettings(_)
-                | ServerMsg::CredentialsResult { .. } => {
+                | ServerMsg::CredentialsResult { .. }
+                | ServerMsg::Heartbeat => {
                     tracing::debug!("a per-session reply without a session; dropped");
                 }
                 broadcast => self.broadcast(broadcast, core),

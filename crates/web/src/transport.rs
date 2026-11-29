@@ -25,6 +25,17 @@ struct Inner {
     on_message: Option<Closure<dyn FnMut(MessageEvent)>>,
     on_close: Option<Closure<dyn FnMut(CloseEvent)>>,
     retry: Option<Closure<dyn FnMut()>>,
+    /// Checks every few seconds whether the hub went silent (review I6).
+    watchdog: Option<Closure<dyn FnMut()>>,
+}
+
+/// How often the link checks for a silent hub.
+const WATCHDOG_MS: i32 = 5_000;
+
+fn now_ms() -> f64 {
+    web_sys::window()
+        .and_then(|w| w.performance())
+        .map_or(0.0, |p| p.now())
 }
 
 pub struct WsLink {
@@ -51,8 +62,35 @@ impl WsLink {
             on_message: None,
             on_close: None,
             retry: None,
+            watchdog: None,
         }));
         open(&inner);
+        let me = Rc::downgrade(&inner);
+        let watchdog = Closure::<dyn FnMut()>::new(move || {
+            let Some(inner) = me.upgrade() else { return };
+            if !inner.borrow().bridge.stale(now_ms()) {
+                return;
+            }
+            web_sys::console::warn_1(&"floorlight: the hub went silent; reconnecting".into());
+            // a dead TCP connection may take minutes to report its close: detach it and
+            // reconnect at once
+            if let Some(ws) = inner.borrow_mut().ws.take() {
+                ws.set_onopen(None);
+                ws.set_onmessage(None);
+                ws.set_onclose(None);
+                let _ = ws.close();
+            }
+            schedule_retry(&inner);
+        });
+        if let Some(w) = web_sys::window()
+            && let Err(e) = w.set_interval_with_callback_and_timeout_and_arguments_0(
+                watchdog.as_ref().unchecked_ref(),
+                WATCHDOG_MS,
+            )
+        {
+            web_sys::console::error_1(&e);
+        }
+        inner.borrow_mut().watchdog = Some(watchdog);
         Self { inner }
     }
 
@@ -87,7 +125,7 @@ fn open(inner: &Rc<RefCell<Inner>>) {
     let on_open = Closure::<dyn FnMut()>::new(move || {
         let Some(inner) = me.upgrade() else { return };
         let mut i = inner.borrow_mut();
-        let hello = i.bridge.opened();
+        let hello = i.bridge.opened(now_ms());
         if let Some(ws) = &i.ws
             && let Err(e) = ws.send_with_u8_array(&hello)
         {
@@ -102,7 +140,7 @@ fn open(inner: &Rc<RefCell<Inner>>) {
         };
         let bytes = js_sys::Uint8Array::new(&buf).to_vec();
         let mut i = inner.borrow_mut();
-        match i.bridge.frame(&bytes) {
+        match i.bridge.frame(&bytes, now_ms()) {
             Ok(msg) => to_ui(&i.server, msg),
             Err(e) => {
                 web_sys::console::error_1(&format!("floorlight: bad hub frame: {e}").into());

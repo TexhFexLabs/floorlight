@@ -54,6 +54,33 @@ pub const MAX_SAVE_BYTES: usize = 16 * 1024 * 1024;
 /// A remote session that cannot take a frame for this long is closed (review focus 4).
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How often the hub pings each remote session and sends it a `Heartbeat`.
+pub const HEARTBEAT: Duration = Duration::from_secs(10);
+
+/// A remote session that sends nothing (not even a pong) for this long is closed
+/// (review I6, review focus 4).
+pub const READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+static HEARTBEAT_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(HEARTBEAT.as_millis() as u64);
+static READ_TIMEOUT_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(READ_TIMEOUT.as_millis() as u64);
+
+/// Changes the liveness timings for the whole process (tests shorten them).
+pub fn set_liveness(heartbeat: Duration, read_timeout: Duration) {
+    use std::sync::atomic::Ordering::Relaxed;
+    HEARTBEAT_MS.store(heartbeat.as_millis() as u64, Relaxed);
+    READ_TIMEOUT_MS.store(read_timeout.as_millis() as u64, Relaxed);
+}
+
+fn liveness() -> (Duration, Duration) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (
+        Duration::from_millis(HEARTBEAT_MS.load(Relaxed).max(1)),
+        Duration::from_millis(READ_TIMEOUT_MS.load(Relaxed).max(1)),
+    )
+}
+
 /// Events from the connection tasks to the I/O loop.
 pub enum HubEvent {
     /// A new authenticated connection; the I/O loop opens a session and answers with its
@@ -345,26 +372,53 @@ async fn run_session<S>(
     }
     let Ok(session) = id.await else { return };
     let (mut sink, mut stream) = ws.split();
+    let (heartbeat, read_timeout) = liveness();
     let writer = async {
-        // ends when the fan-out closes the session (its outlet is dropped) after draining
-        while let Some(msg) = out_rx.recv().await {
-            let frame = Message::Binary(encode(&msg).into());
-            match tokio::time::timeout(WRITE_TIMEOUT, sink.send(frame)).await {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => {
-                    tracing::debug!(session = session.0, error = %e, "send failed");
-                    return;
-                }
-                Err(_) => {
-                    tracing::info!(session = session.0, "client stalled; closing the session");
-                    return;
+        let mut beat = tokio::time::interval(heartbeat);
+        beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        beat.tick().await;
+        let heartbeat_frame = encode(&ServerMsg::Heartbeat);
+        loop {
+            // ends when the fan-out closes the session (its outlet is dropped) after
+            // draining
+            let frames = tokio::select! {
+                msg = out_rx.recv() => match msg {
+                    Some(msg) => [Some(Message::Binary(encode(&msg).into())), None],
+                    None => break,
+                },
+                // a ping for native clients (and the pong that proves the peer reads),
+                // a Heartbeat for browsers, which cannot see pings (review I6)
+                _ = beat.tick() => [
+                    Some(Message::Ping(Default::default())),
+                    Some(Message::Binary(heartbeat_frame.clone().into())),
+                ],
+            };
+            for frame in frames.into_iter().flatten() {
+                match tokio::time::timeout(WRITE_TIMEOUT, sink.send(frame)).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => {
+                        tracing::debug!(session = session.0, error = %e, "send failed");
+                        return;
+                    }
+                    Err(_) => {
+                        tracing::info!(session = session.0, "client stalled; closing the session");
+                        return;
+                    }
                 }
             }
         }
         let _ = tokio::time::timeout(Duration::from_secs(1), sink.close()).await;
     };
     let reader = async {
-        while let Some(frame) = stream.next().await {
+        loop {
+            let frame = match tokio::time::timeout(read_timeout, stream.next()).await {
+                Ok(Some(frame)) => frame,
+                Ok(None) => return,
+                Err(_) => {
+                    tracing::info!(session = session.0, "client silent; closing the session");
+                    return;
+                }
+            };
             let msg = match frame {
                 Ok(Message::Binary(bytes)) => match decode_frame(&bytes) {
                     Some(m) => m,

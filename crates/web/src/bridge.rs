@@ -11,10 +11,16 @@ use floorlight_protocol::{
     ClientMsg, ConnectionState, DecodeError, PROTOCOL_VERSION, ServerMsg, decode, encode,
 };
 
+/// Without any frame from the hub for this long (it sends a `Heartbeat` every 10 s),
+/// the link counts as dead and reconnects (review I6).
+pub const STALE_MS: f64 = 25_000.0;
+
 pub struct HubBridge {
     backoff: Backoff,
     open: bool,
     attempt: u32,
+    /// When the last frame (or the open) happened, in ms of the page clock.
+    last_frame_ms: f64,
 }
 
 /// What to do after the socket closed.
@@ -31,6 +37,7 @@ impl HubBridge {
             backoff: Backoff::new(seed),
             open: false,
             attempt: 0,
+            last_frame_ms: 0.0,
         }
     }
 
@@ -45,16 +52,18 @@ impl HubBridge {
 
     /// The socket opened: greet the hub (the hub answers with `Hello`, `Welcome`, the
     /// house and a snapshot).
-    pub fn opened(&mut self) -> Vec<u8> {
+    pub fn opened(&mut self, now_ms: f64) -> Vec<u8> {
         self.open = true;
+        self.last_frame_ms = now_ms;
         encode(&ClientMsg::Hello {
             version: PROTOCOL_VERSION,
         })
     }
 
     /// A binary frame from the hub. A first message after a connect resets the backoff.
-    pub fn frame(&mut self, bytes: &[u8]) -> Result<ServerMsg, DecodeError> {
+    pub fn frame(&mut self, bytes: &[u8], now_ms: f64) -> Result<ServerMsg, DecodeError> {
         let msg = decode::<ServerMsg>(bytes)?;
+        self.last_frame_ms = now_ms;
         if self.attempt > 0 {
             self.attempt = 0;
             self.backoff.reset();
@@ -84,6 +93,12 @@ impl HubBridge {
             }
             _ => None,
         }
+    }
+
+    /// Whether an open link has been silent for longer than [`STALE_MS`]: the socket
+    /// should be closed (which reconnects).
+    pub fn stale(&self, now_ms: f64) -> bool {
+        self.open && now_ms - self.last_frame_ms > STALE_MS
     }
 
     /// The socket closed or failed to open.
@@ -120,7 +135,7 @@ mod tests {
             version: PROTOCOL_VERSION,
         };
         assert_eq!(b.outgoing(&hello), None);
-        assert_eq!(decode::<ClientMsg>(&b.opened()).unwrap(), hello);
+        assert_eq!(decode::<ClientMsg>(&b.opened(0.0)).unwrap(), hello);
         assert_eq!(b.outgoing(&hello), None, "the link greets, not the UI");
         let list = ClientMsg::ListEntities { req: 3 };
         assert_eq!(b.outgoing(&list), Some(encode(&list)));
@@ -129,7 +144,7 @@ mod tests {
     #[test]
     fn closed_reports_reconnecting_with_a_growing_delay() {
         let mut b = HubBridge::new(7);
-        b.opened();
+        b.opened(0.0);
         let first = b.closed();
         assert!(!b.is_open());
         let ServerMsg::ConnectionState(ConnectionState::Reconnecting { attempt: 1, .. }) =
@@ -154,11 +169,14 @@ mod tests {
         };
         assert_eq!(b.outgoing(&cmd), None, "nothing is sent while closed");
         // a frame after a reconnect resets the backoff
-        b.opened();
-        b.frame(&encode(&ServerMsg::Welcome {
-            role: Role::Viewer,
-            house_rev: 1,
-        }))
+        b.opened(0.0);
+        b.frame(
+            &encode(&ServerMsg::Welcome {
+                role: Role::Viewer,
+                house_rev: 1,
+            }),
+            0.0,
+        )
         .unwrap();
         let ServerMsg::ConnectionState(ConnectionState::Reconnecting { attempt, .. }) =
             b.closed().to_ui
@@ -186,6 +204,19 @@ mod tests {
             })
         ));
         assert_eq!(b.offline_reply(&ClientMsg::ListEntities { req: 1 }), None);
+    }
+
+    /// Review I6: a hub that went silent (no frame, not even a Heartbeat) is noticed,
+    /// so the socket is dropped and the UI shows "reconnecting".
+    #[test]
+    fn a_silent_hub_goes_stale() {
+        let mut b = HubBridge::new(5);
+        assert!(!b.stale(100_000.0), "not open: nothing to watch");
+        b.opened(1_000.0);
+        assert!(!b.stale(1_000.0 + STALE_MS - 1.0));
+        b.frame(&encode(&ServerMsg::Heartbeat), 20_000.0).unwrap();
+        assert!(!b.stale(20_000.0 + STALE_MS - 1.0), "a heartbeat counts");
+        assert!(b.stale(20_000.0 + STALE_MS + 1.0));
     }
 
     #[test]
