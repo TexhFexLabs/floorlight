@@ -9,12 +9,29 @@ use floorlight_house::io::{BACKUP_KEEP, load_with_backup, save_with_backup};
 use floorlight_house::model::{from_ron_str, to_ron_string};
 use floorlight_protocol::SaveOutcome;
 
+/// The first revision of a run: the wall clock in milliseconds, and (within one process)
+/// at least a million above the previous host's start, so it is always above any
+/// revision handed out earlier in this process. A later run starts above the earlier
+/// run's revisions unless the clock went back or more than one save per millisecond
+/// happened over the whole run.
+fn first_rev() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = crate::hub_cli::unix_ms().max(1);
+    let prev = LAST
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |l| {
+            Some(now.max(l.saturating_add(1_000_000)))
+        })
+        .unwrap_or(0);
+    now.max(prev.saturating_add(1_000_000))
+}
+
 /// The house file on the core host.
 pub struct HouseHost {
     path: PathBuf,
     backups: PathBuf,
-    /// Starts at 1 and counts saves; in memory only (a restart starts at 1 again, and
-    /// every client reloads with its new session anyway).
+    /// Counts saves from a start value unique to this run ([`first_rev`]), so a client
+    /// that still holds a revision from before a restart always reloads (review I2).
     rev: u64,
     doc: String,
     house: House,
@@ -33,7 +50,7 @@ impl HouseHost {
         Self {
             path: path.to_path_buf(),
             backups: backups.to_path_buf(),
-            rev: 1,
+            rev: first_rev(),
             doc: to_ron_string(&house),
             house,
         }
@@ -108,13 +125,39 @@ mod tests {
         let path = d.join("home.ron");
         std::fs::write(&path, minimal()).unwrap();
         let mut h = HouseHost::open(&path, &d.join("backups")).unwrap();
-        assert_eq!(h.rev(), 1);
+        let r = h.rev();
         let doc = h.doc().to_string();
-        assert_eq!(h.save(1, &doc), SaveOutcome::Saved { rev: 2 });
-        assert_eq!(h.save(1, &doc), SaveOutcome::Conflict { current: 2 });
+        assert_eq!(h.save(r, &doc), SaveOutcome::Saved { rev: r + 1 });
+        assert_eq!(h.save(r, &doc), SaveOutcome::Conflict { current: r + 1 });
         assert!(
             std::fs::read_dir(d.join("backups")).unwrap().count() >= 1,
             "the previous version is backed up"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Review I2: a restarted hub never reuses a revision a client may still hold, so a
+    /// client reloads the (possibly replaced) file and its stale save conflicts.
+    #[test]
+    fn revisions_are_unique_across_restarts() {
+        let d = dir("restart");
+        let path = d.join("home.ron");
+        std::fs::write(&path, minimal()).unwrap();
+        let mut first = HouseHost::open(&path, &d.join("backups")).unwrap();
+        let r1 = first.rev();
+        let doc = first.doc().to_string();
+        assert_eq!(first.save(r1, &doc), SaveOutcome::Saved { rev: r1 + 1 });
+        drop(first);
+        let mut second = HouseHost::open(&path, &d.join("backups")).unwrap();
+        assert!(
+            second.rev() > r1 + 1,
+            "a new run starts above every old revision"
+        );
+        assert_eq!(
+            second.save(r1 + 1, &doc),
+            SaveOutcome::Conflict {
+                current: second.rev()
+            }
         );
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -126,11 +169,12 @@ mod tests {
         std::fs::write(&path, minimal()).unwrap();
         let before = std::fs::read(&path).unwrap();
         let mut h = HouseHost::open(&path, &d.join("backups")).unwrap();
+        let r = h.rev();
         assert!(matches!(
-            h.save(1, "(not a house"),
+            h.save(r, "(not a house"),
             SaveOutcome::Invalid { .. }
         ));
-        assert_eq!(h.rev(), 1);
+        assert_eq!(h.rev(), r);
         assert_eq!(std::fs::read(&path).unwrap(), before);
         let _ = std::fs::remove_dir_all(&d);
     }

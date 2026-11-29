@@ -77,20 +77,21 @@ fn stale_revision_conflicts() {
     .unwrap()
     .token;
     let (mut b, b_rev) = connect(&hub, &b_token);
-    assert_eq!((rev, b_rev), (1, 1), "both editors start at revision 1");
+    assert_eq!(rev, b_rev, "both editors start at the same revision");
+    let r = rev;
 
-    a.send(&save(1, renamed("A"))).unwrap();
-    assert_eq!(save_result(&mut a), (1, SaveOutcome::Saved { rev: 2 }));
+    a.send(&save(r, renamed("A"))).unwrap();
+    assert_eq!(save_result(&mut a), (r, SaveOutcome::Saved { rev: r + 1 }));
     let got = b.recv_until(|m| matches!(m, ServerMsg::HouseRevision { .. }));
-    assert_eq!(got, Ok(ServerMsg::HouseRevision { rev: 2 }));
+    assert_eq!(got, Ok(ServerMsg::HouseRevision { rev: r + 1 }));
     let (rev, doc) = house_of(&mut b);
-    assert_eq!(rev, 2);
+    assert_eq!(rev, r + 1);
     assert_eq!(from_ron_str(&doc).unwrap().name, "A");
 
-    b.send(&save(1, renamed("B"))).unwrap();
+    b.send(&save(r, renamed("B"))).unwrap();
     assert_eq!(
         save_result(&mut b),
-        (1, SaveOutcome::Conflict { current: 2 })
+        (r, SaveOutcome::Conflict { current: r + 1 })
     );
     let on_disk = std::fs::read_to_string(&hub.house_file).unwrap();
     assert_eq!(
@@ -109,7 +110,7 @@ fn invalid_doc_is_refused() {
     a.send(&save(rev, "(schema: 1, broken".into())).unwrap();
     assert!(matches!(
         save_result(&mut a),
-        (1, SaveOutcome::Invalid { .. })
+        (r, SaveOutcome::Invalid { .. }) if r == rev
     ));
     assert_eq!(std::fs::read(&hub.house_file).unwrap(), before);
 }
@@ -131,7 +132,7 @@ fn viewer_gets_the_house_but_cannot_save() {
     assert_eq!(std::fs::read(&hub.house_file).unwrap(), before);
     // any role may ask again
     v.send(&ClientMsg::GetHouse).unwrap();
-    assert_eq!(house_of(&mut v).0, 1);
+    assert_eq!(house_of(&mut v).0, rev);
 }
 
 /// `hub+app`: the local UI saves through the same path and remote clients see it.
@@ -140,14 +141,14 @@ fn local_ui_saves_reach_remote_clients() {
     let mock = mock();
     let hub = start(&mock, true);
     let local = hub.local.as_ref().unwrap();
-    let (mut viewer, _) = connect(&hub, &hub.viewer.token);
+    let (mut viewer, r) = connect(&hub, &hub.viewer.token);
     local
         .send(ClientMsg::Hello {
             version: floorlight_protocol::PROTOCOL_VERSION,
         })
         .unwrap();
-    local.send(save(1, renamed("Local"))).unwrap();
+    local.send(save(r, renamed("Local"))).unwrap();
     let (rev, doc) = house_of(&mut viewer);
-    assert_eq!(rev, 2);
+    assert_eq!(rev, r + 1);
     assert_eq!(from_ron_str(&doc).unwrap().name, "Local");
 }
