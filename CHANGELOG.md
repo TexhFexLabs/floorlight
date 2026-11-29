@@ -187,6 +187,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Quality presets Low/Medium/High/Auto (MSAA, shadow map size, render scale, spot cones),
   per device, with Auto stepping down after 3 s of slow interaction frames (P5.3.2).
 
+- Phase 6, settings (WP6.1): one settings window (⚙ top right, editor bar) with tabs This
+  device (role, hub status and versions, language live, quality, markers, start view,
+  on-screen keyboard, startup role with restart, kiosk timings), Home Assistant, Hub
+  (themes, theme import, dashboards), Devices, Backups and Backup file. Device settings are
+  validated and written atomically; `HubInfo`/`HubLink` tell a client its hub's state and
+  version (P6.1.1). `.floorlight` bundle export and import in the app with a preview and
+  credentials only on request over a secure connection; the CLI uses the same code
+  (P6.1.2). Daily house backups for 14 days, a 50 MiB cap and restore from the app (P6.1.3).
+
 ### Fixed
 
 - The F3 HUD, the heatmap legend and the floor switcher no longer overlap: screen chrome
