@@ -7,9 +7,11 @@
 //! Two scopes are measured over 300 frames after 60 warm-up frames:
 //! - **ours**: input → `AppState` (camera, replica tick, instance changes, door swing) →
 //!   camera uniform. This must be exactly zero.
-//! - **frame**: ours plus the instance upload (`queue.write_buffer`, which allocates a
-//!   staging chunk inside wgpu) and recording and submitting the wgpu frame. wgpu's own
-//!   allocations are measured and printed (ADR 0036); the soak test bounds them.
+//! - **frame**: ours plus the queue writes of the uploads (`queue.write_buffer` /
+//!   `write_texture` allocate a staging chunk inside wgpu) and recording and submitting the
+//!   wgpu frame. wgpu's own allocations are measured and printed (ADR 0036); the soak test
+//!   bounds them. Staging the uploads into the CPU mirrors is floorlight code and counts as
+//!   "ours".
 
 use std::time::Instant;
 
@@ -156,11 +158,13 @@ fn steady_orbit_render_path_zero_alloc() {
         swings += u32::from(needs.keep_animating && changes.len() > 1);
         slot_changes.clear();
         cutaway_frames += u32::from(app.views(now_ms, &mut slot_changes));
+        // floorlight's half of the uploads: copy into the CPU mirrors (review M14)
+        renderer.stage_instances(&changes);
+        renderer.stage_slot_states(&slot_changes);
         let camera = app.camera.uniform(SIZE);
         let b1 = blocks();
-        // --- wgpu (the upload is floorlight's loop around wgpu's `write_buffer`)
-        renderer.update_instances(&gpu, &changes);
-        renderer.set_slot_states(&gpu, &slot_changes);
+        // --- wgpu: the queue writes themselves
+        renderer.flush_uploads(&gpu);
         let cmd = renderer.render(&gpu, &view, &camera);
         gpu.queue.submit([cmd]);
         let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());

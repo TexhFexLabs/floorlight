@@ -118,6 +118,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refuses oversized files and inflation bombs (I1) and snaps rooms drawn on inner wall faces
   to the wall nodes (I5); an import saves unsaved edits first (I2); `E` cannot open the full
   editor past the touch PIN (I3); the editor keeps the wall graph planar (I4).
+- Phase 2 review minors (M1–M14): LED strips move with their object; `config.toml` is written
+  `0600`, a save error no longer writes an empty file and the PIN pad waits 60 s after five
+  wrong PINs; the cutaway takes the outside from rooms and door leaves follow their wall;
+  room focus works on every floor; imports are framed; the kiosk file list is cached; the
+  SH3D report ignores settings elements and group children keep their level; the registry
+  listing times out after 10 s and hides disabled entities; the viewer offers "Import …" and a
+  kiosk import saves directly; the allocation test counts the upload staging as ours.
 - The ceiling outline was built from a random hash-map start, so the same house produced
   different (equivalent) mesh bytes; geometry is deterministic now.
 

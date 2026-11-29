@@ -41,20 +41,20 @@
 
 | ID | Finding | Status |
 |---|---|---|
-| M1 | LED strips: the gizmo and touch moves change only `pos`/`yaw`, while the segments use `points`, so a strip cannot be moved. | open |
-| M2 | `config.toml` holding the PIN hash is written 0644; there is no attempt limit on the PIN pad. | open |
-| M3 | `DeviceConfig::save` writes an empty file if serialisation fails (`unwrap_or_default`). | open |
-| M4 | The cutaway's outward normal is taken from the node centroid, which is wrong on some walls of L- and U-shaped plans; it could come from rooms. | open (plan-level) |
-| M5 | Door leaves and window sashes use the floor slot, not their wall's slot, so they stand above a lowered plinth. | open |
-| M6 | Room focus with "All floors" active uses floor 0 only. | open |
-| M7 | After an in-app import the camera is not re-framed; `--import` of a file without walls aborts at start. | open |
-| M8 | The kiosk file browser lists the directory on every egui frame. | open |
-| M9 | The SH3D report counts harmless elements (`property`, `camera`, …) as skipped; group children without a `level` attribute land on floor 0. | open |
-| M10 | The HA registry listing has no timeout, does an O(entities × devices) lookup and lists disabled entities. | open |
-| M11 | `file-dialog` is a default feature; check that the text of ADR 0031 addendum 8 matches the enabled features. | open |
-| M12 | Import is reachable only from the editor bar (the plan says "File → Import…"); this is not in the ledger. | open |
-| M13 | Five "tests after code" rulings; the shell glue (import, E/PIN routing, save on import) has no tests. | open |
-| M14 | `alloc_orbit` counts the upload loops in the wgpu scope; the wgpu count per frame rose from 71 to 87. | open |
+| M1 | LED strips: the gizmo and touch moves change only `pos`/`yaw`, while the segments use `points`, so a strip cannot be moved. | fixed: `SetObjectTransform` moves and turns `points` too (`transforming_a_strip_moves_its_points`) |
+| M2 | `config.toml` holding the PIN hash is written 0644; there is no attempt limit on the PIN pad. | fixed: config written 0600 (`config_is_written_owner_only`); 60 s backoff after 5 wrong PINs (`wrong_pins_back_off`) |
+| M3 | `DeviceConfig::save` writes an empty file if serialisation fails (`unwrap_or_default`). | fixed: `save` returns the serialisation error instead of writing an empty file |
+| M4 | The cutaway's outward normal is taken from the node centroid, which is wrong on some walls of L- and U-shaped plans; it could come from rooms. | fixed: the outward side comes from the room polygons, node centroid only as fallback (`outward_comes_from_the_room_on_l_shapes`) |
+| M5 | Door leaves and window sashes use the floor slot, not their wall's slot, so they stand above a lowered plinth. | fixed: leaves use their wall's slot and are capped by it in the shader (`leaves_follow_their_wall_slot`) |
+| M6 | Room focus with "All floors" active uses floor 0 only. | fixed: focus considers every floor in the "All" and exploded views (`room_focus_works_on_upper_floors_in_all_view`) |
+| M7 | After an in-app import the camera is not re-framed; `--import` of a file without walls aborts at start. | fixed: `bounds_or_default` (10 × 10 m fallback) frames imports and `--import` of wall-less files |
+| M8 | The kiosk file browser lists the directory on every egui frame. | fixed: the listing is cached until the directory changes (`listing_is_cached_until_the_directory_changes`) |
+| M9 | The SH3D report counts harmless elements (`property`, `camera`, …) as skipped; group children without a `level` attribute land on floor 0. | fixed: settings elements are ignored, not reported; group children inherit the nearest `level` |
+| M10 | The HA registry listing has no timeout, does an O(entities × devices) lookup and lists disabled entities. | fixed: 10 s timeout, hash-map device lookup, disabled entities filtered (`registry_times_out`, `disabled_entities_are_not_listed`) |
+| M11 | `file-dialog` is a default feature; check that the text of ADR 0031 addendum 8 matches the enabled features. | checked: addendum 8 matches (`default-features = false`, `xdg-portal`, `file-dialog` default on); no change |
+| M12 | Import is reachable only from the editor bar (the plan says "File → Import…"); this is not in the ledger. | fixed: an "Import …" button in the viewer (hidden with `--touch-editor`); kiosk imports save directly |
+| M13 | Five "tests after code" rulings; the shell glue (import, E/PIN routing, save on import) has no tests. | fixed: the shell glue is pure functions with tests (`editor_key_action`, `save_before_replacing`, `import_routes`) |
+| M14 | `alloc_orbit` counts the upload loops in the wgpu scope; the wgpu count per frame rose from 71 to 87. | fixed: uploads split into `stage_*` (counted as ours, zero allocations) and `flush_uploads` (wgpu) (`steady_orbit_render_path_zero_alloc`, `staged_uploads_wait_for_the_flush`) |
 
 ## Checked and OK (reviewer)
 
