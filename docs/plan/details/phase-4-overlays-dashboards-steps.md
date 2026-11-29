@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. In this project the owner chose native execution (CLAUDE.md): one session implements every task itself; a fresh agent reviews the finished phase.
 
-**Status:** awaiting owner approval.
+**Status:** approved by the owner on 2026-11-29 (Q1: option A, Q2: option A; the owner delegated both to Claude's recommendation).
 
 **Goal:** floating information and controls live in the 3D scene (room labels and climate badges, a heatmap, media cards, station widgets, server mini overlays), and a dashboard page shows server health with 24 h history. The redraw policy keeps idle near zero frames under live HA traffic.
 
@@ -62,6 +62,7 @@ No chart crate (ADR 0023: the egui painter), no time crate (ISO 8601 for HA is f
 - **M1–M10, M12, N1–N5** are fixed in a separate PR on `wp/3.R2-review-minor` **before phase 4 starts**. Phase 4 depends on two of them:
   - **M1** (HA connect and sends off the I/O loop's critical path): Tasks 4.2.1 (artwork results return through the I/O loop's `select!`) and 4.4.2 (backfill requests while HA reconnects) rely on a loop that never blocks on HA. Task 4.1.2's CPU number on the ZimaBoard is only meaningful with it.
   - **M2** (a full UI queue on a bridge closes the socket and resyncs instead of dropping): Task 4.1.2's noise traffic (50 changes/s) reaches every client; with M2 a slow client recovers instead of showing stale values.
+- **CI flake (found while merging #28 and #31):** the `test` job sometimes aborts in `floorlight-render --test pipelines` under lavapipe without a panic message (a rerun passes; the PRs did not touch `render`). Task 4.1.1 starts by reproducing it (`cargo xtask docker-test` in a loop, `RUST_BACKTRACE=1`, `--test-threads=1`) and fixes the cause or serialises the GPU tests; a rerun is not a fix.
   If `wp/3.R2-review-minor` is not merged when WP4.1 starts, branch WP4.1 from it and stack the PR (MASTER-PROMPT mode D).
 
 ---
@@ -676,6 +677,8 @@ Recommended order: WP4.1 (4.1.1, 4.1.2, 4.1.3, 4.1.4) → WP4.4 (4.4.1 and 4.4.2
 | D16 | Sparklines drawn with `line_segment` from a cached point buffer | `Shape::line` (needs an owned `Vec` per frame) | "no allocation per frame for buffers that did not change" (P4.4.3) |
 
 ## Owner questions
+
+**Answered 2026-11-29:** the owner delegated both questions ("decide; keep it efficient and fast, but every feature should work cleanly"). Q1: **A** (cap 4.5 MiB, ADR 0038 in Task 4.4.1). Q2: **A** (`ureq` 3 + `image` 0.25 with `png` and `jpeg`, ADR 0031 addenda 13 and 14 in Task 4.2.1).
 
 ### Q1 – History memory cap: "~3 MB" does not fit "256 series × 24 h × 1 min × min/avg/max as f32" (SPEC §11, ADR 0023, P4.4.1)
 
