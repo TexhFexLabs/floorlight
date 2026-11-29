@@ -1,14 +1,15 @@
-//! Plain HTTP routes: `POST /pair` (native clients, postcard) and `POST /local/code`
-//! (the `floorlight hub pair` command on the hub machine).
+//! Plain HTTP routes: `POST /pair` (native clients: postcard; browsers: a form, P3.3.2),
+//! `GET /pair` (the browser's pairing page), `GET /` (the web client, for paired
+//! browsers) and `POST /local/code` (the `floorlight hub pair` command on the hub).
 
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use floorlight_protocol::{PairRequest, decode, encode};
 
-use super::{AppState, ConnInfo, HubEvent};
+use super::{AppState, ConnInfo, HubEvent, Transport};
 use crate::pairing::{PairError, ct_eq};
 use crate::roles;
 
@@ -18,12 +19,27 @@ pub const MAX_BODY: usize = 4096;
 /// The header that carries `hub/cli.secret`.
 pub const SECRET_HEADER: &str = "x-floorlight-secret";
 
-/// `POST /pair`: a postcard [`PairRequest`] → a postcard `PairResponse`.
+/// The browser's device token.
+pub const COOKIE: &str = "fl_token";
+
+/// How long a browser stays paired without a visit: 400 days, the longest lifetime
+/// browsers accept. Revoking the device ends it at once.
+const COOKIE_MAX_AGE_S: u32 = 400 * 24 * 3600;
+
+/// The browser's pairing page (no wasm).
+const PAIR_PAGE: &str = include_str!("../../web/pair.html");
+
+/// `POST /pair`: a postcard [`PairRequest`] → a postcard `PairResponse`; or, from a
+/// browser, the pairing form → the token cookie and `303 → /`.
 pub async fn pair(
     State(st): State<AppState>,
     Extension(conn): Extension<ConnInfo>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    if is_form(&headers) {
+        return pair_form(st, conn, &headers, &body).await;
+    }
     let Ok(req) = decode::<PairRequest>(&body) else {
         return (StatusCode::BAD_REQUEST, "expected a pairing request").into_response();
     };
@@ -92,5 +108,181 @@ pub async fn local_code(
     {
         Some(c) => format!("{} {}\n", c.code, c.expires_ms).into_response(),
         None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+fn is_form(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(';').next().is_some_and(|t| {
+                t.trim()
+                    .eq_ignore_ascii_case("application/x-www-form-urlencoded")
+            })
+        })
+}
+
+/// Decodes one `application/x-www-form-urlencoded` value (`+` and `%XX`); `None` if it is
+/// not valid UTF-8 after decoding.
+pub fn form_decode(v: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(v.len());
+    let b = v.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < b.len() => {
+                let hex = std::str::from_utf8(&b[i + 1..i + 3]).ok()?;
+                out.push(u8::from_str_radix(hex, 16).ok()?);
+                i += 2;
+            }
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The value of `key` in a form body or query string.
+pub fn form_value(body: &str, key: &str) -> Option<String> {
+    body.split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .find(|(k, _)| *k == key)
+        .and_then(|(_, v)| form_decode(v))
+}
+
+fn redirect(to: &str) -> Response {
+    let mut res = StatusCode::SEE_OTHER.into_response();
+    if let Ok(v) = HeaderValue::from_str(to) {
+        res.headers_mut().insert(header::LOCATION, v);
+    }
+    res
+}
+
+/// The pairing form: a code and a device name, no fingerprint proof (a browser cannot
+/// see the certificate; it relies on HTTPS or the LAN, see the remote-access guide).
+async fn pair_form(st: AppState, conn: ConnInfo, headers: &HeaderMap, body: &[u8]) -> Response {
+    let body = String::from_utf8_lossy(body);
+    let code = form_value(&body, "code").unwrap_or_default();
+    let name = form_value(&body, "name")
+        .map(|n| n.trim().chars().take(64).collect::<String>())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "Browser".into());
+    let req = PairRequest {
+        code: code.trim().into(),
+        name: name.into(),
+        fp_proof: None,
+    };
+    let cert_fp = conn.cert_fp;
+    let answer = st
+        .hub
+        .ask(|reply| HubEvent::Pair {
+            req,
+            cert_fp,
+            reply,
+        })
+        .await;
+    match answer {
+        Some(Ok(res)) => {
+            let secure = Transport::of(conn.tls, conn.peer.ip(), headers).secure;
+            let cookie = format!(
+                "{COOKIE}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age={COOKIE_MAX_AGE_S}{}",
+                res.token,
+                if secure { "; Secure" } else { "" }
+            );
+            let mut r = redirect("/");
+            if let Ok(v) = HeaderValue::from_str(&cookie) {
+                r.headers_mut().insert(header::SET_COOKIE, v);
+            }
+            r
+        }
+        Some(Err(PairError::Locked { .. })) => redirect("/pair?error=locked"),
+        Some(Err(PairError::Unavailable)) | None => redirect("/pair?error=unavailable"),
+        Some(Err(_)) => redirect("/pair?error=wrong"),
+    }
+}
+
+/// `GET /pair`: the pairing page. Only known error codes are shown, nothing from the
+/// request is echoed into the page.
+pub async fn pair_page(uri: Uri) -> Response {
+    let msg = match uri.query().and_then(|q| form_value(q, "error")).as_deref() {
+        Some("wrong") => "Wrong or expired code. · Falscher oder abgelaufener Code.",
+        Some("locked") => {
+            "Too many wrong codes; wait a minute. · Zu viele falsche Codes; bitte eine Minute warten."
+        }
+        Some("unavailable") => {
+            "The hub cannot pair right now. · Der Hub kann gerade nicht koppeln."
+        }
+        _ => "",
+    };
+    let page = if msg.is_empty() {
+        PAIR_PAGE.to_owned()
+    } else {
+        PAIR_PAGE.replace("<!--error-->", &format!("<p class=\"error\">{msg}</p>"))
+    };
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        page,
+    )
+        .into_response()
+}
+
+/// The `fl_token` cookie's value.
+pub fn cookie_token(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|c| c.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+        .filter(|t| !t.is_empty())
+}
+
+/// `GET /`: the web client for a paired browser, otherwise the pairing page.
+pub async fn root(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    let Some(token) = cookie_token(&headers).map(str::to_owned) else {
+        return redirect("/pair");
+    };
+    if st.hub.authenticate(token).await.is_none() {
+        return redirect("/pair");
+    }
+    // the embedded web client lands with P3.3.3
+    (
+        StatusCode::NOT_FOUND,
+        "this hub was built without the web client",
+    )
+        .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn form_values_are_decoded() {
+        assert_eq!(
+            form_value("code=123456&name=K%C3%BCche+Panel", "name").as_deref(),
+            Some("Küche Panel")
+        );
+        assert_eq!(form_value("code=123456", "code").as_deref(), Some("123456"));
+        assert_eq!(form_value("code=1", "name"), None);
+        assert_eq!(form_decode("%zz"), None);
+        assert_eq!(form_decode("50%"), Some("50%".into()));
+    }
+
+    #[test]
+    fn the_token_cookie_is_found_among_others() {
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::COOKIE,
+            HeaderValue::from_static("a=1; fl_token=abc; b=2"),
+        );
+        assert_eq!(cookie_token(&h), Some("abc"));
+        h.insert(header::COOKIE, HeaderValue::from_static("fl_tokenx=abc"));
+        assert_eq!(cookie_token(&h), None);
     }
 }

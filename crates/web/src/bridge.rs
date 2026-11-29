@@ -1,0 +1,165 @@
+//! The sans-io half of the browser's hub link (P3.3.2): what goes over the WebSocket and
+//! what the UI is told when it opens, fails or closes. The `web_sys` glue (`transport`)
+//! only moves bytes and timers.
+//!
+//! Like the native client role, the link greets the hub itself on every connect; the
+//! UI's own `Hello` is only remembered. Reconnects use the HA backoff
+//! (1 s → 30 s ± 20 %).
+
+use floorlight_ha::backoff::Backoff;
+use floorlight_protocol::{
+    ClientMsg, ConnectionState, DecodeError, PROTOCOL_VERSION, ServerMsg, decode, encode,
+};
+
+pub struct HubBridge {
+    backoff: Backoff,
+    open: bool,
+    attempt: u32,
+}
+
+/// What to do after the socket closed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Retry {
+    /// Tell the UI (greys the controls out).
+    pub to_ui: ServerMsg,
+    pub delay_ms: u64,
+}
+
+impl HubBridge {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            backoff: Backoff::new(seed),
+            open: false,
+            attempt: 0,
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// A connection attempt starts: the UI shows "connecting".
+    pub fn connecting(&self) -> ServerMsg {
+        ServerMsg::ConnectionState(ConnectionState::Connecting)
+    }
+
+    /// The socket opened: greet the hub (the hub answers with `Hello`, `Welcome`, the
+    /// house and a snapshot).
+    pub fn opened(&mut self) -> Vec<u8> {
+        self.open = true;
+        encode(&ClientMsg::Hello {
+            version: PROTOCOL_VERSION,
+        })
+    }
+
+    /// A binary frame from the hub. A first message after a connect resets the backoff.
+    pub fn frame(&mut self, bytes: &[u8]) -> Result<ServerMsg, DecodeError> {
+        let msg = decode::<ServerMsg>(bytes)?;
+        if self.attempt > 0 {
+            self.attempt = 0;
+            self.backoff.reset();
+        }
+        Ok(msg)
+    }
+
+    /// A message from the UI: its bytes for the socket, or `None` (the UI's `Hello`,
+    /// which the link sends itself, or anything while the socket is closed; the UI
+    /// blocks commands while disconnected).
+    pub fn outgoing(&self, msg: &ClientMsg) -> Option<Vec<u8>> {
+        (self.open && !matches!(msg, ClientMsg::Hello { .. })).then(|| encode(msg))
+    }
+
+    /// The socket closed or failed to open.
+    pub fn closed(&mut self) -> Retry {
+        self.open = false;
+        self.attempt += 1;
+        let delay_ms = self.backoff.next_delay_ms();
+        Retry {
+            to_ui: ServerMsg::ConnectionState(ConnectionState::Reconnecting {
+                attempt: self.attempt,
+                retry_in_ms: u32::try_from(delay_ms).unwrap_or(u32::MAX),
+            }),
+            delay_ms,
+        }
+    }
+}
+
+/// `ws://host/ws` or `wss://host/ws`, matching how the page was loaded.
+pub fn ws_url(protocol: &str, host: &str) -> String {
+    let scheme = if protocol == "https:" { "wss" } else { "ws" };
+    format!("{scheme}://{host}/ws")
+}
+
+#[cfg(test)]
+mod tests {
+    use floorlight_protocol::{CommandId, Role};
+
+    use super::*;
+
+    #[test]
+    fn greets_on_every_connect_and_drops_the_uis_hello() {
+        let mut b = HubBridge::new(1);
+        let hello = ClientMsg::Hello {
+            version: PROTOCOL_VERSION,
+        };
+        assert_eq!(b.outgoing(&hello), None);
+        assert_eq!(decode::<ClientMsg>(&b.opened()).unwrap(), hello);
+        assert_eq!(b.outgoing(&hello), None, "the link greets, not the UI");
+        let list = ClientMsg::ListEntities { req: 3 };
+        assert_eq!(b.outgoing(&list), Some(encode(&list)));
+    }
+
+    #[test]
+    fn closed_reports_reconnecting_with_a_growing_delay() {
+        let mut b = HubBridge::new(7);
+        b.opened();
+        let first = b.closed();
+        assert!(!b.is_open());
+        let ServerMsg::ConnectionState(ConnectionState::Reconnecting { attempt: 1, .. }) =
+            first.to_ui
+        else {
+            panic!("{first:?}")
+        };
+        let second = b.closed();
+        assert!(
+            second.delay_ms > first.delay_ms / 2,
+            "backoff, not a busy loop"
+        );
+        let cmd = ClientMsg::Command {
+            id: CommandId(1),
+            cmd: floorlight_protocol::Command::CallService {
+                domain: "light".into(),
+                service: "toggle".into(),
+                target: floorlight_protocol::EntityRef::new(Default::default(), "light.a"),
+                data: vec![],
+                optimistic: None,
+            },
+        };
+        assert_eq!(b.outgoing(&cmd), None, "nothing is sent while closed");
+        // a frame after a reconnect resets the backoff
+        b.opened();
+        b.frame(&encode(&ServerMsg::Welcome {
+            role: Role::Viewer,
+            house_rev: 1,
+        }))
+        .unwrap();
+        let ServerMsg::ConnectionState(ConnectionState::Reconnecting { attempt, .. }) =
+            b.closed().to_ui
+        else {
+            panic!()
+        };
+        assert_eq!(attempt, 1);
+    }
+
+    #[test]
+    fn the_socket_url_follows_the_page() {
+        assert_eq!(
+            ws_url("https:", "hub.example.ts.net"),
+            "wss://hub.example.ts.net/ws"
+        );
+        assert_eq!(
+            ws_url("http:", "192.0.2.10:7420"),
+            "ws://192.0.2.10:7420/ws"
+        );
+    }
+}

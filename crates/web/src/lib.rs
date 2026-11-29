@@ -5,10 +5,13 @@
 //! The host itself (`host`) only builds for `wasm32`; the parts below are platform-free
 //! and tested natively.
 
+pub mod bridge;
 pub mod mock;
 
 #[cfg(target_arch = "wasm32")]
 mod host;
+#[cfg(target_arch = "wasm32")]
+mod transport;
 
 /// The value of `key` in a URL query string (`?a=1&b=2`, with or without the `?`).
 /// A key without `=` has the value `""`.

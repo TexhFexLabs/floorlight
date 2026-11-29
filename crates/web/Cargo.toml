@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 floorlight-core.workspace = true
 floorlight-protocol.workspace = true
 floorlight-house.workspace = true
+floorlight-ha.workspace = true
 tracing = { workspace = true, features = ["std"] }
 
 # The browser host itself only builds for wasm32; natively the crate is the testable parts.
@@ -30,13 +31,21 @@ wasm-bindgen-futures = { workspace = true, features = ["std"] }
 js-sys = { workspace = true, features = ["std"] }
 web-sys = { workspace = true, features = [
   "std",
+  "BinaryType",
+  "Blob",
+  "BlobPropertyBag",
+  "CloseEvent",
   "console",
   "Document",
   "Element",
+  "HtmlAnchorElement",
   "HtmlCanvasElement",
   "Location",
+  "MessageEvent",
   "Navigator",
   "Performance",
+  "Url",
+  "WebSocket",
   "Window",
 ] }
 

@@ -1129,6 +1129,7 @@ dependencies = [
  "egui",
  "egui-winit",
  "floorlight-core",
+ "floorlight-ha",
  "floorlight-house",
  "floorlight-protocol",
  "floorlight-render",

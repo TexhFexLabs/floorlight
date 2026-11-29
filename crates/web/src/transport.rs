@@ -1,0 +1,176 @@
+//! The browser's WebSocket to the hub (wasm32 only, P3.3.2). The page's own origin is
+//! the hub, so the browser sends the pairing cookie with the upgrade; the hub checks the
+//! `Origin` (review focus 1).
+//!
+//! Messages flow between the socket and the shell's in-process [`ServerEnd`]: received
+//! frames are pushed into it (which wakes the shell for one redraw), and the host pumps
+//! the UI's messages out on [`WsLink::pump`].
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use floorlight_core::ServerEnd;
+use wasm_bindgen::JsCast;
+use wasm_bindgen::prelude::*;
+use web_sys::{BinaryType, CloseEvent, MessageEvent, WebSocket};
+
+use crate::bridge::HubBridge;
+
+struct Inner {
+    bridge: HubBridge,
+    server: Rc<ServerEnd>,
+    url: String,
+    ws: Option<WebSocket>,
+    on_open: Option<Closure<dyn FnMut()>>,
+    on_message: Option<Closure<dyn FnMut(MessageEvent)>>,
+    on_close: Option<Closure<dyn FnMut(CloseEvent)>>,
+    retry: Option<Closure<dyn FnMut()>>,
+}
+
+pub struct WsLink {
+    inner: Rc<RefCell<Inner>>,
+}
+
+fn to_ui(server: &ServerEnd, msg: floorlight_protocol::ServerMsg) {
+    if let Err(e) = server.send(msg) {
+        web_sys::console::warn_1(&format!("floorlight: dropped a hub message: {e}").into());
+    }
+}
+
+impl WsLink {
+    /// Starts connecting to `url`; reconnects by itself.
+    pub fn connect(url: String, server: Rc<ServerEnd>, seed: u64) -> Self {
+        let bridge = HubBridge::new(seed);
+        to_ui(&server, bridge.connecting());
+        let inner = Rc::new(RefCell::new(Inner {
+            bridge,
+            server,
+            url,
+            ws: None,
+            on_open: None,
+            on_message: None,
+            on_close: None,
+            retry: None,
+        }));
+        open(&inner);
+        Self { inner }
+    }
+
+    /// Sends the UI's queued messages.
+    pub fn pump(&self) {
+        let inner = self.inner.borrow();
+        while let Some(msg) = inner.server.try_recv() {
+            if let (Some(bytes), Some(ws)) = (inner.bridge.outgoing(&msg), &inner.ws)
+                && let Err(e) = ws.send_with_u8_array(&bytes)
+            {
+                web_sys::console::warn_1(&e);
+            }
+        }
+    }
+}
+
+fn open(inner: &Rc<RefCell<Inner>>) {
+    let url = inner.borrow().url.clone();
+    let ws = match WebSocket::new(&url) {
+        Ok(ws) => ws,
+        Err(e) => {
+            // only a malformed URL fails here; retrying cannot help
+            web_sys::console::error_1(&e);
+            return;
+        }
+    };
+    ws.set_binary_type(BinaryType::Arraybuffer);
+
+    let me = Rc::downgrade(inner);
+    let on_open = Closure::<dyn FnMut()>::new(move || {
+        let Some(inner) = me.upgrade() else { return };
+        let mut i = inner.borrow_mut();
+        let hello = i.bridge.opened();
+        if let Some(ws) = &i.ws
+            && let Err(e) = ws.send_with_u8_array(&hello)
+        {
+            web_sys::console::warn_1(&e);
+        }
+    });
+    let me = Rc::downgrade(inner);
+    let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |ev: MessageEvent| {
+        let Some(inner) = me.upgrade() else { return };
+        let Ok(buf) = ev.data().dyn_into::<js_sys::ArrayBuffer>() else {
+            return;
+        };
+        let bytes = js_sys::Uint8Array::new(&buf).to_vec();
+        let mut i = inner.borrow_mut();
+        match i.bridge.frame(&bytes) {
+            Ok(msg) => to_ui(&i.server, msg),
+            Err(e) => {
+                web_sys::console::error_1(&format!("floorlight: bad hub frame: {e}").into());
+                if let Some(ws) = &i.ws {
+                    let _ = ws.close();
+                }
+            }
+        }
+    });
+    let me = Rc::downgrade(inner);
+    let on_close = Closure::<dyn FnMut(CloseEvent)>::new(move |_ev: CloseEvent| {
+        if let Some(inner) = me.upgrade() {
+            schedule_retry(&inner);
+        }
+    });
+    ws.set_onopen(Some(on_open.as_ref().unchecked_ref()));
+    ws.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
+    ws.set_onclose(Some(on_close.as_ref().unchecked_ref()));
+    let mut i = inner.borrow_mut();
+    if let Some(old) = i.ws.take() {
+        old.set_onopen(None);
+        old.set_onmessage(None);
+        old.set_onclose(None);
+    }
+    i.ws = Some(ws);
+    i.on_open = Some(on_open);
+    i.on_message = Some(on_message);
+    i.on_close = Some(on_close);
+}
+
+/// Tells the UI and tries again after the backoff delay.
+fn schedule_retry(inner: &Rc<RefCell<Inner>>) {
+    let retry = inner.borrow_mut().bridge.closed();
+    to_ui(&inner.borrow().server, retry.to_ui);
+    let me = Rc::downgrade(inner);
+    let cb = Closure::<dyn FnMut()>::new(move || {
+        if let Some(inner) = me.upgrade() {
+            open(&inner);
+        }
+    });
+    if let Some(w) = web_sys::window() {
+        let ms = i32::try_from(retry.delay_ms).unwrap_or(i32::MAX);
+        if let Err(e) =
+            w.set_timeout_with_callback_and_timeout_and_arguments_0(cb.as_ref().unchecked_ref(), ms)
+        {
+            web_sys::console::error_1(&e);
+        }
+    }
+    inner.borrow_mut().retry = Some(cb);
+}
+
+/// Offers `doc` as a file download (a conflicting save, P3.1.4). Returns the file name.
+pub fn download(name: &str, doc: &str) -> Result<String, String> {
+    let fail = |e: JsValue| format!("{e:?}");
+    let document = web_sys::window()
+        .and_then(|w| w.document())
+        .ok_or("no document")?;
+    let parts = js_sys::Array::of1(&JsValue::from_str(doc));
+    let opts = web_sys::BlobPropertyBag::new();
+    opts.set_type("application/octet-stream");
+    let blob = web_sys::Blob::new_with_str_sequence_and_options(&parts, &opts).map_err(fail)?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(fail)?;
+    let a: web_sys::HtmlAnchorElement = document
+        .create_element("a")
+        .map_err(fail)?
+        .dyn_into()
+        .map_err(|_| "not an anchor".to_string())?;
+    a.set_href(&url);
+    a.set_download(name);
+    a.click();
+    let _ = web_sys::Url::revoke_object_url(&url);
+    Ok(name.to_owned())
+}

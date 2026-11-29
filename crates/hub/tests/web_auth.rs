@@ -1,0 +1,263 @@
+//! Browser pairing and WebSocket authentication (P3.3.2, review focus 1).
+#![cfg(feature = "server")]
+
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use floorlight_hub::fanout::SessionId;
+use floorlight_hub::pin::pinned_client_config;
+use floorlight_hub::registry::Registry;
+use floorlight_hub::server::{self, HubCert, HubEvent, ServerConfig};
+use floorlight_protocol::Role;
+use rustls::pki_types::ServerName;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+fn temp_dir(tag: &str) -> PathBuf {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!("fl-web-{tag}-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+struct Hub {
+    addr: String,
+    fingerprint: [u8; 32],
+    codes: Vec<Box<str>>,
+    _dir: PathBuf,
+}
+
+/// A hub with a test-driven event loop: pairing and authentication through a real
+/// registry; sessions are opened and then ignored.
+async fn hub() -> Hub {
+    let dir = temp_dir("hub");
+    let cert = HubCert::load_or_create(&dir).unwrap();
+    let mut registry = Registry::open(dir.join("devices.toml")).unwrap();
+    let codes = (0..2)
+        .map(|_| registry.issue(Role::Controller, now_ms()).code)
+        .collect();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let fingerprint = cert.fingerprint();
+    let (handle, mut rx) = server::channel();
+    tokio::spawn(server::serve(
+        ServerConfig {
+            listener,
+            cli_secret: String::new(),
+            tls: Some(cert),
+        },
+        handle,
+    ));
+    tokio::spawn(async move {
+        let mut outlets = Vec::new();
+        let mut next = 0;
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                HubEvent::Pair {
+                    req,
+                    cert_fp,
+                    reply,
+                } => {
+                    let _ = reply.send(registry.pair(&req, &cert_fp, now_ms()));
+                }
+                HubEvent::Auth { token, reply } => {
+                    let _ = reply.send(registry.authenticate(&token, now_ms()));
+                }
+                HubEvent::Open { outlet, reply, .. } => {
+                    next += 1;
+                    outlets.push(outlet);
+                    let _ = reply.send(SessionId(next));
+                }
+                _ => {}
+            }
+        }
+    });
+    Hub {
+        addr,
+        fingerprint,
+        codes,
+        _dir: dir,
+    }
+}
+
+struct Answer {
+    status: u16,
+    head: String,
+}
+
+impl Answer {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.head.lines().find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim().eq_ignore_ascii_case(name).then(|| v.trim())
+        })
+    }
+}
+
+/// Sends a request and reads the response head (the body is not needed; an upgraded
+/// connection never ends).
+async fn send<S: AsyncRead + AsyncWrite + Unpin>(
+    s: &mut S,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> Answer {
+    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\n");
+    for (k, v) in headers {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    head.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
+    s.write_all(head.as_bytes()).await.unwrap();
+    s.write_all(body).await.unwrap();
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 1024];
+    while !raw.windows(4).any(|w| w == b"\r\n\r\n") {
+        let n = tokio::time::timeout(Duration::from_secs(5), s.read(&mut buf))
+            .await
+            .expect("an answer within 5 s")
+            .unwrap();
+        assert!(n > 0, "connection closed before the head");
+        raw.extend_from_slice(&buf[..n]);
+    }
+    let head = String::from_utf8_lossy(&raw).into_owned();
+    let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+    Answer { status, head }
+}
+
+async fn plain(hub: &Hub) -> TcpStream {
+    TcpStream::connect(&hub.addr).await.unwrap()
+}
+
+async fn tls(hub: &Hub) -> tokio_rustls::client::TlsStream<TcpStream> {
+    let connector =
+        tokio_rustls::TlsConnector::from(pinned_client_config(hub.fingerprint).unwrap());
+    let tcp = TcpStream::connect(&hub.addr).await.unwrap();
+    connector
+        .connect(ServerName::try_from("localhost").unwrap(), tcp)
+        .await
+        .unwrap()
+}
+
+const FORM: (&str, &str) = ("Content-Type", "application/x-www-form-urlencoded");
+
+async fn pair_form<S: AsyncRead + AsyncWrite + Unpin>(s: &mut S, code: &str) -> Answer {
+    let body = format!("code={code}&name=Phone+Safari");
+    send(s, "POST", "/pair", &[FORM], body.as_bytes()).await
+}
+
+/// The browser's token from a pairing answer's `Set-Cookie`.
+fn cookie_token(a: &Answer) -> String {
+    let c = a.header("set-cookie").expect("a cookie");
+    c.split(';')
+        .next()
+        .unwrap()
+        .strip_prefix("fl_token=")
+        .expect("fl_token")
+        .to_string()
+}
+
+fn upgrade_headers<'a>(extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let mut h = vec![
+        ("Upgrade", "websocket"),
+        ("Connection", "Upgrade"),
+        ("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ=="),
+        ("Sec-WebSocket-Version", "13"),
+    ];
+    h.extend_from_slice(extra);
+    h
+}
+
+#[tokio::test]
+async fn pair_page_is_served() {
+    let hub = hub().await;
+    let a = send(&mut plain(&hub).await, "GET", "/pair", &[], b"").await;
+    assert_eq!(a.status, 200);
+    assert!(a.header("content-type").unwrap().starts_with("text/html"));
+}
+
+#[tokio::test]
+async fn pair_form_sets_a_strict_http_only_cookie() {
+    let hub = hub().await;
+    let a = pair_form(&mut plain(&hub).await, &hub.codes[0]).await;
+    assert_eq!(a.status, 303, "{}", a.head);
+    assert_eq!(a.header("location"), Some("/"));
+    let c = a.header("set-cookie").unwrap();
+    for part in ["HttpOnly", "SameSite=Strict", "Path=/"] {
+        assert!(c.contains(part), "{c}");
+    }
+    assert!(!c.contains("Secure"), "plain HTTP: no Secure flag: {c}");
+    assert_eq!(cookie_token(&a).len(), 64);
+
+    let b = pair_form(&mut tls(&hub).await, &hub.codes[1]).await;
+    assert_eq!(b.status, 303, "{}", b.head);
+    assert!(b.header("set-cookie").unwrap().contains("Secure"));
+}
+
+#[tokio::test]
+async fn a_wrong_code_shows_the_form_again() {
+    let hub = hub().await;
+    let a = pair_form(&mut plain(&hub).await, "000000").await;
+    assert_eq!(a.status, 303);
+    assert!(a.header("location").unwrap().starts_with("/pair?error="));
+    assert!(a.header("set-cookie").is_none());
+}
+
+#[tokio::test]
+async fn foreign_origin_is_refused() {
+    let hub = hub().await;
+    let token = cookie_token(&pair_form(&mut plain(&hub).await, &hub.codes[0]).await);
+    let cookie = format!("fl_token={token}");
+    let h = upgrade_headers(&[("Origin", "http://evil.example"), ("Cookie", &cookie)]);
+    let a = send(&mut plain(&hub).await, "GET", "/ws", &h, b"").await;
+    assert_eq!(a.status, 403, "{}", a.head);
+}
+
+#[tokio::test]
+async fn same_origin_with_cookie_upgrades() {
+    let hub = hub().await;
+    let token = cookie_token(&pair_form(&mut plain(&hub).await, &hub.codes[0]).await);
+    let cookie = format!("theme=dark; fl_token={token}");
+    let h = upgrade_headers(&[("Origin", "http://localhost"), ("Cookie", &cookie)]);
+    let a = send(&mut plain(&hub).await, "GET", "/ws", &h, b"").await;
+    assert_eq!(a.status, 101, "{}", a.head);
+    // the scheme is part of the origin: an https page cannot reach the plain socket
+    let h = upgrade_headers(&[("Origin", "https://localhost"), ("Cookie", &cookie)]);
+    let a = send(&mut plain(&hub).await, "GET", "/ws", &h, b"").await;
+    assert_eq!(a.status, 403, "{}", a.head);
+}
+
+#[tokio::test]
+async fn no_origin_needs_bearer() {
+    let hub = hub().await;
+    let token = cookie_token(&pair_form(&mut plain(&hub).await, &hub.codes[0]).await);
+    let cookie = format!("fl_token={token}");
+    let h = upgrade_headers(&[("Cookie", &cookie)]);
+    let a = send(&mut plain(&hub).await, "GET", "/ws", &h, b"").await;
+    assert_eq!(a.status, 401, "{}", a.head);
+    let bearer = format!("Bearer {token}");
+    let h = upgrade_headers(&[("Authorization", &bearer)]);
+    let a = send(&mut plain(&hub).await, "GET", "/ws", &h, b"").await;
+    assert_eq!(a.status, 101, "{}", a.head);
+}
+
+#[tokio::test]
+async fn root_without_cookie_redirects_to_pair() {
+    let hub = hub().await;
+    let a = send(&mut plain(&hub).await, "GET", "/", &[], b"").await;
+    assert_eq!(a.status, 303, "{}", a.head);
+    assert_eq!(a.header("location"), Some("/pair"));
+    let h = [("Cookie", "fl_token=00")];
+    let a = send(&mut plain(&hub).await, "GET", "/", &h, b"").await;
+    assert_eq!(a.header("location"), Some("/pair"), "an unknown token");
+}

@@ -23,15 +23,36 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::platform::web::{EventLoopExtWebSys, WindowAttributesExtWebSys};
 use winit::window::{Window, WindowId};
 
+use crate::bridge::ws_url;
 use crate::mock::MockCore;
-use crate::{BackendChoice, backend_choice};
+use crate::transport::{WsLink, download};
+use crate::{BackendChoice, backend_choice, query_param};
+
+/// Where the shell's messages go.
+enum Backend {
+    /// `?demo`: the scripted core.
+    Demo(MockCore),
+    Hub(WsLink),
+}
+
+/// No house until the hub sends its own (rev 0 = not known yet).
+fn empty_house() -> floorlight_house::House {
+    floorlight_house::House {
+        schema: floorlight_house::model::SCHEMA_VERSION,
+        name: String::new(),
+        north_deg: 0.0,
+        units: Default::default(),
+        floors: Vec::new(),
+        views: Vec::new(),
+    }
+}
 
 /// Messages into the winit loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WebEvent {
     /// Server messages wait in the client end.
     Wake,
-    /// Client messages wait for the (mock) core.
+    /// Client messages wait for the hub (or the demo core).
     Pump,
     /// The GPU setup finished (the result is in `WebApp::gpu`).
     GpuReady,
@@ -87,26 +108,47 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
         Arc::new(ProxyWaker(proxy.clone(), WebEvent::Wake)),
         256,
     );
-    // the demo house until the transport to the hub lands (Task 3.3.2)
-    let house =
-        floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
-            .map_err(|e| e.to_string())?;
+    // `?demo`: a scripted house without a hub (development and screenshots); otherwise
+    // the house and every state come from the hub that served this page
+    let demo = query_param(&query, "demo").is_some();
+    let (house, rev) = if demo {
+        let house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .map_err(|e| e.to_string())?;
+        (house, 1)
+    } else {
+        (empty_house(), 0)
+    };
     let geometry = floorlight_house::build_geometry(&house).map_err(|e| e.to_string())?;
     let mut state = AppState::new(OrbitCamera::framing(bounds_or_default(&house)));
     if let Some(pose) = home_pose(&house, 0) {
         state.camera.set_pose(pose);
     }
     state.bind_house(&house);
-    let mock = MockCore::new(&house, 1);
+    let server = Rc::new(server);
+    let backend = if demo {
+        Backend::Demo(MockCore::new(&house, rev))
+    } else {
+        let location = window.location();
+        let url = ws_url(
+            &location.protocol().unwrap_or_default(),
+            &location.host().unwrap_or_default(),
+        );
+        let seed = (js_sys::Math::random() * u64::MAX as f64) as u64;
+        Backend::Hub(WsLink::connect(url, server.clone(), seed))
+    };
+    let mut ui = UiState::new(I18n::new(lang));
+    // admins manage the hub from here too; the hub checks every message's role
+    ui.hub = !demo;
     let shell = Shell::new(
         state,
         client,
         Scene {
             house,
             geometry,
-            rev: 1,
+            rev,
         },
-        UiState::new(I18n::new(lang)),
+        ui,
     );
     let app = WebApp {
         shell,
@@ -115,7 +157,7 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
             egui: None,
             canvas,
         },
-        mock,
+        backend,
         server,
         proxy,
         gpu: Rc::new(RefCell::new(None)),
@@ -164,17 +206,18 @@ impl Host for WebHost {
         js_sys::Date::now() as u64
     }
 
-    fn save_conflict(&mut self, _doc: &str) -> Result<String, String> {
-        // the download lands with the hub transport (Task 3.3.2)
-        Err("this client cannot export yet".into())
+    /// A conflicting save becomes a download (P3.1.4).
+    fn save_conflict(&mut self, doc: &str) -> Result<String, String> {
+        let unix_s = js_sys::Date::now() as u64 / 1000;
+        download(&format!("house-conflict-{unix_s}.ron"), doc)
     }
 }
 
 struct WebApp {
     shell: Shell,
     host: WebHost,
-    mock: MockCore,
-    server: ServerEnd,
+    backend: Backend,
+    server: Rc<ServerEnd>,
     proxy: EventLoopProxy<WebEvent>,
     gpu: GpuSlot,
     backends: BackendChoice,
@@ -310,7 +353,10 @@ impl ApplicationHandler<WebEvent> for WebApp {
                 let now_ms = self.now_ms();
                 self.shell.wake(now_ms, &mut self.host);
             }
-            WebEvent::Pump => self.mock.pump(&self.server),
+            WebEvent::Pump => match &mut self.backend {
+                Backend::Demo(mock) => mock.pump(&self.server),
+                Backend::Hub(link) => link.pump(),
+            },
             WebEvent::GpuReady => self.gpu_ready(),
         }
     }
