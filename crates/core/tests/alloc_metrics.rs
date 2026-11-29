@@ -1,10 +1,16 @@
 //! Frame metrics are recorded every frame, so they must not allocate either.
-//! (A separate test binary: dhat allows one profiler per process.)
+//! (A separate test binary: dhat allows one profiler per process. It runs without the
+//! libtest harness, `harness = false`: dhat counts every thread, and the harness thread
+//! allocated now and then while the test ran, which made it flaky on CI.)
 
 #[global_allocator]
 static ALLOC: dhat::Alloc = dhat::Alloc;
 
-#[test]
+fn main() {
+    metrics_do_not_allocate();
+    println!("metrics_do_not_allocate ... ok");
+}
+
 fn metrics_do_not_allocate() {
     let _profiler = dhat::Profiler::builder().testing().build();
     let mut stats = floorlight_core::FrameStats::new();

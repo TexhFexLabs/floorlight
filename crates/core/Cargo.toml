@@ -17,5 +17,9 @@ serde = { workspace = true, features = ["std", "derive"] }
 serde_json = { workspace = true, features = ["std"] }
 dhat.workspace = true
 
+[[test]]
+name = "alloc_metrics"
+harness = false
+
 [lints]
 workspace = true
