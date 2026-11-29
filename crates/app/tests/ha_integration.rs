@@ -425,3 +425,70 @@ fn tls_with_custom_ca() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn entity_list(client: &ClientEnd) -> Option<ServerMsg> {
+    client.send(ClientMsg::ListEntities { req: 9 }).unwrap();
+    wait_for(client, None, T, |m| {
+        matches!(m, ServerMsg::EntityList { .. })
+    })
+}
+
+/// P2.2.7: the picker lists the HA registry (names and devices) ...
+#[test]
+fn entity_list_comes_from_the_registry() {
+    use floorlight_protocol::ListSource;
+    let mut sc = scenario();
+    sc.entities[0] = MockEntity::new("light.demo", "off")
+        .with_attr("friendly_name", serde_json::json!("Demo lamp"));
+    let mock = MockHa::start(sc);
+    let (_io, client) = start(&mock, "mock-token");
+    wait_for(
+        &client,
+        None,
+        T,
+        |m| matches!(m, ServerMsg::Snapshot { entities } if !entities.is_empty()),
+    );
+    let Some(ServerMsg::EntityList {
+        req,
+        source,
+        entities,
+    }) = entity_list(&client)
+    else {
+        panic!("no entity list")
+    };
+    assert_eq!((req, source), (9, ListSource::Registry));
+    assert_eq!(entities.len(), 3);
+    let demo = entities
+        .iter()
+        .find(|e| e.id.id.as_str() == "light.demo")
+        .unwrap();
+    assert_eq!(&*demo.name, "Demo lamp");
+}
+
+/// ... and falls back to the state list when the token may not read the registry.
+#[test]
+fn denied_registry_falls_back_to_states() {
+    use floorlight_protocol::ListSource;
+    let mock = MockHa::start(Scenario {
+        faults: Faults {
+            deny_registry: true,
+            ..Faults::default()
+        },
+        ..scenario()
+    });
+    let (_io, client) = start(&mock, "mock-token");
+    wait_for(
+        &client,
+        None,
+        T,
+        |m| matches!(m, ServerMsg::Snapshot { entities } if !entities.is_empty()),
+    );
+    let Some(ServerMsg::EntityList {
+        source, entities, ..
+    }) = entity_list(&client)
+    else {
+        panic!("no entity list")
+    };
+    assert_eq!(source, ListSource::States);
+    assert_eq!(entities.len(), 3);
+}

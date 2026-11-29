@@ -1,6 +1,6 @@
 //! Room floors, the shadow-only ceiling slab per floor, and the whole-house build.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use glam::{Vec2, Vec3};
 
@@ -51,7 +51,8 @@ fn signed_area(p: &[Vec2]) -> f32 {
 /// overlap and share their junction corners, so the union boundary is exactly the set of
 /// non-joint edges. Outer outlines run counter-clockwise, room-side loops clockwise.
 fn outline_loops(floor: &Floor) -> Result<Vec<Vec<Vec2>>, GeometryError> {
-    let mut next: HashMap<(i64, i64), Vec<(Vec2, Vec2)>> = HashMap::new();
+    // ordered keys: the same house always yields the same loops (and mesh bytes)
+    let mut next: BTreeMap<(i64, i64), Vec<(Vec2, Vec2)>> = BTreeMap::new();
     for fp in footprints(floor)? {
         let n = fp.pts.len();
         for k in 0..n {
@@ -101,22 +102,34 @@ pub fn build_floor_meshes(floor: &Floor) -> Result<FloorMeshes, GeometryError> {
     Ok(out)
 }
 
+/// Builds walls, floors, ceilings, feature edges and opening pivots of one floor.
+pub fn build_floor_geometry(
+    f: &Floor,
+) -> Result<(FloorGeometry, Vec<OpeningPivot>), GeometryError> {
+    let walls = build_wall_mesh(f)?;
+    let meshes = build_floor_meshes(f)?;
+    let mut edges = feature_edges(&walls.mesh, EDGE_ANGLE_DEG);
+    edges.extend(feature_edges(&meshes.floor, EDGE_ANGLE_DEG));
+    let pivots = opening_pivots(f)?;
+    Ok((
+        FloorGeometry {
+            id: f.id.clone(),
+            walls,
+            meshes,
+            edges,
+        },
+        pivots,
+    ))
+}
+
 /// Builds walls, floors, ceilings, feature edges and opening pivots for a whole house.
 pub fn build_geometry(house: &House) -> Result<HouseGeometry, GeometryError> {
     let mut floors = Vec::with_capacity(house.floors.len());
     let mut pivots = Vec::new();
     for f in &house.floors {
-        let walls = build_wall_mesh(f)?;
-        let meshes = build_floor_meshes(f)?;
-        let mut edges = feature_edges(&walls.mesh, EDGE_ANGLE_DEG);
-        edges.extend(feature_edges(&meshes.floor, EDGE_ANGLE_DEG));
-        pivots.extend(opening_pivots(f)?);
-        floors.push(FloorGeometry {
-            id: f.id.clone(),
-            walls,
-            meshes,
-            edges,
-        });
+        let (geo, p) = build_floor_geometry(f)?;
+        floors.push(geo);
+        pivots.extend(p);
     }
     Ok(HouseGeometry { floors, pivots })
 }

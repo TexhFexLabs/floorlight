@@ -13,12 +13,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use floorlight_core::{ClientEnd, FrameStats, StartupMarks, Waker};
+use floorlight_house::GeometryCache;
 use floorlight_house::{House, HouseGeometry};
 use floorlight_protocol::{ClientMsg, ConnectionState, PROTOCOL_VERSION};
 use floorlight_render::{
     GpuContext, GpuOptions, MAX_ASSET_TEXTURE, Palette, Renderer, fit_surface,
     gpu::create_instance, object_instances,
 };
+use floorlight_ui::editor::floors::floor_switcher;
+use floorlight_ui::editor::tools::Tool;
+use floorlight_ui::editor::{Editor, EditorView};
 use floorlight_ui::{
     DebugHud, GestureRecognizer, I18n, PanelLayout, PanelOutput, PanelTarget, PointerButton,
     PointerEvent, connection_banner,
@@ -67,6 +71,10 @@ impl Waker for ProxyWaker {
 pub struct Scene {
     pub house: House,
     pub geometry: HouseGeometry,
+    /// Where the house is saved.
+    pub path: std::path::PathBuf,
+    /// Where backups of earlier versions go.
+    pub backups: std::path::PathBuf,
 }
 
 struct Gfx {
@@ -92,6 +100,20 @@ pub struct UiState {
     pub panel: Option<floorlight_ui::DetailPanel>,
     /// "Disconnected" hint at this logical position, until this time.
     pub blocked_hint: Option<(Vec2, Instant)>,
+    /// A floor chosen in the switcher this frame (`Some(None)` = all floors).
+    pub floor_request: Option<Option<usize>>,
+    /// Offer the PIN-protected touch editor (`--touch-editor`).
+    pub touch_editor: bool,
+    /// `config.toml` (the touch editor PIN lives there).
+    pub config_path: std::path::PathBuf,
+    /// The PIN pad is open with these digits.
+    pub pin_entry: Option<String>,
+    /// The PIN setup dialog is open with this text.
+    pub pin_setup: Option<String>,
+    /// What the touch widgets asked for this frame.
+    pub touch_request: Option<crate::touch_ui::TouchRequest>,
+    /// A short message (Fluent key) shown until the given time.
+    pub notice: Option<(&'static str, Instant)>,
     pub hud: DebugHud,
     pub stats: FrameStats,
     rss: RssSampler,
@@ -103,6 +125,13 @@ impl UiState {
             i18n,
             panel: None,
             blocked_hint: None,
+            floor_request: None,
+            touch_editor: false,
+            config_path: std::path::PathBuf::new(),
+            pin_entry: None,
+            pin_setup: None,
+            touch_request: None,
+            notice: None,
             hud: DebugHud::default(),
             stats: FrameStats::new(),
             rss: RssSampler::default(),
@@ -136,6 +165,12 @@ pub struct Shell {
     /// egui asked for a repaint at this time (animations, tooltips).
     egui_repaint_at: Option<Instant>,
     fatal: Option<String>,
+    /// The open editor (desktop: `E`), if any.
+    editor: Option<Editor>,
+    /// Per-floor geometry; edits rebuild only the floors they touch.
+    geometry: GeometryCache,
+    modifiers: winit::keyboard::ModifiersState,
+    touch_lock: crate::touch_lock::TouchLock,
 }
 
 /// How long the "disconnected" hint stays after a blocked tap.
@@ -170,6 +205,10 @@ pub fn run(
         ui,
         egui_repaint_at: None,
         fatal: None,
+        editor: None,
+        geometry: GeometryCache::new(),
+        modifiers: winit::keyboard::ModifiersState::empty(),
+        touch_lock: crate::touch_lock::TouchLock::default(),
     };
     if let Err(e) = shell.client.send(ClientMsg::Hello {
         version: PROTOCOL_VERSION,
@@ -350,14 +389,29 @@ impl Shell {
                 let view = frame
                     .texture
                     .create_view(&wgpu::TextureViewDescriptor::default());
-                let camera = self.state.camera.uniform((g.config.width, g.config.height));
+                let size = (g.config.width, g.config.height);
+                let camera = match &self.editor {
+                    Some(e) if e.view == EditorView::Plan => {
+                        let f = self.scene.house.floors.get(e.floor);
+                        let (elev, top) =
+                            f.map_or((0.0, 3.0), |f| (f.elevation, f.elevation + f.height));
+                        let vp = Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32)
+                            / self.scale as f32;
+                        e.plan.uniform(vp, size, elev, top)
+                    }
+                    _ => self.state.camera.uniform(size),
+                };
                 let scene = g.renderer.render(&g.gpu, &view, &camera);
                 let (egui_cmds, repaint, panel) = draw_egui(
                     g,
                     &view,
                     &mut self.ui,
-                    &self.state,
-                    now_ms,
+                    EguiFrame {
+                        app: &self.state,
+                        house: &self.scene.house,
+                        editor: self.editor.as_mut(),
+                        now_ms,
+                    },
                     self.window_size,
                 );
                 panel_out = panel;
@@ -404,6 +458,30 @@ impl Shell {
         if let Some(out) = panel_out {
             self.apply_panel(out, now_ms);
         }
+        let pending: Vec<_> = self
+            .editor
+            .as_mut()
+            .map(|e| std::mem::take(&mut e.pending))
+            .unwrap_or_default();
+        for cmd in pending {
+            self.apply_edit(cmd);
+        }
+        if let Some(req) = self.ui.touch_request.take() {
+            self.touch_request(req, now_ms);
+        }
+        if let Some(choice) = self.ui.floor_request.take() {
+            if let Some(e) = &mut self.editor {
+                if let Some(i) = choice {
+                    e.floor = i;
+                    e.selection = None;
+                    e.wall = Default::default();
+                }
+                self.state.set_active_floor(Some(e.floor));
+            } else {
+                self.state.set_active_floor(choice);
+            }
+            self.request_redraw();
+        }
     }
 
     /// Sends the panel's commands and closes it on request.
@@ -420,8 +498,259 @@ impl Shell {
         }
     }
 
+    /// Editor keys: `E` opens/closes the editor, `Tab` switches plan / 3D,
+    /// Ctrl/Cmd+Z undoes, Ctrl/Cmd+Shift+Z redoes. Returns `true` if the key was used.
+    fn editor_key(&mut self, key: &Key) -> bool {
+        let command = self.modifiers.control_key() || self.modifiers.super_key();
+        match key {
+            Key::Character(c) if c.eq_ignore_ascii_case("s") && command => {
+                self.save_house();
+                true
+            }
+            Key::Character(c) if c.eq_ignore_ascii_case("e") && !command => {
+                self.editor = match self.editor.take() {
+                    Some(e) => {
+                        if e.dirty {
+                            self.save_house();
+                        }
+                        None
+                    }
+                    None => {
+                        let vp = Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32)
+                            / self.scale as f32;
+                        // the picker needs the entity list
+                        self.state.request_entities(&self.client);
+                        Some(Editor::new(&self.scene.house, vp))
+                    }
+                };
+                true
+            }
+            Key::Character(c) if c.eq_ignore_ascii_case("w") && !command => {
+                let Some(e) = &mut self.editor else {
+                    return false;
+                };
+                e.tool = if e.tool == Tool::Wall {
+                    Tool::Select
+                } else {
+                    Tool::Wall
+                };
+                true
+            }
+            Key::Character(c)
+                if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Wall)
+                    && c.chars()
+                        .all(|ch| ch.is_ascii_digit() || ch == '.' || ch == ',') =>
+            {
+                if let Some(e) = &mut self.editor {
+                    c.chars().for_each(|ch| e.wall.type_char(ch));
+                }
+                true
+            }
+            Key::Named(NamedKey::Backspace)
+                if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Wall) =>
+            {
+                if let Some(e) = &mut self.editor {
+                    e.wall.backspace();
+                }
+                true
+            }
+            Key::Named(NamedKey::Enter)
+                if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Wall) =>
+            {
+                let vp = Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32)
+                    / self.scale as f32;
+                if let Some(e) = &mut self.editor
+                    && let (Some(f), Some(h)) = (self.scene.house.floors.get(e.floor), e.hover)
+                {
+                    let cursor = e.plan.screen_to_floor(h, vp);
+                    let opts = e.snap_opts();
+                    e.wall.enter(f, cursor, opts);
+                }
+                true
+            }
+            Key::Named(NamedKey::Escape)
+                if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Wall) =>
+            {
+                let edit = self.editor.as_mut().and_then(|e| {
+                    let cmd = e.finish_chain(&self.scene.house);
+                    if cmd.is_none() {
+                        e.tool = Tool::Select;
+                    }
+                    cmd
+                });
+                if let Some(cmd) = edit {
+                    self.apply_edit(cmd);
+                }
+                true
+            }
+            Key::Named(NamedKey::Tab) if self.editor.is_some() => {
+                if let Some(e) = &mut self.editor {
+                    e.toggle_view();
+                }
+                true
+            }
+            Key::Character(c) if c.eq_ignore_ascii_case("z") && command => {
+                let Some(e) = &mut self.editor else {
+                    return false;
+                };
+                let touched = if self.modifiers.shift_key() {
+                    e.redo(&mut self.scene.house)
+                } else {
+                    e.undo(&mut self.scene.house)
+                };
+                if let Some(floors) = touched {
+                    e.clamp_floor(&self.scene.house);
+                    self.rebuild_scene(&floors);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Acts on what the touch widgets asked for.
+    fn touch_request(&mut self, req: crate::touch_ui::TouchRequest, now_ms: u64) {
+        use crate::config::DeviceConfig;
+        use crate::touch_lock::PinHash;
+        use crate::touch_ui::TouchRequest;
+        let notice = |ui: &mut UiState, key: &'static str| {
+            ui.notice = Some((key, Instant::now() + Duration::from_secs(3)));
+        };
+        let stored = || {
+            DeviceConfig::load(&self.ui.config_path)
+                .ok()
+                .and_then(|c| c.touch_pin().and_then(|p| p.parse::<PinHash>().ok()))
+        };
+        match req {
+            TouchRequest::OpenPad => {
+                if stored().is_some() {
+                    self.ui.pin_entry = Some(String::new());
+                } else {
+                    notice(&mut self.ui, "touch-pin-missing");
+                }
+            }
+            TouchRequest::Submit(pin) => match stored() {
+                Some(hash) if self.touch_lock.unlock(&hash, &pin, now_ms) => {
+                    self.ui.pin_entry = None;
+                    let vp = Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32)
+                        / self.scale as f32;
+                    self.state.request_entities(&self.client);
+                    let mut e = Editor::new(&self.scene.house, vp);
+                    e.scope = floorlight_ui::editor::EditorScope::Touch;
+                    self.editor = Some(e);
+                }
+                _ => {
+                    self.ui.pin_entry = Some(String::new());
+                    notice(&mut self.ui, "touch-pin-wrong");
+                }
+            },
+            TouchRequest::CancelPad => self.ui.pin_entry = None,
+            TouchRequest::SetPin(pin) => match PinHash::new(&pin) {
+                Ok(hash) => {
+                    let saved = DeviceConfig::load(&self.ui.config_path).and_then(|mut c| {
+                        c.set_touch_pin(Some(&hash.to_string()));
+                        c.save(&self.ui.config_path)
+                    });
+                    match saved {
+                        Ok(()) => {
+                            self.ui.pin_setup = None;
+                            notice(&mut self.ui, "touch-pin-saved");
+                        }
+                        Err(e) => {
+                            tracing::error!(error = %e, "saving the PIN failed");
+                            if let Some(ed) = &mut self.editor {
+                                ed.message = Some(e.to_string());
+                            }
+                        }
+                    }
+                }
+                Err(_) => notice(&mut self.ui, "touch-pin-bad"),
+            },
+            TouchRequest::CancelSetup => self.ui.pin_setup = None,
+        }
+        self.request_redraw();
+    }
+
+    /// Closes the touch editor once it has been idle for 2 minutes (saving its edits).
+    fn check_touch_lock(&mut self, now_ms: u64) {
+        let touch = self
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.scope == floorlight_ui::editor::EditorScope::Touch);
+        if touch && !self.touch_lock.is_unlocked(now_ms) {
+            if self.editor.as_ref().is_some_and(|e| e.dirty) {
+                self.save_house();
+            }
+            self.editor = None;
+            self.touch_lock.lock();
+            self.request_redraw();
+        }
+    }
+
+    /// Writes the house atomically, keeping a backup of the previous version.
+    fn save_house(&mut self) {
+        let result = floorlight_house::io::save_with_backup(
+            &self.scene.path,
+            &self.scene.house,
+            &self.scene.backups,
+            floorlight_house::io::BACKUP_KEEP,
+        );
+        match result {
+            Ok(_) => {
+                tracing::info!(path = %self.scene.path.display(), "house saved");
+                if let Some(e) = &mut self.editor {
+                    e.dirty = false;
+                    e.message = None;
+                }
+            }
+            Err(err) => {
+                tracing::error!(error = %err, "saving the house failed");
+                if let Some(e) = &mut self.editor {
+                    e.message = Some(err.to_string());
+                }
+            }
+        }
+        self.request_redraw();
+    }
+
+    /// Applies an editor edit (errors show in the editor bar) and rebuilds what it touched.
+    fn apply_edit(&mut self, cmd: floorlight_house::edit::EditCommand) {
+        let Some(e) = &mut self.editor else {
+            return;
+        };
+        if let Some(floors) = e.apply(&mut self.scene.house, cmd) {
+            e.clamp_floor(&self.scene.house);
+            self.rebuild_scene(&floors);
+        }
+        self.request_redraw();
+    }
+
+    /// Re-uploads the house after an edit; only the touched floors' meshes are rebuilt.
+    fn rebuild_scene(&mut self, touched: &[floorlight_house::FloorId]) {
+        for f in touched {
+            self.geometry.invalidate(f);
+        }
+        let geo = match self.geometry.get(&self.scene.house) {
+            Ok(g) => g.clone(),
+            Err(e) => {
+                // EditStack validated the geometry; this would be a bug
+                tracing::error!(error = %e, "edited house has no geometry");
+                return;
+            }
+        };
+        self.scene.geometry = geo;
+        if let Some(g) = &mut self.gfx {
+            let objects = object_instances(&self.scene.house, g.renderer.palette());
+            g.renderer.set_house(&g.gpu, &self.scene.geometry, &objects);
+            self.state.set_scene(&self.scene.house, &objects);
+        }
+        self.request_redraw();
+    }
+
     fn pointer(&mut self, ev: PointerEvent) {
         let now_ms = self.now_ms();
+        self.check_touch_lock(now_ms);
+        self.touch_lock.on_input(now_ms);
         self.gesture_buf.clear();
         self.gestures.on_pointer(ev, now_ms, &mut self.gesture_buf);
         self.apply_gestures(now_ms);
@@ -435,6 +764,27 @@ impl Shell {
         let viewport =
             Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32) / self.scale as f32;
         let mut redraw = false;
+        if let Some(editor) = &mut self.editor {
+            let mut edits = Vec::new();
+            for i in 0..self.gesture_buf.len() {
+                let (r, edit) = editor_gesture(
+                    editor,
+                    &mut self.state,
+                    &self.scene.house,
+                    self.gesture_buf[i],
+                    viewport,
+                );
+                redraw |= r;
+                edits.extend(edit);
+            }
+            for cmd in edits {
+                self.apply_edit(cmd);
+            }
+            if redraw {
+                self.request_redraw();
+            }
+            return;
+        }
         for i in 0..self.gesture_buf.len() {
             let gesture = self.gesture_buf[i];
             // with a panel open, a tap on the 3D view only closes the panel
@@ -473,6 +823,8 @@ impl ApplicationHandler<UserEvent> for Shell {
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
         if let StartCause::ResumeTimeReached { .. } = cause {
             let now_ms = self.now_ms();
+            // the touch editor locks itself after 2 minutes without input
+            self.check_touch_lock(now_ms);
             self.gesture_buf.clear();
             self.gestures.poll(now_ms, &mut self.gesture_buf);
             self.apply_gestures(now_ms);
@@ -539,10 +891,25 @@ impl ApplicationHandler<UserEvent> for Shell {
             self.request_redraw();
             return;
         }
+        if let WindowEvent::ModifiersChanged(m) = &event {
+            self.modifiers = m.state();
+            if let Some(e) = &mut self.editor {
+                e.snap_enabled = !self.modifiers.alt_key();
+                self.request_redraw();
+            }
+        }
         if let WindowEvent::KeyboardInput { event: key, .. } = &event
             && key.state == ElementState::Pressed
             && key.logical_key == Key::Named(NamedKey::Escape)
             && self.ui.panel.take().is_some()
+        {
+            self.request_redraw();
+            return;
+        }
+        if let WindowEvent::KeyboardInput { event: key, .. } = &event
+            && key.state == ElementState::Pressed
+            && !consumed
+            && self.editor_key(&key.logical_key)
         {
             self.request_redraw();
             return;
@@ -558,13 +925,26 @@ impl ApplicationHandler<UserEvent> for Shell {
             return;
         }
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                // edits are never lost on close
+                if self.editor.as_ref().is_some_and(|e| e.dirty) {
+                    self.save_house();
+                }
+                event_loop.exit();
+            }
             WindowEvent::Resized(size) => self.resize(size),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => self.scale = scale_factor,
             WindowEvent::Occluded(false) => self.request_redraw(),
             WindowEvent::RedrawRequested => self.redraw(),
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = self.logical(position);
+                if let Some(e) = &mut self.editor {
+                    e.hover = Some(self.cursor);
+                    if e.tool != Tool::Select {
+                        // live previews follow the pointer
+                        self.request_redraw();
+                    }
+                }
                 self.pointer(PointerEvent::Move {
                     id: 0,
                     pos: self.cursor,
@@ -618,6 +998,10 @@ impl ApplicationHandler<UserEvent> for Shell {
             u64::try_from(t.saturating_duration_since(self.start).as_millis()).unwrap_or(u64::MAX)
         });
         let wake = next_wake_ms(&[
+            self.editor
+                .as_ref()
+                .filter(|e| e.scope == floorlight_ui::editor::EditorScope::Touch)
+                .and_then(|_| self.touch_lock.next_lock_ms()),
             self.gestures.next_poll_ms(),
             self.state.replica.next_deadline_ms(),
             egui_ms,
@@ -644,6 +1028,135 @@ pub fn resets_surface_retries(event: &WindowEvent) -> bool {
     )
 }
 
+/// What the 2D layer reads (and the editor it may change) in one frame.
+struct EguiFrame<'a> {
+    app: &'a AppState,
+    house: &'a House,
+    editor: Option<&'a mut Editor>,
+    now_ms: u64,
+}
+
+/// A gesture while the editor is open. Returns whether a frame is needed and the edit it
+/// produced, if any.
+fn editor_gesture(
+    editor: &mut Editor,
+    state: &mut AppState,
+    house: &House,
+    g: floorlight_ui::Gesture,
+    viewport: Vec2,
+) -> (bool, Option<floorlight_house::edit::EditCommand>) {
+    use floorlight_ui::Gesture;
+    use floorlight_ui::editor::tools::Tool;
+    let floor = house.floors.get(editor.floor);
+    match (editor.view, editor.tool, g, floor) {
+        (EditorView::Plan, Tool::Wall, Gesture::Tap(p), Some(f)) => {
+            let cursor = editor.plan.screen_to_floor(p, viewport);
+            let opts = editor.snap_opts();
+            editor.wall.click(f, cursor, opts);
+            return (true, None);
+        }
+        (EditorView::Plan, Tool::Wall, Gesture::DoubleTap(_), Some(_)) => {
+            return (true, editor.finish_chain(house));
+        }
+        (EditorView::Plan, Tool::Select, Gesture::DoubleTap(p), Some(_)) => {
+            editor.double_click_room(house, p, viewport);
+            return (true, None);
+        }
+        (EditorView::Plan, Tool::Door | Tool::Window, Gesture::Tap(p), Some(_)) => {
+            return (true, editor.place_opening(house, p, viewport));
+        }
+        (EditorView::Plan, Tool::Object, Gesture::Tap(p), Some(_)) => {
+            return (true, editor.place_object(house, p, viewport));
+        }
+        (EditorView::Plan, Tool::Select | Tool::Object, Gesture::Orbit(d), Some(_)) => {
+            let now = editor.hover.unwrap_or_default();
+            let start = now - d;
+            if editor.drag_object(house, start, now, viewport)
+                || editor.drag_opening(house, start, now, viewport)
+            {
+                return (true, None);
+            }
+        }
+        (EditorView::Plan, _, Gesture::Release, Some(_)) if editor.object_drag.is_some() => {
+            return (true, editor.end_object_drag(house));
+        }
+        (EditorView::Plan, Tool::Select, Gesture::Release, Some(_)) if editor.drag.is_some() => {
+            return (true, editor.end_drag(house));
+        }
+        _ => {}
+    }
+    match (editor.view, g) {
+        (EditorView::Plan, Gesture::Orbit(d) | Gesture::Pan(d)) => editor.plan.pan(d),
+        (EditorView::Plan, Gesture::Zoom { factor, center }) => {
+            editor.plan.zoom(factor, center, viewport);
+        }
+        (EditorView::Plan, Gesture::Tap(p)) => editor.select_at(house, p, viewport),
+        (EditorView::Preview3d, Gesture::Orbit(d)) => state.camera.orbit(d.x, d.y),
+        (EditorView::Preview3d, Gesture::Pan(d)) => state.camera.pan(d.x, d.y, viewport),
+        (EditorView::Preview3d, Gesture::Zoom { factor, center }) => {
+            state.camera.zoom(factor, center, viewport);
+        }
+        (EditorView::Preview3d, Gesture::Release) => state.camera.release(),
+        _ => return (false, None),
+    }
+    (true, None)
+}
+
+/// The editor's top bar: tools, mode, the wall thickness and the last error. Returns
+/// whether "Touch PIN" was clicked.
+fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> bool {
+    let mut touch_pin = false;
+    let full = e.scope == floorlight_ui::editor::EditorScope::Full;
+    egui::Panel::top("editor-bar").show(root, |ui| {
+        ui.horizontal(|ui| {
+            ui.strong(i18n.t("editor-title"));
+            if !full {
+                if let Some(msg) = &e.message {
+                    ui.colored_label(egui::Color32::from_rgb(255, 120, 100), msg);
+                }
+                return;
+            }
+            if e.dirty {
+                ui.label(egui::RichText::new(i18n.t("editor-unsaved")).italics())
+                    .on_hover_text(i18n.t("editor-save-hint"));
+            }
+            ui.selectable_value(&mut e.tool, Tool::Select, i18n.t("editor-tool-select"));
+            ui.selectable_value(&mut e.tool, Tool::Wall, i18n.t("editor-tool-wall"));
+            ui.selectable_value(&mut e.tool, Tool::Door, i18n.t("editor-tool-door"));
+            ui.selectable_value(&mut e.tool, Tool::Window, i18n.t("editor-tool-window"));
+            ui.selectable_value(&mut e.tool, Tool::Object, i18n.t("editor-tool-object"));
+            ui.toggle_value(&mut e.floors_open, i18n.t("floors-title"));
+            touch_pin = ui.button(i18n.t("editor-touch-pin")).clicked();
+            if e.tool == Tool::Wall {
+                ui.label(i18n.t("editor-thickness"));
+                ui.add(
+                    egui::DragValue::new(&mut e.wall.thickness)
+                        .range(0.05..=1.0)
+                        .speed(0.005)
+                        .fixed_decimals(3)
+                        .suffix(" m"),
+                );
+            }
+            let view = match e.view {
+                EditorView::Plan => "editor-view-plan",
+                EditorView::Preview3d => "editor-view-3d",
+            };
+            ui.label(i18n.t(view));
+            ui.weak(i18n.t("editor-keys"));
+            if let Some(msg) = &e.message {
+                // editor messages are either Fluent keys (`room-…`) or error texts
+                let text = if msg.starts_with("room-") || msg.starts_with("opening-") {
+                    i18n.t(msg).into_owned()
+                } else {
+                    msg.clone()
+                };
+                ui.colored_label(egui::Color32::from_rgb(255, 120, 100), text);
+            }
+        });
+    });
+    touch_pin
+}
+
 /// egui never repaints by itself more often than this while idle (a tooltip fade, say).
 const MAX_EGUI_REPAINT_DELAY: Duration = Duration::from_secs(5);
 
@@ -653,15 +1166,14 @@ fn draw_egui(
     g: &mut Gfx,
     view: &wgpu::TextureView,
     ui: &mut UiState,
-    app: &AppState,
-    now_ms: u64,
+    frame: EguiFrame<'_>,
     window_size: (u32, u32),
 ) -> (
     Vec<wgpu::CommandBuffer>,
     Option<Duration>,
     Option<PanelOutput>,
 ) {
-    let connection = app.replica.connection();
+    let connection = frame.app.replica.connection();
     let raw = g.egui.input.take_egui_input(&g.window);
     // `ps` on macOS is a process spawn: only pay for it while the HUD shows the value
     let rss = if ui.hud.visible {
@@ -671,8 +1183,67 @@ fn draw_egui(
     };
     let gpu_bytes = g.gpu.mem.total();
     let mut panel_out = None;
+    let EguiFrame {
+        app,
+        house,
+        mut editor,
+        now_ms,
+    } = frame;
     let full = g.egui.ctx.run_ui(raw, |root| {
         connection_banner(root, &ui.i18n, connection);
+        if let Some(e) = editor.as_mut() {
+            let vp = root.max_rect().size();
+            if editor_bar(root, &ui.i18n, e) {
+                ui.pin_setup = Some(String::new());
+            }
+            e.show_room_prompt(root.ctx(), &ui.i18n);
+            e.show_opening_form(root.ctx(), &ui.i18n, house);
+            e.show_floors(root.ctx(), &ui.i18n, house);
+            e.show_library(root.ctx(), &ui.i18n);
+            e.show_object_form(root.ctx(), &ui.i18n, house);
+            e.show_picker(root.ctx(), &ui.i18n, app.entities());
+            if let Some(Some(i)) = floor_switcher(root.ctx(), &ui.i18n, house, Some(e.floor), false)
+            {
+                ui.floor_request = Some(Some(i));
+            }
+            if e.view == EditorView::Plan {
+                e.draw_plan(root, house, Vec2::new(vp.x, vp.y));
+            }
+        } else {
+            if let Some(choice) =
+                floor_switcher(root.ctx(), &ui.i18n, house, app.active_floor(), true)
+            {
+                ui.floor_request = Some(choice);
+            }
+            if ui.touch_editor && ui.pin_entry.is_none() {
+                ui.touch_request = crate::touch_ui::edit_button(root.ctx(), &ui.i18n);
+            }
+        }
+        if let Some(entry) = &mut ui.pin_entry {
+            ui.touch_request =
+                crate::touch_ui::pin_pad(root.ctx(), &ui.i18n, entry).or(ui.touch_request.take());
+        }
+        if let Some(entry) = &mut ui.pin_setup {
+            ui.touch_request =
+                crate::touch_ui::pin_setup(root.ctx(), &ui.i18n, entry).or(ui.touch_request.take());
+        }
+        if let Some((key, until)) = ui.notice {
+            let now = Instant::now();
+            if now < until {
+                let text = ui.i18n.t(key);
+                egui::Area::new(egui::Id::unique("notice"))
+                    .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 56.0))
+                    .order(egui::Order::Tooltip)
+                    .show(root.ctx(), |area| {
+                        egui::Frame::popup(area.style()).show(area, |area| {
+                            area.label(text.as_ref());
+                        });
+                    });
+                root.ctx().request_repaint_after(until - now);
+            } else {
+                ui.notice = None;
+            }
+        }
         if let Some(panel) = &mut ui.panel {
             let size = root.max_rect().size();
             let target = app

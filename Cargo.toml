@@ -40,6 +40,8 @@ tokio-tungstenite = { version = "=0.30.0", default-features = false }
 tungstenite = { version = "=0.30.0", default-features = false }
 rustls = { version = "0.23.46", default-features = false }
 rustls-platform-verifier = { version = "0.7.1", default-features = false }
+# already in the tree via rustls (ADR 0031 addenda 3 and 6)
+ring = { version = "=0.17.14", default-features = false }
 futures-util = { version = "0.3.34", default-features = false }
 
 # Data

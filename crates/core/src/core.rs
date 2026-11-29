@@ -5,11 +5,18 @@
 //! sends whatever lands in the output buffer. `core` deliberately does not depend on `ha`.
 
 use floorlight_protocol::{
-    ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, EntityDiff, PROTOCOL_VERSION,
-    ServerMsg,
+    AttrValue, ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, EntityDiff,
+    EntityInfo, ListSource, PROTOCOL_VERSION, ServerMsg, attr,
 };
 
 use crate::cache::{EntityCache, EntityKey};
+
+/// A client request the core forwards upstream.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Upstream {
+    Command(CommandId, Command),
+    ListEntities(u32),
+}
 
 /// What the upstream client produced for one input, at protocol level.
 #[derive(Debug, Clone, Copy)]
@@ -100,13 +107,9 @@ impl Core {
         }
     }
 
-    /// Handles one client message. Replies go to `out`; a command to forward upstream is
+    /// Handles one client message. Replies go to `out`; a request to forward upstream is
     /// returned.
-    pub fn on_client(
-        &mut self,
-        msg: ClientMsg,
-        out: &mut Vec<ServerMsg>,
-    ) -> Option<(CommandId, Command)> {
+    pub fn on_client(&mut self, msg: ClientMsg, out: &mut Vec<ServerMsg>) -> Option<Upstream> {
         match msg {
             ClientMsg::Hello { version } => {
                 if version != PROTOCOL_VERSION {
@@ -124,13 +127,48 @@ impl Core {
                 self.welcome(out);
                 None
             }
-            ClientMsg::Command { id, cmd } => Some((id, cmd)),
+            ClientMsg::Command { id, cmd } => Some(Upstream::Command(id, cmd)),
+            ClientMsg::ListEntities { req } => Some(Upstream::ListEntities(req)),
             ClientMsg::SaveHouse { .. } => {
                 // House edits through the core arrive with the hub (P3.1.4).
                 tracing::warn!("SaveHouse is not supported yet; ignored");
                 None
             }
         }
+    }
+
+    /// The upstream answer to a `ListEntities` request: the registry list, or — when the
+    /// registry is not allowed or failed — every known entity with its friendly name.
+    pub fn on_entity_list(
+        &self,
+        req: u32,
+        result: Result<Vec<EntityInfo>, Box<str>>,
+        out: &mut Vec<ServerMsg>,
+    ) {
+        let (source, entities) = match result {
+            Ok(list) => (ListSource::Registry, list),
+            Err(code) => {
+                tracing::info!(%code, "entity registry not available; using the state list");
+                let list = self
+                    .cache
+                    .iter()
+                    .map(|(_, id, s)| EntityInfo {
+                        id: id.clone(),
+                        name: match attr(&s.attributes, "friendly_name") {
+                            Some(AttrValue::Str(n)) => n.clone(),
+                            _ => id.id.as_str().into(),
+                        },
+                        device: None,
+                    })
+                    .collect();
+                (ListSource::States, list)
+            }
+        };
+        out.push(ServerMsg::EntityList {
+            req,
+            source,
+            entities,
+        });
     }
 
     /// Every known entity, for a (re)sync.
@@ -385,6 +423,74 @@ mod tests {
     }
 
     #[test]
+    fn entity_list_request_goes_upstream() {
+        let mut c = connected_core();
+        let mut out = Vec::new();
+        assert_eq!(
+            c.on_client(ClientMsg::ListEntities { req: 5 }, &mut out),
+            Some(Upstream::ListEntities(5))
+        );
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn registry_list_is_passed_on_and_denial_falls_back_to_states() {
+        use floorlight_protocol::{AttrValue, EntityInfo, ListSource};
+        let mut c = connected_core();
+        // light.a gets a friendly name
+        let mut out = Vec::new();
+        c.on_ha(
+            ev(
+                &[EntityDiff::Change {
+                    id: r("light.a"),
+                    state: None,
+                    set_attrs: vec![("friendly_name".into(), AttrValue::Str("Ceiling".into()))],
+                    remove_attrs: vec![],
+                    last_changed: None,
+                    last_updated: None,
+                }],
+                false,
+                &[],
+                None,
+            ),
+            &mut out,
+        );
+        let info = EntityInfo {
+            id: r("light.a"),
+            name: "Ceiling".into(),
+            device: Some("Hue".into()),
+        };
+        let mut out = Vec::new();
+        c.on_entity_list(1, Ok(vec![info.clone()]), &mut out);
+        assert_eq!(
+            out,
+            vec![ServerMsg::EntityList {
+                req: 1,
+                source: ListSource::Registry,
+                entities: vec![info],
+            }]
+        );
+        let mut out = Vec::new();
+        c.on_entity_list(2, Err("unauthorized".into()), &mut out);
+        let [
+            ServerMsg::EntityList {
+                req: 2,
+                source: ListSource::States,
+                entities,
+            },
+        ] = &out[..]
+        else {
+            panic!("{out:?}")
+        };
+        let mut names: Vec<(&str, &str)> = entities
+            .iter()
+            .map(|e| (e.id.id.as_str(), &*e.name))
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, [("light.a", "Ceiling"), ("light.b", "light.b")]);
+    }
+
+    #[test]
     fn command_is_forwarded() {
         let mut c = connected_core();
         let mut replica = Replica::new();
@@ -396,7 +502,9 @@ mod tests {
         let cmd = crate::toggle(&replica, &r("light.a")).unwrap();
         let msg = replica.command(cmd.clone(), 0);
         let mut out = Vec::new();
-        let (id, fwd) = c.on_client(msg, &mut out).unwrap();
+        let Some(Upstream::Command(id, fwd)) = c.on_client(msg, &mut out) else {
+            panic!("a command goes upstream")
+        };
         assert_eq!(fwd, cmd);
         assert_eq!(id, CommandId(1));
         assert!(out.is_empty());

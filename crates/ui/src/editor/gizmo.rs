@@ -1,0 +1,454 @@
+//! The 2D transform gizmo of the plan view (P2.2.6): move (grid snap), rotate (15° steps)
+//! and scale by a corner; every value at 1 cm precision. Alt disables snapping.
+
+use floorlight_house::edit::{EditCommand, Hit, hit_test};
+use floorlight_house::{House, Object, ObjectId};
+use glam::{Mat2, Vec2};
+
+use super::{Editor, PICK_PX};
+
+/// Rotation steps in degrees.
+pub const YAW_STEP_DEG: f32 = 15.0;
+/// Distance of the rotate handle beyond the object's edge, in metres.
+const ROTATE_REACH_M: f32 = 0.4;
+/// Smallest size an object can be scaled to, in metres.
+const MIN_SIZE_M: f32 = 0.05;
+
+/// The 1 cm precision of every value the gizmo and the form produce.
+pub fn round_cm(v: f32) -> f32 {
+    (v * 100.0).round() / 100.0
+}
+
+/// Yaw in 0…360°, in 15° steps when `snap`.
+pub fn snap_yaw(deg: f32, snap: bool) -> f32 {
+    let d = if snap {
+        (deg / YAW_STEP_DEG).round() * YAW_STEP_DEG
+    } else {
+        deg
+    };
+    d.rem_euclid(360.0)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GizmoHandle {
+    Move,
+    Rotate,
+    /// The +x/+y corner (in the object's own frame).
+    Corner,
+}
+
+/// Position, yaw and size of an object.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transform {
+    pub pos: (f32, f32, f32),
+    pub yaw: f32,
+    pub size: (f32, f32, f32),
+}
+
+impl Transform {
+    fn of(o: &Object) -> Self {
+        Self {
+            pos: o.pos,
+            yaw: o.yaw,
+            size: o.size,
+        }
+    }
+
+    fn centre(&self) -> Vec2 {
+        Vec2::new(self.pos.0, self.pos.1)
+    }
+
+    fn rot(&self) -> Mat2 {
+        Mat2::from_angle(self.yaw.to_radians())
+    }
+
+    fn half(&self) -> Vec2 {
+        Vec2::new(self.size.0, self.size.1) / 2.0
+    }
+}
+
+/// An object drag in progress.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObjectDrag {
+    pub id: ObjectId,
+    pub handle: GizmoHandle,
+    start: Transform,
+    grab: Vec2,
+    pub preview: Transform,
+}
+
+impl Editor {
+    fn selected_object<'a>(&self, house: &'a House) -> Option<&'a Object> {
+        let Some(Hit::Object(id)) = &self.selection else {
+            return None;
+        };
+        house
+            .floors
+            .get(self.floor)?
+            .objects
+            .iter()
+            .find(|o| &o.id == id)
+    }
+
+    fn handle_at(t: &Transform, handle: GizmoHandle) -> Vec2 {
+        let local = match handle {
+            GizmoHandle::Move => Vec2::ZERO,
+            GizmoHandle::Rotate => Vec2::new(t.half().x + ROTATE_REACH_M, 0.0),
+            GizmoHandle::Corner => t.half(),
+        };
+        t.centre() + t.rot() * local
+    }
+
+    /// Where a handle of the selected object is on screen.
+    pub fn gizmo_handle_px(
+        &self,
+        house: &House,
+        handle: GizmoHandle,
+        viewport: Vec2,
+    ) -> Option<Vec2> {
+        let o = self.selected_object(house)?;
+        let t = self
+            .object_drag
+            .as_ref()
+            .map_or_else(|| Transform::of(o), |d| d.preview);
+        Some(
+            self.plan
+                .floor_to_screen(Self::handle_at(&t, handle), viewport),
+        )
+    }
+
+    /// Starts or continues dragging the selected object (a handle or its body). Returns
+    /// `false` if the drag does not start on it (the shell pans instead).
+    pub fn drag_object(
+        &mut self,
+        house: &House,
+        start_px: Vec2,
+        now_px: Vec2,
+        viewport: Vec2,
+    ) -> bool {
+        if self.object_drag.is_none() {
+            let Some(o) = self.selected_object(house) else {
+                return false;
+            };
+            let t = Transform::of(o);
+            let near = |h| {
+                self.plan
+                    .floor_to_screen(Self::handle_at(&t, h), viewport)
+                    .distance(start_px)
+                    <= PICK_PX
+            };
+            let handle = if near(GizmoHandle::Rotate) {
+                GizmoHandle::Rotate
+            } else if near(GizmoHandle::Corner) {
+                GizmoHandle::Corner
+            } else {
+                let f = &house.floors[self.floor];
+                let p = self.plan.screen_to_floor(start_px, viewport);
+                if hit_test(f, p, PICK_PX * self.plan.m_per_px) != Some(Hit::Object(o.id.clone())) {
+                    return false;
+                }
+                GizmoHandle::Move
+            };
+            self.object_drag = Some(ObjectDrag {
+                id: o.id.clone(),
+                handle,
+                start: t,
+                grab: self.plan.screen_to_floor(start_px, viewport),
+                preview: t,
+            });
+        }
+        let snap = self.snap_enabled;
+        let grid = self.grid_m;
+        let cursor = self.plan.screen_to_floor(now_px, viewport);
+        let Some(d) = &mut self.object_drag else {
+            return false;
+        };
+        let s = d.start;
+        let mut t = s;
+        match d.handle {
+            GizmoHandle::Move => {
+                let mut c = s.centre() + (cursor - d.grab);
+                if snap && grid > 0.0 {
+                    c = (c / grid).round() * grid;
+                }
+                t.pos = (round_cm(c.x), round_cm(c.y), s.pos.2);
+            }
+            GizmoHandle::Rotate => {
+                let v = cursor - s.centre();
+                t.yaw = snap_yaw(v.y.atan2(v.x).to_degrees(), snap);
+            }
+            GizmoHandle::Corner => {
+                let inv = Mat2::from_angle(-s.yaw.to_radians());
+                let corner = inv * (cursor - s.centre());
+                let opposite = -s.half();
+                let size = (corner - opposite).abs().max(Vec2::splat(MIN_SIZE_M));
+                let size = Vec2::new(round_cm(size.x), round_cm(size.y));
+                // keep the opposite corner where it is
+                let dir = (corner - opposite).signum();
+                let mid = opposite + dir * size / 2.0;
+                let c = s.centre() + s.rot() * mid;
+                t.size = (size.x, size.y, s.size.2);
+                t.pos = (round_cm(c.x), round_cm(c.y), s.pos.2);
+            }
+        }
+        d.preview = t;
+        true
+    }
+
+    /// The drag ended: one `SetObjectTransform` (one undo step).
+    pub fn end_object_drag(&mut self, house: &House) -> Option<EditCommand> {
+        let d = self.object_drag.take()?;
+        Some(EditCommand::SetObjectTransform {
+            floor: house.floors.get(self.floor)?.id.clone(),
+            id: d.id,
+            pos: d.preview.pos,
+            yaw: d.preview.yaw,
+            size: d.preview.size,
+        })
+    }
+
+    /// Starts redrawing an LED strip's polyline with the wall tool's snapping.
+    pub fn redraw_strip(&mut self, id: ObjectId) {
+        self.strip_for = Some(id);
+        self.tool = super::tools::Tool::Wall;
+        self.wall = super::tools::WallTool::default();
+    }
+
+    /// Ends the wall tool's chain: the LED strip's new polyline when redrawing a strip,
+    /// otherwise new walls.
+    pub fn finish_chain(&mut self, house: &House) -> Option<EditCommand> {
+        let floor = house.floors.get(self.floor)?.id.clone();
+        let Some(id) = self.strip_for.take() else {
+            return self.wall.finish(&floor);
+        };
+        let points: Vec<(f32, f32)> = self
+            .wall
+            .points
+            .iter()
+            .map(|(_, p)| (round_cm(p.x), round_cm(p.y)))
+            .collect();
+        self.wall = super::tools::WallTool::default();
+        self.tool = super::tools::Tool::Select;
+        (points.len() >= 2).then_some(EditCommand::SetObjectPoints { floor, id, points })
+    }
+
+    /// A tap with the object tool: the chosen library kind at the (grid-snapped) point.
+    pub fn place_object(&mut self, house: &House, px: Vec2, viewport: Vec2) -> Option<EditCommand> {
+        let f = house.floors.get(self.floor)?;
+        let mut p = self.plan.screen_to_floor(px, viewport);
+        if self.snap_enabled && self.grid_m > 0.0 {
+            p = (p / self.grid_m).round() * self.grid_m;
+        }
+        let object = floorlight_house::edit::new_object(
+            f,
+            self.object_kind.clone(),
+            (round_cm(p.x), round_cm(p.y)),
+        );
+        self.selection = Some(Hit::Object(object.id.clone()));
+        Some(EditCommand::AddObject {
+            floor: f.id.clone(),
+            object,
+        })
+    }
+}
+
+/// The localisation key of a library entry.
+pub fn kind_key(kind: &floorlight_house::ObjectKind) -> String {
+    use floorlight_house::{LampKind, ObjectKind, SensorKind};
+    match kind {
+        ObjectKind::Box => "obj-box".into(),
+        ObjectKind::Cylinder => "obj-cylinder".into(),
+        ObjectKind::Preset(id) => format!("obj-preset-{id}"),
+        ObjectKind::Server => "obj-preset-server".into(),
+        ObjectKind::Lamp(l) => match l {
+            LampKind::Ceiling => "obj-lamp-ceiling",
+            LampKind::Pendant => "obj-lamp-pendant",
+            LampKind::FloorLamp => "obj-lamp-floor",
+            LampKind::TableLamp => "obj-lamp-table",
+            LampKind::Spot => "obj-lamp-spot",
+            LampKind::LedStrip => "obj-lamp-strip",
+            LampKind::Generic => "obj-lamp-generic",
+        }
+        .into(),
+        ObjectKind::Sensor(s) => match s {
+            SensorKind::Climate => "obj-sensor-climate",
+            SensorKind::Contact => "obj-sensor-contact",
+            SensorKind::Presence => "obj-sensor-presence",
+            SensorKind::Generic => "obj-sensor-generic",
+        }
+        .into(),
+    }
+}
+
+impl Editor {
+    /// The library window of the object tool.
+    pub fn show_library(&mut self, ctx: &egui::Context, i18n: &crate::I18n) {
+        if self.tool != super::tools::Tool::Object {
+            return;
+        }
+        egui::Window::new(i18n.t("editor-library"))
+            .anchor(egui::Align2::LEFT_TOP, egui::vec2(8.0, 48.0))
+            .resizable(false)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(360.0)
+                    .show(ui, |ui| {
+                        for kind in floorlight_house::edit::library() {
+                            let label = i18n.t(&kind_key(&kind)).into_owned();
+                            let selected = self.object_kind == kind;
+                            if ui.selectable_label(selected, label).clicked() {
+                                self.object_kind = kind;
+                            }
+                        }
+                    });
+            });
+    }
+
+    /// The properties form of the selected object (position, yaw, size at 1 cm).
+    pub fn show_object_form(&mut self, ctx: &egui::Context, i18n: &crate::I18n, house: &House) {
+        let Some(o) = self.selected_object(house) else {
+            self.object_form = None;
+            return;
+        };
+        if self.object_drag.is_some() {
+            return;
+        }
+        let current = Transform::of(o);
+        if self.object_form.as_ref().is_none_or(|(id, _)| id != &o.id) {
+            self.object_form = Some((o.id.clone(), current));
+        }
+        let floor = house.floors[self.floor].id.clone();
+        let label = i18n.t(&kind_key(&o.kind)).into_owned();
+        let (id, form) = self.object_form.as_mut().expect("set above");
+        let (mut commit, mut delete, mut redraw, mut choose) = (false, false, false, false);
+        let entity = o.entity.as_ref().map(|e| e.0.to_string());
+        let kind = o.kind.clone();
+        let is_strip =
+            o.kind == floorlight_house::ObjectKind::Lamp(floorlight_house::LampKind::LedStrip);
+        egui::Window::new(format!("{label} · {id}"))
+            .id(egui::Id::unique("object-form"))
+            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 48.0))
+            .resizable(false)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                let mut field = |ui: &mut egui::Ui, key: &str, v: &mut f32, unit: &str| {
+                    ui.label(i18n.t(key));
+                    let r = ui.add(
+                        egui::DragValue::new(v)
+                            .speed(0.01)
+                            .fixed_decimals(2)
+                            .suffix(unit),
+                    );
+                    ui.end_row();
+                    commit |= r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged());
+                };
+                egui::Grid::new("object-form-grid")
+                    .num_columns(2)
+                    .show(ui, |ui| {
+                        field(ui, "editor-x", &mut form.pos.0, " m");
+                        field(ui, "editor-y", &mut form.pos.1, " m");
+                        field(ui, "editor-z", &mut form.pos.2, " m");
+                        field(ui, "editor-yaw", &mut form.yaw, " °");
+                        field(ui, "editor-width", &mut form.size.0, " m");
+                        field(ui, "editor-depth", &mut form.size.1, " m");
+                        field(ui, "editor-height", &mut form.size.2, " m");
+                    });
+                ui.horizontal(|ui| {
+                    ui.label(i18n.t("editor-entity"));
+                    ui.monospace(entity.as_deref().unwrap_or("–"));
+                    choose = ui.button(i18n.t("picker-choose")).clicked();
+                });
+                ui.horizontal(|ui| {
+                    delete = ui.button(i18n.t("editor-delete")).clicked();
+                    if is_strip && ui.button(i18n.t("editor-redraw-strip")).clicked() {
+                        redraw = true;
+                    }
+                });
+            });
+        if redraw {
+            let id = id.clone();
+            self.redraw_strip(id);
+            return;
+        }
+        if choose {
+            let assign = floorlight_house::edit::EntityTarget::Object(id.clone());
+            self.open_picker(floor, assign, super::picker::Target::Object(kind));
+            return;
+        }
+        if delete {
+            self.pending.push(EditCommand::DeleteObject {
+                floor,
+                id: id.clone(),
+            });
+            self.selection = None;
+            self.object_form = None;
+        } else if commit {
+            let r = |(a, b, c): (f32, f32, f32)| (round_cm(a), round_cm(b), round_cm(c));
+            form.pos = r(form.pos);
+            form.size = r(form.size);
+            form.yaw = round_cm(form.yaw).rem_euclid(360.0);
+            self.pending.push(EditCommand::SetObjectTransform {
+                floor,
+                id: id.clone(),
+                pos: form.pos,
+                yaw: form.yaw,
+                size: form.size,
+            });
+        }
+    }
+
+    /// Draws the selected object's handles (or its drag preview) and sensor fields of view.
+    pub(super) fn draw_gizmo(&self, painter: &egui::Painter, house: &House, viewport: Vec2) {
+        let to_pos = |p: Vec2| {
+            let s = self.plan.floor_to_screen(p, viewport);
+            egui::pos2(s.x, s.y)
+        };
+        let Some(f) = house.floors.get(self.floor) else {
+            return;
+        };
+        let fov_fill = egui::Color32::from_rgba_unmultiplied(120, 200, 255, 30);
+        for o in &f.objects {
+            let Some(fov) = o.fov else {
+                continue;
+            };
+            let c = Vec2::new(o.pos.0, o.pos.1);
+            let n = 16;
+            let mut pts = vec![to_pos(c)];
+            for i in 0..=n {
+                let a = o.yaw - fov.h_deg / 2.0 + fov.h_deg * i as f32 / n as f32;
+                pts.push(to_pos(c + Vec2::from_angle(a.to_radians()) * fov.range_m));
+            }
+            painter.add(egui::Shape::convex_polygon(
+                pts,
+                fov_fill,
+                egui::Stroke::NONE,
+            ));
+        }
+        let Some(o) = self.selected_object(house) else {
+            return;
+        };
+        let accent = egui::Color32::from_rgb(255, 196, 64);
+        let t = self
+            .object_drag
+            .as_ref()
+            .map_or_else(|| Transform::of(o), |d| d.preview);
+        let pts: Vec<egui::Pos2> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+            .iter()
+            .map(|&(sx, sy)| to_pos(t.centre() + t.rot() * (t.half() * Vec2::new(sx, sy))))
+            .collect();
+        painter.add(egui::Shape::closed_line(
+            pts,
+            egui::Stroke::new(2.0, accent),
+        ));
+        let rot = to_pos(Self::handle_at(&t, GizmoHandle::Rotate));
+        painter.line_segment([to_pos(t.centre()), rot], egui::Stroke::new(1.0, accent));
+        painter.circle_filled(rot, 6.0, accent);
+        let corner = to_pos(Self::handle_at(&t, GizmoHandle::Corner));
+        painter.rect_filled(
+            egui::Rect::from_center_size(corner, egui::vec2(10.0, 10.0)),
+            1.0,
+            accent,
+        );
+    }
+}

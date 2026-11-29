@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use floorlight_core::{Core, HaEvents, SendError, ServerEnd, Waker};
+use floorlight_core::{Core, HaEvents, SendError, ServerEnd, Upstream, Waker};
 use floorlight_ha::tokio_transport::{self, HaSocket, Received, TlsConfig, TransportError};
 use floorlight_ha::{HaClient, HaClientConfig, Input, Outputs, Token};
 use floorlight_protocol::{ServerMsg, SourceId};
@@ -240,16 +240,21 @@ impl Io {
 
     fn drain_ui(&mut self) {
         while let Some(msg) = self.server.try_recv() {
-            if let Some((id, cmd)) = self.core.on_client(msg, &mut self.msgs) {
-                let now_ms = self.now_ms();
-                self.ha.handle(
+            let now_ms = self.now_ms();
+            match self.core.on_client(msg, &mut self.msgs) {
+                Some(Upstream::Command(id, cmd)) => self.ha.handle(
                     Input::Command {
                         id,
                         cmd: &cmd,
                         now_ms,
                     },
                     &mut self.out,
-                );
+                ),
+                Some(Upstream::ListEntities(req)) => {
+                    self.ha
+                        .handle(Input::ListRegistry { req, now_ms }, &mut self.out);
+                }
+                None => {}
             }
         }
     }
@@ -270,6 +275,9 @@ impl Io {
                 },
                 &mut self.msgs,
             );
+            if let Some((req, result)) = self.out.entity_list.take() {
+                self.core.on_entity_list(req, result, &mut self.msgs);
+            }
             if let Some(at) = self.out.open_socket_at_ms {
                 self.open_at_ms = Some(at);
             }

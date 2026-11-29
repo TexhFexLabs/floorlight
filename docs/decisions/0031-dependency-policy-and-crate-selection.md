@@ -112,3 +112,12 @@ Decided by Claude on the owner's delegation. No new crate enters `Cargo.lock`.
 | `rustls` 0.23 (already pinned in the workspace, addendum 3) | `floorlight-testkit` (dev only) | The mock Home Assistant serves `wss://` so TLS with a custom CA is tested end to end (phase 1 review M4). | `std`, `ring`, `tls12` (the same set `floorlight-ha` uses) |
 
 The test certificates are created at test time with the `openssl` command (a 30-day CA and a `localhost` leaf in a temp directory). Nothing key-like is checked in, and the certificates never expire in the repo. Checked-in 100-year certificates were rejected because the macOS platform verifier refuses TLS server certificates valid for more than 825 days, even under a custom root. `rcgen` was rejected as a new dependency for a test-only job the `openssl` command (present on every CI image and dev machine) already does.
+
+## Addendum 6 (2026-11-28, P2.2.9) [C]
+Decided by Claude on the owner's delegation. No new crate enters `Cargo.lock`.
+
+| Crate | Used by | Why | Features |
+|---|---|---|---|
+| `ring` 0.17 (pinned `=0.17.14`, the version rustls already pulls in) | `floorlight-app` | SHA-256 and the system random generator for the salted touch-editor PIN hash (`sha256$<salt>$<hash>` in `config.toml`). | `default-features = false` |
+
+Rejected: `sha2` + `getrandom` (two crates for what `ring` in the tree already does). A memory-hard hash (argon2) was considered and rejected: the PIN is a local convenience lock on a device that is already paired as `admin` (ADR 0015), not a credential, and argon2 would add a new crate.

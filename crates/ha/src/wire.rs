@@ -140,6 +140,11 @@ pub fn ping(id: u32) -> String {
     json!({"id": id, "type": "ping"}).to_string()
 }
 
+/// A request without parameters, such as `config/entity_registry/list`.
+pub fn list(id: u32, kind: &str) -> String {
+    json!({ "id": id, "type": kind }).to_string()
+}
+
 pub fn call_service(
     id: u32,
     domain: &str,

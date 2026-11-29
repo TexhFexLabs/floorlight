@@ -1,6 +1,8 @@
 //! House model (RON), schema versioning and mesh generation.
 
+pub mod cache;
 pub mod edges;
+pub mod edit;
 pub mod floors;
 #[cfg(feature = "fs")]
 pub mod io;
@@ -8,10 +10,17 @@ pub mod mesh;
 pub mod model;
 pub mod openings;
 pub mod parts;
+pub mod presets;
+pub mod rooms;
+pub mod snap;
 pub mod walls;
 
+pub use cache::GeometryCache;
 pub use edges::feature_edges;
-pub use floors::{FloorGeometry, FloorMeshes, HouseGeometry, build_floor_meshes, build_geometry};
+pub use floors::{
+    FloorGeometry, FloorMeshes, HouseGeometry, build_floor_geometry, build_floor_meshes,
+    build_geometry,
+};
 pub use mesh::{Mesh, WallMesh};
 pub use model::*;
 pub use openings::{OpeningPivot, opening_pivots};

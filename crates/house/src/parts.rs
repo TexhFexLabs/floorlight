@@ -199,6 +199,15 @@ pub fn object_parts(o: &Object, out: &mut Vec<Part>) {
                 out.push(boxed([-0.5, -0.5, 0.8], [0.5, 0.5, 1.0], Cube, Emitter));
             }
         },
+        ObjectKind::Preset(id) => match crate::presets::preset(id) {
+            Some(p) => out.extend(p.parts.iter().map(|b| boxed(b.min, b.max, Cube, Body))),
+            // an unknown preset (from a newer build) is drawn as one box
+            None => out.push(boxed([-0.5, -0.5, 0.0], [0.5, 0.5, 1.0], Cube, Body)),
+        },
+        ObjectKind::Server => {
+            let p = crate::presets::preset("server").expect("built-in preset");
+            out.extend(p.parts.iter().map(|b| boxed(b.min, b.max, Cube, Body)));
+        }
         _ => out.push(boxed([-0.5, -0.5, 0.0], [0.5, 0.5, 1.0], Cube, Body)),
     }
 }
@@ -247,11 +256,7 @@ mod tests {
 
     #[test]
     fn plain_objects_are_one_body() {
-        for kind in [
-            ObjectKind::Box,
-            ObjectKind::Server,
-            ObjectKind::Sensor(SensorKind::Climate),
-        ] {
+        for kind in [ObjectKind::Box, ObjectKind::Sensor(SensorKind::Climate)] {
             let p = parts(kind.clone());
             assert_eq!(p.len(), 1, "{kind:?}");
             assert_eq!(p[0].role, PartRole::Body);
