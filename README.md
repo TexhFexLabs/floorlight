@@ -21,6 +21,7 @@ everything house-specific lives in configuration and house files.
 | Specification | [docs/SPEC.md](docs/SPEC.md) |
 | Decisions (ADRs) | [docs/decisions/](docs/decisions/README.md) |
 | Plan and progress | [docs/plan/README.md](docs/plan/README.md) |
+| Remote access (browsers, phones) | [docs/guide/remote-access.md](docs/guide/remote-access.md) |
 | Code | phase 1 in progress |
 
 Target platforms: Linux x86_64 and aarch64 (Raspberry Pi 5 target, Pi 4 minimum – not yet verified on hardware),

@@ -132,7 +132,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P3.3.2 | Web transport and authentication | M |  |
 | ☑ | P3.3.3 | Web build, embedding and PWA | M |  |
 | ☑ | P3.3.4 | Phone test | S | 👤 🧪 |
-| ☐ | P3.3.5 | Remote-access documentation | S |  |
+| ☑ | P3.3.5 | Remote-access documentation | S |  |
 
 ### [Phase 4 – Overlays and dashboards](phase-4-overlays-dashboards.md)
 
