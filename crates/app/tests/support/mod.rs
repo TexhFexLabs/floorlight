@@ -88,6 +88,7 @@ pub fn start(mock: &MockHaHandle, with_ui: bool) -> TestHub {
             listener,
             registry,
             cli_secret: SECRET.into(),
+            tls: None,
         }),
         wake,
     )

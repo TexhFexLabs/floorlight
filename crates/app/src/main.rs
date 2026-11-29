@@ -200,15 +200,22 @@ fn bind_hub(port: Option<u16>, paths: &Paths) -> Result<HubListen, String> {
     let mut registry = floorlight_hub::registry::Registry::open(hub_dir.join("devices.toml"))
         .map_err(|e| e.to_string())?;
     let cli_secret = floorlight_app::hub_cli::write_secret(&hub_dir)?;
+    let cert =
+        floorlight_hub::server::HubCert::load_or_create(&hub_dir).map_err(|e| e.to_string())?;
+    let fingerprint = cert.fingerprint();
     let listener = std::net::TcpListener::bind(("0.0.0.0", port))
         .map_err(|e| format!("cannot listen on port {port}: {e}"))?;
-    tracing::info!(port, "hub listening");
+    tracing::info!(
+        port,
+        certificate = %floorlight_hub::pairing::format_fingerprint(&fingerprint),
+        "hub listening"
+    );
     if registry.is_empty() {
         let code = registry.issue(
             floorlight_protocol::Role::Admin,
             floorlight_app::hub_cli::unix_ms(),
         );
-        let line = floorlight_app::hub_cli::code_line(&code.code, code.role);
+        let line = floorlight_app::hub_cli::code_line(&code.code, code.role, Some(&fingerprint));
         println!("{line}");
         tracing::info!("{line}");
     }
@@ -216,6 +223,7 @@ fn bind_hub(port: Option<u16>, paths: &Paths) -> Result<HubListen, String> {
         listener,
         registry,
         cli_secret,
+        tls: Some(cert),
     })
 }
 

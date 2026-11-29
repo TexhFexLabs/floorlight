@@ -22,13 +22,19 @@ pub fn unix_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
-/// The line the hub prints for a new code. P3.1.3 appends the certificate fingerprint.
-pub fn code_line(code: &str, role: Role) -> String {
-    format!(
+/// The line the hub prints for a new code, with the certificate fingerprint the user
+/// compares on the new device (ADR 0037).
+pub fn code_line(code: &str, role: Role, fingerprint: Option<&[u8; 32]>) -> String {
+    let mut line = format!(
         "pairing code {code} ({}, valid {} min)",
         roles::name(role),
         floorlight_hub::pairing::CODE_TTL_MS / 60_000
-    )
+    );
+    if let Some(fp) = fingerprint {
+        line.push_str(" · certificate ");
+        line.push_str(&floorlight_hub::pairing::format_fingerprint(fp));
+    }
+    line
 }
 
 /// Writes a fresh secret to `hub/cli.secret` and returns it.
@@ -65,7 +71,8 @@ pub fn request_code(hub_dir: &Path, port: Option<u16>, role: Role) -> Result<(),
     }
     let mut parts = body.split_whitespace();
     let code = parts.next().ok_or("empty answer from the hub")?;
-    println!("{}", code_line(code, role));
+    let fp = floorlight_hub::server::tls::stored_fingerprint(hub_dir);
+    println!("{}", code_line(code, role, fp.as_ref()));
     Ok(())
 }
 
@@ -100,8 +107,13 @@ mod tests {
     #[test]
     fn code_line_names_role_and_validity() {
         assert_eq!(
-            code_line("012345", Role::Admin),
+            code_line("012345", Role::Admin, None),
             "pairing code 012345 (admin, valid 5 min)"
+        );
+        let line = code_line("012345", Role::Viewer, Some(&[0xab; 32]));
+        assert!(
+            line.starts_with("pairing code 012345 (viewer, valid 5 min) · certificate ABAB ABAB "),
+            "{line}"
         );
     }
 

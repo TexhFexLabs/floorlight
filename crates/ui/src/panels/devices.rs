@@ -21,6 +21,8 @@ pub struct ShownCode {
     pub role: Role,
     /// Unix milliseconds.
     pub expires_ms: u64,
+    /// The hub certificate, for native clients to compare (ADR 0037).
+    pub fingerprint: Option<[u8; 32]>,
 }
 
 #[derive(Debug, Default)]
@@ -51,6 +53,15 @@ pub fn ago(i18n: &I18n, now_ms: u64, then_ms: u64) -> String {
     let mut args = FluentArgs::new();
     args.set("n", n);
     i18n.t_args(key, Some(&args)).into_owned()
+}
+
+/// The fingerprint as `AB12 CD34 …` in two lines of eight groups (ADR 0037).
+pub fn fingerprint_lines(fp: &[u8; 32]) -> String {
+    let groups: Vec<String> = fp
+        .chunks(2)
+        .map(|c| format!("{:02X}{:02X}", c[0], c[1]))
+        .collect();
+    format!("{}\n{}", groups[..8].join(" "), groups[8..].join(" "))
 }
 
 /// "123 456": a 6-digit code in two groups.
@@ -158,6 +169,10 @@ impl DevicesPanel {
                     args.set("role", i18n.t(role_key(c.role)).into_owned());
                     args.set("min", c.expires_ms.saturating_sub(now_ms).div_ceil(60_000));
                     ui.label(i18n.t_args("devices-code-valid", Some(&args)));
+                    if let Some(fp) = &c.fingerprint {
+                        ui.label(i18n.t("devices-fingerprint"));
+                        ui.monospace(fingerprint_lines(fp));
+                    }
                 }
             });
         if !open {
@@ -195,6 +210,9 @@ mod tests {
         assert!(ago(&i18n, 5 * 86_400_000, 0).contains('5'));
         assert_eq!(group_code("012345"), "012 345");
         assert_eq!(group_code("12"), "12");
+        let fp = fingerprint_lines(&[0xab; 32]);
+        assert_eq!(fp.lines().count(), 2);
+        assert!(fp.starts_with("ABAB ABAB "));
     }
 
     #[test]
@@ -214,6 +232,7 @@ mod tests {
             code: "123456".into(),
             role: Role::Viewer,
             expires_ms: 300_000,
+            fingerprint: Some([0xab; 32]),
         };
         let mut out = ctx.run_ui(egui::RawInput::default(), |root| {
             assert_eq!(p.show(root.ctx(), &i18n, Some(&list), Some(&code), 1), None);

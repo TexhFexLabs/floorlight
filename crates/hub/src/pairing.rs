@@ -47,6 +47,16 @@ impl std::fmt::Debug for Token {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn fingerprints_are_grouped_in_fours() {
+        let mut fp = [0u8; 32];
+        fp[0] = 0xab;
+        fp[1] = 0x12;
+        let s = super::format_fingerprint(&fp);
+        assert!(s.starts_with("AB12 0000 "), "{s}");
+        assert_eq!(s.split(' ').count(), 16);
+    }
+
+    #[test]
     fn ct_eq_compares() {
         assert!(super::ct_eq(b"abc", b"abc"));
         assert!(!super::ct_eq(b"abc", b"abd"));
@@ -93,10 +103,26 @@ pub fn fp_proof(code: &str, fingerprint: &[u8; 32]) -> [u8; 32] {
 
 /// SHA-256 of a token, as stored.
 pub fn token_hash(token: &str) -> [u8; 32] {
-    let d = digest::digest(&digest::SHA256, token.as_bytes());
+    token_hash_bytes(token.as_bytes())
+}
+
+/// SHA-256.
+pub fn token_hash_bytes(data: &[u8]) -> [u8; 32] {
+    let d = digest::digest(&digest::SHA256, data);
     let mut out = [0; 32];
     out.copy_from_slice(d.as_ref());
     out
+}
+
+/// A fingerprint as people compare it: uppercase hex in groups of four
+/// (`AB12 CD34 …`, ADR 0037).
+pub fn format_fingerprint(fp: &[u8; 32]) -> String {
+    let hex = hex(fp).to_ascii_uppercase();
+    hex.as_bytes()
+        .chunks(4)
+        .map(|c| std::str::from_utf8(c).unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Compares two byte strings without an early exit (the length is not secret).

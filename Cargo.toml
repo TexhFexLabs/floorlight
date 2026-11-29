@@ -47,6 +47,10 @@ futures-util = { version = "0.3.34", default-features = false }
 axum = { version = "=0.8.9", default-features = false }
 hyper = { version = "=1.13.0", default-features = false }
 hyper-util = { version = "=0.1.21", default-features = false }
+tower-service = { version = "=0.3.3", default-features = false }
+# Hub TLS (ADR 0031 addendum 10)
+rcgen = { version = "=0.14.10", default-features = false }
+tokio-rustls = { version = "=0.26.6", default-features = false }
 
 # Data
 serde = { version = "1.0.229", default-features = false }

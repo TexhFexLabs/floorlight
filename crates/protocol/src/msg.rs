@@ -147,6 +147,8 @@ pub enum ServerMsg {
         role: Role,
         /// Unix milliseconds.
         expires_ms: u64,
+        /// The hub certificate's SHA-256, shown next to the code (ADR 0037).
+        fingerprint: Option<[u8; 32]>,
     },
 }
 
@@ -327,6 +329,7 @@ mod tests {
                 code: "012345".into(),
                 role: Role::Admin,
                 expires_ms: 9,
+                fingerprint: Some([1; 32]),
             },
         ]
     }

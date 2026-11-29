@@ -718,11 +718,13 @@ impl AppState {
                     code,
                     role,
                     expires_ms,
+                    fingerprint,
                 } => {
                     self.pair_code = Some(floorlight_ui::panels::devices::ShownCode {
                         code,
                         role,
                         expires_ms,
+                        fingerprint,
                     });
                     changed = true;
                     continue;
@@ -1646,6 +1648,7 @@ mod tests {
             code: "123456".into(),
             role: Role::Viewer,
             expires_ms: 9,
+            fingerprint: None,
         })
         .unwrap();
         assert!(app.on_server_msgs(&c, 0), "the panel redraws");

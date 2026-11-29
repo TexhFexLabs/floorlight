@@ -10,7 +10,7 @@ publish.workspace = true
 
 [features]
 # The axum glue (native only). The sans-io parts (fanout, roles) build without it.
-server = ["dep:axum", "dep:hyper", "dep:hyper-util", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util"]
+server = ["dep:axum", "dep:hyper", "dep:hyper-util", "dep:tower-service", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util", "dep:rustls", "dep:tokio-rustls", "dep:rcgen"]
 
 [dependencies]
 floorlight-core.workspace = true
@@ -20,15 +20,21 @@ ring.workspace = true
 serde = { workspace = true, features = ["std", "derive"] }
 toml = { workspace = true, features = ["std", "parse", "serde", "display"] }
 thiserror = { workspace = true, features = ["std"] }
-axum = { workspace = true, optional = true, features = ["http1", "tokio"] }
+axum = { workspace = true, optional = true, features = ["http1"] }
 hyper = { workspace = true, optional = true, features = ["server", "http1"] }
 hyper-util = { workspace = true, optional = true, features = ["tokio"] }
+tower-service = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true, features = ["std", "ring", "tls12"] }
+tokio-rustls = { workspace = true, optional = true, features = ["ring", "tls12"] }
+rcgen = { workspace = true, optional = true, features = ["crypto", "pem", "ring"] }
 tokio = { workspace = true, optional = true, features = ["net", "rt", "time", "sync", "macros"] }
 tokio-tungstenite = { workspace = true, optional = true, features = ["handshake"] }
 futures-util = { workspace = true, optional = true, features = ["sink", "std"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt", "macros", "net", "time", "sync"] }
+tokio = { workspace = true, features = ["rt", "macros", "net", "time", "sync", "io-util"] }
+tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
+rustls = { workspace = true, features = ["std", "ring", "tls12"] }
 
 [lints]
 workspace = true

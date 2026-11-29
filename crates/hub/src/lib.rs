@@ -5,6 +5,8 @@
 
 pub mod fanout;
 pub mod pairing;
+#[cfg(feature = "server")]
+pub mod pin;
 pub mod registry;
 pub mod roles;
 #[cfg(feature = "server")]

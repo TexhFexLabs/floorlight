@@ -137,3 +137,4 @@ devices-days-ago = { $n } days ago
 role-viewer = Viewer
 role-controller = Controller
 role-admin = Admin
+devices-fingerprint = Native clients show this certificate fingerprint while pairing; it must match:

@@ -17,7 +17,7 @@
 - [U] HA transport is `ws://` and `wss://` over rustls. Trust uses the system roots (`rustls-platform-verifier`) plus an optional custom CA file.
 - [U] Internet access goes through a VPN or reverse proxy only, and this is documented. The hub never faces the internet directly.
 - [U] The hub has its own auth (see 0033). Web TLS is optional, from certificate and key files.
-- [C] The hub generates a self-signed certificate. Native clients pin it at pairing, and the pairing code confirms the fingerprint. So native ↔ hub traffic is always encrypted.
+- [C] The hub generates a self-signed certificate. Native clients pin it at pairing, and the pairing code confirms the fingerprint. So native ↔ hub traffic is always encrypted. — *pinning sentence superseded by [0037](0037-certificate-pinning-at-pairing.md): the user compares the fingerprint, and the code binds the pairing to it*
 - [C] Over plain HTTP, the web client falls back to WebGL2. HTTPS via a reverse proxy or Tailscale is the documented path to full speed.
 - [C] A browser over plain HTTP can't submit HA credentials.
 

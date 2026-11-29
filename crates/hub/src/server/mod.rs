@@ -9,10 +9,13 @@
 //! upgrade: axum's `ws` feature would pull a second tungstenite major (ADR 0031 addendum 9).
 
 mod http;
+pub mod listener;
+pub mod tls;
 
 pub use http::SECRET_HEADER;
+pub use listener::ConnInfo;
+pub use tls::HubCert;
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -131,6 +134,8 @@ pub struct ServerConfig {
     /// The content of `hub/cli.secret`: `POST /local/code` needs it in
     /// `X-Floorlight-Secret`, so only the hub's OS user can mint codes (plan D6).
     pub cli_secret: String,
+    /// The certificate for TLS on the same port; `None` serves plain HTTP only.
+    pub tls: Option<HubCert>,
 }
 
 #[derive(Clone)]
@@ -143,17 +148,22 @@ struct AppState {
 pub async fn serve(cfg: ServerConfig, hub: HubHandle) -> std::io::Result<()> {
     cfg.listener.set_nonblocking(true)?;
     let listener = tokio::net::TcpListener::from_std(cfg.listener)?;
+    let tls = match &cfg.tls {
+        Some(cert) => {
+            let config = cert
+                .server_config()
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
+            Some((tokio_rustls::TlsAcceptor::from(config), cert.fingerprint()))
+        }
+        None => None,
+    };
     let app = router(AppState {
         hub: hub.clone(),
         cli_secret: cfg.cli_secret.into(),
     });
     let closed = hub.tx.clone();
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(async move { closed.closed().await })
-    .await
+    listener::accept_loop(listener, tls, app, async move { closed.closed().await }).await;
+    Ok(())
 }
 
 fn router(state: AppState) -> Router {

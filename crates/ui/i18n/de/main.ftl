@@ -137,3 +137,4 @@ devices-days-ago = vor { $n } Tagen
 role-viewer = Betrachter
 role-controller = Bediener
 role-admin = Admin
+devices-fingerprint = Native Clients zeigen beim Koppeln diesen Zertifikats-Fingerabdruck; er muss übereinstimmen:

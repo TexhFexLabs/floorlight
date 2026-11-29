@@ -1,15 +1,14 @@
 //! Plain HTTP routes: `POST /pair` (native clients, postcard) and `POST /local/code`
 //! (the `floorlight hub pair` command on the hub machine).
 
-use std::net::SocketAddr;
-
+use axum::Extension;
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use floorlight_protocol::{PairRequest, decode, encode};
 
-use super::{AppState, HubEvent};
+use super::{AppState, ConnInfo, HubEvent};
 use crate::pairing::{PairError, ct_eq};
 use crate::roles;
 
@@ -20,12 +19,17 @@ pub const MAX_BODY: usize = 4096;
 pub const SECRET_HEADER: &str = "x-floorlight-secret";
 
 /// `POST /pair`: a postcard [`PairRequest`] → a postcard `PairResponse`.
-pub async fn pair(State(st): State<AppState>, body: Bytes) -> Response {
+pub async fn pair(
+    State(st): State<AppState>,
+    Extension(conn): Extension<ConnInfo>,
+    body: Bytes,
+) -> Response {
     let Ok(req) = decode::<PairRequest>(&body) else {
         return (StatusCode::BAD_REQUEST, "expected a pairing request").into_response();
     };
-    // plain HTTP has no certificate; TLS connections pass theirs (P3.1.3)
-    let cert_fp = [0; 32];
+    // the certificate this connection was served with (zeros over plain HTTP, where a
+    // fingerprint proof can never match)
+    let cert_fp = conn.cert_fp;
     let answer = st
         .hub
         .ask(|reply| HubEvent::Pair {
@@ -60,7 +64,7 @@ fn pair_error(e: PairError) -> Response {
 /// `POST /local/code?role=<role>` from loopback with the CLI secret → `"<code> <expires_ms>"`.
 pub async fn local_code(
     State(st): State<AppState>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Extension(conn): Extension<ConnInfo>,
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
@@ -69,7 +73,7 @@ pub async fn local_code(
         .map(|v| v.as_bytes())
         .unwrap_or_default();
     let secret_ok = !st.cli_secret.is_empty() && ct_eq(secret, st.cli_secret.as_bytes());
-    if !peer.ip().is_loopback() || !secret_ok {
+    if !conn.peer.ip().is_loopback() || !secret_ok {
         return (StatusCode::FORBIDDEN, "not allowed").into_response();
     }
     let role = uri

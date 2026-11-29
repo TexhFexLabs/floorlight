@@ -156,3 +156,19 @@ Decided by Claude on the owner's delegation. `axum` is listed in SPEC §14; this
 New in `Cargo.lock`: `axum`, `axum-core`, `hyper`, `hyper-util`, `http-body`, `http-body-util`, `httpdate`, `matchit`, `mime`, `sync_wrapper`, `tower`, `tower-layer`, `tower-service`. All are MIT or MIT/Apache-2.0.
 
 Rejected: axum with `ws` (two tungstenite majors in one binary); hyper alone without axum (the routes for pairing, the web assets and the health check would be hand-written; SPEC §14 names axum).
+
+## Addendum 10 (2026-11-29, P3.1.3) [C]
+Decided by Claude on the owner's delegation. `rcgen` was planned in addendum 1.
+
+| Crate | Used by | Why | Features |
+|---|---|---|---|
+| `rcgen` 0.14 (pinned `=0.14.10`) | `floorlight-hub`, feature `server` | the hub's self-signed ECDSA P-256 certificate, created on first start | `default-features = false`, `crypto`, `pem`, `ring` (no `aws-lc-rs`) |
+| `tokio-rustls` 0.26 (pinned `=0.26.6`, already in the tree through tokio-tungstenite) | `floorlight-hub`, feature `server` | the TLS side of the one-port listener (the first byte `0x16` selects TLS) | `default-features = false`, `ring`, `tls12` |
+| `rustls` 0.23 (already pinned) | `floorlight-hub`, feature `server` | server config and the client-side `PinnedVerifier` (ADR 0037) | `std`, `ring`, `tls12` |
+| `tower-service` 0.3 (pinned `=0.3.3`, already in the tree through axum) | `floorlight-hub`, feature `server` | calling the axum `Router` from the hub's own accept loop | none |
+
+The hub runs its own accept loop instead of `axum::serve`: every connection gets its own task that peeks the first byte, does the TLS handshake if needed (10 s timeout) and then serves HTTP/1.1 with upgrades through `hyper`. A slow client cannot hold up the accept loop. The axum `tokio` feature is therefore off again.
+
+New in `Cargo.lock` and compiled: `rcgen`, `pem`, `yasna`, `time`, `time-core`, `deranged`, `num-conv`, `powerfmt`, `base64`. `Cargo.lock` also lists `x509-parser` and its parsers (`asn1-rs`, `der-parser`, `nom`, `oid-registry`, …) because rcgen declares them as optional; they are not compiled. All are MIT or Apache-2.0.
+
+Rejected: `rcgen` with its default `aws_lc_rs` backend (see addendum 3); generating the certificate with the `openssl` command at runtime (not present on every hub; tests keep using it for user-certificate fixtures, addendum 5).

@@ -13,6 +13,7 @@ pub struct Registry {
     pairing: Pairing,
     store: DeviceStore,
     path: PathBuf,
+    fingerprint: Option<[u8; 32]>,
 }
 
 impl Registry {
@@ -22,7 +23,13 @@ impl Registry {
             pairing: Pairing::new(),
             store: DeviceStore::load(&path)?,
             path,
+            fingerprint: None,
         })
+    }
+
+    /// The hub certificate's fingerprint, sent along with every new code.
+    pub fn set_fingerprint(&mut self, fp: Option<[u8; 32]>) {
+        self.fingerprint = fp;
     }
 
     /// No device is paired yet (first start: issue an admin code).
@@ -93,6 +100,7 @@ impl Registry {
                         code: c.code,
                         role: c.role,
                         expires_ms: c.expires_ms,
+                        fingerprint: self.fingerprint,
                     },
                     None,
                 )

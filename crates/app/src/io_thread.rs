@@ -44,6 +44,8 @@ pub struct HubListen {
     pub registry: Registry,
     /// The content of `hub/cli.secret` (see `floorlight hub pair`).
     pub cli_secret: String,
+    /// TLS on the hub port; `None` serves plain HTTP only.
+    pub tls: Option<floorlight_hub::server::HubCert>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -224,10 +226,13 @@ impl Io {
         if let Some(hub) = hub {
             let (handle, rx) = server::channel();
             self.hub_rx = Some(rx);
-            self.registry = Some(hub.registry);
+            let mut registry = hub.registry;
+            registry.set_fingerprint(hub.tls.as_ref().map(|c| c.fingerprint()));
+            self.registry = Some(registry);
             let cfg = ServerConfig {
                 listener: hub.listener,
                 cli_secret: hub.cli_secret,
+                tls: hub.tls,
             };
             tokio::spawn(async move {
                 if let Err(e) = server::serve(cfg, handle).await {
