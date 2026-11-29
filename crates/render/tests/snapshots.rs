@@ -1,5 +1,9 @@
 //! Headless render snapshots of the example houses (P1.6.4).
 
+mod common;
+
+use std::sync::MutexGuard;
+
 use floorlight_house::{HouseGeometry, build_geometry, from_ron_str};
 use floorlight_render::offscreen::*;
 use floorlight_render::*;
@@ -8,7 +12,7 @@ use image::RgbaImage;
 
 const SIZE: (u32, u32) = (800, 600);
 
-fn render(name: &str) -> (GpuContext, RgbaImage) {
+fn render(name: &str) -> (MutexGuard<'static, GpuContext>, RgbaImage) {
     render_with(name, |_, _| {})
 }
 
@@ -16,14 +20,14 @@ fn render(name: &str) -> (GpuContext, RgbaImage) {
 fn render_with(
     name: &str,
     edit: impl FnOnce(&floorlight_house::House, &mut SceneObjects),
-) -> (GpuContext, RgbaImage) {
+) -> (MutexGuard<'static, GpuContext>, RgbaImage) {
     let path = format!(
         "{}/../../examples/houses/{name}.ron",
         env!("CARGO_MANIFEST_DIR")
     );
     let house = from_ron_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let geo = build_geometry(&house).unwrap();
-    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let gpu = common::gpu();
     let palette = Palette::blueprint_dark_placeholder();
     let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
     let mut objects = object_instances(&house, &palette);
@@ -184,7 +188,7 @@ fn cutaway_four_angles() {
     );
     let house = from_ron_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let geo = build_geometry(&house).unwrap();
-    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let gpu = common::gpu();
     let palette = Palette::blueprint_dark_placeholder();
     let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
     r.set_house(&gpu, &geo, &object_instances(&house, &palette));
@@ -237,7 +241,7 @@ fn floor_views() {
     let house = from_ron_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert!(house.floors.len() >= 2);
     let geo = build_geometry(&house).unwrap();
-    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let gpu = common::gpu();
     let palette = Palette::blueprint_dark_placeholder();
     let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
     r.set_house(&gpu, &geo, &object_instances(&house, &palette));
