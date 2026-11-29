@@ -91,6 +91,7 @@ impl HistoryHost {
         now_ms: u64,
         now_unix_s: i64,
     ) {
+        self.store.set_now(now_unix_s as f64);
         self.source.on_diffs(diffs);
         feed(&mut self.source, &mut self.store, now_ms, &mut self.scratch);
         if snapshot_complete {
@@ -130,6 +131,40 @@ mod tests {
         h.answer(&[e(id)])
             .first()
             .map_or(0, |s| s.buckets.iter().filter(|b| !b[1].is_nan()).count())
+    }
+
+    /// Review C1: a quiet sensor first in the snapshot must not freeze the others.
+    #[test]
+    fn quiet_snapshot_entity_does_not_freeze_live_series() {
+        use floorlight_protocol::{EntityDiff, EntityState};
+        let now: i64 = 1_795_953_600;
+        let add = |id: &str, t: f64| EntityDiff::Add {
+            id: e(id),
+            state: EntityState {
+                state: "5".into(),
+                attributes: vec![],
+                last_changed: t,
+                last_updated: t,
+            },
+        };
+        let mut h = HistoryHost::new();
+        h.bind(vec![e("sensor.quiet"), e("sensor.cpu")]);
+        h.on_ha(
+            &[
+                add("sensor.quiet", now as f64 - 5.0 * 3600.0),
+                add("sensor.cpu", now as f64),
+            ],
+            false,
+            0,
+            now,
+        );
+        for m in 1..=30i64 {
+            let t = now + m * 60;
+            h.on_ha(&[add("sensor.cpu", t as f64)], false, 0, t);
+        }
+        let s = &h.answer(&[e("sensor.cpu")])[0];
+        assert_eq!(s.end_minute, ((now + 1800) / 60) as u32);
+        assert_eq!(filled(&h, "sensor.cpu"), 31);
     }
 
     #[test]

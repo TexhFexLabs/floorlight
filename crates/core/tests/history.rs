@@ -45,12 +45,13 @@ fn ring_wraps_after_24h() {
 fn old_future_and_nan_samples() {
     let mut h = HistoryStore::new();
     let s = h.bind(&r("sensor.a")).unwrap();
+    h.set_now(T0);
     h.record(s, T0, 10.0);
     let rev = h.revision(s);
     // 25 h old: dropped
     h.record(s, T0 - 25.0 * 3600.0, 99.0);
     assert_eq!(h.revision(s), rev);
-    // +1 h (clock skew): clamped to the newest minute
+    // +1 h (clock skew): clamped to the wall clock's minute
     h.record(s, T0 + 3600.0, 20.0);
     let b = newest(&h, s);
     assert_eq!(h.buckets(s).0, (T0 / 60.0) as u32);
@@ -150,4 +151,64 @@ fn replica_mirror_follows_deltas() {
         rep.history().series(&r("sensor.a")).is_none(),
         "a new session asks again"
     );
+}
+
+// Review C1: the future clamp follows the caller's wall clock, never a sample.
+
+#[test]
+fn sparse_sensor_keeps_its_minutes() {
+    let mut h = HistoryStore::new();
+    let s = h.bind(&r("sensor.a")).unwrap();
+    for i in 0..12 {
+        let t = T0 + f64::from(i) * 300.0;
+        h.set_now(t);
+        h.record(s, t, i as f32);
+    }
+    let filled = h.buckets(s).1.filter(|b| !b.is_empty()).count();
+    assert_eq!(filled, 12);
+    assert_eq!(h.buckets(s).0, ((T0 + 11.0 * 300.0) / 60.0) as u32);
+}
+
+#[test]
+fn snapshot_order_does_not_freeze() {
+    let mut h = HistoryStore::new();
+    let quiet = h.bind(&r("sensor.quiet")).unwrap();
+    let cpu = h.bind(&r("sensor.cpu")).unwrap();
+    h.set_now(T0);
+    h.record(quiet, T0 - 5.0 * 3600.0, 1.0);
+    h.record(cpu, T0, 2.0);
+    assert_eq!(h.buckets(cpu).0, (T0 / 60.0) as u32);
+    for m in 1..=30 {
+        let t = T0 + f64::from(m) * 60.0;
+        h.set_now(t);
+        h.record(cpu, t, m as f32);
+    }
+    assert_eq!(h.buckets(cpu).0, ((T0 + 1800.0) / 60.0) as u32);
+    assert_eq!(h.buckets(cpu).1.filter(|b| !b.is_empty()).count(), 31);
+}
+
+#[test]
+fn gap_after_reconnect() {
+    let mut h = HistoryStore::new();
+    let s = h.bind(&r("sensor.a")).unwrap();
+    h.set_now(T0);
+    h.record(s, T0, 1.0);
+    let t = T0 + 600.0;
+    h.set_now(t);
+    h.record(s, t, 2.0);
+    h.record(s, t + 60.0, 3.0);
+    assert_eq!(h.buckets(s).0, ((t + 60.0) / 60.0) as u32);
+    assert_eq!(newest(&h, s).avg, 3.0);
+}
+
+#[test]
+fn skew_is_clamped_to_now() {
+    let mut h = HistoryStore::new();
+    let s = h.bind(&r("sensor.a")).unwrap();
+    h.set_now(T0);
+    h.record(s, T0 + 3600.0, 5.0);
+    assert_eq!(h.buckets(s).0, (T0 / 60.0) as u32);
+    // within the slack: kept as is
+    h.record(s, T0 + 90.0, 6.0);
+    assert_eq!(h.buckets(s).0, ((T0 + 90.0) / 60.0) as u32);
 }
