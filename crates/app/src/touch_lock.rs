@@ -119,20 +119,55 @@ impl FromStr for PinHash {
     }
 }
 
+/// Wrong PINs in a row before the pad waits.
+pub const MAX_ATTEMPTS: u32 = 5;
+/// How long the pad waits after too many wrong PINs.
+pub const BACKOFF_MS: u64 = 60_000;
+
+/// The result of a PIN entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unlock {
+    Ok,
+    Wrong,
+    /// Too many wrong PINs: try again at this time.
+    Wait {
+        until_ms: u64,
+    },
+}
+
 /// Whether the touch editor is unlocked, and until when.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TouchLock {
     last_input_ms: Option<u64>,
+    wrong: u32,
+    blocked_until_ms: u64,
 }
 
 impl TouchLock {
     /// Unlocks with the right PIN; returns whether it did.
     pub fn unlock(&mut self, hash: &PinHash, pin: &str, now_ms: u64) -> bool {
-        let ok = hash.verify(pin);
-        if ok {
-            self.last_input_ms = Some(now_ms);
+        self.try_unlock(hash, pin, now_ms) == Unlock::Ok
+    }
+
+    /// Checks a PIN; after [`MAX_ATTEMPTS`] wrong ones every entry waits [`BACKOFF_MS`]
+    /// from the last wrong one.
+    pub fn try_unlock(&mut self, hash: &PinHash, pin: &str, now_ms: u64) -> Unlock {
+        if now_ms < self.blocked_until_ms {
+            return Unlock::Wait {
+                until_ms: self.blocked_until_ms,
+            };
         }
-        ok
+        if hash.verify(pin) {
+            self.wrong = 0;
+            self.last_input_ms = Some(now_ms);
+            return Unlock::Ok;
+        }
+        self.wrong += 1;
+        if self.wrong >= MAX_ATTEMPTS {
+            self.wrong = 0;
+            self.blocked_until_ms = now_ms + BACKOFF_MS;
+        }
+        Unlock::Wrong
     }
 
     /// Any input while unlocked keeps it unlocked.
@@ -220,5 +255,26 @@ mod tests {
         assert!(!lock.is_unlocked(180_000));
         lock.lock();
         assert_eq!(lock.next_lock_ms(), None);
+    }
+
+    /// Phase 2 review M2: after 5 wrong PINs the pad waits 60 s, so 10⁴ PINs cannot be
+    /// tried quickly.
+    #[test]
+    fn wrong_pins_back_off() {
+        let h = PinHash::new("2468").unwrap();
+        let mut lock = TouchLock::default();
+        for i in 0..MAX_ATTEMPTS {
+            assert_eq!(lock.try_unlock(&h, "0000", i as u64), Unlock::Wrong);
+        }
+        // even the right PIN waits now
+        assert_eq!(
+            lock.try_unlock(&h, "2468", 10),
+            Unlock::Wait {
+                until_ms: 4 + BACKOFF_MS
+            }
+        );
+        assert!(!lock.is_unlocked(10));
+        assert_eq!(lock.try_unlock(&h, "2468", 4 + BACKOFF_MS), Unlock::Ok);
+        assert!(lock.is_unlocked(4 + BACKOFF_MS));
     }
 }

@@ -583,6 +583,18 @@ impl EditCommand {
                 size,
             } => {
                 let o = object_mut(floor_mut(house, floor)?, id)?;
+                // an LED strip's polyline (floor coordinates) moves and turns with it
+                if !o.points.is_empty() {
+                    let (old_c, new_c) = (
+                        glam::Vec2::new(o.pos.0, o.pos.1),
+                        glam::Vec2::new(pos.0, pos.1),
+                    );
+                    let turn = glam::Mat2::from_angle((yaw - o.yaw).to_radians());
+                    for p in &mut o.points {
+                        let q = new_c + turn * (glam::Vec2::from(*p) - old_c);
+                        *p = (q.x, q.y);
+                    }
+                }
                 o.pos = *pos;
                 o.yaw = yaw.rem_euclid(360.0);
                 o.size = *size;

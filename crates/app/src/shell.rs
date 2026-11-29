@@ -808,21 +808,27 @@ impl Shell {
                     notice(&mut self.ui, "touch-pin-missing");
                 }
             }
-            TouchRequest::Submit(pin) => match stored() {
-                Some(hash) if self.touch_lock.unlock(&hash, &pin, now_ms) => {
-                    self.ui.pin_entry = None;
-                    let vp = Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32)
-                        / self.scale as f32;
-                    self.state.request_entities(&self.client);
-                    let mut e = Editor::new(&self.scene.house, vp);
-                    e.scope = floorlight_ui::editor::EditorScope::Touch;
-                    self.editor = Some(e);
+            TouchRequest::Submit(pin) => {
+                match stored().map(|h| self.touch_lock.try_unlock(&h, &pin, now_ms)) {
+                    Some(crate::touch_lock::Unlock::Wait { .. }) => {
+                        self.ui.pin_entry = Some(String::new());
+                        notice(&mut self.ui, "touch-pin-wait");
+                    }
+                    Some(crate::touch_lock::Unlock::Ok) => {
+                        self.ui.pin_entry = None;
+                        let vp = Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32)
+                            / self.scale as f32;
+                        self.state.request_entities(&self.client);
+                        let mut e = Editor::new(&self.scene.house, vp);
+                        e.scope = floorlight_ui::editor::EditorScope::Touch;
+                        self.editor = Some(e);
+                    }
+                    _ => {
+                        self.ui.pin_entry = Some(String::new());
+                        notice(&mut self.ui, "touch-pin-wrong");
+                    }
                 }
-                _ => {
-                    self.ui.pin_entry = Some(String::new());
-                    notice(&mut self.ui, "touch-pin-wrong");
-                }
-            },
+            }
             TouchRequest::CancelPad => self.ui.pin_entry = None,
             TouchRequest::SetPin(pin) => match PinHash::new(&pin) {
                 Ok(hash) => {

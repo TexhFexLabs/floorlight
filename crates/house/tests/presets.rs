@@ -212,3 +212,38 @@ fn new_object_ids_are_unique_across_floors() {
         "o1 is taken on the ground floor"
     );
 }
+
+/// Phase 2 review M1: moving or turning an LED strip moves its polyline with it.
+#[test]
+fn transforming_a_strip_moves_its_points() {
+    let mut h = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    let mut strip = new_object(&h, 0, ObjectKind::Lamp(LampKind::LedStrip), (1.0, 1.0));
+    strip.points = vec![(1.0, 1.0), (3.0, 1.0)];
+    let id = strip.id.clone();
+    let (pos, size) = (strip.pos, strip.size);
+    s.apply(
+        &mut h,
+        EditCommand::AddObject {
+            floor: FloorId::from("eg"),
+            object: strip,
+        },
+    )
+    .unwrap();
+    // move by (+1, +0.5) and turn by 90° around the object position
+    s.apply(
+        &mut h,
+        EditCommand::SetObjectTransform {
+            floor: FloorId::from("eg"),
+            id: id.clone(),
+            pos: (pos.0 + 1.0, pos.1 + 0.5, pos.2),
+            yaw: 90.0,
+            size,
+        },
+    )
+    .unwrap();
+    let o = h.floors[0].objects.iter().find(|o| o.id == id).unwrap();
+    let close = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4;
+    assert!(close(o.points[0], (2.0, 1.5)), "{:?}", o.points);
+    assert!(close(o.points[1], (2.0, 3.5)), "{:?}", o.points);
+}
