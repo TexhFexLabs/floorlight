@@ -288,10 +288,10 @@ fn patched(base: &EntityState, patch: &OptimisticPatch) -> EntityState {
     view
 }
 
-/// A toggle command for an on/off entity (`light.*`, `switch.*`), relative to the current
+/// A toggle command for any on/off entity (`{domain}.turn_on` / `turn_off`), relative to the current
 /// view, so a second tap while the first is pending toggles back.
 /// Returns `None` for unknown entities and states other than `on` / `off`.
-pub fn toggle_light(replica: &Replica, id: &EntityRef) -> Option<Command> {
+pub fn toggle(replica: &Replica, id: &EntityRef) -> Option<Command> {
     let (service, next) = match &*replica.view(id)?.state {
         "on" => ("turn_off", "off"),
         "off" => ("turn_on", "on"),
@@ -368,8 +368,8 @@ mod tests {
         out
     }
 
-    fn toggle(rep: &mut Replica, now: u64) -> CommandId {
-        let cmd = toggle_light(rep, &r("light.a")).unwrap();
+    fn send_toggle(rep: &mut Replica, now: u64) -> CommandId {
+        let cmd = super::toggle(rep, &r("light.a")).unwrap();
         match rep.command(cmd, now) {
             ClientMsg::Command { id, .. } => id,
             other => panic!("unexpected {other:?}"),
@@ -393,7 +393,7 @@ mod tests {
     fn optimistic_applies_immediately() {
         let mut rep = replica();
         let key = rep.key_of(&r("light.a")).unwrap();
-        toggle(&mut rep, 0);
+        send_toggle(&mut rep, 0);
         assert_eq!(view(&rep), "on");
         assert_eq!(dirty(&mut rep), vec![key]);
         assert!(rep.is_pending(key));
@@ -402,7 +402,7 @@ mod tests {
     #[test]
     fn command_message_carries_service() {
         let rep = replica();
-        let cmd = toggle_light(&rep, &r("light.a")).unwrap();
+        let cmd = toggle(&rep, &r("light.a")).unwrap();
         let Command::CallService {
             domain,
             service,
@@ -416,8 +416,8 @@ mod tests {
     #[test]
     fn command_ids_are_unique() {
         let mut rep = replica();
-        let a = toggle(&mut rep, 0);
-        let b = toggle(&mut rep, 0);
+        let a = send_toggle(&mut rep, 0);
+        let b = send_toggle(&mut rep, 0);
         assert_ne!(a, b);
     }
 
@@ -425,7 +425,7 @@ mod tests {
     fn confirm_keeps_view_and_not_dirty() {
         let mut rep = replica();
         let key = rep.key_of(&r("light.a")).unwrap();
-        toggle(&mut rep, 0);
+        send_toggle(&mut rep, 0);
         dirty(&mut rep);
         rep.apply(&delta("light.a", "on"), 100);
         assert_eq!(view(&rep), "on");
@@ -436,7 +436,7 @@ mod tests {
     #[test]
     fn ok_result_alone_keeps_overlay() {
         let mut rep = replica();
-        let id = toggle(&mut rep, 0);
+        let id = send_toggle(&mut rep, 0);
         dirty(&mut rep);
         rep.apply(
             &ServerMsg::CommandResult {
@@ -453,7 +453,7 @@ mod tests {
     fn error_reverts() {
         let mut rep = replica();
         let key = rep.key_of(&r("light.a")).unwrap();
-        let id = toggle(&mut rep, 0);
+        let id = send_toggle(&mut rep, 0);
         dirty(&mut rep);
         let err = CommandOutcome::Err {
             code: "home_assistant_error".into(),
@@ -467,7 +467,7 @@ mod tests {
     #[test]
     fn timeout_reverts_after_5000ms() {
         let mut rep = replica();
-        toggle(&mut rep, 1000);
+        send_toggle(&mut rep, 1000);
         dirty(&mut rep);
         rep.tick(1000 + COMMAND_TIMEOUT_MS - 1);
         assert_eq!(view(&rep), "on");
@@ -481,7 +481,7 @@ mod tests {
     fn foreign_change_takes_over() {
         let mut rep = replica();
         let key = rep.key_of(&r("light.a")).unwrap();
-        toggle(&mut rep, 0);
+        send_toggle(&mut rep, 0);
         dirty(&mut rep);
         rep.apply(&delta("light.a", "unavailable"), 10);
         assert_eq!(view(&rep), "unavailable");
@@ -493,7 +493,7 @@ mod tests {
     fn attribute_only_change_keeps_overlay() {
         let mut rep = replica();
         let key = rep.key_of(&r("light.a")).unwrap();
-        toggle(&mut rep, 0);
+        send_toggle(&mut rep, 0);
         dirty(&mut rep);
         rep.apply(
             &ServerMsg::EntityDelta(vec![EntityDiff::Change {
@@ -513,8 +513,8 @@ mod tests {
     #[test]
     fn double_tap_toggles_from_optimistic_state() {
         let mut rep = replica();
-        toggle(&mut rep, 0);
-        let second = toggle_light(&rep, &r("light.a")).unwrap();
+        send_toggle(&mut rep, 0);
+        let second = toggle(&rep, &r("light.a")).unwrap();
         let Command::CallService {
             service,
             optimistic,
@@ -530,8 +530,8 @@ mod tests {
     fn double_tap_confirmations_do_not_flicker() {
         let mut rep = replica();
         let key = rep.key_of(&r("light.a")).unwrap();
-        toggle(&mut rep, 0); // optimistic on
-        toggle(&mut rep, 10); // optimistic off
+        send_toggle(&mut rep, 0); // optimistic on
+        send_toggle(&mut rep, 10); // optimistic off
         dirty(&mut rep);
         // HA executes turn_on first: the intermediate "on" must not show.
         rep.apply(&delta("light.a", "on"), 100);
@@ -548,8 +548,8 @@ mod tests {
     #[test]
     fn superseded_command_error_keeps_newest_overlay() {
         let mut rep = replica();
-        let first = toggle(&mut rep, 0);
-        toggle(&mut rep, 10);
+        let first = send_toggle(&mut rep, 0);
+        send_toggle(&mut rep, 10);
         dirty(&mut rep);
         let err = CommandOutcome::Err {
             code: "e".into(),
@@ -572,7 +572,7 @@ mod tests {
     #[test]
     fn disconnect_reverts_pending() {
         let mut rep = replica();
-        toggle(&mut rep, 0);
+        send_toggle(&mut rep, 0);
         dirty(&mut rep);
         rep.apply(
             &ServerMsg::ConnectionState(ConnectionState::Reconnecting {
@@ -596,7 +596,7 @@ mod tests {
     fn resync_snapshot_reconciles_pending() {
         let mut rep = replica();
         let key = rep.key_of(&r("light.a")).unwrap();
-        toggle(&mut rep, 0);
+        send_toggle(&mut rep, 0);
         dirty(&mut rep);
         rep.apply(
             &ServerMsg::Snapshot {
@@ -615,7 +615,7 @@ mod tests {
     #[test]
     fn removed_entity_drops_overlay() {
         let mut rep = replica();
-        toggle(&mut rep, 0);
+        send_toggle(&mut rep, 0);
         rep.apply(
             &ServerMsg::EntityDelta(vec![EntityDiff::Remove { id: r("light.a") }]),
             10,
@@ -625,10 +625,29 @@ mod tests {
     }
 
     #[test]
+    fn toggle_uses_the_entity_domain() {
+        let mut rep = replica();
+        rep.apply(
+            &ServerMsg::EntityDelta(vec![EntityDiff::Add {
+                id: r("input_boolean.a"),
+                state: st("off"),
+            }]),
+            0,
+        );
+        let Some(Command::CallService {
+            domain, service, ..
+        }) = toggle(&rep, &r("input_boolean.a"))
+        else {
+            panic!("an on/off entity toggles");
+        };
+        assert_eq!((&*domain, &*service), ("input_boolean", "turn_on"));
+    }
+
+    #[test]
     fn toggle_unavailable_or_unknown_is_none() {
         let mut rep = replica();
         rep.apply(&delta("light.a", "unavailable"), 0);
-        assert!(toggle_light(&rep, &r("light.a")).is_none());
-        assert!(toggle_light(&rep, &r("light.missing")).is_none());
+        assert!(toggle(&rep, &r("light.a")).is_none());
+        assert!(toggle(&rep, &r("light.missing")).is_none());
     }
 }

@@ -2,11 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use floorlight_core::{ClientEnd, EntityKey, Replica, toggle_light};
-use floorlight_house::ObjectId;
-use floorlight_protocol::{AttrValue, EntityRef, EntityState, ServerMsg, attr};
-use floorlight_render::{BlockInstance, OrbitCamera, PickSet};
-use floorlight_ui::Gesture;
+use floorlight_core::{ClientEnd, EntityKey, Replica};
+use floorlight_house::{ObjectId, ObjectKind, PartRole};
+use floorlight_protocol::{EntityRef, ServerMsg};
+use floorlight_render::{BlockInstance, OrbitCamera, PickSet, SceneObjects, Tween};
+use floorlight_ui::{DeviceKind, DeviceRegistry, Gesture};
 use glam::Vec2;
 
 /// What the next frame needs.
@@ -14,6 +14,41 @@ use glam::Vec2;
 pub struct FrameNeeds {
     /// Request another frame right away (camera inertia, animations).
     pub keep_animating: bool,
+}
+
+/// What a gesture did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GestureOutcome {
+    /// Something visible changed: draw a frame.
+    pub redraw: bool,
+    /// Open the detail panel of this object (long press or right click).
+    pub open_panel: Option<ObjectId>,
+    /// Ask the user before running this object's tap (`DeviceKind::requires_confirmation`).
+    pub confirm: Option<ObjectId>,
+    /// A tap or long press hit a device while controls are disabled (disconnected): show
+    /// why.
+    pub blocked: bool,
+}
+
+impl GestureOutcome {
+    fn redraw(redraw: bool) -> Self {
+        Self {
+            redraw,
+            ..Self::default()
+        }
+    }
+
+    /// Combines the outcomes of several gestures handled in one batch.
+    pub fn merge(&mut self, other: Self) {
+        self.redraw |= other.redraw;
+        self.blocked |= other.blocked;
+        if other.open_panel.is_some() {
+            self.open_panel = other.open_panel;
+        }
+        if other.confirm.is_some() {
+            self.confirm = other.confirm;
+        }
+    }
 }
 
 pub struct AppState {
@@ -25,10 +60,14 @@ pub struct AppState {
     /// Bound entities whose view changed since the last frame.
     dirty: Vec<EntityKey>,
     scratch: Vec<EntityKey>,
-    /// Object → its instance slot and bound entity.
-    objects: HashMap<ObjectId, (u32, Option<EntityRef>)>,
-    /// Entity → the instance slots that show it.
-    slots_of: HashMap<EntityRef, Vec<u32>>,
+    pub registry: DeviceRegistry,
+    /// Every object of the house, in `SceneObjects` order.
+    bindings: Vec<ObjectBinding>,
+    binding_of: HashMap<ObjectId, usize>,
+    /// Door leaves and window sashes driven by contact sensors.
+    leaves: Vec<LeafBinding>,
+    /// Entity → what shows it.
+    slots_of: HashMap<EntityRef, Vec<Target>>,
     /// The instances as uploaded (emissive off), by slot.
     base: Vec<BlockInstance>,
     /// The entity behind each bound key seen so far, so a removed entity's instances can
@@ -36,39 +75,94 @@ pub struct AppState {
     entity_of_key: HashMap<EntityKey, EntityRef>,
 }
 
-/// Warm white for lamps without a colour, linear RGB.
-pub const WARM_WHITE: [f32; 3] = [1.0, 0.82, 0.48];
-
-fn srgb_to_linear(c: f64) -> f32 {
-    let c = (c / 255.0).clamp(0.0, 1.0);
-    (if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }) as f32
+/// One object of the scene: the instance slot and role of each part, and what it shows.
+#[derive(Debug)]
+struct ObjectBinding {
+    id: ObjectId,
+    parts: Vec<(u32, PartRole)>,
+    entity: Option<EntityRef>,
+    /// A valid explicit device kind id from the house file.
+    explicit: Option<&'static str>,
+    object: ObjectKind,
 }
 
-/// The emissive tint of a light: `rgb_color` (or warm white) while on, scaled by
-/// `brightness / 255`; transparent black otherwise.
-pub fn light_emissive(state: &EntityState) -> [f32; 4] {
-    if &*state.state != "on" {
-        return [0.0; 4];
-    }
-    let rgb = match attr(&state.attributes, "rgb_color") {
-        Some(AttrValue::List(c)) if c.len() == 3 => {
-            let ch = |i: usize| match c[i] {
-                AttrValue::Num(v) => srgb_to_linear(v),
-                _ => 1.0,
-            };
-            [ch(0), ch(1), ch(2)]
+/// Something an entity drives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    Object(usize),
+    Leaf(usize),
+}
+
+/// How long a door or window takes to swing (ease-out).
+pub const SWING_MS: u32 = 300;
+
+/// An animated opening leaf.
+#[derive(Debug)]
+struct LeafBinding {
+    pivot: floorlight_house::OpeningPivot,
+    slots: Vec<(u32, glam::Mat4)>,
+    /// The drawn open fraction while no tween runs.
+    open: f32,
+    tween: Option<Tween>,
+    /// The leaf has been placed once; until then a state is applied without animation.
+    placed: bool,
+}
+
+impl LeafBinding {
+    fn push_models(
+        &self,
+        open: f32,
+        base: &[BlockInstance],
+        changes: &mut Vec<(u32, BlockInstance)>,
+    ) {
+        let m = floorlight_house::leaf_model(&self.pivot, open);
+        for &(slot, part) in &self.slots {
+            if let Some(b) = base.get(slot as usize) {
+                changes.push((
+                    slot,
+                    BlockInstance {
+                        model: (m * part).to_cols_array_2d(),
+                        ..*b
+                    },
+                ));
+            }
         }
-        _ => WARM_WHITE,
-    };
-    let a = match attr(&state.attributes, "brightness") {
-        Some(AttrValue::Num(b)) => (*b / 255.0).clamp(0.0, 1.0) as f32,
-        _ => 1.0,
-    };
-    [rgb[0], rgb[1], rgb[2], a]
+    }
+
+    /// Heads for `target`: placed at once the first time, animated afterwards.
+    fn set_target(
+        &mut self,
+        target: f32,
+        now_ms: u64,
+        base: &[BlockInstance],
+        changes: &mut Vec<(u32, BlockInstance)>,
+    ) {
+        if !self.placed {
+            self.placed = true;
+            self.open = target;
+            self.push_models(target, base, changes);
+            return;
+        }
+        match &mut self.tween {
+            Some(t) if t.to != target => t.retarget(target, now_ms),
+            Some(_) => {}
+            None if self.open != target => {
+                self.tween = Some(Tween::new(self.open, target, now_ms, SWING_MS));
+            }
+            None => {}
+        }
+    }
+}
+
+impl ObjectBinding {
+    /// The parts a visual applies to: the emitters, or every part if there are none.
+    fn lit_parts(&self) -> impl Iterator<Item = u32> + '_ {
+        let has_emitter = self.parts.iter().any(|(_, r)| *r == PartRole::Emitter);
+        self.parts
+            .iter()
+            .filter(move |(_, r)| !has_emitter || *r == PartRole::Emitter)
+            .map(|(slot, _)| *slot)
+    }
 }
 
 impl AppState {
@@ -80,7 +174,10 @@ impl AppState {
             bound: HashSet::new(),
             dirty: Vec::new(),
             scratch: Vec::new(),
-            objects: HashMap::new(),
+            registry: DeviceRegistry::builtin(),
+            bindings: Vec::new(),
+            binding_of: HashMap::new(),
+            leaves: Vec::new(),
             slots_of: HashMap::new(),
             base: Vec::new(),
             entity_of_key: HashMap::new(),
@@ -88,34 +185,61 @@ impl AppState {
     }
 
     /// Takes the uploaded instances (slot = index, as `Renderer::set_house` assigns them),
-    /// builds the pick set and binds every object's entity.
-    pub fn set_scene(
-        &mut self,
-        house: &floorlight_house::House,
-        instances: &[(ObjectId, BlockInstance)],
-    ) {
-        self.base = instances.iter().map(|(_, i)| *i).collect();
-        self.objects.clear();
+    /// builds the pick set (one entry per part) and binds every object's entity.
+    pub fn set_scene(&mut self, house: &floorlight_house::House, scene: &SceneObjects) {
+        self.base.clone_from(&scene.instances);
+        self.bindings.clear();
+        self.binding_of.clear();
+        self.leaves.clear();
         self.slots_of.clear();
-        let entity_of: HashMap<&ObjectId, EntityRef> = house
+        let object_of: HashMap<&ObjectId, &floorlight_house::Object> = house
             .floors
             .iter()
             .flat_map(|f| f.objects.iter())
-            .filter_map(|o| o.entity.as_ref().map(|e| (&o.id, e.to_ref())))
+            .map(|o| (&o.id, o))
             .collect();
-        for (slot, (id, _)) in instances.iter().enumerate() {
-            let slot = slot as u32;
-            let entity = entity_of.get(id).cloned();
+        for (id, parts) in &scene.objects {
+            let Some(o) = object_of.get(id) else {
+                continue;
+            };
+            let entity = o.entity.as_ref().map(floorlight_house::Entity::to_ref);
+            let explicit = o.device.as_deref().and_then(|d| {
+                let kind = self.registry.by_id(d).map(DeviceKind::id);
+                if kind.is_none() {
+                    tracing::warn!(object = %id, device = d, "unknown device kind, resolving by entity");
+                }
+                kind
+            });
+            let index = self.bindings.len();
             if let Some(e) = &entity {
-                self.slots_of.entry(e.clone()).or_default().push(slot);
+                self.slots_of
+                    .entry(e.clone())
+                    .or_default()
+                    .push(Target::Object(index));
             }
-            self.objects.insert(id.clone(), (slot, entity));
+            self.binding_of.insert(id.clone(), index);
+            self.bindings.push(ObjectBinding {
+                id: id.clone(),
+                parts: parts.clone(),
+                entity,
+                explicit,
+                object: o.kind.clone(),
+            });
         }
-        let picks: Vec<_> = instances
-            .iter()
-            .map(|(id, i)| (id.clone(), glam::Mat4::from_cols_array_2d(&i.model)))
-            .collect();
-        self.picks.set(&picks);
+        for leaf in &scene.leaves {
+            self.slots_of
+                .entry(leaf.contact.to_ref())
+                .or_default()
+                .push(Target::Leaf(self.leaves.len()));
+            self.leaves.push(LeafBinding {
+                pivot: leaf.pivot.clone(),
+                slots: leaf.slots.clone(),
+                open: 0.0,
+                tween: None,
+                placed: false,
+            });
+        }
+        self.picks.set(&scene.picks);
         self.bind_entities(self.slots_of.keys().cloned().collect::<Vec<_>>());
         // anything already known must show up in the first frame
         for e in self.slots_of.keys() {
@@ -129,9 +253,24 @@ impl AppState {
 
     /// The entity bound to the object under `px`, if any.
     pub fn entity_at(&self, px: Vec2, viewport: Vec2) -> Option<&EntityRef> {
+        let b = self.binding_at(px, viewport)?;
+        self.bindings[b].entity.as_ref()
+    }
+
+    fn binding_at(&self, px: Vec2, viewport: Vec2) -> Option<usize> {
         let ray = self.camera.ray(px, viewport);
         let (id, _) = self.picks.pick(&ray)?;
-        self.objects.get(id)?.1.as_ref()
+        self.binding_of.get(id).copied()
+    }
+
+    /// The device kind that currently applies to a binding, if its entity has a view.
+    fn kind_of(&self, b: &ObjectBinding) -> Option<&dyn DeviceKind> {
+        let id = b.entity.as_ref()?;
+        let view = self.replica.view(id)?;
+        Some(
+            self.registry
+                .resolve(b.explicit, id.domain(), view, &b.object),
+        )
     }
 
     /// Declares the entities the house shows. Changes to any other entity never trigger a
@@ -203,30 +342,125 @@ impl AppState {
         &self.dirty
     }
 
-    /// Applies a camera gesture. Returns `true` when a redraw is needed.
-    pub fn on_gesture(&mut self, g: Gesture, viewport: Vec2, end: &ClientEnd, now_ms: u64) -> bool {
+    /// Applies a gesture: camera moves, taps, and requests to open a panel.
+    pub fn on_gesture(
+        &mut self,
+        g: Gesture,
+        viewport: Vec2,
+        end: &ClientEnd,
+        now_ms: u64,
+    ) -> GestureOutcome {
         match g {
             Gesture::Orbit(d) => self.camera.orbit(d.x, d.y),
             Gesture::Pan(d) => self.camera.pan(d.x, d.y, viewport),
             Gesture::Zoom { factor, center } => self.camera.zoom(factor, center, viewport),
             Gesture::Release => self.camera.release(),
+            Gesture::Tap(px) | Gesture::LongPress(px) if !self.controls_enabled() => {
+                return GestureOutcome {
+                    blocked: self
+                        .binding_at(px, viewport)
+                        .is_some_and(|b| self.bindings[b].entity.is_some()),
+                    ..GestureOutcome::default()
+                };
+            }
             Gesture::Tap(px) => return self.tap(px, viewport, end, now_ms),
-            // room focus (P2.3.3) and the detail panel (P2.1.4) come later
-            Gesture::DoubleTap(_) | Gesture::LongPress(_) => return false,
+            Gesture::LongPress(px) => {
+                return GestureOutcome {
+                    open_panel: self
+                        .binding_at(px, viewport)
+                        .filter(|&b| self.bindings[b].entity.is_some())
+                        .map(|b| self.bindings[b].id.clone()),
+                    ..GestureOutcome::default()
+                };
+            }
+            // room focus comes with P2.3.3
+            Gesture::DoubleTap(_) => return GestureOutcome::default(),
         }
-        true
+        GestureOutcome::redraw(true)
     }
 
-    /// A tap toggles the on/off entity under it: the optimistic state is in the replica at
-    /// once (so the next frame shows it), the command goes to the core. Returns `true` if
-    /// something changed.
-    fn tap(&mut self, px: Vec2, viewport: Vec2, end: &ClientEnd, now_ms: u64) -> bool {
-        let Some(entity) = self.entity_at(px, viewport).cloned() else {
+    /// A tap runs the device kind's tap command under it: the optimistic state is in the
+    /// replica at once (so the next frame shows it), the command goes to the core. A kind
+    /// that requires confirmation gets a `confirm` request instead.
+    fn tap(&mut self, px: Vec2, viewport: Vec2, end: &ClientEnd, now_ms: u64) -> GestureOutcome {
+        let Some(b) = self.binding_at(px, viewport) else {
+            return GestureOutcome::default();
+        };
+        let binding = &self.bindings[b];
+        let (Some(kind), Some(entity)) = (self.kind_of(binding), binding.entity.as_ref()) else {
+            return GestureOutcome::default();
+        };
+        if self
+            .replica
+            .view(entity)
+            .is_some_and(|v| kind.requires_confirmation(v))
+        {
+            return GestureOutcome {
+                confirm: Some(binding.id.clone()),
+                ..GestureOutcome::default()
+            };
+        }
+        GestureOutcome::redraw(self.run_tap(b, end, now_ms))
+    }
+
+    /// Runs an object's tap after the user confirmed it. Returns `true` if a command went
+    /// out (and a frame is needed).
+    pub fn confirm_tap(&mut self, object: &ObjectId, end: &ClientEnd, now_ms: u64) -> bool {
+        match self.binding_of.get(object) {
+            Some(&b) => self.run_tap(b, end, now_ms),
+            None => false,
+        }
+    }
+
+    fn run_tap(&mut self, b: usize, end: &ClientEnd, now_ms: u64) -> bool {
+        let binding = &self.bindings[b];
+        let (Some(kind), Some(entity)) = (self.kind_of(binding), binding.entity.as_ref()) else {
             return false;
         };
-        let Some(cmd) = toggle_light(&self.replica, &entity) else {
+        let Some(cmd) = kind.on_tap(&self.replica, entity) else {
             return false;
         };
+        self.send_command(cmd, end, now_ms)
+    }
+
+    /// What an object's detail panel shows: its entity, the current view and the kind
+    /// that applies. `None` for objects without an entity or with an unknown entity.
+    pub fn panel_target(
+        &self,
+        object: &ObjectId,
+    ) -> Option<(
+        &EntityRef,
+        &floorlight_protocol::EntityState,
+        &dyn DeviceKind,
+    )> {
+        let b = &self.bindings[*self.binding_of.get(object)?];
+        let id = b.entity.as_ref()?;
+        let view = self.replica.view(id)?;
+        Some((
+            id,
+            view,
+            self.registry
+                .resolve(b.explicit, id.domain(), view, &b.object),
+        ))
+    }
+
+    /// Taps, panels and commands work only while connected (SPEC §9: no command queue).
+    pub fn controls_enabled(&self) -> bool {
+        self.replica.connection() == floorlight_protocol::ConnectionState::Connected
+    }
+
+    /// Sends a command: the optimistic state is in the replica at once (so the next frame
+    /// shows it), the command goes to the core. Returns `true` (a frame is needed); `false`
+    /// and nothing is sent while disconnected.
+    pub fn send_command(
+        &mut self,
+        cmd: floorlight_protocol::Command,
+        end: &ClientEnd,
+        now_ms: u64,
+    ) -> bool {
+        if !self.controls_enabled() {
+            return false;
+        }
         let msg = self.replica.command(cmd, now_ms);
         if let Err(e) = end.send(msg) {
             // the optimistic state reverts on the timeout
@@ -252,26 +486,70 @@ impl AppState {
             let Some(id) = self.replica.id_of(key).or(self.entity_of_key.get(&key)) else {
                 continue;
             };
-            let Some(slots) = self.slots_of.get(id) else {
+            let Some(bindings) = self.slots_of.get(id) else {
                 continue;
             };
-            let emissive = match self.replica.view_by_key(key) {
-                Some(view) if id.domain() == "light" || id.domain() == "switch" => {
-                    light_emissive(view)
+            let view = self.replica.view_by_key(key);
+            for &target in bindings {
+                let bi = match target {
+                    Target::Object(bi) => bi,
+                    Target::Leaf(li) => {
+                        // an opening contact is a contact whatever its device class
+                        let open = match (view, self.registry.by_id("contact")) {
+                            (Some(v), Some(k)) => k.visual(v).open,
+                            _ => 0.0,
+                        };
+                        self.leaves[li].set_target(open, now_ms, &self.base, changes);
+                        continue;
+                    }
+                };
+                let b = &self.bindings[bi];
+                // removed: back to the uploaded look
+                let visual = view
+                    .map(|v| {
+                        self.registry
+                            .resolve(b.explicit, id.domain(), v, &b.object)
+                            .visual(v)
+                    })
+                    .unwrap_or_default();
+                for slot in b.lit_parts() {
+                    let Some(base) = self.base.get(slot as usize) else {
+                        continue;
+                    };
+                    let color = if visual.color[3] > 0.0 {
+                        visual.color
+                    } else {
+                        base.color
+                    };
+                    changes.push((
+                        slot,
+                        BlockInstance {
+                            color,
+                            emissive: visual.emissive,
+                            ..*base
+                        },
+                    ));
                 }
-                // removed (or not a light): back to the uploaded look
-                _ => [0.0; 4],
+            }
+        }
+        let mut animating = false;
+        for leaf in &mut self.leaves {
+            let Some(t) = leaf.tween else {
+                continue;
             };
-            for &slot in slots {
-                if let Some(base) = self.base.get(slot as usize) {
-                    changes.push((slot, BlockInstance { emissive, ..*base }));
-                }
+            let open = t.value(now_ms);
+            leaf.push_models(open, &self.base, changes);
+            if t.done(now_ms) {
+                leaf.open = t.to;
+                leaf.tween = None;
+            } else {
+                animating = true;
             }
         }
         self.dirty.clear();
         changes.sort_unstable_by_key(|(slot, _)| *slot);
         FrameNeeds {
-            keep_animating: self.camera.update(dt_ms),
+            keep_animating: self.camera.update(dt_ms) | animating,
         }
     }
 }
@@ -496,43 +774,23 @@ mod tests {
     #[test]
     fn camera_gestures_redraw_and_taps_do_not_yet() {
         let (mut app, _s, c) = setup();
-        assert!(app.on_gesture(
-            Gesture::Zoom {
-                factor: 1.2,
-                center: VP * 0.5
-            },
-            VP,
-            &c,
-            0
-        ));
-        assert!(app.on_gesture(Gesture::Pan(Vec2::new(5.0, 0.0)), VP, &c, 0));
-        assert!(!app.on_gesture(Gesture::Tap(VP * 0.5), VP, &c, 0));
-    }
-
-    #[test]
-    fn emissive_follows_state_colour_and_brightness() {
-        let on = |attrs: floorlight_protocol::Attributes| EntityState {
-            state: "on".into(),
-            attributes: attrs,
-            last_changed: 0.0,
-            last_updated: 0.0,
-        };
-        let mut off = on(vec![]);
-        off.state = "off".into();
-        assert_eq!(light_emissive(&off), [0.0; 4]);
-        assert_eq!(light_emissive(&on(vec![])), [1.0, 0.82, 0.48, 1.0]);
-        let red = on(vec![
-            ("brightness".into(), AttrValue::Num(127.5)),
-            (
-                "rgb_color".into(),
-                AttrValue::List(vec![
-                    AttrValue::Num(255.0),
-                    AttrValue::Num(0.0),
-                    AttrValue::Num(0.0),
-                ]),
-            ),
-        ]);
-        assert_eq!(light_emissive(&red), [1.0, 0.0, 0.0, 0.5]);
+        assert!(
+            app.on_gesture(
+                Gesture::Zoom {
+                    factor: 1.2,
+                    center: VP * 0.5
+                },
+                VP,
+                &c,
+                0
+            )
+            .redraw
+        );
+        assert!(
+            app.on_gesture(Gesture::Pan(Vec2::new(5.0, 0.0)), VP, &c, 0)
+                .redraw
+        );
+        assert!(!app.on_gesture(Gesture::Tap(VP * 0.5), VP, &c, 0).redraw);
     }
 
     fn minimal_scene() -> (AppState, ServerEnd, ClientEnd, floorlight_house::House) {
@@ -572,7 +830,7 @@ mod tests {
             app.entity_at(px, VP),
             Some(&EntityRef::new(SourceId(0), "light.demo"))
         );
-        assert!(app.on_gesture(Gesture::Tap(px), VP, &c, 10));
+        assert!(app.on_gesture(Gesture::Tap(px), VP, &c, 10).redraw);
         assert!(matches!(
             s.try_recv(),
             Some(floorlight_protocol::ClientMsg::Command { .. })
@@ -587,6 +845,228 @@ mod tests {
     }
 
     #[test]
+    fn object_owns_a_part_range() {
+        let (mut app, _s, _c) = setup();
+        let mut house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let lamp = house.floors[0]
+            .objects
+            .iter_mut()
+            .find(|o| o.id.as_str() == "lamp1")
+            .unwrap();
+        lamp.kind = floorlight_house::ObjectKind::Lamp(floorlight_house::LampKind::Generic);
+        app.camera = OrbitCamera::framing(house_bounds(&house).unwrap());
+        let objects = floorlight_render::object_instances(
+            &house,
+            &floorlight_render::Palette::blueprint_dark_placeholder(),
+        );
+        let parts = objects.slots_of(&ObjectId::from("lamp1")).unwrap();
+        assert_eq!(parts.len(), 2, "body + emitter");
+        app.set_scene(&house, &objects);
+        // both parts pick to the lamp's entity
+        for &(slot, _) in parts {
+            let model = glam::Mat4::from_cols_array_2d(&objects.instances[slot as usize].model);
+            let px = crate::bench::project(
+                app.camera.view_proj(VP),
+                model.transform_point3(glam::Vec3::ZERO),
+                VP,
+            )
+            .unwrap();
+            assert_eq!(
+                app.entity_at(px, VP),
+                Some(&EntityRef::new(SourceId(0), "light.demo")),
+                "slot {slot}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_whole_object_box_is_tappable() {
+        let (app, _s, _c, house) = minimal_scene();
+        // a point inside the floor lamp's box but beside its thin stand (lamp1: pos
+        // (4.2, 3.2), size 0.3 × 0.3 × 1.6)
+        let side = glam::Vec3::new(4.2 + 0.12, 3.2 - 0.12, 0.5);
+        let px = crate::bench::project(app.camera.view_proj(VP), side, VP).unwrap();
+        assert_eq!(
+            app.entity_at(px, VP),
+            Some(&EntityRef::new(SourceId(0), "light.demo"))
+        );
+        let _ = house;
+    }
+
+    fn devices_scene(
+        front_door: &str,
+    ) -> (
+        AppState,
+        ServerEnd,
+        ClientEnd,
+        floorlight_render::SceneObjects,
+    ) {
+        let (mut app, s, c) = setup();
+        let house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/devices.ron"))
+                .unwrap();
+        let objects = floorlight_render::object_instances(
+            &house,
+            &floorlight_render::Palette::blueprint_dark_placeholder(),
+        );
+        app.set_scene(&house, &objects);
+        let mut door = state("binary_sensor.front_door", front_door);
+        door.1.attributes = vec![(
+            "device_class".into(),
+            floorlight_protocol::AttrValue::Str("door".into()),
+        )];
+        s.send(ServerMsg::ConnectionState(ConnectionState::Connected))
+            .unwrap();
+        s.send(ServerMsg::Snapshot {
+            entities: vec![door],
+        })
+        .unwrap();
+        app.on_server_msgs(&c, 0);
+        (app, s, c, objects)
+    }
+
+    /// The front door leaf's model after the frame's changes.
+    fn leaf_of(
+        objects: &floorlight_render::SceneObjects,
+        changes: &[(u32, BlockInstance)],
+    ) -> Option<glam::Mat4> {
+        let leaf = objects
+            .leaves
+            .iter()
+            .find(|l| l.id.as_str() == "d1")
+            .unwrap();
+        let slot = leaf.slots[0].0;
+        changes
+            .iter()
+            .find(|(s, _)| *s == slot)
+            .map(|(_, i)| glam::Mat4::from_cols_array_2d(&i.model))
+    }
+
+    fn front_door_pivot(
+        objects: &floorlight_render::SceneObjects,
+    ) -> floorlight_house::OpeningPivot {
+        objects
+            .leaves
+            .iter()
+            .find(|l| l.id.as_str() == "d1")
+            .unwrap()
+            .pivot
+            .clone()
+    }
+
+    fn near(a: glam::Mat4, b: glam::Mat4) -> bool {
+        a.abs_diff_eq(b, 1e-4)
+    }
+
+    #[test]
+    fn contact_known_at_startup_does_not_animate() {
+        let (mut app, _s, _c, objects) = devices_scene("on");
+        let mut changes = Vec::new();
+        let needs = app.frame(0, 16.0, &mut changes);
+        assert!(!needs.keep_animating);
+        let open = floorlight_house::leaf_model(&front_door_pivot(&objects), 1.0);
+        assert!(near(leaf_of(&objects, &changes).unwrap(), open));
+    }
+
+    #[test]
+    fn contact_flip_animates_then_stops() {
+        let (mut app, s, c, objects) = devices_scene("off");
+        let mut changes = Vec::new();
+        app.frame(0, 16.0, &mut changes);
+        s.send(change("binary_sensor.front_door", "on")).unwrap();
+        assert!(app.on_server_msgs(&c, 1000), "a contact flip needs a frame");
+        let mut running = Vec::new();
+        for t in [1000, 1100, 1200, 1300] {
+            changes.clear();
+            running.push(app.frame(t, 16.0, &mut changes).keep_animating);
+            assert!(
+                leaf_of(&objects, &changes).is_some(),
+                "the leaf moves at {t}"
+            );
+        }
+        assert_eq!(running, [true, true, true, false]);
+        let open = floorlight_house::leaf_model(&front_door_pivot(&objects), 1.0);
+        assert!(near(leaf_of(&objects, &changes).unwrap(), open));
+        changes.clear();
+        assert!(!app.frame(1316, 16.0, &mut changes).keep_animating);
+        assert!(changes.is_empty(), "idle after the swing");
+    }
+
+    #[test]
+    fn panel_commands_go_out_optimistically() {
+        let (mut app, s, c, _house) = minimal_scene();
+        let lamp = ObjectId::from("lamp1");
+        let (id, state, kind) = app.panel_target(&lamp).expect("the lamp has a panel");
+        assert_eq!(id, &EntityRef::new(SourceId(0), "light.demo"));
+        assert_eq!(&*state.state, "off");
+        assert_eq!(kind.id(), "light");
+        let id = id.clone();
+        assert!(
+            app.panel_target(&ObjectId::from("sofa")).is_none(),
+            "no entity, no panel"
+        );
+        let cmd = floorlight_ui::devices::light_command(
+            &id,
+            floorlight_ui::devices::LightChange::BrightnessPct(50.0),
+        );
+        assert!(app.send_command(cmd, &c, 20));
+        assert!(matches!(
+            s.try_recv(),
+            Some(floorlight_protocol::ClientMsg::Command { .. })
+        ));
+        let mut changes = Vec::new();
+        app.frame(21, 16.0, &mut changes);
+        assert_eq!(
+            changes.len(),
+            1,
+            "the optimistic brightness is drawn at once"
+        );
+        assert!((changes[0].1.emissive[3] - 128.0 / 255.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn disconnected_taps_and_panels_are_blocked() {
+        let (mut app, s, c, house) = minimal_scene();
+        let px = lamp_px(&app, &house);
+        assert!(app.controls_enabled());
+        s.send(ServerMsg::ConnectionState(ConnectionState::Reconnecting {
+            attempt: 1,
+            retry_in_ms: 1000,
+        }))
+        .unwrap();
+        assert!(app.on_server_msgs(&c, 5), "the banner needs a frame");
+        assert!(!app.controls_enabled());
+        let tap = app.on_gesture(Gesture::Tap(px), VP, &c, 10);
+        assert!(tap.blocked && !tap.redraw);
+        assert!(s.try_recv().is_none(), "no command while disconnected");
+        let press = app.on_gesture(Gesture::LongPress(px), VP, &c, 10);
+        assert!(press.blocked);
+        assert_eq!(press.open_panel, None);
+        // the camera still moves
+        assert!(
+            app.on_gesture(Gesture::Orbit(Vec2::new(3.0, 0.0)), VP, &c, 11)
+                .redraw
+        );
+        // a tap on empty space is not "blocked" (nothing would have happened anyway)
+        assert!(
+            !app.on_gesture(Gesture::Tap(Vec2::new(2.0, 2.0)), VP, &c, 12)
+                .blocked
+        );
+        // reconnect restores everything without a restart
+        s.send(ServerMsg::ConnectionState(ConnectionState::Connected))
+            .unwrap();
+        app.on_server_msgs(&c, 20);
+        assert!(app.controls_enabled());
+        assert!(app.on_gesture(Gesture::Tap(px), VP, &c, 30).redraw);
+        assert!(matches!(
+            s.try_recv(),
+            Some(floorlight_protocol::ClientMsg::Command { .. })
+        ));
+    }
+
+    #[test]
     fn tap_redraws_even_if_the_lamp_is_already_dirty() {
         let (mut app, s, c, house) = minimal_scene();
         s.send(change("light.demo", "off")).unwrap();
@@ -595,7 +1075,7 @@ mod tests {
         app.on_server_msgs(&c, 5);
         assert!(!app.dirty_bound().is_empty());
         let px = lamp_px(&app, &house);
-        assert!(app.on_gesture(Gesture::Tap(px), VP, &c, 10));
+        assert!(app.on_gesture(Gesture::Tap(px), VP, &c, 10).redraw);
     }
 
     /// Review I1: a timed-out command is reverted by `tick` even when no frame is drawn
@@ -648,7 +1128,10 @@ mod tests {
     #[test]
     fn tap_on_empty_floor_does_nothing() {
         let (mut app, s, c, _) = minimal_scene();
-        assert!(!app.on_gesture(Gesture::Tap(Vec2::new(2.0, 2.0)), VP, &c, 10));
+        assert!(
+            !app.on_gesture(Gesture::Tap(Vec2::new(2.0, 2.0)), VP, &c, 10)
+                .redraw
+        );
         assert!(s.try_recv().is_none());
     }
 

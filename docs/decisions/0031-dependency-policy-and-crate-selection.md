@@ -103,3 +103,12 @@ P1.6.7 adds `egui`, `egui-wgpu` and `egui-winit` 0.37 (SPEC §14) to the build f
 - `fluent-bundle` 0.16 and `unic-langid` 0.9 (addendum 2) with default features off.
 
 Rejected: `env_logger` + `tracing-log` (two crates for the same job); writing a custom `tracing::Subscriber` (more code than the dependency saves).
+
+## Addendum 5 (2026-11-28, P2.1.6) [C]
+Decided by Claude on the owner's delegation. No new crate enters `Cargo.lock`.
+
+| Crate | Used by | Why | Features |
+|---|---|---|---|
+| `rustls` 0.23 (already pinned in the workspace, addendum 3) | `floorlight-testkit` (dev only) | The mock Home Assistant serves `wss://` so TLS with a custom CA is tested end to end (phase 1 review M4). | `std`, `ring`, `tls12` (the same set `floorlight-ha` uses) |
+
+The test certificates are created at test time with the `openssl` command (a 30-day CA and a `localhost` leaf in a temp directory). Nothing key-like is checked in, and the certificates never expire in the repo. Checked-in 100-year certificates were rejected because the macOS platform verifier refuses TLS server certificates valid for more than 825 days, even under a custom root. `rcgen` was rejected as a new dependency for a test-only job the `openssl` command (present on every CI image and dev machine) already does.

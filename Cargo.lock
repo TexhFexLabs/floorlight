@@ -948,6 +948,7 @@ version = "0.1.0"
 dependencies = [
  "floorlight-ha",
  "floorlight-protocol",
+ "rustls",
  "serde_json",
  "tungstenite",
 ]
@@ -958,6 +959,7 @@ version = "0.1.0"
 dependencies = [
  "egui",
  "floorlight-core",
+ "floorlight-house",
  "floorlight-protocol",
  "floorlight-render",
  "fluent-bundle",

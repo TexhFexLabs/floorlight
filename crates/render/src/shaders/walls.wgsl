@@ -25,5 +25,5 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if (in.material == 1u) {
         base = colors.floor.rgb;
     }
-    return vec4<f32>(shade(base, in.normal), 1.0);
+    return finish(shade(base, in.normal));
 }

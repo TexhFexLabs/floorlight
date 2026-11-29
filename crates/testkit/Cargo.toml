@@ -13,6 +13,8 @@ floorlight-ha.workspace = true
 floorlight-protocol.workspace = true
 serde_json = { workspace = true, features = ["std"] }
 tungstenite = { workspace = true, features = ["handshake"] }
+# TLS for the mock's `wss://` mode (already in the tree via floorlight-ha; ADR 0031 addendum 5)
+rustls = { workspace = true, features = ["std", "ring", "tls12"] }
 
 [lints]
 workspace = true

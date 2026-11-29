@@ -162,7 +162,38 @@ pub fn check(
             });
         }
     }
+    if mode == Mode::Absolute {
+        for scenario in budgeted_scenarios(budget) {
+            if !reports.iter().any(|r| r.scenario == scenario) {
+                rows.push(Row {
+                    scenario: scenario.into(),
+                    metric: "report",
+                    limit: None,
+                    value: None,
+                    ok: false,
+                });
+            }
+        }
+    }
     Ok(rows)
+}
+
+/// The scenarios a venue has a scenario-specific budget for.
+fn budgeted_scenarios(b: &VenueBudget) -> Vec<&'static str> {
+    let mut s = Vec::new();
+    if b.tap_to_present_p95_ms.is_some() || b.ws_to_present_p95_ms.is_some() {
+        s.push("toggle");
+    }
+    if b.orbit_frame_p95_ms.is_some() {
+        s.push("orbit");
+    }
+    if b.idle_frames.is_some() || b.idle_cpu_percent.is_some() {
+        s.push("idle");
+    }
+    if b.startup_ms.is_some() {
+        s.push("startup");
+    }
+    s
 }
 
 pub fn load_budgets(path: &Path) -> Result<Budgets, String> {
@@ -243,7 +274,7 @@ mod tests {
         let b =
             load_budgets(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../budgets.toml")).unwrap();
         assert_eq!(b.venue["zimaboard"].orbit_frame_p95_ms, Some(16.7));
-        assert_eq!(b.venue["lavapipe"].mode().unwrap(), Mode::Relative);
+        assert_eq!(b.venue["lavapipe"].mode().unwrap(), Mode::ReportOnly);
         assert_eq!(b.venue["mac"].mode().unwrap(), Mode::ReportOnly);
         assert_eq!(b.global.binary_mb, 40.0);
     }
@@ -279,6 +310,38 @@ mod tests {
             .find(|r| r.metric == "input_to_present_p95_ms")
             .unwrap();
         assert!(!tap.ok);
+    }
+
+    /// Phase 1 review M7: a budgeted scenario without a report is a failure in absolute
+    /// mode, not a silent pass.
+    #[test]
+    fn missing_report_fails_absolute() {
+        let b = VenueBudget {
+            orbit_frame_p95_ms: Some(16.7),
+            idle_frames: Some(0),
+            ..VenueBudget::default()
+        };
+        let rows = check(&b, &global(), &[orbit(10.0)], None).unwrap();
+        let idle = rows
+            .iter()
+            .find(|r| r.scenario == "idle")
+            .expect("a row for the missing idle report");
+        assert!(!idle.ok);
+        assert_eq!(idle.value, None);
+        // no budget for toggle/startup: no row
+        assert!(
+            rows.iter()
+                .all(|r| r.scenario != "toggle" && r.scenario != "startup")
+        );
+        // relative and report-only modes do not invent rows
+        let rel = VenueBudget {
+            mode: Some("relative".into()),
+            orbit_frame_p95_ms: Some(16.7),
+            idle_frames: Some(0),
+            ..VenueBudget::default()
+        };
+        let rows = check(&rel, &global(), &[orbit(10.0)], None).unwrap();
+        assert!(rows.iter().all(|r| r.scenario != "idle"));
     }
 
     #[test]

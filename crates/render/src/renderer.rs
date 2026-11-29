@@ -7,7 +7,7 @@ use glam::Vec3;
 use crate::gpu::{DEPTH_FORMAT, GpuContext};
 use crate::mem::{TrackedBuffer, TrackedTexture};
 use crate::scene::{
-    BlockInstance, CameraUniform, EdgeInstance, MeshVertex, Palette, SceneHandles, edge_instances,
+    BlockInstance, CameraUniform, EdgeInstance, MeshVertex, Palette, SceneObjects, edge_instances,
     index_chunks, scene_mesh,
 };
 
@@ -18,7 +18,8 @@ struct ColorsUniform {
     wall: [f32; 4],
     floor: [f32; 4],
     edge: [f32; 4],
-    unused: [f32; 4],
+    /// x: desaturation.
+    params: [f32; 4],
 }
 
 impl From<&Palette> for ColorsUniform {
@@ -27,7 +28,7 @@ impl From<&Palette> for ColorsUniform {
             wall: p.wall,
             floor: p.floor,
             edge: p.edge,
-            unused: [0.0; 4],
+            params: [0.0; 4],
         }
     }
 }
@@ -51,14 +52,16 @@ pub struct Renderer {
     msaa: u32,
     palette: Palette,
     globals: TrackedBuffer,
-    _colors: TrackedBuffer,
+    colors: TrackedBuffer,
+    desaturation: f32,
     bind_group: wgpu::BindGroup,
     wall_pipeline: wgpu::RenderPipeline,
     block_pipeline: wgpu::RenderPipeline,
     edge_pipeline: wgpu::RenderPipeline,
-    cube_vertices: TrackedBuffer,
-    cube_indices: TrackedBuffer,
-    cube_index_count: u32,
+    cube: ShapeMesh,
+    cylinder: ShapeMesh,
+    /// Instances `0..cylinder_start` are cubes, the rest cylinders.
+    cylinder_start: u32,
     instances: Vec<BlockInstance>,
     instance_buf: Option<TrackedBuffer>,
     chunks: Vec<MeshChunk>,
@@ -117,6 +120,77 @@ fn unit_cube() -> (Vec<[f32; 6]>, Vec<u16>) {
         .collect();
     let idx = m.indices.iter().map(|&i| i as u16).collect();
     (verts, idx)
+}
+
+/// Segments of the unit cylinder (lamp heads, cylinder objects).
+pub const CYLINDER_SEGMENTS: u16 = 16;
+
+/// Unit cylinder around +Z (radius 0.5, z −0.5…0.5): smooth sides and flat caps, u16
+/// indices, CCW outward.
+fn unit_cylinder(segments: u16) -> (Vec<[f32; 6]>, Vec<u16>) {
+    let mut v: Vec<[f32; 6]> = Vec::new();
+    let mut i: Vec<u16> = Vec::new();
+    let ring = |k: u16| {
+        let a = std::f32::consts::TAU * f32::from(k) / f32::from(segments);
+        (a.cos(), a.sin())
+    };
+    // sides: a bottom/top pair per ring vertex (the seam vertex is duplicated)
+    for k in 0..=segments {
+        let (c, s) = ring(k);
+        v.push([0.5 * c, 0.5 * s, -0.5, c, s, 0.0]);
+        v.push([0.5 * c, 0.5 * s, 0.5, c, s, 0.0]);
+    }
+    for k in 0..segments {
+        let (b0, t0, b1, t1) = (2 * k, 2 * k + 1, 2 * k + 2, 2 * k + 3);
+        i.extend_from_slice(&[b0, b1, t1, b0, t1, t0]);
+    }
+    // caps: a centre and a ring each
+    for (z, nz) in [(0.5f32, 1.0f32), (-0.5, -1.0)] {
+        let centre = v.len() as u16;
+        v.push([0.0, 0.0, z, 0.0, 0.0, nz]);
+        for k in 0..segments {
+            let (c, s) = ring(k);
+            v.push([0.5 * c, 0.5 * s, z, 0.0, 0.0, nz]);
+        }
+        for k in 0..segments {
+            let (a, b) = (centre + 1 + k, centre + 1 + (k + 1) % segments);
+            if nz > 0.0 {
+                i.extend_from_slice(&[centre, a, b]);
+            } else {
+                i.extend_from_slice(&[centre, b, a]);
+            }
+        }
+    }
+    (v, i)
+}
+
+/// A shape mesh for instanced blocks.
+struct ShapeMesh {
+    vertices: TrackedBuffer,
+    indices: TrackedBuffer,
+    count: u32,
+}
+
+impl ShapeMesh {
+    fn new(gpu: &GpuContext, label: &str, (v, i): (Vec<[f32; 6]>, Vec<u16>)) -> Self {
+        Self {
+            vertices: TrackedBuffer::with_data(
+                &gpu.device,
+                label,
+                wgpu::BufferUsages::VERTEX,
+                bytemuck::cast_slice(&v),
+                &gpu.mem,
+            ),
+            indices: TrackedBuffer::with_data(
+                &gpu.device,
+                label,
+                wgpu::BufferUsages::INDEX,
+                bytemuck::cast_slice(&i),
+                &gpu.mem,
+            ),
+            count: i.len() as u32,
+        }
+    }
 }
 
 const MESH_ATTRS: [wgpu::VertexAttribute; 3] =
@@ -342,34 +416,22 @@ impl Renderer {
                 cull: None,
             },
         );
-        let (cube_v, cube_i) = unit_cube();
-        let cube_vertices = TrackedBuffer::with_data(
-            &gpu.device,
-            "cube vertices",
-            wgpu::BufferUsages::VERTEX,
-            bytemuck::cast_slice(&cube_v),
-            &gpu.mem,
-        );
-        let cube_indices = TrackedBuffer::with_data(
-            &gpu.device,
-            "cube indices",
-            wgpu::BufferUsages::INDEX,
-            bytemuck::cast_slice(&cube_i),
-            &gpu.mem,
-        );
+        let cube = ShapeMesh::new(gpu, "cube", unit_cube());
+        let cylinder = ShapeMesh::new(gpu, "cylinder", unit_cylinder(CYLINDER_SEGMENTS));
         Self {
             color_format,
             msaa,
             palette,
             globals,
-            _colors: colors,
+            colors,
+            desaturation: 0.0,
             bind_group,
             wall_pipeline,
             block_pipeline,
             edge_pipeline,
-            cube_vertices,
-            cube_indices,
-            cube_index_count: cube_i.len() as u32,
+            cube,
+            cylinder,
+            cylinder_start: 0,
             instances: Vec::new(),
             instance_buf: None,
             chunks: Vec::new(),
@@ -401,12 +463,7 @@ impl Renderer {
     }
 
     /// Uploads a house: wall/floor meshes, edges and one block instance per object.
-    pub fn set_house(
-        &mut self,
-        gpu: &GpuContext,
-        geo: &HouseGeometry,
-        objects: &[(floorlight_house::ObjectId, BlockInstance)],
-    ) -> SceneHandles {
+    pub fn set_house(&mut self, gpu: &GpuContext, geo: &HouseGeometry, objects: &SceneObjects) {
         let mesh = scene_mesh(geo);
         self.chunks = index_chunks(&mesh, gpu.index_u32)
             .into_iter()
@@ -463,7 +520,8 @@ impl Renderer {
                 edges.len() as u32,
             )
         });
-        self.instances = objects.iter().map(|(_, i)| *i).collect();
+        self.instances = objects.instances.clone();
+        self.cylinder_start = objects.cylinder_start;
         self.instance_buf = (!self.instances.is_empty()).then(|| {
             TrackedBuffer::with_data(
                 &gpu.device,
@@ -473,13 +531,30 @@ impl Renderer {
                 &gpu.mem,
             )
         });
-        SceneHandles {
-            instance_of: objects
-                .iter()
-                .enumerate()
-                .map(|(i, (id, _))| (id.clone(), i as u32))
-                .collect(),
+    }
+
+    /// Greys the whole scene out (0 = normal, 1 = grey): controls are disabled while the
+    /// connection is down (P2.1.6). Writes the uniform only when the value changes.
+    pub fn set_desaturation(&mut self, gpu: &GpuContext, amount: f32) {
+        let amount = if amount.is_finite() {
+            amount.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if amount == self.desaturation {
+            return;
         }
+        self.desaturation = amount;
+        let offset = std::mem::offset_of!(ColorsUniform, params) as u64;
+        gpu.queue.write_buffer(
+            &self.colors.buffer,
+            offset,
+            bytemuck::bytes_of(&[amount, 0.0, 0.0, 0.0]),
+        );
+    }
+
+    pub fn desaturation(&self) -> f32 {
+        self.desaturation
     }
 
     /// The current CPU copy of an instance.
@@ -573,14 +648,18 @@ impl Renderer {
             }
             if let Some(buf) = &self.instance_buf {
                 pass.set_pipeline(&self.block_pipeline);
-                pass.set_vertex_buffer(0, self.cube_vertices.buffer.slice(..));
                 pass.set_vertex_buffer(1, buf.buffer.slice(..));
-                pass.set_index_buffer(
-                    self.cube_indices.buffer.slice(..),
-                    wgpu::IndexFormat::Uint16,
-                );
-                pass.draw_indexed(0..self.cube_index_count, 0, 0..self.instances.len() as u32);
-                calls += 1;
+                let n = self.instances.len() as u32;
+                let split = self.cylinder_start.min(n);
+                for (mesh, range) in [(&self.cube, 0..split), (&self.cylinder, split..n)] {
+                    if range.is_empty() {
+                        continue;
+                    }
+                    pass.set_vertex_buffer(0, mesh.vertices.buffer.slice(..));
+                    pass.set_index_buffer(mesh.indices.buffer.slice(..), wgpu::IndexFormat::Uint16);
+                    pass.draw_indexed(0..mesh.count, 0, range);
+                    calls += 1;
+                }
             }
             if let Some((buf, count)) = &self.edges {
                 pass.set_pipeline(&self.edge_pipeline);
@@ -595,5 +674,29 @@ impl Renderer {
 
     pub fn draw_calls_last_frame(&self) -> u32 {
         self.draw_calls
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::Vec3;
+
+    use super::*;
+
+    #[test]
+    fn unit_cylinder_is_closed_and_outward() {
+        let (v, i) = unit_cylinder(CYLINDER_SEGMENTS);
+        assert_eq!(i.len() % 3, 0);
+        assert!(i.iter().all(|&k| (k as usize) < v.len()));
+        for t in i.chunks(3) {
+            let p = |k: u16| Vec3::from_slice(&v[k as usize][..3]);
+            let n = |k: u16| Vec3::from_slice(&v[k as usize][3..]);
+            let face = (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0]));
+            assert!(face.dot(n(t[0])) > 0.0, "CCW outward: {t:?}");
+        }
+        for vert in &v {
+            let p = Vec3::from_slice(&vert[..3]);
+            assert!(p.truncate().length() <= 0.5 + 1e-5 && p.z.abs() <= 0.5 + 1e-6);
+        }
     }
 }

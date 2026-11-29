@@ -9,3 +9,15 @@ hud-fps = FPS
 hud-p95 = Frame p95
 hud-ram = RAM
 hud-gpu = GPU memory
+
+# detail panel
+panel-state = State
+panel-close = Close
+panel-gone = This entity is no longer available.
+panel-last-changed = Last changed { $time }
+panel-turn-on = Turn on
+panel-turn-off = Turn off
+panel-brightness = Brightness
+panel-color-temp = Colour temperature
+panel-color = Colour
+ha-disconnected-tooltip = Not connected to Home Assistant. Controls work again once the connection is back.

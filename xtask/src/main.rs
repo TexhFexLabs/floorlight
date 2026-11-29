@@ -13,7 +13,7 @@ fn main() -> ExitCode {
         None | Some("help" | "--help" | "-h") => {
             println!(
                 "usage: cargo xtask <command>\n\ncommands:\n  \
-                 bench            --scenario idle|orbit|toggle|startup --venue <v> [--house <ron>] [--size WxH] [--bin <path>]\n  \
+                 bench            --scenario idle|orbit|toggle|startup --venue <v> [--house <ron>] [--size WxH] [--bin <path>] [--repeat <n>]\n  \
                  budget-check     --venue <v> [--dir <reports>] [--baseline <dir>]\n  \
                  size-check       <binary>: release binary against the size budget\n  \
                  docker-test      run fmt, clippy and test in the Linux CI container (lavapipe)\n  \

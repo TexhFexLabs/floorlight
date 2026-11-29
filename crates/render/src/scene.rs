@@ -4,7 +4,10 @@
 use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};
-use floorlight_house::{HouseGeometry, Mesh, ObjectId};
+use floorlight_house::{
+    Entity, HouseGeometry, Mesh, ObjectId, OpeningId, OpeningPivot, PartRole, PartSpace, Shape,
+    leaf_model, leaf_parts, object_parts, opening_pivots,
+};
 use glam::{Mat4, Quat, Vec3};
 
 /// One box: unit cube (−0.5…0.5) → world, colour, and emissive (rgb × a).
@@ -83,10 +86,50 @@ pub struct EdgeInstance {
     pub b: [f32; 3],
 }
 
-/// Which instance slot each object got.
+/// Every object's parts as block instances. Cube instances come first, then cylinder
+/// instances (`cylinder_start..`), so each shape is one instanced draw.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct SceneHandles {
-    pub instance_of: HashMap<ObjectId, u32>,
+pub struct SceneObjects {
+    /// Slot = index.
+    pub instances: Vec<BlockInstance>,
+    pub cylinder_start: u32,
+    /// Per object, in file order: the slot and role of each of its parts.
+    pub objects: Vec<(ObjectId, Vec<(u32, PartRole)>)>,
+    /// Pick boxes (unit cube → world): the whole object box for objects in unit space, one
+    /// box per floor-space part (LED strip segments).
+    pub picks: Vec<(ObjectId, Mat4)>,
+    /// The leaves of openings with a contact entity (cube slots, drawn closed).
+    pub leaves: Vec<SceneLeaf>,
+}
+
+/// A door leaf or window sash that a contact sensor animates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneLeaf {
+    pub id: OpeningId,
+    pub contact: Entity,
+    pub pivot: OpeningPivot,
+    /// Each slot with its part transform in leaf space: the instance model is
+    /// `leaf_model(pivot, open) * part`.
+    pub slots: Vec<(u32, Mat4)>,
+}
+
+impl SceneObjects {
+    /// The slots of an object's parts.
+    pub fn slots_of(&self, id: &ObjectId) -> Option<&[(u32, PartRole)]> {
+        self.objects
+            .iter()
+            .find(|(o, _)| o == id)
+            .map(|(_, p)| p.as_slice())
+    }
+
+    /// Number of objects.
+    pub fn len(&self) -> usize {
+        self.objects.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.objects.is_empty()
+    }
 }
 
 /// The unit-cube → world transform of an object.
@@ -101,27 +144,99 @@ pub fn object_model(
     Mat4::from_scale_rotation_translation(size, Quat::from_rotation_z(yaw_deg.to_radians()), centre)
 }
 
-/// Instances for every object of every floor, in file order.
-pub fn object_instances(
-    house: &floorlight_house::House,
-    palette: &Palette,
-) -> Vec<(ObjectId, BlockInstance)> {
-    house
-        .floors
-        .iter()
-        .flat_map(|f| f.objects.iter().map(move |o| (f, o)))
-        .map(|(f, o)| {
+/// Instances for every part of every object of every floor, in file order (cubes, then
+/// cylinders).
+pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> SceneObjects {
+    // (object index, role, shape, instance), in file order
+    let mut all = Vec::new();
+    let mut ids = Vec::new();
+    let mut parts = Vec::new();
+    let mut picks = Vec::new();
+    // object unit space has its base at z 0; the object model centres the cube
+    let base = Mat4::from_translation(Vec3::new(0.0, 0.0, -0.5));
+    for f in &house.floors {
+        let floor = Mat4::from_translation(Vec3::new(0.0, 0.0, f.elevation));
+        for o in &f.objects {
+            parts.clear();
+            object_parts(o, &mut parts);
             let model = object_model(o.pos, o.yaw, o.size, f.elevation);
-            (
-                o.id.clone(),
-                BlockInstance {
-                    model: model.to_cols_array_2d(),
+            if parts.iter().any(|p| p.space == PartSpace::Unit) {
+                picks.push((o.id.clone(), model));
+            }
+            for p in &parts {
+                let m = match p.space {
+                    PartSpace::Unit => model * base * p.local,
+                    PartSpace::Floor => floor * p.local,
+                };
+                let inst = BlockInstance {
+                    model: m.to_cols_array_2d(),
                     color: palette.block,
                     emissive: palette.emissive_off,
-                },
-            )
-        })
-        .collect()
+                };
+                if p.space == PartSpace::Floor {
+                    picks.push((o.id.clone(), m));
+                }
+                all.push((ids.len(), p.role, p.shape, inst));
+            }
+            ids.push(o.id.clone());
+        }
+    }
+    let mut out = SceneObjects {
+        objects: ids.into_iter().map(|id| (id, Vec::new())).collect(),
+        picks,
+        ..SceneObjects::default()
+    };
+    for shape in [Shape::Cube, Shape::Cylinder] {
+        if shape == Shape::Cylinder {
+            // leaves are cubes: they go after the object cubes, before the cylinders
+            push_leaves(house, palette, &mut out);
+            out.cylinder_start = out.instances.len() as u32;
+        }
+        for (obj, role, _, inst) in all.iter().filter(|p| p.2 == shape) {
+            let slot = out.instances.len() as u32;
+            out.instances.push(*inst);
+            out.objects[*obj].1.push((slot, *role));
+        }
+    }
+    out
+}
+
+/// Appends a closed leaf for every opening with a contact entity.
+fn push_leaves(house: &floorlight_house::House, palette: &Palette, out: &mut SceneObjects) {
+    for f in &house.floors {
+        let pivots = match opening_pivots(f) {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!(floor = %f.id, error = %e, "no door leaves for this floor");
+                continue;
+            }
+        };
+        for o in f.walls.iter().flat_map(|w| &w.openings) {
+            let (Some(contact), Some(pivot)) = (&o.contact, pivots.iter().find(|p| p.id == o.id))
+            else {
+                continue;
+            };
+            let closed = leaf_model(pivot, 0.0);
+            let slots = leaf_parts(o.kind)
+                .into_iter()
+                .map(|part| {
+                    let slot = out.instances.len() as u32;
+                    out.instances.push(BlockInstance {
+                        model: (closed * part).to_cols_array_2d(),
+                        color: palette.block,
+                        emissive: palette.emissive_off,
+                    });
+                    (slot, part)
+                })
+                .collect();
+            out.leaves.push(SceneLeaf {
+                id: o.id.clone(),
+                contact: contact.clone(),
+                pivot: pivot.clone(),
+                slots,
+            });
+        }
+    }
 }
 
 /// Walls and floors of all floors as one tagged mesh.
@@ -228,4 +343,32 @@ pub fn look_at_view_proj(
 ) -> Mat4 {
     glam::camera::rh::proj::directx::perspective(fov_y_rad, aspect, near, far)
         * glam::camera::rh::view::look_at_mat4(eye, target, Vec3::Z)
+}
+
+#[cfg(test)]
+mod tests {
+    use floorlight_house::{LampKind, ObjectKind, from_ron_str};
+
+    use super::*;
+
+    #[test]
+    fn cylinders_follow_all_cubes() {
+        let mut house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+        let objs = &mut house.floors[0].objects;
+        objs[0].kind = ObjectKind::Lamp(LampKind::Pendant); // cube cord + cylinder shade
+        objs[1].kind = ObjectKind::Box;
+        let scene = object_instances(&house, &Palette::blueprint_dark_placeholder());
+        assert_eq!(scene.instances.len(), 3);
+        assert_eq!(scene.cylinder_start, 2, "cubes first, then cylinders");
+        let lamp = scene.slots_of(&ObjectId::from("lamp1")).unwrap();
+        assert_eq!(lamp.len(), 2);
+        assert!(
+            lamp.iter()
+                .any(|&(slot, role)| slot >= scene.cylinder_start && role == PartRole::Emitter)
+        );
+        assert!(
+            lamp.iter()
+                .any(|&(slot, role)| slot < scene.cylinder_start && role == PartRole::Body)
+        );
+    }
 }

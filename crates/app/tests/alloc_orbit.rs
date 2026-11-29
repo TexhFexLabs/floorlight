@@ -1,16 +1,23 @@
 //! Zero heap allocations per frame in a steady orbit (SPEC §8.3, CLAUDE.md, P1.7.2).
 //!
+//! The frames carry entity work too (phase 1 review M6): every frame a bound light
+//! changes, and every 60 frames a door contact flips, which runs the swing animation.
+//!
 //! Two scopes are measured over 300 frames after 60 warm-up frames:
-//! - **ours**: input → `AppState` (camera, replica tick, instance changes) → camera
-//!   uniform → instance upload. This must be exactly zero.
-//! - **frame**: ours plus recording and submitting the wgpu frame. wgpu's own encoder and
-//!   pass bookkeeping is measured and printed; see the assertion below.
+//! - **ours**: input → `AppState` (camera, replica tick, instance changes, door swing) →
+//!   camera uniform. This must be exactly zero.
+//! - **frame**: ours plus the instance upload (`queue.write_buffer`, which allocates a
+//!   staging chunk inside wgpu) and recording and submitting the wgpu frame. wgpu's own
+//!   allocations are measured and printed (ADR 0036); the soak test bounds them.
 
 use std::time::Instant;
 
 use floorlight_app::state::{AppState, house_bounds};
 use floorlight_core::{ClientEnd, IN_PROC_CAPACITY, Waker, in_proc_pair};
 use floorlight_house::{build_geometry, from_ron_str};
+use floorlight_protocol::{
+    ConnectionState, EntityDiff, EntityRef, EntityState, ServerMsg, SourceId,
+};
 use floorlight_render::{
     BlockInstance, GpuContext, GpuOptions, OFFSCREEN_FORMAT, OrbitCamera, Palette, Renderer,
     object_instances,
@@ -36,7 +43,14 @@ fn blocks() -> u64 {
 fn steady_orbit_render_path_zero_alloc() {
     let _profiler = dhat::Profiler::builder().testing().build();
 
-    let house = from_ron_str(include_str!("../../../examples/houses/bench.ron")).unwrap();
+    let mut house = from_ron_str(include_str!("../../../examples/houses/bench.ron")).unwrap();
+    let door = house.floors[0]
+        .walls
+        .iter_mut()
+        .flat_map(|w| w.openings.iter_mut())
+        .find(|o| o.kind == floorlight_house::OpeningKind::Door)
+        .expect("the bench house has a door");
+    door.contact = Some(floorlight_house::Entity("binary_sensor.bench_door".into()));
     let geo = build_geometry(&house).unwrap();
     let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
     let mut renderer = Renderer::new(
@@ -49,7 +63,7 @@ fn steady_orbit_render_path_zero_alloc() {
     renderer.set_house(&gpu, &geo, &objects);
     let mut app = AppState::new(OrbitCamera::framing(house_bounds(&house).unwrap()));
     app.set_scene(&house, &objects);
-    let (_server, client): (_, ClientEnd) = in_proc_pair(
+    let (server, client): (_, ClientEnd) = in_proc_pair(
         std::sync::Arc::new(NoWake),
         std::sync::Arc::new(NoWake),
         IN_PROC_CAPACITY,
@@ -71,12 +85,54 @@ fn steady_orbit_render_path_zero_alloc() {
     let view = target.create_view(&Default::default());
     let viewport = Vec2::new(SIZE.0 as f32, SIZE.1 as f32);
     let mut changes: Vec<(u32, BlockInstance)> = Vec::with_capacity(64);
+    let entity = |id: &str, state: &str| {
+        (
+            EntityRef::new(SourceId(0), id),
+            EntityState {
+                state: state.into(),
+                attributes: vec![],
+                last_changed: 0.0,
+                last_updated: 0.0,
+            },
+        )
+    };
+    server
+        .send(ServerMsg::ConnectionState(ConnectionState::Connected))
+        .unwrap();
+    server
+        .send(ServerMsg::Snapshot {
+            entities: vec![
+                entity("light.bench_0", "off"),
+                entity("binary_sensor.bench_door", "off"),
+            ],
+        })
+        .unwrap();
+    let change = |id: &str, state: &'static str| {
+        ServerMsg::EntityDelta(vec![EntityDiff::Change {
+            id: EntityRef::new(SourceId(0), id),
+            state: Some(state.into()),
+            set_attrs: vec![],
+            remove_attrs: vec![],
+            last_changed: None,
+            last_updated: None,
+        }])
+    };
     let start = Instant::now();
 
     let mut ours = 0u64;
     let mut frame_total = 0u64;
+    let mut swings = 0;
     for i in 0..360u64 {
         let measure = i >= 60;
+        // the server side (message construction) is not floorlight's frame path
+        let lamp = if i % 2 == 0 { "on" } else { "off" };
+        server.send(change("light.bench_0", lamp)).unwrap();
+        if i % 60 == 30 {
+            let door = if (i / 60) % 2 == 0 { "on" } else { "off" };
+            server
+                .send(change("binary_sensor.bench_door", door))
+                .unwrap();
+        }
         let b0 = blocks();
         // --- ours
         let now_ms = start.elapsed().as_millis() as u64;
@@ -88,11 +144,12 @@ fn steady_orbit_render_path_zero_alloc() {
             now_ms,
         );
         changes.clear();
-        app.frame(now_ms, 16.0, &mut changes);
-        renderer.update_instances(&gpu, &changes);
+        let needs = app.frame(now_ms, 16.0, &mut changes);
+        swings += u32::from(needs.keep_animating && changes.len() > 1);
         let camera = app.camera.uniform(SIZE);
         let b1 = blocks();
-        // --- wgpu
+        // --- wgpu (the upload is floorlight's loop around wgpu's `write_buffer`)
+        renderer.update_instances(&gpu, &changes);
         let cmd = renderer.render(&gpu, &view, &camera);
         gpu.queue.submit([cmd]);
         let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
@@ -106,6 +163,7 @@ fn steady_orbit_render_path_zero_alloc() {
         "300 frames: {ours} allocations in floorlight code, {frame_total} including wgpu ({:.1} per frame)",
         frame_total as f64 / 300.0
     );
+    assert!(swings > 0, "the door swing ran");
     assert_eq!(
         ours, 0,
         "floorlight's render path, core and replica must not allocate"

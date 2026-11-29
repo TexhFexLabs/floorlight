@@ -120,6 +120,29 @@ pub struct MockHa;
 impl MockHa {
     /// Binds `127.0.0.1:<free port>` and serves the scenario until the handle is dropped.
     pub fn start(scenario: Scenario) -> MockHaHandle {
+        Self::start_with(scenario, None)
+    }
+
+    /// Like [`Self::start`], but serves `wss://` with the given PEM certificate chain and
+    /// private key. The URL uses the host name `localhost`.
+    pub fn start_tls(scenario: Scenario, cert_pem: &[u8], key_pem: &[u8]) -> MockHaHandle {
+        use rustls::pki_types::pem::PemObject;
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+        let certs = CertificateDer::pem_slice_iter(cert_pem)
+            .collect::<Result<Vec<_>, _>>()
+            .expect("certificate PEM");
+        let key = PrivateKeyDer::from_pem_slice(key_pem).expect("private key PEM");
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("TLS versions")
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .expect("server certificate");
+        Self::start_with(scenario, Some(Arc::new(config)))
+    }
+
+    fn start_with(scenario: Scenario, tls: Option<Arc<rustls::ServerConfig>>) -> MockHaHandle {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock HA");
         let port = listener.local_addr().expect("local addr").port();
         listener
@@ -173,7 +196,14 @@ impl MockHa {
 
         let mut threads = Vec::new();
         let s = shared.clone();
-        threads.push(std::thread::spawn(move || accept_loop(&listener, &s)));
+        let scheme = if tls.is_some() {
+            "wss://localhost"
+        } else {
+            "ws://127.0.0.1"
+        };
+        threads.push(std::thread::spawn(move || {
+            accept_loop(&listener, &s, tls.as_ref())
+        }));
         if let Some(noise) = scenario
             .noise
             .filter(|n| n.changes_per_sec > 0 && n.entity_count > 0)
@@ -201,7 +231,7 @@ impl MockHa {
             }));
         }
         MockHaHandle {
-            url: format!("ws://127.0.0.1:{port}/api/websocket"),
+            url: format!("{scheme}:{port}/api/websocket"),
             shared,
             threads,
         }
@@ -256,11 +286,22 @@ impl Drop for MockHaHandle {
     }
 }
 
-fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>) {
+fn accept_loop(
+    listener: &TcpListener,
+    shared: &Arc<Shared>,
+    tls: Option<&Arc<rustls::ServerConfig>>,
+) {
     while !shared.shutdown.load(Ordering::Acquire) {
         match listener.accept() {
-            Ok((stream, _)) => {
+            Ok((tcp, _)) => {
                 let s = shared.clone();
+                let stream = match tls {
+                    None => Stream::Plain(tcp),
+                    Some(cfg) => match rustls::ServerConnection::new(cfg.clone()) {
+                        Ok(conn) => Stream::Tls(Box::new(rustls::StreamOwned::new(conn, tcp))),
+                        Err(_) => continue,
+                    },
+                };
                 std::thread::spawn(move || serve(stream, &s));
             }
             Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(POLL),
@@ -269,8 +310,48 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>) {
     }
 }
 
+/// A client socket, plain or TLS.
+enum Stream {
+    Plain(TcpStream),
+    Tls(Box<rustls::StreamOwned<rustls::ServerConnection, TcpStream>>),
+}
+
+impl Stream {
+    fn tcp(&self) -> &TcpStream {
+        match self {
+            Self::Plain(s) => s,
+            Self::Tls(s) => &s.sock,
+        }
+    }
+}
+
+impl std::io::Read for Stream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Plain(s) => s.read(buf),
+            Self::Tls(s) => s.read(buf),
+        }
+    }
+}
+
+impl std::io::Write for Stream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Plain(s) => s.write(buf),
+            Self::Tls(s) => s.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Plain(s) => s.flush(),
+            Self::Tls(s) => s.flush(),
+        }
+    }
+}
+
 struct Conn {
-    ws: WebSocket<TcpStream>,
+    ws: WebSocket<Stream>,
     sent: u32,
     drop_after: Option<u32>,
     alive: bool,
@@ -298,18 +379,18 @@ impl Conn {
     }
 
     fn kill(&mut self) {
-        let _ = self.ws.get_ref().shutdown(Shutdown::Both);
+        let _ = self.ws.get_ref().tcp().shutdown(Shutdown::Both);
         self.alive = false;
     }
 }
 
-fn serve(stream: TcpStream, shared: &Arc<Shared>) {
-    let _ = stream.set_nonblocking(false);
-    let _ = stream.set_nodelay(true);
+fn serve(stream: Stream, shared: &Arc<Shared>) {
+    let _ = stream.tcp().set_nonblocking(false);
+    let _ = stream.tcp().set_nodelay(true);
     let Ok(ws) = tungstenite::accept(stream) else {
         return;
     };
-    let _ = ws.get_ref().set_read_timeout(Some(POLL));
+    let _ = ws.get_ref().tcp().set_read_timeout(Some(POLL));
     shared.connections.fetch_add(1, Ordering::AcqRel);
     let kick = shared.kick_generation.load(Ordering::Acquire);
     let (tx, rx) = mpsc::channel::<String>();

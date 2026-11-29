@@ -133,6 +133,19 @@ impl Core {
         }
     }
 
+    /// Every known entity, for a (re)sync.
+    pub fn snapshot(
+        &self,
+    ) -> Vec<(
+        floorlight_protocol::EntityRef,
+        floorlight_protocol::EntityState,
+    )> {
+        self.cache
+            .iter()
+            .map(|(_, id, s)| (id.clone(), s.clone()))
+            .collect()
+    }
+
     /// The greeting for a newly connected client: version, connection state and, once
     /// the upstream has delivered one, the current snapshot.
     pub fn welcome(&self, out: &mut Vec<ServerMsg>) {
@@ -143,11 +156,7 @@ impl Core {
         out.push(ServerMsg::ConnectionState(self.connection));
         if self.connection == ConnectionState::Connected || !self.cache.is_empty() {
             out.push(ServerMsg::Snapshot {
-                entities: self
-                    .cache
-                    .iter()
-                    .map(|(_, id, s)| (id.clone(), s.clone()))
-                    .collect(),
+                entities: self.snapshot(),
             });
         }
     }
@@ -384,7 +393,7 @@ mod tests {
         for m in &out {
             replica.apply(m, 0);
         }
-        let cmd = crate::toggle_light(&replica, &r("light.a")).unwrap();
+        let cmd = crate::toggle(&replica, &r("light.a")).unwrap();
         let msg = replica.command(cmd.clone(), 0);
         let mut out = Vec::new();
         let (id, fwd) = c.on_client(msg, &mut out).unwrap();

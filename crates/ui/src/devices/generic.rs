@@ -1,0 +1,67 @@
+//! The fallback kinds: display-only `generic` and the generic on/off block.
+
+use floorlight_core::{Replica, VisualState, onoff_visual, toggle};
+use floorlight_house::ObjectKind;
+use floorlight_protocol::{Command, EntityRef, EntityState};
+
+use super::{DeviceKind, PanelCtx, state_line};
+
+/// Accent of an on/off block while on, linear RGB.
+pub const ONOFF_ACCENT: [f32; 3] = [0.25, 0.85, 0.65];
+
+/// Domains that report a state but cannot be switched.
+pub const READ_ONLY_DOMAINS: [&str; 3] = ["binary_sensor", "sensor", "sun"];
+
+/// Display only: shows the state, a tap does nothing.
+pub struct Generic;
+
+impl DeviceKind for Generic {
+    fn id(&self) -> &'static str {
+        "generic"
+    }
+
+    fn matches(&self, _: &str, _: &EntityState, _: &ObjectKind) -> bool {
+        true
+    }
+
+    fn visual(&self, _: &EntityState) -> VisualState {
+        VisualState::default()
+    }
+
+    fn on_tap(&self, _: &Replica, _: &EntityRef) -> Option<Command> {
+        None
+    }
+
+    fn panel(&self, ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) -> Vec<Command> {
+        state_line(ui, ctx);
+        Vec::new()
+    }
+}
+
+/// Any entity whose state is `on` or `off` (SPEC §6: unknown on/off entities can be placed
+/// as a generic block). Only domains with `turn_on`/`turn_off` services should be bound.
+pub struct OnOff;
+
+impl DeviceKind for OnOff {
+    fn id(&self) -> &'static str {
+        "onoff"
+    }
+
+    /// Read-only domains report `on`/`off` too, but have no `turn_on` service.
+    fn matches(&self, domain: &str, state: &EntityState, _: &ObjectKind) -> bool {
+        !READ_ONLY_DOMAINS.contains(&domain) && matches!(&*state.state, "on" | "off")
+    }
+
+    fn visual(&self, state: &EntityState) -> VisualState {
+        onoff_visual(state, ONOFF_ACCENT)
+    }
+
+    fn on_tap(&self, replica: &Replica, id: &EntityRef) -> Option<Command> {
+        toggle(replica, id)
+    }
+
+    fn panel(&self, ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) -> Vec<Command> {
+        state_line(ui, ctx);
+        Vec::new()
+    }
+}

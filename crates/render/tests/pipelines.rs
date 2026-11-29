@@ -45,8 +45,7 @@ fn bench_house_draw_calls_at_most_8() {
     let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
     let objects = object_instances(&h, &palette);
     assert_eq!(objects.len(), 300);
-    let handles = r.set_house(&gpu, &geo, &objects);
-    assert_eq!(handles.instance_of.len(), 300);
+    r.set_house(&gpu, &geo, &objects);
     let tex = target(&gpu, size);
     let view = tex.create_view(&Default::default());
     let cam = camera(
@@ -105,13 +104,12 @@ fn update_instances_changes_emissive() {
     let palette = Palette::blueprint_dark_placeholder();
     let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, (64, 64), palette);
     let objects = object_instances(&h, &palette);
-    let handles = r.set_house(&gpu, &geo, &objects);
-    let lamp = handles.instance_of[&floorlight_house::ObjectId::from("lamp1")];
-    let mut inst = objects
-        .iter()
-        .find(|(id, _)| id.as_str() == "lamp1")
-        .unwrap()
-        .1;
+    r.set_house(&gpu, &geo, &objects);
+    let lamp = objects
+        .slots_of(&floorlight_house::ObjectId::from("lamp1"))
+        .unwrap()[0]
+        .0;
+    let mut inst = objects.instances[lamp as usize];
     inst.emissive = [1.0, 0.8, 0.5, 1.0];
     r.update_instances(&gpu, &[(lamp, inst)]);
     assert_eq!(r.instance(lamp).emissive, [1.0, 0.8, 0.5, 1.0]);
@@ -148,5 +146,38 @@ fn large_mesh_splits_into_u16_chunks() {
     assert_eq!(
         chunks[1].vertices[chunks[1].indices[0] as usize].pos[0],
         (65_536 / 3) as f32
+    );
+}
+
+/// P2.1.6: while disconnected the scene is greyed out, including lit lamps.
+#[test]
+fn desaturation_greys_out_lit_lamps() {
+    use floorlight_render::offscreen::{iso_camera, render_offscreen};
+    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let h = house("minimal");
+    let geo = build_geometry(&h).unwrap();
+    let palette = Palette::blueprint_dark_placeholder();
+    let size = (200, 150);
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
+    let mut objects = object_instances(&h, &palette);
+    for i in &mut objects.instances {
+        i.emissive = [1.0, 0.0, 0.0, 1.0];
+    }
+    r.set_house(&gpu, &geo, &objects);
+    let cam = iso_camera(Vec3::new(0.0, 0.0, 0.0), Vec3::new(5.0, 4.0, 2.6), size);
+    let reddish = |img: &image::RgbaImage| {
+        img.pixels()
+            .filter(|p| i32::from(p.0[0]) > i32::from(p.0[1]) + 40)
+            .count()
+    };
+    let normal = render_offscreen(&gpu, &mut r, &cam, size);
+    assert!(reddish(&normal) > 20, "lit lamps are red");
+    r.set_desaturation(&gpu, 1.0);
+    let grey = render_offscreen(&gpu, &mut r, &cam, size);
+    assert_eq!(reddish(&grey), 0, "everything is grey");
+    r.set_desaturation(&gpu, 0.0);
+    assert!(
+        reddish(&render_offscreen(&gpu, &mut r, &cam, size)) > 20,
+        "and back"
     );
 }

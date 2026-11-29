@@ -36,3 +36,9 @@ The house file has to describe any home generically. It also drives mesh generat
   - derive feature edges
 - Property tests cover extrusion, openings and room detection (see 0025).
 - The editor converts drawn polylines into shared nodes, and must merge endpoints that snap together.
+
+## Addendum 1 (2026-11-28, phase 2 plan) [C]
+Three optional fields are added to schema 1. They have serde defaults and are not written when unset, so every existing file loads and saves unchanged; no schema bump and no migration are needed.
+- `Object.device: Option<String>`: an explicit device kind id (`"light"`, `"switch"`, `"onoff"`, `"contact"`, `"generic"`). `None` means the first kind that matches the entity (ADR 0011, SPEC §8.7).
+- `Object.points: Vec<(f32, f32)>`: the polyline of an LED strip in floor coordinates; its height comes from `pos.2`.
+- `View.home: bool`: marks the home view of its floor (at most one per floor).
