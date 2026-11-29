@@ -30,6 +30,8 @@ pub struct GestureOutcome {
     /// A tap or long press hit a device while controls are disabled (disconnected): show
     /// why.
     pub blocked: bool,
+    /// Open the dashboard page on this server id (tap on a server object; P4.4.3 / P4.4.4).
+    pub open_dashboard: Option<Box<str>>,
 }
 
 impl GestureOutcome {
@@ -49,6 +51,9 @@ impl GestureOutcome {
         }
         if other.confirm.is_some() {
             self.confirm = other.confirm;
+        }
+        if other.open_dashboard.is_some() {
+            self.open_dashboard = other.open_dashboard;
         }
     }
 }
@@ -126,6 +131,8 @@ struct ObjectBinding {
     /// A valid explicit device kind id from the house file.
     explicit: Option<&'static str>,
     object: ObjectKind,
+    /// Dashboard server id linked to a server object (P4.4.4).
+    server: Option<Box<str>>,
 }
 
 /// Something an entity drives.
@@ -318,6 +325,7 @@ impl AppState {
                 entity,
                 explicit,
                 object: o.kind.clone(),
+                server: o.server.clone(),
             });
         }
         for leaf in &scene.leaves {
@@ -740,6 +748,37 @@ impl AppState {
         }
     }
 
+    /// Re-binds all dashboard tile entities in the redraw policy (`Vis::DASHBOARD`,
+    /// `Class::Numeric` so live values refresh every 5 s; P4.4.3).
+    pub fn bind_dashboards(&mut self) {
+        self.policy.clear_bound(Vis::DASHBOARD);
+        if let Some(d) = self.replica.dashboards() {
+            for e in d.entities() {
+                self.policy.bind(&e, Vis::DASHBOARD, Class::Numeric);
+            }
+        }
+    }
+
+    /// Updates `Vis::DASHBOARD` visibility for the dashboard page (P4.4.3).
+    pub fn dashboards_shown(&mut self, open: bool, selected: usize) {
+        self.policy.clear_visible(Vis::DASHBOARD);
+        if !open {
+            self.refresh_scene_visibility();
+            return;
+        }
+        self.policy.clear_visible(Vis::SCENE);
+        self.policy.clear_visible(Vis::OVERLAY);
+        self.policy.clear_visible(Vis::HEAT);
+        if let Some(d) = self.replica.dashboards()
+            && !d.servers.is_empty()
+        {
+            let srv = &d.servers[selected.min(d.servers.len() - 1)];
+            for e in srv.tiles.iter().flat_map(|t| &t.entities) {
+                self.policy.set_visible(e, Vis::DASHBOARD, true);
+            }
+        }
+    }
+
     /// Artwork answers received since the last call: (key, size, RGBA8).
     pub fn take_artwork(&mut self) -> Vec<(u64, (u16, u16), Vec<u8>)> {
         std::mem::take(&mut self.artwork_inbox)
@@ -862,9 +901,16 @@ impl AppState {
                 }
                 continue;
             }
-            // forwarded HA events are rare (HydroNode): the panel shows them at once
-            changed |= matches!(msg, ServerMsg::HaEvent(_));
+            // forwarded HA events, history and dashboard updates ask for a frame at once
+            let is_dash = matches!(msg, ServerMsg::Dashboards(_));
+            changed |= matches!(
+                msg,
+                ServerMsg::HaEvent(_) | ServerMsg::History(_) | ServerMsg::Dashboards(_)
+            );
             self.replica.apply(&msg, now_ms);
+            if is_dash {
+                self.bind_dashboards();
+            }
         }
         changed | self.collect_dirty(now_ms)
     }
@@ -931,8 +977,19 @@ impl AppState {
             Gesture::Orbit(d) => self.camera.orbit(d.x, d.y),
             Gesture::Pan(d) => self.camera.pan(d.x, d.y, viewport),
             Gesture::Zoom { factor, center } => self.camera.zoom(factor, center, viewport),
+            Gesture::Swipe(_) => return GestureOutcome::default(),
             Gesture::Release => self.camera.release(),
             Gesture::Tap(px) | Gesture::LongPress(px) if !self.controls_enabled() => {
+                if let Gesture::Tap(p) = g
+                    && let Some(b) = self.binding_at(p, viewport)
+                    && let Some(srv) = self.bindings[b].server.clone()
+                {
+                    return GestureOutcome {
+                        redraw: true,
+                        open_dashboard: Some(srv),
+                        ..GestureOutcome::default()
+                    };
+                }
                 return GestureOutcome {
                     blocked: self
                         .binding_at(px, viewport)
@@ -963,6 +1020,14 @@ impl AppState {
             return GestureOutcome::default();
         };
         let binding = &self.bindings[b];
+        // ADR 0012 / P4.4.4: a tap on a server object opens its dashboard page (no toggle).
+        if let Some(server) = binding.server.clone() {
+            return GestureOutcome {
+                redraw: true,
+                open_dashboard: Some(server),
+                ..GestureOutcome::default()
+            };
+        }
         let (Some(kind), Some(entity)) = (self.kind_of(binding), binding.entity.as_ref()) else {
             return GestureOutcome::default();
         };

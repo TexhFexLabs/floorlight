@@ -233,6 +233,7 @@ mod tests {
             points: Vec::new(),
             remote: None,
             station: None,
+            server: None,
         }
     }
 

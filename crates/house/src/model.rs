@@ -286,6 +286,9 @@ pub struct Object {
     /// A station's binding (P4.3.1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub station: Option<StationBinding>,
+    /// The dashboard server id linked to a server object (P4.4.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<Box<str>>,
 }
 
 /// A measurement point (reserved for the WiFi map).

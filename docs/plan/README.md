@@ -44,6 +44,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P4.2.2 | WP4.2 PR | Group two or more real Sonos players from the panel, check the mark on every card, ungroup one; report timing | 2026-11-29 |
 | P4.2.3 | WP4.2 PR | Real Apple TV: d-pad, select, menu, home, play/pause from the panel; which entity ids HA uses if the remote is not found | 2026-11-29 |
 | P4.3.2 | WP4.3 PR | Capture HydroNode fixtures from your HA (`cargo xtask capture-ha`), read and share the file; then bind your station and compare badge, AQI accent and panel with the HydroNode app | 2026-11-29 |
+| P4.4.3 | WP4.4 PR | Add ZimaBoard/server via Editor → Dashboards, check auto-mapped tiles and thresholds, inspect layout at full window and 800×480, swipe/tab between servers, open a 24 h chart, restart to verify backfill, and check on iPhone/iPad via the hub | 2026-11-29 |
 
 ## Owner checkpoints (when you are needed)
 
@@ -152,10 +153,10 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P4.2.3 | Apple TV remote | S | 👤 |
 | ☑ | P4.3.1 | Station widget | M |  |
 | ☑ | P4.3.2 | HydroNode profile | M | 👤 |
-| ☐ | P4.4.1 | DataSource trait, HA source and history buffers | M |  |
-| ☐ | P4.4.2 | Backfill from the HA recorder | S |  |
-| ☐ | P4.4.3 | Dashboard page | M | 👤 |
-| ☐ | P4.4.4 | Server object mini overlay | S |  |
+| ☑ | P4.4.1 | DataSource trait, HA source and history buffers | M |  |
+| ☑ | P4.4.2 | Backfill from the HA recorder | S |  |
+| ☑ | P4.4.3 | Dashboard page | M | 👤 |
+| ☑ | P4.4.4 | Server object mini overlay | S |  |
 
 ### [Phase 5 – Light and sun](phase-5-light-sun.md)
 

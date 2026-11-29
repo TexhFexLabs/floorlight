@@ -308,7 +308,13 @@ impl Editor {
     }
 
     /// The properties form of the selected object (position, yaw, size at 1 cm).
-    pub fn show_object_form(&mut self, ctx: &egui::Context, i18n: &crate::I18n, house: &House) {
+    pub fn show_object_form(
+        &mut self,
+        ctx: &egui::Context,
+        i18n: &crate::I18n,
+        house: &House,
+        dashboards: Option<&floorlight_protocol::dash::Dashboards>,
+    ) {
         let Some(o) = self.selected_object(house) else {
             self.object_form = None;
             return;
@@ -345,6 +351,10 @@ impl Editor {
         let kind = o.kind.clone();
         let is_strip =
             o.kind == floorlight_house::ObjectKind::Lamp(floorlight_house::LampKind::LedStrip);
+        let is_server = matches!(o.kind, floorlight_house::ObjectKind::Server)
+            || matches!(&o.kind, floorlight_house::ObjectKind::Preset(p) if p.as_ref() == "server");
+        let current_server = o.server.clone();
+        let mut new_server = current_server.clone();
         egui::Window::new(format!("{label} · {id}"))
             .id(egui::Id::unique("object-form"))
             .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 48.0))
@@ -399,6 +409,34 @@ impl Editor {
                         choose_remote = ui.button(i18n.t("picker-choose")).clicked();
                     });
                 }
+                if is_server {
+                    ui.horizontal(|ui| {
+                        ui.label(i18n.t("editor-server"));
+                        let selected_name = new_server
+                            .as_deref()
+                            .and_then(|sid| {
+                                dashboards
+                                    .and_then(|d| d.server(sid))
+                                    .map(|s| s.name.as_ref())
+                                    .or(Some(sid))
+                            })
+                            .unwrap_or("–");
+                        egui::ComboBox::from_id_salt("object-server-pick")
+                            .selected_text(selected_name)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut new_server, None, "–");
+                                if let Some(d) = dashboards {
+                                    for srv in &d.servers {
+                                        ui.selectable_value(
+                                            &mut new_server,
+                                            Some(srv.id.clone()),
+                                            srv.name.as_ref(),
+                                        );
+                                    }
+                                }
+                            });
+                    });
+                }
                 ui.horizontal(|ui| {
                     delete = ui.button(i18n.t("editor-delete")).clicked();
                     if is_strip && ui.button(i18n.t("editor-redraw-strip")).clicked() {
@@ -421,6 +459,13 @@ impl Editor {
                 floor: floor.clone(),
                 id: id.clone(),
                 visibility: new_visibility,
+            });
+        }
+        if new_server != current_server {
+            self.pending.push(EditCommand::SetObjectServer {
+                floor: floor.clone(),
+                id: id.clone(),
+                server: new_server,
             });
         }
         if bind_station {

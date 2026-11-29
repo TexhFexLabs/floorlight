@@ -219,6 +219,8 @@ pub enum ServerMsg {
     /// The hub is alive: sent to every remote session every 10 s. Browsers cannot see
     /// WebSocket pings, so they rely on this to notice a dead hub (review I6).
     Heartbeat,
+    /// The answer to `ClientMsg::GetHistory` (P4.4.2), to the asking session only.
+    History(Vec<SeriesHistory>),
     /// A forwarded Home Assistant event (P4.3.2), broadcast to every session.
     HaEvent(crate::HaEvent),
     /// The answer to `ClientMsg::GetArtwork` (P4.2.1): the entity's `entity_picture`,
@@ -230,6 +232,9 @@ pub enum ServerMsg {
         size: (u16, u16),
         rgba: Vec<u8>,
     },
+    /// The server dashboards (P4.4.3): after `House` on hello and to every session when an
+    /// admin changes them.
+    Dashboards(crate::dash::Dashboards),
 }
 
 /// Where an entity list came from.
@@ -294,11 +299,28 @@ pub enum ClientMsg {
     IssueCode {
         role: Role,
     },
+    /// Any role: the 24 h history of these entities (P4.4.2); the core host answers with
+    /// what it has (unknown entities are left out).
+    GetHistory {
+        entities: Vec<EntityRef>,
+    },
     /// Any role: the artwork of a media player (P4.2.1). The core host fetches it from
     /// HA; the client never sees the HA URL or token.
     GetArtwork {
         entity: EntityRef,
     },
+    /// Admin: replaces the server dashboards (P4.4.3); written to `hub.toml` on the core
+    /// host, then broadcast as `ServerMsg::Dashboards`.
+    SetDashboards(crate::dash::Dashboards),
+}
+
+/// One series of the 24 h history (P4.4.2): 1-minute buckets as `[min, avg, max]`, oldest
+/// to newest, the last one being minute `end_minute` (Unix minutes). A NaN `avg` is empty.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct SeriesHistory {
+    pub id: EntityRef,
+    pub end_minute: u32,
+    pub buckets: Vec<[f32; 3]>,
 }
 
 /// FNV-1a 64 of an `entity_picture` URL: both sides name an artwork by it.

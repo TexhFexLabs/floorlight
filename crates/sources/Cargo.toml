@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dependencies]
 floorlight-core.workspace = true
+floorlight-protocol.workspace = true
+tracing = { workspace = true, features = ["std"] }
 
 [lints]
 workspace = true

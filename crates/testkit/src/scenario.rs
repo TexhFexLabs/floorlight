@@ -11,6 +11,9 @@ pub struct Scenario {
     pub entities: Vec<MockEntity>,
     pub faults: Faults,
     pub noise: Option<NoiseTraffic>,
+    /// The recorder's answer to `history/history_during_period`: per entity, points of
+    /// (Unix seconds, state) (P4.4.2).
+    pub history: Vec<(String, Vec<(f64, String)>)>,
 }
 
 impl Default for Scenario {
@@ -21,6 +24,7 @@ impl Default for Scenario {
             entities: Vec::new(),
             faults: Faults::default(),
             noise: None,
+            history: Vec::new(),
         }
     }
 }
@@ -60,6 +64,10 @@ pub struct Faults {
     pub reject_services: Vec<String>,
     /// The entity and device registry answer `unauthorized` (a non-admin token).
     pub deny_registry: bool,
+    /// The recorder history fails (P4.4.2).
+    pub history_error: bool,
+    /// The recorder history answers this late.
+    pub history_delay_ms: u64,
 }
 
 /// Background state changes on entities floorlight does not bind to.

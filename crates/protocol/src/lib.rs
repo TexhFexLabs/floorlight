@@ -1,5 +1,6 @@
 //! Hub/client wire messages (serde + postcard) and the protocol version.
 
+pub mod dash;
 pub mod entity;
 pub mod msg;
 
@@ -10,5 +11,6 @@ pub use entity::{
 pub use msg::{
     ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, DecodeError, DeviceId,
     DeviceInfo, EntityInfo, HubSettings, ListSource, OptimisticPatch, PROTOCOL_VERSION,
-    PairRequest, PairResponse, Role, SaveOutcome, Secret, ServerMsg, artwork_key, decode, encode,
+    PairRequest, PairResponse, Role, SaveOutcome, Secret, SeriesHistory, ServerMsg, artwork_key,
+    decode, encode,
 };

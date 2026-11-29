@@ -53,6 +53,12 @@ pub struct Replica {
     save_result: Option<(u64, SaveOutcome)>,
     /// The latest forwarded HA events, newest first (P4.3.2).
     events: std::collections::VecDeque<floorlight_protocol::HaEvent>,
+    /// The history of the series this client asked for, kept current from its own
+    /// deltas (P4.4.2).
+    history: crate::history::HistoryStore,
+    /// The server dashboards (P4.4.3) and a counter bumped on every change.
+    dashboards: Option<floorlight_protocol::dash::Dashboards>,
+    dashboards_rev: u32,
 }
 
 /// HA events the replica keeps.
@@ -80,6 +86,9 @@ impl Replica {
             saving: None,
             save_result: None,
             events: std::collections::VecDeque::with_capacity(EVENT_RING),
+            history: crate::history::HistoryStore::new(),
+            dashboards: None,
+            dashboards_rev: 0,
         }
     }
 
@@ -101,8 +110,19 @@ impl Replica {
                 }
                 self.events.push_front(e.clone());
             }
+            ServerMsg::Dashboards(d) => {
+                self.dashboards = Some(d.clone());
+                self.dashboards_rev = self.dashboards_rev.wrapping_add(1);
+            }
+            ServerMsg::History(list) => {
+                for h in list {
+                    self.history.import(h);
+                }
+            }
             ServerMsg::Welcome { role, .. } => {
                 self.role = Some(*role);
+                // the UI asks for its series again in the new session
+                self.history.clear();
                 // a new session: a save in flight (or its answer) went down with the old
                 // one; give it up so the editor can save again (review I3)
                 if let Some((base, _)) = self.saving.take() {
@@ -168,6 +188,7 @@ impl Replica {
             }
             ServerMsg::EntityDelta(diffs) => {
                 for diff in diffs {
+                    self.record_history(diff);
                     let Some(key) = self.cache.apply(diff) else {
                         continue;
                     };
@@ -249,6 +270,43 @@ impl Replica {
 
     pub fn id_of(&self, key: EntityKey) -> Option<&EntityRef> {
         self.cache.id_of(key)
+    }
+
+    /// The server dashboards, once the hub sent them (P4.4.3).
+    pub fn dashboards(&self) -> Option<&floorlight_protocol::dash::Dashboards> {
+        self.dashboards.as_ref()
+    }
+
+    /// Bumps whenever new dashboards arrive.
+    pub fn dashboards_rev(&self) -> u32 {
+        self.dashboards_rev
+    }
+
+    /// The history of the series this client asked for (P4.4.2).
+    pub fn history(&self) -> &crate::history::HistoryStore {
+        &self.history
+    }
+
+    /// A delta of a mirrored series goes into its bucket (the same bucketing as the core
+    /// host). No allocation.
+    fn record_history(&mut self, diff: &EntityDiff) {
+        let (id, state, t) = match diff {
+            EntityDiff::Add { id, state } => (id, &state.state, Some(state.last_updated)),
+            EntityDiff::Change {
+                id,
+                state: Some(s),
+                last_updated,
+                last_changed,
+                ..
+            } => (id, s, last_updated.or(*last_changed)),
+            _ => return,
+        };
+        let (Some(s), Some(t)) = (self.history.series(id), t) else {
+            return;
+        };
+        if let Ok(v) = state.trim().parse::<f32>() {
+            self.history.record(s, t, v);
+        }
     }
 
     /// The latest forwarded HA events, newest first (at most [`EVENT_RING`]).

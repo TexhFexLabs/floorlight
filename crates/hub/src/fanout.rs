@@ -70,17 +70,29 @@ pub enum Routed {
         session: SessionId,
         entity: floorlight_protocol::EntityRef,
     },
+    /// To the core host: the 24 h history of these entities (P4.4.2), answered with
+    /// [`Fanout::send_to`].
+    History {
+        session: SessionId,
+        entities: Vec<floorlight_protocol::EntityRef>,
+    },
 }
 
 /// Hub-level requests from admin sessions.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum AdminRequest {
     ListDevices,
     RevokeDevice(DeviceId),
     IssueCode(Role),
     GetHubSettings,
     SetHubSettings(HubSettings),
-    SetHaCredentials { url: Box<str>, token: Secret },
+    SetHaCredentials {
+        url: Box<str>,
+        token: Secret,
+    },
+    /// New server dashboards (P4.4.3): the host stores them, then calls
+    /// [`Fanout::set_dashboards`].
+    SetDashboards(floorlight_protocol::dash::Dashboards),
 }
 
 /// How a session reached the hub, for the credential guard (P3.1.6).
@@ -130,6 +142,8 @@ struct Session {
     /// The newest `SaveResult` dropped while desynced; sent with the resync, so the
     /// editor learns how its save went (review I5, I3).
     lost_reply: Option<ServerMsg>,
+    /// The newest `Dashboards` dropped while desynced (P4.4.3).
+    lost_dash: Option<ServerMsg>,
 }
 
 /// A request in flight upstream: the hub-wide id and who asked under which id.
@@ -149,6 +163,8 @@ pub struct Fanout {
     lists: Vec<Pending>,
     /// The current house document and its revision.
     house: Option<(u64, Box<str>)>,
+    /// The server dashboards (P4.4.3), sent after `House` on hello.
+    dashboards: Option<floorlight_protocol::dash::Dashboards>,
     scratch: Vec<ServerMsg>,
     gone: Vec<SessionId>,
 }
@@ -180,8 +196,11 @@ impl Session {
             }
         }
         // only what a snapshot does not cover is kept for the resync (no clone otherwise)
-        let keep = matches!(msg, ServerMsg::House { .. } | ServerMsg::SaveResult { .. })
-            .then(|| msg.clone());
+        let keep = matches!(
+            msg,
+            ServerMsg::House { .. } | ServerMsg::SaveResult { .. } | ServerMsg::Dashboards(_)
+        )
+        .then(|| msg.clone());
         match self.outlet.try_send(msg) {
             Ok(()) => Ok(()),
             Err(SendError::Full) => {
@@ -203,6 +222,7 @@ impl Session {
         match msg {
             ServerMsg::House { .. } => self.lost_house = Some(msg),
             ServerMsg::SaveResult { .. } => self.lost_reply = Some(msg),
+            ServerMsg::Dashboards(_) => self.lost_dash = Some(msg),
             _ => {}
         }
     }
@@ -224,7 +244,11 @@ impl Session {
             Err(SendError::Full) => return Ok(false),
             Err(SendError::Closed) => return Err(()),
         }
-        for slot in [&mut self.lost_house, &mut self.lost_reply] {
+        for slot in [
+            &mut self.lost_house,
+            &mut self.lost_reply,
+            &mut self.lost_dash,
+        ] {
             if let Some(msg) = slot.take() {
                 match self.outlet.try_send(msg.clone()) {
                     Ok(()) => {}
@@ -250,6 +274,7 @@ impl Fanout {
             commands: Vec::new(),
             lists: Vec::new(),
             house: None,
+            dashboards: None,
             scratch: Vec::new(),
             gone: Vec::new(),
         }
@@ -258,6 +283,19 @@ impl Fanout {
     /// The current house, announced in `Welcome` and sent as `House` to every new session.
     pub fn set_house(&mut self, rev: u64, doc: &str) {
         self.house = Some((rev, doc.into()));
+    }
+
+    /// Stores the server dashboards and sends them to every greeted session (P4.4.3).
+    /// New sessions get them after `House`.
+    pub fn set_dashboards(&mut self, d: floorlight_protocol::dash::Dashboards, core: &Core) {
+        self.dashboards = Some(d.clone());
+        self.broadcast(ServerMsg::Dashboards(d), core);
+        self.close_gone();
+    }
+
+    /// The current server dashboards.
+    pub fn dashboards(&self) -> Option<&floorlight_protocol::dash::Dashboards> {
+        self.dashboards.as_ref()
     }
 
     fn house_rev(&self) -> u64 {
@@ -315,6 +353,7 @@ impl Fanout {
             desynced: false,
             lost_house: None,
             lost_reply: None,
+            lost_dash: None,
         });
         id
     }
@@ -445,6 +484,7 @@ impl Fanout {
             ClientMsg::ListDevices => Some(AdminRequest::ListDevices),
             ClientMsg::RevokeDevice { id } => Some(AdminRequest::RevokeDevice(*id)),
             ClientMsg::IssueCode { role } => Some(AdminRequest::IssueCode(*role)),
+            ClientMsg::SetDashboards(d) => Some(AdminRequest::SetDashboards(d.clone())),
             _ => None,
         };
         if let Some(req) = admin {
@@ -466,6 +506,12 @@ impl Fanout {
             }
             ClientMsg::GetArtwork { entity } => {
                 return Some(Routed::Artwork { session: s, entity });
+            }
+            ClientMsg::GetHistory { entities } => {
+                return Some(Routed::History {
+                    session: s,
+                    entities,
+                });
             }
             other => other,
         };
@@ -516,6 +562,10 @@ impl Fanout {
                 }
                 // every role needs the house to render it
                 if let (Some(m), Some(i)) = (self.house_msg(), self.index(s)) {
+                    self.reply(i, m, core);
+                }
+                let dash = self.dashboards.clone().map(ServerMsg::Dashboards);
+                if let (Some(m), Some(i)) = (dash, self.index(s)) {
                     self.reply(i, m, core);
                 }
             }
@@ -573,6 +623,8 @@ impl Fanout {
                 | ServerMsg::HubSettings(_)
                 | ServerMsg::CredentialsResult { .. }
                 | ServerMsg::Artwork { .. }
+                | ServerMsg::History(_)
+                | ServerMsg::Dashboards(_)
                 | ServerMsg::Heartbeat => {
                     tracing::debug!("a per-session reply without a session; dropped");
                 }

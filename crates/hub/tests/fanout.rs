@@ -518,3 +518,87 @@ fn viewer_may_ask_for_artwork() {
         })
     );
 }
+
+/// P4.4.2: every role may ask for history; the core host answers the asking session.
+#[test]
+fn viewer_may_ask_for_history() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let (v, _q) = remote(&mut f, &mut core, Role::Viewer, 16);
+    let got = f.on_client(
+        &mut core,
+        v,
+        ClientMsg::GetHistory {
+            entities: vec![r("sensor.cpu")],
+        },
+    );
+    assert_eq!(
+        got,
+        Some(Routed::History {
+            session: v,
+            entities: vec![r("sensor.cpu")],
+        })
+    );
+}
+
+/// P4.4.3: every role receives `Dashboards` after hello and on updates, but only admin
+/// may send `SetDashboards`.
+#[test]
+fn dashboards_reach_every_role_but_only_admin_sets_them() {
+    use floorlight_protocol::dash::{Dashboards, Metric, ServerDash, Tile};
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let initial = Dashboards {
+        servers: vec![ServerDash {
+            id: "zima".into(),
+            name: "ZimaBoard".into(),
+            tiles: vec![Tile::new(Metric::CpuPercent, vec![r("sensor.cpu")])],
+        }],
+    };
+    f.set_dashboards(initial.clone(), &core);
+
+    let vq = Queue::new(16);
+    let v = f.open(Role::Viewer, Lane::Remote(Box::new(vq.clone())));
+    assert_eq!(f.on_client(&mut core, v, hello()), None);
+    assert!(
+        vq.drain()
+            .iter()
+            .any(|m| m == &ServerMsg::Dashboards(initial.clone())),
+        "viewer gets dashboards after hello"
+    );
+
+    let updated = Dashboards {
+        servers: vec![ServerDash {
+            id: "nas".into(),
+            name: "NAS".into(),
+            tiles: vec![Tile::new(Metric::RamPercent, vec![r("sensor.ram")])],
+        }],
+    };
+    assert_eq!(
+        f.on_client(&mut core, v, ClientMsg::SetDashboards(updated.clone())),
+        None,
+        "viewer cannot set dashboards"
+    );
+
+    let (a, aq) = remote(&mut f, &mut core, Role::Admin, 16);
+    let _ = aq.drain();
+    let got = f.on_client(&mut core, a, ClientMsg::SetDashboards(updated.clone()));
+    assert_eq!(
+        got,
+        Some(Routed::Admin(
+            a,
+            floorlight_hub::fanout::AdminRequest::SetDashboards(updated.clone())
+        ))
+    );
+    f.set_dashboards(updated.clone(), &core);
+    assert!(
+        vq.drain()
+            .iter()
+            .any(|m| m == &ServerMsg::Dashboards(updated.clone()))
+    );
+    assert!(
+        aq.drain()
+            .iter()
+            .any(|m| m == &ServerMsg::Dashboards(updated.clone()))
+    );
+}

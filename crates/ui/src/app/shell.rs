@@ -100,6 +100,10 @@ pub struct UiState {
     pub devices_action: Option<crate::panels::devices::DevicesAction>,
     pub hub_settings: crate::panels::hub_settings::HubSettingsPanel,
     pub hub_settings_action: Option<crate::panels::hub_settings::HubSettingsAction>,
+    /// Server dashboards page (P4.4.3).
+    pub dashboard: crate::dashboard::DashboardPage,
+    pub dashboard_setup: crate::dashboard::setup::DashboardSetup,
+    pub dashboard_setup_action: Option<crate::dashboard::setup::DashboardSetupAction>,
     pub hud: DebugHud,
     /// The root UI's rect left free by panels in the last frame (the 3D view's part).
     pub egui_free_rect: Option<egui::Rect>,
@@ -134,6 +138,9 @@ impl UiState {
             devices_action: None,
             hub_settings: Default::default(),
             hub_settings_action: None,
+            dashboard: crate::dashboard::DashboardPage::new(),
+            dashboard_setup: Default::default(),
+            dashboard_setup_action: None,
             notice_text: None,
             view_save: None,
             view_save_done: None,
@@ -248,6 +255,8 @@ pub struct Shell {
     heat_stale: bool,
     /// Media artwork textures (P4.2.1).
     artwork: crate::overlay::artwork::ArtworkCache,
+    /// `replica.dashboards_rev()` when `overlays` were last built (P4.4.4).
+    overlays_dash_rev: u32,
 }
 
 impl Shell {
@@ -290,6 +299,7 @@ impl Shell {
             heat: crate::heat::HeatState::default(),
             heat_stale: true,
             artwork: Default::default(),
+            overlays_dash_rev: 0,
         };
         shell.bind_scene();
         if let Err(e) = shell.client.send(ClientMsg::Hello {
@@ -504,7 +514,7 @@ impl Shell {
 
         let viewport = self.viewport();
         let mut new_prefs = prefs;
-        let show_overlays = self.editor.is_none();
+        let show_overlays = self.editor.is_none() && !self.ui.dashboard.is_open();
         if show_overlays {
             self.overlays.update(
                 &self.state.camera,
@@ -519,19 +529,21 @@ impl Shell {
                 },
             );
         }
-        // nothing on an overlay is visible in the editor
+        // nothing on an overlay is visible in the editor or on the dashboard page
         if show_overlays {
             self.state.overlays_shown(&self.overlays);
         } else {
             self.state.policy.clear_visible(super::redraw::Vis::OVERLAY);
         }
         let mut overlay_open = None;
+        let mut overlay_dashboard = None;
         for (key, size, rgba) in self.state.take_artwork() {
             self.artwork.insert(&self.egui_ctx, key, size, &rgba);
         }
         if !self.state.controls_enabled() {
             // unanswered requests are asked for again after the reconnect
             self.artwork.forget_requests();
+            self.ui.dashboard.forget_history_request();
         }
         let Some(g) = &mut self.gfx else { return false };
         if self.heat.take_upload() {
@@ -589,6 +601,7 @@ impl Shell {
                         overlay_memory: &mut self.overlay_memory,
                         overlay_cmds: &mut self.overlay_cmds,
                         overlay_open: &mut overlay_open,
+                        overlay_dashboard: &mut overlay_dashboard,
                         prefs: &mut new_prefs,
                         artwork: &mut self.artwork,
                     },
@@ -633,7 +646,7 @@ impl Shell {
         if let Some(out) = panel_out {
             self.apply_panel(out, now_ms);
         }
-        self.apply_overlays(overlay_open, new_prefs, now_ms, host);
+        self.apply_overlays(overlay_open, overlay_dashboard, new_prefs, now_ms, host);
         for entity in self.artwork.take_wanted() {
             if let Err(e) = self.client.send(ClientMsg::GetArtwork { entity }) {
                 tracing::warn!(error = %e, "artwork request could not be queued");
@@ -681,6 +694,20 @@ impl Shell {
                 tracing::warn!(error = %e, "settings request could not be queued");
             }
         }
+        if let Some(a) = self.ui.dashboard_setup_action.take() {
+            use crate::dashboard::setup::DashboardSetupAction;
+            match a {
+                DashboardSetupAction::RefreshEntities => {
+                    self.state.request_entities(&self.client);
+                }
+                DashboardSetupAction::Save(d) => {
+                    if let Err(e) = self.client.send(ClientMsg::SetDashboards(d)) {
+                        tracing::warn!(error = %e, "dashboards save could not be queued");
+                    }
+                }
+            }
+        }
+        self.sync_dashboard();
         if let Some(i) = self.ui.view_choice.take()
             && let Some(v) = self.scene.house.views.get(i)
         {
@@ -740,6 +767,7 @@ impl Shell {
     fn apply_overlays(
         &mut self,
         open: Option<floorlight_house::ObjectId>,
+        open_dashboard: Option<Box<str>>,
         prefs: DevicePrefs,
         now_ms: u64,
         host: &mut dyn Host,
@@ -750,6 +778,14 @@ impl Shell {
         }
         if let Some(object) = open {
             self.ui.panel = Some(crate::DetailPanel::new(object));
+            redraw = true;
+        }
+        if let Some(server_id) = open_dashboard
+            && self
+                .ui
+                .dashboard
+                .open_server(&server_id, self.state.replica.dashboards())
+        {
             redraw = true;
         }
         if Some(prefs) != self.prefs {
@@ -1068,11 +1104,62 @@ impl Shell {
         }
     }
 
+    /// Updates `Vis::DASHBOARD` and sends one `GetHistory` when the dashboard page is open.
+    fn sync_dashboard(&mut self) {
+        let rev = self.state.replica.dashboards_rev();
+        if rev != self.overlays_dash_rev {
+            self.overlays_dash_rev = rev;
+            self.overlays = OverlaySet::from_house_with_dashboards(
+                &self.scene.house,
+                &self.state.registry,
+                self.state.replica.dashboards(),
+            );
+            self.state.bind_overlays(&self.overlays);
+        }
+        let open = self.editor.is_none() && self.ui.dashboard.is_open();
+        self.state
+            .dashboards_shown(open, self.ui.dashboard.selected);
+        if let Some(entities) = self.ui.dashboard.take_history_request(
+            self.state.replica.dashboards(),
+            self.state.replica.dashboards_rev(),
+            self.state.controls_enabled(),
+        ) && let Err(e) = self.client.send(ClientMsg::GetHistory { entities })
+        {
+            tracing::warn!(error = %e, "history request could not be queued");
+        }
+    }
+
+    /// Switches between the 3D scene and the dashboard page (P4.4.3).
+    pub fn set_page(&mut self, page: crate::dashboard::Page, host: &mut dyn Host) {
+        if self.ui.dashboard.switch_page(page) {
+            self.sync_dashboard();
+            self.request_redraw();
+        }
+        self.flush(host);
+    }
+
+    /// Opens the dashboard page on the given server id (P4.4.4).
+    pub fn open_dashboard(&mut self, server_id: &str, host: &mut dyn Host) {
+        if self
+            .ui
+            .dashboard
+            .open_server(server_id, self.state.replica.dashboards())
+        {
+            self.sync_dashboard();
+            self.request_redraw();
+        }
+        self.flush(host);
+    }
+
     /// Server messages are waiting in the client end.
     pub fn wake(&mut self, now_ms: u64, host: &mut dyn Host) {
         if self.state.on_server_msgs(&self.client, now_ms) {
             self.request_redraw();
         }
+        if !self.state.controls_enabled() {
+            self.ui.dashboard.forget_history_request();
+        }
+        self.sync_dashboard();
         self.sync_house(now_ms, host);
         if let Some((ok, error)) = self.state.take_credentials_result() {
             let text = if ok {
@@ -1240,7 +1327,12 @@ impl Shell {
             &floorlight_render::slots::SlotLayout::of(&self.scene.geometry),
         ));
         self.state.set_floors(&self.scene.house);
-        self.overlays = OverlaySet::from_house(&self.scene.house, &self.state.registry);
+        self.overlays_dash_rev = self.state.replica.dashboards_rev();
+        self.overlays = OverlaySet::from_house_with_dashboards(
+            &self.scene.house,
+            &self.state.registry,
+            self.state.replica.dashboards(),
+        );
         self.overlay_memory.clear();
         self.state.bind_overlays(&self.overlays);
         self.heat_stale = true;
@@ -1318,6 +1410,26 @@ impl Shell {
             }
             return;
         }
+        if self.ui.dashboard.is_open() {
+            // on the dashboard page, horizontal swipe switches servers; no 3D orbit/pan/tap
+            let count = self
+                .state
+                .replica
+                .dashboards()
+                .map_or(0, |d| d.servers.len());
+            for i in 0..self.gesture_buf.len() {
+                if let Gesture::Swipe(dir) = self.gesture_buf[i]
+                    && self.ui.dashboard.swipe(dir, count)
+                {
+                    redraw = true;
+                }
+            }
+            if redraw {
+                self.sync_dashboard();
+                self.request_redraw();
+            }
+            return;
+        }
         for i in 0..self.gesture_buf.len() {
             let gesture = self.gesture_buf[i];
             // with a panel open, a tap on the 3D view only closes the panel
@@ -1338,6 +1450,15 @@ impl Shell {
             }
             if let Some(object) = out.open_panel {
                 self.ui.panel = Some(crate::DetailPanel::new(object));
+                redraw = true;
+            }
+            if let Some(server_id) = out.open_dashboard
+                && self
+                    .ui
+                    .dashboard
+                    .open_server(&server_id, self.state.replica.dashboards())
+            {
+                self.sync_dashboard();
                 redraw = true;
             }
         }
@@ -1565,6 +1686,7 @@ struct EguiFrame<'a> {
     overlay_memory: &'a mut OverlayMemory,
     overlay_cmds: &'a mut Vec<floorlight_protocol::Command>,
     overlay_open: &'a mut Option<floorlight_house::ObjectId>,
+    overlay_dashboard: &'a mut Option<Box<str>>,
     prefs: &'a mut DevicePrefs,
     artwork: &'a mut crate::overlay::artwork::ArtworkCache,
 }
@@ -1641,6 +1763,7 @@ struct BarClicks {
     import: bool,
     devices: bool,
     settings: bool,
+    dashboards: bool,
 }
 
 /// The editor's top bar: tools, mode, the wall thickness and the last error.
@@ -1670,6 +1793,7 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor, hub: bool, pin: 
             clicks.import = ui.button(i18n.t("import-button")).clicked();
             clicks.devices = hub && ui.button(i18n.t("devices-button")).clicked();
             clicks.settings = hub && ui.button(i18n.t("hub-settings-button")).clicked();
+            clicks.dashboards = ui.button(i18n.t("dash-setup-button")).clicked();
             if e.view == EditorView::Preview3d && ui.button(i18n.t("views-save")).clicked() {
                 clicks.save_view = true;
             }
@@ -1757,6 +1881,7 @@ fn draw_egui(
         overlay_memory,
         overlay_cmds,
         overlay_open,
+        overlay_dashboard,
         prefs,
         artwork,
     } = frame;
@@ -1773,6 +1898,7 @@ fn draw_egui(
                 memory: overlay_memory,
                 commands: overlay_cmds,
                 open_panel: overlay_open,
+                open_dashboard: overlay_dashboard,
                 artwork,
             };
             draw_overlays(root.ctx(), set, &mut octx);
@@ -1806,6 +1932,15 @@ fn draw_egui(
                 unix_ms,
             ) {
                 ui.devices_action = Some(a);
+            }
+            if clicks.dashboards {
+                ui.dashboard_setup_action = Some(ui.dashboard_setup.open(app.replica.dashboards()));
+            }
+            if let Some(a) = ui
+                .dashboard_setup
+                .show(root.ctx(), &ui.i18n, app.entities())
+            {
+                ui.dashboard_setup_action = Some(a);
             }
             if clicks.touch_pin {
                 ui.pin_setup = Some(String::new());
@@ -1841,7 +1976,7 @@ fn draw_egui(
             e.show_opening_form(root.ctx(), &ui.i18n, house);
             e.show_floors(root.ctx(), &ui.i18n, house);
             e.show_library(root.ctx(), &ui.i18n);
-            e.show_object_form(root.ctx(), &ui.i18n, house);
+            e.show_object_form(root.ctx(), &ui.i18n, house, app.replica.dashboards());
             e.show_picker(root.ctx(), &ui.i18n, app.entities());
             if let Some(Some(i)) = floor_switcher(root.ctx(), &ui.i18n, house, Some(e.floor), false)
             {
@@ -1851,33 +1986,41 @@ fn draw_egui(
                 e.draw_plan(root, house, Vec2::new(vp.x, vp.y), background);
             }
         } else {
-            if let Some(choice) =
-                floor_switcher(root.ctx(), &ui.i18n, house, app.active_floor(), true)
-            {
-                ui.floor_request = Some(choice);
-            }
-            wall_toggle(
-                root.ctx(),
-                &ui.i18n,
-                &mut ui.wall_mode,
-                &mut ui.exploded,
-                prefs,
-            );
-            if let Some(v) = prefs.heatmap {
-                crate::heat::legend(root.ctx(), &ui.i18n, v);
-            }
-            ui.view_choice = views_menu(root.ctx(), &ui.i18n, house);
-            if viewer_import_allowed(ui.touch_editor) {
-                egui::Area::new(egui::Id::unique("viewer-import"))
-                    .anchor(egui::Align2::LEFT_TOP, egui::vec2(8.0, 48.0))
-                    .show(root.ctx(), |area| {
-                        if area.button(ui.i18n.t("import-button")).clicked() {
-                            ui.import_request = true;
-                        }
-                    });
-            }
-            if ui.touch_editor && ui.pin_entry.is_none() {
-                ui.touch_request = super::touch_ui::edit_button(root.ctx(), &ui.i18n);
+            ui.dashboard.show_tab_bar(root.ctx(), &ui.i18n);
+            if ui.dashboard.is_open() {
+                ui.egui_free_rect = None;
+                let now_unix_s = (unix_ms > 0).then_some((unix_ms / 1_000) as i64);
+                ui.dashboard
+                    .show_page(root, &ui.i18n, &app.replica, now_unix_s);
+            } else {
+                if let Some(choice) =
+                    floor_switcher(root.ctx(), &ui.i18n, house, app.active_floor(), true)
+                {
+                    ui.floor_request = Some(choice);
+                }
+                wall_toggle(
+                    root.ctx(),
+                    &ui.i18n,
+                    &mut ui.wall_mode,
+                    &mut ui.exploded,
+                    prefs,
+                );
+                if let Some(v) = prefs.heatmap {
+                    crate::heat::legend(root.ctx(), &ui.i18n, v);
+                }
+                ui.view_choice = views_menu(root.ctx(), &ui.i18n, house);
+                if viewer_import_allowed(ui.touch_editor) {
+                    egui::Area::new(egui::Id::unique("viewer-import"))
+                        .anchor(egui::Align2::LEFT_TOP, egui::vec2(8.0, 48.0))
+                        .show(root.ctx(), |area| {
+                            if area.button(ui.i18n.t("import-button")).clicked() {
+                                ui.import_request = true;
+                            }
+                        });
+                }
+                if ui.touch_editor && ui.pin_entry.is_none() {
+                    ui.touch_request = super::touch_ui::edit_button(root.ctx(), &ui.i18n);
+                }
             }
         }
         if let Some(entry) = &mut ui.pin_entry {

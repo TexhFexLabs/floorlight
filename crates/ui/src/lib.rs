@@ -1,6 +1,7 @@
 //! egui overlays, panels, HUD and localisation.
 
 pub mod app;
+pub mod dashboard;
 pub mod devices;
 pub mod editor;
 pub mod gesture;
@@ -14,7 +15,7 @@ pub mod profiles;
 
 pub use devices::{DeviceKind, DeviceRegistry, PanelCtx};
 pub use fluent_bundle::FluentArgs;
-pub use gesture::{Gesture, GestureRecognizer, PointerButton, PointerEvent};
+pub use gesture::{Gesture, GestureRecognizer, PointerButton, PointerEvent, SwipeDir};
 pub use hud::{DebugHud, banner_text, connection_banner};
 pub use i18n::{I18n, language_from_locale};
 pub use panel::{DetailPanel, PanelLayout, PanelOutput, PanelTarget};

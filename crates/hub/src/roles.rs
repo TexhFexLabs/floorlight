@@ -4,12 +4,15 @@ use floorlight_protocol::{ClientMsg, Role};
 
 /// `true` if a session with `role` may send `msg`.
 ///
-/// - viewer: `Hello`, `GetHouse` and `GetArtwork` (it receives state)
+/// - viewer: `Hello`, `GetHouse`, `GetArtwork` and `GetHistory` (it receives state)
 /// - controller: plus `Command`
 /// - admin: everything (house edits, the entity list for the editor, settings, devices)
 pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
     match msg {
-        ClientMsg::Hello { .. } | ClientMsg::GetHouse | ClientMsg::GetArtwork { .. } => true,
+        ClientMsg::Hello { .. }
+        | ClientMsg::GetHouse
+        | ClientMsg::GetArtwork { .. }
+        | ClientMsg::GetHistory { .. } => true,
         ClientMsg::Command { .. } => role >= Role::Controller,
         ClientMsg::SaveHouse { .. }
         | ClientMsg::ListEntities { .. }
@@ -18,7 +21,8 @@ pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
         | ClientMsg::IssueCode { .. }
         | ClientMsg::GetHubSettings
         | ClientMsg::SetHubSettings(_)
-        | ClientMsg::SetHaCredentials { .. } => role == Role::Admin,
+        | ClientMsg::SetHaCredentials { .. }
+        | ClientMsg::SetDashboards(_) => role == Role::Admin,
     }
 }
 

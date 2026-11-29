@@ -172,6 +172,21 @@ pub fn parse_iso8601(s: &str) -> Option<f64> {
     Some((days * 86_400 + h * 3600 + mi * 60 + sec - offset) as f64 + frac)
 }
 
+/// The recorder's compressed history of `entities` between two times (P4.4.2).
+pub fn history_during_period(id: u32, entities: &[&str], start: &str, end: &str) -> String {
+    json!({
+        "id": id,
+        "type": "history/history_during_period",
+        "start_time": start,
+        "end_time": end,
+        "entity_ids": entities,
+        "minimal_response": true,
+        "no_attributes": true,
+        "significant_changes_only": false,
+    })
+    .to_string()
+}
+
 pub fn get_config(id: u32) -> String {
     json!({"id": id, "type": "get_config"}).to_string()
 }

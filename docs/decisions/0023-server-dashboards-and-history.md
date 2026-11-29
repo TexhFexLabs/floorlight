@@ -15,7 +15,7 @@
 ## Decision
 - [U] A dedicated dashboard page (tab or swipe) with a tile grid.
 - [U] A mini overlay on a placed server object shows CPU/RAM bars and status. A tap opens the page.
-- [U] History is a 24 h ring buffer in RAM at 1-minute resolution, with a hard cap (~3 MB / 256 series). Nothing is written to disk.
+- [U] History is a 24 h ring buffer in RAM at 1-minute resolution, with a hard cap (~3 MB / 256 series; superseded by [0038](0038-history-cap.md): 4.5 MiB / 256 series). Nothing is written to disk.
 - [C] On startup, history is backfilled from the HA recorder via `history/history_during_period` (bounded), so a restart doesn't start empty.
 - [C] Default metrics:
   - CPU %, load, temperature, RAM

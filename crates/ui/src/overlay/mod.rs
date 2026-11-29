@@ -13,6 +13,7 @@ pub mod format;
 pub mod layout;
 pub mod media;
 pub mod room;
+pub mod server;
 pub mod station;
 
 use std::collections::HashMap;
@@ -113,6 +114,8 @@ pub struct OverlayCtx<'a> {
     pub commands: &'a mut Vec<Command>,
     /// Set to open an object's detail panel.
     pub open_panel: &'a mut Option<ObjectId>,
+    /// Set to open a server's dashboard page (P4.4.4).
+    pub open_dashboard: &'a mut Option<Box<str>>,
     /// Media artwork textures (P4.2.1).
     pub artwork: &'a mut artwork::ArtworkCache,
 }
@@ -146,6 +149,11 @@ pub trait OverlayWidget: Send + Sync {
     fn needs_zoom(&self) -> bool {
         false
     }
+    /// Whether this overlay has something to show (e.g. a server overlay whose server id
+    /// is unknown returns `false`, so it takes no space in layout; P4.4.4).
+    fn has_content(&self, _replica: &Replica) -> bool {
+        true
+    }
 }
 
 /// The view state the selection rules depend on.
@@ -171,8 +179,19 @@ pub struct OverlaySet {
 }
 
 impl OverlaySet {
-    /// The built-in overlays of `house`: room labels and climate badges (P4.1.3).
+    /// The built-in overlays of `house`: room labels, climate badges, station widgets,
+    /// media cards and server mini overlays.
     pub fn from_house(house: &House, registry: &DeviceRegistry) -> Self {
+        Self::from_house_with_dashboards(house, registry, None)
+    }
+
+    /// Like [`OverlaySet::from_house`], also binding each server object's dashboard tile
+    /// entities so the redraw policy knows about them (P4.4.4).
+    pub fn from_house_with_dashboards(
+        house: &House,
+        registry: &DeviceRegistry,
+        dashboards: Option<&floorlight_protocol::dash::Dashboards>,
+    ) -> Self {
         let _ = registry;
         let mut widgets: Vec<Box<dyn OverlayWidget>> = Vec::new();
         for (fi, f) in house.floors.iter().enumerate() {
@@ -236,6 +255,34 @@ impl OverlaySet {
                 )));
             }
         }
+        // server object mini overlays (P4.4.4)
+        for (fi, f) in house.floors.iter().enumerate() {
+            for o in &f.objects {
+                let Some(srv_id) = &o.server else { continue };
+                let top = f.elevation + o.pos.2 + o.size.2 + MEDIA_CARD_LIFT_M;
+                let entities = dashboards
+                    .and_then(|d| d.server(srv_id))
+                    .map(|s| {
+                        let mut out = Vec::new();
+                        for e in s.tiles.iter().flat_map(|t| &t.entities) {
+                            if !out.contains(e) {
+                                out.push(e.clone());
+                            }
+                        }
+                        out
+                    })
+                    .unwrap_or_default();
+                widgets.push(Box::new(server::ServerMini::new(
+                    Vec3::new(o.pos.0, o.pos.1, top),
+                    fi,
+                    srv_id.clone(),
+                    o.overlay
+                        .as_ref()
+                        .map_or_else(Default::default, |p| p.visibility),
+                    entities,
+                )));
+            }
+        }
         Self::with_widgets(house, widgets)
     }
 
@@ -277,6 +324,9 @@ impl OverlaySet {
 
     /// Whether `w` passes the selection rules that do not depend on the camera.
     pub fn selected(w: &dyn OverlayWidget, view: &OverlayView<'_>) -> bool {
+        if !w.has_content(view.replica) {
+            return false;
+        }
         match w.visibility() {
             OverlayVisibility::Never => return false,
             OverlayVisibility::WhenActive if !w.active(view.replica) => return false,
@@ -457,6 +507,7 @@ mod tests {
         let mut memory = OverlayMemory::default();
         let mut commands = Vec::new();
         let mut open = None;
+        let mut open_dash = None;
         let mut art = artwork::ArtworkCache::default();
         let before = DRAWN.load(Ordering::Relaxed);
         let raw = egui::RawInput {
@@ -481,6 +532,7 @@ mod tests {
                     memory: &mut memory,
                     commands: &mut commands,
                     open_panel: &mut open,
+                    open_dashboard: &mut open_dash,
                     artwork: &mut art,
                 };
                 draw_overlays(root.ctx(), &set, &mut octx);

@@ -136,3 +136,68 @@ fn settings_save_but_never_redirect_the_token() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+/// P4.4.3: viewer gets `Dashboards` after hello, cannot change them; admin's change is
+/// saved to `hub.toml` (`[[dashboards.servers]]`) and broadcast to everyone.
+#[test]
+fn dashboards_reach_every_role_but_only_admin_sets_them() {
+    use floorlight_protocol::dash::{Dashboards, Metric, ServerDash, Tile};
+    use floorlight_protocol::{EntityRef, SourceId};
+
+    let mock = mock();
+    let hub = start(&mock, false);
+    let mut viewer = MockHubClient::connect_hello(&hub.url, Some(&hub.viewer.token)).unwrap();
+    let first = viewer
+        .recv_until(|m| matches!(m, ServerMsg::Dashboards(_)))
+        .expect("viewer gets Dashboards after hello");
+    assert_eq!(first, ServerMsg::Dashboards(Dashboards::default()));
+    let _ = viewer
+        .recv_until(|m| matches!(m, ServerMsg::Snapshot { .. }))
+        .expect("snapshot");
+    let mut admin = hub.client(&hub.admin.token);
+
+    let dash = Dashboards {
+        servers: vec![ServerDash {
+            id: "zimaboard".into(),
+            name: "ZimaBoard".into(),
+            tiles: vec![Tile::new(
+                Metric::CpuPercent,
+                vec![EntityRef::new(SourceId(0), "sensor.zima_cpu")],
+            )],
+        }],
+    };
+
+    // viewer is refused
+    viewer
+        .send(&ClientMsg::SetDashboards(dash.clone()))
+        .unwrap();
+    let late = viewer.drain_for(Duration::from_millis(250));
+    assert!(
+        !late.iter().any(|m| matches!(m, ServerMsg::Dashboards(_))),
+        "{late:?}"
+    );
+
+    // admin saves and broadcasts
+    admin.send(&ClientMsg::SetDashboards(dash.clone())).unwrap();
+    let got_v = viewer
+        .recv_until(|m| matches!(m, ServerMsg::Dashboards(_)))
+        .expect("viewer receives broadcast");
+    let got_a = admin
+        .recv_until(|m| matches!(m, ServerMsg::Dashboards(_)))
+        .expect("admin receives broadcast");
+    assert_eq!(got_v, ServerMsg::Dashboards(dash.clone()));
+    assert_eq!(got_a, ServerMsg::Dashboards(dash.clone()));
+
+    let hub_toml = hub.dir.join("hub.toml");
+    let raw = std::fs::read_to_string(&hub_toml).unwrap();
+    assert!(raw.contains("[[dashboards.servers]]"), "{raw}");
+    let saved = HubConfig::load(&hub_toml).unwrap();
+    assert_eq!(saved.dashboards, dash);
+
+    // a new viewer session gets the saved dashboards right after hello
+    let mut viewer2 = MockHubClient::connect_hello(&hub.url, Some(&hub.viewer.token)).unwrap();
+    let hello_dash = viewer2
+        .recv_until(|m| matches!(m, ServerMsg::Dashboards(_)))
+        .expect("new viewer gets saved dashboards");
+    assert_eq!(hello_dash, ServerMsg::Dashboards(dash));
+}
