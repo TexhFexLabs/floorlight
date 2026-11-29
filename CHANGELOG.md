@@ -82,6 +82,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The ZimaBoard bench skips changes that touch only documentation (`docs/**`, `*.md`).
+
 - Device texture limit: content textures stay ≤ 2048, window-sized render targets may use
   up to 4096 so 2560 × 1440 and Retina windows work; oversized windows are scaled with
   `fit_surface` (ADR 0035, supersedes the texture clause of ADR 0003).
