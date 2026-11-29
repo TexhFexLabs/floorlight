@@ -81,13 +81,37 @@ pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchA
     if a.connect.is_some() && !a.remote {
         return Err("--connect needs --remote".into());
     }
-    if !["idle", "idle-live", "orbit", "toggle", "startup"].contains(&a.scenario.as_str()) {
-        return Err("--scenario must be idle, idle-live, orbit, toggle or startup".into());
+    if !SCENARIOS.contains(&a.scenario.as_str()) {
+        return Err(
+            "--scenario must be idle, idle-live, orbit, orbit-lit, toggle or startup".into(),
+        );
     }
     if a.venue.is_empty() {
         return Err("--venue is required (lavapipe, mac, zimaboard, pi4, pi5)".into());
     }
     Ok(a)
+}
+
+/// The scenarios `--scenario` accepts.
+pub const SCENARIOS: [&str; 6] = [
+    "idle",
+    "idle-live",
+    "orbit",
+    "orbit-lit",
+    "toggle",
+    "startup",
+];
+
+/// [`mock_entities`] for `scenario`: `orbit-lit` turns every light on at full brightness
+/// (warm white), so every lamp glows (P5.1.1).
+pub fn mock_entities_for(house: &floorlight_house::House, scenario: &str) -> Vec<MockEntity> {
+    let mut e = mock_entities(house);
+    if scenario == "orbit-lit" {
+        for m in e.iter_mut().filter(|m| m.entity_id.starts_with("light.")) {
+            *m = MockEntity::new(&m.entity_id, "on").with_attr("brightness", 255.into());
+        }
+    }
+    e
 }
 
 /// Mock entities for every entity the house binds, in a plausible initial state.
@@ -196,7 +220,7 @@ fn run_once(root: &Path, a: &BenchArgs) -> Result<BenchReport, String> {
     };
 
     let mock = MockHa::start(Scenario {
-        entities: mock_entities(&house),
+        entities: mock_entities_for(&house, &a.scenario),
         noise: Some(noise_for(&a.scenario)),
         ..Scenario::default()
     });
@@ -396,6 +420,35 @@ mod tests {
         let m = median_report(vec![r(7.0, 1)]).unwrap();
         assert_eq!(m.frames, 1);
         assert!(median_report(vec![]).is_none());
+    }
+
+    /// P5.1.1: `orbit-lit` turns every bound light on at full brightness (warm white).
+    #[test]
+    fn orbit_lit_turns_every_light_on() {
+        let house = floorlight_house::io::load(&root().join("examples/houses/bench.ron")).unwrap();
+        let e = mock_entities_for(&house, "orbit-lit");
+        let lights: Vec<_> = e
+            .iter()
+            .filter(|m| m.entity_id.starts_with("light."))
+            .collect();
+        assert_eq!(lights.len(), 40);
+        for m in lights {
+            assert_eq!(m.state, "on");
+            assert_eq!(
+                m.attributes.get("brightness"),
+                Some(&serde_json::json!(255))
+            );
+        }
+        assert!(
+            mock_entities_for(&house, "orbit")
+                .iter()
+                .all(|m| m.state != "on")
+        );
+        let it = ["--scenario", "orbit-lit", "--venue", "mac"].map(String::from);
+        assert_eq!(
+            parse(&root(), it.into_iter()).unwrap().scenario,
+            "orbit-lit"
+        );
     }
 
     #[test]
