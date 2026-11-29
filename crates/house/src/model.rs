@@ -374,6 +374,8 @@ pub fn validate(h: &House) -> Result<(), HouseError> {
         return Err(invalid(&h.name, "north_deg is not a finite number"));
     }
     let mut floor_ids = HashSet::new();
+    // object ids are unique in the whole house: the viewer binds objects by id
+    let mut object_ids = HashSet::new();
     for f in &h.floors {
         if !floor_ids.insert(&f.id) {
             return Err(invalid(f.id.as_str(), "duplicate floor id"));
@@ -447,7 +449,6 @@ pub fn validate(h: &House) -> Result<(), HouseError> {
                 ));
             }
         }
-        let mut object_ids = HashSet::new();
         for o in &f.objects {
             if !object_ids.insert(&o.id) {
                 return Err(invalid(o.id.as_str(), "duplicate object id"));

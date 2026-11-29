@@ -52,8 +52,18 @@ impl DeviceConfig {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
+        let text = toml::to_string(&self.table).map_err(|e| ConfigError::Parse {
+            path: path.display().to_string(),
+            message: e.to_string(),
+        })?;
         let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, toml::to_string(&self.table).unwrap_or_default()).map_err(io)?;
+        std::fs::write(&tmp, text).map_err(io)?;
+        // the file holds the touch-editor PIN hash: owner only (review M2)
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)).map_err(io)?;
+        }
         std::fs::rename(&tmp, path).map_err(io)
     }
 
@@ -120,5 +130,18 @@ mod tests {
         let path = tempdir("broken").join("config.toml");
         std::fs::write(&path, "this is [not toml").unwrap();
         assert!(DeviceConfig::load(&path).is_err());
+    }
+
+    /// Phase 2 review M2: config.toml holds the PIN hash, so only the owner may read it.
+    #[cfg(unix)]
+    #[test]
+    fn config_is_written_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = tempdir("mode").join("config.toml");
+        let mut c = DeviceConfig::default();
+        c.set_touch_pin(Some("sha256$00$11"));
+        c.save(&path).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{mode:o}");
     }
 }

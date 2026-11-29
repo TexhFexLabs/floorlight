@@ -62,6 +62,16 @@ pub fn wall_infos(house: &floorlight_house::House, layout: &SlotLayout) -> Vec<W
             .values()
             .fold(Vec2::ZERO, |acc, &p| acc + Vec2::from(p))
             / n;
+        let rooms: Vec<Vec<Vec2>> = f
+            .rooms
+            .iter()
+            .map(|r| {
+                r.boundary
+                    .iter()
+                    .filter_map(|n| f.nodes.get(n).map(|&q| Vec2::from(q)))
+                    .collect()
+            })
+            .collect();
         for (wi, w) in f.walls.iter().enumerate() {
             let (Some(&a), Some(&b)) = (f.nodes.get(&w.from), f.nodes.get(&w.to)) else {
                 continue;
@@ -69,8 +79,22 @@ pub fn wall_infos(house: &floorlight_house::House, layout: &SlotLayout) -> Vec<W
             let (a, b) = (Vec2::from(a), Vec2::from(b));
             let centre = (a + b) / 2.0;
             let mut n = (b - a).perp().normalize_or_zero();
-            if n.dot(centre - centroid) < 0.0 {
-                n = -n;
+            // the outside is where a point just off the wall lies in no room (correct on L
+            // and U shapes); without rooms, away from the node centroid (review M4)
+            let probe = |side: Vec2| {
+                let p = centre + side * (w.thickness / 2.0 + 0.05);
+                rooms
+                    .iter()
+                    .any(|r| floorlight_house::rooms::contains(r, p))
+            };
+            match (probe(n), probe(-n)) {
+                (true, false) => n = -n,
+                (false, true) => {}
+                _ => {
+                    if n.dot(centre - centroid) < 0.0 {
+                        n = -n;
+                    }
+                }
             }
             out.push(WallInfo {
                 slot: layout.wall_slot(fi, wi as u32),
@@ -313,6 +337,40 @@ mod tests {
         assert_eq!(normal.wall_mode(WallMode::Auto), WallMode::Auto);
         assert_eq!(FloorView::Exploded.overlays(), OverlayFilter::ImportantOnly);
         assert_eq!(normal.overlays(), OverlayFilter::All);
+    }
+
+    /// Phase 2 review M4: on an L-shaped room the node centroid lies outside the room, so
+    /// the outward side comes from the room itself.
+    #[test]
+    fn outward_comes_from_the_room_on_l_shapes() {
+        use floorlight_house::*;
+        let text = r#"House(schema: 1, name: "L", north_deg: 0.0, floors: [Floor(id: "eg", name: "eg", elevation: 0.0, height: 2.5,
+            nodes: {"a": (0.0, 0.0), "b": (6.0, 0.0), "c": (6.0, 2.0), "d": (2.0, 2.0), "e": (2.0, 6.0), "g": (0.0, 6.0)},
+            walls: [
+              Wall(id: "ab", from: "a", to: "b", thickness: 0.2),
+              Wall(id: "bc", from: "b", to: "c", thickness: 0.2),
+              Wall(id: "cd", from: "c", to: "d", thickness: 0.2),
+              Wall(id: "de", from: "d", to: "e", thickness: 0.2),
+              Wall(id: "eg", from: "e", to: "g", thickness: 0.2),
+              Wall(id: "ga", from: "g", to: "a", thickness: 0.2),
+            ],
+            rooms: [Room(id: "r1", name: "L", boundary: ["a", "b", "c", "d", "e", "g"])])])"#;
+        let h = from_ron_str(text).unwrap();
+        let geo = build_geometry(&h).unwrap();
+        let infos = wall_infos(&h, &SlotLayout::of(&geo));
+        // cd runs along y = 2 above the long arm: outside is +y (the notch)
+        assert!(
+            infos[2].outward.distance(Vec2::Y) < 1e-5,
+            "{:?}",
+            infos[2].outward
+        );
+        // de runs along x = 2: outside is +x (the notch)
+        assert!(
+            infos[3].outward.distance(Vec2::X) < 1e-5,
+            "{:?}",
+            infos[3].outward
+        );
+        assert!(infos[0].outward.distance(Vec2::NEG_Y) < 1e-5);
     }
 
     #[test]

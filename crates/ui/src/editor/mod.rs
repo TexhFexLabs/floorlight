@@ -3,6 +3,7 @@
 pub mod floors;
 pub mod gizmo;
 pub mod picker;
+pub mod symbols;
 pub mod tools;
 
 use floorlight_house::edit::{EditCommand, EditStack, Hit, UNDO_DEPTH, hit_test};
@@ -526,8 +527,67 @@ impl Editor {
         r
     }
 
-    /// Draws the plan overlay: grid, nodes, the selection and the last error.
-    pub fn draw_plan(&self, ui: &egui::Ui, house: &House, viewport: Vec2) {
+    /// Doors and windows as floor-plan symbols: from above, the lintel hides them.
+    fn draw_openings(
+        &self,
+        painter: &egui::Painter,
+        f: &floorlight_house::Floor,
+        viewport: Vec2,
+        background: [f32; 4],
+    ) {
+        let to_pos = |p: Vec2| {
+            let s = self.plan.floor_to_screen(p, viewport);
+            egui::pos2(s.x, s.y)
+        };
+        let px = |m: f32| m / self.plan.m_per_px;
+        let [r, g, b, _] = background;
+        let gap = egui::Color32::from(egui::Rgba::from_rgb(r, g, b));
+        let line = egui::Stroke::new(1.5, egui::Color32::from_rgb(180, 210, 255));
+        let mut symbols = Vec::new();
+        symbols::opening_symbols(f, &mut symbols);
+        for s in &symbols {
+            let along = (s.end - s.start).normalize_or_zero();
+            let across = along.perp() * (s.thickness / 2.0);
+            painter.line_segment(
+                [to_pos(s.start), to_pos(s.end)],
+                egui::Stroke::new(px(s.thickness) + 2.0, gap),
+            );
+            for end in [s.start, s.end] {
+                painter.line_segment([to_pos(end - across), to_pos(end + across)], line);
+            }
+            match s.kind {
+                floorlight_house::OpeningKind::Door => {
+                    let width = s.start.distance(s.end);
+                    painter.line_segment(
+                        [to_pos(s.hinge), to_pos(s.hinge + s.open_dir * width)],
+                        line,
+                    );
+                    const STEPS: usize = 16;
+                    let arc: Vec<egui::Pos2> = (0..=STEPS)
+                        .map(|i| {
+                            let a = i as f32 / STEPS as f32 * std::f32::consts::FRAC_PI_2;
+                            to_pos(s.hinge + (along * a.cos() + s.open_dir * a.sin()) * width)
+                        })
+                        .collect();
+                    painter.add(egui::Shape::line(
+                        arc,
+                        egui::Stroke::new(1.0, line.color.gamma_multiply(0.7)),
+                    ));
+                }
+                floorlight_house::OpeningKind::Window => {
+                    for k in [-0.5, 0.0, 0.5] {
+                        let o = across * k;
+                        painter.line_segment([to_pos(s.start + o), to_pos(s.end + o)], line);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Draws the plan overlay: grid, door and window symbols, nodes, the selection and the
+    /// last error. `background` is the scene's clear colour (linear RGBA); openings are cut
+    /// out of the walls with it.
+    pub fn draw_plan(&self, ui: &egui::Ui, house: &House, viewport: Vec2, background: [f32; 4]) {
         let painter = ui.ctx().layer_painter(egui::LayerId::background());
         let to_pos = |p: Vec2| {
             let s = self.plan.floor_to_screen(p, viewport);
@@ -576,6 +636,7 @@ impl Editor {
             return;
         };
         let accent = egui::Color32::from_rgb(255, 196, 64);
+        self.draw_openings(&painter, f, viewport, background);
         for g in &self.gaps {
             if let Some(&p) = f.nodes.get(g) {
                 painter.circle_stroke(

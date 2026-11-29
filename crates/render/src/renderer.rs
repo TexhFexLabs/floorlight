@@ -71,10 +71,19 @@ pub struct Renderer {
     cylinder_start: u32,
     instances: Vec<BlockInstance>,
     instance_buf: Option<TrackedBuffer>,
+    /// Staged but not yet written instances: the inclusive range of changed indices.
+    pending_instances: Option<(u32, u32)>,
+    /// Staged but not yet written slot texture rows: the inclusive range.
+    pending_slot_rows: Option<(u32, u32)>,
     chunks: Vec<MeshChunk>,
     edges: Option<(TrackedBuffer, u32)>,
     targets: Targets,
     draw_calls: u32,
+}
+
+/// Grows an inclusive range to contain `i`.
+fn widen(range: Option<(u32, u32)>, i: u32) -> (u32, u32) {
+    range.map_or((i, i), |(a, b)| (a.min(i), b.max(i)))
 }
 
 fn shader(gpu: &GpuContext, label: &str, body: &str) -> wgpu::ShaderModule {
@@ -539,6 +548,8 @@ impl Renderer {
             cylinder_start: 0,
             instances: Vec::new(),
             instance_buf: None,
+            pending_instances: None,
+            pending_slot_rows: None,
             chunks: Vec::new(),
             edges: None,
             targets: make_targets(gpu, color_format, msaa, size),
@@ -629,6 +640,7 @@ impl Renderer {
             )
         });
         self.instances = objects.instances.clone();
+        self.pending_instances = None;
         self.cylinder_start = objects.cylinder_start;
         self.instance_buf = (!self.instances.is_empty()).then(|| {
             TrackedBuffer::with_data(
@@ -649,16 +661,47 @@ impl Renderer {
     /// Writes changed slot states; the changed rows go out in one texture write. No
     /// allocation.
     pub fn set_slot_states(&mut self, gpu: &GpuContext, changes: &[(u32, SlotState)]) {
-        let mut rows: Option<(u32, u32)> = None;
+        self.stage_slot_states(changes);
+        self.flush_uploads(gpu);
+    }
+
+    /// Copies slot states into the CPU mirror and remembers the changed rows; nothing
+    /// reaches the GPU before [`Self::flush_uploads`]. No allocation.
+    pub fn stage_slot_states(&mut self, changes: &[(u32, SlotState)]) {
         for &(slot, st) in changes {
             if let Some(dst) = self.slots.states.get_mut(slot as usize) {
                 *dst = st;
-                let row = slot / slots::SLOT_ROW;
-                rows = Some(rows.map_or((row, row), |(a, b)| (a.min(row), b.max(row))));
+                self.pending_slot_rows =
+                    Some(widen(self.pending_slot_rows, slot / slots::SLOT_ROW));
             }
         }
-        if let Some((a, b)) = rows {
-            self.slots.write_rows(gpu, a, b + 1);
+    }
+
+    /// Whether staged instance or slot changes wait for [`Self::flush_uploads`].
+    pub fn has_pending_uploads(&self) -> bool {
+        self.pending_instances.is_some() || self.pending_slot_rows.is_some()
+    }
+
+    /// Writes everything staged since the last flush: one `write_buffer` for the changed
+    /// instance span and one `write_texture` for the changed slot rows.
+    pub fn flush_uploads(&mut self, gpu: &GpuContext) {
+        if let (Some((a, b)), Some(buf)) = (self.pending_instances.take(), &self.instance_buf) {
+            let (s, e) = (a as usize, (b as usize + 1).min(self.instances.len()));
+            if s < e {
+                let size = std::mem::size_of::<BlockInstance>() as u64;
+                gpu.queue.write_buffer(
+                    &buf.buffer,
+                    a as u64 * size,
+                    bytemuck::cast_slice(&self.instances[s..e]),
+                );
+            }
+        }
+        if let Some((a, b)) = self.pending_slot_rows.take() {
+            let rows = (self.slots.states.len() as u32).div_ceil(slots::SLOT_ROW);
+            let end = (b + 1).min(rows);
+            if a < end {
+                self.slots.write_rows(gpu, a, end);
+            }
         }
     }
 
@@ -693,32 +736,21 @@ impl Renderer {
 
     /// Writes changed instances. Contiguous slots go out in one write; no allocation.
     pub fn update_instances(&mut self, gpu: &GpuContext, changes: &[(u32, BlockInstance)]) {
-        let Some(buf) = &self.instance_buf else {
+        self.stage_instances(changes);
+        self.flush_uploads(gpu);
+    }
+
+    /// Copies instances into the CPU mirror and remembers the changed span; nothing reaches
+    /// the GPU before [`Self::flush_uploads`]. No allocation.
+    pub fn stage_instances(&mut self, changes: &[(u32, BlockInstance)]) {
+        if self.instance_buf.is_none() {
             return;
-        };
+        }
         for &(slot, inst) in changes {
             if let Some(dst) = self.instances.get_mut(slot as usize) {
                 *dst = inst;
+                self.pending_instances = Some(widen(self.pending_instances, slot));
             }
-        }
-        let size = std::mem::size_of::<BlockInstance>() as u64;
-        let mut i = 0;
-        while i < changes.len() {
-            let start = changes[i].0;
-            let mut end = start;
-            while i + 1 < changes.len() && changes[i + 1].0 == end + 1 {
-                i += 1;
-                end += 1;
-            }
-            let (s, e) = (start as usize, (end as usize + 1).min(self.instances.len()));
-            if s < e {
-                gpu.queue.write_buffer(
-                    &buf.buffer,
-                    start as u64 * size,
-                    bytemuck::cast_slice(&self.instances[s..e]),
-                );
-            }
-            i += 1;
         }
     }
 

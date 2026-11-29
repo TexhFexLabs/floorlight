@@ -351,30 +351,44 @@ impl AppState {
     /// A double tap: flies to the room under `px`, or back to where it came from when the
     /// tap is outside every room. Returns `true` if the camera moves.
     fn focus(&mut self, px: Vec2, viewport: Vec2) -> bool {
-        let floor = self.active_floor.unwrap_or(0);
-        let offset = floorlight_render::views::floor_states(&self.floors, self.floor_view())
-            .get(floor)
-            .map_or(0.0, |v| v.z_offset);
-        let Some((elevation, rooms)) = self.rooms.get(floor) else {
-            return false;
-        };
-        let z = elevation + offset;
+        let offsets = floorlight_render::views::floor_states(&self.floors, self.floor_view());
         let ray = self.camera.ray(px, viewport);
-        let hit = (ray.dir.z.abs() > 1e-6)
-            .then(|| (z - ray.origin.z) / ray.dir.z)
-            .filter(|t| *t > 0.0)
-            .map(|t| (ray.origin + ray.dir * t).truncate());
-        let room = hit.and_then(|p| {
-            rooms
+        // the active floor, or every shown floor: the nearest room hit wins (review M6)
+        let floors: Vec<usize> = match (self.exploded, self.active_floor) {
+            (false, Some(a)) => vec![a],
+            _ => (0..self.rooms.len()).collect(),
+        };
+        let mut best: Option<(f32, f32, &RoomOutline)> = None;
+        for fi in floors {
+            let Some((elevation, rooms)) = self.rooms.get(fi) else {
+                continue;
+            };
+            if offsets.get(fi).is_some_and(|v| !v.visible) {
+                continue;
+            }
+            let z = elevation + offsets.get(fi).map_or(0.0, |v| v.z_offset);
+            if ray.dir.z.abs() < 1e-6 {
+                continue;
+            }
+            let t = (z - ray.origin.z) / ray.dir.z;
+            if t <= 0.0 || best.is_some_and(|(bt, ..)| bt <= t) {
+                continue;
+            }
+            let p = (ray.origin + ray.dir * t).truncate();
+            let room = rooms
                 .iter()
                 .filter(|(pts, ..)| floorlight_house::rooms::contains(pts, p))
                 .min_by(|a, b| {
                     let area = |r: &RoomOutline| (r.2 - r.1).x * (r.2 - r.1).y;
                     area(a).total_cmp(&area(b))
-                })
-        });
+                });
+            if let Some(r) = room {
+                best = Some((t, z, r));
+            }
+        }
+        let room = best.map(|(_, z, r)| (r, z));
         match room {
-            Some((_, lo, hi)) => {
+            Some(((_, lo, hi), z)) => {
                 let size = (*hi - *lo).max_element().max(1.0);
                 let centre = (*lo + *hi) / 2.0;
                 if self.focus_return.is_none() {
@@ -1061,6 +1075,15 @@ pub fn acquire_action(status: AcquireStatus, retries: u32) -> AcquireAction {
 /// the time the event loop must wake up without any input. `None` = sleep until an event.
 pub fn next_wake_ms(deadlines: &[Option<u64>]) -> Option<u64> {
     deadlines.iter().flatten().copied().min()
+}
+
+/// [`house_bounds`], or a 10 × 10 m box when the house has no wall nodes yet (an empty
+/// import), so the camera always has something to frame.
+pub fn bounds_or_default(house: &floorlight_house::House) -> floorlight_render::Aabb {
+    house_bounds(house).unwrap_or(floorlight_render::Aabb {
+        min: glam::Vec3::new(-5.0, -5.0, 0.0),
+        max: glam::Vec3::new(5.0, 5.0, 2.6),
+    })
 }
 
 /// The bounding box of all floors: every wall node from floor elevation to ceiling.
@@ -1751,6 +1774,52 @@ mod tests {
         let p = home_pose(&house, 0).unwrap();
         assert_eq!((p.yaw_deg, p.pitch_deg, p.distance), (45.0, 55.0, 10.0));
         assert_eq!(p.target, glam::Vec3::new(2.5, 2.0, 0.0));
+    }
+
+    /// Phase 2 review M6: with "All floors" a double tap focuses rooms on any floor (the
+    /// nearest hit along the ray).
+    #[test]
+    fn room_focus_works_on_upper_floors_in_all_view() {
+        let (mut app, _s, c) = setup();
+        let mut house = two_floors();
+        house.floors[1].rooms[0].id = "r_og".into();
+        app.camera = OrbitCamera::framing(house_bounds(&house).unwrap());
+        let objects = floorlight_render::object_instances(
+            &house,
+            &floorlight_render::Palette::blueprint_dark_placeholder(),
+        );
+        app.set_scene(&house, &objects);
+        app.set_floors(&house);
+        assert_eq!(app.active_floor(), None);
+        // a point on the upper floor's floor (z = 2.6)
+        let p = glam::Vec3::new(1.0, 1.0, 2.6);
+        let px = crate::bench::project(app.camera.view_proj(VP), p, VP).unwrap();
+        assert!(app.on_gesture(Gesture::DoubleTap(px), VP, &c, 0).redraw);
+        for _ in 0..40 {
+            app.camera.update(16.0);
+        }
+        assert!(
+            (app.camera.pose().target.z - 2.6).abs() < 1e-3,
+            "{:?}",
+            app.camera.pose()
+        );
+    }
+
+    /// Phase 2 review M7: a house without walls (an empty import) still gets a camera.
+    #[test]
+    fn empty_house_gets_default_bounds() {
+        let mut house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .unwrap();
+        house.floors[0].walls.clear();
+        house.floors[0].rooms.clear();
+        house.floors[0].nodes.clear();
+        let b = bounds_or_default(&house);
+        assert!(b.max.x > b.min.x && b.max.z > b.min.z);
+        let real =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .unwrap();
+        assert_eq!(bounds_or_default(&real), house_bounds(&real).unwrap());
     }
 
     #[test]

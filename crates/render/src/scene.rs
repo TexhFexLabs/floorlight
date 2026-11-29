@@ -17,7 +17,8 @@ pub struct BlockInstance {
     pub model: [[f32; 4]; 4],
     pub color: [f32; 4],
     pub emissive: [f32; 4],
-    /// `[floor slot, 0, 0, 0]`: the object follows its floor's slot state (P2.3.2).
+    /// `[slot, cap, 0, 0]`: the object follows the slot's state (its floor's; a door leaf
+    /// uses its wall's slot with `cap = 1` so it drops with the cutaway).
     pub slot: [u32; 4],
 }
 
@@ -227,11 +228,18 @@ fn push_leaves(house: &floorlight_house::House, palette: &Palette, out: &mut Sce
                 continue;
             }
         };
-        for o in f.walls.iter().flat_map(|w| &w.openings) {
+        for (wi, o) in f
+            .walls
+            .iter()
+            .enumerate()
+            .flat_map(|(wi, w)| w.openings.iter().map(move |o| (wi, o)))
+        {
             let (Some(contact), Some(pivot)) = (&o.contact, pivots.iter().find(|p| p.id == o.id))
             else {
                 continue;
             };
+            // the wall's slot with the cap flag: the leaf drops with the cutaway (review M5)
+            let leaf_slot = [layout.wall_slot(fi, wi as u32), 1, 0, 0];
             let closed = leaf_model(pivot, 0.0);
             let slots = leaf_parts(o.kind)
                 .into_iter()
@@ -241,7 +249,7 @@ fn push_leaves(house: &floorlight_house::House, palette: &Palette, out: &mut Sce
                         model: (closed * part).to_cols_array_2d(),
                         color: palette.block,
                         emissive: palette.emissive_off,
-                        slot: [layout.floor_slot(fi), 0, 0, 0],
+                        slot: leaf_slot,
                     });
                     (slot, part)
                 })
@@ -406,5 +414,26 @@ mod tests {
             lamp.iter()
                 .any(|&(slot, role)| slot < scene.cylinder_start && role == PartRole::Body)
         );
+    }
+
+    /// Phase 2 review M5: a leaf uses its wall's slot (so it drops with the cutaway), with
+    /// the cap flag set.
+    #[test]
+    fn leaves_follow_their_wall_slot() {
+        let house = from_ron_str(include_str!("../../../examples/houses/devices.ron")).unwrap();
+        let scene = object_instances(&house, &Palette::blueprint_dark_placeholder());
+        let layout = crate::slots::SlotLayout::of_house(&house);
+        let d1 = scene.leaves.iter().find(|l| l.id.as_str() == "d1").unwrap();
+        let wall = house.floors[0]
+            .walls
+            .iter()
+            .position(|w| w.openings.iter().any(|o| o.id.as_str() == "d1"))
+            .unwrap() as u32;
+        for (slot, _) in &d1.slots {
+            assert_eq!(
+                scene.instances[*slot as usize].slot,
+                [layout.wall_slot(0, wall), 1, 0, 0]
+            );
+        }
     }
 }

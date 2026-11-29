@@ -319,10 +319,38 @@ pub fn library() -> Vec<ObjectKind> {
     out
 }
 
-/// A new object of `kind` at floor point `at` with its default size, height and a fresh
-/// id. Presence sensors get a 120° / 6 m field of view.
-pub fn new_object(floor: &Floor, kind: ObjectKind, at: (f32, f32)) -> crate::model::Object {
+/// A new object of `kind` at point `at` of floor `floor` (index) with its default size,
+/// height and an id that is fresh in the whole house. Presence sensors get a 120° / 6 m
+/// field of view.
+pub fn new_object(
+    house: &House,
+    floor: usize,
+    kind: ObjectKind,
+    at: (f32, f32),
+) -> crate::model::Object {
     use crate::model::{Fov, LampKind, SensorKind};
+    let used = |s: &str| {
+        house
+            .floors
+            .iter()
+            .flat_map(|f| &f.objects)
+            .any(|o| o.id.as_str() == s)
+    };
+    let id = ObjectId(next_id("o", used));
+    let Some(floor) = house.floors.get(floor) else {
+        return crate::model::Object {
+            id,
+            kind,
+            pos: (at.0, at.1, 0.0),
+            yaw: 0.0,
+            size: (0.5, 0.5, 0.5),
+            entity: None,
+            overlay: None,
+            fov: None,
+            device: None,
+            points: Vec::new(),
+        };
+    };
     let ceiling = floor.height;
     let (size, z) = match &kind {
         ObjectKind::Box => ((0.5, 0.5, 0.5), 0.0),
@@ -356,9 +384,7 @@ pub fn new_object(floor: &Floor, kind: ObjectKind, at: (f32, f32)) -> crate::mod
         range_m: 6.0,
     });
     crate::model::Object {
-        id: ObjectId(next_id("o", |s| {
-            floor.objects.iter().any(|o| o.id.as_str() == s)
-        })),
+        id,
         kind,
         pos: (at.0, at.1, z),
         yaw: 0.0,
@@ -557,6 +583,18 @@ impl EditCommand {
                 size,
             } => {
                 let o = object_mut(floor_mut(house, floor)?, id)?;
+                // an LED strip's polyline (floor coordinates) moves and turns with it
+                if !o.points.is_empty() {
+                    let (old_c, new_c) = (
+                        glam::Vec2::new(o.pos.0, o.pos.1),
+                        glam::Vec2::new(pos.0, pos.1),
+                    );
+                    let turn = glam::Mat2::from_angle((yaw - o.yaw).to_radians());
+                    for p in &mut o.points {
+                        let q = new_c + turn * (glam::Vec2::from(*p) - old_c);
+                        *p = (q.x, q.y);
+                    }
+                }
                 o.pos = *pos;
                 o.yaw = yaw.rem_euclid(360.0);
                 o.size = *size;
@@ -769,7 +807,19 @@ fn add_wall_chain(f: &mut Floor, points: &[WallPoint], thickness: f32) -> Result
                 if !(x.is_finite() && y.is_finite()) {
                     return Err(EditError::Refused("not-a-number".into()));
                 }
-                node_at(f, glam::Vec2::new(*x, *y))
+                let p = glam::Vec2::new(*x, *y);
+                // a point on an existing wall splits it (no overlapping duplicates)
+                match wall_under(f, p) {
+                    Some((w, t))
+                        if !f
+                            .nodes
+                            .values()
+                            .any(|q| glam::Vec2::from(*q).distance(p) < MERGE_M) =>
+                    {
+                        split_wall(f, &w, t)?
+                    }
+                    _ => node_at(f, p),
+                }
             }
             WallPoint::OnWall(w, t) => split_wall(f, w, *t)?,
         };
@@ -792,9 +842,24 @@ fn add_wall_chain(f: &mut Floor, points: &[WallPoint], thickness: f32) -> Result
                     crossing(a, b, c, d).map(|(s, t)| (s, t, w.id.clone()))
                 })
                 .min_by(|x, y| x.0.total_cmp(&y.0));
-            let next = match hit {
-                Some((_, t, wall)) => split_wall(f, &wall, t)?,
-                None => end.clone(),
+            // an existing node lying on the segment comes first if it is nearer
+            let on_node = f
+                .nodes
+                .iter()
+                .filter(|(id, _)| **id != at && **id != end)
+                .filter_map(|(id, q)| {
+                    let q = glam::Vec2::from(*q);
+                    let ab = b - a;
+                    let s = (q - a).dot(ab) / ab.length_squared();
+                    let off = (a + ab * s).distance(q);
+                    (s > 1e-4 && s < 1.0 - 1e-4 && off < MERGE_M).then(|| (s, id.clone()))
+                })
+                .min_by(|x, y| x.0.total_cmp(&y.0));
+            let next = match (hit, on_node) {
+                (Some((sh, _, _)), Some((sn, n))) if sn <= sh => n,
+                (Some((_, t, wall)), _) => split_wall(f, &wall, t)?,
+                (None, Some((_, n))) => n,
+                (None, None) => end.clone(),
             };
             add_wall(f, &at, &next, thickness);
             if next == end {
@@ -804,6 +869,53 @@ fn add_wall_chain(f: &mut Floor, points: &[WallPoint], thickness: f32) -> Result
         }
     }
     Ok(())
+}
+
+/// The wall whose centre line passes within 1 mm of `p` (strictly between its ends), with
+/// the position along it.
+fn wall_under(f: &Floor, p: glam::Vec2) -> Option<(WallId, f32)> {
+    f.walls.iter().find_map(|w| {
+        let a = glam::Vec2::from(*f.nodes.get(&w.from)?);
+        let b = glam::Vec2::from(*f.nodes.get(&w.to)?);
+        let ab = b - a;
+        let t = (p - a).dot(ab) / ab.length_squared();
+        ((1e-4..1.0 - 1e-4).contains(&t) && (a + ab * t).distance(p) < MERGE_M)
+            .then(|| (w.id.clone(), t))
+    })
+}
+
+/// Whether two walls cross, overlap, or one ends on the other without a shared node: the
+/// wall graph must stay planar (phase 2 review I4).
+pub fn walls_cross(f: &Floor) -> Option<WallId> {
+    let seg = |w: &crate::model::Wall| -> Option<(glam::Vec2, glam::Vec2)> {
+        Some((
+            glam::Vec2::from(*f.nodes.get(&w.from)?),
+            glam::Vec2::from(*f.nodes.get(&w.to)?),
+        ))
+    };
+    let on_interior = |p: glam::Vec2, a: glam::Vec2, b: glam::Vec2| {
+        let ab = b - a;
+        let t = (p - a).dot(ab) / ab.length_squared();
+        t > 1e-4 && t < 1.0 - 1e-4 && (a + ab * t).distance(p) < MERGE_M
+    };
+    for (i, w1) in f.walls.iter().enumerate() {
+        let Some((a, b)) = seg(w1) else { continue };
+        for w2 in &f.walls[i + 1..] {
+            let Some((c, d)) = seg(w2) else { continue };
+            let shared = [&w1.from, &w1.to]
+                .iter()
+                .any(|n| **n == w2.from || **n == w2.to);
+            // an end of one wall on the inside of the other (also catches collinear overlap)
+            let touching = on_interior(c, a, b)
+                || on_interior(d, a, b)
+                || on_interior(a, c, d)
+                || on_interior(b, c, d);
+            if touching || (!shared && crossing(a, b, c, d).is_some()) {
+                return Some(w2.id.clone());
+            }
+        }
+    }
+    None
 }
 
 /// Adds a wall between two nodes unless one already joins them.
@@ -1010,10 +1122,14 @@ impl EditStack {
     }
 }
 
-/// References and numbers of the whole house, geometry of the touched floors.
+/// References and numbers of the whole house; geometry and a planar wall graph on the
+/// touched floors.
 fn check(house: &House, touched: &[FloorId]) -> Result<(), EditError> {
     validate(house).map_err(EditError::Invalid)?;
     for f in house.floors.iter().filter(|f| touched.contains(&f.id)) {
+        if walls_cross(f).is_some() {
+            return Err(EditError::Refused("walls-cross".into()));
+        }
         build_floor_geometry(f).map_err(EditError::Geometry)?;
     }
     Ok(())

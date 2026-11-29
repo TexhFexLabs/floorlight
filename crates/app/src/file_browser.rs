@@ -22,6 +22,8 @@ pub struct FileBrowser {
     extensions: Vec<String>,
     /// The listed directory; `None` lists the roots.
     cwd: Option<PathBuf>,
+    /// The current directory's entries, read once per visit.
+    cached: Option<Vec<Entry>>,
 }
 
 impl FileBrowser {
@@ -35,6 +37,7 @@ impl FileBrowser {
             roots,
             extensions: extensions.iter().map(|e| e.to_lowercase()).collect(),
             cwd: None,
+            cached: None,
         }
     }
 
@@ -87,11 +90,20 @@ impl FileBrowser {
         out
     }
 
+    /// [`Self::entries`], read once per directory visit.
+    pub fn listing(&mut self) -> &[Entry] {
+        if self.cached.is_none() {
+            self.cached = Some(self.entries());
+        }
+        self.cached.as_deref().unwrap_or_default()
+    }
+
     /// Opens a directory inside the roots; returns whether it did.
     pub fn enter(&mut self, dir: &Path) -> bool {
         match self.inside(dir).filter(|d| d.is_dir()) {
             Some(d) => {
                 self.cwd = Some(d);
+                self.cached = None;
                 true
             }
             None => false,
@@ -107,10 +119,12 @@ impl FileBrowser {
             let multi = self.roots.len() > 1;
             if multi {
                 self.cwd = None;
+                self.cached = None;
             }
             return multi;
         }
         self.cwd = cwd.parent().and_then(|p| self.inside(p));
+        self.cached = None;
         true
     }
 
@@ -139,7 +153,7 @@ impl FileBrowser {
                 egui::ScrollArea::vertical()
                     .max_height(360.0)
                     .show(ui, |ui| {
-                        let entries = self.entries();
+                        let entries = self.listing().to_vec();
                         if entries.is_empty() {
                             ui.label(i18n.t("import-empty"));
                         }
@@ -214,5 +228,19 @@ mod tests {
             &["sh3"],
         );
         assert!(fb.entries().is_empty());
+    }
+
+    /// Phase 2 review M8: the window reads the directory once per visit, not every frame.
+    #[test]
+    fn listing_is_cached_until_the_directory_changes() {
+        let root = tempdir("cache");
+        std::fs::create_dir(root.join("a")).unwrap();
+        let mut fb = FileBrowser::new(vec![root.clone()], &["sh3"]);
+        assert_eq!(fb.listing().len(), 1);
+        std::fs::write(root.join("new.sh3"), b"x").unwrap();
+        assert_eq!(fb.listing().len(), 1, "cached");
+        assert!(fb.enter(&root.join("a")));
+        assert!(fb.up());
+        assert_eq!(fb.listing().len(), 2, "re-read after moving");
     }
 }

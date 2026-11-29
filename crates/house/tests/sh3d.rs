@@ -53,7 +53,7 @@ const HOME: &str = r#"<?xml version="1.0"?>
 
 #[test]
 fn two_levels_walls_door_window_room_furniture() {
-    let imp = Sh3dImporter;
+    let imp = Sh3dImporter::default();
     assert_eq!(imp.id(), "sh3d");
     assert!(imp.extensions().contains(&"sh3"));
     let out = imp.import(&sh3(Some(HOME))).unwrap();
@@ -64,7 +64,11 @@ fn two_levels_walls_door_window_room_furniture() {
     );
     assert_eq!(r.skipped.get("doorOrWindow-without-wall"), Some(&1));
     assert_eq!(r.skipped.get("label"), Some(&1));
-    assert_eq!(r.skipped.get("camera"), Some(&1));
+    assert_eq!(
+        r.skipped.get("camera"),
+        None,
+        "settings are not reported (review M9)"
+    );
     let g = &h.floors[0];
     assert_eq!(
         (g.name.as_str(), g.elevation, g.height),
@@ -111,21 +115,21 @@ fn two_levels_walls_door_window_room_furniture() {
 
 #[test]
 fn result_builds_geometry() {
-    let out = Sh3dImporter.import(&sh3(Some(HOME))).unwrap();
+    let out = Sh3dImporter::default().import(&sh3(Some(HOME))).unwrap();
     build_geometry(&out.house).unwrap();
 }
 
 #[test]
 fn not_a_zip() {
     assert!(matches!(
-        Sh3dImporter.import(b"hello"),
+        Sh3dImporter::default().import(b"hello"),
         Err(ImportError::NotAZip(_))
     ));
 }
 
 #[test]
 fn zip_without_home_xml() {
-    let err = Sh3dImporter.import(&sh3(None)).unwrap_err();
+    let err = Sh3dImporter::default().import(&sh3(None)).unwrap_err();
     assert!(matches!(err, ImportError::NoHomeXml));
     assert!(err.to_string().contains("5.3"), "{err}");
 }
@@ -141,7 +145,7 @@ fn nan_and_zero_length_are_skipped() {
       <pieceOfFurniture x="inf" y="0" width="10" depth="10" height="10"/>
       <pieceOfFurniture x="10" y="0" width="0" depth="10" height="10"/>
     </home>"#;
-    let out = Sh3dImporter.import(&sh3(Some(xml))).unwrap();
+    let out = Sh3dImporter::default().import(&sh3(Some(xml))).unwrap();
     assert_eq!(out.report.walls, 1);
     assert_eq!(out.report.skipped.get("wall-invalid"), Some(&3));
     assert_eq!(out.report.skipped.get("pieceOfFurniture-invalid"), Some(&2));
@@ -153,13 +157,99 @@ fn nan_and_zero_length_are_skipped() {
 #[test]
 fn unknown_elements_are_counted() {
     let xml = r#"<home><polyline/><polyline/><environment/></home>"#;
-    let out = Sh3dImporter.import(&sh3(Some(xml))).unwrap();
+    let out = Sh3dImporter::default().import(&sh3(Some(xml))).unwrap();
     assert_eq!(out.report.skipped.get("polyline"), Some(&2));
-    assert_eq!(out.report.skipped.get("environment"), Some(&1));
+    assert_eq!(
+        out.report.skipped.get("environment"),
+        None,
+        "a setting (review M9)"
+    );
 }
 
 #[test]
 fn broken_xml_is_an_error() {
-    let err = Sh3dImporter.import(&sh3(Some("<home><wall"))).unwrap_err();
+    let err = Sh3dImporter::default()
+        .import(&sh3(Some("<home><wall")))
+        .unwrap_err();
     assert!(matches!(err, ImportError::Xml(_)));
+}
+
+/// Phase 2 review I1: a deflate bomb (or any huge Home.xml) is refused before it fills
+/// memory.
+#[test]
+fn oversized_home_xml_is_refused() {
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut buf);
+        z.start_file("Home.xml", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(b"<home>").unwrap();
+        let zeros = vec![b' '; 1 << 20];
+        for _ in 0..4 {
+            z.write_all(&zeros).unwrap();
+        }
+        z.write_all(b"</home>").unwrap();
+        z.finish().unwrap();
+    }
+    let bytes = buf.into_inner();
+    assert!(bytes.len() < 64 * 1024, "compresses well: {}", bytes.len());
+    let small = Sh3dImporter::with_limits(1 << 20, 1000);
+    let err = small.import(&bytes).unwrap_err();
+    assert!(matches!(err, ImportError::TooLarge(_)), "{err:?}");
+    // too many elements
+    let mut xml = String::from("<home>");
+    for i in 0..50 {
+        xml.push_str(&format!(
+            r#"<pieceOfFurniture x="{i}" y="0" width="10" depth="10" height="10"/>"#
+        ));
+    }
+    xml.push_str("</home>");
+    let err = Sh3dImporter::with_limits(1 << 20, 20)
+        .import(&sh3(Some(&xml)))
+        .unwrap_err();
+    assert!(matches!(err, ImportError::TooLarge(_)), "{err:?}");
+    // the default importer handles normal files
+    assert!(Sh3dImporter::default().import(&sh3(Some(&xml))).is_ok());
+}
+
+/// Phase 2 review I5: SH3D rooms follow the inner wall faces (half a wall thickness away
+/// from the centre lines) and may come before the walls in the file; their corners still
+/// snap to the wall nodes.
+#[test]
+fn rooms_on_inner_faces_snap_to_wall_nodes() {
+    let xml = r#"<home wallHeight="250">
+      <room name="Inner"><point x="10" y="10"/><point x="490" y="10"/><point x="490" y="390"/><point x="10" y="390"/></room>
+      <wall xStart="0" yStart="0" xEnd="500" yEnd="0" thickness="20"/>
+      <wall xStart="500" yStart="0" xEnd="500" yEnd="400" thickness="20"/>
+      <wall xStart="500" yStart="400" xEnd="0" yEnd="400" thickness="20"/>
+      <wall xStart="0" yStart="400" xEnd="0" yEnd="0" thickness="20"/>
+    </home>"#;
+    let out = Sh3dImporter::default().import(&sh3(Some(xml))).unwrap();
+    let f = &out.house.floors[0];
+    assert_eq!(f.nodes.len(), 4, "no orphan room nodes");
+    assert_eq!(f.rooms.len(), 1);
+    assert_eq!(exterior_walls_of(f), 4, "the room borders all four walls");
+}
+
+fn exterior_walls_of(f: &Floor) -> usize {
+    floorlight_house::edit::exterior_walls(f).len()
+}
+
+/// Phase 2 review M9: settings-like elements are not reported as skipped, and furniture in
+/// a group without its own level lands on the group's level.
+#[test]
+fn harmless_elements_are_not_skipped_and_groups_keep_their_level() {
+    let xml = r#"<home wallHeight="250">
+      <property name="x" value="y"/><camera attribute="topCamera"/><observerCamera attribute="observerCamera"/>
+      <environment/><compass x="0" y="0" diameter="100"/><textStyle attribute="areaStyle" fontSize="24"/>
+      <level id="l0" name="Ground" elevation="0" height="250"/>
+      <level id="l1" name="Upper" elevation="250" height="250"/>
+      <furnitureGroup level="l1" name="G"><pieceOfFurniture x="10" y="10" width="40" depth="40" height="40"/></furnitureGroup>
+      <label text="hi"/>
+    </home>"#;
+    let out = Sh3dImporter::default().import(&sh3(Some(xml))).unwrap();
+    let skipped: Vec<&str> = out.report.skipped.keys().map(|k| &**k).collect();
+    assert_eq!(skipped, ["label"], "only real content counts as skipped");
+    assert_eq!(out.house.floors[1].objects.len(), 1, "the group's level");
+    assert!(out.house.floors[0].objects.is_empty());
 }

@@ -240,7 +240,8 @@ impl Editor {
             p = (p / self.grid_m).round() * self.grid_m;
         }
         let object = floorlight_house::edit::new_object(
-            f,
+            house,
+            self.floor,
             self.object_kind.clone(),
             (round_cm(p.x), round_cm(p.y)),
         );

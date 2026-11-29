@@ -4,6 +4,9 @@ use std::path::Path;
 
 use floorlight_house::import::{Import, ImportError, Importer};
 
+/// Largest file read for an import (Sweet Home 3D files with textures can be large).
+pub const MAX_FILE_BYTES: u64 = 256 << 20;
+
 /// Imports a file with the importer for its extension (case-insensitive).
 pub fn import_file(path: &Path) -> Result<Import, ImportError> {
     let ext = path
@@ -11,7 +14,8 @@ pub fn import_file(path: &Path) -> Result<Import, ImportError> {
         .and_then(|e| e.to_str())
         .map(str::to_lowercase)
         .unwrap_or_default();
-    let importers: [&dyn Importer; 1] = [&floorlight_house::import::sh3d::Sh3dImporter];
+    let sh3d = floorlight_house::import::sh3d::Sh3dImporter::default();
+    let importers: [&dyn Importer; 1] = [&sh3d];
     let importer = importers
         .iter()
         .find(|i| i.extensions().contains(&ext.as_str()))

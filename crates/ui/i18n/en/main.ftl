@@ -121,3 +121,4 @@ import-button = Import …
 import-title = Import a Sweet Home 3D file
 import-empty = No .sh3 files here. Plug in a USB stick.
 import-report = Imported { $walls } walls, { $openings } doors and windows, { $rooms } rooms and { $objects } objects; { $skipped } items skipped. Save with Ctrl/Cmd+S.
+touch-pin-wait = Too many wrong PINs. Try again in a minute.

@@ -115,6 +115,29 @@ fn update_instances_changes_emissive() {
     assert_eq!(r.instance(lamp).emissive, [1.0, 0.8, 0.5, 1.0]);
 }
 
+/// Phase 2 review M14: staging fills the CPU mirror and waits for the flush.
+#[test]
+fn staged_uploads_wait_for_the_flush() {
+    let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
+    let h = house("minimal");
+    let geo = build_geometry(&h).unwrap();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, (64, 64), palette);
+    let objects = object_instances(&h, &palette);
+    r.set_house(&gpu, &geo, &objects);
+    assert!(!r.has_pending_uploads());
+    let mut inst = objects.instances[0];
+    inst.emissive = [0.5, 0.5, 0.5, 1.0];
+    r.stage_instances(&[(0, inst)]);
+    assert_eq!(r.instance(0).emissive, [0.5, 0.5, 0.5, 1.0]);
+    assert!(r.has_pending_uploads());
+    r.flush_uploads(&gpu);
+    assert!(!r.has_pending_uploads());
+    // an index past the end is ignored, nothing is staged
+    r.stage_instances(&[(u32::MAX, inst)]);
+    assert!(!r.has_pending_uploads());
+}
+
 #[test]
 fn large_mesh_splits_into_u16_chunks() {
     // 30 000 separate triangles = 90 000 vertices: needs at least two u16 chunks.
