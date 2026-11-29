@@ -165,6 +165,8 @@ fn steady_orbit_render_path_zero_alloc() {
         // --- ours
         let now_ms = start.elapsed().as_millis() as u64;
         app.on_server_msgs(&client, now_ms);
+        // `Shell::wake` and `Shell::redraw` sync the dashboard page every time (review I2)
+        app.dashboards_shown(false, 0);
         app.on_gesture(
             Gesture::Orbit(Vec2::new(4.0, 0.5)),
             viewport,

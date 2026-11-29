@@ -5,8 +5,10 @@
 //! wasm-clean: nothing here reads a clock or touches a disk.
 //!
 //! - A sample older than the ring is dropped.
-//! - A sample more than [`FUTURE_SLACK_S`] after the newest one seen (clock skew between HA
-//!   and the host) is clamped to the newest minute.
+//! - A sample more than [`FUTURE_SLACK_S`] after the caller's wall clock (clock skew between
+//!   HA and the host) is clamped to the clock's minute. The clock is passed in with
+//!   [`HistoryStore::set_now`]; without one nothing is clamped (review C1: clamping against
+//!   the newest *sample* froze the store after the first gap).
 //! - Non-finite values are skipped; an empty bucket has a NaN average.
 //! - Backfill fills only empty buckets: live data always wins.
 //! - Recording does not allocate. A series' ring is allocated once in `bind` and reused
@@ -22,7 +24,7 @@ pub const MINUTES: usize = 1_440;
 pub const MAX_SERIES: usize = 256;
 /// The hard heap cap of the whole store (ADR 0038: 4.5 MiB).
 pub const HISTORY_CAP_BYTES: usize = 4_718_592;
-/// Samples this far ahead of the newest one are clamped.
+/// Samples this far ahead of the wall clock are clamped.
 pub const FUTURE_SLACK_S: f64 = 120.0;
 
 /// A series in the store.
@@ -87,8 +89,8 @@ pub struct HistoryStore {
     by_id: HashMap<EntityRef, SeriesId>,
     /// Rings of unbound series, reused by the next `bind`.
     pool: Vec<Box<[Bucket]>>,
-    /// The newest sample time seen (for the future clamp).
-    newest_s: f64,
+    /// The caller's wall clock in Unix seconds (NaN: not known yet).
+    now_s: f64,
 }
 
 impl std::fmt::Debug for HistoryStore {
@@ -111,7 +113,7 @@ impl HistoryStore {
             slots: Vec::with_capacity(MAX_SERIES),
             by_id: HashMap::with_capacity(MAX_SERIES),
             pool: Vec::new(),
-            newest_s: f64::NEG_INFINITY,
+            now_s: f64::NAN,
         }
     }
 
@@ -187,17 +189,23 @@ impl HistoryStore {
         self.slots.get_mut(usize::from(s.0))?.as_mut()
     }
 
+    /// The wall clock the future clamp and backfill heads use. Call it before recording.
+    pub fn set_now(&mut self, now_unix_s: f64) {
+        if now_unix_s.is_finite() {
+            self.now_s = now_unix_s;
+        }
+    }
+
     /// A live sample. Does not allocate.
     pub fn record(&mut self, s: SeriesId, t_unix_s: f64, v: f32) {
         if !v.is_finite() || !t_unix_s.is_finite() {
             return;
         }
-        let t = if t_unix_s > self.newest_s + FUTURE_SLACK_S && self.newest_s.is_finite() {
-            self.newest_s
+        let t = if self.now_s.is_finite() && t_unix_s > self.now_s + FUTURE_SLACK_S {
+            self.now_s
         } else {
             t_unix_s
         };
-        self.newest_s = self.newest_s.max(t);
         let minute = (t / 60.0).floor() as u32;
         let Some(series) = self.get_mut(s) else {
             return;
@@ -245,7 +253,7 @@ impl HistoryStore {
 
     /// Recorder history: fills only buckets that have no data (live wins).
     pub fn backfill(&mut self, s: SeriesId, points: &[(f64, f32)]) {
-        let newest = self.newest_s;
+        let newest = self.now_s;
         let Some(series) = self.get_mut(s) else {
             return;
         };
@@ -334,10 +342,6 @@ impl HistoryStore {
         let Ok(s) = self.bind(&h.id) else {
             return;
         };
-        let newest = f64::from(h.end_minute) * 60.0;
-        if h.buckets.iter().any(|b| !b[1].is_nan()) {
-            self.newest_s = self.newest_s.max(newest);
-        }
         let Some(series) = self.get_mut(s) else {
             return;
         };
@@ -368,7 +372,6 @@ impl HistoryStore {
         for id in ids {
             self.unbind(&id);
         }
-        self.newest_s = f64::NEG_INFINITY;
     }
 
     /// Bumps on every change (chart caches compare it).

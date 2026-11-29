@@ -1153,6 +1153,7 @@ impl Shell {
 
     /// Server messages are waiting in the client end.
     pub fn wake(&mut self, now_ms: u64, host: &mut dyn Host) {
+        self.state.replica.set_wall_clock(host.unix_ms());
         if self.state.on_server_msgs(&self.client, now_ms) {
             self.request_redraw();
         }

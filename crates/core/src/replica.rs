@@ -282,6 +282,11 @@ impl Replica {
         self.dashboards_rev
     }
 
+    /// The client's wall clock (Unix ms) for the history mirror's skew clamp (review C1).
+    pub fn set_wall_clock(&mut self, unix_ms: u64) {
+        self.history.set_now(unix_ms as f64 / 1000.0);
+    }
+
     /// The history of the series this client asked for (P4.4.2).
     pub fn history(&self) -> &crate::history::HistoryStore {
         &self.history
@@ -478,6 +483,45 @@ pub fn toggle(replica: &Replica, id: &EntityRef) -> Option<Command> {
 
 #[cfg(test)]
 mod tests {
+
+    /// Review C1: a quiet series imported from the host must not freeze the mirror.
+    #[test]
+    fn mirror_follows_the_wall_clock_not_an_old_series() {
+        let now = 1_795_953_600.0_f64;
+        let mut rep = Replica::new();
+        rep.set_wall_clock((now * 1000.0) as u64);
+        let quiet_end = ((now - 5.0 * 3600.0) / 60.0) as u32;
+        let cpu_end = (now / 60.0) as u32 - 1;
+        let one = |id: &str, end: u32| floorlight_protocol::SeriesHistory {
+            id: r(id),
+            end_minute: end,
+            buckets: vec![[1.0, 1.0, 1.0]],
+        };
+        rep.apply(
+            &ServerMsg::History(vec![
+                one("sensor.quiet", quiet_end),
+                one("sensor.cpu", cpu_end),
+            ]),
+            0,
+        );
+        for m in 0..5u32 {
+            let t = now + f64::from(m) * 60.0;
+            rep.set_wall_clock((t * 1000.0) as u64);
+            rep.apply(
+                &ServerMsg::EntityDelta(vec![EntityDiff::Change {
+                    id: r("sensor.cpu"),
+                    state: Some(Arc::from("42")),
+                    set_attrs: vec![],
+                    remove_attrs: vec![],
+                    last_changed: Some(t),
+                    last_updated: Some(t),
+                }]),
+                0,
+            );
+        }
+        let s = rep.history().series(&r("sensor.cpu")).unwrap();
+        assert_eq!(rep.history().buckets(s).0, ((now + 240.0) / 60.0) as u32);
+    }
 
     #[test]
     fn events_are_a_ring_newest_first() {

@@ -301,3 +301,62 @@ fn fetch_does_not_block_the_loop() {
     assert!(result_at < Duration::from_millis(200), "{result_at:?}");
     assert!(artwork_at.expect("the artwork, later") > result_at);
 }
+
+/// Review I1: a small body that declares a huge image is refused from its header, before
+/// the decoder allocates the pixels.
+#[test]
+fn oversize_dimensions_are_refused_before_decoding() {
+    use floorlight_app::artwork::{MAX_DECODE_PX, decode};
+    assert!(decode(&png(MAX_DECODE_PX, 1)).is_ok(), "at the limit");
+    let wide = decode(&png(MAX_DECODE_PX + 1, 1)).unwrap_err();
+    assert!(wide.contains("too large"), "{wide}");
+    let tall = decode(&png(1, MAX_DECODE_PX + 1)).unwrap_err();
+    assert!(tall.contains("too large"), "{tall}");
+    // and through a real fetch: empty reply, negative cache
+    let mock = MockHa::start(Scenario::default());
+    mock.serve_http(PROXY, "image/png", png(1, MAX_DECODE_PX + 1), 0);
+    let core = core_with(PROXY);
+    let mut art = Artwork::new(&mock.url, Token::new("mock-token"), ArtworkTrust::default());
+    art.request(s(1), &tv(), &core, 0);
+    let replies = run_jobs(&mut art, 10);
+    assert!(image_of(&replies[0].1).1.is_empty());
+    assert!(matches!(
+        art.request(s(1), &tv(), &core, 20),
+        Some(ServerMsg::Artwork { ref rgba, .. }) if rgba.is_empty()
+    ));
+}
+
+/// Review I4: only media players have artwork; a camera snapshot is never fetched for a
+/// client, whatever its role.
+#[test]
+fn non_media_entities_get_no_artwork() {
+    let mock = MockHa::start(Scenario::default());
+    let cam_url = "/api/camera_proxy/camera.door?token=abc";
+    mock.serve_http(cam_url, "image/png", png(32, 32), 0);
+    let mut core = Core::new();
+    let cam = EntityRef::new(SourceId(0), "camera.door");
+    let state = EntityState {
+        state: "idle".into(),
+        attributes: vec![("entity_picture".into(), AttrValue::Str(cam_url.into()))],
+        last_changed: 0.0,
+        last_updated: 0.0,
+    };
+    core.on_ha(
+        HaEvents {
+            diffs: &[EntityDiff::Add {
+                id: cam.clone(),
+                state,
+            }],
+            snapshot_complete: true,
+            results: &[],
+            state: None,
+            events: &[],
+        },
+        &mut Vec::new(),
+    );
+    let mut art = Artwork::new(&mock.url, Token::new("mock-token"), ArtworkTrust::default());
+    let reply = art.request(s(1), &cam, &core, 0);
+    assert!(matches!(reply, Some(ServerMsg::Artwork { ref rgba, .. }) if rgba.is_empty()));
+    assert!(art.take_jobs().is_empty());
+    assert!(mock.http_requests().is_empty(), "nothing was fetched");
+}

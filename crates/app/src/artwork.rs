@@ -186,6 +186,11 @@ impl Artwork {
         core: &Core,
         now_ms: u64,
     ) -> Option<ServerMsg> {
+        // only media players have artwork: a camera or person picture never leaves the
+        // core host through this path, whatever the asking role (review I4)
+        if entity.domain() != "media_player" {
+            return Some(Self::reply(entity, artwork_key(""), None));
+        }
         let picture = core
             .entity(entity)
             .and_then(|s| match attr(&s.attributes, "entity_picture") {
@@ -286,12 +291,40 @@ pub fn fetch(job: &FetchJob) -> Result<Rgba256, String> {
         .limit(MAX_BODY)
         .read_to_vec()
         .map_err(|e| e.to_string())?;
-    let format = image::guess_format(&body).map_err(|e| e.to_string())?;
+    Ok(fit(&decode(&body)?))
+}
+
+/// The widest and tallest image [`decode`] accepts.
+pub const MAX_DECODE_PX: u32 = 4096;
+/// The decoder's allocation limit (one 4096² RGBA8 image).
+pub const MAX_DECODE_ALLOC: u64 = 64 << 20;
+
+/// PNG or JPEG → RGBA8. The dimensions are read from the header and checked before any
+/// pixel is decoded, and the decoder runs with an allocation limit, so a small body that
+/// declares a huge image cannot exhaust memory (review I1).
+pub fn decode(body: &[u8]) -> Result<image::RgbaImage, String> {
+    let format = image::guess_format(body).map_err(|e| e.to_string())?;
     if !matches!(format, image::ImageFormat::Png | image::ImageFormat::Jpeg) {
         return Err(format!("unsupported image format {format:?}"));
     }
-    let img = image::load_from_memory_with_format(&body, format).map_err(|e| e.to_string())?;
-    Ok(fit(&img.to_rgba8()))
+    let reader = || image::ImageReader::with_format(std::io::Cursor::new(body), format);
+    // the header only: no pixel buffer yet
+    let (w, h) = reader().into_dimensions().map_err(|e| e.to_string())?;
+    if w > MAX_DECODE_PX || h > MAX_DECODE_PX {
+        return Err(format!("image too large: {w} × {h}"));
+    }
+    let mut r = reader();
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DECODE_PX);
+    limits.max_image_height = Some(MAX_DECODE_PX);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    r.limits(limits);
+    let img = r.decode().map_err(|e| e.to_string())?;
+    // RGBA input needs no copy; others are converted once (≤ 64 MiB)
+    Ok(match img {
+        image::DynamicImage::ImageRgba8(i) => i,
+        other => other.to_rgba8(),
+    })
 }
 
 /// Scales `img` into [`ARTWORK_PX`]² keeping its aspect, centred on transparency.
