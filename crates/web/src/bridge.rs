@@ -22,6 +22,10 @@ pub struct HubBridge {
     attempt: u32,
     /// When the last frame (or the open) happened, in ms of the page clock.
     last_frame_ms: f64,
+    /// A frame arrived since the last connect attempt started.
+    framed: bool,
+    /// The hub speaks another major protocol version: retrying cannot help (review M3).
+    fatal: bool,
 }
 
 /// What to do after the socket closed.
@@ -30,6 +34,35 @@ pub struct Retry {
     /// Tell the UI (greys the controls out).
     pub to_ui: ServerMsg,
     pub delay_ms: u64,
+    /// The attempt ended before any frame: the upgrade may have been refused because the
+    /// pairing was revoked or the cookie expired. Ask `GET /auth` before retrying, and go
+    /// to `/pair` on a `401` ([`must_pair_again`]; review M3).
+    pub check_auth: bool,
+}
+
+/// What the link does after the socket closed.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AfterClose {
+    Retry(Retry),
+    /// Stay disconnected (a protocol version mismatch); the UI keeps the hub's message.
+    Stop {
+        to_ui: ServerMsg,
+    },
+}
+
+impl AfterClose {
+    /// The retry, if the link retries.
+    pub fn retry(self) -> Option<Retry> {
+        match self {
+            Self::Retry(r) => Some(r),
+            Self::Stop { .. } => None,
+        }
+    }
+}
+
+/// Whether the answer of `GET /auth` means this browser is no longer paired.
+pub fn must_pair_again(status: u16) -> bool {
+    status == 401
 }
 
 impl HubBridge {
@@ -39,11 +72,18 @@ impl HubBridge {
             open: false,
             attempt: 0,
             last_frame_ms: 0.0,
+            framed: false,
+            fatal: false,
         }
     }
 
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// The hub refused this client's protocol version: close and do not retry.
+    pub fn is_final(&self) -> bool {
+        self.fatal
     }
 
     /// A connection attempt starts: the UI shows "connecting".
@@ -55,6 +95,7 @@ impl HubBridge {
     /// house and a snapshot).
     pub fn opened(&mut self, now_ms: f64) -> Vec<u8> {
         self.open = true;
+        self.framed = false;
         self.last_frame_ms = now_ms;
         encode(&ClientMsg::Hello {
             version: PROTOCOL_VERSION,
@@ -65,6 +106,10 @@ impl HubBridge {
     pub fn frame(&mut self, bytes: &[u8], now_ms: f64) -> Result<ServerMsg, DecodeError> {
         let msg = decode::<ServerMsg>(bytes)?;
         self.last_frame_ms = now_ms;
+        self.framed = true;
+        if matches!(msg, ServerMsg::Hello { error: Some(_), .. }) {
+            self.fatal = true;
+        }
         if self.attempt > 0 {
             self.attempt = 0;
             self.backoff.reset();
@@ -103,17 +148,25 @@ impl HubBridge {
     }
 
     /// The socket closed or failed to open.
-    pub fn closed(&mut self) -> Retry {
+    pub fn closed(&mut self) -> AfterClose {
         self.open = false;
+        if self.fatal {
+            return AfterClose::Stop {
+                to_ui: ServerMsg::ConnectionState(ConnectionState::Disconnected),
+            };
+        }
+        let check_auth = !self.framed;
+        self.framed = false;
         self.attempt += 1;
         let delay_ms = self.backoff.next_delay_ms();
-        Retry {
+        AfterClose::Retry(Retry {
             to_ui: ServerMsg::ConnectionState(ConnectionState::Reconnecting {
                 attempt: self.attempt,
                 retry_in_ms: u32::try_from(delay_ms).unwrap_or(u32::MAX),
             }),
             delay_ms,
-        }
+            check_auth,
+        })
     }
 }
 
@@ -153,14 +206,14 @@ mod tests {
     fn closed_reports_reconnecting_with_a_growing_delay() {
         let mut b = HubBridge::new(7);
         b.opened(0.0);
-        let first = b.closed();
+        let first = b.closed().retry().unwrap();
         assert!(!b.is_open());
         let ServerMsg::ConnectionState(ConnectionState::Reconnecting { attempt: 1, .. }) =
             first.to_ui
         else {
             panic!("{first:?}")
         };
-        let second = b.closed();
+        let second = b.closed().retry().unwrap();
         assert!(
             second.delay_ms > first.delay_ms / 2,
             "backoff, not a busy loop"
@@ -187,11 +240,47 @@ mod tests {
         )
         .unwrap();
         let ServerMsg::ConnectionState(ConnectionState::Reconnecting { attempt, .. }) =
-            b.closed().to_ui
+            b.closed().retry().unwrap().to_ui
         else {
             panic!()
         };
         assert_eq!(attempt, 1);
+    }
+
+    /// Review M3: an attempt that ends before any frame (a refused upgrade looks like
+    /// that) asks the hub whether the pairing still holds; one with frames does not.
+    #[test]
+    fn a_close_before_any_frame_checks_the_pairing() {
+        let mut b = HubBridge::new(11);
+        assert!(b.closed().retry().unwrap().check_auth, "never opened");
+        b.opened(0.0);
+        assert!(b.closed().retry().unwrap().check_auth, "opened, no frame");
+        b.opened(0.0);
+        b.frame(&encode(&ServerMsg::Heartbeat), 1.0).unwrap();
+        assert!(!b.closed().retry().unwrap().check_auth, "a live session");
+        assert!(must_pair_again(401));
+        assert!(!must_pair_again(204));
+        assert!(!must_pair_again(503), "a hub that is not ready is retried");
+    }
+
+    /// Review M3: a major protocol mismatch is final, as in the native client.
+    #[test]
+    fn a_version_mismatch_stops_retrying() {
+        let mut b = HubBridge::new(13);
+        b.opened(0.0);
+        let hello = ServerMsg::Hello {
+            version: PROTOCOL_VERSION + 1,
+            error: Some("update this client".into()),
+        };
+        assert_eq!(b.frame(&encode(&hello), 1.0).unwrap(), hello);
+        assert!(b.is_final());
+        assert_eq!(
+            b.closed(),
+            AfterClose::Stop {
+                to_ui: ServerMsg::ConnectionState(ConnectionState::Disconnected)
+            }
+        );
+        assert_eq!(b.closed().retry(), None, "and stays stopped");
     }
 
     /// Review I3: a save dropped while the socket is closed is answered at once, so the
