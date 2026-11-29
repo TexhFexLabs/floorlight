@@ -6,6 +6,7 @@
 //! UI's own `Hello` is only remembered. Reconnects use the HA backoff
 //! (1 s → 30 s ± 20 %).
 
+use floorlight_core::{SendError, ServerEnd};
 use floorlight_ha::backoff::Backoff;
 use floorlight_protocol::{
     ClientMsg, ConnectionState, DecodeError, PROTOCOL_VERSION, ServerMsg, decode, encode,
@@ -116,6 +117,13 @@ impl HubBridge {
     }
 }
 
+/// Hands a hub message to the UI. `false`: the UI queue is full and the message is lost,
+/// so the replica is wrong; the caller drops the socket and the reconnect brings a fresh
+/// snapshot and house (review M2).
+pub fn deliver(server: &ServerEnd, msg: ServerMsg) -> bool {
+    !matches!(server.send(msg), Err(SendError::Full))
+}
+
 /// `ws://host/ws` or `wss://host/ws`, matching how the page was loaded.
 pub fn ws_url(protocol: &str, host: &str) -> String {
     let scheme = if protocol == "https:" { "wss" } else { "ws" };
@@ -217,6 +225,30 @@ mod tests {
         b.frame(&encode(&ServerMsg::Heartbeat), 20_000.0).unwrap();
         assert!(!b.stale(20_000.0 + STALE_MS - 1.0), "a heartbeat counts");
         assert!(b.stale(20_000.0 + STALE_MS + 1.0));
+    }
+
+    /// Review M2: a message the full UI queue refuses is reported, so the link drops the
+    /// socket and the reconnect resyncs the replica.
+    #[test]
+    fn a_full_ui_queue_is_reported() {
+        use std::sync::Arc;
+
+        struct NoWake;
+        impl floorlight_core::Waker for NoWake {
+            fn wake(&self) {}
+        }
+        let (server, client) = floorlight_core::in_proc_pair(Arc::new(NoWake), Arc::new(NoWake), 2);
+        assert!(deliver(&server, ServerMsg::Heartbeat));
+        assert!(deliver(&server, ServerMsg::Heartbeat));
+        assert!(
+            !deliver(&server, ServerMsg::Heartbeat),
+            "the third does not fit"
+        );
+        drop(client);
+        assert!(
+            deliver(&server, ServerMsg::Heartbeat),
+            "a closed UI is not a resync"
+        );
     }
 
     #[test]

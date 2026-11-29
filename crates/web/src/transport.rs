@@ -14,7 +14,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{BinaryType, CloseEvent, MessageEvent, WebSocket};
 
-use crate::bridge::HubBridge;
+use crate::bridge::{HubBridge, deliver};
 
 struct Inner {
     bridge: HubBridge,
@@ -74,12 +74,7 @@ impl WsLink {
             web_sys::console::warn_1(&"floorlight: the hub went silent; reconnecting".into());
             // a dead TCP connection may take minutes to report its close: detach it and
             // reconnect at once
-            if let Some(ws) = inner.borrow_mut().ws.take() {
-                ws.set_onopen(None);
-                ws.set_onmessage(None);
-                ws.set_onclose(None);
-                let _ = ws.close();
-            }
+            drop_socket(&inner);
             schedule_retry(&inner);
         });
         if let Some(w) = web_sys::window()
@@ -141,7 +136,17 @@ fn open(inner: &Rc<RefCell<Inner>>) {
         let bytes = js_sys::Uint8Array::new(&buf).to_vec();
         let mut i = inner.borrow_mut();
         match i.bridge.frame(&bytes, now_ms()) {
-            Ok(msg) => to_ui(&i.server, msg),
+            Ok(msg) => {
+                if !deliver(&i.server, msg) {
+                    // a lost message leaves the replica wrong: reconnect to resync (M2)
+                    drop(i);
+                    web_sys::console::warn_1(
+                        &"floorlight: the UI fell behind; reconnecting".into(),
+                    );
+                    drop_socket(&inner);
+                    schedule_retry(&inner);
+                }
+            }
             Err(e) => {
                 web_sys::console::error_1(&format!("floorlight: bad hub frame: {e}").into());
                 if let Some(ws) = &i.ws {
@@ -169,6 +174,16 @@ fn open(inner: &Rc<RefCell<Inner>>) {
     i.on_open = Some(on_open);
     i.on_message = Some(on_message);
     i.on_close = Some(on_close);
+}
+
+/// Detaches and closes the socket; its close event no longer reaches the link.
+fn drop_socket(inner: &Rc<RefCell<Inner>>) {
+    if let Some(ws) = inner.borrow_mut().ws.take() {
+        ws.set_onopen(None);
+        ws.set_onmessage(None);
+        ws.set_onclose(None);
+        let _ = ws.close();
+    }
 }
 
 /// Tells the UI and tries again after the backoff delay.

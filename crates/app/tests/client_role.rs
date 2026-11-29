@@ -454,3 +454,37 @@ fn an_idle_hub_stays_connected() {
     });
     assert!(!reconnected, "pongs keep a healthy link alive");
 }
+
+/// Review M2: when the UI queue overflows, the link drops the session instead of losing
+/// hub messages, so the reconnect brings a fresh `Welcome`, house and snapshot.
+#[test]
+fn a_full_ui_queue_reconnects_instead_of_dropping() {
+    let mock = mock();
+    let hub = start(&mock, false);
+    let wake = IoWake::new();
+    // `Connecting`, then the hub's burst (`Hello`, `Welcome`, house, state, snapshot)
+    // overflows four slots
+    let (server, c) = in_proc_pair(wake.clone(), Arc::new(NoWake), 4);
+    let _l = HubLink::spawn(
+        LinkConfig {
+            target: target(&hub),
+            token: hub.viewer.token.to_string(),
+            fingerprint: hub.fingerprint,
+        },
+        server,
+        wake,
+    )
+    .unwrap();
+    // the UI is busy and reads nothing for a while
+    std::thread::sleep(Duration::from_millis(500));
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let mut welcomes = 0;
+    while Instant::now() < deadline && welcomes < 2 {
+        match c.try_recv() {
+            Some(ServerMsg::Welcome { .. }) => welcomes += 1,
+            Some(_) => {}
+            None => std::thread::yield_now(),
+        }
+    }
+    assert_eq!(welcomes, 2, "the link reconnected after the overflow");
+}

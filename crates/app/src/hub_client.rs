@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use floorlight_core::ServerEnd;
+use floorlight_core::{SendError, ServerEnd};
 use floorlight_ha::backoff::Backoff;
 use floorlight_hub::pairing::fp_proof;
 use floorlight_hub::pin::{FingerprintProbe, pinned_client_config, probe_client_config};
@@ -313,10 +313,20 @@ impl Link {
         }
     }
 
+    /// A link-local message for the UI (connection states, offline answers); a full queue
+    /// drops it.
     fn to_ui(&self, msg: ServerMsg) {
-        // a full UI queue drops the message; the next Snapshot after a reconnect resyncs
-        if let Err(e) = self.ui.send(msg) {
-            tracing::debug!(error = %e, "UI queue refused a hub message");
+        let _ = self.deliver(msg);
+    }
+
+    /// Hands a message to the UI. `false`: the UI queue was full and the message is lost.
+    fn deliver(&self, msg: ServerMsg) -> bool {
+        match self.ui.send(msg) {
+            Ok(()) | Err(SendError::Closed) => true,
+            Err(SendError::Full) => {
+                tracing::debug!("UI queue refused a hub message");
+                false
+            }
         }
     }
 
@@ -434,7 +444,15 @@ impl Link {
                             self.to_ui(ServerMsg::ConnectionState(ConnectionState::Disconnected));
                             return;
                         }
-                        Ok(msg) => self.to_ui(msg),
+                        Ok(msg) => {
+                            // a lost message leaves the replica wrong: drop the session, so
+                            // the reconnect brings a fresh snapshot and house (review M2)
+                            if !self.deliver(msg) {
+                                tracing::warn!("the UI fell behind; reconnecting to resync");
+                                let _ = sink.close().await;
+                                return;
+                            }
+                        }
                         Err(e) => {
                             tracing::warn!(error = %e, "undecodable frame from the hub");
                             return;
