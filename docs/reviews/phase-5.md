@@ -142,5 +142,5 @@ The rulings are sound, with these notes:
 | I1 egui visuals follow the OS theme | fixed: `theme::apply` pins egui with `set_theme` and writes `set_visuals_of` (test `apply_pins_egui_to_the_theme`, red on the old code) | wp/5.R-review-fixes |
 | I2 ~200 sun sends per night | fixed: no sends while the sun stays below the horizon; the sunset and sunrise flips are still sent (test `night_moves_are_not_sent`, 184 → 1) | wp/5.R-review-fixes |
 | M2 `alloc_orbit` without sun/shadow frames | fixed: fixed sun, shadow re-render every 60 frames, still 0 allocations | wp/5.R-review-fixes |
-| M3 ZimaBoard shadow numbers pending | open: filled into `docs/perf/phase-5.md` when the bench run finishes | — |
+| M3 ZimaBoard shadow numbers pending | fixed: orbit p95 12.38 ms with shadows (budget 16.7), shadow frames p95 23.1 ms, in `docs/perf/phase-5.md` | wp/5.R-review-fixes |
 | M1, M4, M5, M6, N1–N7 | open: questions for the owner (session summary) | — |

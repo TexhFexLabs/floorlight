@@ -17,8 +17,10 @@ The orbit scenarios use a fixed sun (az 200°, el 35°) and re-render the 2048²
 
 | Venue | `orbit` p95 (no shadow pass) | shadow-map frame p95 | renders |
 |---|---|---|---|
-| ZimaBoard | _pending: bench run 46304768150_ | _pending_ | _pending_ |
+| ZimaBoard (run 46304768150) | 12.38 ms (`orbit-lit` 12.62 ms; 7.62 ms before shadows) | 23.12 ms (`orbit-lit` 21.38 ms) | 15 |
 | Mac M4 Pro | 0.38 ms | 0.38 ms | 493 |
+
+The sun costs about 4.8 ms per frame on the ZimaBoard (3×3 PCF in every wall, floor and block fragment), leaving 4.3 ms of the 16.7 ms orbit budget. A frame that re-renders the map takes ~23 ms; that happens only when the sun moves ≥ 1° (every few minutes), on edits and during door/window swings. Low quality (1024² map, scale 0.75) is the lever if a later phase needs the headroom.
 
 ## Sun tick (P5.2.1)
 
