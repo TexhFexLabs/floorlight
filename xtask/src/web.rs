@@ -67,6 +67,15 @@ pub fn content_hash(bytes: &[u8]) -> String {
     format!("{h:016x}")
 }
 
+/// The service worker with its cache named after the build (`{{BUILD}}`), so a new
+/// release gets a new worker that deletes the older builds' caches (review M12).
+pub fn stamp_service_worker(sw: &str, build: &str) -> Result<String, String> {
+    if !sw.contains("{{BUILD}}") {
+        return Err("sw.js no longer has the {{BUILD}} placeholder".into());
+    }
+    Ok(sw.replace("{{BUILD}}", build))
+}
+
 fn read(p: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))
 }
@@ -168,7 +177,14 @@ pub fn web_build(root: &Path, args: impl Iterator<Item = String>) -> Result<(), 
             "manifest.webmanifest".into(),
             read(&web.join("manifest.webmanifest"))?,
         ),
-        ("sw.js".into(), read(&web.join("sw.js"))?),
+        (
+            "sw.js".into(),
+            stamp_service_worker(
+                &String::from_utf8(read(&web.join("sw.js"))?).map_err(|e| e.to_string())?,
+                &content_hash(js_name.as_bytes()),
+            )?
+            .into_bytes(),
+        ),
     ];
     for icon in ["icon-192.png", "icon-512.png"] {
         files.push((
@@ -256,6 +272,19 @@ mod tests {
         let over = format!("{{\"first_load_gz_bytes\": {}}}", FIRST_LOAD_BUDGET + 1);
         assert!(size_check(&over).unwrap_err().contains("budget"));
         assert!(size_check("{}").is_err());
+    }
+
+    /// Review M12: the shipped worker names its cache after the build and prunes the
+    /// caches of other builds.
+    #[test]
+    fn the_service_worker_cache_is_per_build() {
+        let sw = include_str!("../../crates/hub/web/sw.js");
+        let a = stamp_service_worker(sw, "0123456789abcdef").unwrap();
+        assert!(a.contains(r#"const BUILD = "0123456789abcdef";"#), "{a}");
+        assert!(!a.contains("{{BUILD}}"));
+        assert!(a.contains("caches.delete"), "older builds are pruned");
+        assert_ne!(a, stamp_service_worker(sw, "fedcba9876543210").unwrap());
+        assert!(stamp_service_worker("const CACHE = 'x';", "1").is_err());
     }
 
     #[test]
