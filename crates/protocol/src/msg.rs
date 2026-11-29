@@ -210,6 +210,9 @@ pub enum ServerMsg {
         /// The hub certificate's SHA-256, shown next to the code (ADR 0037).
         fingerprint: Option<[u8; 32]>,
     },
+    /// The hub is alive: sent to every remote session every 10 s. Browsers cannot see
+    /// WebSocket pings, so they rely on this to notice a dead hub (review I6).
+    Heartbeat,
 }
 
 /// Where an entity list came from.

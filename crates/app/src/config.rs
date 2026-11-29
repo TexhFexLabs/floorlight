@@ -154,22 +154,24 @@ impl HubConfig {
         }
     }
 
-    /// Takes an admin's changes. Returns whether the HA URL changed (the connection then
-    /// restarts); refuses a URL that is not `ws://` or `wss://`.
-    pub fn apply(&mut self, s: &floorlight_protocol::HubSettings) -> Result<bool, String> {
+    /// Takes an admin's changes. The HA URL is refused here: it changes only together
+    /// with the token (`SetHaCredentials`, guarded by the transport), or the stored token
+    /// would be sent to the new host (review I1).
+    pub fn apply(&mut self, s: &floorlight_protocol::HubSettings) -> Result<(), String> {
         let url = s.ha_url.as_deref().map(str::trim).filter(|u| !u.is_empty());
-        if let Some(u) = url {
-            crate::args::validate_ha_url(u)?;
+        if url != self.ha_url.as_deref() {
+            return Err(
+                "the HA URL changes only together with the token (Home Assistant credentials)"
+                    .into(),
+            );
         }
         if s.port == 0 {
             return Err("the port must be 1–65535".into());
         }
-        let changed = url != self.ha_url.as_deref();
-        self.ha_url = url.map(Into::into);
         self.theme = s.theme.as_deref().map(Into::into);
         self.port = Some(s.port);
         self.web = Some(s.web);
-        Ok(changed)
+        Ok(())
     }
 }
 
@@ -276,12 +278,22 @@ mod tests {
         let mut s = h.settings(false, false);
         assert_eq!(s.port, 7420);
         assert!(s.web);
-        s.ha_url = Some("ws://ha:8123/api/websocket".into());
-        assert_eq!(h.apply(&s), Ok(true));
-        assert_eq!(h.apply(&s), Ok(false), "unchanged URL");
-        s.ha_url = Some("http://nope".into());
-        assert!(h.apply(&s).is_err());
+        h.ha_url = Some("ws://ha:8123/api/websocket".into());
+        s.ha_url = h.ha_url.as_deref().map(Into::into);
+        s.theme = Some("dark".into());
+        assert_eq!(h.apply(&s), Ok(()));
+        assert_eq!(h.theme.as_deref(), Some("dark"));
+        // review I1: the URL changes only together with the token (SetHaCredentials),
+        // or the stored token would be sent to the new host
+        s.ha_url = Some("ws://elsewhere:8123/api/websocket".into());
+        s.theme = Some("light".into());
+        assert!(h.apply(&s).unwrap_err().contains("token"));
         assert_eq!(h.ha_url.as_deref(), Some("ws://ha:8123/api/websocket"));
+        assert_eq!(
+            h.theme.as_deref(),
+            Some("dark"),
+            "nothing of a refused change"
+        );
         assert!(h.settings(true, false).has_token);
     }
 

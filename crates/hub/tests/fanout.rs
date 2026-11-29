@@ -346,6 +346,29 @@ fn full_queue_resyncs() {
     assert_eq!(qs.drain(), [change("light.b", "off")]);
 }
 
+/// Review I5: a session that stalled while another one saved gets the new house after
+/// it recovers, not only a snapshot.
+#[test]
+fn resync_delivers_the_house_saved_meanwhile() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    f.set_house(1, "(one)");
+    let (slow, qs) = remote(&mut f, &mut core, Role::Viewer, SESSION_QUEUE);
+    let (saver, _qa) = remote(&mut f, &mut core, Role::Admin, 1024);
+    let mut msgs: Vec<ServerMsg> = (0..300).map(|_| change("light.a", "on")).collect();
+    f.deliver(&core, &mut msgs);
+    assert!(f.is_desynced(slow));
+    f.house_saved(saver, 2, "(two)", &core);
+    qs.drain();
+    f.resync(&core);
+    let got = qs.drain();
+    assert!(
+        got.iter()
+            .any(|m| matches!(m, ServerMsg::House { rev: 2, doc } if &**doc == "(two)")),
+        "{got:?}"
+    );
+}
+
 #[test]
 fn version_mismatch_closes() {
     let mut core = connected_core();

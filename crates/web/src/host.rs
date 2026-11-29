@@ -26,7 +26,7 @@ use winit::window::{Window, WindowId};
 use crate::bridge::ws_url;
 use crate::mock::MockCore;
 use crate::transport::{WsLink, download};
-use crate::{BackendChoice, backend_choice, query_param, stats_flag};
+use crate::{BackendChoice, FrameClock, backend_choice, query_param, stats_flag};
 
 /// Where the shell's messages go.
 enum Backend {
@@ -169,6 +169,7 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
         backends: backend_choice(&query),
         start: perf_now(),
         gpu_started: false,
+        frames: FrameClock::default(),
     };
     event_loop.spawn_app(app);
     Ok(())
@@ -228,6 +229,7 @@ struct WebApp {
     backends: BackendChoice,
     start: f64,
     gpu_started: bool,
+    frames: FrameClock,
 }
 
 /// Requests an adapter and device on the canvas: WebGPU first, then WebGL2. Limits are
@@ -306,10 +308,12 @@ impl WebApp {
     }
 
     fn redraw(&mut self) {
-        let t0 = perf_now();
         let now_ms = self.now_ms();
-        if self.shell.redraw(now_ms, &mut self.host) {
-            self.shell.record_frame_ms((perf_now() - t0) as f32);
+        if self.shell.redraw(now_ms, &mut self.host)
+            && let Some(ms) = self.frames.presented(perf_now())
+        {
+            // the time between frames (review I7), not the CPU time of one
+            self.shell.record_frame_ms(ms);
         }
     }
 }

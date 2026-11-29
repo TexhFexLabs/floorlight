@@ -29,6 +29,29 @@ pub fn stats_flag(query: &str) -> bool {
     matches!(query_param(query, "stats"), Some("" | "1" | "true"))
 }
 
+/// Gaps longer than this are idle pauses, not frames (render on demand).
+pub const IDLE_GAP_MS: f64 = 250.0;
+
+/// The time between presented frames, which is what the user sees (review I7). In a
+/// browser the CPU time of one frame hides the GPU: submit does not wait for it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FrameClock {
+    last: Option<f64>,
+}
+
+impl FrameClock {
+    /// A frame was presented at `now_ms`; returns the interval since the previous one,
+    /// or `None` for the first frame after an idle pause.
+    pub fn presented(&mut self, now_ms: f64) -> Option<f32> {
+        let interval = self
+            .last
+            .map(|t| now_ms - t)
+            .filter(|d| (0.0..=IDLE_GAP_MS).contains(d));
+        self.last = Some(now_ms);
+        interval.map(|d| d as f32)
+    }
+}
+
 /// Which GPU backends to try, in order. `?backend=webgl2` skips WebGPU (for tests and for
 /// browsers whose WebGPU is broken).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +70,19 @@ pub fn backend_choice(query: &str) -> BackendChoice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review I7: the overlay shows the time between presented frames, not the CPU time
+    /// of one frame (browsers do not wait for the GPU in submit). The first frame after an
+    /// idle pause has no interval.
+    #[test]
+    fn frame_clock_reports_intervals_between_frames() {
+        let mut c = FrameClock::default();
+        assert_eq!(c.presented(1000.0), None, "first frame");
+        assert_eq!(c.presented(1016.5), Some(16.5));
+        assert_eq!(c.presented(1050.0), Some(33.5));
+        assert_eq!(c.presented(3000.0), None, "after an idle pause");
+        assert_eq!(c.presented(3017.0), Some(17.0));
+    }
 
     #[test]
     fn query_params() {

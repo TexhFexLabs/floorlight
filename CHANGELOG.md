@@ -143,6 +143,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Phase 3 review (I1–I7): an admin can no longer redirect the stored HA token with a new
+  URL; house revisions are unique across hub restarts; a lost save no longer blocks the
+  editor; the save on window close survives a busy I/O loop; a stalled client gets the
+  house and its save result after the resync; the hub pings sessions, closes silent ones and
+  sends a `Heartbeat` so browsers notice a dead hub; `?stats=1` shows the time between
+  frames.
+
 - The client role noticed a lost hub only when the TCP connection closed; behind a pulled
   cable it stayed "connected". The hub link now pings every 5 s and reconnects after 15 s
   without any frame (found in the ZimaBoard test, P3.2.1). `xtask bench --remote --connect`

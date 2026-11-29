@@ -119,6 +119,11 @@ struct Session {
     greeted: bool,
     /// A message was dropped on a full outlet; resync before anything else.
     desynced: bool,
+    /// The newest `House` dropped while desynced; sent with the resync (review I5).
+    lost_house: Option<ServerMsg>,
+    /// The newest `SaveResult` dropped while desynced; sent with the resync, so the
+    /// editor learns how its save went (review I5, I3).
+    lost_reply: Option<ServerMsg>,
 }
 
 /// A request in flight upstream: the hub-wide id and who asked under which id.
@@ -161,12 +166,16 @@ impl Session {
     fn push(&mut self, msg: ServerMsg, core: &Core) -> Result<(), ()> {
         if self.desynced {
             if !self.try_resync(core)? {
+                self.keep_for_resync(msg);
                 return Ok(());
             }
             if covered(&msg) {
                 return Ok(());
             }
         }
+        // only what a snapshot does not cover is kept for the resync (no clone otherwise)
+        let keep = matches!(msg, ServerMsg::House { .. } | ServerMsg::SaveResult { .. })
+            .then(|| msg.clone());
         match self.outlet.try_send(msg) {
             Ok(()) => Ok(()),
             Err(SendError::Full) => {
@@ -174,9 +183,21 @@ impl Session {
                     tracing::warn!(session = self.id.0, "session queue full; it will resync");
                 }
                 self.desynced = true;
+                if let Some(m) = keep {
+                    self.keep_for_resync(m);
+                }
                 Ok(())
             }
             Err(SendError::Closed) => Err(()),
+        }
+    }
+
+    /// Remembers what a snapshot does not cover: the newest house and save result.
+    fn keep_for_resync(&mut self, msg: ServerMsg) {
+        match msg {
+            ServerMsg::House { .. } => self.lost_house = Some(msg),
+            ServerMsg::SaveResult { .. } => self.lost_reply = Some(msg),
+            _ => {}
         }
     }
 
@@ -193,13 +214,24 @@ impl Session {
         match self.outlet.try_send(ServerMsg::Snapshot {
             entities: core.snapshot(),
         }) {
-            Ok(()) => {
-                self.desynced = false;
-                Ok(true)
-            }
-            Err(SendError::Full) => Ok(false),
-            Err(SendError::Closed) => Err(()),
+            Ok(()) => {}
+            Err(SendError::Full) => return Ok(false),
+            Err(SendError::Closed) => return Err(()),
         }
+        for slot in [&mut self.lost_house, &mut self.lost_reply] {
+            if let Some(msg) = slot.take() {
+                match self.outlet.try_send(msg.clone()) {
+                    Ok(()) => {}
+                    Err(SendError::Full) => {
+                        *slot = Some(msg);
+                        return Ok(false);
+                    }
+                    Err(SendError::Closed) => return Err(()),
+                }
+            }
+        }
+        self.desynced = false;
+        Ok(true)
     }
 }
 
@@ -275,6 +307,8 @@ impl Fanout {
             transport,
             greeted: false,
             desynced: false,
+            lost_house: None,
+            lost_reply: None,
         });
         id
     }
@@ -528,7 +562,8 @@ impl Fanout {
                 | ServerMsg::House { .. }
                 | ServerMsg::SaveResult { .. }
                 | ServerMsg::HubSettings(_)
-                | ServerMsg::CredentialsResult { .. } => {
+                | ServerMsg::CredentialsResult { .. }
+                | ServerMsg::Heartbeat => {
                     tracing::debug!("a per-session reply without a session; dropped");
                 }
                 broadcast => self.broadcast(broadcast, core),

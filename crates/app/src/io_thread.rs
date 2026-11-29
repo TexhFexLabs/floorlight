@@ -371,6 +371,10 @@ impl Io {
                 }
             }
         }
+        // the UI's last messages (the save on window close) are handled even if the stop
+        // came while the loop was busy, for example connecting to an unreachable HA
+        // (review I4); what they would send to HA is dropped with the connection
+        self.drain_ui();
         if let Some(s) = self.socket.take() {
             tokio_transport::close(s).await;
         }
@@ -503,15 +507,11 @@ impl Io {
                 .send_to(s, ServerMsg::HubSettings(reply), &self.core);
             return;
         };
-        let mut restart = None;
         if let Some(new) = change {
             match cfg.apply(&new) {
-                Ok(url_changed) => {
+                Ok(()) => {
                     if let Err(e) = cfg.save(path) {
                         tracing::error!(error = %e, "cannot save hub.toml");
-                    }
-                    if url_changed {
-                        restart = Some(cfg.ha_url.clone().unwrap_or_default());
                     }
                 }
                 Err(e) => tracing::warn!(error = %e, "hub settings refused"),
@@ -520,9 +520,6 @@ impl Io {
         let reply = cfg.settings(has_token, allowed);
         self.fanout
             .send_to(s, ServerMsg::HubSettings(reply), &self.core);
-        if let Some(url) = restart {
-            self.restart_ha(url);
-        }
     }
 
     /// `SetHaCredentials`: only over TLS or from the hub machine itself (ADR 0009). The

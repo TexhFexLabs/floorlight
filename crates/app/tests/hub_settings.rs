@@ -57,35 +57,32 @@ fn non_admin_cannot_set_settings() {
 }
 
 #[test]
-fn changing_the_ha_url_saves_and_reconnects() {
+fn settings_save_but_never_redirect_the_token() {
     let first = mock();
     let second = mock();
     let hub = start(&first, false);
     let mut admin = hub.client(&hub.admin.token);
     admin.send(&ClientMsg::GetHubSettings).unwrap();
     let mut s = settings_of(&mut admin);
-    s.ha_url = Some(second.url.clone().into());
+    let url = s.ha_url.clone();
     s.theme = Some("dark".into());
     admin.send(&ClientMsg::SetHubSettings(s.clone())).unwrap();
-    let got = settings_of(&mut admin);
-    assert_eq!(got.ha_url.as_deref(), Some(second.url.as_str()));
+    assert_eq!(settings_of(&mut admin).theme.as_deref(), Some("dark"));
     let saved = HubConfig::load(&hub.dir.join("hub.toml")).unwrap();
-    assert_eq!(saved.ha_url.as_deref(), Some(second.url.as_str()));
     assert_eq!(saved.theme.as_deref(), Some("dark"));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while second.connection_count() == 0 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(
-        second.connection_count() >= 1,
-        "the core connected to the new URL"
-    );
 
-    // an invalid URL is refused and nothing changes
-    s.ha_url = Some("http://not-websocket".into());
+    // review I1: an admin (here not even on a secure transport) cannot point the hub at
+    // another host: the stored HA token would go there in the auth message
+    s.ha_url = Some(second.url.clone().into());
     admin.send(&ClientMsg::SetHubSettings(s)).unwrap();
     assert_eq!(
-        settings_of(&mut admin).ha_url.as_deref(),
-        Some(second.url.as_str())
+        settings_of(&mut admin).ha_url,
+        url,
+        "the URL did not change"
     );
+    let deadline = Instant::now() + Duration::from_millis(800);
+    while Instant::now() < deadline {
+        assert_eq!(second.connection_count(), 0, "the token never left");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

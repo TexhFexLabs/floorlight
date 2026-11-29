@@ -46,7 +46,8 @@ impl Draft {
             (!t.is_empty()).then(|| t.into())
         };
         Some(HubSettings {
-            ha_url: opt(&self.ha_url),
+            // the URL changes only together with the token (`SetCredentials`, review I1)
+            ha_url: base.ha_url.clone(),
             theme: opt(&self.theme),
             port: self.port.trim().parse().ok().filter(|&p| p != 0)?,
             web: self.web,
@@ -193,8 +194,9 @@ mod tests {
         let s = settings();
         let mut d = Draft::of(&s);
         assert_eq!(d.to_settings(&s), Some(s.clone()));
-        d.ha_url = "  ".into();
-        assert_eq!(d.to_settings(&s).unwrap().ha_url, None, "blank means none");
+        // review I1: "Save" never changes the URL; it changes only with a new token
+        d.ha_url = "ws://elsewhere:8123/api/websocket".into();
+        assert_eq!(d.to_settings(&s).unwrap().ha_url, s.ha_url);
         d.port = "x".into();
         assert_eq!(d.to_settings(&s), None);
         d.port = "0".into();
