@@ -446,7 +446,7 @@ The config is edited **in the app only**. The file stays readable and diffable.
 - Themes: Blueprint dark and light, auto switching by sun (optional), theme files [U].
 - Overlays: media card controls sit directly on the card [P]; room names appear at higher zoom [C].
 - Dashboards: a dedicated page (tab or swipe) with a tile grid [U]. Tiles refresh every 5 s [C].
-- History: 24 h at 1-minute resolution in RAM, hard cap ~3 MB / 256 series, **nothing written to disk** [U]; backfilled from the HA recorder on start [C].
+- History: 24 h at 1-minute resolution in RAM, hard cap 4.5 MiB / 256 series (ADR 0038), **nothing written to disk** [U]; backfilled from the HA recorder on start [C].
 - Default server metrics: CPU %, load, temperature, RAM, disk per mount, net rx/tx, uptime, services/containers up/down [C].
 - i18n: **German and English** via Fluent (`fluent-bundle`), with `.ftl` files embedded. The language follows the system locale and can be overridden [C].
 - Kiosk: an on-screen keyboard [C]; idle, dim and night behaviour; touch wakes the screen [U]. First setup at the tablet uses HA username/password, or a bundle imported from a USB stick [C].

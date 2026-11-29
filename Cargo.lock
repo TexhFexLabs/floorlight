@@ -1092,6 +1092,7 @@ name = "floorlight-sources"
 version = "0.1.0"
 dependencies = [
  "floorlight-core",
+ "floorlight-protocol",
 ]
 
 [[package]]

@@ -5,6 +5,7 @@
 pub mod bench;
 pub mod cache;
 pub mod core;
+pub mod history;
 pub mod metrics;
 pub mod replica;
 pub mod throttle;

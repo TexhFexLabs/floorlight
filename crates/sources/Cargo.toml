@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 floorlight-core.workspace = true
+floorlight-protocol.workspace = true
 
 [lints]
 workspace = true
