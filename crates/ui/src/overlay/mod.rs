@@ -7,9 +7,11 @@
 //! the lower priority one of two overlapping overlays, with a hysteresis against flicker.
 //! [`draw_overlays`] then paints the placements with egui.
 
+pub mod artwork;
 pub mod climate;
 pub mod format;
 pub mod layout;
+pub mod media;
 pub mod room;
 
 use std::collections::HashMap;
@@ -30,6 +32,8 @@ pub const OVERLAY_MAX_DIST_M: f32 = 30.0;
 
 /// Room labels float this far above their floor.
 pub const ROOM_LABEL_LIFT_M: f32 = 0.05;
+/// Media cards float this far above their object.
+pub const MEDIA_CARD_LIFT_M: f32 = 0.2;
 /// Climate badges float this far above their floor.
 pub const CLIMATE_BADGE_LIFT_M: f32 = 0.25;
 
@@ -108,6 +112,8 @@ pub struct OverlayCtx<'a> {
     pub commands: &'a mut Vec<Command>,
     /// Set to open an object's detail panel.
     pub open_panel: &'a mut Option<ObjectId>,
+    /// Media artwork textures (P4.2.1).
+    pub artwork: &'a mut artwork::ArtworkCache,
 }
 
 /// One kind of overlay.
@@ -188,6 +194,27 @@ impl OverlaySet {
                 }) {
                     widgets.push(Box::new(b));
                 }
+            }
+        }
+        // media cards above media players (P4.2.1)
+        for (fi, f) in house.floors.iter().enumerate() {
+            for o in &f.objects {
+                let Some(e) = &o.entity else { continue };
+                let e = e.to_ref();
+                let explicit_media = o.device.as_deref() == Some("media");
+                if e.domain() != "media_player" && !explicit_media {
+                    continue;
+                }
+                let top = f.elevation + o.pos.2 + o.size.2 + MEDIA_CARD_LIFT_M;
+                widgets.push(Box::new(media::MediaCard::new(
+                    Vec3::new(o.pos.0, o.pos.1, top),
+                    fi,
+                    o.id.clone(),
+                    e,
+                    o.overlay
+                        .as_ref()
+                        .map_or_else(Default::default, |p| p.visibility),
+                )));
             }
         }
         Self::with_widgets(house, widgets)
@@ -411,6 +438,7 @@ mod tests {
         let mut memory = OverlayMemory::default();
         let mut commands = Vec::new();
         let mut open = None;
+        let mut art = artwork::ArtworkCache::default();
         let before = DRAWN.load(Ordering::Relaxed);
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -434,6 +462,7 @@ mod tests {
                     memory: &mut memory,
                     commands: &mut commands,
                     open_panel: &mut open,
+                    artwork: &mut art,
                 };
                 draw_overlays(root.ctx(), &set, &mut octx);
             });

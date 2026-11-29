@@ -106,6 +106,8 @@ pub struct AppState {
     credentials_result: Option<(bool, Option<Box<str>>)>,
     /// The hub refused our protocol version (client role).
     protocol_error: Option<Box<str>>,
+    /// Artwork answers until the shell turns them into textures (P4.2.1).
+    artwork_inbox: Vec<(u64, (u16, u16), Vec<u8>)>,
     /// Entity → what shows it.
     slots_of: HashMap<EntityRef, Vec<Target>>,
     /// The instances as uploaded (emissive off), by slot.
@@ -241,6 +243,7 @@ impl AppState {
             camera,
             picks: PickSet::new(),
             policy: RedrawPolicy::new(),
+            artwork_inbox: Vec::new(),
             scene_floors: Vec::new(),
             dirty: Vec::new(),
             scratch: Vec::new(),
@@ -737,6 +740,11 @@ impl AppState {
         }
     }
 
+    /// Artwork answers received since the last call: (key, size, RGBA8).
+    pub fn take_artwork(&mut self) -> Vec<(u64, (u16, u16), Vec<u8>)> {
+        std::mem::take(&mut self.artwork_inbox)
+    }
+
     /// When a throttled numeric change is due (the shell's timer draws it then).
     pub fn next_wake_ms(&self) -> Option<u64> {
         self.policy.next_due_ms()
@@ -805,6 +813,13 @@ impl AppState {
                 }
                 ServerMsg::HubSettings(s) => {
                     self.hub_settings = Some(s);
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::Artwork {
+                    key, size, rgba, ..
+                } => {
+                    self.artwork_inbox.push((key, size, rgba));
                     changed = true;
                     continue;
                 }

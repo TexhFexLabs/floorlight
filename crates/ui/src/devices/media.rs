@@ -1,0 +1,255 @@
+//! Media players (P4.2.1): the object glows while playing, a tap plays or pauses, and the
+//! panel has artwork, title, artist and the controls the player supports.
+
+use std::sync::Arc;
+
+use floorlight_core::{Replica, VisualState};
+use floorlight_house::ObjectKind;
+use floorlight_protocol::{
+    AttrValue, Attributes, Command, EntityRef, EntityState, OptimisticPatch, attr,
+};
+
+use super::{DeviceKind, PanelCtx, state_line};
+use crate::panel::PanelMemory;
+
+/// HA's `MediaPlayerEntityFeature` bits.
+pub mod feature {
+    pub const PAUSE: u32 = 1;
+    pub const VOLUME_SET: u32 = 4;
+    pub const PREVIOUS_TRACK: u32 = 16;
+    pub const NEXT_TRACK: u32 = 32;
+    pub const SELECT_SOURCE: u32 = 2048;
+    pub const PLAY: u32 = 16384;
+}
+
+/// The glow of a playing player (linear RGB × intensity).
+pub const PLAYING_GLOW: [f32; 4] = [0.25, 0.55, 1.0, 0.8];
+
+pub struct Media;
+
+/// What a player supports, from `supported_features`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MediaControls {
+    pub play: bool,
+    pub pause: bool,
+    pub volume: bool,
+    pub previous: bool,
+    pub next: bool,
+    pub source: bool,
+}
+
+pub fn media_controls(state: &EntityState) -> MediaControls {
+    let bits = match attr(&state.attributes, "supported_features") {
+        Some(AttrValue::Num(v)) if v.is_finite() && *v >= 0.0 => *v as u32,
+        _ => 0,
+    };
+    let has = |b: u32| bits & b != 0;
+    MediaControls {
+        play: has(feature::PLAY),
+        pause: has(feature::PAUSE),
+        volume: has(feature::VOLUME_SET),
+        previous: has(feature::PREVIOUS_TRACK),
+        next: has(feature::NEXT_TRACK),
+        source: has(feature::SELECT_SOURCE),
+    }
+}
+
+/// A string attribute.
+pub fn text<'a>(state: &'a EntityState, key: &str) -> Option<&'a str> {
+    match attr(&state.attributes, key) {
+        Some(AttrValue::Str(s)) if !s.is_empty() => Some(s),
+        _ => None,
+    }
+}
+
+/// Whether the player is playing.
+pub fn is_playing(state: &EntityState) -> bool {
+    &*state.state == "playing"
+}
+
+fn call(
+    id: &EntityRef,
+    service: &str,
+    data: Attributes,
+    optimistic: Option<OptimisticPatch>,
+) -> Command {
+    Command::CallService {
+        domain: "media_player".into(),
+        service: service.into(),
+        target: id.clone(),
+        data,
+        optimistic,
+    }
+}
+
+/// Play/pause with the optimistic flip `playing` ↔ `paused`.
+pub fn play_pause(id: &EntityRef, state: &EntityState) -> Command {
+    let next = if is_playing(state) {
+        "paused"
+    } else {
+        "playing"
+    };
+    call(
+        id,
+        "media_play_pause",
+        Vec::new(),
+        Some(OptimisticPatch {
+            state: Some(Arc::from(next)),
+            set_attrs: Vec::new(),
+        }),
+    )
+}
+
+/// Sets the volume (0–1, two decimals) with an optimistic `volume_level`.
+pub fn volume_command(id: &EntityRef, level: f64) -> Command {
+    let level = (level.clamp(0.0, 1.0) * 100.0).round() / 100.0;
+    call(
+        id,
+        "volume_set",
+        vec![("volume_level".into(), AttrValue::Num(level))],
+        Some(OptimisticPatch {
+            state: None,
+            set_attrs: vec![("volume_level".into(), AttrValue::Num(level))],
+        }),
+    )
+}
+
+/// A volume slider moved to `v` (`ended`: released): rate-limited like every slider, the
+/// final value always goes out.
+pub fn volume_input(
+    mem: &mut PanelMemory,
+    id: &EntityRef,
+    v: f64,
+    now_ms: u64,
+    ended: bool,
+    out: &mut Vec<Command>,
+) {
+    mem.local_volume = Some(v);
+    if let Some(x) = mem.volume.offer(v, now_ms) {
+        out.push(volume_command(id, x));
+    }
+    if ended {
+        if let Some(x) = mem.volume.finish() {
+            out.push(volume_command(id, x));
+        }
+        mem.local_volume = None;
+    }
+}
+
+/// The volume slider (shared by the panel and the card).
+pub fn volume_slider(
+    ui: &mut egui::Ui,
+    mem: &mut PanelMemory,
+    id: &EntityRef,
+    state: &EntityState,
+    now_ms: u64,
+    out: &mut Vec<Command>,
+) {
+    let cur = match attr(&state.attributes, "volume_level") {
+        Some(AttrValue::Num(v)) if v.is_finite() => *v,
+        _ => 0.0,
+    };
+    let mut v = mem.local_volume.unwrap_or(cur).clamp(0.0, 1.0);
+    let r = ui.add(egui::Slider::new(&mut v, 0.0..=1.0).show_value(false));
+    let ended = r.drag_stopped() || (r.changed() && !r.dragged());
+    if r.changed() || ended {
+        volume_input(mem, id, v, now_ms, ended, out);
+    }
+}
+
+/// The play/pause button's symbol.
+pub fn play_pause_symbol(state: &EntityState) -> &'static str {
+    if is_playing(state) { "⏸" } else { "▶" }
+}
+
+impl DeviceKind for Media {
+    fn id(&self) -> &'static str {
+        "media"
+    }
+
+    fn matches(&self, domain: &str, _: &EntityState, _: &ObjectKind) -> bool {
+        domain == "media_player"
+    }
+
+    fn visual(&self, state: &EntityState) -> VisualState {
+        VisualState {
+            emissive: if is_playing(state) {
+                PLAYING_GLOW
+            } else {
+                [0.0; 4]
+            },
+            ..VisualState::default()
+        }
+    }
+
+    fn on_tap(&self, replica: &Replica, id: &EntityRef) -> Option<Command> {
+        let state = replica.view(id)?;
+        Some(play_pause(id, state))
+    }
+
+    fn panel(&self, ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) -> Vec<Command> {
+        let mut out = Vec::new();
+        state_line(ui, ctx);
+        let (id, state, now, i18n) = (ctx.id, ctx.state, ctx.now_ms, ctx.i18n);
+        let c = media_controls(state);
+        if let Some(tex) = ctx.artwork {
+            ui.add(egui::Image::new((tex, egui::vec2(128.0, 128.0))));
+        }
+        if let Some(t) = text(state, "media_title") {
+            ui.label(egui::RichText::new(t).strong());
+        }
+        if let Some(a) = text(state, "media_artist") {
+            ui.label(a);
+        }
+        let mem = &mut *ctx.memory;
+        ui.add_enabled_ui(ctx.enabled, |ui| {
+            ui.horizontal(|ui| {
+                let button = |ui: &mut egui::Ui, s: &str| {
+                    ui.add(egui::Button::new(s).min_size(egui::vec2(48.0, 40.0)))
+                        .clicked()
+                };
+                if c.previous && button(ui, "⏮") {
+                    out.push(call(id, "media_previous_track", Vec::new(), None));
+                }
+                if (c.play || c.pause) && button(ui, play_pause_symbol(state)) {
+                    out.push(play_pause(id, state));
+                }
+                if c.next && button(ui, "⏭") {
+                    out.push(call(id, "media_next_track", Vec::new(), None));
+                }
+            });
+            if c.volume {
+                ui.label(i18n.t("panel-volume"));
+                volume_slider(ui, mem, id, state, now, &mut out);
+            }
+            if c.source
+                && let Some(AttrValue::List(sources)) = attr(&state.attributes, "source_list")
+            {
+                let current = text(state, "source").unwrap_or("–");
+                ui.label(i18n.t("panel-source"));
+                egui::ComboBox::from_id_salt("media-source")
+                    .selected_text(current)
+                    .show_ui(ui, |ui| {
+                        for s in sources {
+                            let AttrValue::Str(s) = s else { continue };
+                            if ui.selectable_label(&**s == current, &**s).clicked() {
+                                out.push(call(
+                                    id,
+                                    "select_source",
+                                    vec![("source".into(), AttrValue::Str(s.clone()))],
+                                    Some(OptimisticPatch {
+                                        state: None,
+                                        set_attrs: vec![(
+                                            "source".into(),
+                                            AttrValue::Str(s.clone()),
+                                        )],
+                                    }),
+                                ));
+                            }
+                        }
+                    });
+            }
+        });
+        out
+    }
+}

@@ -246,6 +246,8 @@ pub struct Shell {
     /// The heatmap (P4.1.4) and whether the house changed under it.
     heat: crate::heat::HeatState,
     heat_stale: bool,
+    /// Media artwork textures (P4.2.1).
+    artwork: crate::overlay::artwork::ArtworkCache,
 }
 
 impl Shell {
@@ -287,6 +289,7 @@ impl Shell {
             prefs: None,
             heat: crate::heat::HeatState::default(),
             heat_stale: true,
+            artwork: Default::default(),
         };
         shell.bind_scene();
         if let Err(e) = shell.client.send(ClientMsg::Hello {
@@ -523,6 +526,13 @@ impl Shell {
             self.state.policy.clear_visible(super::redraw::Vis::OVERLAY);
         }
         let mut overlay_open = None;
+        for (key, size, rgba) in self.state.take_artwork() {
+            self.artwork.insert(&self.egui_ctx, key, size, &rgba);
+        }
+        if !self.state.controls_enabled() {
+            // unanswered requests are asked for again after the reconnect
+            self.artwork.forget_requests();
+        }
         let Some(g) = &mut self.gfx else { return false };
         if self.heat.take_upload() {
             g.renderer.set_heat_field(&g.gpu, self.heat.field_mut());
@@ -580,6 +590,7 @@ impl Shell {
                         overlay_cmds: &mut self.overlay_cmds,
                         overlay_open: &mut overlay_open,
                         prefs: &mut new_prefs,
+                        artwork: &mut self.artwork,
                     },
                     self.window_size,
                     host,
@@ -623,6 +634,11 @@ impl Shell {
             self.apply_panel(out, now_ms);
         }
         self.apply_overlays(overlay_open, new_prefs, now_ms, host);
+        for entity in self.artwork.take_wanted() {
+            if let Err(e) = self.client.send(ClientMsg::GetArtwork { entity }) {
+                tracing::warn!(error = %e, "artwork request could not be queued");
+            }
+        }
         self.state
             .panel_shown(self.ui.panel.as_ref().map(|p| &p.object));
         let pending: Vec<_> = self
@@ -1550,6 +1566,7 @@ struct EguiFrame<'a> {
     overlay_cmds: &'a mut Vec<floorlight_protocol::Command>,
     overlay_open: &'a mut Option<floorlight_house::ObjectId>,
     prefs: &'a mut DevicePrefs,
+    artwork: &'a mut crate::overlay::artwork::ArtworkCache,
 }
 
 /// A gesture while the editor is open. Returns whether a frame is needed and the edit it
@@ -1741,6 +1758,7 @@ fn draw_egui(
         overlay_cmds,
         overlay_open,
         prefs,
+        artwork,
     } = frame;
     let mut full = ctx.run_ui(raw, |root| {
         // behind everything else (Order::Background), after the 3D pass
@@ -1755,6 +1773,7 @@ fn draw_egui(
                 memory: overlay_memory,
                 commands: overlay_cmds,
                 open_panel: overlay_open,
+                artwork,
             };
             draw_overlays(root.ctx(), set, &mut octx);
         }
@@ -1883,7 +1902,14 @@ fn draw_egui(
             let size = root.max_rect().size();
             let target = app
                 .panel_target(&panel.object)
-                .map(|(id, state, kind)| PanelTarget { id, state, kind });
+                .map(|(id, state, kind)| PanelTarget {
+                    id,
+                    state,
+                    kind,
+                    artwork: (kind.id() == "media")
+                        .then(|| artwork.lookup(&app.replica, id))
+                        .flatten(),
+                });
             panel_out = Some(panel.show(
                 root,
                 PanelLayout::for_size(size.x, size.y),
