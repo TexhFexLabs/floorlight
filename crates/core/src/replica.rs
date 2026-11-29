@@ -59,6 +59,8 @@ pub struct Replica {
     /// The server dashboards (P4.4.3) and a counter bumped on every change.
     dashboards: Option<floorlight_protocol::dash::Dashboards>,
     dashboards_rev: u32,
+    /// The live sun from the core host (P5.2.1).
+    sun: Option<floorlight_protocol::SunState>,
 }
 
 /// HA events the replica keeps.
@@ -89,6 +91,7 @@ impl Replica {
             history: crate::history::HistoryStore::new(),
             dashboards: None,
             dashboards_rev: 0,
+            sun: None,
         }
     }
 
@@ -110,6 +113,7 @@ impl Replica {
                 }
                 self.events.push_front(e.clone());
             }
+            ServerMsg::Sun(s) => self.sun = *s,
             ServerMsg::Dashboards(d) => {
                 self.dashboards = Some(d.clone());
                 self.dashboards_rev = self.dashboards_rev.wrapping_add(1);
@@ -275,6 +279,11 @@ impl Replica {
     /// The server dashboards, once the hub sent them (P4.4.3).
     pub fn dashboards(&self) -> Option<&floorlight_protocol::dash::Dashboards> {
         self.dashboards.as_ref()
+    }
+
+    /// The live sun (P5.2.1); `None` until the core host knows HA's location.
+    pub fn sun(&self) -> Option<floorlight_protocol::SunState> {
+        self.sun
     }
 
     /// Bumps whenever new dashboards arrive.

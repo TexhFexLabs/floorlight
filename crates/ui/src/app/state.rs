@@ -16,6 +16,8 @@ use crate::{DeviceKind, DeviceRegistry, Gesture};
 pub struct FrameNeeds {
     /// Request another frame right away (camera inertia, animations).
     pub keep_animating: bool,
+    /// A door leaf or window sash moved this frame: the shadow map is stale (P5.2.2).
+    pub leaves_moved: bool,
 }
 
 /// What a gesture did.
@@ -118,6 +120,8 @@ pub struct AppState {
     protocol_error: Option<Box<str>>,
     /// Artwork answers until the shell turns them into textures (P4.2.1).
     artwork_inbox: Vec<(u64, (u16, u16), Vec<u8>)>,
+    /// A new sun the shell has not applied to the renderer yet (P5.2.2).
+    sun_pending: bool,
     /// Entity → what shows it.
     slots_of: HashMap<EntityRef, Vec<Target>>,
     /// The instances as uploaded (emissive off), by slot.
@@ -258,6 +262,7 @@ impl AppState {
             dash_closed: true, // the app starts on the scene page
             scene_vis_buf: Vec::new(),
             artwork_inbox: Vec::new(),
+            sun_pending: false,
             scene_floors: Vec::new(),
             dirty: Vec::new(),
             scratch: Vec::new(),
@@ -923,6 +928,13 @@ impl AppState {
                 }
                 continue;
             }
+            // a new sun changes the shading and the shadows (P5.2.2)
+            if let ServerMsg::Sun(sun) = &msg
+                && *sun != self.replica.sun()
+            {
+                self.sun_pending = true;
+                changed = true;
+            }
             // forwarded HA events, history and dashboard updates ask for a frame at once
             let is_dash = matches!(msg, ServerMsg::Dashboards(_));
             changed |= matches!(
@@ -935,6 +947,11 @@ impl AppState {
             }
         }
         changed | self.collect_dirty(now_ms)
+    }
+
+    /// The sun to hand the renderer, once per change (P5.2.2).
+    pub fn take_sun(&mut self) -> Option<Option<floorlight_protocol::SunState>> {
+        std::mem::take(&mut self.sun_pending).then(|| self.replica.sun())
     }
 
     /// Moves the replica's dirty keys that are bound (or no longer resolvable, i.e.
@@ -1146,6 +1163,7 @@ impl AppState {
         self.replica.tick(now_ms);
         self.collect_dirty(now_ms);
         self.policy.frame_drawn(now_ms);
+        let mut leaves_moved = false;
         for &key in &self.dirty {
             let Some(id) = self.replica.id_of(key).or(self.entity_of_key.get(&key)) else {
                 continue;
@@ -1164,6 +1182,7 @@ impl AppState {
                             _ => 0.0,
                         };
                         self.leaves[li].set_target(open, now_ms, &self.base, changes);
+                        leaves_moved = true;
                         continue;
                     }
                 };
@@ -1201,6 +1220,7 @@ impl AppState {
             let Some(t) = leaf.tween else {
                 continue;
             };
+            leaves_moved = true;
             let open = t.value(now_ms);
             leaf.push_models(open, &self.base, changes);
             if t.done(now_ms) {
@@ -1214,6 +1234,7 @@ impl AppState {
         changes.sort_unstable_by_key(|(slot, _)| *slot);
         FrameNeeds {
             keep_animating: self.camera.update(dt_ms) | animating,
+            leaves_moved,
         }
     }
 }
@@ -1417,6 +1438,39 @@ mod tests {
     }
 
     const VP: Vec2 = Vec2::new(800.0, 600.0);
+
+    fn sun(az: f32, day: bool) -> ServerMsg {
+        ServerMsg::Sun(Some(floorlight_protocol::SunState {
+            azimuth_deg: az,
+            elevation_deg: if day { 30.0 } else { -5.0 },
+            day,
+        }))
+    }
+
+    /// P5.2.2: a new sun asks for one frame and hands the shell the new sun once.
+    #[test]
+    fn sun_change_requests_one_frame() {
+        let (mut app, s, c) = setup();
+        assert_eq!(app.take_sun(), None, "nothing to apply yet");
+        s.send(sun(180.0, true)).unwrap();
+        assert!(app.on_server_msgs(&c, 0));
+        let got = app.take_sun().expect("the shell applies it");
+        assert_eq!(got.map(|x| x.azimuth_deg), Some(180.0));
+        assert_eq!(app.take_sun(), None, "once");
+        assert!(!app.on_server_msgs(&c, 1), "nothing new");
+    }
+
+    #[test]
+    fn idle_sun_tick_without_change_draws_nothing() {
+        let (mut app, s, c) = setup();
+        s.send(sun(180.0, true)).unwrap();
+        app.on_server_msgs(&c, 0);
+        app.take_sun();
+        // the same sun again (a resync re-sends it): no frame, nothing to apply
+        s.send(sun(180.0, true)).unwrap();
+        assert!(!app.on_server_msgs(&c, 60_000));
+        assert_eq!(app.take_sun(), None);
+    }
 
     #[test]
     fn no_messages_no_redraw() {
@@ -1728,7 +1782,9 @@ mod tests {
         let mut running = Vec::new();
         for t in [1000, 1100, 1200, 1300] {
             changes.clear();
-            running.push(app.frame(t, 16.0, &mut changes).keep_animating);
+            let needs = app.frame(t, 16.0, &mut changes);
+            assert!(needs.leaves_moved, "the shadow map follows the leaf at {t}");
+            running.push(needs.keep_animating);
             assert!(
                 leaf_of(&objects, &changes).is_some(),
                 "the leaf moves at {t}"
@@ -1738,7 +1794,8 @@ mod tests {
         let open = floorlight_house::leaf_model(&front_door_pivot(&objects), 1.0);
         assert!(near(leaf_of(&objects, &changes).unwrap(), open));
         changes.clear();
-        assert!(!app.frame(1316, 16.0, &mut changes).keep_animating);
+        let idle = app.frame(1316, 16.0, &mut changes);
+        assert!(!idle.keep_animating && !idle.leaves_moved);
         assert!(changes.is_empty(), "idle after the swing");
     }
 

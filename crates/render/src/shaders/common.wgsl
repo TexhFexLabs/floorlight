@@ -27,6 +27,35 @@ struct Colors {
 @group(0) @binding(3) var heat_tex: texture_2d_array<f32>;
 @group(0) @binding(4) var heat_sampler: sampler;
 
+// The sun (P5.2.2): the light matrix, the direction toward the sun and
+// x: 1 = a sun is known, y: 1 = day, z: one shadow texel in uv.
+struct Light {
+    view_proj: mat4x4<f32>,
+    dir: vec4<f32>,
+    params: vec4<f32>,
+};
+@group(0) @binding(5) var shadow_tex: texture_depth_2d;
+@group(0) @binding(6) var shadow_sampler: sampler_comparison;
+@group(0) @binding(7) var<uniform> light: Light;
+
+// 1 = lit by the sun, 0 = in shadow; 3×3 PCF.
+fn sun_visibility(world: vec3<f32>) -> f32 {
+    let p = light.view_proj * vec4<f32>(world, 1.0);
+    let ndc = p.xyz / p.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || ndc.z > 1.0) {
+        return 1.0;
+    }
+    var sum = 0.0;
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            let o = vec2<f32>(f32(dx), f32(dy)) * light.params.z;
+            sum += textureSampleCompareLevel(shadow_tex, shadow_sampler, uv + o, ndc.z);
+        }
+    }
+    return sum / 9.0;
+}
+
 // blue → cyan → green → yellow → red
 fn heat_ramp(t: f32) -> vec3<f32> {
     let x = clamp(t, 0.0, 1.0) * 4.0;
@@ -69,10 +98,19 @@ fn slot_pos(p: vec3<f32>, st: vec4<f32>) -> vec3<f32> {
     return vec3<f32>(p.xy, min(p.z, st.x) + st.y);
 }
 
-// Flat blueprint shading: a fixed key light plus ambient.
-fn shade(color: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    let key = normalize(vec3<f32>(0.4, 0.3, 0.86));
-    return color * (0.55 + 0.45 * max(dot(normalize(n), key), 0.0));
+// Blueprint shading at `world` (the uncut, unexploded position): without a sun a fixed
+// key light plus ambient; by day the sun is the key light and casts shadows; at night a
+// flat ambient.
+fn shade(color: vec3<f32>, n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    if (light.params.x < 0.5) {
+        let key = normalize(vec3<f32>(0.4, 0.3, 0.86));
+        return color * (0.55 + 0.45 * max(dot(normalize(n), key), 0.0));
+    }
+    if (light.params.y < 0.5) {
+        return color * 0.45;
+    }
+    let lambert = max(dot(normalize(n), light.dir.xyz), 0.0);
+    return color * (0.55 + 0.45 * lambert * sun_visibility(world));
 }
 
 // Greys the colour out by `colors.params.x` (disconnected, P2.1.6).

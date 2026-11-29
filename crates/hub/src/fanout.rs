@@ -179,7 +179,10 @@ impl Default for Fanout {
 fn covered(msg: &ServerMsg) -> bool {
     matches!(
         msg,
-        ServerMsg::Snapshot { .. } | ServerMsg::EntityDelta(_) | ServerMsg::ConnectionState(_)
+        ServerMsg::Snapshot { .. }
+            | ServerMsg::EntityDelta(_)
+            | ServerMsg::ConnectionState(_)
+            | ServerMsg::Sun(_)
     )
 }
 
@@ -243,6 +246,14 @@ impl Session {
             Ok(()) => {}
             Err(SendError::Full) => return Ok(false),
             Err(SendError::Closed) => return Err(()),
+        }
+        // the sun is current state like the snapshot (P5.2.1)
+        if let Some(sun) = core.sun() {
+            match self.outlet.try_send(ServerMsg::Sun(Some(sun))) {
+                Ok(()) => {}
+                Err(SendError::Full) => return Ok(false),
+                Err(SendError::Closed) => return Err(()),
+            }
         }
         for slot in [
             &mut self.lost_house,

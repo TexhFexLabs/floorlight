@@ -19,6 +19,7 @@ use floorlight_hub::fanout::{AdminRequest, Fanout, Lane, Routed, SessionId};
 use floorlight_hub::registry::Registry;
 
 use crate::hub_cli::unix_ms;
+use floorlight_core::sun::SUN_TICK_MS;
 use floorlight_hub::server::{self, HubEvent, ServerConfig, WebSwitch};
 use floorlight_protocol::{HubSettings, Role, SaveOutcome, ServerMsg, SourceId};
 
@@ -275,6 +276,8 @@ struct Io {
     ca_pem: Option<Vec<u8>>,
     /// The 24 h history and its recorder backfill (P4.4.2).
     history: crate::history_host::HistoryHost,
+    /// Unix ms of the last sun computation (P5.2.1).
+    last_sun_ms: u64,
     /// Media artwork (P4.2.1); fetches run in `spawn_blocking` and report through
     /// `art_tx` into the loop.
     artwork: crate::artwork::Artwork,
@@ -313,6 +316,7 @@ impl Io {
         }
         Self {
             history,
+            last_sun_ms: 0,
             ca_pem: None,
             artwork,
             art_tx,
@@ -396,6 +400,15 @@ impl Io {
     }
 
     /// Sends the next recorder batch, if one may go now (P4.4.2).
+    /// Recomputes the sun every [`SUN_TICK_MS`]; the core sends it only when it moved
+    /// ≥ 1° or day/night flipped, so the clients draw nothing on most ticks (P5.2.1).
+    fn sun_tick(&mut self, unix_ms: u64) {
+        if sun_due(self.last_sun_ms, unix_ms) {
+            self.last_sun_ms = unix_ms;
+            self.core.tick(unix_ms, &mut self.msgs);
+        }
+    }
+
     fn request_history(&mut self, now_ms: u64) {
         if let Some((req, entities, start, end)) = self.history.next_request(now_ms) {
             self.ha.handle(
@@ -493,6 +506,7 @@ impl Io {
                     self.ha.handle(Input::Tick { now_ms }, &mut self.out);
                     self.request_history(now_ms);
                     self.fanout.resync(&self.core);
+                    self.sun_tick(unix_ms());
                 }
                 () = sleep_until_opt(reconnect_due) => {
                     self.open_at_ms = None;
@@ -808,6 +822,7 @@ impl Io {
             if let Some(state) = self.out.state {
                 tracing::info!(?state, "Home Assistant connection");
             }
+            let new_location = self.out.core_config.is_some();
             self.core.on_ha(
                 HaEvents {
                     diffs: &self.out.diffs,
@@ -815,9 +830,22 @@ impl Io {
                     results: &self.out.results,
                     state: self.out.state,
                     events: &self.out.events,
+                    location: self.out.core_config.as_ref().map(|c| {
+                        floorlight_core::sun::Location {
+                            latitude: c.latitude,
+                            longitude: c.longitude,
+                            elevation_m: c.elevation,
+                        }
+                    }),
                 },
                 &mut self.msgs,
             );
+            if new_location {
+                // HA's location arrived (`get_config`): send the sun now (P5.2.1)
+                let now = unix_ms();
+                self.core.tick(now, &mut self.msgs);
+                self.last_sun_ms = now;
+            }
             self.history.on_ha(
                 &self.out.diffs,
                 self.out.snapshot_complete,
@@ -902,9 +930,28 @@ async fn sleep_until_opt(at: Option<tokio::time::Instant>) {
     }
 }
 
+/// `true` once [`SUN_TICK_MS`] passed since `last` (or the wall clock jumped back).
+fn sun_due(last: u64, now: u64) -> bool {
+    now < last || now - last >= SUN_TICK_MS
+}
+
 /// Wall-clock time in Unix seconds (the recorder period; the sans-io crates get it passed).
 fn unix_s() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sun_ticks_every_minute() {
+        assert!(sun_due(0, 1_782_036_000_000), "the first tick computes");
+        let t = 1_782_036_000_000;
+        assert!(!sun_due(t, t + SUN_TICK_MS - 1));
+        assert!(sun_due(t, t + SUN_TICK_MS));
+        assert!(sun_due(t, t - 1), "the clock jumped back");
+    }
 }

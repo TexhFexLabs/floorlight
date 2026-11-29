@@ -230,3 +230,16 @@ Decided by Claude on the owner's delegation (phase 4 plan, Q2: option A).
 Nothing new enters `Cargo.lock`. `png` brings its own `miniz_oxide` 0.8 next to the 0.9 that `flate2` uses; both were already in the lock file through the render snapshots.
 
 Rejected: decoding on the client (the HA token and URL must stay on the core host, and the web client would need the decoders in its wasm), WebP and GIF (HA's media proxies serve JPEG or PNG).
+
+## Addendum 15 (2026-11-29, P5.2.1) [C]
+Decided by Claude on the owner's delegation (phase 5 plan, Q1: option A). The core host computes the live sun position (SPEC §14 and ADR 0019 name `solar-positioning`).
+
+| Crate | Used by | Why | Version and features |
+|---|---|---|---|
+| `solar-positioning` 0.8 (pinned `=0.8.0`, the API changed between minors) | `floorlight-core` (`sun`) | NREL SPA azimuth and elevation (±0.0003° per the paper) with refraction; ΔT estimate; MIT | `default-features = false`, `std` only: no `jiff`; the Julian date is computed from Unix milliseconds by hand, so no time crate enters the tree |
+
+New in `Cargo.lock`: `solar-positioning` only (no transitive dependencies with these features). It builds for `wasm32-unknown-unknown`; only the core host calls it, so the web bundle does not grow.
+
+The plan named `spa::time_dependent` and `spa::solar_position`; that module is private in 0.8.0, so `SolarPositions::new().at_from_julian(..)` is used, which runs the same SPA steps.
+
+Rejected: a hand-written SPA (hundreds of periodic-term coefficients, easy to get subtly wrong), the simpler Grena3 model of the same crate (no elevation input, valid 2010–2110 only).

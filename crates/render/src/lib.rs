@@ -13,6 +13,7 @@ pub mod pick;
 pub mod plan_camera;
 pub mod renderer;
 pub mod scene;
+pub mod shadow;
 pub mod slots;
 pub mod views;
 
@@ -26,3 +27,4 @@ pub use pick::PickSet;
 pub use plan_camera::PlanCamera;
 pub use renderer::Renderer;
 pub use scene::*;
+pub use shadow::{ShadowMap, light_view_proj, sun_direction};

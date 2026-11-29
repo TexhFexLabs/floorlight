@@ -71,6 +71,11 @@ impl Waker for BenchWaker {
     }
 }
 
+/// The fixed sun of the orbit scenarios (azimuth°, elevation°, P5.2.2).
+pub const ORBIT_SUN: (f32, f32) = (200.0, 35.0);
+/// The orbit scenarios re-render the shadow map every this many frames.
+pub const SHADOW_EVERY: u64 = 60;
+
 /// Scenario durations; tests shorten them.
 #[derive(Clone, Copy, Debug)]
 pub struct BenchTiming {
@@ -100,6 +105,9 @@ struct Offscreen {
     size: (u32, u32),
     changes: Vec<(u32, floorlight_render::BlockInstance)>,
     slot_changes: Vec<(u32, floorlight_render::slots::SlotState)>,
+    /// The orbit scenarios fix the sun; the others follow the core's (P5.2.2).
+    fixed_sun: bool,
+    north_deg: f32,
 }
 
 impl Offscreen {
@@ -108,6 +116,17 @@ impl Offscreen {
         let t0 = Instant::now();
         self.changes.clear();
         let needs = state.frame(now_ms, dt_ms, &mut self.changes);
+        // as the shell does (P5.2.2)
+        if let Some(sun) = state.take_sun()
+            && !self.fixed_sun
+        {
+            let dir = sun.map(|s| floorlight_render::sun_direction(&s, self.north_deg));
+            self.renderer
+                .set_sun(&self.gpu, dir, sun.is_some_and(|s| s.day));
+        }
+        if needs.leaves_moved {
+            self.renderer.invalidate_shadow();
+        }
         self.slot_changes.clear();
         let walls = state.views(now_ms, &mut self.slot_changes);
         self.renderer.update_instances(&self.gpu, &self.changes);
@@ -178,6 +197,8 @@ pub fn run_bench(
         size,
         changes: Vec::with_capacity(64),
         slot_changes: Vec::with_capacity(256),
+        fixed_sun: false,
+        north_deg: house.north_deg,
     };
     let viewport = Vec2::new(size.0 as f32, size.1 as f32);
 
@@ -307,9 +328,28 @@ pub fn run_bench(
                 return Err("orbit-lit: no lamp is on (the mock must turn the lights on)".into());
             }
             frames.reset();
+            // a fixed afternoon sun; the map is re-rendered every 60 frames so the
+            // shadow frames have samples (P5.2.2)
+            off.fixed_sun = true;
+            let sun = floorlight_protocol::SunState {
+                azimuth_deg: ORBIT_SUN.0,
+                elevation_deg: ORBIT_SUN.1,
+                day: true,
+            };
+            off.renderer.set_sun(
+                &off.gpu,
+                Some(floorlight_render::sun_direction(&sun, house.north_deg)),
+                true,
+            );
+            let mut shadow_frames = FrameStats::new();
             let t0 = Instant::now();
             let mut last = Instant::now();
+            let mut n = 0u64;
             while t0.elapsed() < timing.orbit {
+                if n.is_multiple_of(SHADOW_EVERY) {
+                    off.renderer.invalidate_shadow();
+                }
+                n += 1;
                 let dt = last.elapsed().as_secs_f32() * 1000.0;
                 last = Instant::now();
                 state.on_server_msgs(client, now_ms());
@@ -320,9 +360,15 @@ pub fn run_bench(
                     now_ms(),
                 );
                 let (ms, _) = off.draw(state, now_ms(), dt);
-                frames.record_ms(ms);
+                if off.renderer.last_frame_rendered_shadow() {
+                    shadow_frames.record_ms(ms);
+                } else {
+                    frames.record_ms(ms);
+                }
                 frame_count += 1;
             }
+            report.shadow_renders = Some(off.renderer.shadow_renders());
+            report.shadow_frame_p95_ms = (shadow_frames.count() > 0).then(|| shadow_frames.p95());
         }
         BenchScenario::Toggle => {
             let lamp = first_lamp_centre(house).ok_or("the house has no lamp to tap")?;

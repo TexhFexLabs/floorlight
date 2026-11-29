@@ -28,6 +28,9 @@ pub struct HaEvents<'a> {
     pub state: Option<ConnectionState>,
     /// HA events (P4.3.2); only [`FORWARDED_EVENTS`] reach the clients.
     pub events: &'a [floorlight_protocol::HaEvent],
+    /// HA's location from a new `get_config` answer (P5.2.1): resets the sun; call
+    /// [`Core::tick`] afterwards to send it.
+    pub location: Option<crate::sun::Location>,
 }
 
 /// The HA event types the core forwards to its clients (the HydroNode profile, P4.3.2).
@@ -44,6 +47,7 @@ pub struct Core {
         floorlight_protocol::EntityState,
     )>,
     changed: Vec<EntityKey>,
+    sun: crate::sun::SunTracker,
 }
 
 impl Default for Core {
@@ -59,7 +63,22 @@ impl Core {
             connection: ConnectionState::Connecting,
             snapshot: Vec::new(),
             changed: Vec::new(),
+            sun: crate::sun::SunTracker::new(),
         }
+    }
+
+    /// Recomputes the sun (call every [`crate::sun::SUN_TICK_MS`] and right after a new
+    /// location); appends `ServerMsg::Sun` when the clients must hear about it. No
+    /// allocation besides the message.
+    pub fn tick(&mut self, unix_ms: u64, out: &mut Vec<ServerMsg>) {
+        if let Some(s) = self.sun.update(unix_ms) {
+            out.push(ServerMsg::Sun(s));
+        }
+    }
+
+    /// The sun the clients were last told about.
+    pub fn sun(&self) -> Option<floorlight_protocol::SunState> {
+        self.sun.last_sent()
     }
 
     pub fn connection(&self) -> ConnectionState {
@@ -80,6 +99,9 @@ impl Core {
         {
             self.connection = state;
             out.push(ServerMsg::ConnectionState(state));
+        }
+        if let Some(loc) = ev.location {
+            self.sun.set_location(Some(loc));
         }
         if ev.snapshot_complete {
             self.snapshot.clear();
@@ -226,6 +248,9 @@ impl Core {
             error: None,
         });
         out.push(ServerMsg::ConnectionState(self.connection));
+        if let Some(s) = self.sun() {
+            out.push(ServerMsg::Sun(Some(s)));
+        }
         if self.connection == ConnectionState::Connected || !self.cache.is_empty() {
             out.push(ServerMsg::Snapshot {
                 entities: self.snapshot(),
@@ -284,7 +309,93 @@ mod tests {
             results,
             state,
             events: &[],
+            location: None,
         }
+    }
+
+    fn berlin() -> crate::sun::Location {
+        crate::sun::Location {
+            latitude: 52.52,
+            longitude: 13.405,
+            elevation_m: 34.0,
+        }
+    }
+
+    /// 2026-06-21 10:00 UTC.
+    const T0: u64 = 1_782_036_000_000;
+
+    fn suns(out: &[ServerMsg]) -> Vec<Option<floorlight_protocol::SunState>> {
+        out.iter()
+            .filter_map(|m| match m {
+                ServerMsg::Sun(s) => Some(*s),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn get_config_sends_sun() {
+        let mut c = Core::new();
+        let mut out = Vec::new();
+        c.tick(T0, &mut out);
+        assert!(suns(&out).is_empty(), "no location yet");
+        c.on_ha(
+            HaEvents {
+                location: Some(berlin()),
+                ..ev(&[], false, &[], None)
+            },
+            &mut out,
+        );
+        c.tick(T0, &mut out);
+        let s = suns(&out);
+        assert!(matches!(s[..], [Some(x)] if x.day), "{s:?}");
+        out.clear();
+        c.tick(T0 + crate::sun::SUN_TICK_MS, &mut out);
+        assert!(suns(&out).is_empty(), "moved less than 1° in a minute");
+    }
+
+    #[test]
+    fn welcome_includes_current_sun() {
+        let mut c = connected_core();
+        let mut out = Vec::new();
+        c.welcome(&mut out);
+        assert!(suns(&out).is_empty(), "no sun known: none sent");
+        c.on_ha(
+            HaEvents {
+                location: Some(berlin()),
+                ..ev(&[], false, &[], None)
+            },
+            &mut out,
+        );
+        c.tick(T0, &mut out);
+        out.clear();
+        c.welcome(&mut out);
+        let kinds: Vec<&str> = out
+            .iter()
+            .map(|m| match m {
+                ServerMsg::Hello { .. } => "hello",
+                ServerMsg::ConnectionState(_) => "state",
+                ServerMsg::Sun(_) => "sun",
+                ServerMsg::Snapshot { .. } => "snapshot",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, ["hello", "state", "sun", "snapshot"]);
+    }
+
+    #[test]
+    fn applies_sun() {
+        let mut r = Replica::new();
+        assert_eq!(r.sun(), None);
+        let s = floorlight_protocol::SunState {
+            azimuth_deg: 180.0,
+            elevation_deg: 30.0,
+            day: true,
+        };
+        r.apply(&ServerMsg::Sun(Some(s)), 0);
+        assert_eq!(r.sun(), Some(s));
+        r.apply(&ServerMsg::Sun(None), 0);
+        assert_eq!(r.sun(), None);
     }
 
     #[test]
