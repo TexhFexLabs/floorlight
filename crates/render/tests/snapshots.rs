@@ -608,3 +608,72 @@ fn sun_times_of_day() {
     }
     assert_eq!(r.shadow_renders(), 3, "no shadow pass at night");
 }
+
+/// A built-in theme file's render colours (`key = "#rrggbb"` lines, sRGB → linear).
+fn theme_palette(toml: &str) -> Palette {
+    let lin = |c: u8| {
+        let c = f32::from(c) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let get = |key: &str| {
+        let line = toml
+            .lines()
+            .find(|l| l.split('=').next().map(str::trim) == Some(key))
+            .unwrap();
+        let hex = line.split('"').nth(1).unwrap().trim_start_matches('#');
+        let b = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).unwrap();
+        [lin(b(0)), lin(b(2)), lin(b(4)), 1.0]
+    };
+    Palette {
+        background: get("background"),
+        wall: get("wall"),
+        floor: get("floor"),
+        block: get("block"),
+        edge: get("edge"),
+        emissive_off: [0.0; 4],
+    }
+}
+
+/// P5.3.1: the devices house in both built-in themes, lamps on and an afternoon sun.
+#[test]
+fn themes_dark_and_light() {
+    let house = from_ron_str(include_str!("../../../examples/houses/devices.ron")).unwrap();
+    let geo = build_geometry(&house).unwrap();
+    let gpu = common::gpu();
+    for (name, palette) in [
+        (
+            "theme_dark_house",
+            theme_palette(include_str!("../../app/themes/blueprint-dark.toml")),
+        ),
+        (
+            "theme_light_house",
+            theme_palette(include_str!("../../app/themes/blueprint-light.toml")),
+        ),
+    ] {
+        let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+        let mut objects = object_instances(&house, &palette);
+        light_lamps(&house, &mut objects, |_| WARM_WHITE);
+        r.set_house(&gpu, &geo, &objects);
+        let sun = floorlight_protocol::SunState {
+            azimuth_deg: 200.0,
+            elevation_deg: 35.0,
+            day: true,
+        };
+        r.set_sun(&gpu, Some(sun_direction(&sun, house.north_deg)), true);
+        let (min, max) = bounds(&geo);
+        let img = render_offscreen(&gpu, &mut r, &iso_camera(min, max, SIZE), SIZE);
+        sanity(&img);
+        let bg = img.get_pixel(0, 0).0;
+        let bright = u32::from(bg[0]) + u32::from(bg[1]) + u32::from(bg[2]);
+        if name.contains("light") {
+            assert!(bright > 600, "white paper: {bg:?}");
+        } else {
+            assert!(bright < 150, "dark blue: {bg:?}");
+        }
+        check(name, &gpu, &img);
+    }
+}

@@ -15,4 +15,5 @@ pub mod io_thread;
 pub mod mem;
 pub mod paths;
 pub mod shell;
+pub mod themes;
 pub mod touch_lock;

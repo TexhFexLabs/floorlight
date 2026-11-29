@@ -17,6 +17,8 @@ pub const HUB_KEYS: &[&str] = &[
     "house",
     "houses_dir",
     "theme",
+    "theme_dark",
+    "theme_light",
     "thresholds",
     "dashboards",
     "port",
@@ -35,8 +37,14 @@ pub struct HubConfig {
     pub house: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub houses_dir: Option<PathBuf>,
+    /// The theme mode: `auto` (default), `dark` or `light` (P5.3.1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
+    /// The dark and the light theme by name (default: the built-in Blueprint themes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme_dark: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme_light: Option<String>,
     /// Overlay thresholds (phase 4).
     #[serde(default, skip_serializing_if = "toml::Table::is_empty")]
     pub thresholds: toml::Table,
@@ -154,6 +162,8 @@ impl HubConfig {
         floorlight_protocol::HubSettings {
             ha_url: self.ha_url.as_deref().map(Into::into),
             theme: self.theme.as_deref().map(Into::into),
+            theme_dark: self.theme_dark.as_deref().map(Into::into),
+            theme_light: self.theme_light.as_deref().map(Into::into),
             port: self.port.unwrap_or(floorlight_hub::server::HUB_PORT),
             web: self.web.unwrap_or(true),
             has_token,
@@ -176,6 +186,8 @@ impl HubConfig {
             return Err("the port must be 1–65535".into());
         }
         self.theme = s.theme.as_deref().map(Into::into);
+        self.theme_dark = s.theme_dark.as_deref().map(Into::into);
+        self.theme_light = s.theme_light.as_deref().map(Into::into);
         self.port = Some(s.port);
         self.web = Some(s.web);
         Ok(())
@@ -329,8 +341,14 @@ mod tests {
         h.ha_url = Some("ws://ha:8123/api/websocket".into());
         s.ha_url = h.ha_url.as_deref().map(Into::into);
         s.theme = Some("dark".into());
+        s.theme_light = Some("Paper".into());
         assert_eq!(h.apply(&s), Ok(()));
         assert_eq!(h.theme.as_deref(), Some("dark"));
+        assert_eq!(h.theme_light.as_deref(), Some("Paper"));
+        assert_eq!(
+            h.settings(false, false).theme_light.as_deref(),
+            Some("Paper")
+        );
         // review I1: the URL changes only together with the token (SetHaCredentials),
         // or the stored token would be sent to the new host
         s.ha_url = Some("ws://elsewhere:8123/api/websocket".into());

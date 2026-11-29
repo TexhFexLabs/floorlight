@@ -512,3 +512,46 @@ fn shadow_only_ceiling_casts_but_is_not_drawn() {
     let bg = palette.background;
     assert!(shaded > ((bg[0] + bg[1] + bg[2]) * 255.0) as u32 + 15);
 }
+
+/// P5.3.1: a new palette changes the clear colour and the wall colour in the next frame.
+#[test]
+fn set_palette_recolours_the_next_frame() {
+    let gpu = common::gpu();
+    let size = (64, 64);
+    let h = house("minimal");
+    let geo = build_geometry(&h).unwrap();
+    let dark = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, dark);
+    r.set_house(&gpu, &geo, &object_instances(&h, &dark));
+    let cam = camera(Vec3::new(-6.0, -6.0, 10.0), Vec3::new(2.5, 2.0, 0.0), size);
+    let before = offscreen::render_offscreen(&gpu, &mut r, &cam, size);
+    let light = Palette::from(&floorlight_protocol::theme::ThemePalette {
+        name: "Paper".into(),
+        dark: false,
+        background: [0.9, 0.92, 0.95, 1.0],
+        wall: [0.55, 0.65, 0.78, 1.0],
+        floor: [0.78, 0.83, 0.9, 1.0],
+        block: [0.35, 0.45, 0.6, 1.0],
+        edge: [0.02, 0.05, 0.13, 1.0],
+        accent: [0.0; 4],
+        text: [0.0; 4],
+        panel: [1.0; 4],
+        warn: [0.0; 4],
+    });
+    assert_eq!(light.background, [0.9, 0.92, 0.95, 1.0]);
+    assert_eq!(light.emissive_off, [0.0; 4]);
+    r.set_palette(&gpu, light);
+    assert_eq!(r.palette(), &light);
+    let after = offscreen::render_offscreen(&gpu, &mut r, &cam, size);
+    let corner = |img: &image::RgbaImage| img.get_pixel(0, 0).0;
+    assert!(
+        corner(&after)[0] > corner(&before)[0] + 100,
+        "light background"
+    );
+    let changed = before
+        .pixels()
+        .zip(after.pixels())
+        .filter(|(a, b)| a != b)
+        .count();
+    assert!(changed > (size.0 * size.1) as usize / 2);
+}

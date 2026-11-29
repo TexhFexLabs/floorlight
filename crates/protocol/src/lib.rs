@@ -3,6 +3,7 @@
 pub mod dash;
 pub mod entity;
 pub mod msg;
+pub mod theme;
 
 pub use entity::{
     AttrValue, Attributes, EntityDiff, EntityId, EntityRef, EntityState, HaEvent, SourceId, attr,

@@ -122,6 +122,8 @@ pub struct AppState {
     artwork_inbox: Vec<(u64, (u16, u16), Vec<u8>)>,
     /// A new sun the shell has not applied to the renderer yet (P5.2.2).
     sun_pending: bool,
+    /// The theme last handed to the shell (P5.3.1).
+    theme_shown: Option<floorlight_protocol::theme::ThemePalette>,
     /// Entity → what shows it.
     slots_of: HashMap<EntityRef, Vec<Target>>,
     /// The instances as uploaded (emissive off), by slot.
@@ -263,6 +265,7 @@ impl AppState {
             scene_vis_buf: Vec::new(),
             artwork_inbox: Vec::new(),
             sun_pending: false,
+            theme_shown: None,
             scene_floors: Vec::new(),
             dirty: Vec::new(),
             scratch: Vec::new(),
@@ -939,7 +942,10 @@ impl AppState {
             let is_dash = matches!(msg, ServerMsg::Dashboards(_));
             changed |= matches!(
                 msg,
-                ServerMsg::HaEvent(_) | ServerMsg::History(_) | ServerMsg::Dashboards(_)
+                ServerMsg::HaEvent(_)
+                    | ServerMsg::History(_)
+                    | ServerMsg::Dashboards(_)
+                    | ServerMsg::Theme(_)
             );
             self.replica.apply(&msg, now_ms);
             if is_dash {
@@ -947,6 +953,18 @@ impl AppState {
             }
         }
         changed | self.collect_dirty(now_ms)
+    }
+
+    /// The palette to switch to, once per change (P5.3.1): new themes, a new mode, or a
+    /// day/night flip under Auto. Cheap to call every frame.
+    pub fn take_theme(&mut self) -> Option<floorlight_protocol::theme::ThemePalette> {
+        let spec = self.replica.theme()?;
+        let active = super::theme::active_palette(spec, self.replica.sun());
+        if self.theme_shown.as_ref() == Some(active) {
+            return None;
+        }
+        self.theme_shown = Some(active.clone());
+        self.theme_shown.clone()
     }
 
     /// The sun to hand the renderer, once per change (P5.2.2).
@@ -1458,6 +1476,38 @@ mod tests {
         assert_eq!(got.map(|x| x.azimuth_deg), Some(180.0));
         assert_eq!(app.take_sun(), None, "once");
         assert!(!app.on_server_msgs(&c, 1), "nothing new");
+    }
+
+    /// P5.3.1: a day flip under Auto switches the palette once; a sun without a flip
+    /// does not.
+    #[test]
+    fn theme_flip_rebuilds_palette_once() {
+        use floorlight_protocol::theme::ThemeMode;
+        let (mut app, s, c) = setup();
+        s.send(ServerMsg::Theme(Box::new(crate::app::theme::tests::spec(
+            ThemeMode::Auto,
+        ))))
+        .unwrap();
+        assert!(app.on_server_msgs(&c, 0), "new themes draw");
+        assert_eq!(
+            app.take_theme().map(|p| p.name),
+            Some("D".into()),
+            "no sun: dark"
+        );
+        assert_eq!(app.take_theme(), None, "once");
+        s.send(sun(180.0, false)).unwrap();
+        app.on_server_msgs(&c, 1);
+        assert_eq!(app.take_theme(), None, "night: still dark");
+        s.send(sun(185.0, true)).unwrap();
+        assert!(app.on_server_msgs(&c, 2));
+        assert_eq!(
+            app.take_theme().map(|p| p.name),
+            Some("L".into()),
+            "sunrise"
+        );
+        s.send(sun(190.0, true)).unwrap();
+        app.on_server_msgs(&c, 3);
+        assert_eq!(app.take_theme(), None, "no flip, no rebuild");
     }
 
     #[test]

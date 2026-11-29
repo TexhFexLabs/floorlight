@@ -497,6 +497,10 @@ impl Shell {
                 self.state.dirty_bound(),
             );
         }
+        // a theme switch (P5.3.1): new themes, a new mode or a day/night flip under Auto
+        if let Some(theme) = self.state.take_theme() {
+            self.apply_theme(&theme);
+        }
         self.changes.clear();
         let needs = self.state.frame(now_ms, dt_ms, &mut self.changes);
         self.slot_changes.clear();
@@ -1334,6 +1338,21 @@ impl Shell {
         self.request_redraw();
     }
 
+    /// Switches palette and egui visuals; the instances are uploaded again with the new
+    /// block colour and the known entity states are re-applied in the next frame.
+    fn apply_theme(&mut self, theme: &floorlight_protocol::theme::ThemePalette) {
+        tracing::info!(theme = %theme.name, "theme");
+        self.palette = Palette::from(theme);
+        self.egui_ctx.set_visuals(super::theme::visuals(theme));
+        let objects = self.bind_scene();
+        if let Some(g) = &mut self.gfx {
+            g.renderer.set_palette(&g.gpu, self.palette);
+            g.renderer.set_house(&g.gpu, &self.scene.geometry, &objects);
+            let sun = self.state.replica.sun();
+            apply_sun(&mut g.renderer, &g.gpu, &self.scene.house, sun);
+        }
+    }
+
     /// Binds the house's objects, walls and floors to the state (no GPU needed: the
     /// renderer uses the same palette and slot layout). Returns the object instances.
     fn bind_scene(&mut self) -> floorlight_render::SceneObjects {
@@ -1931,10 +1950,12 @@ fn draw_egui(
             if clicks.settings {
                 ui.hub_settings_action = Some(ui.hub_settings.open());
             }
-            if let Some(a) = ui
-                .hub_settings
-                .show(root.ctx(), &ui.i18n, app.hub_settings())
-            {
+            if let Some(a) = ui.hub_settings.show(
+                root.ctx(),
+                &ui.i18n,
+                app.hub_settings(),
+                app.replica.theme().map_or(&[][..], |t| &t.available[..]),
+            ) {
                 ui.hub_settings_action = Some(a);
             }
             ui.import_request |= clicks.import;

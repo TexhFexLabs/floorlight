@@ -1174,6 +1174,24 @@ impl Renderer {
         &self.palette
     }
 
+    /// Switches the theme colours (P5.3.1): the clear colour and the wall, floor and edge
+    /// uniform. Block colours live in the instances: the caller re-uploads them
+    /// (`object_instances(house, &palette)` and `set_house`). Never called per frame.
+    pub fn set_palette(&mut self, gpu: &GpuContext, palette: Palette) {
+        self.palette = palette;
+        let c = ColorsUniform::from(&palette);
+        gpu.queue.write_buffer(
+            &self.colors.buffer,
+            0,
+            bytemuck::cast_slice(&[c.wall, c.floor, c.edge]),
+        );
+        gpu.queue.write_buffer(
+            &self.colors.buffer,
+            std::mem::offset_of!(ColorsUniform, background) as u64,
+            bytemuck::bytes_of(&c.background),
+        );
+    }
+
     /// Recreates the render targets. A 0 × 0 size (minimised window) is ignored and the
     /// renderer stays valid.
     pub fn resize(&mut self, gpu: &GpuContext, size: (u32, u32)) {
