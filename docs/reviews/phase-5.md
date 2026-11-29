@@ -143,4 +143,13 @@ The rulings are sound, with these notes:
 | I2 ~200 sun sends per night | fixed: no sends while the sun stays below the horizon; the sunset and sunrise flips are still sent (test `night_moves_are_not_sent`, 184 → 1) | wp/5.R-review-fixes |
 | M2 `alloc_orbit` without sun/shadow frames | fixed: fixed sun, shadow re-render every 60 frames, still 0 allocations | wp/5.R-review-fixes |
 | M3 ZimaBoard shadow numbers pending | fixed: orbit p95 12.38 ms with shadows (budget 16.7), shadow frames p95 23.1 ms, in `docs/perf/phase-5.md` | wp/5.R-review-fixes |
-| M1, M4, M5, M6, N1–N7 | open: questions for the owner (session summary) | — |
+| M1 Auto quality not p95 | fixed: 3 s windows, step when > 5 % of frames are slow (test `uneven_frames_step_down_by_p95`) | wp/5.R-review-fixes |
+| M4 theme file read | fixed: regular files only, bounded read (test `special_files_are_skipped`) | wp/5.R-review-fixes |
+| M5 theme import | moved to P6.1.1 (owner) | plan |
+| M6 protocol compatibility | accepted until the first release (owner); noted in the step plan | plan |
+| N1 shadow pass from below | fixed (test `no_shadow_pass_from_below_the_horizon`) | wp/5.R-review-fixes |
+| N2 shadow bounds without objects | fixed (test `instance_bounds_cover_every_object`) | wp/5.R-review-fixes |
+| N3, N6, N7 | documented in the step plan | wp/5.R-review-fixes |
+| N4 doc comment | fixed | wp/5.R-review-fixes |
+| N5 theme pickers | fixed: `ThemeEntry { name, dark }`, each picker lists its base only | wp/5.R-review-fixes |
+| Owner: sun patch faint | shading `0.4 + 0.8 · lambert · shadow`; sun test asserts +40 | wp/5.R-review-fixes |

@@ -45,7 +45,8 @@
   | `DAY_ELEVATION_DEG` | −0.833 (sunrise/sunset with standard refraction) | `core::sun` |
   | refraction | standard (1010 hPa, 10 °C) | `core::sun` |
   | sun direction | `a = azimuth + north_deg` clockwise from +Y; `dir = (sin a · cos e, cos a · cos e, sin e)`, z up | `render::sun_direction` |
-  | shading | no sun: today's fixed key; day: key = sun, `0.55 + 0.45 · lambert · shadow`; night: `0.45` flat | `shaders/common.wgsl` |
+  | shading | no sun: today's fixed key; day: key = sun, `0.4 + 0.8 · lambert · shadow` (owner, 2026-11-29; was `0.55 + 0.45 ·`, the patch was too faint); night: `0.45` flat; no shadow pass while the direction is below the horizon (review N1) | `shaders/common.wgsl`, `render::renderer` |
+| shadow bounds | walls, floors, ceiling slabs and every object instance (review N2) | `render::renderer` |
   | shadow map | 2048² (High), 1024² (Medium, Low), `Depth32Float`, 3×3 PCF, depth bias constant 2 / slope 2.0 | `render::shadow` |
   | glow: billboard | floor/table/generic lamps, radius 0.6 m at the emitter centre, falloff `(1 − r²)²` | `render::glow` |
   | glow: decal | ceiling/pendant: disc radius 1.5 m; spot: 0.5 m; on the floor slab top below the lamp | `render::glow` |
@@ -53,7 +54,13 @@
   | glow: line | LED strip segment, camera-facing quad 0.12 m wide | `render::glow` |
   | glow intensity | `emissive.rgb × emissive.a × GLOW_GAIN`, `GLOW_GAIN` 0.6; × (1 − desaturation) | `shaders/glow.wgsl` |
   | quality presets | Low: MSAA 1×, shadow 1024, scale 0.75, no cones · Medium: 4×, 1024, 1.0 · High: 4×, 2048, 1.0 | `render::quality` |
-  | Auto | Low on `Backend::Gl` or adapter name containing `V3D`, else High; one step down after 3 s of interaction frames with p95 > 33.3 ms (Q3); never steps up in a session | `ui::app::quality` |
+  | Auto | Low on `Backend::Gl` or adapter name containing `V3D`, else High; one step down when the p95 of a 3 s window of interaction frames exceeds 33.3 ms, i.e. more than 5 % of its frames are slower (Q3, review M1); never steps up in a session | `ui::app::quality` |
+
+Notes from the phase 5 review (`docs/reviews/phase-5.md`):
+- The built-in dark theme file matches the old placeholder within 0.006 linear, which is about 1/255 in sRGB at those values (N3); the placeholder stays for snapshots until a cleanup.
+- Glow has its own instance buffer: a flush writes two ranges (block instances and glows), not one (N6).
+- Test names as implemented (N7): `glow_follows_staged_emissive` (the allocation half is in `alloc_orbit`), `glow_adds_one_draw_per_kind_group`, `shadow_only_ceiling_casts_but_is_not_drawn`, one `sun_times_of_day` test for the four sun snapshots with morning az 120°/el 35° and evening az 270°/el 20° (at az 90° no light enters a south or west window of the test house), and `themes_dark_and_light` for the two theme snapshots.
+- New `HubSettings` fields and the `Sun`/`Theme` messages need the hub and every client updated together (postcard is positional, `#[serde(default)]` does not help); accepted while there is no release (M6). Themes are imported from the settings in P6.1.1 (M5).
 
 ## Review focus
 
