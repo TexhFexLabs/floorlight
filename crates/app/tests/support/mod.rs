@@ -76,6 +76,11 @@ fn now_ms() -> u64 {
 
 /// Starts a hub (optionally with a local UI) and pairs a viewer, a controller and an admin.
 pub fn start(mock: &MockHaHandle, with_ui: bool) -> TestHub {
+    start_with_ha(&mock.url, mock.token(), with_ui)
+}
+
+/// Like [`start`], with any Home Assistant URL (for example one that never answers).
+pub fn start_with_ha(ha_url: &str, ha_token: &str, with_ui: bool) -> TestHub {
     let dir = temp_dir("hub");
     let mut registry = Registry::open(dir.join("hub").join("devices.toml")).unwrap();
     let codes = [Role::Viewer, Role::Controller, Role::Admin].map(|r| registry.issue(r, now_ms()));
@@ -86,8 +91,8 @@ pub fn start(mock: &MockHaHandle, with_ui: bool) -> TestHub {
     let (io, local) = spawn(
         &dir,
         &house_file,
-        mock.url.clone(),
-        mock.token(),
+        ha_url.to_string(),
+        ha_token,
         listener,
         registry,
         with_ui,
@@ -109,8 +114,8 @@ pub fn start(mock: &MockHaHandle, with_ui: bool) -> TestHub {
     TestHub {
         io: Some(io),
         fingerprint,
-        ha_url: mock.url.clone(),
-        ha_token: mock.token().into(),
+        ha_url: ha_url.to_string(),
+        ha_token: ha_token.into(),
         url: format!("ws://{addr}/ws"),
         addr,
         dir,
