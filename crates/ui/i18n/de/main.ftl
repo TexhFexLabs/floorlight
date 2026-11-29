@@ -182,7 +182,13 @@ hub-settings-ha-url = Home-Assistant-URL
 hub-settings-token = Zugriffstoken
 hub-settings-token-stored = auf dem Hub gespeichert
 hub-settings-token-missing = nicht gesetzt
-hub-settings-theme = Theme
+hub-settings-theme-mode = Theme-Modus
+hub-settings-theme-auto = Automatisch (Sonne)
+hub-settings-theme-dark-mode = Dunkel
+hub-settings-theme-light-mode = Hell
+hub-settings-theme-dark = Dunkles Theme
+hub-settings-theme-light = Helles Theme
+hub-settings-theme-builtin = Eingebaut
 hub-settings-port = Port
 hub-settings-web = Web-Client
 hub-settings-port-hint = Ein neuer Port gilt nach einem Neustart des Hubs.
@@ -226,3 +232,11 @@ dash-setup-warn = Warnung
 dash-setup-crit = Kritisch
 dash-setup-add-generic = Weiteren Sensor hinzufügen:
 editor-server = Server-Dashboard
+
+# Quality presets (P5.3.2)
+settings-quality = Qualität
+settings-quality-auto = Automatisch
+settings-quality-low = Niedrig
+settings-quality-medium = Mittel
+settings-quality-high = Hoch
+hud-quality = Qualität

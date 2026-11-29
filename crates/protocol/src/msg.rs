@@ -103,7 +103,13 @@ impl std::fmt::Debug for Secret {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct HubSettings {
     pub ha_url: Option<Box<str>>,
+    /// The theme mode: `"auto"` (default), `"dark"` or `"light"` (P5.3.1).
     pub theme: Option<Box<str>>,
+    /// The dark and the light theme by name (`None`: Blueprint dark / light).
+    #[serde(default)]
+    pub theme_dark: Option<Box<str>>,
+    #[serde(default)]
+    pub theme_light: Option<Box<str>>,
     /// Takes effect after a restart.
     pub port: u16,
     /// Serve the web client.
@@ -239,6 +245,9 @@ pub enum ServerMsg {
     /// location known. Broadcast when it moved ≥ 1° or day/night flipped; sent on hello
     /// after `House`/`Dashboards` and before `Snapshot`.
     Sun(Option<SunState>),
+    /// The themes (P5.3.1): after `Dashboards` on hello and to every session when an admin
+    /// changes them.
+    Theme(Box<crate::theme::ThemeSpec>),
 }
 
 /// Where the sun stands (P5.2.1): azimuth clockwise from geographic north, elevation above
@@ -430,6 +439,22 @@ mod tests {
         }
     }
 
+    fn palette(name: &str, dark: bool) -> crate::theme::ThemePalette {
+        crate::theme::ThemePalette {
+            name: name.into(),
+            dark,
+            background: [0.1, 0.2, 0.3, 1.0],
+            wall: [0.4; 4],
+            floor: [0.5; 4],
+            block: [0.6; 4],
+            edge: [0.7; 4],
+            accent: [0.8; 4],
+            text: [0.9; 4],
+            panel: [0.0; 4],
+            warn: [1.0; 4],
+        }
+    }
+
     fn server_msgs() -> Vec<ServerMsg> {
         vec![
             ServerMsg::Sun(Some(SunState {
@@ -438,6 +463,12 @@ mod tests {
                 day: true,
             })),
             ServerMsg::Sun(None),
+            ServerMsg::Theme(Box::new(crate::theme::ThemeSpec {
+                mode: crate::theme::ThemeMode::Auto,
+                dark: palette("Blueprint dark", true),
+                light: palette("Blueprint light", false),
+                available: vec!["Blueprint dark".into(), "Blueprint light".into()],
+            })),
             ServerMsg::Hello {
                 version: PROTOCOL_VERSION,
                 error: None,
@@ -516,6 +547,8 @@ mod tests {
             ServerMsg::HubSettings(HubSettings {
                 ha_url: Some("ws://ha:8123/api/websocket".into()),
                 theme: None,
+                theme_dark: None,
+                theme_light: Some("Paper".into()),
                 port: 7420,
                 web: true,
                 has_token: true,
@@ -559,6 +592,8 @@ mod tests {
             ClientMsg::SetHubSettings(HubSettings {
                 ha_url: None,
                 theme: Some("dark".into()),
+                theme_dark: Some("Night".into()),
+                theme_light: None,
                 port: 1,
                 web: false,
                 has_token: false,

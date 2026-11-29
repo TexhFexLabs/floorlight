@@ -61,6 +61,9 @@ pub struct Replica {
     dashboards_rev: u32,
     /// The live sun from the core host (P5.2.1).
     sun: Option<floorlight_protocol::SunState>,
+    /// The themes from the core host (P5.3.1) and a counter bumped on every change.
+    theme: Option<floorlight_protocol::theme::ThemeSpec>,
+    theme_rev: u32,
 }
 
 /// HA events the replica keeps.
@@ -92,6 +95,8 @@ impl Replica {
             dashboards: None,
             dashboards_rev: 0,
             sun: None,
+            theme: None,
+            theme_rev: 0,
         }
     }
 
@@ -114,6 +119,10 @@ impl Replica {
                 self.events.push_front(e.clone());
             }
             ServerMsg::Sun(s) => self.sun = *s,
+            ServerMsg::Theme(t) => {
+                self.theme = Some((**t).clone());
+                self.theme_rev = self.theme_rev.wrapping_add(1);
+            }
             ServerMsg::Dashboards(d) => {
                 self.dashboards = Some(d.clone());
                 self.dashboards_rev = self.dashboards_rev.wrapping_add(1);
@@ -279,6 +288,16 @@ impl Replica {
     /// The server dashboards, once the hub sent them (P4.4.3).
     pub fn dashboards(&self) -> Option<&floorlight_protocol::dash::Dashboards> {
         self.dashboards.as_ref()
+    }
+
+    /// The themes (P5.3.1); `None` until the core host sent them.
+    pub fn theme(&self) -> Option<&floorlight_protocol::theme::ThemeSpec> {
+        self.theme.as_ref()
+    }
+
+    /// Bumps whenever new themes arrive.
+    pub fn theme_rev(&self) -> u32 {
+        self.theme_rev
     }
 
     /// The live sun (P5.2.1); `None` until the core host knows HA's location.

@@ -46,6 +46,20 @@ impl Palette {
     }
 }
 
+/// The render colours of a theme (P5.3.1); the UI colours stay with egui.
+impl From<&floorlight_protocol::theme::ThemePalette> for Palette {
+    fn from(p: &floorlight_protocol::theme::ThemePalette) -> Self {
+        Self {
+            background: p.background,
+            wall: p.wall,
+            floor: p.floor,
+            block: p.block,
+            edge: p.edge,
+            emissive_off: [0.0; 4],
+        }
+    }
+}
+
 /// Per-frame globals (one uniform buffer, 128 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]

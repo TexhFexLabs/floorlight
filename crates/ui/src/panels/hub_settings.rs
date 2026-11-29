@@ -3,6 +3,7 @@
 //! P6.1.1 folds this into the settings UI.
 
 use floorlight_protocol::HubSettings;
+use floorlight_protocol::theme::ThemeMode;
 
 use crate::I18n;
 
@@ -21,7 +22,10 @@ pub enum HubSettingsAction {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Draft {
     ha_url: String,
-    theme: String,
+    /// The theme mode and the picked dark and light themes (P5.3.1; `None`: built-in).
+    mode: ThemeMode,
+    theme_dark: Option<String>,
+    theme_light: Option<String>,
     port: String,
     web: bool,
     /// A new HA token being typed (never filled from the hub: it never sends it).
@@ -32,7 +36,9 @@ impl Draft {
     fn of(s: &HubSettings) -> Self {
         Self {
             ha_url: s.ha_url.as_deref().unwrap_or_default().into(),
-            theme: s.theme.as_deref().unwrap_or_default().into(),
+            mode: ThemeMode::parse(s.theme.as_deref()),
+            theme_dark: s.theme_dark.as_deref().map(Into::into),
+            theme_light: s.theme_light.as_deref().map(Into::into),
             port: s.port.to_string(),
             web: s.web,
             token: String::new(),
@@ -41,14 +47,18 @@ impl Draft {
 
     /// The settings to send; `None` while the port is not a number.
     fn to_settings(&self, base: &HubSettings) -> Option<HubSettings> {
-        let opt = |s: &str| {
-            let t = s.trim();
-            (!t.is_empty()).then(|| t.into())
+        // an unchanged mode keeps the stored text (`None` and "auto" both mean Auto)
+        let theme = if ThemeMode::parse(base.theme.as_deref()) == self.mode {
+            base.theme.clone()
+        } else {
+            Some(self.mode.as_str().into())
         };
         Some(HubSettings {
             // the URL changes only together with the token (`SetCredentials`, review I1)
             ha_url: base.ha_url.clone(),
-            theme: opt(&self.theme),
+            theme,
+            theme_dark: self.theme_dark.as_deref().map(Into::into),
+            theme_light: self.theme_light.as_deref().map(Into::into),
             port: self.port.trim().parse().ok().filter(|&p| p != 0)?,
             web: self.web,
             has_token: base.has_token,
@@ -78,6 +88,7 @@ impl HubSettingsPanel {
         ctx: &egui::Context,
         i18n: &I18n,
         current: Option<&HubSettings>,
+        themes: &[Box<str>],
     ) -> Option<HubSettingsAction> {
         if !self.open {
             return None;
@@ -111,9 +122,31 @@ impl HubSettingsPanel {
                         "hub-settings-token-missing"
                     }));
                     ui.end_row();
-                    ui.label(i18n.t("hub-settings-theme"));
-                    ui.text_edit_singleline(&mut d.theme);
+                    ui.label(i18n.t("hub-settings-theme-mode"));
+                    egui::ComboBox::from_id_salt("hub-theme-mode")
+                        .selected_text(i18n.t(mode_key(d.mode)))
+                        .show_ui(ui, |ui| {
+                            for m in [ThemeMode::Auto, ThemeMode::Dark, ThemeMode::Light] {
+                                ui.selectable_value(&mut d.mode, m, i18n.t(mode_key(m)));
+                            }
+                        });
                     ui.end_row();
+                    for (key, pick, salt) in [
+                        (
+                            "hub-settings-theme-dark",
+                            &mut d.theme_dark,
+                            "hub-theme-dark",
+                        ),
+                        (
+                            "hub-settings-theme-light",
+                            &mut d.theme_light,
+                            "hub-theme-light",
+                        ),
+                    ] {
+                        ui.label(i18n.t(key));
+                        theme_picker(ui, salt, pick, themes, i18n);
+                        ui.end_row();
+                    }
                     ui.label(i18n.t("hub-settings-port"));
                     ui.text_edit_singleline(&mut d.port);
                     ui.end_row();
@@ -174,6 +207,33 @@ impl HubSettingsPanel {
     }
 }
 
+fn mode_key(m: ThemeMode) -> &'static str {
+    match m {
+        ThemeMode::Auto => "hub-settings-theme-auto",
+        ThemeMode::Dark => "hub-settings-theme-dark-mode",
+        ThemeMode::Light => "hub-settings-theme-light-mode",
+    }
+}
+
+/// A combo of the available themes; the first entry is "built-in" (`None`).
+fn theme_picker(
+    ui: &mut egui::Ui,
+    salt: &str,
+    pick: &mut Option<String>,
+    themes: &[Box<str>],
+    i18n: &I18n,
+) {
+    let builtin = i18n.t("hub-settings-theme-builtin").to_string();
+    egui::ComboBox::from_id_salt(salt)
+        .selected_text(pick.clone().unwrap_or_else(|| builtin.clone()))
+        .show_ui(ui, |ui| {
+            ui.selectable_value(pick, None, builtin.clone());
+            for t in themes {
+                ui.selectable_value(pick, Some(t.to_string()), t.to_string());
+            }
+        });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,6 +242,8 @@ mod tests {
         HubSettings {
             ha_url: Some("ws://ha:8123/api/websocket".into()),
             theme: None,
+            theme_dark: None,
+            theme_light: None,
             port: 7420,
             web: true,
             has_token: true,
@@ -197,6 +259,14 @@ mod tests {
         // review I1: "Save" never changes the URL; it changes only with a new token
         d.ha_url = "ws://elsewhere:8123/api/websocket".into();
         assert_eq!(d.to_settings(&s).unwrap().ha_url, s.ha_url);
+        // P5.3.1: the mode and the theme picks reach the settings
+        let mut t = Draft::of(&s);
+        t.mode = ThemeMode::Light;
+        t.theme_dark = Some("Night".into());
+        let out = t.to_settings(&s).unwrap();
+        assert_eq!(out.theme.as_deref(), Some("light"));
+        assert_eq!(out.theme_dark.as_deref(), Some("Night"));
+        assert_eq!(out.theme_light, None);
         d.port = "x".into();
         assert_eq!(d.to_settings(&s), None);
         d.port = "0".into();
@@ -211,7 +281,7 @@ mod tests {
         assert_eq!(p.open(), HubSettingsAction::Refresh);
         let s = settings();
         let mut out = ctx.run_ui(egui::RawInput::default(), |root| {
-            assert_eq!(p.show(root.ctx(), &i18n, Some(&s)), None);
+            assert_eq!(p.show(root.ctx(), &i18n, Some(&s), &["Paper".into()]), None);
         });
         // no GPU here: the font atlas upload is dropped on purpose
         out.textures_delta.clear();

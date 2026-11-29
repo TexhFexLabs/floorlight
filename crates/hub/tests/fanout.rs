@@ -658,3 +658,54 @@ fn resync_sends_the_current_sun() {
         "{got:?}"
     );
 }
+
+fn theme(name: &str) -> floorlight_protocol::theme::ThemeSpec {
+    let p = floorlight_protocol::theme::ThemePalette {
+        name: name.into(),
+        dark: true,
+        background: [0.0; 4],
+        wall: [0.0; 4],
+        floor: [0.0; 4],
+        block: [0.0; 4],
+        edge: [0.0; 4],
+        accent: [0.0; 4],
+        text: [0.0; 4],
+        panel: [0.0; 4],
+        warn: [0.0; 4],
+    };
+    floorlight_protocol::theme::ThemeSpec {
+        mode: floorlight_protocol::theme::ThemeMode::Auto,
+        dark: p.clone(),
+        light: p,
+        available: vec![name.into()],
+    }
+}
+
+/// P5.3.1: the themes follow the house on hello and reach every session on change.
+#[test]
+fn themes_are_sent_on_hello_and_broadcast() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    f.set_house(1, "(house)");
+    f.set_theme(theme("A"), &core);
+    let q = Queue::new(16);
+    let s = f.open(Role::Viewer, Lane::Remote(Box::new(q.clone())));
+    f.on_client(&mut core, s, hello());
+    let kinds: Vec<&str> = q
+        .drain()
+        .iter()
+        .map(|m| match m {
+            ServerMsg::House { .. } => "house",
+            ServerMsg::Theme(_) => "theme",
+            ServerMsg::Snapshot { .. } => "snapshot",
+            _ => "other",
+        })
+        .collect();
+    let at = |k| kinds.iter().position(|x| *x == k).unwrap();
+    assert!(
+        at("house") < at("theme") && at("theme") < at("snapshot"),
+        "{kinds:?}"
+    );
+    f.set_theme(theme("B"), &core);
+    assert_eq!(q.drain(), [ServerMsg::Theme(Box::new(theme("B")))]);
+}

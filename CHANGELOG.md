@@ -180,6 +180,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   3×3 PCF, cast by walls, floors, the shadow-only ceiling slabs and objects, so sunlight
   enters only through windows; re-rendered only when the sun, the house or a door/window leaf
   changes; night ambient below the horizon; bench reports `shadow_frame_p95_ms` (P5.2.2).
+- Phase 5, themes and quality (WP5.3): built-in Blueprint dark and light theme files plus
+  user themes (`<config>/themes/*.toml`, robust against broken files) on the core host,
+  sent as `ServerMsg::Theme`; Auto mode switches at sunrise/sunset, a manual mode wins;
+  render palette and egui visuals follow; theme mode and pickers in Hub settings (P5.3.1).
+  Quality presets Low/Medium/High/Auto (MSAA, shadow map size, render scale, spot cones),
+  per device, with Auto stepping down after 3 s of slow interaction frames (P5.3.2).
 
 ### Fixed
 

@@ -182,7 +182,13 @@ hub-settings-ha-url = Home Assistant URL
 hub-settings-token = Access token
 hub-settings-token-stored = stored on the hub
 hub-settings-token-missing = not set
-hub-settings-theme = Theme
+hub-settings-theme-mode = Theme mode
+hub-settings-theme-auto = Auto (sun)
+hub-settings-theme-dark-mode = Dark
+hub-settings-theme-light-mode = Light
+hub-settings-theme-dark = Dark theme
+hub-settings-theme-light = Light theme
+hub-settings-theme-builtin = Built-in
 hub-settings-port = Port
 hub-settings-web = Web client
 hub-settings-port-hint = A new port takes effect after the hub restarts.
@@ -226,3 +232,11 @@ dash-setup-warn = Warn
 dash-setup-crit = Crit
 dash-setup-add-generic = Add generic sensor:
 editor-server = Server dashboard
+
+# Quality presets (P5.3.2)
+settings-quality = Quality
+settings-quality-auto = Auto
+settings-quality-low = Low
+settings-quality-medium = Medium
+settings-quality-high = High
+hud-quality = Quality

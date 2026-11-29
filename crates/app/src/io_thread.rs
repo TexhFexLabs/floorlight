@@ -203,6 +203,7 @@ impl IoThread {
                     .unwrap_or_default();
                 io.settings = settings;
                 io.fanout.set_dashboards(dash, &io.core);
+                io.load_themes();
                 io.rebind_history();
                 rt.block_on(io.run(hub));
             })
@@ -400,6 +401,29 @@ impl Io {
     }
 
     /// Sends the next recorder batch, if one may go now (P4.4.2).
+    /// Loads the built-in and user themes (`<config>/themes/*.toml` next to `hub.toml`)
+    /// and sends the spec for the current hub settings to every session (P5.3.1). A
+    /// broken theme only logs a warning.
+    fn load_themes(&mut self) {
+        let dir = self
+            .settings
+            .as_ref()
+            .and_then(|f| f.hub_toml.parent())
+            .map(|d| d.join("themes"));
+        let (lib, mut warnings) = crate::themes::ThemeLibrary::load(dir.as_deref());
+        let settings = self
+            .settings
+            .as_ref()
+            .map_or_else(HubConfig::default, |f| f.hub.clone())
+            .settings(false, false);
+        let (spec, w) = lib.spec(&settings);
+        warnings.extend(w);
+        for w in warnings {
+            tracing::warn!(theme = %w, "theme");
+        }
+        self.fanout.set_theme(spec, &self.core);
+    }
+
     /// Recomputes the sun every [`SUN_TICK_MS`]; the core sends it only when it moved
     /// ≥ 1° or day/night flipped, so the clients draw nothing on most ticks (P5.2.1).
     fn sun_tick(&mut self, unix_ms: u64) {
@@ -670,6 +694,7 @@ impl Io {
                 .send_to(s, ServerMsg::HubSettings(reply), &self.core);
             return;
         };
+        let changed = change.is_some();
         if let Some(new) = change {
             match cfg.apply(&new) {
                 Ok(()) => {
@@ -682,6 +707,10 @@ impl Io {
             }
         }
         let reply = cfg.settings(has_token, allowed);
+        if changed {
+            // theme mode or picks may have changed: user theme files are read again too
+            self.load_themes();
+        }
         self.fanout
             .send_to(s, ServerMsg::HubSettings(reply), &self.core);
     }

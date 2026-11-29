@@ -40,6 +40,9 @@ pub struct BenchReport {
     /// How often the shadow map was rendered during the run.
     #[serde(default)]
     pub shadow_renders: Option<u64>,
+    /// The quality level the run used (P5.3.2).
+    #[serde(default)]
+    pub quality: Option<String>,
 }
 
 #[cfg(test)]

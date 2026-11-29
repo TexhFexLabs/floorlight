@@ -144,6 +144,7 @@ struct Session {
     lost_reply: Option<ServerMsg>,
     /// The newest `Dashboards` dropped while desynced (P4.4.3).
     lost_dash: Option<ServerMsg>,
+    lost_theme: Option<ServerMsg>,
 }
 
 /// A request in flight upstream: the hub-wide id and who asked under which id.
@@ -165,6 +166,8 @@ pub struct Fanout {
     house: Option<(u64, Box<str>)>,
     /// The server dashboards (P4.4.3), sent after `House` on hello.
     dashboards: Option<floorlight_protocol::dash::Dashboards>,
+    /// The themes (P5.3.1), sent after `Dashboards` on hello.
+    theme: Option<floorlight_protocol::theme::ThemeSpec>,
     scratch: Vec<ServerMsg>,
     gone: Vec<SessionId>,
 }
@@ -201,7 +204,10 @@ impl Session {
         // only what a snapshot does not cover is kept for the resync (no clone otherwise)
         let keep = matches!(
             msg,
-            ServerMsg::House { .. } | ServerMsg::SaveResult { .. } | ServerMsg::Dashboards(_)
+            ServerMsg::House { .. }
+                | ServerMsg::SaveResult { .. }
+                | ServerMsg::Dashboards(_)
+                | ServerMsg::Theme(_)
         )
         .then(|| msg.clone());
         match self.outlet.try_send(msg) {
@@ -226,6 +232,7 @@ impl Session {
             ServerMsg::House { .. } => self.lost_house = Some(msg),
             ServerMsg::SaveResult { .. } => self.lost_reply = Some(msg),
             ServerMsg::Dashboards(_) => self.lost_dash = Some(msg),
+            ServerMsg::Theme(_) => self.lost_theme = Some(msg),
             _ => {}
         }
     }
@@ -259,6 +266,7 @@ impl Session {
             &mut self.lost_house,
             &mut self.lost_reply,
             &mut self.lost_dash,
+            &mut self.lost_theme,
         ] {
             if let Some(msg) = slot.take() {
                 match self.outlet.try_send(msg.clone()) {
@@ -286,6 +294,7 @@ impl Fanout {
             lists: Vec::new(),
             house: None,
             dashboards: None,
+            theme: None,
             scratch: Vec::new(),
             gone: Vec::new(),
         }
@@ -301,6 +310,14 @@ impl Fanout {
     pub fn set_dashboards(&mut self, d: floorlight_protocol::dash::Dashboards, core: &Core) {
         self.dashboards = Some(d.clone());
         self.broadcast(ServerMsg::Dashboards(d), core);
+        self.close_gone();
+    }
+
+    /// Stores the themes and sends them to every greeted session (P5.3.1). New sessions
+    /// get them after `Dashboards`.
+    pub fn set_theme(&mut self, t: floorlight_protocol::theme::ThemeSpec, core: &Core) {
+        self.theme = Some(t.clone());
+        self.broadcast(ServerMsg::Theme(Box::new(t)), core);
         self.close_gone();
     }
 
@@ -365,6 +382,7 @@ impl Fanout {
             lost_house: None,
             lost_reply: None,
             lost_dash: None,
+            lost_theme: None,
         });
         id
     }
@@ -579,6 +597,10 @@ impl Fanout {
                 if let (Some(m), Some(i)) = (dash, self.index(s)) {
                     self.reply(i, m, core);
                 }
+                let theme = self.theme.clone().map(|t| ServerMsg::Theme(Box::new(t)));
+                if let (Some(m), Some(i)) = (theme, self.index(s)) {
+                    self.reply(i, m, core);
+                }
             }
         }
         self.scratch = out;
@@ -636,6 +658,7 @@ impl Fanout {
                 | ServerMsg::Artwork { .. }
                 | ServerMsg::History(_)
                 | ServerMsg::Dashboards(_)
+                | ServerMsg::Theme(_)
                 | ServerMsg::Heartbeat => {
                     tracing::debug!("a per-session reply without a session; dropped");
                 }

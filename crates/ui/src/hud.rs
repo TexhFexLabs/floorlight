@@ -60,6 +60,8 @@ pub struct DebugHud {
     pub visible: bool,
     /// The graphics API in use (the web client shows WebGPU or WebGL2); empty: no row.
     pub backend: &'static str,
+    /// The active quality level (P5.3.2); empty: no row.
+    pub quality: &'static str,
 }
 
 impl DebugHud {
@@ -94,6 +96,11 @@ impl DebugHud {
                             rss.map_or_else(|| "–".to_owned(), |b| format!("{:.0} MiB", mib(b))),
                         );
                         ui.end_row();
+                        if !self.quality.is_empty() {
+                            ui.label(i18n.t("hud-quality"));
+                            ui.monospace(self.quality);
+                            ui.end_row();
+                        }
                         if !self.backend.is_empty() {
                             ui.label(i18n.t("hud-backend"));
                             ui.monospace(self.backend);
@@ -165,6 +172,7 @@ mod tests {
             DebugHud {
                 visible: true,
                 backend: "WebGPU",
+                quality: "high",
             }
             .show(ui.ctx(), &i, &stats, Some(100 << 20), 5 << 20);
         });

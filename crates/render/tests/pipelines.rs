@@ -512,3 +512,97 @@ fn shadow_only_ceiling_casts_but_is_not_drawn() {
     let bg = palette.background;
     assert!(shaded > ((bg[0] + bg[1] + bg[2]) * 255.0) as u32 + 15);
 }
+
+/// P5.3.1: a new palette changes the clear colour and the wall colour in the next frame.
+#[test]
+fn set_palette_recolours_the_next_frame() {
+    let gpu = common::gpu();
+    let size = (64, 64);
+    let h = house("minimal");
+    let geo = build_geometry(&h).unwrap();
+    let dark = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, dark);
+    r.set_house(&gpu, &geo, &object_instances(&h, &dark));
+    let cam = camera(Vec3::new(-6.0, -6.0, 10.0), Vec3::new(2.5, 2.0, 0.0), size);
+    let before = offscreen::render_offscreen(&gpu, &mut r, &cam, size);
+    let light = Palette::from(&floorlight_protocol::theme::ThemePalette {
+        name: "Paper".into(),
+        dark: false,
+        background: [0.9, 0.92, 0.95, 1.0],
+        wall: [0.55, 0.65, 0.78, 1.0],
+        floor: [0.78, 0.83, 0.9, 1.0],
+        block: [0.35, 0.45, 0.6, 1.0],
+        edge: [0.02, 0.05, 0.13, 1.0],
+        accent: [0.0; 4],
+        text: [0.0; 4],
+        panel: [1.0; 4],
+        warn: [0.0; 4],
+    });
+    assert_eq!(light.background, [0.9, 0.92, 0.95, 1.0]);
+    assert_eq!(light.emissive_off, [0.0; 4]);
+    r.set_palette(&gpu, light);
+    assert_eq!(r.palette(), &light);
+    let after = offscreen::render_offscreen(&gpu, &mut r, &cam, size);
+    let corner = |img: &image::RgbaImage| img.get_pixel(0, 0).0;
+    assert!(
+        corner(&after)[0] > corner(&before)[0] + 100,
+        "light background"
+    );
+    let changed = before
+        .pixels()
+        .zip(after.pixels())
+        .filter(|(a, b)| a != b)
+        .count();
+    assert!(changed > (size.0 * size.1) as usize / 2);
+}
+
+/// Review focus 5 (P5.3.2): switching presets recreates targets and pipelines once,
+/// resizes the shadow map, and does not leak GPU memory.
+#[test]
+fn set_quality_recreates_targets_once() {
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let size = (200, 100);
+    let h = house("devices");
+    let geo = build_geometry(&h).unwrap();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
+    r.set_house(&gpu, &geo, &object_instances(&h, &palette));
+    r.set_sun(&gpu, Some(sun_dir(200.0, 35.0)), true);
+    let high = QualitySettings::of(Quality::High);
+    r.set_quality(&gpu, high);
+    let calls_high = draw_calls(&gpu, &mut r, size);
+    assert_eq!(r.shadow_size(), 2048);
+    let renders = r.shadow_renders();
+    r.set_quality(&gpu, QualitySettings::of(Quality::Low));
+    assert_eq!(r.msaa(), 1);
+    assert_eq!(r.render_size(), (150, 75));
+    assert_eq!(r.shadow_size(), 1024);
+    let calls_low = draw_calls(&gpu, &mut r, size);
+    assert_eq!(r.shadow_renders(), renders + 1, "the resized map is dirty");
+    assert_eq!(calls_low, calls_high - 1, "no cones at Low");
+    // memory settles: High → Low → High → Low ends where the first Low was
+    let low_mem = gpu.mem.total();
+    for q in [Quality::High, Quality::Low, Quality::High, Quality::Low] {
+        r.set_quality(&gpu, QualitySettings::of(q));
+        draw_calls(&gpu, &mut r, size);
+    }
+    assert_eq!(gpu.mem.total(), low_mem);
+    // the same preset again changes nothing
+    let n = r.shadow_renders();
+    r.set_quality(&gpu, QualitySettings::of(Quality::Low));
+    draw_calls(&gpu, &mut r, size);
+    assert_eq!(r.shadow_renders(), n);
+}
+
+#[test]
+fn msaa_falls_back_when_unsupported() {
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, (64, 64), palette);
+    r.set_quality(&gpu, QualitySettings::of(Quality::High));
+    assert_eq!(
+        r.msaa(),
+        floorlight_render::gpu::supported_msaa(&gpu.adapter, OFFSCREEN_FORMAT, 4)
+    );
+    assert_eq!(r.render_size(), (64, 64));
+}

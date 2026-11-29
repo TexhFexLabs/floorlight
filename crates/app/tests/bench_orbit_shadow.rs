@@ -41,6 +41,7 @@ fn orbit_reports_shadow_frames_separately() {
         Instant::now(),
         BenchTiming {
             orbit: Duration::from_millis(1500),
+            quality: floorlight_render::Quality::Low,
             ..BenchTiming::default()
         },
     )
@@ -59,4 +60,9 @@ fn orbit_reports_shadow_frames_separately() {
     );
     assert!(report.shadow_frame_p95_ms.is_some());
     assert!(report.frames > renders);
+    assert_eq!(
+        report.quality.as_deref(),
+        Some("low"),
+        "P5.3.2: --quality reaches the run"
+    );
 }
