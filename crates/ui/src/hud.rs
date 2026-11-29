@@ -47,6 +47,8 @@ pub fn connection_banner(ui: &mut egui::Ui, i18n: &I18n, state: ConnectionState)
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct DebugHud {
     pub visible: bool,
+    /// The graphics API in use (the web client shows WebGPU or WebGL2); empty: no row.
+    pub backend: &'static str,
 }
 
 impl DebugHud {
@@ -82,6 +84,11 @@ impl DebugHud {
                             rss.map_or_else(|| "–".to_owned(), |b| format!("{:.0} MiB", mib(b))),
                         );
                         ui.end_row();
+                        if !self.backend.is_empty() {
+                            ui.label(i18n.t("hud-backend"));
+                            ui.monospace(self.backend);
+                            ui.end_row();
+                        }
                         ui.label(i18n.t("hud-gpu"));
                         ui.monospace(format!("{:.1} MiB", mib(gpu_bytes)));
                         ui.end_row();
@@ -133,7 +140,11 @@ mod tests {
         stats.record_ms(8.0);
         let out = run(|ui| {
             connection_banner(ui, &i, ConnectionState::Connecting);
-            DebugHud { visible: true }.show(ui.ctx(), &i, &stats, Some(100 << 20), 5 << 20);
+            DebugHud {
+                visible: true,
+                backend: "WebGPU",
+            }
+            .show(ui.ctx(), &i, &stats, Some(100 << 20), 5 << 20);
         });
         assert!(!out.shapes.is_empty());
     }

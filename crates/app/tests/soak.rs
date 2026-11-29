@@ -100,7 +100,10 @@ fn soak_10min_heap_growth_below_1mb() {
         egui_wgpu::RendererOptions::default(),
     );
     let i18n = I18n::new("de");
-    let hud = DebugHud { visible: true };
+    let hud = DebugHud {
+        visible: true,
+        backend: "",
+    };
     let mut stats = floorlight_core::FrameStats::new();
     let lamp = first_lamp_centre(&house).unwrap();
     let mut changes: Vec<(u32, BlockInstance)> = Vec::with_capacity(64);

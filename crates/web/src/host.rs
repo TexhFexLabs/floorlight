@@ -26,7 +26,7 @@ use winit::window::{Window, WindowId};
 use crate::bridge::ws_url;
 use crate::mock::MockCore;
 use crate::transport::{WsLink, download};
-use crate::{BackendChoice, backend_choice, query_param};
+use crate::{BackendChoice, backend_choice, query_param, stats_flag};
 
 /// Where the shell's messages go.
 enum Backend {
@@ -140,6 +140,11 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
     let mut ui = UiState::new(I18n::new(lang));
     // admins manage the hub from here too; the hub checks every message's role
     ui.hub = !demo;
+    // `?stats=1`: frame-time p95 of the last 300 frames and the graphics API (P3.3.4)
+    if stats_flag(&query) {
+        ui.hud.visible = true;
+        ui.stats_window = Some(300);
+    }
     let shell = Shell::new(
         state,
         client,
@@ -281,6 +286,11 @@ impl WebApp {
                     "floorlight: {} on {:?}, msaa {}, u32 indices {}",
                     gpu.info.name, gpu.info.backend, gpu.msaa, gpu.index_u32
                 ));
+                self.shell.ui.hud.backend = match gpu.info.backend {
+                    wgpu::Backend::BrowserWebGpu => "WebGPU",
+                    wgpu::Backend::Gl => "WebGL2",
+                    _ => "other",
+                };
                 let size = window.inner_size();
                 let scale = window.scale_factor();
                 self.shell.attach_gfx(

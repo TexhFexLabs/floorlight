@@ -98,6 +98,11 @@ pub struct UiState {
     pub hub_settings_action: Option<crate::panels::hub_settings::HubSettingsAction>,
     pub hud: DebugHud,
     pub stats: FrameStats,
+    /// Frames per window of the HUD's numbers (`None`: since the start). The web
+    /// client's `?stats=1` uses 300 (P3.3.4).
+    pub stats_window: Option<u64>,
+    /// The last full window.
+    pub stats_prev: FrameStats,
 }
 
 impl UiState {
@@ -128,6 +133,32 @@ impl UiState {
             view_save_done: None,
             hud: DebugHud::default(),
             stats: FrameStats::new(),
+            stats_window: None,
+            stats_prev: FrameStats::new(),
+        }
+    }
+
+    /// Records one frame time; with a window, a full window moves to `stats_prev`. No
+    /// allocation (the histogram is a fixed array).
+    pub fn record_frame_ms(&mut self, ms: f32) {
+        if let Some(n) = self.stats_window
+            && self.stats.count() >= n
+        {
+            self.stats_prev.clone_from(&self.stats);
+            self.stats.reset();
+        }
+        self.stats.record_ms(ms);
+    }
+
+    /// What the HUD shows: the last full window, if there is one.
+    pub fn shown_stats(&self) -> &FrameStats {
+        let filling = self
+            .stats_window
+            .is_some_and(|n| self.stats.count() < n && self.stats_prev.count() > 0);
+        if filling {
+            &self.stats_prev
+        } else {
+            &self.stats
         }
     }
 }
@@ -385,7 +416,7 @@ impl Shell {
 
     /// Records the time the last presented frame took (the debug HUD).
     pub fn record_frame_ms(&mut self, ms: f32) {
-        self.ui.stats.record_ms(ms);
+        self.ui.record_frame_ms(ms);
     }
 
     /// Draws one frame. Returns whether a frame was presented.
@@ -1652,7 +1683,8 @@ fn draw_egui(
                 ui.blocked_hint = None;
             }
         }
-        ui.hud.show(root.ctx(), &ui.i18n, &ui.stats, rss, gpu_bytes);
+        ui.hud
+            .show(root.ctx(), &ui.i18n, ui.shown_stats(), rss, gpu_bytes);
     });
     host.egui_output(std::mem::take(&mut full.platform_output));
     let primitives = ctx.tessellate(full.shapes, full.pixels_per_point);
@@ -1847,6 +1879,28 @@ mod tests {
         assert!(!save_before_replacing(Some(&e)));
         e.dirty = true;
         assert!(save_before_replacing(Some(&e)));
+    }
+
+    /// P3.3.4: `?stats=1` shows the p95 of the last full window of frames, so an old
+    /// slow frame does not stay in the number forever.
+    #[test]
+    fn frame_stats_roll_over_in_windows() {
+        let mut ui = UiState::new(I18n::new("en"));
+        ui.stats_window = Some(300);
+        ui.record_frame_ms(80.0);
+        for _ in 0..299 {
+            ui.record_frame_ms(80.0);
+        }
+        for _ in 0..300 {
+            ui.record_frame_ms(10.0);
+        }
+        assert!(ui.shown_stats().percentile(0.95) < 11.0);
+        assert_eq!(ui.shown_stats().count(), 300);
+        let mut native = UiState::new(I18n::new("en"));
+        for _ in 0..1000 {
+            native.record_frame_ms(10.0);
+        }
+        assert_eq!(native.shown_stats().count(), 1000, "no window: all frames");
     }
 
     /// P3.3.1: the web host has a window before its GPU is ready (adapter requests are

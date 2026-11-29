@@ -24,6 +24,11 @@ pub fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
         .map(|(_, v)| v)
 }
 
+/// `?stats` or `?stats=1`: the frame-time overlay for device tests (P3.3.4).
+pub fn stats_flag(query: &str) -> bool {
+    matches!(query_param(query, "stats"), Some("" | "1" | "true"))
+}
+
 /// Which GPU backends to try, in order. `?backend=webgl2` skips WebGPU (for tests and for
 /// browsers whose WebGPU is broken).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +54,14 @@ mod tests {
         assert_eq!(query_param("a=1&stats", "stats"), Some(""));
         assert_eq!(query_param("", "a"), None);
         assert_eq!(query_param("?ab=1", "a"), None);
+    }
+
+    #[test]
+    fn stats_flag_is_parsed() {
+        assert!(stats_flag("?stats=1"));
+        assert!(stats_flag("?backend=webgl2&stats"));
+        assert!(!stats_flag("?stats=0"));
+        assert!(!stats_flag(""));
     }
 
     #[test]
