@@ -5,6 +5,8 @@ pub mod bench;
 pub mod config;
 pub mod credentials;
 pub mod file_browser;
+pub mod house_host;
+pub mod hub_cli;
 pub mod import;
 pub mod io_thread;
 pub mod mem;

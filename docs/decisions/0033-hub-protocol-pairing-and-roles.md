@@ -21,7 +21,7 @@ The hub serves native and web clients on the home network (see 0004). It often r
   - a 6-digit code, valid for 5 minutes, shown in the hub UI, CLI or log
   - a client that enters it receives a random 256-bit device token, and the hub stores only its SHA-256 hash
   - web clients use an HttpOnly cookie, native clients a bearer token
-  - native clients also pin the hub's self-signed certificate (see 0009)
+  - native clients also pin the hub's self-signed certificate (see 0009) — *how the pin is confirmed: superseded by [0037](0037-certificate-pinning-at-pairing.md)*
 - [C] **Roles:**
   - `viewer`
   - `controller`

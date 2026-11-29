@@ -221,6 +221,12 @@ fn unreachable_ha_reports_reconnecting() {
         wake,
     )
     .expect("io thread");
+    // sessions receive state only after their hello (P3.1.1)
+    client
+        .send(ClientMsg::Hello {
+            version: PROTOCOL_VERSION,
+        })
+        .unwrap();
     wait_for(&client, None, T, |m| {
         matches!(
             m,

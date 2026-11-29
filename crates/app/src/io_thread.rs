@@ -1,5 +1,7 @@
-//! The I/O thread: a tokio `current_thread` runtime that owns the Home Assistant socket
-//! and the [`Core`], and talks to the UI replica through the in-process transport.
+//! The I/O thread: a tokio `current_thread` runtime that owns the Home Assistant socket,
+//! the [`Core`] and the session [`Fanout`]. It serves the in-process UI (`standalone`,
+//! `hub+app`) and, in the hub roles, the WebSocket clients of the hub server, which runs
+//! on the same runtime and talks to this loop only through channels (plan D1).
 //!
 //! The UI never blocks on it: UI → I/O uses `try_send` plus an [`IoWake`]; I/O → UI uses
 //! the client waker of the in-process pair (an `EventLoopProxy` in the shell).
@@ -10,11 +12,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use floorlight_core::{Core, HaEvents, SendError, ServerEnd, Upstream, Waker};
+use floorlight_core::{Core, HaEvents, ServerEnd, Upstream, Waker};
 use floorlight_ha::tokio_transport::{self, HaSocket, Received, TlsConfig, TransportError};
 use floorlight_ha::{HaClient, HaClientConfig, Input, Outputs, Token};
-use floorlight_protocol::{ServerMsg, SourceId};
-use tokio::sync::Notify;
+use floorlight_hub::fanout::{AdminRequest, Fanout, Lane, Routed, SessionId};
+use floorlight_hub::registry::Registry;
+
+use crate::hub_cli::unix_ms;
+use floorlight_hub::server::{self, HubEvent, ServerConfig};
+use floorlight_protocol::{HubSettings, Role, SaveOutcome, ServerMsg, SourceId};
+
+use crate::config::HubConfig;
+
+use crate::house_host::HouseHost;
+use tokio::sync::{Notify, mpsc};
 
 /// The interval of the HA client's clock tick (pings, missed-pong detection).
 const TICK: Duration = Duration::from_secs(1);
@@ -22,11 +33,57 @@ const TICK: Duration = Duration::from_secs(1);
 /// What the I/O thread connects to.
 #[derive(Debug, Clone)]
 pub struct IoConfig {
-    /// `ws://…/api/websocket` or `wss://…/api/websocket`.
+    /// `ws://…/api/websocket` or `wss://…/api/websocket`; empty: no Home Assistant (the
+    /// thread still serves the house and the hub).
     pub ha_url: String,
     pub token: Token,
     /// Extra PEM CA certificates trusted for `wss://` (on top of the platform roots).
     pub ca_file: Option<PathBuf>,
+}
+
+impl IoConfig {
+    /// No Home Assistant configured.
+    pub fn without_ha() -> Self {
+        Self {
+            ha_url: String::new(),
+            token: Token::new(""),
+            ca_file: None,
+        }
+    }
+}
+
+/// What runs next to the core besides Home Assistant.
+#[derive(Default)]
+pub struct IoParts {
+    /// The in-process UI (`standalone`, `hub+app`).
+    pub local: Option<ServerEnd>,
+    /// The hub server (`hub`, `hub+app`).
+    pub hub: Option<HubListen>,
+    /// The house file this core host owns.
+    pub house: Option<HouseHost>,
+    /// The core host's settings files.
+    pub settings: Option<HostFiles>,
+}
+
+/// `hub.toml` with its content, and `credentials.toml` (P3.1.5, P3.1.6).
+pub struct HostFiles {
+    pub hub_toml: PathBuf,
+    pub hub: HubConfig,
+    pub credentials: PathBuf,
+}
+
+/// The hub server the I/O thread runs next to the core (`hub`, `hub+app`).
+pub struct HubListen {
+    /// Bound by the caller, so the port is known before the thread starts.
+    pub listener: std::net::TcpListener,
+    /// The paired devices and pairing codes (`hub/devices.toml`).
+    pub registry: Registry,
+    /// The content of `hub/cli.secret` (see `floorlight hub pair`).
+    pub cli_secret: String,
+    /// TLS on the hub port; `None` serves plain HTTP only.
+    pub tls: Option<floorlight_hub::server::HubCert>,
+    /// `hub/lock`, held while the hub runs (`floorlight import` refuses meanwhile).
+    pub lock: Option<std::fs::File>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -77,8 +134,21 @@ pub struct IoThread {
 }
 
 impl IoThread {
-    /// Starts the thread. `wake` must be the server-side waker `server` was created with.
+    /// Starts the thread for `standalone`. `wake` must be the server-side waker `server`
+    /// was created with.
     pub fn spawn(cfg: IoConfig, server: ServerEnd, wake: Arc<IoWake>) -> Result<Self, IoError> {
+        Self::spawn_with(
+            cfg,
+            IoParts {
+                local: Some(server),
+                ..IoParts::default()
+            },
+            wake,
+        )
+    }
+
+    /// Starts the thread with its parts (UI lane, hub server, house).
+    pub fn spawn_with(cfg: IoConfig, parts: IoParts, wake: Arc<IoWake>) -> Result<Self, IoError> {
         let ca = match &cfg.ca_file {
             None => None,
             Some(path) => Some(std::fs::read(path).map_err(|e| IoError::CaFile {
@@ -96,7 +166,15 @@ impl IoThread {
         let handle = std::thread::Builder::new()
             .name("floorlight-io".into())
             .spawn(move || {
-                rt.block_on(Io::new(cfg, tls, server, w).run());
+                let IoParts {
+                    local,
+                    hub,
+                    house,
+                    settings,
+                } = parts;
+                let mut io = Io::new(cfg, tls, local, house, w);
+                io.settings = settings;
+                rt.block_on(io.run(hub));
             })
             .map_err(|e| IoError::Runtime(e.to_string()))?;
         Ok(Self {
@@ -108,6 +186,15 @@ impl IoThread {
     /// Stops the runtime and waits for the thread.
     pub fn shutdown(mut self) {
         self.stop_and_join();
+    }
+
+    /// Blocks until the thread ends on its own (the headless `hub` role).
+    pub fn join(mut self) {
+        if let Some(h) = self.handle.take()
+            && h.join().is_err()
+        {
+            tracing::error!("the I/O thread panicked");
+        }
     }
 
     fn stop_and_join(&mut self) {
@@ -129,14 +216,24 @@ impl Drop for IoThread {
 struct Io {
     url: String,
     tls: TlsConfig,
-    server: ServerEnd,
     wake: Arc<IoWake>,
     start: Instant,
     ha: HaClient,
     core: Core,
     out: Outputs,
     msgs: Vec<ServerMsg>,
-    outbox: Outbox,
+    fanout: Fanout,
+    /// Started with an in-process UI: when it goes away, the thread ends.
+    has_ui: bool,
+    hub_rx: Option<mpsc::Receiver<HubEvent>>,
+    registry: Option<Registry>,
+    /// `hub/lock` while the hub runs.
+    hub_lock: Option<std::fs::File>,
+    house: Option<HouseHost>,
+    settings: Option<HostFiles>,
+    /// Kept to rebuild the HA client when the URL changes.
+    token: Token,
+    jitter_seed: u64,
     socket: Option<HaSocket>,
     open_at_ms: Option<u64>,
     /// The UI end is gone; nothing left to serve.
@@ -144,25 +241,46 @@ struct Io {
 }
 
 impl Io {
-    fn new(cfg: IoConfig, tls: TlsConfig, server: ServerEnd, wake: Arc<IoWake>) -> Self {
+    fn new(
+        cfg: IoConfig,
+        tls: TlsConfig,
+        local: Option<ServerEnd>,
+        house: Option<HouseHost>,
+        wake: Arc<IoWake>,
+    ) -> Self {
+        let mut fanout = Fanout::new();
+        if let Some(h) = &house {
+            fanout.set_house(h.rev(), h.doc());
+        }
+        let has_ui = local.is_some();
+        if let Some(end) = local {
+            fanout.open(Role::Admin, Lane::Local(end));
+        }
         let jitter_seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos() as u64);
         Self {
             url: cfg.ha_url,
             tls,
-            server,
             wake,
             start: Instant::now(),
             ha: HaClient::new(HaClientConfig {
-                token: cfg.token,
+                token: cfg.token.clone(),
                 source: SourceId(0),
                 jitter_seed,
             }),
+            token: cfg.token,
+            jitter_seed,
+            settings: None,
             core: Core::new(),
             out: Outputs::default(),
             msgs: Vec::new(),
-            outbox: Outbox::default(),
+            fanout,
+            has_ui,
+            hub_rx: None,
+            registry: None,
+            hub_lock: None,
+            house,
             socket: None,
             open_at_ms: None,
             ui_gone: false,
@@ -173,11 +291,34 @@ impl Io {
         u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
-    async fn run(mut self) {
+    async fn run(mut self, hub: Option<HubListen>) {
+        if let Some(hub) = hub {
+            let (handle, rx) = server::channel();
+            self.hub_rx = Some(rx);
+            // held until the I/O thread ends
+            self.hub_lock = hub.lock;
+            let mut registry = hub.registry;
+            registry.set_fingerprint(hub.tls.as_ref().map(|c| c.fingerprint()));
+            self.registry = Some(registry);
+            let cfg = ServerConfig {
+                listener: hub.listener,
+                cli_secret: hub.cli_secret,
+                tls: hub.tls,
+            };
+            tokio::spawn(async move {
+                if let Err(e) = server::serve(cfg, handle).await {
+                    tracing::error!(error = %e, "the hub server stopped");
+                }
+            });
+        }
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let now = self.now_ms();
-        self.ha.start(now, &mut self.out);
+        if self.url.is_empty() {
+            tracing::warn!("no Home Assistant URL; serving the house only");
+        } else {
+            self.ha.start(now, &mut self.out);
+        }
         loop {
             self.flush().await;
             if self.wake.stopping() || self.ui_gone {
@@ -201,9 +342,14 @@ impl Io {
                     }
                 }
                 () = self.wake.notify.notified() => self.drain_ui(),
+                ev = recv_hub(&mut self.hub_rx) => match ev {
+                    Some(ev) => self.on_hub(ev),
+                    None => self.hub_rx = None,
+                },
                 _ = tick.tick() => {
                     let now_ms = self.now_ms();
                     self.ha.handle(Input::Tick { now_ms }, &mut self.out);
+                    self.fanout.resync(&self.core);
                 }
                 () = sleep_until_opt(reconnect_due) => {
                     self.open_at_ms = None;
@@ -239,23 +385,244 @@ impl Io {
     }
 
     fn drain_ui(&mut self) {
-        while let Some(msg) = self.server.try_recv() {
-            let now_ms = self.now_ms();
-            match self.core.on_client(msg, &mut self.msgs) {
-                Some(Upstream::Command(id, cmd)) => self.ha.handle(
-                    Input::Command {
-                        id,
-                        cmd: &cmd,
-                        now_ms,
-                    },
-                    &mut self.out,
-                ),
-                Some(Upstream::ListEntities(req)) => {
-                    self.ha
-                        .handle(Input::ListRegistry { req, now_ms }, &mut self.out);
+        while let Some((session, msg)) = self.fanout.recv_local() {
+            let up = self.fanout.on_client(&mut self.core, session, msg);
+            self.forward(up);
+        }
+    }
+
+    fn on_hub(&mut self, ev: HubEvent) {
+        match ev {
+            HubEvent::Open {
+                role,
+                device,
+                transport,
+                outlet,
+                reply,
+            } => {
+                let s = self.fanout.open(role, Lane::Remote(Box::new(outlet)));
+                self.fanout.bind_device(s, device);
+                self.fanout.set_transport(s, transport);
+                tracing::info!(
+                    session = s.0,
+                    device = device.0,
+                    ?role,
+                    "hub client connected"
+                );
+                if reply.send(s).is_err() {
+                    self.fanout.close(s);
                 }
-                None => {}
             }
+            HubEvent::Auth { token, reply } => {
+                let found = self
+                    .registry
+                    .as_mut()
+                    .and_then(|r| r.authenticate(&token, unix_ms()));
+                let _ = reply.send(found);
+            }
+            HubEvent::Pair {
+                req,
+                cert_fp,
+                reply,
+            } => {
+                if let Some(r) = self.registry.as_mut() {
+                    let _ = reply.send(r.pair(&req, &cert_fp, unix_ms()));
+                }
+            }
+            HubEvent::IssueCode { role, reply } => {
+                if let Some(r) = self.registry.as_mut() {
+                    let code = r.issue(role, unix_ms());
+                    tracing::info!(?role, "pairing code issued from the command line");
+                    let _ = reply.send(code);
+                }
+            }
+            HubEvent::Msg { session, msg } => {
+                let up = self.fanout.on_client(&mut self.core, session, msg);
+                self.forward(up);
+            }
+            HubEvent::Closed { session } => {
+                tracing::info!(session = session.0, "hub client disconnected");
+                self.fanout.close(session);
+            }
+        }
+    }
+
+    /// A save from `session` on top of `base`: the sender gets the result, everyone else
+    /// the new revision.
+    fn save_house(&mut self, session: SessionId, base: u64, doc: &str) {
+        let outcome = match self.house.as_mut() {
+            Some(h) => h.save(base, doc),
+            None => SaveOutcome::Failed {
+                message: "this core has no house file".into(),
+            },
+        };
+        let saved = match &outcome {
+            SaveOutcome::Saved { rev } => Some(*rev),
+            _ => None,
+        };
+        self.fanout.send_to(
+            session,
+            ServerMsg::SaveResult {
+                base_revision: base,
+                outcome,
+            },
+            &self.core,
+        );
+        if let (Some(rev), Some(h)) = (saved, &self.house) {
+            self.fanout.house_saved(session, rev, h.doc(), &self.core);
+        }
+    }
+
+    /// Hub-wide settings (`hub.toml`), never with the token.
+    fn hub_settings(&mut self, s: SessionId, change: Option<HubSettings>) {
+        let has_token = !self.token.expose().is_empty();
+        let allowed = self
+            .fanout
+            .transport(s)
+            .is_some_and(|t| t.credentials_allowed());
+        let Some(HostFiles {
+            hub_toml: path,
+            hub: cfg,
+            ..
+        }) = self.settings.as_mut()
+        else {
+            let reply = HubConfig::default().settings(has_token, allowed);
+            self.fanout
+                .send_to(s, ServerMsg::HubSettings(reply), &self.core);
+            return;
+        };
+        let mut restart = None;
+        if let Some(new) = change {
+            match cfg.apply(&new) {
+                Ok(url_changed) => {
+                    if let Err(e) = cfg.save(path) {
+                        tracing::error!(error = %e, "cannot save hub.toml");
+                    }
+                    if url_changed {
+                        restart = Some(cfg.ha_url.clone().unwrap_or_default());
+                    }
+                }
+                Err(e) => tracing::warn!(error = %e, "hub settings refused"),
+            }
+        }
+        let reply = cfg.settings(has_token, allowed);
+        self.fanout
+            .send_to(s, ServerMsg::HubSettings(reply), &self.core);
+        if let Some(url) = restart {
+            self.restart_ha(url);
+        }
+    }
+
+    /// `SetHaCredentials`: only over TLS or from the hub machine itself (ADR 0009). The
+    /// token goes to `credentials.toml` (0600), the URL to `hub.toml`; then HA restarts.
+    fn set_credentials(&mut self, s: SessionId, url: &str, token: &str) {
+        let allowed = self
+            .fanout
+            .transport(s)
+            .is_some_and(|t| t.credentials_allowed());
+        let result = if !allowed {
+            Err("insecure-transport")
+        } else if crate::args::validate_ha_url(url.trim()).is_err() || token.trim().is_empty() {
+            Err("invalid-url")
+        } else {
+            match self.settings.as_mut() {
+                None => Err("write-failed"),
+                Some(files) => {
+                    let saved = crate::credentials::save_ha_token(&files.credentials, token.trim())
+                        .map_err(|e| e.to_string())
+                        .and_then(|()| {
+                            files.hub.ha_url = Some(url.trim().into());
+                            files.hub.save(&files.hub_toml).map_err(|e| e.to_string())
+                        });
+                    saved.map_err(|e| {
+                        tracing::error!(error = %e, "cannot store the HA credentials");
+                        "write-failed"
+                    })
+                }
+            }
+        };
+        let ok = result.is_ok();
+        if let Err(code) = result {
+            tracing::warn!(code, "HA credentials refused");
+        }
+        let reply = ServerMsg::CredentialsResult {
+            ok,
+            error: result.err().map(Into::into),
+        };
+        self.fanout.send_to(s, reply, &self.core);
+        if ok {
+            self.token = Token::new(token.trim());
+            self.restart_ha(url.trim().to_string());
+        }
+    }
+
+    /// Drops the HA connection and starts over with `url` (empty: no HA).
+    fn restart_ha(&mut self, url: String) {
+        tracing::info!(%url, "Home Assistant URL changed; reconnecting");
+        let now_ms = self.now_ms();
+        // pending commands fail now instead of timing out
+        self.ha.handle(Input::Closed { now_ms }, &mut self.out);
+        self.out.open_socket_at_ms = None;
+        self.out.close_socket = false;
+        self.socket = None;
+        self.open_at_ms = None;
+        self.url = url;
+        self.ha = HaClient::new(HaClientConfig {
+            token: self.token.clone(),
+            source: SourceId(0),
+            jitter_seed: self.jitter_seed,
+        });
+        if !self.url.is_empty() {
+            self.ha.start(now_ms, &mut self.out);
+        }
+    }
+
+    /// Answers a device-management request from an admin session.
+    fn admin(&mut self, s: SessionId, req: AdminRequest) {
+        match req {
+            AdminRequest::GetHubSettings => return self.hub_settings(s, None),
+            AdminRequest::SetHubSettings(new) => return self.hub_settings(s, Some(new)),
+            AdminRequest::SetHaCredentials { url, token } => {
+                return self.set_credentials(s, &url, &token.0);
+            }
+            _ => {}
+        }
+        let (reply, revoked) = match self.registry.as_mut() {
+            Some(r) => r.admin(req, unix_ms()),
+            // standalone: no hub, no paired devices
+            None => (ServerMsg::Devices(Vec::new()), None),
+        };
+        self.fanout.send_to(s, reply, &self.core);
+        if let Some(device) = revoked {
+            self.fanout.close_device(device);
+        }
+    }
+
+    /// Hands a client request to the HA client or the hub host.
+    fn forward(&mut self, routed: Option<Routed>) {
+        let now_ms = self.now_ms();
+        let up = match routed {
+            Some(Routed::Admin(s, req)) => return self.admin(s, req),
+            Some(Routed::SaveHouse { session, base, doc }) => {
+                return self.save_house(session, base, &doc);
+            }
+            Some(Routed::Upstream(up)) => Some(up),
+            None => None,
+        };
+        match up {
+            Some(Upstream::Command(id, cmd)) => self.ha.handle(
+                Input::Command {
+                    id,
+                    cmd: &cmd,
+                    now_ms,
+                },
+                &mut self.out,
+            ),
+            Some(Upstream::ListEntities(req)) => {
+                self.ha
+                    .handle(Input::ListRegistry { req, now_ms }, &mut self.out);
+            }
+            None => {}
         }
     }
 
@@ -294,11 +661,8 @@ impl Io {
                     }
                 }
             }
-            if self
-                .outbox
-                .deliver(&self.server, &mut self.msgs, &self.core)
-                .is_err()
-            {
+            self.fanout.deliver(&self.core, &mut self.msgs);
+            if self.has_ui && !self.fanout.has_local() {
                 self.ui_gone = true;
             }
             match self.socket.take() {
@@ -316,79 +680,16 @@ impl Io {
     }
 }
 
-/// The UI end of the in-process pair is gone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct UiGone;
-
-/// Delivers server messages to the UI and keeps it in sync when the queue overflows
-/// (phase 1 review M1): a dropped message marks the UI as desynced, and the next delivery
-/// sends the connection state and a full snapshot first.
-#[derive(Debug, Default)]
-pub struct Outbox {
-    pub desynced: bool,
-}
-
-impl Outbox {
-    /// Sends `msgs` (draining it). Entity messages that a resync snapshot already covers
-    /// are dropped; command results still go out if there is room.
-    pub fn deliver(
-        &mut self,
-        server: &ServerEnd,
-        msgs: &mut Vec<ServerMsg>,
-        core: &Core,
-    ) -> Result<(), UiGone> {
-        let resync = self.desynced;
-        if resync {
-            let snapshot = [
-                ServerMsg::ConnectionState(core.connection()),
-                ServerMsg::Snapshot {
-                    entities: core.snapshot(),
-                },
-            ];
-            for msg in snapshot {
-                match server.send(msg) {
-                    Ok(()) => {}
-                    Err(SendError::Full) => {
-                        // still no room: try again on the next delivery
-                        msgs.clear();
-                        return Ok(());
-                    }
-                    Err(SendError::Closed) => return Err(UiGone),
-                }
-            }
-            self.desynced = false;
-        }
-        for msg in msgs.drain(..) {
-            let covered = matches!(
-                msg,
-                ServerMsg::Snapshot { .. }
-                    | ServerMsg::EntityDelta(_)
-                    | ServerMsg::ConnectionState(_)
-            );
-            if (resync || self.desynced) && covered {
-                continue;
-            }
-            match server.send(msg) {
-                Ok(()) => {}
-                Err(SendError::Full) if !resync => {
-                    tracing::warn!("UI queue full; resyncing with a snapshot");
-                    self.desynced = true;
-                }
-                Err(SendError::Full) => {
-                    tracing::warn!(
-                        "UI queue full right after a resync; a command result was dropped"
-                    );
-                }
-                Err(SendError::Closed) => return Err(UiGone),
-            }
-        }
-        Ok(())
-    }
-}
-
 async fn recv_opt(socket: &mut Option<HaSocket>) -> Received {
     match socket {
         Some(s) => tokio_transport::recv(s).await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn recv_hub(rx: &mut Option<mpsc::Receiver<HubEvent>>) -> Option<HubEvent> {
+    match rx {
+        Some(rx) => rx.recv().await,
         None => std::future::pending().await,
     }
 }
@@ -397,82 +698,5 @@ async fn sleep_until_opt(at: Option<tokio::time::Instant>) {
     match at {
         Some(at) => tokio::time::sleep_until(at).await,
         None => std::future::pending().await,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use floorlight_core::{ClientEnd, in_proc_pair};
-    use floorlight_protocol::{ConnectionState, EntityDiff, EntityRef, EntityState};
-
-    use super::*;
-
-    struct NoWake;
-    impl Waker for NoWake {
-        fn wake(&self) {}
-    }
-
-    fn entity(id: &str, state: &str) -> EntityDiff {
-        EntityDiff::Add {
-            id: EntityRef::new(SourceId(0), id),
-            state: EntityState {
-                state: state.into(),
-                attributes: vec![],
-                last_changed: 0.0,
-                last_updated: 0.0,
-            },
-        }
-    }
-
-    fn drain(c: &ClientEnd) -> Vec<ServerMsg> {
-        std::iter::from_fn(|| c.try_recv()).collect()
-    }
-
-    /// Phase 1 review M1: a message dropped on a full UI queue must not leave the replica
-    /// out of sync; the next delivery with room sends a fresh snapshot.
-    #[test]
-    fn full_queue_resyncs() {
-        let mut core = Core::new();
-        let mut ignored = Vec::new();
-        let diffs = [entity("light.a", "off"), entity("light.b", "on")];
-        core.on_ha(
-            HaEvents {
-                diffs: &diffs,
-                snapshot_complete: true,
-                results: &[],
-                state: Some(ConnectionState::Connected),
-            },
-            &mut ignored,
-        );
-        let (server, client) = in_proc_pair(Arc::new(NoWake), Arc::new(NoWake), 2);
-        let mut outbox = Outbox::default();
-        let mut msgs: Vec<ServerMsg> = (0..5)
-            .map(|_| ServerMsg::EntityDelta(vec![entity("light.a", "on")]))
-            .collect();
-        assert_eq!(outbox.deliver(&server, &mut msgs, &core), Ok(()));
-        assert!(msgs.is_empty());
-        assert!(outbox.desynced);
-        assert_eq!(drain(&client).len(), 2, "the queue held two");
-        // room again: the next delivery resyncs before anything else
-        let mut msgs = vec![ServerMsg::EntityDelta(vec![entity("light.b", "off")])];
-        assert_eq!(outbox.deliver(&server, &mut msgs, &core), Ok(()));
-        assert!(!outbox.desynced);
-        let got = drain(&client);
-        assert!(
-            matches!(&got[..], [ServerMsg::ConnectionState(ConnectionState::Connected), ServerMsg::Snapshot { entities }] if entities.len() == 2),
-            "{got:?}"
-        );
-        // the delta behind the resync waits for the next round (the queue holds 2)
-        assert!(!outbox.desynced);
-    }
-
-    #[test]
-    fn closed_ui_is_reported() {
-        let core = Core::new();
-        let (server, client) = in_proc_pair(Arc::new(NoWake), Arc::new(NoWake), 2);
-        drop(client);
-        let mut outbox = Outbox::default();
-        let mut msgs = vec![ServerMsg::ConnectionState(ConnectionState::Connecting)];
-        assert_eq!(outbox.deliver(&server, &mut msgs, &core), Err(UiGone));
     }
 }

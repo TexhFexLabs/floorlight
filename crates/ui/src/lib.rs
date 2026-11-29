@@ -6,6 +6,7 @@ pub mod gesture;
 pub mod hud;
 pub mod i18n;
 pub mod panel;
+pub mod panels;
 
 pub use devices::{DeviceKind, DeviceRegistry, PanelCtx};
 pub use fluent_bundle::FluentArgs;

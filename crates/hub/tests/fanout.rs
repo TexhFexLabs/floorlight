@@ -1,0 +1,473 @@
+//! The sans-io session router: role checks, id remapping, broadcast vs. reply, resync.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use floorlight_core::{ClientEnd, Core, HaEvents, SendError, Upstream, Waker, in_proc_pair};
+use floorlight_hub::fanout::{
+    AdminRequest, Fanout, Lane, Outlet, Routed, SESSION_QUEUE, SessionId,
+};
+use floorlight_protocol::{
+    ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, DeviceId, EntityDiff,
+    EntityRef, EntityState, PROTOCOL_VERSION, Role, ServerMsg, SourceId,
+};
+
+/// A bounded test outlet the test can read from.
+#[derive(Clone)]
+struct Queue {
+    q: Rc<RefCell<VecDeque<ServerMsg>>>,
+    cap: usize,
+}
+
+impl Queue {
+    fn new(cap: usize) -> Self {
+        Self {
+            q: Rc::default(),
+            cap,
+        }
+    }
+
+    fn drain(&self) -> Vec<ServerMsg> {
+        self.q.borrow_mut().drain(..).collect()
+    }
+}
+
+impl Outlet for Queue {
+    fn try_send(&mut self, msg: ServerMsg) -> Result<(), SendError> {
+        let mut q = self.q.borrow_mut();
+        if q.len() >= self.cap {
+            return Err(SendError::Full);
+        }
+        q.push_back(msg);
+        Ok(())
+    }
+}
+
+struct NoWake;
+impl Waker for NoWake {
+    fn wake(&self) {}
+}
+
+fn r(id: &str) -> EntityRef {
+    EntityRef::new(SourceId(0), id)
+}
+
+fn add(id: &str, s: &str) -> EntityDiff {
+    EntityDiff::Add {
+        id: r(id),
+        state: EntityState {
+            state: s.into(),
+            attributes: vec![],
+            last_changed: 0.0,
+            last_updated: 0.0,
+        },
+    }
+}
+
+fn change(id: &str, s: &str) -> ServerMsg {
+    ServerMsg::EntityDelta(vec![EntityDiff::Change {
+        id: r(id),
+        state: Some(s.into()),
+        set_attrs: vec![],
+        remove_attrs: vec![],
+        last_changed: None,
+        last_updated: None,
+    }])
+}
+
+fn connected_core() -> Core {
+    let mut core = Core::new();
+    let diffs = [add("light.a", "off"), add("light.b", "on")];
+    core.on_ha(
+        HaEvents {
+            diffs: &diffs,
+            snapshot_complete: true,
+            results: &[],
+            state: Some(ConnectionState::Connected),
+        },
+        &mut Vec::new(),
+    );
+    core
+}
+
+fn hello() -> ClientMsg {
+    ClientMsg::Hello {
+        version: PROTOCOL_VERSION,
+    }
+}
+
+fn toggle(id: u32) -> ClientMsg {
+    ClientMsg::Command {
+        id: CommandId(id),
+        cmd: Command::CallService {
+            domain: "light".into(),
+            service: "toggle".into(),
+            target: r("light.a"),
+            data: vec![],
+            optimistic: None,
+        },
+    }
+}
+
+/// A greeted remote session; its welcome messages are drained.
+fn remote(f: &mut Fanout, core: &mut Core, role: Role, cap: usize) -> (SessionId, Queue) {
+    let q = Queue::new(cap);
+    let s = f.open(role, Lane::Remote(Box::new(q.clone())));
+    assert_eq!(f.on_client(core, s, hello()), None);
+    q.drain();
+    (s, q)
+}
+
+fn upstream_id(u: Option<Routed>) -> CommandId {
+    match u {
+        Some(Routed::Upstream(Upstream::Command(id, _))) => id,
+        other => panic!("expected a command upstream, got {other:?}"),
+    }
+}
+
+#[test]
+fn hello_is_answered_with_welcome_before_snapshot() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    f.set_house(7, "(house)");
+    let q = Queue::new(16);
+    let s = f.open(Role::Viewer, Lane::Remote(Box::new(q.clone())));
+    f.on_client(&mut core, s, hello());
+    let got = q.drain();
+    assert!(
+        matches!(
+            &got[..],
+            [
+                ServerMsg::Hello { error: None, .. },
+                ServerMsg::Welcome {
+                    role: Role::Viewer,
+                    house_rev: 7
+                },
+                ServerMsg::House { rev: 7, .. },
+                ServerMsg::ConnectionState(ConnectionState::Connected),
+                ServerMsg::Snapshot { entities },
+            ] if entities.len() == 2
+        ),
+        "{got:?}"
+    );
+}
+
+/// Review focus 2: two clients use the same `CommandId`.
+#[test]
+fn results_go_to_their_sender() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let (a, qa) = remote(&mut f, &mut core, Role::Controller, 16);
+    let (b, qb) = remote(&mut f, &mut core, Role::Controller, 16);
+    let ga = upstream_id(f.on_client(&mut core, a, toggle(1)));
+    let gb = upstream_id(f.on_client(&mut core, b, toggle(1)));
+    assert_ne!(ga, gb, "the hub gives each command its own upstream id");
+    let err = CommandOutcome::Err {
+        code: "home_assistant_error".into(),
+        message: "nope".into(),
+    };
+    let mut msgs = vec![
+        ServerMsg::CommandResult {
+            id: gb,
+            outcome: err.clone(),
+        },
+        ServerMsg::CommandResult {
+            id: ga,
+            outcome: CommandOutcome::Ok,
+        },
+    ];
+    f.deliver(&core, &mut msgs);
+    assert!(msgs.is_empty());
+    assert_eq!(
+        qa.drain(),
+        [ServerMsg::CommandResult {
+            id: CommandId(1),
+            outcome: CommandOutcome::Ok
+        }]
+    );
+    assert_eq!(
+        qb.drain(),
+        [ServerMsg::CommandResult {
+            id: CommandId(1),
+            outcome: err
+        }]
+    );
+}
+
+#[test]
+fn entity_list_requests_are_remapped_too() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let (a, qa) = remote(&mut f, &mut core, Role::Admin, 16);
+    let (b, qb) = remote(&mut f, &mut core, Role::Admin, 16);
+    let Some(Routed::Upstream(Upstream::ListEntities(ra))) =
+        f.on_client(&mut core, a, ClientMsg::ListEntities { req: 1 })
+    else {
+        panic!()
+    };
+    let Some(Routed::Upstream(Upstream::ListEntities(rb))) =
+        f.on_client(&mut core, b, ClientMsg::ListEntities { req: 1 })
+    else {
+        panic!()
+    };
+    assert_ne!(ra, rb);
+    let mut msgs = Vec::new();
+    core.on_entity_list(rb, Ok(vec![]), &mut msgs);
+    f.deliver(&core, &mut msgs);
+    assert!(qa.drain().is_empty());
+    assert!(matches!(
+        &qb.drain()[..],
+        [ServerMsg::EntityList { req: 1, .. }]
+    ));
+}
+
+#[test]
+fn deltas_reach_every_session() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let (_, qa) = remote(&mut f, &mut core, Role::Viewer, 16);
+    let (_, qb) = remote(&mut f, &mut core, Role::Controller, 16);
+    let mut msgs = vec![change("light.a", "on")];
+    f.deliver(&core, &mut msgs);
+    assert_eq!(qa.drain(), [change("light.a", "on")]);
+    assert_eq!(qb.drain(), [change("light.a", "on")]);
+}
+
+#[test]
+fn sessions_get_nothing_before_their_hello() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let q = Queue::new(16);
+    let s = f.open(Role::Controller, Lane::Remote(Box::new(q.clone())));
+    f.deliver(&core, &mut vec![change("light.a", "on")]);
+    assert!(q.drain().is_empty());
+    assert_eq!(f.on_client(&mut core, s, toggle(1)), None, "no hello yet");
+}
+
+#[test]
+fn viewer_cannot_command() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let (v, q) = remote(&mut f, &mut core, Role::Viewer, 16);
+    assert_eq!(f.on_client(&mut core, v, toggle(3)), None);
+    let got = q.drain();
+    assert!(
+        matches!(
+            &got[..],
+            [ServerMsg::CommandResult {
+                id: CommandId(3),
+                outcome: CommandOutcome::Err { code, .. }
+            }] if &**code == "forbidden"
+        ),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn controller_cannot_list_entities_or_save() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let (c, _q) = remote(&mut f, &mut core, Role::Controller, 16);
+    assert_eq!(
+        f.on_client(&mut core, c, ClientMsg::ListEntities { req: 1 }),
+        None
+    );
+    assert_eq!(
+        f.on_client(
+            &mut core,
+            c,
+            ClientMsg::SaveHouse {
+                base_revision: 1,
+                doc: "".into()
+            }
+        ),
+        None
+    );
+}
+
+#[test]
+fn local_lane_is_admin() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let (server, client): (_, ClientEnd) = in_proc_pair(Arc::new(NoWake), Arc::new(NoWake), 64);
+    // whatever is asked for, the in-process UI is the owner's own screen
+    let s = f.open(Role::Viewer, Lane::Local(server));
+    assert!(f.has_local());
+    f.on_client(&mut core, s, hello());
+    let got: Vec<ServerMsg> = std::iter::from_fn(|| client.try_recv()).collect();
+    assert!(
+        got.contains(&ServerMsg::Welcome {
+            role: Role::Admin,
+            house_rev: 0
+        }),
+        "{got:?}"
+    );
+    assert!(matches!(
+        f.on_client(&mut core, s, ClientMsg::ListEntities { req: 1 }),
+        Some(Routed::Upstream(Upstream::ListEntities(_)))
+    ));
+    client.send(toggle(9)).unwrap();
+    assert_eq!(f.recv_local(), Some((s, toggle(9))));
+    assert_eq!(f.recv_local(), None);
+    drop(client);
+    f.deliver(&core, &mut vec![change("light.a", "on")]);
+    assert!(!f.has_local(), "a gone UI closes its session");
+}
+
+/// Review focus 4: a stalled client never holds up the others and resyncs later.
+#[test]
+fn full_queue_resyncs() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let (slow, qs) = remote(&mut f, &mut core, Role::Viewer, SESSION_QUEUE);
+    let (_, qf) = remote(&mut f, &mut core, Role::Viewer, 1024);
+    let mut msgs: Vec<ServerMsg> = (0..300).map(|_| change("light.a", "on")).collect();
+    f.deliver(&core, &mut msgs);
+    assert!(f.is_desynced(slow));
+    assert_eq!(qf.drain().len(), 300, "the fast session got everything");
+    assert_eq!(qs.drain().len(), SESSION_QUEUE);
+    // drained: the next round resyncs first, and the covered delta is not repeated
+    f.resync(&core);
+    assert!(!f.is_desynced(slow));
+    let got = qs.drain();
+    assert!(
+        matches!(
+            &got[..],
+            [
+                ServerMsg::ConnectionState(ConnectionState::Connected),
+                ServerMsg::Snapshot { entities }
+            ] if entities.len() == 2
+        ),
+        "{got:?}"
+    );
+    f.deliver(&core, &mut vec![change("light.b", "off")]);
+    assert_eq!(qs.drain(), [change("light.b", "off")]);
+}
+
+#[test]
+fn version_mismatch_closes() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let q = Queue::new(16);
+    let s = f.open(Role::Admin, Lane::Remote(Box::new(q.clone())));
+    assert_eq!(
+        f.on_client(&mut core, s, ClientMsg::Hello { version: 2 }),
+        None
+    );
+    let got = q.drain();
+    assert!(
+        matches!(&got[..], [ServerMsg::Hello { error: Some(_), .. }]),
+        "{got:?}"
+    );
+    assert!(!f.is_open(s));
+    assert_eq!(f.on_client(&mut core, s, hello()), None);
+    assert!(q.drain().is_empty(), "a closed session gets nothing more");
+}
+
+#[test]
+fn closing_drops_pending_results() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let (a, qa) = remote(&mut f, &mut core, Role::Controller, 16);
+    let g = upstream_id(f.on_client(&mut core, a, toggle(1)));
+    f.close(a);
+    assert!(!f.is_open(a));
+    f.deliver(
+        &core,
+        &mut vec![ServerMsg::CommandResult {
+            id: g,
+            outcome: CommandOutcome::Ok,
+        }],
+    );
+    assert!(qa.drain().is_empty());
+}
+
+#[test]
+fn device_requests_go_to_the_host_for_admins_only() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let (a, _) = remote(&mut f, &mut core, Role::Admin, 16);
+    let (c, _) = remote(&mut f, &mut core, Role::Controller, 16);
+    assert_eq!(
+        f.on_client(&mut core, a, ClientMsg::IssueCode { role: Role::Viewer }),
+        Some(Routed::Admin(a, AdminRequest::IssueCode(Role::Viewer)))
+    );
+    assert_eq!(
+        f.on_client(&mut core, a, ClientMsg::RevokeDevice { id: DeviceId(4) }),
+        Some(Routed::Admin(a, AdminRequest::RevokeDevice(DeviceId(4))))
+    );
+    assert_eq!(f.on_client(&mut core, c, ClientMsg::ListDevices), None);
+}
+
+#[test]
+fn revoking_closes_the_device_sessions() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let (a, _) = remote(&mut f, &mut core, Role::Viewer, 16);
+    let (b, _) = remote(&mut f, &mut core, Role::Viewer, 16);
+    f.bind_device(a, DeviceId(1));
+    f.bind_device(b, DeviceId(2));
+    f.close_device(DeviceId(1));
+    assert!(!f.is_open(a));
+    assert!(f.is_open(b));
+}
+
+/// P3.1.4: a save goes to the house host; a new revision reaches everyone else.
+#[test]
+fn house_saves_are_routed_and_broadcast() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    f.set_house(1, "v1");
+    let (a, qa) = remote(&mut f, &mut core, Role::Admin, 16);
+    let (b, qb) = remote(&mut f, &mut core, Role::Viewer, 16);
+    assert_eq!(
+        f.on_client(
+            &mut core,
+            a,
+            ClientMsg::SaveHouse {
+                base_revision: 1,
+                doc: "v2".into()
+            }
+        ),
+        Some(Routed::SaveHouse {
+            session: a,
+            base: 1,
+            doc: "v2".into()
+        })
+    );
+    assert_eq!(
+        f.on_client(
+            &mut core,
+            b,
+            ClientMsg::SaveHouse {
+                base_revision: 1,
+                doc: "x".into()
+            }
+        ),
+        None,
+        "viewers cannot save"
+    );
+    f.house_saved(a, 2, "v2", &core);
+    assert!(qa.drain().is_empty(), "the saver already has its document");
+    assert_eq!(
+        qb.drain(),
+        [
+            ServerMsg::HouseRevision { rev: 2 },
+            ServerMsg::House {
+                rev: 2,
+                doc: "v2".into()
+            }
+        ]
+    );
+    // any role may ask for the current house
+    assert_eq!(f.on_client(&mut core, b, ClientMsg::GetHouse), None);
+    assert_eq!(
+        qb.drain(),
+        [ServerMsg::House {
+            rev: 2,
+            doc: "v2".into()
+        }]
+    );
+}

@@ -338,7 +338,7 @@ client:      UI replica ⇄ (WebSocket) ⇄ remote Hub ⇄ Core ⇄ HA
   - On first start the hub prints a one-time **admin** pairing code to its log and CLI. `floorlight hub pair --role <role>` issues more codes.
   - HA credentials can be entered from a native client, a browser on localhost, or a browser over HTTPS. A browser over plain HTTP cannot submit credentials and shows a hint instead.
   - Importing a bundle (`floorlight import`) also works.
-- **Native transport [C]:** the hub generates a self-signed certificate. Native clients pin it during pairing (the pairing code confirms the fingerprint), so native ↔ hub traffic is always encrypted.
+- **Native transport [C]:** the hub generates a self-signed certificate. Native clients pin it during pairing (the user compares the fingerprint, and the pairing code binds the pairing to it; ADR 0037), so native ↔ hub traffic is always encrypted.
 - **Editing rights [C]:** house edits require `admin`. The touch-editor PIN is an extra local lock, so a wall kiosk that may edit is paired as `admin` and protected by a PIN.
 - **TLS for web:** optional (certificate and key files). **Without HTTPS, browsers disable WebGPU and PWA install**, so the web client falls back to WebGL2. The documented recommendation is a reverse proxy or Tailscale HTTPS for full speed.
 - **Internet access:** through a VPN or reverse proxy only, which is documented. The hub is never meant to face the internet directly.

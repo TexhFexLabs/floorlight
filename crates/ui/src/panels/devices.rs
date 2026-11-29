@@ -1,0 +1,244 @@
+//! The paired devices (P3.1.2): list, revoke with confirmation, and new pairing codes.
+//! Admin only. The panel reads what the hub sent (`ServerMsg::Devices`, `PairCode`) and
+//! returns what the user asked for; the host turns it into a `ClientMsg`.
+
+use floorlight_protocol::{DeviceId, DeviceInfo, Role};
+
+use crate::{FluentArgs, I18n};
+
+/// What the user asked for this frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DevicesAction {
+    Refresh,
+    Revoke(DeviceId),
+    IssueCode(Role),
+}
+
+/// A pairing code to show large.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShownCode {
+    pub code: Box<str>,
+    pub role: Role,
+    /// Unix milliseconds.
+    pub expires_ms: u64,
+    /// The hub certificate, for native clients to compare (ADR 0037).
+    pub fingerprint: Option<[u8; 32]>,
+}
+
+#[derive(Debug, Default)]
+pub struct DevicesPanel {
+    pub open: bool,
+    /// A revoke waiting for its confirmation.
+    confirm: Option<DeviceId>,
+}
+
+/// The role's label key.
+pub fn role_key(role: Role) -> &'static str {
+    match role {
+        Role::Viewer => "role-viewer",
+        Role::Controller => "role-controller",
+        Role::Admin => "role-admin",
+    }
+}
+
+/// "just now", "5 min ago", "3 h ago", "2 days ago".
+pub fn ago(i18n: &I18n, now_ms: u64, then_ms: u64) -> String {
+    let min = now_ms.saturating_sub(then_ms) / 60_000;
+    let (key, n) = match min {
+        0 => ("devices-just-now", 0),
+        1..=59 => ("devices-min-ago", min),
+        60..=2879 => ("devices-h-ago", min / 60),
+        _ => ("devices-days-ago", min / 1440),
+    };
+    let mut args = FluentArgs::new();
+    args.set("n", n);
+    i18n.t_args(key, Some(&args)).into_owned()
+}
+
+/// The fingerprint as `AB12 CD34 …` in two lines of eight groups (ADR 0037).
+pub fn fingerprint_lines(fp: &[u8; 32]) -> String {
+    let groups: Vec<String> = fp
+        .chunks(2)
+        .map(|c| format!("{:02X}{:02X}", c[0], c[1]))
+        .collect();
+    format!("{}\n{}", groups[..8].join(" "), groups[8..].join(" "))
+}
+
+/// "123 456": a 6-digit code in two groups.
+pub fn group_code(code: &str) -> String {
+    if code.len() == 6 && code.is_ascii() {
+        format!("{} {}", &code[..3], &code[3..])
+    } else {
+        code.to_string()
+    }
+}
+
+impl DevicesPanel {
+    /// Opens the panel; the caller fetches the list (`Refresh`).
+    pub fn open(&mut self) -> DevicesAction {
+        self.open = true;
+        self.confirm = None;
+        DevicesAction::Refresh
+    }
+
+    pub fn ask_revoke(&mut self, id: DeviceId) {
+        self.confirm = Some(id);
+    }
+
+    /// Confirms the pending revoke.
+    pub fn confirm_revoke(&mut self) -> Option<DevicesAction> {
+        self.confirm.take().map(DevicesAction::Revoke)
+    }
+
+    pub fn cancel_revoke(&mut self) {
+        self.confirm = None;
+    }
+
+    pub fn confirming(&self) -> Option<DeviceId> {
+        self.confirm
+    }
+
+    /// Draws the window. `now_ms` is Unix time (for "last seen" and the code's validity).
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        i18n: &I18n,
+        devices: Option<&[DeviceInfo]>,
+        code: Option<&ShownCode>,
+        now_ms: u64,
+    ) -> Option<DevicesAction> {
+        if !self.open {
+            return None;
+        }
+        let mut action = None;
+        let mut open = true;
+        egui::Window::new(i18n.t("devices-title"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                match devices {
+                    None => {
+                        ui.label(i18n.t("devices-loading"));
+                    }
+                    Some([]) => {
+                        ui.label(i18n.t("devices-none"));
+                    }
+                    Some(list) => {
+                        egui::Grid::new("devices-grid")
+                            .striped(true)
+                            .show(ui, |ui| {
+                                for d in list {
+                                    ui.label(&*d.name);
+                                    ui.label(i18n.t(role_key(d.role)));
+                                    ui.weak(ago(i18n, now_ms, d.last_seen_ms));
+                                    if self.confirm == Some(d.id) {
+                                        if ui.button(i18n.t("devices-revoke-confirm")).clicked() {
+                                            action = self.confirm_revoke();
+                                        }
+                                        if ui.button(i18n.t("editor-cancel")).clicked() {
+                                            self.cancel_revoke();
+                                        }
+                                    } else if ui.button(i18n.t("devices-revoke")).clicked() {
+                                        self.ask_revoke(d.id);
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                    }
+                }
+                ui.separator();
+                ui.label(i18n.t("devices-new-code"));
+                ui.horizontal(|ui| {
+                    for role in [Role::Viewer, Role::Controller, Role::Admin] {
+                        if ui.button(i18n.t(role_key(role))).clicked() {
+                            action = Some(DevicesAction::IssueCode(role));
+                        }
+                    }
+                });
+                if let Some(c) = code.filter(|c| c.expires_ms > now_ms) {
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new(group_code(&c.code))
+                            .size(40.0)
+                            .monospace()
+                            .strong(),
+                    );
+                    let mut args = FluentArgs::new();
+                    args.set("role", i18n.t(role_key(c.role)).into_owned());
+                    args.set("min", c.expires_ms.saturating_sub(now_ms).div_ceil(60_000));
+                    ui.label(i18n.t_args("devices-code-valid", Some(&args)));
+                    if let Some(fp) = &c.fingerprint {
+                        ui.label(i18n.t("devices-fingerprint"));
+                        ui.monospace(fingerprint_lines(fp));
+                    }
+                }
+            });
+        if !open {
+            self.open = false;
+            self.confirm = None;
+        }
+        action
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn revoke_needs_a_confirmation() {
+        let mut p = DevicesPanel::default();
+        assert_eq!(p.open(), DevicesAction::Refresh);
+        assert_eq!(p.confirm_revoke(), None, "nothing asked yet");
+        p.ask_revoke(DeviceId(3));
+        assert_eq!(p.confirming(), Some(DeviceId(3)));
+        p.cancel_revoke();
+        assert_eq!(p.confirm_revoke(), None);
+        p.ask_revoke(DeviceId(4));
+        assert_eq!(p.confirm_revoke(), Some(DevicesAction::Revoke(DeviceId(4))));
+        assert_eq!(p.confirming(), None);
+    }
+
+    #[test]
+    fn labels() {
+        let i18n = I18n::new("en");
+        assert_eq!(ago(&i18n, 100_000, 90_000), "just now");
+        assert!(ago(&i18n, 10 * 60_000, 0).contains('1'));
+        assert!(ago(&i18n, 3 * 3_600_000, 0).contains('3'));
+        assert!(ago(&i18n, 5 * 86_400_000, 0).contains('5'));
+        assert_eq!(group_code("012345"), "012 345");
+        assert_eq!(group_code("12"), "12");
+        let fp = fingerprint_lines(&[0xab; 32]);
+        assert_eq!(fp.lines().count(), 2);
+        assert!(fp.starts_with("ABAB ABAB "));
+    }
+
+    #[test]
+    fn window_runs_headless() {
+        let ctx = egui::Context::default();
+        let i18n = I18n::new("de");
+        let mut p = DevicesPanel::default();
+        p.open();
+        let list = [DeviceInfo {
+            id: DeviceId(1),
+            name: "Mac".into(),
+            role: Role::Admin,
+            paired_ms: 0,
+            last_seen_ms: 0,
+        }];
+        let code = ShownCode {
+            code: "123456".into(),
+            role: Role::Viewer,
+            expires_ms: 300_000,
+            fingerprint: Some([0xab; 32]),
+        };
+        let mut out = ctx.run_ui(egui::RawInput::default(), |root| {
+            assert_eq!(p.show(root.ctx(), &i18n, Some(&list), Some(&code), 1), None);
+        });
+        // no GPU here: the font atlas upload is dropped on purpose
+        out.textures_delta.clear();
+        assert!(p.open);
+    }
+}

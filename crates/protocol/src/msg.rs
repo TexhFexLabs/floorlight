@@ -57,7 +57,99 @@ pub enum ConnectionState {
     Disconnected,
 }
 
+/// What a session may do on the hub. Ordered: `Viewer < Controller < Admin`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+pub enum Role {
+    /// Sees the house and its state; sends no commands.
+    Viewer,
+    /// Plus commands (switching lights, opening covers…).
+    Controller,
+    /// Plus house edits, settings, devices and credentials.
+    Admin,
+}
+
+/// What became of a `SaveHouse`.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum SaveOutcome {
+    /// Stored as revision `rev`.
+    Saved { rev: u64 },
+    /// Someone else saved first; the house is now at `current`.
+    Conflict { current: u64 },
+    /// The document is not a valid house.
+    Invalid { message: Box<str> },
+    /// The core host could not write it (disk, permissions).
+    Failed { message: Box<str> },
+}
+
+/// A secret on the wire (the HA token in `SetHaCredentials`). Its `Debug` never prints it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(pub Box<str>);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(…)")
+    }
+}
+
+/// Hub-wide settings as admins see and edit them: `hub.toml` without the paths that never
+/// leave the hub, and never the HA token (only whether one is stored).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct HubSettings {
+    pub ha_url: Option<Box<str>>,
+    pub theme: Option<Box<str>>,
+    /// Takes effect after a restart.
+    pub port: u16,
+    /// Serve the web client.
+    pub web: bool,
+    /// Read-only: a Home Assistant token is stored on the core host.
+    pub has_token: bool,
+    /// Read-only: this connection may send `SetHaCredentials` (TLS, or the hub machine
+    /// itself). Plain HTTP from elsewhere may not; the UI shows a hint (ADR 0009).
+    pub credentials_allowed: bool,
+}
+
+/// A paired device on the hub.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct DeviceId(pub u32);
+
+/// A paired device as admins see it. Never carries its token.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct DeviceInfo {
+    pub id: DeviceId,
+    pub name: Box<str>,
+    pub role: Role,
+    /// Unix milliseconds.
+    pub paired_ms: u64,
+    /// Unix milliseconds of the last authenticated connection.
+    pub last_seen_ms: u64,
+}
+
+/// `POST /pair` body (postcard) from a native client.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct PairRequest {
+    /// The 6-digit pairing code.
+    pub code: Box<str>,
+    /// A name for the device list ("Kitchen panel").
+    pub name: Box<str>,
+    /// `HMAC-SHA256(key = code, msg = the certificate fingerprint the client saw)`;
+    /// native clients only (ADR 0037).
+    pub fp_proof: Option<[u8; 32]>,
+}
+
+/// `POST /pair` answer (postcard).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct PairResponse {
+    /// The device token (64 hex characters); the hub keeps only its SHA-256.
+    pub token: Box<str>,
+    pub role: Role,
+    pub device: DeviceId,
+}
+
 /// Core/hub → client.
+///
+/// The layout of `Hello` is frozen (variant 0, fields unchanged) so that a version
+/// mismatch stays decodable by every peer. New information goes into new variants.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum ServerMsg {
     Hello {
@@ -83,6 +175,41 @@ pub enum ServerMsg {
         source: ListSource,
         entities: Vec<EntityInfo>,
     },
+    /// Sent after a successful `Hello` and before the first `Snapshot`.
+    Welcome {
+        role: Role,
+        house_rev: u64,
+    },
+    /// The current house document (RON), after `Welcome`, on `GetHouse` and on every new
+    /// revision saved by another session.
+    House {
+        rev: u64,
+        doc: Box<str>,
+    },
+    /// The answer to this session's `SaveHouse`.
+    SaveResult {
+        base_revision: u64,
+        outcome: SaveOutcome,
+    },
+    /// The answer to `GetHubSettings` and `SetHubSettings` (admin).
+    HubSettings(HubSettings),
+    /// The answer to `SetHaCredentials`. `error` is a short code
+    /// (`insecure-transport`, `invalid-url`, `write-failed`).
+    CredentialsResult {
+        ok: bool,
+        error: Option<Box<str>>,
+    },
+    /// The answer to `ClientMsg::ListDevices` and `RevokeDevice` (admin).
+    Devices(Vec<DeviceInfo>),
+    /// A new pairing code (admin, `ClientMsg::IssueCode`).
+    PairCode {
+        code: Box<str>,
+        role: Role,
+        /// Unix milliseconds.
+        expires_ms: u64,
+        /// The hub certificate's SHA-256, shown next to the code (ADR 0037).
+        fingerprint: Option<[u8; 32]>,
+    },
 }
 
 /// Where an entity list came from.
@@ -104,7 +231,7 @@ pub struct EntityInfo {
     pub device: Option<Box<str>>,
 }
 
-/// Client → core/hub.
+/// Client → core/hub. `Hello` is frozen like [`ServerMsg::Hello`].
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum ClientMsg {
     Hello {
@@ -121,6 +248,28 @@ pub enum ClientMsg {
     /// Asks for every entity (registry first, state list as the fallback).
     ListEntities {
         req: u32,
+    },
+    /// Any role: the current house document.
+    GetHouse,
+    /// Admin: the hub-wide settings.
+    GetHubSettings,
+    /// Admin: changes the hub-wide settings (`has_token` is ignored).
+    SetHubSettings(HubSettings),
+    /// Admin: the HA URL and long-lived token, written to `credentials.toml` on the core
+    /// host; the HA connection restarts. Refused over plain HTTP from other machines.
+    SetHaCredentials {
+        url: Box<str>,
+        token: Secret,
+    },
+    /// Admin: the paired devices.
+    ListDevices,
+    /// Admin: revokes a device; its open sessions are closed at once.
+    RevokeDevice {
+        id: DeviceId,
+    },
+    /// Admin: a new pairing code for a device with `role`.
+    IssueCode {
+        role: Role,
     },
 }
 
@@ -237,6 +386,59 @@ mod tests {
             ServerMsg::ConnectionState(ConnectionState::AuthFailed),
             ServerMsg::ConnectionState(ConnectionState::Disconnected),
             ServerMsg::HouseRevision { rev: u64::MAX },
+            ServerMsg::Welcome {
+                role: Role::Controller,
+                house_rev: 3,
+            },
+            ServerMsg::House {
+                rev: 2,
+                doc: "(schema: 1)".into(),
+            },
+            ServerMsg::SaveResult {
+                base_revision: 1,
+                outcome: SaveOutcome::Saved { rev: 2 },
+            },
+            ServerMsg::SaveResult {
+                base_revision: 1,
+                outcome: SaveOutcome::Conflict { current: 3 },
+            },
+            ServerMsg::SaveResult {
+                base_revision: 1,
+                outcome: SaveOutcome::Invalid {
+                    message: "bad".into(),
+                },
+            },
+            ServerMsg::SaveResult {
+                base_revision: 1,
+                outcome: SaveOutcome::Failed {
+                    message: "disk".into(),
+                },
+            },
+            ServerMsg::HubSettings(HubSettings {
+                ha_url: Some("ws://ha:8123/api/websocket".into()),
+                theme: None,
+                port: 7420,
+                web: true,
+                has_token: true,
+                credentials_allowed: false,
+            }),
+            ServerMsg::CredentialsResult {
+                ok: false,
+                error: Some("insecure-transport".into()),
+            },
+            ServerMsg::Devices(vec![DeviceInfo {
+                id: DeviceId(2),
+                name: "Kitchen".into(),
+                role: Role::Viewer,
+                paired_ms: 1,
+                last_seen_ms: 2,
+            }]),
+            ServerMsg::PairCode {
+                code: "012345".into(),
+                role: Role::Admin,
+                expires_ms: 9,
+                fingerprint: Some([1; 32]),
+            },
         ]
     }
 
@@ -252,6 +454,25 @@ mod tests {
             ClientMsg::SaveHouse {
                 base_revision: 4,
                 doc: "(schema: 1)".into(),
+            },
+            ClientMsg::GetHouse,
+            ClientMsg::GetHubSettings,
+            ClientMsg::SetHubSettings(HubSettings {
+                ha_url: None,
+                theme: Some("dark".into()),
+                port: 1,
+                web: false,
+                has_token: false,
+                credentials_allowed: true,
+            }),
+            ClientMsg::SetHaCredentials {
+                url: "wss://ha/api/websocket".into(),
+                token: Secret("t".into()),
+            },
+            ClientMsg::ListDevices,
+            ClientMsg::RevokeDevice { id: DeviceId(3) },
+            ClientMsg::IssueCode {
+                role: Role::Controller,
             },
         ]
     }
@@ -269,9 +490,52 @@ mod tests {
     }
 
     #[test]
+    fn secrets_are_not_printed() {
+        let m = ClientMsg::SetHaCredentials {
+            url: "ws://ha".into(),
+            token: Secret("tok-SENTINEL".into()),
+        };
+        assert!(!format!("{m:?}").contains("SENTINEL"));
+    }
+
+    #[test]
+    fn pairing_bodies_roundtrip() {
+        let req = PairRequest {
+            code: "123456".into(),
+            name: "Mac".into(),
+            fp_proof: Some([7; 32]),
+        };
+        assert_eq!(decode::<PairRequest>(&encode(&req)).unwrap(), req);
+        let res = PairResponse {
+            token: "ab".repeat(32).into(),
+            role: Role::Admin,
+            device: DeviceId(1),
+        };
+        assert_eq!(decode::<PairResponse>(&encode(&res)).unwrap(), res);
+    }
+
+    #[test]
     fn garbage_is_a_decode_error() {
         assert!(decode::<ServerMsg>(&[0xff, 0xff, 0xff]).is_err());
         assert!(decode::<ClientMsg>(&[]).is_err());
+    }
+
+    /// D4: the version handshake must stay decodable by every past and future peer.
+    #[test]
+    fn hello_layout_is_frozen() {
+        assert_eq!(
+            encode(&ServerMsg::Hello {
+                version: 1,
+                error: None
+            }),
+            [0, 1, 0]
+        );
+        assert_eq!(encode(&ClientMsg::Hello { version: 1 }), [0, 1]);
+    }
+
+    #[test]
+    fn roles_are_ordered() {
+        assert!(Role::Viewer < Role::Controller && Role::Controller < Role::Admin);
     }
 
     #[test]

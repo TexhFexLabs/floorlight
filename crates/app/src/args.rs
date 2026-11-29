@@ -12,13 +12,34 @@ pub enum BenchScenario {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Role {
-    /// App and core in one process (the only role in phase 1).
+    /// App and core in one process, no listener (ADR 0004).
     #[default]
     Standalone,
+    /// Core plus hub server, no window (a headless hub).
+    Hub,
+    /// Core, hub server and the local UI in one process.
+    HubApp,
+}
+
+impl Role {
+    /// `true` if this role runs the hub server.
+    pub fn serves(self) -> bool {
+        matches!(self, Self::Hub | Self::HubApp)
+    }
+}
+
+/// A one-shot command instead of the app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Cli {
+    /// `floorlight hub pair --role <role>`: ask the running hub for a pairing code.
+    HubPair { role: floorlight_protocol::Role },
+    /// `floorlight import <file> [--with-secrets]`: a house or bundle, without a window.
+    Import { file: PathBuf, with_secrets: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Args {
+    pub cli: Option<Cli>,
     pub house: Option<PathBuf>,
     pub bench: Option<BenchScenario>,
     pub role: Role,
@@ -33,6 +54,8 @@ pub struct Args {
     pub import: Option<PathBuf>,
     /// Kiosk mode: imports use the in-app browser on `/media` (P6.3.2 extends it).
     pub kiosk: bool,
+    /// The hub port (`hub`, `hub+app`); default 7420.
+    pub port: Option<u16>,
 }
 
 /// `ws://` or `wss://`, the only schemes the HA WebSocket API uses.
@@ -47,8 +70,10 @@ pub fn validate_ha_url(url: &str) -> Result<(), String> {
 }
 
 pub const USAGE: &str = "usage: floorlight [--house <file.ron>] [--ha-url <ws(s)://host:port/api/websocket>] \
-[--role standalone] [--bench idle|orbit|toggle|startup] [--size <W>x<H>] [--ca-file <ca.pem>] \
-[--touch-editor] [--import <file.sh3>] [--kiosk]";
+[--role standalone|hub|hub+app] [--port <n>] [--bench idle|orbit|toggle|startup] [--size <W>x<H>] [--ca-file <ca.pem>] \
+[--touch-editor] [--import <file.sh3>] [--kiosk]
+       floorlight hub pair --role viewer|controller|admin [--port <n>]
+       floorlight import <file.ron|file.sh3|bundle.floorlight> [--with-secrets]";
 
 /// Parses `1920x1080`.
 pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
@@ -68,6 +93,32 @@ pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
 pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut args = Args::default();
     let mut it = it.peekable();
+    if it.peek().map(String::as_str) == Some("hub") {
+        it.next();
+        if it.next().as_deref() != Some("pair") {
+            return Err(format!("expected `hub pair`\n{USAGE}"));
+        }
+        return parse_hub_pair(it, args);
+    }
+    if it.peek().map(String::as_str) == Some("import") {
+        it.next();
+        let file = it
+            .next()
+            .filter(|f| !f.starts_with("--"))
+            .ok_or_else(|| format!("import needs a file\n{USAGE}"))?;
+        let mut with_secrets = false;
+        for flag in it {
+            match flag.as_str() {
+                "--with-secrets" => with_secrets = true,
+                other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
+            }
+        }
+        args.cli = Some(Cli::Import {
+            file: PathBuf::from(file),
+            with_secrets,
+        });
+        return Ok(args);
+    }
     while let Some(flag) = it.next() {
         let mut value = |name: &str| {
             it.next()
@@ -83,9 +134,11 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--role" => {
                 args.role = match value("--role")?.as_str() {
                     "standalone" => Role::Standalone,
+                    "hub" => Role::Hub,
+                    "hub+app" => Role::HubApp,
                     other => {
                         return Err(format!(
-                            "unknown role `{other}` (only `standalone` exists for now)"
+                            "unknown role `{other}` (standalone, hub or hub+app)"
                         ));
                     }
                 }
@@ -104,11 +157,42 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--touch-editor" => args.touch_editor = true,
             "--import" => args.import = Some(PathBuf::from(value("--import")?)),
             "--kiosk" => args.kiosk = true,
+            "--port" => args.port = Some(parse_port(&value("--port")?)?),
             "-h" | "--help" => return Err(USAGE.to_string()),
             other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
         }
     }
     Ok(args)
+}
+
+/// `hub pair --role <role> [--port <n>]`.
+fn parse_hub_pair(mut it: impl Iterator<Item = String>, mut args: Args) -> Result<Args, String> {
+    let mut role = None;
+    while let Some(flag) = it.next() {
+        let v = it
+            .next()
+            .ok_or_else(|| format!("{flag} needs a value\n{USAGE}"))?;
+        match flag.as_str() {
+            "--role" => {
+                role =
+                    Some(floorlight_hub::roles::parse(&v).ok_or_else(|| {
+                        format!("unknown role `{v}` (viewer, controller, admin)")
+                    })?);
+            }
+            "--port" => args.port = Some(parse_port(&v)?),
+            other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
+        }
+    }
+    let role = role.ok_or_else(|| format!("hub pair needs --role\n{USAGE}"))?;
+    args.cli = Some(Cli::HubPair { role });
+    Ok(args)
+}
+
+fn parse_port(v: &str) -> Result<u16, String> {
+    v.parse::<u16>()
+        .ok()
+        .filter(|&p| p != 0)
+        .ok_or_else(|| format!("--port must be 1–65535, got `{v}`"))
 }
 
 #[cfg(test)]
@@ -130,6 +214,53 @@ mod tests {
         assert!(a.kiosk);
         let a = parse_args(std::iter::empty()).unwrap();
         assert!(a.import.is_none() && !a.kiosk);
+    }
+
+    #[test]
+    fn import_command() {
+        let a = parse(&["import", "backup.floorlight", "--with-secrets"]).unwrap();
+        assert_eq!(
+            a.cli,
+            Some(Cli::Import {
+                file: PathBuf::from("backup.floorlight"),
+                with_secrets: true
+            })
+        );
+        let a = parse(&["import", "home.ron"]).unwrap();
+        assert!(matches!(
+            a.cli,
+            Some(Cli::Import {
+                with_secrets: false,
+                ..
+            })
+        ));
+        assert!(parse(&["import"]).is_err());
+        assert!(parse(&["import", "x.ron", "--force"]).is_err());
+    }
+
+    #[test]
+    fn hub_pair_command() {
+        use floorlight_protocol::Role as R;
+        let a = parse(&["hub", "pair", "--role", "viewer"]).unwrap();
+        assert_eq!(a.cli, Some(Cli::HubPair { role: R::Viewer }));
+        let a = parse(&["hub", "pair", "--port", "7500", "--role", "admin"]).unwrap();
+        assert_eq!(a.cli, Some(Cli::HubPair { role: R::Admin }));
+        assert_eq!(a.port, Some(7500));
+        assert!(parse(&["hub", "pair"]).is_err());
+        assert!(parse(&["hub", "pair", "--role", "root"]).is_err());
+        assert!(parse(&["hub", "list"]).is_err());
+    }
+
+    #[test]
+    fn hub_roles_and_port() {
+        let a = parse(&["--role", "hub", "--port", "7500"]).unwrap();
+        assert_eq!(a.role, Role::Hub);
+        assert_eq!(a.port, Some(7500));
+        assert!(a.role.serves());
+        let a = parse(&["--role", "hub+app"]).unwrap();
+        assert_eq!(a.role, Role::HubApp);
+        assert!(a.role.serves());
+        assert!(!Role::Standalone.serves());
     }
 
     #[test]
@@ -198,7 +329,9 @@ mod tests {
     fn rejects_bad_values() {
         assert!(parse(&["--house"]).unwrap_err().contains("needs a value"));
         assert!(parse(&["--bench", "fast"]).is_err());
-        assert!(parse(&["--role", "hub"]).is_err());
+        assert!(parse(&["--role", "server"]).is_err());
+        assert!(parse(&["--port", "0"]).is_err());
+        assert!(parse(&["--port", "70000"]).is_err());
         assert!(parse(&["--ha-url", "http://ha"]).is_err());
     }
 }

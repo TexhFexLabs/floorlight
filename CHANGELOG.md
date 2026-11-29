@@ -110,6 +110,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   kiosk mode, plus `--import <file>` and `--kiosk` (P2.4.2).
 - House file: optional `Object.device`, `Object.points` and `View.home` (schema stays 1;
   ADR 0013 addendum 1).
+- Hub server (phase 3, WP3.1): `--role hub` (headless) and `--role hub+app` serve the protocol
+  on port 7420 (`--port`); a sans-io session fan-out routes commands and results per client,
+  broadcasts state and resyncs stalled clients (P3.1.1). Pairing with 6-digit single-use codes
+  (5 min, lock after five failures), 256-bit device tokens stored as SHA-256 in
+  `hub/devices.toml`, roles viewer / controller / admin per message, a one-time admin code on
+  first start, `floorlight hub pair --role <role>`, and a devices panel with revoke (P3.1.2).
+  TLS and plain HTTP on one port with a self-signed ECDSA certificate (or your own files);
+  native clients pin its fingerprint, which is printed next to every code (P3.1.3). The core
+  host owns the house: clients save with a base revision, stale saves conflict and are
+  exported to `<house>-conflict-<unix>.ron` (P3.1.4). Hub-wide settings move to `hub.toml`
+  (old `config.toml` files are split, with a backup) and are editable by admins (P3.1.5). HA
+  credentials can be set through the hub only over TLS or on the hub machine itself, and
+  `floorlight import <file|bundle> [--with-secrets]` works without a window (P3.1.6).
 
 ### Fixed
 
@@ -155,6 +168,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fit_surface` (ADR 0035, supersedes the texture clause of ADR 0003).
 
 ### Decisions
+
+- ADR 0037: certificate pinning at pairing — the user compares the fingerprint, the code binds
+  the pairing to it (owner Q1 = A; supersedes the pinning sentence of ADR 0009 and 0033).
+- ADR 0031 addenda 9 and 10: `axum` without its `ws` feature (it would pull a second
+  tungstenite), `hyper`, `hyper-util`, `tower-service`, `rcgen`, `tokio-rustls`; `zip` in
+  `floorlight-app` for bundles.
 
 - ADR 0031 addendum 2: `futures-util` and `unic-langid` become direct dependencies (both already transitive).
 - ADR 0031 addendum 3: rustls with `ring`, tokio-tungstenite `__rustls-tls` (P1.4.4).

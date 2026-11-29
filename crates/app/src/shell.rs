@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use floorlight_core::{ClientEnd, FrameStats, StartupMarks, Waker};
 use floorlight_house::GeometryCache;
 use floorlight_house::{House, HouseGeometry};
-use floorlight_protocol::{ClientMsg, ConnectionState, PROTOCOL_VERSION};
+use floorlight_protocol::{ClientMsg, ConnectionState, PROTOCOL_VERSION, SaveOutcome};
 use floorlight_render::{
     GpuContext, GpuOptions, MAX_ASSET_TEXTURE, Palette, Renderer, fit_surface,
     gpu::create_instance, object_instances,
@@ -71,10 +71,10 @@ impl Waker for ProxyWaker {
 pub struct Scene {
     pub house: House,
     pub geometry: HouseGeometry,
-    /// Where the house is saved.
+    /// The house file's name on the core host; its directory takes conflict exports.
     pub path: std::path::PathBuf,
-    /// Where backups of earlier versions go.
-    pub backups: std::path::PathBuf,
+    /// The core host's revision of `house` (0: not known yet).
+    pub rev: u64,
 }
 
 struct Gfx {
@@ -136,6 +136,13 @@ pub struct UiState {
     pub view_save: Option<(String, bool)>,
     /// The prompt was confirmed this frame.
     pub view_save_done: Option<(String, bool)>,
+    /// This process runs the hub (`hub+app`): the editor offers the devices panel.
+    pub hub: bool,
+    pub devices: floorlight_ui::panels::devices::DevicesPanel,
+    /// What the devices panel asked for this frame.
+    pub devices_action: Option<floorlight_ui::panels::devices::DevicesAction>,
+    pub hub_settings: floorlight_ui::panels::hub_settings::HubSettingsPanel,
+    pub hub_settings_action: Option<floorlight_ui::panels::hub_settings::HubSettingsAction>,
     pub hud: DebugHud,
     pub stats: FrameStats,
     rss: RssSampler,
@@ -160,6 +167,11 @@ impl UiState {
             kiosk: false,
             start_in_editor: false,
             import_request: false,
+            hub: false,
+            devices: Default::default(),
+            devices_action: None,
+            hub_settings: Default::default(),
+            hub_settings_action: None,
             file_browser: None,
             import_chosen: None,
             notice_text: None,
@@ -206,6 +218,8 @@ pub struct Shell {
     geometry: GeometryCache,
     modifiers: winit::keyboard::ModifiersState,
     touch_lock: crate::touch_lock::TouchLock,
+    /// A save that waits for the one in flight (an import right after saving edits).
+    save_queue: Option<Box<str>>,
 }
 
 /// How long the "disconnected" hint stays after a blocked tap.
@@ -245,6 +259,7 @@ pub fn run(
         geometry: GeometryCache::new(),
         modifiers: winit::keyboard::ModifiersState::empty(),
         touch_lock: crate::touch_lock::TouchLock::default(),
+        save_queue: None,
     };
     if let Err(e) = shell.client.send(ClientMsg::Hello {
         version: PROTOCOL_VERSION,
@@ -535,6 +550,31 @@ impl Shell {
         if std::mem::take(&mut self.ui.import_request) {
             self.pick_import();
         }
+        if let Some(a) = self.ui.devices_action.take() {
+            use floorlight_ui::panels::devices::DevicesAction;
+            let msg = match a {
+                DevicesAction::Refresh => ClientMsg::ListDevices,
+                DevicesAction::Revoke(id) => ClientMsg::RevokeDevice { id },
+                DevicesAction::IssueCode(role) => ClientMsg::IssueCode { role },
+            };
+            if let Err(e) = self.client.send(msg) {
+                tracing::warn!(error = %e, "device request could not be queued");
+            }
+        }
+        if let Some(a) = self.ui.hub_settings_action.take() {
+            use floorlight_ui::panels::hub_settings::HubSettingsAction;
+            let msg = match a {
+                HubSettingsAction::Refresh => ClientMsg::GetHubSettings,
+                HubSettingsAction::Save(s) => ClientMsg::SetHubSettings(s),
+                HubSettingsAction::SetCredentials { url, token } => ClientMsg::SetHaCredentials {
+                    url: url.into(),
+                    token: floorlight_protocol::Secret(token.into()),
+                },
+            };
+            if let Err(e) = self.client.send(msg) {
+                tracing::warn!(error = %e, "settings request could not be queued");
+            }
+        }
         if let Some(path) = self.ui.import_chosen.take() {
             self.import_house(&path);
         }
@@ -749,11 +789,8 @@ impl Shell {
                 if save_before_replacing(self.editor.as_ref()) {
                     self.save_house();
                 }
-                let houses = self.scene.path.parent().map_or_else(
-                    || std::path::PathBuf::from("."),
-                    std::path::Path::to_path_buf,
-                );
-                self.scene.path = crate::import::new_house_path(&houses, path);
+                // the import replaces the core host's house; the host keeps a backup of
+                // the previous version when it is saved (plan, Task 3.1.4)
                 self.scene.house = imp.house;
                 // frame the new house (its coordinates can be anywhere) (review M7)
                 self.state.camera = floorlight_render::OrbitCamera::framing(
@@ -882,30 +919,114 @@ impl Shell {
         }
     }
 
-    /// Writes the house atomically, keeping a backup of the previous version.
+    /// Saves the house through the core host (`SaveHouse` on top of the known revision);
+    /// the host validates it and keeps a backup. A second save waits for the first.
     fn save_house(&mut self) {
-        let result = floorlight_house::io::save_with_backup(
-            &self.scene.path,
-            &self.scene.house,
-            &self.scene.backups,
-            floorlight_house::io::BACKUP_KEEP,
-        );
-        match result {
-            Ok(_) => {
-                tracing::info!(path = %self.scene.path.display(), "house saved");
-                if let Some(e) = &mut self.editor {
-                    e.dirty = false;
-                    e.message = None;
-                }
-            }
-            Err(err) => {
-                tracing::error!(error = %err, "saving the house failed");
-                if let Some(e) = &mut self.editor {
-                    e.message = Some(err.to_string());
-                }
+        let doc: Box<str> = floorlight_house::model::to_ron_string(&self.scene.house).into();
+        if self.state.replica.is_saving() {
+            self.save_queue = Some(doc);
+            return;
+        }
+        self.send_save(doc);
+    }
+
+    fn send_save(&mut self, doc: Box<str>) {
+        let msg = self.state.replica.save_house(self.scene.rev, doc);
+        if let Err(e) = self.client.send(msg) {
+            tracing::error!(error = %e, "the save could not be queued");
+            if let Some(ed) = &mut self.editor {
+                ed.message = Some(e.to_string());
             }
         }
-        self.request_redraw();
+    }
+
+    /// Acts on save results and on new revisions from other editors.
+    fn sync_house(&mut self) {
+        let mut reload = false;
+        if let Some((base, outcome)) = self.state.replica.take_save_result() {
+            match outcome {
+                SaveOutcome::Saved { rev } => {
+                    self.scene.rev = rev;
+                    if let Some(e) = &mut self.editor {
+                        e.dirty = false;
+                        e.message = None;
+                    }
+                    if let Some(doc) = self.save_queue.take() {
+                        self.send_save(doc);
+                    }
+                }
+                SaveOutcome::Conflict { current } => {
+                    // nothing is lost: our document goes to a file, then the house reloads
+                    tracing::warn!(base, current, "another editor saved first");
+                    self.save_queue = None;
+                    let doc = floorlight_house::model::to_ron_string(&self.scene.house);
+                    let unix_s = crate::hub_cli::unix_ms() / 1000;
+                    let text = match write_conflict(&self.scene.path, &doc, unix_s) {
+                        Ok(path) => {
+                            tracing::info!(path = %path.display(), "conflicting edits exported");
+                            let mut args = floorlight_ui::FluentArgs::new();
+                            args.set("path", path.display().to_string());
+                            self.ui
+                                .i18n
+                                .t_args("house-conflict", Some(&args))
+                                .into_owned()
+                        }
+                        Err(e) => {
+                            tracing::error!(error = %e, "cannot export the conflicting edits");
+                            let mut args = floorlight_ui::FluentArgs::new();
+                            args.set("error", e.to_string());
+                            self.ui
+                                .i18n
+                                .t_args("house-conflict-lost", Some(&args))
+                                .into_owned()
+                        }
+                    };
+                    self.ui.notice_text = Some((text, Instant::now() + Duration::from_secs(10)));
+                    if let Some(e) = &mut self.editor {
+                        e.dirty = false;
+                    }
+                    reload = true;
+                }
+                SaveOutcome::Invalid { message } | SaveOutcome::Failed { message } => {
+                    tracing::error!(%message, "the house was not saved");
+                    self.save_queue = None;
+                    if let Some(e) = &mut self.editor {
+                        e.message = Some(message.into());
+                    }
+                }
+            }
+            self.request_redraw();
+        }
+        reload |= self.state.replica.take_house_changed();
+        if reload {
+            self.adopt_house();
+        }
+    }
+
+    /// Shows the replica's house if it is newer than ours. Unsaved edits are kept: their
+    /// save conflicts and is exported instead (see `sync_house`).
+    fn adopt_house(&mut self) {
+        let Some((rev, doc)) = self.state.replica.house() else {
+            return;
+        };
+        if rev == self.scene.rev || self.editor.as_ref().is_some_and(|e| e.dirty) {
+            return;
+        }
+        match floorlight_house::model::from_ron_str(doc) {
+            Ok(house) => {
+                tracing::info!(rev, "house changed on the core host; reloading");
+                self.scene.house = house;
+                self.scene.rev = rev;
+                self.geometry.invalidate_all();
+                self.rebuild_scene(&[]);
+                if self.editor.is_some() {
+                    let vp = Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32)
+                        / self.scale as f32;
+                    self.editor = Some(Editor::new(&self.scene.house, vp));
+                }
+            }
+            Err(e) => tracing::error!(error = %e, rev, "the core host sent an invalid house"),
+        }
     }
 
     /// Applies an editor edit (errors show in the editor bar) and rebuilds what it touched.
@@ -1062,6 +1183,21 @@ impl ApplicationHandler<UserEvent> for Shell {
         match event {
             UserEvent::Wake => {
                 if self.state.on_server_msgs(&self.client, self.now_ms()) {
+                    self.request_redraw();
+                }
+                self.sync_house();
+                if let Some((ok, error)) = self.state.take_credentials_result() {
+                    let text = if ok {
+                        self.ui.i18n.t("credentials-stored").into_owned()
+                    } else {
+                        let mut args = floorlight_ui::FluentArgs::new();
+                        args.set("error", error.as_deref().unwrap_or("?").to_string());
+                        self.ui
+                            .i18n
+                            .t_args("credentials-refused", Some(&args))
+                            .into_owned()
+                    };
+                    self.ui.notice_text = Some((text, Instant::now() + Duration::from_secs(6)));
                     self.request_redraw();
                 }
             }
@@ -1291,6 +1427,36 @@ fn views_menu(ctx: &egui::Context, i18n: &I18n, house: &House) -> Option<usize> 
     choice
 }
 
+/// Writes a document whose save conflicted next to the house file, as
+/// `<stem>-conflict-<unix seconds>.ron`. Returns the path written.
+pub fn write_conflict(
+    house_path: &std::path::Path,
+    doc: &str,
+    unix_s: u64,
+) -> std::io::Result<std::path::PathBuf> {
+    let dir = house_path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let stem = house_path
+        .file_stem()
+        .map_or_else(|| "house".into(), |s| s.to_string_lossy().into_owned());
+    std::fs::create_dir_all(dir)?;
+    let path = (0..100)
+        .map(|n| {
+            let suffix = if n == 0 {
+                String::new()
+            } else {
+                format!("-{n}")
+            };
+            dir.join(format!("{stem}-conflict-{unix_s}{suffix}.ron"))
+        })
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| dir.join(format!("{stem}-conflict-{unix_s}-x.ron")));
+    std::fs::write(&path, doc)?;
+    Ok(path)
+}
+
 /// Whether the current house must be saved before another one replaces it (an import):
 /// unsaved edits are never dropped (phase 2 review I2).
 pub fn save_before_replacing(editor: Option<&Editor>) -> bool {
@@ -1417,7 +1583,14 @@ fn editor_gesture(
 
 /// The editor's top bar: tools, mode, the wall thickness and the last error. Returns
 /// whether "Touch PIN" was clicked.
-fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> (bool, bool, bool) {
+fn editor_bar(
+    root: &mut egui::Ui,
+    i18n: &I18n,
+    e: &mut Editor,
+    hub: bool,
+) -> (bool, bool, bool, bool, bool) {
+    let mut devices = false;
+    let mut settings = false;
     let mut touch_pin = false;
     let mut save_view = false;
     let mut import = false;
@@ -1443,6 +1616,8 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> (bool, bool, 
             ui.toggle_value(&mut e.floors_open, i18n.t("floors-title"));
             touch_pin = ui.button(i18n.t("editor-touch-pin")).clicked();
             import = ui.button(i18n.t("import-button")).clicked();
+            devices = hub && ui.button(i18n.t("devices-button")).clicked();
+            settings = hub && ui.button(i18n.t("hub-settings-button")).clicked();
             if e.view == EditorView::Preview3d && ui.button(i18n.t("views-save")).clicked() {
                 save_view = true;
             }
@@ -1473,7 +1648,7 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor) -> (bool, bool, 
             }
         });
     });
-    (touch_pin, save_view, import)
+    (touch_pin, save_view, import, devices, settings)
 }
 
 /// egui never repaints by itself more often than this while idle (a tooltip fade, say).
@@ -1513,8 +1688,30 @@ fn draw_egui(
         connection_banner(root, &ui.i18n, connection);
         if let Some(e) = editor.as_mut() {
             let vp = root.max_rect().size();
-            let (touch_pin, save_view, import) = editor_bar(root, &ui.i18n, e);
+            let (touch_pin, save_view, import, devices, settings) =
+                editor_bar(root, &ui.i18n, e, ui.hub);
+            if settings {
+                ui.hub_settings_action = Some(ui.hub_settings.open());
+            }
+            if let Some(a) = ui
+                .hub_settings
+                .show(root.ctx(), &ui.i18n, app.hub_settings())
+            {
+                ui.hub_settings_action = Some(a);
+            }
             ui.import_request |= import;
+            if devices {
+                ui.devices_action = Some(ui.devices.open());
+            }
+            if let Some(a) = ui.devices.show(
+                root.ctx(),
+                &ui.i18n,
+                app.devices(),
+                app.pair_code(),
+                crate::hub_cli::unix_ms(),
+            ) {
+                ui.devices_action = Some(a);
+            }
             if touch_pin {
                 ui.pin_setup = Some(String::new());
             }
@@ -1760,6 +1957,20 @@ mod tests {
     }
 
     /// Phase 2 review I2: replacing the house (import) saves unsaved edits first.
+    /// P3.1.4: on a conflict the unsaved document is written next to the house file.
+    #[test]
+    fn conflict_offers_the_doc_as_export() {
+        let dir = std::env::temp_dir().join(format!("fl-conflict-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let house = dir.join("home.ron");
+        let a = write_conflict(&house, "(mine)", 1_764_400_000).unwrap();
+        assert_eq!(a, dir.join("home-conflict-1764400000.ron"));
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "(mine)");
+        let b = write_conflict(&house, "(again)", 1_764_400_000).unwrap();
+        assert_ne!(a, b, "an earlier export is never overwritten");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn replacing_the_house_saves_unsaved_edits_first() {
         let house =

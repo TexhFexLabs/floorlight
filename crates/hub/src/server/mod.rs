@@ -1,0 +1,401 @@
+//! The axum glue: HTTP routes and the `/ws` protocol endpoint (feature `server`).
+//!
+//! The axum tasks never touch the [`Core`](floorlight_core::Core): every connection talks
+//! to the I/O loop through a [`HubHandle`] (plan D1). The I/O loop owns the
+//! [`Fanout`](crate::fanout::Fanout) and hands each session a [`RemoteOutlet`], a bounded
+//! queue that the connection's writer drains onto the socket.
+//!
+//! The WebSocket upgrade is done by hand with `tokio-tungstenite` 0.30 on the hyper
+//! upgrade: axum's `ws` feature would pull a second tungstenite major (ADR 0031 addendum 9).
+
+mod http;
+pub mod listener;
+pub mod tls;
+
+pub use crate::fanout::Transport;
+pub use http::SECRET_HEADER;
+pub use listener::ConnInfo;
+pub use tls::HubCert;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use floorlight_core::SendError;
+use floorlight_protocol::{
+    ClientMsg, DeviceId, PairRequest, PairResponse, Role, ServerMsg, decode, encode,
+};
+use futures_util::{SinkExt, StreamExt};
+use hyper_util::rt::TokioIo;
+use tokio::sync::{mpsc, oneshot};
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
+use tokio_tungstenite::tungstenite::protocol::{Role as WsRole, WebSocketConfig};
+
+use crate::fanout::{Outlet, SESSION_QUEUE, SessionId};
+use crate::pairing::{Code, PairError};
+
+/// The default hub port (SPEC §8.2).
+pub const HUB_PORT: u16 = 7420;
+
+/// The largest client message, except `SaveHouse`.
+pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
+
+/// The largest `SaveHouse` message (a whole house document).
+pub const MAX_SAVE_BYTES: usize = 16 * 1024 * 1024;
+
+/// A remote session that cannot take a frame for this long is closed (review focus 4).
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Events from the connection tasks to the I/O loop.
+pub enum HubEvent {
+    /// A new authenticated connection; the I/O loop opens a session and answers with its
+    /// id.
+    Open {
+        role: Role,
+        device: DeviceId,
+        transport: Transport,
+        outlet: RemoteOutlet,
+        reply: oneshot::Sender<SessionId>,
+    },
+    /// Which device (and role) a bearer token or cookie belongs to.
+    Auth {
+        token: String,
+        reply: oneshot::Sender<Option<(DeviceId, Role)>>,
+    },
+    /// `POST /pair`. `cert_fp` is the fingerprint of the certificate this connection was
+    /// served with (all zeros over plain HTTP).
+    Pair {
+        req: PairRequest,
+        cert_fp: [u8; 32],
+        reply: oneshot::Sender<Result<PairResponse, PairError>>,
+    },
+    /// `POST /local/code` from the `floorlight hub pair` command.
+    IssueCode {
+        role: Role,
+        reply: oneshot::Sender<Code>,
+    },
+    /// A decoded client message.
+    Msg { session: SessionId, msg: ClientMsg },
+    /// The connection ended.
+    Closed { session: SessionId },
+}
+
+/// The connection tasks' side of the channel to the I/O loop.
+#[derive(Clone)]
+pub struct HubHandle {
+    tx: mpsc::Sender<HubEvent>,
+}
+
+impl HubHandle {
+    /// Asks the I/O loop and waits for its answer; `None` if it is gone.
+    async fn ask<T>(&self, ev: impl FnOnce(oneshot::Sender<T>) -> HubEvent) -> Option<T> {
+        let (tx, rx) = oneshot::channel();
+        self.tx.send(ev(tx)).await.ok()?;
+        rx.await.ok()
+    }
+
+    async fn authenticate(&self, token: String) -> Option<(DeviceId, Role)> {
+        self.ask(|reply| HubEvent::Auth { token, reply })
+            .await
+            .flatten()
+    }
+}
+
+/// Events waiting for the I/O loop before connection readers pause.
+const EVENT_QUEUE: usize = 1024;
+
+/// Creates the channel between the connection tasks and the I/O loop.
+pub fn channel() -> (HubHandle, mpsc::Receiver<HubEvent>) {
+    let (tx, rx) = mpsc::channel(EVENT_QUEUE);
+    (HubHandle { tx }, rx)
+}
+
+/// A session's bounded outgoing queue (capacity [`SESSION_QUEUE`]).
+pub struct RemoteOutlet(mpsc::Sender<ServerMsg>);
+
+impl Outlet for RemoteOutlet {
+    fn try_send(&mut self, msg: ServerMsg) -> Result<(), SendError> {
+        self.0.try_send(msg).map_err(|e| match e {
+            mpsc::error::TrySendError::Full(_) => SendError::Full,
+            mpsc::error::TrySendError::Closed(_) => SendError::Closed,
+        })
+    }
+}
+
+/// How the hub listens.
+pub struct ServerConfig {
+    /// Already bound, so the caller knows the port before the server runs.
+    pub listener: std::net::TcpListener,
+    /// The content of `hub/cli.secret`: `POST /local/code` needs it in
+    /// `X-Floorlight-Secret`, so only the hub's OS user can mint codes (plan D6).
+    pub cli_secret: String,
+    /// The certificate for TLS on the same port; `None` serves plain HTTP only.
+    pub tls: Option<HubCert>,
+}
+
+#[derive(Clone)]
+struct AppState {
+    hub: HubHandle,
+    cli_secret: Arc<str>,
+}
+
+/// Runs the hub's HTTP server until the I/O loop goes away.
+pub async fn serve(cfg: ServerConfig, hub: HubHandle) -> std::io::Result<()> {
+    cfg.listener.set_nonblocking(true)?;
+    let listener = tokio::net::TcpListener::from_std(cfg.listener)?;
+    let tls = match &cfg.tls {
+        Some(cert) => {
+            let config = cert
+                .server_config()
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
+            Some((tokio_rustls::TlsAcceptor::from(config), cert.fingerprint()))
+        }
+        None => None,
+    };
+    let app = router(AppState {
+        hub: hub.clone(),
+        cli_secret: cfg.cli_secret.into(),
+    });
+    let closed = hub.tx.clone();
+    listener::accept_loop(listener, tls, app, async move { closed.closed().await }).await;
+    Ok(())
+}
+
+fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/health", get(|| async { "ok" }))
+        .route("/ws", get(ws_upgrade))
+        .route("/pair", post(http::pair))
+        .route("/local/code", post(http::local_code))
+        .layer(axum::extract::DefaultBodyLimit::max(http::MAX_BODY))
+        .with_state(state)
+}
+
+fn header_has(headers: &HeaderMap, name: header::HeaderName, token: &str) -> bool {
+    headers
+        .get_all(name)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|t| t.trim().eq_ignore_ascii_case(token))
+}
+
+impl Transport {
+    /// How a request reached the hub (review focus 3):
+    /// - `secure`: TLS on this connection, or a loopback peer (a proxy on the hub
+    ///   machine) that says `X-Forwarded-Proto: https`;
+    /// - `local`: a loopback peer **without** `X-Forwarded-For` (not proxied).
+    ///
+    /// Forwarding headers from any other peer are ignored: anyone can send them.
+    pub fn of(tls: bool, peer: std::net::IpAddr, headers: &HeaderMap) -> Self {
+        let loopback = peer.is_loopback()
+            || matches!(peer, std::net::IpAddr::V6(v6) if v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()));
+        let forwarded = headers.contains_key("x-forwarded-for");
+        let proxied_https = headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("https"));
+        Self {
+            secure: tls || (loopback && proxied_https),
+            local: loopback && !forwarded,
+        }
+    }
+}
+
+/// The token from `Authorization: Bearer <token>`.
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let v = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = v.split_once(' ')?;
+    scheme
+        .eq_ignore_ascii_case("bearer")
+        .then(|| token.trim())
+        .filter(|t| !t.is_empty())
+}
+
+async fn ws_upgrade(
+    State(st): State<AppState>,
+    axum::Extension(conn): axum::Extension<ConnInfo>,
+    mut req: Request,
+) -> Response {
+    let headers = req.headers();
+    let transport = Transport::of(conn.tls, conn.peer.ip(), headers);
+    let key = match headers.get(header::SEC_WEBSOCKET_KEY) {
+        Some(k)
+            if header_has(headers, header::UPGRADE, "websocket")
+                && header_has(headers, header::CONNECTION, "upgrade")
+                && headers
+                    .get(header::SEC_WEBSOCKET_VERSION)
+                    .is_some_and(|v| v == "13") =>
+        {
+            k.clone()
+        }
+        _ => return (StatusCode::BAD_REQUEST, "expected a WebSocket upgrade").into_response(),
+    };
+    let Some(token) = bearer(headers).map(str::to_string) else {
+        return (StatusCode::UNAUTHORIZED, "pair this device first").into_response();
+    };
+    let Some((device, role)) = st.hub.authenticate(token).await else {
+        return (StatusCode::UNAUTHORIZED, "unknown or revoked device").into_response();
+    };
+    let accept = derive_accept_key(key.as_bytes());
+    let upgrade = hyper::upgrade::on(&mut req);
+    let hub = st.hub;
+    tokio::spawn(async move {
+        match upgrade.await {
+            Ok(io) => {
+                let config = WebSocketConfig::default()
+                    .max_message_size(Some(MAX_SAVE_BYTES))
+                    .max_frame_size(Some(MAX_SAVE_BYTES));
+                let ws = WebSocketStream::from_raw_socket(
+                    TokioIo::new(io),
+                    WsRole::Server,
+                    Some(config),
+                )
+                .await;
+                run_session(ws, role, device, transport, hub).await;
+            }
+            Err(e) => tracing::debug!(error = %e, "WebSocket upgrade failed"),
+        }
+    });
+    let mut res = Response::new(Body::empty());
+    *res.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
+    let h = res.headers_mut();
+    h.insert(header::UPGRADE, HeaderValue::from_static("websocket"));
+    h.insert(header::CONNECTION, HeaderValue::from_static("upgrade"));
+    if let Ok(v) = HeaderValue::from_str(&accept) {
+        h.insert(header::SEC_WEBSOCKET_ACCEPT, v);
+    }
+    res
+}
+
+/// Decodes one binary frame; `None` closes the session (garbage, or too large for its kind).
+fn decode_frame(bytes: &[u8]) -> Option<ClientMsg> {
+    let msg = match decode::<ClientMsg>(bytes) {
+        Ok(m) => m,
+        Err(e) => {
+            tracing::info!(error = %e, "undecodable client frame; closing the session");
+            return None;
+        }
+    };
+    if bytes.len() > MAX_FRAME_BYTES && !matches!(msg, ClientMsg::SaveHouse { .. }) {
+        tracing::info!(
+            bytes = bytes.len(),
+            "oversized client frame; closing the session"
+        );
+        return None;
+    }
+    Some(msg)
+}
+
+async fn run_session<S>(
+    ws: WebSocketStream<S>,
+    role: Role,
+    device: DeviceId,
+    transport: Transport,
+    hub: HubHandle,
+) where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let (out_tx, mut out_rx) = mpsc::channel(SESSION_QUEUE);
+    let (reply, id) = oneshot::channel();
+    let open = HubEvent::Open {
+        role,
+        device,
+        transport,
+        outlet: RemoteOutlet(out_tx),
+        reply,
+    };
+    if hub.tx.send(open).await.is_err() {
+        return;
+    }
+    let Ok(session) = id.await else { return };
+    let (mut sink, mut stream) = ws.split();
+    let writer = async {
+        // ends when the fan-out closes the session (its outlet is dropped) after draining
+        while let Some(msg) = out_rx.recv().await {
+            let frame = Message::Binary(encode(&msg).into());
+            match tokio::time::timeout(WRITE_TIMEOUT, sink.send(frame)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => {
+                    tracing::debug!(session = session.0, error = %e, "send failed");
+                    return;
+                }
+                Err(_) => {
+                    tracing::info!(session = session.0, "client stalled; closing the session");
+                    return;
+                }
+            }
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(1), sink.close()).await;
+    };
+    let reader = async {
+        while let Some(frame) = stream.next().await {
+            let msg = match frame {
+                Ok(Message::Binary(bytes)) => match decode_frame(&bytes) {
+                    Some(m) => m,
+                    None => return,
+                },
+                Ok(Message::Ping(_) | Message::Pong(_)) => continue,
+                Ok(Message::Close(_)) => return,
+                Ok(Message::Text(_) | Message::Frame(_)) => {
+                    tracing::info!(session = session.0, "non-binary frame; closing the session");
+                    return;
+                }
+                Err(e) => {
+                    tracing::debug!(session = session.0, error = %e, "receive failed");
+                    return;
+                }
+            };
+            if hub.tx.send(HubEvent::Msg { session, msg }).await.is_err() {
+                return;
+            }
+        }
+    };
+    tokio::select! {
+        () = writer => {}
+        () = reader => {}
+    }
+    let _ = hub.tx.send(HubEvent::Closed { session }).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bearer_is_parsed() {
+        let mut h = HeaderMap::new();
+        assert_eq!(bearer(&h), None);
+        h.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer abc"),
+        );
+        assert_eq!(bearer(&h), Some("abc"));
+        h.insert(header::AUTHORIZATION, HeaderValue::from_static("Basic abc"));
+        assert_eq!(bearer(&h), None);
+        h.insert(header::AUTHORIZATION, HeaderValue::from_static("bearer  "));
+        assert_eq!(bearer(&h), None);
+    }
+
+    #[test]
+    fn oversized_frames_are_refused_unless_they_save_the_house() {
+        let big = vec![0u8; MAX_FRAME_BYTES + 1];
+        assert_eq!(decode_frame(&big), None, "a 1 MiB+ hello is refused");
+        let save = encode(&ClientMsg::SaveHouse {
+            base_revision: 1,
+            doc: "x".repeat(MAX_FRAME_BYTES + 1).into(),
+        });
+        assert!(matches!(
+            decode_frame(&save),
+            Some(ClientMsg::SaveHouse { .. })
+        ));
+        assert_eq!(decode_frame(&[0xff, 0xff]), None);
+    }
+}
