@@ -24,6 +24,22 @@ const MERGE_M: f32 = 0.01;
 /// Room corners snap to wall nodes within this plus ~0.75 × the thickest wall (rooms in
 /// SH3D follow the inner wall faces, half a thickness off the centre lines).
 const ROOM_SNAP_M: f32 = 0.02;
+/// Elements that hold view or display settings, not house content.
+const SETTINGS: [&str; 12] = [
+    "property",
+    "camera",
+    "observerCamera",
+    "storedCamera",
+    "environment",
+    "compass",
+    "textStyle",
+    "print",
+    "backgroundImage",
+    "furnitureVisibleProperty",
+    "texture",
+    "material",
+];
+
 /// Coordinates beyond this are treated as broken (metres).
 const MAX_COORD_M: f32 = 100_000.0;
 
@@ -118,8 +134,10 @@ struct Builder {
 }
 
 impl Builder {
+    /// The floor of an element: its own `level`, else the nearest group's (review M9).
     fn floor_of(&self, n: roxmltree::Node<'_, '_>) -> usize {
-        n.attribute("level")
+        n.ancestors()
+            .find_map(|a| a.attribute("level"))
             .and_then(|l| self.level_ids.iter().position(|id| id == l))
             .unwrap_or(0)
     }
@@ -328,6 +346,8 @@ impl Builder {
             }
             // rooms come in a second pass, after every wall exists
             "room" => {}
+            // view and display settings: nothing a house needs, not worth reporting (M9)
+            name if SETTINGS.contains(&name) => {}
             other => self.report.skip(other),
         }
     }

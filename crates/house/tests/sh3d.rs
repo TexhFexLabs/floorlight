@@ -64,7 +64,11 @@ fn two_levels_walls_door_window_room_furniture() {
     );
     assert_eq!(r.skipped.get("doorOrWindow-without-wall"), Some(&1));
     assert_eq!(r.skipped.get("label"), Some(&1));
-    assert_eq!(r.skipped.get("camera"), Some(&1));
+    assert_eq!(
+        r.skipped.get("camera"),
+        None,
+        "settings are not reported (review M9)"
+    );
     let g = &h.floors[0];
     assert_eq!(
         (g.name.as_str(), g.elevation, g.height),
@@ -155,7 +159,11 @@ fn unknown_elements_are_counted() {
     let xml = r#"<home><polyline/><polyline/><environment/></home>"#;
     let out = Sh3dImporter::default().import(&sh3(Some(xml))).unwrap();
     assert_eq!(out.report.skipped.get("polyline"), Some(&2));
-    assert_eq!(out.report.skipped.get("environment"), Some(&1));
+    assert_eq!(
+        out.report.skipped.get("environment"),
+        None,
+        "a setting (review M9)"
+    );
 }
 
 #[test]
@@ -225,4 +233,23 @@ fn rooms_on_inner_faces_snap_to_wall_nodes() {
 
 fn exterior_walls_of(f: &Floor) -> usize {
     floorlight_house::edit::exterior_walls(f).len()
+}
+
+/// Phase 2 review M9: settings-like elements are not reported as skipped, and furniture in
+/// a group without its own level lands on the group's level.
+#[test]
+fn harmless_elements_are_not_skipped_and_groups_keep_their_level() {
+    let xml = r#"<home wallHeight="250">
+      <property name="x" value="y"/><camera attribute="topCamera"/><observerCamera attribute="observerCamera"/>
+      <environment/><compass x="0" y="0" diameter="100"/><textStyle attribute="areaStyle" fontSize="24"/>
+      <level id="l0" name="Ground" elevation="0" height="250"/>
+      <level id="l1" name="Upper" elevation="250" height="250"/>
+      <furnitureGroup level="l1" name="G"><pieceOfFurniture x="10" y="10" width="40" depth="40" height="40"/></furnitureGroup>
+      <label text="hi"/>
+    </home>"#;
+    let out = Sh3dImporter::default().import(&sh3(Some(xml))).unwrap();
+    let skipped: Vec<&str> = out.report.skipped.keys().map(|k| &**k).collect();
+    assert_eq!(skipped, ["label"], "only real content counts as skipped");
+    assert_eq!(out.house.floors[1].objects.len(), 1, "the group's level");
+    assert!(out.house.floors[0].objects.is_empty());
 }

@@ -124,10 +124,14 @@ enum Phase {
     AuthFailed,
 }
 
+/// An unanswered registry listing fails after this long.
+pub const REGISTRY_TIMEOUT_MS: u64 = 10_000;
+
 /// A registry listing in flight: both lists must arrive.
 #[derive(Debug)]
 struct RegistryReq {
     req: u32,
+    started_ms: u64,
     entities_id: u32,
     devices_id: u32,
     entities: Option<serde_json::Value>,
@@ -153,6 +157,8 @@ fn registry_infos(
         .as_array()
         .map(|list| {
             list.iter()
+                // disabled entities have no state; nothing to bind (review M10)
+                .filter(|e| e.get("disabled_by").is_none_or(serde_json::Value::is_null))
                 .filter_map(|e| {
                     let id = str_of(e, "entity_id")?;
                     let name = str_of(e, "name")
@@ -233,7 +239,7 @@ impl HaClient {
             Input::Closed { now_ms } => self.on_closed(now_ms, out),
             Input::Tick { now_ms } => self.on_tick(now_ms, out),
             Input::Command { id, cmd, .. } => self.on_command(id, cmd, out),
-            Input::ListRegistry { req, .. } => self.on_list_registry(req, out),
+            Input::ListRegistry { req, now_ms } => self.on_list_registry(req, now_ms, out),
         }
     }
 
@@ -351,6 +357,12 @@ impl HaClient {
     }
 
     fn on_tick(&mut self, now_ms: u64, out: &mut Outputs) {
+        if let Some(r) = &self.registry
+            && now_ms.saturating_sub(r.started_ms) >= REGISTRY_TIMEOUT_MS
+        {
+            out.entity_list = Some((r.req, Err("timeout".into())));
+            self.registry = None;
+        }
         if self.phase == Phase::Authenticating
             && now_ms.saturating_sub(self.opened_ms) >= AUTH_TIMEOUT_MS
         {
@@ -403,7 +415,7 @@ impl HaClient {
         self.in_flight.push((ha_id, id));
     }
 
-    fn on_list_registry(&mut self, req: u32, out: &mut Outputs) {
+    fn on_list_registry(&mut self, req: u32, now_ms: u64, out: &mut Outputs) {
         if self.phase != Phase::Connected {
             out.entity_list = Some((req, Err("not_connected".into())));
             return;
@@ -415,6 +427,7 @@ impl HaClient {
             .push(wire::list(devices_id, "config/device_registry/list"));
         self.registry = Some(RegistryReq {
             req,
+            started_ms: now_ms,
             entities_id,
             devices_id,
             entities: None,
@@ -783,6 +796,52 @@ mod tests {
             20,
         );
         assert_eq!(out.entity_list, Some((7, Err("unauthorized".into()))));
+    }
+
+    /// Phase 2 review M10: an unanswered registry request ends with an error after 10 s.
+    #[test]
+    fn registry_times_out() {
+        let mut c = connected(0);
+        registry_req(&mut c);
+        let out = input(
+            &mut c,
+            Input::Tick {
+                now_ms: 10 + REGISTRY_TIMEOUT_MS - 1,
+            },
+        );
+        assert!(out.entity_list.is_none());
+        let out = input(
+            &mut c,
+            Input::Tick {
+                now_ms: 10 + REGISTRY_TIMEOUT_MS,
+            },
+        );
+        assert_eq!(out.entity_list, Some((7, Err("timeout".into()))));
+    }
+
+    /// Phase 2 review M10: disabled entities are not offered.
+    #[test]
+    fn disabled_entities_are_not_listed() {
+        let mut c = connected(0);
+        let (ents, devs) = registry_req(&mut c);
+        text(
+            &mut c,
+            json!({"id":devs,"type":"result","success":true,"result":[]}),
+            1,
+        );
+        let out = text(
+            &mut c,
+            json!({"id":ents,"type":"result","success":true,"result":[
+                {"entity_id":"light.a","name":"A","disabled_by":null},
+                {"entity_id":"light.b","name":"B","disabled_by":"user"}
+            ]}),
+            2,
+        );
+        let (_, Ok(list)) = out.entity_list.unwrap() else {
+            panic!()
+        };
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id.id.as_str(), "light.a");
     }
 
     #[test]
