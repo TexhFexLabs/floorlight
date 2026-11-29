@@ -34,11 +34,12 @@ const PAIR_PAGE: &str = include_str!("../../web/pair.html");
 pub async fn pair(
     State(st): State<AppState>,
     Extension(conn): Extension<ConnInfo>,
+    uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     if is_form(&headers) {
-        return pair_form(st, conn, &headers, &body).await;
+        return pair_form(st, conn, &headers, &body, &kept_query(uri.query())).await;
     }
     let Ok(req) = decode::<PairRequest>(&body) else {
         return (StatusCode::BAD_REQUEST, "expected a pairing request").into_response();
@@ -162,7 +163,38 @@ fn redirect(to: &str) -> Response {
 
 /// The pairing form: a code and a device name, no fingerprint proof (a browser cannot
 /// see the certificate; it relies on HTTPS or the LAN, see the remote-access guide).
-async fn pair_form(st: AppState, conn: ConnInfo, headers: &HeaderMap, body: &[u8]) -> Response {
+/// The client's own options (`?stats=1`, `?backend=webgl2`, `?demo`) carried through
+/// the pairing redirects: only known keys with short alphanumeric values, so nothing
+/// else from the request reaches a `Location` header or the page. `""` or `?a=b&…`.
+pub fn kept_query(query: Option<&str>) -> String {
+    const KEYS: [&str; 3] = ["stats", "backend", "demo"];
+    let safe = |v: &str| {
+        v.len() <= 16
+            && v.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    let kept: Vec<&str> = query
+        .unwrap_or_default()
+        .split('&')
+        .filter(|kv| {
+            let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+            KEYS.contains(&k) && safe(v)
+        })
+        .collect();
+    if kept.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", kept.join("&"))
+    }
+}
+
+async fn pair_form(
+    st: AppState,
+    conn: ConnInfo,
+    headers: &HeaderMap,
+    body: &[u8],
+    kept: &str,
+) -> Response {
     let body = String::from_utf8_lossy(body);
     let code = form_value(&body, "code").unwrap_or_default();
     let name = form_value(&body, "name")
@@ -191,15 +223,22 @@ async fn pair_form(st: AppState, conn: ConnInfo, headers: &HeaderMap, body: &[u8
                 res.token,
                 if secure { "; Secure" } else { "" }
             );
-            let mut r = redirect("/");
+            let mut r = redirect(&format!("/{kept}"));
             if let Ok(v) = HeaderValue::from_str(&cookie) {
                 r.headers_mut().insert(header::SET_COOKIE, v);
             }
             r
         }
-        Some(Err(PairError::Locked { .. })) => redirect("/pair?error=locked"),
-        Some(Err(PairError::Unavailable)) | None => redirect("/pair?error=unavailable"),
-        Some(Err(_)) => redirect("/pair?error=wrong"),
+        Some(Err(e)) => {
+            let error = match e {
+                PairError::Locked { .. } => "locked",
+                PairError::Unavailable => "unavailable",
+                _ => "wrong",
+            };
+            let more = kept.replacen('?', "&", 1);
+            redirect(&format!("/pair?error={error}{more}"))
+        }
+        None => redirect("/pair?error=unavailable"),
     }
 }
 
@@ -216,10 +255,14 @@ pub async fn pair_page(uri: Uri) -> Response {
         }
         _ => "",
     };
+    // the form posts back with the client's options (kept_query lets only safe
+    // characters through; `&` is escaped for the attribute)
+    let action = format!("/pair{}", kept_query(uri.query())).replace('&', "&amp;");
+    let page = PAIR_PAGE.replace("action=\"/pair\"", &format!("action=\"{action}\""));
     let page = if msg.is_empty() {
-        PAIR_PAGE.to_owned()
+        page
     } else {
-        PAIR_PAGE.replace("<!--error-->", &format!("<p class=\"error\">{msg}</p>"))
+        page.replace("<!--error-->", &format!("<p class=\"error\">{msg}</p>"))
     };
     (
         [
@@ -243,12 +286,13 @@ pub fn cookie_token(headers: &HeaderMap) -> Option<&str> {
 }
 
 /// `GET /`: the web client for a paired browser, otherwise the pairing page.
-pub async fn root(State(st): State<AppState>, headers: HeaderMap) -> Response {
+pub async fn root(State(st): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
+    let to_pair = || redirect(&format!("/pair{}", kept_query(uri.query())));
     let Some(token) = cookie_token(&headers).map(str::to_owned) else {
-        return redirect("/pair");
+        return to_pair();
     };
     if st.hub.authenticate(token).await.is_none() {
-        return redirect("/pair");
+        return to_pair();
     }
     if !super::web_assets::embedded() {
         return (

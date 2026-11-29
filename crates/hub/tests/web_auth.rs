@@ -261,3 +261,40 @@ async fn root_without_cookie_redirects_to_pair() {
     let a = send(&mut plain(&hub).await, "GET", "/", &h, b"").await;
     assert_eq!(a.header("location"), Some("/pair"), "an unknown token");
 }
+
+/// Owner test P3.3.4: `/?stats=1` opened unpaired must still show the overlay after
+/// pairing, so the query survives the way through `/pair` (only harmless characters).
+#[tokio::test]
+async fn the_query_survives_pairing() {
+    let hub = hub().await;
+    let a = send(
+        &mut plain(&hub).await,
+        "GET",
+        "/?stats=1&backend=webgl2",
+        &[],
+        b"",
+    )
+    .await;
+    assert_eq!(a.header("location"), Some("/pair?stats=1&backend=webgl2"));
+    let body = format!("code={}&name=Phone", hub.codes[0]);
+    let a = send(
+        &mut plain(&hub).await,
+        "POST",
+        "/pair?stats=1&backend=webgl2",
+        &[FORM],
+        body.as_bytes(),
+    )
+    .await;
+    assert_eq!(a.status, 303, "{}", a.head);
+    assert_eq!(a.header("location"), Some("/?stats=1&backend=webgl2"));
+    // nothing else gets through
+    let a = send(
+        &mut plain(&hub).await,
+        "GET",
+        "/?x=%22%3E%3Cscript%3E",
+        &[],
+        b"",
+    )
+    .await;
+    assert_eq!(a.header("location"), Some("/pair"));
+}

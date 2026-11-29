@@ -68,7 +68,8 @@ impl DebugHud {
         let fps = if p50 > 0.0 { 1000.0 / p50 } else { 0.0 };
         let mib = |b: u64| b as f64 / (1024.0 * 1024.0);
         egui::Area::new(egui::Id::unique("floorlight-debug-hud"))
-            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 8.0))
+            // bottom left: clear of the wall toggle and the touch editor button
+            .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(8.0, -8.0))
             .interactable(false)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
