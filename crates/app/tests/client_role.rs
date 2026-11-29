@@ -147,6 +147,40 @@ fn a_revoked_device_stops_retrying() {
     )));
 }
 
+/// Review M6: a hub that presents another certificate (re-generated, or a renewed
+/// `tls_cert`) is a final error that says to pair again, not an endless retry.
+#[test]
+fn a_changed_hub_certificate_stops_retrying() {
+    let mock = mock();
+    let hub = start(&mock, false);
+    let wake = IoWake::new();
+    let (server, c) = in_proc_pair(wake.clone(), Arc::new(NoWake), IN_PROC_CAPACITY);
+    let mut pinned = hub.fingerprint;
+    pinned[0] ^= 1;
+    let _l = HubLink::spawn(
+        LinkConfig {
+            target: target(&hub),
+            token: hub.viewer.token.to_string(),
+            fingerprint: pinned,
+        },
+        server,
+        wake,
+    )
+    .unwrap();
+    let mut rep = Replica::new();
+    assert!(pump(&c, &mut rep, |m, _| matches!(
+        m,
+        ServerMsg::ConnectionState(ConnectionState::CertificateChanged)
+    )));
+    let retried = pump(&c, &mut rep, |m, _| {
+        matches!(
+            m,
+            ServerMsg::ConnectionState(ConnectionState::Reconnecting { .. })
+        )
+    });
+    assert!(!retried, "no retry after a certificate change");
+}
+
 /// A stub hub that answers every `Hello` with a version error.
 #[test]
 fn major_mismatch_is_a_clear_error() {
@@ -171,6 +205,7 @@ fn major_mismatch_is_a_clear_error() {
                     listener,
                     cli_secret: String::new(),
                     tls: Some(cert),
+                    web: Default::default(),
                 },
                 handle,
             ));
@@ -453,4 +488,38 @@ fn an_idle_hub_stays_connected() {
         )
     });
     assert!(!reconnected, "pongs keep a healthy link alive");
+}
+
+/// Review M2: when the UI queue overflows, the link drops the session instead of losing
+/// hub messages, so the reconnect brings a fresh `Welcome`, house and snapshot.
+#[test]
+fn a_full_ui_queue_reconnects_instead_of_dropping() {
+    let mock = mock();
+    let hub = start(&mock, false);
+    let wake = IoWake::new();
+    // `Connecting`, then the hub's burst (`Hello`, `Welcome`, house, state, snapshot)
+    // overflows four slots
+    let (server, c) = in_proc_pair(wake.clone(), Arc::new(NoWake), 4);
+    let _l = HubLink::spawn(
+        LinkConfig {
+            target: target(&hub),
+            token: hub.viewer.token.to_string(),
+            fingerprint: hub.fingerprint,
+        },
+        server,
+        wake,
+    )
+    .unwrap();
+    // the UI is busy and reads nothing for a while
+    std::thread::sleep(Duration::from_millis(500));
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let mut welcomes = 0;
+    while Instant::now() < deadline && welcomes < 2 {
+        match c.try_recv() {
+            Some(ServerMsg::Welcome { .. }) => welcomes += 1,
+            Some(_) => {}
+            None => std::thread::yield_now(),
+        }
+    }
+    assert_eq!(welcomes, 2, "the link reconnected after the overflow");
 }

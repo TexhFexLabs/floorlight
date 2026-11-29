@@ -97,11 +97,12 @@ pub enum HubEvent {
         token: String,
         reply: oneshot::Sender<Option<(DeviceId, Role)>>,
     },
-    /// `POST /pair`. `cert_fp` is the fingerprint of the certificate this connection was
-    /// served with (all zeros over plain HTTP).
+    /// `POST /pair`. `cert_fp` is, for a native client, the fingerprint of the
+    /// certificate this connection was served with (all zeros over plain HTTP), which its
+    /// required `fp_proof` must match; `None` for the browser form (no proof).
     Pair {
         req: PairRequest,
-        cert_fp: [u8; 32],
+        cert_fp: Option<[u8; 32]>,
         reply: oneshot::Sender<Result<PairResponse, PairError>>,
     },
     /// `POST /local/code` from the `floorlight hub pair` command.
@@ -166,12 +167,42 @@ pub struct ServerConfig {
     pub cli_secret: String,
     /// The certificate for TLS on the same port; `None` serves plain HTTP only.
     pub tls: Option<HubCert>,
+    /// The `web` hub setting: serve the browser client and its pairing form.
+    pub web: WebSwitch,
+}
+
+/// The `web` hub setting as the server sees it; the I/O loop flips it when an admin
+/// changes the setting (review M4). The default is on.
+#[derive(Clone, Debug)]
+pub struct WebSwitch(Arc<std::sync::atomic::AtomicBool>);
+
+impl Default for WebSwitch {
+    fn default() -> Self {
+        Self::new(true)
+    }
+}
+
+impl WebSwitch {
+    pub fn new(on: bool) -> Self {
+        Self(Arc::new(std::sync::atomic::AtomicBool::new(on)))
+    }
+
+    pub fn set(&self, on: bool) {
+        self.0.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 #[derive(Clone)]
 struct AppState {
     hub: HubHandle,
     cli_secret: Arc<str>,
+    web: WebSwitch,
+    /// The certificate this server presents (`None`: plain HTTP only).
+    fingerprint: Option<[u8; 32]>,
 }
 
 /// Runs the hub's HTTP server until the I/O loop goes away.
@@ -190,6 +221,8 @@ pub async fn serve(cfg: ServerConfig, hub: HubHandle) -> std::io::Result<()> {
     let app = router(AppState {
         hub: hub.clone(),
         cli_secret: cfg.cli_secret.into(),
+        web: cfg.web,
+        fingerprint: tls.as_ref().map(|(_, fp)| *fp),
     });
     let closed = hub.tx.clone();
     listener::accept_loop(listener, tls, app, async move { closed.closed().await }).await;
@@ -201,6 +234,7 @@ fn router(state: AppState) -> Router {
         .route("/health", get(|| async { "ok" }))
         .route("/ws", get(ws_upgrade))
         .route("/", get(http::root))
+        .route("/auth", get(http::auth))
         .route("/pair", post(http::pair).get(http::pair_page))
         .route("/local/code", post(http::local_code))
         .fallback(get(http::asset))
@@ -241,7 +275,7 @@ impl Transport {
 
 /// Whether a browser's `Origin` is exactly the hub as the browser reached it:
 /// `http(s)://<Host>`, with the scheme the connection (or the proxy in front) used.
-fn same_origin(origin: &HeaderValue, host: Option<&HeaderValue>, secure: bool) -> bool {
+pub(crate) fn same_origin(origin: &HeaderValue, host: Option<&HeaderValue>, secure: bool) -> bool {
     let (Ok(origin), Some(Ok(host))) = (origin.to_str(), host.map(HeaderValue::to_str)) else {
         return false;
     };

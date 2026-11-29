@@ -52,9 +52,15 @@ pub enum CommandOutcome {
 pub enum ConnectionState {
     Connecting,
     Connected,
-    Reconnecting { attempt: u32, retry_in_ms: u32 },
+    Reconnecting {
+        attempt: u32,
+        retry_in_ms: u32,
+    },
     AuthFailed,
     Disconnected,
+    /// A client role only: the hub presents another certificate than the one pinned at
+    /// pairing (re-generated, or the user's renewed). Final: pair again (ADR 0037).
+    CertificateChanged,
 }
 
 /// What a session may do on the hub. Ordered: `Viewer < Controller < Admin`.
@@ -388,6 +394,7 @@ mod tests {
             }),
             ServerMsg::ConnectionState(ConnectionState::AuthFailed),
             ServerMsg::ConnectionState(ConnectionState::Disconnected),
+            ServerMsg::ConnectionState(ConnectionState::CertificateChanged),
             ServerMsg::HouseRevision { rev: u64::MAX },
             ServerMsg::Welcome {
                 role: Role::Controller,

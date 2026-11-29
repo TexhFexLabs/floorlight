@@ -39,14 +39,17 @@ pub async fn pair(
     body: Bytes,
 ) -> Response {
     if is_form(&headers) {
+        if !st.web.is_on() {
+            return StatusCode::NOT_FOUND.into_response();
+        }
         return pair_form(st, conn, &headers, &body, &kept_query(uri.query())).await;
     }
     let Ok(req) = decode::<PairRequest>(&body) else {
         return (StatusCode::BAD_REQUEST, "expected a pairing request").into_response();
     };
-    // the certificate this connection was served with (zeros over plain HTTP, where a
-    // fingerprint proof can never match)
-    let cert_fp = conn.cert_fp;
+    // the certificate this connection was served with (zeros over plain HTTP); the
+    // request's proof must be over it (ADR 0037, review M10)
+    let cert_fp = Some(conn.cert_fp);
     let answer = st
         .hub
         .ask(|reply| HubEvent::Pair {
@@ -78,7 +81,9 @@ fn pair_error(e: PairError) -> Response {
     (status, e.to_string()).into_response()
 }
 
-/// `POST /local/code?role=<role>` from loopback with the CLI secret → `"<code> <expires_ms>"`.
+/// `POST /local/code?role=<role>` from loopback with the CLI secret →
+/// `"<code> <expires_ms> [<fingerprint hex>]"`: the fingerprint of the certificate the
+/// hub serves, which is what the user compares (ADR 0037, review M5).
 pub async fn local_code(
     State(st): State<AppState>,
     Extension(conn): Extension<ConnInfo>,
@@ -107,7 +112,13 @@ pub async fn local_code(
         .ask(|reply| HubEvent::IssueCode { role, reply })
         .await
     {
-        Some(c) => format!("{} {}\n", c.code, c.expires_ms).into_response(),
+        Some(c) => {
+            let fp = st
+                .fingerprint
+                .map(|fp| format!(" {}", crate::pairing::hex(&fp)))
+                .unwrap_or_default();
+            format!("{} {}{fp}\n", c.code, c.expires_ms).into_response()
+        }
         None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
@@ -134,8 +145,12 @@ pub fn form_decode(v: &str) -> Option<String> {
         match b[i] {
             b'+' => out.push(b' '),
             b'%' if i + 2 < b.len() => {
-                let hex = std::str::from_utf8(&b[i + 1..i + 3]).ok()?;
-                out.push(u8::from_str_radix(hex, 16).ok()?);
+                // exactly two hex digits (`from_str_radix` alone would take a sign)
+                let hex = &b[i + 1..i + 3];
+                if !hex.iter().all(u8::is_ascii_hexdigit) {
+                    return None;
+                }
+                out.push(u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?);
                 i += 2;
             }
             c => out.push(c),
@@ -195,6 +210,14 @@ async fn pair_form(
     body: &[u8],
     kept: &str,
 ) -> Response {
+    let secure = Transport::of(conn.tls, conn.peer.ip(), headers).secure;
+    // another website could post codes from the owner's browser and keep pairing locked
+    // (review M8): a browser always sends `Origin` with a POST, and it must be the hub
+    if let Some(origin) = headers.get(header::ORIGIN)
+        && !super::same_origin(origin, headers.get(header::HOST), secure)
+    {
+        return (StatusCode::FORBIDDEN, "foreign origin").into_response();
+    }
     let body = String::from_utf8_lossy(body);
     let code = form_value(&body, "code").unwrap_or_default();
     let name = form_value(&body, "name")
@@ -206,7 +229,8 @@ async fn pair_form(
         name: name.into(),
         fp_proof: None,
     };
-    let cert_fp = conn.cert_fp;
+    // a browser cannot see the certificate: no proof (ADR 0037)
+    let cert_fp = None;
     let answer = st
         .hub
         .ask(|reply| HubEvent::Pair {
@@ -217,7 +241,6 @@ async fn pair_form(
         .await;
     match answer {
         Some(Ok(res)) => {
-            let secure = Transport::of(conn.tls, conn.peer.ip(), headers).secure;
             let cookie = format!(
                 "{COOKIE}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age={COOKIE_MAX_AGE_S}{}",
                 res.token,
@@ -244,7 +267,10 @@ async fn pair_form(
 
 /// `GET /pair`: the pairing page. Only known error codes are shown, nothing from the
 /// request is echoed into the page.
-pub async fn pair_page(uri: Uri) -> Response {
+pub async fn pair_page(State(st): State<AppState>, uri: Uri) -> Response {
+    if !st.web.is_on() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let msg = match uri.query().and_then(|q| form_value(q, "error")).as_deref() {
         Some("wrong") => "Wrong or expired code. · Falscher oder abgelaufener Code.",
         Some("locked") => {
@@ -287,6 +313,9 @@ pub fn cookie_token(headers: &HeaderMap) -> Option<&str> {
 
 /// `GET /`: the web client for a paired browser, otherwise the pairing page.
 pub async fn root(State(st): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
+    if !st.web.is_on() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let to_pair = || redirect(&format!("/pair{}", kept_query(uri.query())));
     let Some(token) = cookie_token(&headers).map(str::to_owned) else {
         return to_pair();
@@ -304,6 +333,25 @@ pub async fn root(State(st): State<AppState>, uri: Uri, headers: HeaderMap) -> R
     super::web_assets::serve("index.html", accept_encoding(&headers))
 }
 
+/// `GET /auth`: `204` while the browser's cookie belongs to a paired device, else `401`.
+/// The web client asks after an upgrade that failed before any frame, to tell a revoked
+/// or expired pairing (go to `/pair`) from a hub that is down (keep retrying; review M3).
+pub async fn auth(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if !st.web.is_on() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let paired = match cookie_token(&headers).map(str::to_owned) {
+        Some(token) => st.hub.authenticate(token).await.is_some(),
+        None => false,
+    };
+    let status = if paired {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::UNAUTHORIZED
+    };
+    (status, [(header::CACHE_CONTROL, "no-store")]).into_response()
+}
+
 fn accept_encoding(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(header::ACCEPT_ENCODING)
@@ -312,7 +360,10 @@ fn accept_encoding(headers: &HeaderMap) -> Option<&str> {
 
 /// Every other `GET`: an embedded file (the client's script and wasm, the manifest, the
 /// service worker, icons) or `404`.
-pub async fn asset(uri: Uri, headers: HeaderMap) -> Response {
+pub async fn asset(State(st): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
+    if !st.web.is_on() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     super::web_assets::serve(uri.path(), accept_encoding(&headers))
 }
 
@@ -329,6 +380,10 @@ mod tests {
         assert_eq!(form_value("code=123456", "code").as_deref(), Some("123456"));
         assert_eq!(form_value("code=1", "name"), None);
         assert_eq!(form_decode("%zz"), None);
+        // review N5: exactly two hex digits, no sign
+        assert_eq!(form_decode("%+1"), None);
+        assert_eq!(form_decode("%-1x"), None);
+        assert_eq!(form_decode("%4a").as_deref(), Some("J"));
         assert_eq!(form_decode("50%"), Some("50%".into()));
     }
 

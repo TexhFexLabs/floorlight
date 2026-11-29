@@ -69,8 +69,9 @@ pub struct ImportTargets<'a> {
 /// Largest file inside a bundle.
 const MAX_ENTRY_BYTES: u64 = 64 << 20;
 
-/// The lock a running hub holds on `hub/lock` for its lifetime (an OS file lock, so a
-/// crash never leaves it stuck). `floorlight import` refuses while it is held.
+/// The lock every core host (`standalone`, `hub`, `hub+app`: the roles that own the house
+/// file, plan D2) holds on `hub/lock` for its lifetime (an OS file lock, so a crash never
+/// leaves it stuck). `floorlight import` refuses while it is held (review N4).
 pub fn hold_hub_lock(hub_dir: &Path) -> Result<std::fs::File, String> {
     std::fs::create_dir_all(hub_dir).map_err(|e| format!("{}: {e}", hub_dir.display()))?;
     let path = hub_dir.join("lock");
@@ -83,7 +84,7 @@ pub fn hold_hub_lock(hub_dir: &Path) -> Result<std::fs::File, String> {
     match f.try_lock() {
         Ok(()) => Ok(f),
         Err(std::fs::TryLockError::WouldBlock) => {
-            Err("a running hub holds hub/lock; stop it first".into())
+            Err("a running floorlight (standalone or hub) holds hub/lock; stop it first".into())
         }
         Err(std::fs::TryLockError::Error(e)) => Err(format!("{}: {e}", path.display())),
     }

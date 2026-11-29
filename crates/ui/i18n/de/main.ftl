@@ -1,6 +1,7 @@
 # Verbindungsbanner
 conn-connecting = Verbinde mit Home Assistant …
 conn-reconnecting = Verbindung verloren. Neuer Versuch ({ $attempt }) …
+conn-cert-changed = Das Zertifikat des Hubs hat sich geändert. Bitte dieses Gerät neu koppeln (floorlight pair).
 conn-auth-failed = Home Assistant hat den Zugriffstoken abgelehnt. Bitte credentials.toml prüfen.
 conn-disconnected = Keine Verbindung zu Home Assistant.
 

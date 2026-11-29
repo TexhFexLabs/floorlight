@@ -9,11 +9,16 @@ use crate::fanout::AdminRequest;
 use crate::pairing::{Code, PairError, Pairing};
 use crate::store::{DeviceStore, StoreError};
 
+/// The last-seen time of a device reaches the disk at most this often (10 min).
+pub const LAST_SEEN_WRITE_MS: u64 = 10 * 60 * 1000;
+
 pub struct Registry {
     pairing: Pairing,
     store: DeviceStore,
     path: PathBuf,
     fingerprint: Option<[u8; 32]>,
+    /// Per device: when its last-seen time was last written.
+    seen_written: Vec<(DeviceId, u64)>,
 }
 
 impl Registry {
@@ -24,12 +29,19 @@ impl Registry {
             store: DeviceStore::load(&path)?,
             path,
             fingerprint: None,
+            seen_written: Vec::new(),
         })
     }
 
     /// The hub certificate's fingerprint, sent along with every new code.
     pub fn set_fingerprint(&mut self, fp: Option<[u8; 32]>) {
         self.fingerprint = fp;
+    }
+
+    /// Whether `device` is still paired (a revoke may land between the token check and
+    /// the session's open; review M7).
+    pub fn is_paired(&self, device: DeviceId) -> bool {
+        self.store.contains(device)
     }
 
     /// No device is paired yet (first start: issue an admin code).
@@ -45,7 +57,7 @@ impl Registry {
     pub fn pair(
         &mut self,
         req: &PairRequest,
-        cert_fp: &[u8; 32],
+        cert_fp: Option<&[u8; 32]>,
         now_ms: u64,
     ) -> Result<PairResponse, PairError> {
         let (token, role) = self.pairing.redeem(req, cert_fp, now_ms)?;
@@ -68,12 +80,27 @@ impl Registry {
         })
     }
 
-    /// The device and role a token belongs to; records the connection.
+    /// The device and role a token belongs to; records the connection. The time reaches
+    /// `devices.toml` at most every [`LAST_SEEN_WRITE_MS`] per device (every connect and
+    /// every page load authenticates; review M9); in between it is kept in memory and
+    /// shown, and written with the next save.
     pub fn authenticate(&mut self, token: &str, now_ms: u64) -> Option<(DeviceId, Role)> {
         let found = self.store.check(token)?;
+        // when this device's time was last written (the stored value before any touch)
+        let slot = match self.seen_written.iter().position(|(d, _)| *d == found.0) {
+            Some(i) => i,
+            None => {
+                let stored = self.store.last_seen(found.0).unwrap_or(0);
+                self.seen_written.push((found.0, stored));
+                self.seen_written.len() - 1
+            }
+        };
         self.store.touch(found.0, now_ms);
-        if let Err(e) = self.store.save(&self.path) {
-            tracing::warn!(error = %e, "cannot record the device's last connection");
+        if now_ms.saturating_sub(self.seen_written[slot].1) >= LAST_SEEN_WRITE_MS {
+            match self.store.save(&self.path) {
+                Ok(()) => self.seen_written[slot].1 = now_ms,
+                Err(e) => tracing::warn!(error = %e, "cannot record the device's last connection"),
+            }
         }
         Some(found)
     }

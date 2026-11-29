@@ -99,6 +99,7 @@ Legend: see [phase 1](phase-1-foundation.md). The step-level plan is written whe
 - **Accept:**
   - The `CHANGELOG` has a `1.0.0` section.
   - The tag `v1.0.0` is created after green CI.
+  - The release binaries are built after `cargo xtask web-build` with `FLOORLIGHT_REQUIRE_WEB=1` set, as CI job `web` does: `build.rs` only warns when `dist/` is missing, so without the variable a release could ship without the web client (phase 3 review N2).
   - A secret scan of the full history passes.
   - 👤 **The owner switches the repository to public**; Claude does not.
 - **Deps:** P6.5.2

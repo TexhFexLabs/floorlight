@@ -23,6 +23,8 @@ fn temp_dir(tag: &str) -> PathBuf {
     d
 }
 
+const SECRET: &str = "tls-test-secret";
+
 struct Hub {
     addr: String,
     fingerprint: [u8; 32],
@@ -42,8 +44,9 @@ async fn hub(cert: HubCert) -> Hub {
     tokio::spawn(server::serve(
         ServerConfig {
             listener,
-            cli_secret: String::new(),
+            cli_secret: SECRET.into(),
             tls: Some(cert),
+            web: Default::default(),
         },
         handle,
     ));
@@ -55,10 +58,13 @@ async fn hub(cert: HubCert) -> Hub {
                     cert_fp,
                     reply,
                 } => {
-                    let _ = reply.send(registry.pair(&req, &cert_fp, now_ms()));
+                    let _ = reply.send(registry.pair(&req, cert_fp.as_ref(), now_ms()));
                 }
                 HubEvent::Auth { reply, .. } => {
                     let _ = reply.send(None);
+                }
+                HubEvent::IssueCode { role, reply } => {
+                    let _ = reply.send(registry.issue(role, now_ms()));
                 }
                 _ => {}
             }
@@ -260,6 +266,24 @@ async fn user_cert_files_are_used() {
     let hub = hub(cert).await;
     let mut s = pinned(&hub.addr, hub.fingerprint).await.unwrap();
     assert_eq!(request(&mut s, "GET", "/health", b"").await.0, 200);
+
+    // review M5: `floorlight hub pair` prints the certificate the hub serves, which is
+    // the user's here, not `hub/cert.pem`
+    let mut s = TcpStream::connect(&hub.addr).await.unwrap();
+    let head = format!(
+        "POST /local/code?role=viewer HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
+         x-floorlight-secret: {SECRET}\r\nContent-Length: 0\r\n\r\n"
+    );
+    s.write_all(head.as_bytes()).await.unwrap();
+    let mut raw = String::new();
+    s.read_to_string(&mut raw).await.unwrap();
+    let body = raw.split_once("\r\n\r\n").unwrap().1;
+    let fp = body.split_whitespace().nth(2).expect("a fingerprint");
+    assert_eq!(
+        floorlight_hub::pairing::parse_fingerprint(fp),
+        Some(hub.fingerprint),
+        "{body}"
+    );
 }
 
 #[cfg(unix)]

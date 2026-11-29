@@ -14,7 +14,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{BinaryType, CloseEvent, MessageEvent, WebSocket};
 
-use crate::bridge::HubBridge;
+use crate::bridge::{AfterClose, HubBridge, deliver, must_pair_again};
 
 struct Inner {
     bridge: HubBridge,
@@ -74,12 +74,7 @@ impl WsLink {
             web_sys::console::warn_1(&"floorlight: the hub went silent; reconnecting".into());
             // a dead TCP connection may take minutes to report its close: detach it and
             // reconnect at once
-            if let Some(ws) = inner.borrow_mut().ws.take() {
-                ws.set_onopen(None);
-                ws.set_onmessage(None);
-                ws.set_onclose(None);
-                let _ = ws.close();
-            }
+            drop_socket(&inner);
             schedule_retry(&inner);
         });
         if let Some(w) = web_sys::window()
@@ -141,7 +136,22 @@ fn open(inner: &Rc<RefCell<Inner>>) {
         let bytes = js_sys::Uint8Array::new(&buf).to_vec();
         let mut i = inner.borrow_mut();
         match i.bridge.frame(&bytes, now_ms()) {
-            Ok(msg) => to_ui(&i.server, msg),
+            Ok(msg) => {
+                if !deliver(&i.server, msg) {
+                    // a lost message leaves the replica wrong: reconnect to resync (M2)
+                    drop(i);
+                    web_sys::console::warn_1(
+                        &"floorlight: the UI fell behind; reconnecting".into(),
+                    );
+                    drop_socket(&inner);
+                    schedule_retry(&inner);
+                } else if i.bridge.is_final() {
+                    // another protocol version: the UI shows the hub's message (M3)
+                    drop(i);
+                    drop_socket(&inner);
+                    schedule_retry(&inner);
+                }
+            }
             Err(e) => {
                 web_sys::console::error_1(&format!("floorlight: bad hub frame: {e}").into());
                 if let Some(ws) = &i.ws {
@@ -171,10 +181,30 @@ fn open(inner: &Rc<RefCell<Inner>>) {
     i.on_close = Some(on_close);
 }
 
-/// Tells the UI and tries again after the backoff delay.
+/// Detaches and closes the socket; its close event no longer reaches the link.
+fn drop_socket(inner: &Rc<RefCell<Inner>>) {
+    if let Some(ws) = inner.borrow_mut().ws.take() {
+        ws.set_onopen(None);
+        ws.set_onmessage(None);
+        ws.set_onclose(None);
+        let _ = ws.close();
+    }
+}
+
+/// Tells the UI and tries again after the backoff delay (unless the close was final).
 fn schedule_retry(inner: &Rc<RefCell<Inner>>) {
-    let retry = inner.borrow_mut().bridge.closed();
+    let after = inner.borrow_mut().bridge.closed();
+    let retry = match after {
+        AfterClose::Stop { to_ui: msg } => {
+            to_ui(&inner.borrow().server, msg);
+            return;
+        }
+        AfterClose::Retry(r) => r,
+    };
     to_ui(&inner.borrow().server, retry.to_ui);
+    if retry.check_auth {
+        check_pairing();
+    }
     let me = Rc::downgrade(inner);
     let cb = Closure::<dyn FnMut()>::new(move || {
         if let Some(inner) = me.upgrade() {
@@ -190,6 +220,29 @@ fn schedule_retry(inner: &Rc<RefCell<Inner>>) {
         }
     }
     inner.borrow_mut().retry = Some(cb);
+}
+
+/// Asks `GET /auth` whether this browser is still paired; on `401` (revoked, or the
+/// cookie expired) the page goes to `/pair`. A network error means the hub is down: the
+/// link keeps retrying (review M3).
+fn check_pairing() {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let answer = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str("/auth"));
+    wasm_bindgen_futures::spawn_local(async move {
+        let Ok(res) = answer.await else { return };
+        let status = js_sys::Reflect::get(&res, &JsValue::from_str("status"))
+            .ok()
+            .and_then(|s| s.as_f64())
+            .unwrap_or(0.0);
+        if must_pair_again(status as u16)
+            && let Some(w) = web_sys::window()
+        {
+            web_sys::console::warn_1(&"floorlight: this browser is no longer paired".into());
+            let _ = w.location().set_href("/pair");
+        }
+    });
 }
 
 /// Offers `doc` as a file download (a conflicting save, P3.1.4). Returns the file name.

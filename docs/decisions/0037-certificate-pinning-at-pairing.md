@@ -11,14 +11,15 @@ ADR 0009 says the pairing code "confirms" the hub certificate's fingerprint. A 6
 - [U] Option A.
 - [C] The hub prints the fingerprint next to every pairing code: `pairing code 123456 (admin, valid 5 min) · certificate AB12 CD34 …` (SHA-256 of the DER certificate, uppercase hex in groups of four).
 - [C] A native client fetches the certificate once, shows its fingerprint in the same format during pairing, and asks the user to compare it with the hub's line. This is the trust decision, as on SSH's first connection.
-- [C] The client then sends `POST /pair` over a connection pinned to that fingerprint, with `fp_proof = HMAC-SHA256(key = code, msg = fingerprint)`. The hub recomputes the proof with its own fingerprint and refuses a mismatch (`FingerprintMismatch`, counted as a failed attempt). This stops a passive or careless man in the middle and binds the pairing to the certificate the client saw.
+- [C] The client then sends `POST /pair` over a connection pinned to that fingerprint, with `fp_proof = HMAC-SHA256(key = code, msg = fingerprint)`. The hub recomputes the proof with its own fingerprint and refuses a mismatch (`FingerprintMismatch`, counted as a failed attempt). A native (postcard) request without a proof counts as a mismatch; only the browser form goes without one. This stops a passive or careless man in the middle and binds the pairing to the certificate the client saw.
 - [C] After pairing, the client stores the fingerprint next to its token and accepts exactly that end-entity certificate (`PinnedVerifier`). User-supplied certificate files (`tls_cert`, `tls_key`) are pinned the same way.
 - [C] Browsers do not pin: they use the cookie from the pairing page over whatever transport they reached the hub with (HTTPS through a proxy or Tailscale, or plain HTTP; ADR 0009).
 
 ## Rationale
 - No new dependency (option B would add a PAKE and its curve crates).
 - The user already reads the code from the hub's screen or log; the fingerprint is printed on the same line.
-- The proof costs nothing and refuses an active attacker who did not also show the user a matching fingerprint.
+- The proof costs nothing and refuses any relay that forwards the request to the hub over another certificate unchanged, for example a TLS-terminating proxy. It does not stop an active attacker: one who terminates the client's TLS reads the code in the request and can compute the proof over the hub's real fingerprint. Against that attacker only the user's comparison of the fingerprint protects, which is why the comparison is the trust decision.
+- Correction (2026-11-29, phase 3 review M10): the first version of this ADR said the proof "refuses an active attacker who did not also show the user a matching fingerprint", and the hub accepted a native request without a proof. Both are fixed; the decision itself (option A) is unchanged.
 
 ## Consequences
 - The pairing dialog shows the fingerprint and a hint to compare it (P3.2.1).

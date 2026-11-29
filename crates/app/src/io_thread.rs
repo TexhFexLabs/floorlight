@@ -19,7 +19,7 @@ use floorlight_hub::fanout::{AdminRequest, Fanout, Lane, Routed, SessionId};
 use floorlight_hub::registry::Registry;
 
 use crate::hub_cli::unix_ms;
-use floorlight_hub::server::{self, HubEvent, ServerConfig};
+use floorlight_hub::server::{self, HubEvent, ServerConfig, WebSwitch};
 use floorlight_protocol::{HubSettings, Role, SaveOutcome, ServerMsg, SourceId};
 
 use crate::config::HubConfig;
@@ -29,6 +29,14 @@ use tokio::sync::{Notify, mpsc};
 
 /// The interval of the HA client's clock tick (pings, missed-pong detection).
 const TICK: Duration = Duration::from_secs(1);
+
+/// The bound on one frame sent to Home Assistant; past it the socket counts as dead, so a
+/// stalled HA never holds up the hub's events for longer (review M1).
+const HA_SEND_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// A connect to Home Assistant running as its own task, so the loop keeps serving the
+/// hub and the UI meanwhile (review M1).
+type Connecting = tokio::task::JoinHandle<Result<HaSocket, TransportError>>;
 
 /// What the I/O thread connects to.
 #[derive(Debug, Clone)]
@@ -82,7 +90,8 @@ pub struct HubListen {
     pub cli_secret: String,
     /// TLS on the hub port; `None` serves plain HTTP only.
     pub tls: Option<floorlight_hub::server::HubCert>,
-    /// `hub/lock`, held while the hub runs (`floorlight import` refuses meanwhile).
+    /// `hub/lock`, held while the hub runs (`floorlight import` refuses meanwhile); `None`
+    /// when the caller holds it already (`hub+app`, like `standalone`).
     pub lock: Option<std::fs::File>,
 }
 
@@ -243,10 +252,14 @@ struct Io {
     hub_lock: Option<std::fs::File>,
     house: Option<HouseHost>,
     settings: Option<HostFiles>,
+    /// The `web` hub setting, shared with the server (review M4).
+    web: WebSwitch,
     /// Kept to rebuild the HA client when the URL changes.
     token: Token,
     jitter_seed: u64,
     socket: Option<HaSocket>,
+    /// The connect in progress, if any.
+    connecting: Option<Connecting>,
     open_at_ms: Option<u64>,
     /// The UI end is gone; nothing left to serve.
     ui_gone: bool,
@@ -284,6 +297,7 @@ impl Io {
             token: cfg.token,
             jitter_seed,
             settings: None,
+            web: WebSwitch::default(),
             core: Core::new(),
             out: Outputs::default(),
             msgs: Vec::new(),
@@ -294,6 +308,7 @@ impl Io {
             hub_lock: None,
             house,
             socket: None,
+            connecting: None,
             open_at_ms: None,
             ui_gone: false,
         }
@@ -312,10 +327,16 @@ impl Io {
             let mut registry = hub.registry;
             registry.set_fingerprint(hub.tls.as_ref().map(|c| c.fingerprint()));
             self.registry = Some(registry);
+            let web_on = self
+                .settings
+                .as_ref()
+                .is_none_or(|f| f.hub.web.unwrap_or(true));
+            self.web.set(web_on);
             let cfg = ServerConfig {
                 listener: hub.listener,
                 cli_secret: hub.cli_secret,
                 tls: hub.tls,
+                web: self.web.clone(),
             };
             tokio::spawn(async move {
                 if let Err(e) = server::serve(cfg, handle).await {
@@ -336,7 +357,7 @@ impl Io {
             if self.wake.stopping() || self.ui_gone {
                 break;
             }
-            let reconnect_due = (self.socket.is_none())
+            let reconnect_due = (self.socket.is_none() && self.connecting.is_none())
                 .then_some(self.open_at_ms)
                 .flatten()
                 .map(|ms| tokio::time::Instant::from_std(self.start + Duration::from_millis(ms)));
@@ -365,9 +386,14 @@ impl Io {
                 }
                 () = sleep_until_opt(reconnect_due) => {
                     self.open_at_ms = None;
-                    if !self.open_socket().await {
-                        break;
-                    }
+                    let (url, tls) = (self.url.clone(), self.tls.clone());
+                    self.connecting = Some(tokio::spawn(async move {
+                        tokio_transport::connect(&url, &tls).await
+                    }));
+                }
+                r = join_opt(&mut self.connecting) => {
+                    self.connecting = None;
+                    self.on_connected(r);
                 }
             }
         }
@@ -375,19 +401,18 @@ impl Io {
         // came while the loop was busy, for example connecting to an unreachable HA
         // (review I4); what they would send to HA is dropped with the connection
         self.drain_ui();
+        if let Some(c) = self.connecting.take() {
+            c.abort();
+        }
         if let Some(s) = self.socket.take() {
             tokio_transport::close(s).await;
         }
     }
 
-    /// Connects; returns `false` when a stop request interrupted it.
-    async fn open_socket(&mut self) -> bool {
-        let result = tokio::select! {
-            r = tokio_transport::connect(&self.url, &self.tls) => r,
-            () = self.wake.stop_notify.notified() => return false,
-        };
+    /// The connect task finished (or panicked, which counts as a failed connect).
+    fn on_connected(&mut self, result: Result<Result<HaSocket, TransportError>, String>) {
         let now_ms = self.now_ms();
-        match result {
+        match result.and_then(|r| r.map_err(|e| e.to_string())) {
             Ok(socket) => {
                 self.socket = Some(socket);
                 self.ha.handle(Input::Opened { now_ms }, &mut self.out);
@@ -397,7 +422,6 @@ impl Io {
                 self.ha.handle(Input::Closed { now_ms }, &mut self.out);
             }
         }
-        true
     }
 
     fn drain_ui(&mut self) {
@@ -416,6 +440,12 @@ impl Io {
                 outlet,
                 reply,
             } => {
+                // revoked between the token check and now: dropping the reply ends the
+                // connection before it becomes a session (review M7)
+                if self.registry.as_ref().is_some_and(|r| !r.is_paired(device)) {
+                    tracing::info!(device = device.0, "refused a session of a revoked device");
+                    return;
+                }
                 let s = self.fanout.open(role, Lane::Remote(Box::new(outlet)));
                 self.fanout.bind_device(s, device);
                 self.fanout.set_transport(s, transport);
@@ -442,7 +472,7 @@ impl Io {
                 reply,
             } => {
                 if let Some(r) = self.registry.as_mut() {
-                    let _ = reply.send(r.pair(&req, &cert_fp, unix_ms()));
+                    let _ = reply.send(r.pair(&req, cert_fp.as_ref(), unix_ms()));
                 }
             }
             HubEvent::IssueCode { role, reply } => {
@@ -510,6 +540,7 @@ impl Io {
         if let Some(new) = change {
             match cfg.apply(&new) {
                 Ok(()) => {
+                    self.web.set(cfg.web.unwrap_or(true));
                     if let Err(e) = cfg.save(path) {
                         tracing::error!(error = %e, "cannot save hub.toml");
                     }
@@ -574,6 +605,9 @@ impl Io {
         self.out.open_socket_at_ms = None;
         self.out.close_socket = false;
         self.socket = None;
+        if let Some(c) = self.connecting.take() {
+            c.abort();
+        }
         self.open_at_ms = None;
         self.url = url;
         self.ha = HaClient::new(HaClientConfig {
@@ -663,7 +697,13 @@ impl Io {
 
             if let Some(socket) = self.socket.as_mut() {
                 for text in sends {
-                    if let Err(e) = tokio_transport::send(socket, text).await {
+                    let sent =
+                        tokio::time::timeout(HA_SEND_TIMEOUT, tokio_transport::send(socket, text))
+                            .await;
+                    if let Err(e) = sent
+                        .map_err(|_| "timed out".to_string())
+                        .and_then(|r| r.map_err(|e| e.to_string()))
+                    {
                         tracing::debug!(error = %e, "send to Home Assistant failed");
                         close = true;
                         break;
@@ -692,6 +732,16 @@ impl Io {
 async fn recv_opt(socket: &mut Option<HaSocket>) -> Received {
     match socket {
         Some(s) => tokio_transport::recv(s).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// The result of the connect task; pending while none runs.
+async fn join_opt(
+    task: &mut Option<Connecting>,
+) -> Result<Result<HaSocket, TransportError>, String> {
+    match task {
+        Some(t) => t.await.map_err(|e| e.to_string()),
         None => std::future::pending().await,
     }
 }

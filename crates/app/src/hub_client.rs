@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use floorlight_core::ServerEnd;
+use floorlight_core::{SendError, ServerEnd};
 use floorlight_ha::backoff::Backoff;
 use floorlight_hub::pairing::fp_proof;
 use floorlight_hub::pin::{FingerprintProbe, pinned_client_config, probe_client_config};
@@ -60,6 +60,8 @@ impl HubTarget {
 enum ConnectError {
     /// The hub refused the token (revoked or never paired): pair again, do not retry.
     Refused(String),
+    /// The hub presents another certificate than the pinned one: pair again (ADR 0037).
+    CertificateChanged,
     /// Anything else: retry with backoff.
     Other(String),
 }
@@ -70,14 +72,41 @@ async fn tls(
     target: &HubTarget,
     config: Arc<rustls::ClientConfig>,
 ) -> Result<TlsStream<TcpStream>, String> {
+    tls_or_mismatch(target, config).await.map_err(|e| match e {
+        ConnectError::CertificateChanged => "the hub's certificate does not match".into(),
+        ConnectError::Refused(m) | ConnectError::Other(m) => m,
+    })
+}
+
+/// [`tls`] that tells a pin mismatch apart from other failures (review M6).
+async fn tls_or_mismatch(
+    target: &HubTarget,
+    config: Arc<rustls::ClientConfig>,
+) -> Result<TlsStream<TcpStream>, ConnectError> {
     let tcp = TcpStream::connect((target.host.as_str(), target.port))
         .await
-        .map_err(|e| format!("cannot reach the hub at {}: {e}", target.address()))?;
+        .map_err(|e| {
+            ConnectError::Other(format!("cannot reach the hub at {}: {e}", target.address()))
+        })?;
     let _ = tcp.set_nodelay(true);
+    let name = target.server_name().map_err(ConnectError::Other)?;
     tokio_rustls::TlsConnector::from(config)
-        .connect(target.server_name()?, tcp)
+        .connect(name, tcp)
         .await
-        .map_err(|e| format!("TLS with the hub failed: {e}"))
+        .map_err(|e| {
+            if is_pin_mismatch(&e) {
+                ConnectError::CertificateChanged
+            } else {
+                ConnectError::Other(format!("TLS with the hub failed: {e}"))
+            }
+        })
+}
+
+/// Whether a handshake failed because the certificate is not the pinned one.
+fn is_pin_mismatch(e: &std::io::Error) -> bool {
+    e.get_ref()
+        .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+        .is_some_and(|e| matches!(e, rustls::Error::InvalidCertificate(_)))
 }
 
 async fn connect(
@@ -88,7 +117,7 @@ async fn connect(
     let other = ConnectError::Other;
     let config = pinned_client_config(fingerprint).map_err(|e| other(e.to_string()))?;
     let fut = async {
-        let stream = tls(target, config).await.map_err(other)?;
+        let stream = tls_or_mismatch(target, config).await?;
         let mut req = format!("wss://{}/ws", target.address())
             .into_client_request()
             .map_err(|e| other(e.to_string()))?;
@@ -313,10 +342,20 @@ impl Link {
         }
     }
 
+    /// A link-local message for the UI (connection states, offline answers); a full queue
+    /// drops it.
     fn to_ui(&self, msg: ServerMsg) {
-        // a full UI queue drops the message; the next Snapshot after a reconnect resyncs
-        if let Err(e) = self.ui.send(msg) {
-            tracing::debug!(error = %e, "UI queue refused a hub message");
+        let _ = self.deliver(msg);
+    }
+
+    /// Hands a message to the UI. `false`: the UI queue was full and the message is lost.
+    fn deliver(&self, msg: ServerMsg) -> bool {
+        match self.ui.send(msg) {
+            Ok(()) | Err(SendError::Closed) => true,
+            Err(SendError::Full) => {
+                tracing::debug!("UI queue refused a hub message");
+                false
+            }
         }
     }
 
@@ -373,6 +412,16 @@ impl Link {
                     tracing::error!(%msg, "the hub refused this device");
                     self.fatal = true;
                     self.to_ui(ServerMsg::ConnectionState(ConnectionState::AuthFailed));
+                    continue;
+                }
+                Err(ConnectError::CertificateChanged) => {
+                    tracing::error!(
+                        "the hub's certificate changed; pair this device again (ADR 0037)"
+                    );
+                    self.fatal = true;
+                    self.to_ui(ServerMsg::ConnectionState(
+                        ConnectionState::CertificateChanged,
+                    ));
                     continue;
                 }
                 Err(ConnectError::Other(e)) => {
@@ -434,7 +483,15 @@ impl Link {
                             self.to_ui(ServerMsg::ConnectionState(ConnectionState::Disconnected));
                             return;
                         }
-                        Ok(msg) => self.to_ui(msg),
+                        Ok(msg) => {
+                            // a lost message leaves the replica wrong: drop the session, so
+                            // the reconnect brings a fresh snapshot and house (review M2)
+                            if !self.deliver(msg) {
+                                tracing::warn!("the UI fell behind; reconnecting to resync");
+                                let _ = sink.close().await;
+                                return;
+                            }
+                        }
                         Err(e) => {
                             tracing::warn!(error = %e, "undecodable frame from the hub");
                             return;

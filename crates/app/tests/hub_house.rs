@@ -69,9 +69,9 @@ fn stale_revision_conflicts() {
     let b_token = pair(
         &hub.addr,
         &PairRequest {
+            fp_proof: Some(support::plain_proof(&code)),
             code,
             name: "B".into(),
-            fp_proof: None,
         },
     )
     .unwrap()

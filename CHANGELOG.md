@@ -150,6 +150,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sends a `Heartbeat` so browsers notice a dead hub; `?stats=1` shows the time between
   frames.
 
+- Phase 3 review minors (M1–M10, M12, N1–N5): a hanging Home Assistant no longer stalls
+  pairing and sessions (the connect runs as a task, sends are bounded); both client links
+  reconnect instead of dropping messages when the UI falls behind; a revoked browser goes
+  back to `/pair` (new `GET /auth`) and a protocol mismatch stops retrying; the `web`
+  setting is honoured; `floorlight hub pair` prints the certificate the hub really serves;
+  a changed hub certificate tells native clients to pair again
+  (`ConnectionState::CertificateChanged`); device ids are never reused and a session
+  revoked before it opens is refused; `devices.toml` is written at most every 10 minutes
+  per device on connect; native pairing requires the fingerprint proof (ADR 0037 rationale
+  corrected); pairing forms from other origins are refused; the service worker keeps one
+  cache per build and the page for offline starts; `standalone` holds `hub/lock` so
+  `floorlight import` cannot race it; `%XX` form escapes need two hex digits; the
+  remote-access guide explains the refused socket behind a remote proxy and the port-wide
+  cookie.
+
 - The client role noticed a lost hub only when the TCP connection closed; behind a pulled
   cable it stayed "connected". The hub link now pings every 5 s and reconnects after 15 s
   without any frame (found in the ZimaBoard test, P3.2.1). `xtask bench --remote --connect`

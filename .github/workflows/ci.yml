@@ -38,8 +38,16 @@ jobs:
     env:
       # lavapipe software Vulkan for headless render tests
       WGPU_BACKEND: vulkan
+      # the runner's disk ran full in the doc tests: line tables are enough for
+      # backtraces and cut the debug info of the test binaries by most of it
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Free disk space (toolchains this job does not use)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
       - name: Install lavapipe
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
       - run: rustup toolchain install

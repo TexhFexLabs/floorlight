@@ -3,6 +3,7 @@ conn-connecting = Connecting to Home Assistant …
 conn-reconnecting = Connection lost. Reconnecting (attempt { $attempt }) …
 conn-auth-failed = Home Assistant rejected the access token. Check credentials.toml.
 conn-disconnected = Disconnected from Home Assistant.
+conn-cert-changed = The hub's certificate changed. Pair this device again (floorlight pair).
 
 # Debug HUD (F3)
 hud-fps = FPS

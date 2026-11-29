@@ -26,6 +26,12 @@ impl Waker for NoWake {
     fn wake(&self) {}
 }
 
+/// The pairing proof of a native client over plain HTTP, where no certificate is seen
+/// (the hub checks it against the all-zero fingerprint; review M10).
+pub fn plain_proof(code: &str) -> [u8; 32] {
+    floorlight_hub::pairing::fp_proof(code, &[0; 32])
+}
+
 pub fn mock() -> MockHaHandle {
     MockHa::start(Scenario {
         entities: vec![MockEntity::new("light.demo", "off")],
@@ -76,6 +82,11 @@ fn now_ms() -> u64 {
 
 /// Starts a hub (optionally with a local UI) and pairs a viewer, a controller and an admin.
 pub fn start(mock: &MockHaHandle, with_ui: bool) -> TestHub {
+    start_with_ha(&mock.url, mock.token(), with_ui)
+}
+
+/// Like [`start`], with any Home Assistant URL (for example one that never answers).
+pub fn start_with_ha(ha_url: &str, ha_token: &str, with_ui: bool) -> TestHub {
     let dir = temp_dir("hub");
     let mut registry = Registry::open(dir.join("hub").join("devices.toml")).unwrap();
     let codes = [Role::Viewer, Role::Controller, Role::Admin].map(|r| registry.issue(r, now_ms()));
@@ -86,8 +97,8 @@ pub fn start(mock: &MockHaHandle, with_ui: bool) -> TestHub {
     let (io, local) = spawn(
         &dir,
         &house_file,
-        mock.url.clone(),
-        mock.token(),
+        ha_url.to_string(),
+        ha_token,
         listener,
         registry,
         with_ui,
@@ -99,9 +110,9 @@ pub fn start(mock: &MockHaHandle, with_ui: bool) -> TestHub {
         floorlight_testkit::pair(
             &addr,
             &PairRequest {
+                fp_proof: Some(plain_proof(&c.code)),
                 code: c.code,
                 name: "test".into(),
-                fp_proof: None,
             },
         )
         .expect("pairing")
@@ -109,8 +120,8 @@ pub fn start(mock: &MockHaHandle, with_ui: bool) -> TestHub {
     TestHub {
         io: Some(io),
         fingerprint,
-        ha_url: mock.url.clone(),
-        ha_token: mock.token().into(),
+        ha_url: ha_url.to_string(),
+        ha_token: ha_token.into(),
         url: format!("ws://{addr}/ws"),
         addr,
         dir,

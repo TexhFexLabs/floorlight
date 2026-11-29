@@ -105,9 +105,9 @@ fn an_admin_issues_a_code_that_pairs_once() {
     };
     assert_eq!(role, Role::Controller);
     let req = PairRequest {
+        fp_proof: Some(support::plain_proof(&code)),
         code,
         name: "Phone".into(),
-        fp_proof: None,
     };
     let res = pair(&hub.addr, &req).unwrap();
     assert_eq!(res.role, Role::Controller);
@@ -149,9 +149,9 @@ fn five_wrong_codes_lock_pairing_over_http() {
     let mock = mock();
     let hub = start(&mock, false);
     let wrong = PairRequest {
+        fp_proof: Some(support::plain_proof("abcdef")),
         code: "abcdef".into(),
         name: "x".into(),
-        fp_proof: None,
     };
     for _ in 0..5 {
         assert_eq!(pair(&hub.addr, &wrong).unwrap_err().0, 403);
@@ -193,9 +193,9 @@ fn cli_code_needs_the_secret() {
     let res = pair(
         &hub.addr,
         &PairRequest {
+            fp_proof: Some(support::plain_proof(code)),
             code: code.into(),
             name: "cli".into(),
-            fp_proof: None,
         },
     )
     .unwrap();
