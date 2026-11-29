@@ -78,6 +78,50 @@ pub enum Input<'a> {
         req: u32,
         now_ms: u64,
     },
+    /// The recorder's history of `entities` (P4.4.2); one request at a time.
+    History {
+        req: u32,
+        entities: &'a [EntityRef],
+        start_unix_s: i64,
+        end_unix_s: i64,
+        now_ms: u64,
+    },
+}
+
+/// A history answer: per entity its numeric points `(unix s, value)`, or the HA error.
+pub type HistoryResult = Result<Vec<(EntityRef, Vec<(f64, f32)>)>, Box<str>>;
+
+/// A history request without an answer fails after this long.
+pub const HISTORY_TIMEOUT_MS: u64 = 30_000;
+
+#[derive(Debug)]
+struct HistoryReq {
+    req: u32,
+    ha_id: u32,
+    started_ms: u64,
+}
+
+/// The numeric points of compressed history rows (`s`, `lu` or `lc`); other states are
+/// skipped.
+fn history_rows(result: &serde_json::Value, source: SourceId) -> Vec<(EntityRef, Vec<(f64, f32)>)> {
+    let Some(map) = result.as_object() else {
+        return Vec::new();
+    };
+    map.iter()
+        .map(|(id, rows)| {
+            let points = rows
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|r| {
+                    let v = r.get("s")?.as_str()?.trim().parse::<f32>().ok()?;
+                    let t = r.get("lu").or_else(|| r.get("lc"))?.as_f64()?;
+                    (v.is_finite() && t.is_finite()).then_some((t, v))
+                })
+                .collect();
+            (EntityRef::new(source, id), points)
+        })
+        .collect()
 }
 
 /// The entities from the registry, or the HA error code.
@@ -103,6 +147,8 @@ pub struct Outputs {
     pub entity_list: Option<(u32, RegistryResult)>,
     /// Subscribed HA events (P4.3.2).
     pub events: Vec<floorlight_protocol::HaEvent>,
+    /// The answer to `Input::History` (P4.4.2).
+    pub history: Option<(u32, HistoryResult)>,
 }
 
 impl Outputs {
@@ -112,6 +158,7 @@ impl Outputs {
         self.snapshot_complete = false;
         self.results.clear();
         self.events.clear();
+        self.history = None;
         self.state = None;
         self.open_socket_at_ms = None;
         self.close_socket = false;
@@ -196,6 +243,7 @@ pub struct HaClient {
     awaiting_snapshot: bool,
     in_flight: Vec<(u32, CommandId)>,
     registry: Option<RegistryReq>,
+    history: Option<HistoryReq>,
     last_ping_ms: u64,
     missed_pongs: u32,
     opened_ms: u64,
@@ -213,6 +261,7 @@ impl HaClient {
             awaiting_snapshot: false,
             in_flight: Vec::new(),
             registry: None,
+            history: None,
             last_ping_ms: 0,
             missed_pongs: 0,
             opened_ms: 0,
@@ -249,6 +298,13 @@ impl HaClient {
             Input::Tick { now_ms } => self.on_tick(now_ms, out),
             Input::Command { id, cmd, .. } => self.on_command(id, cmd, out),
             Input::ListRegistry { req, now_ms } => self.on_list_registry(req, now_ms, out),
+            Input::History {
+                req,
+                entities,
+                start_unix_s,
+                end_unix_s,
+                now_ms,
+            } => self.on_history(req, entities, start_unix_s, end_unix_s, now_ms, out),
         }
     }
 
@@ -316,7 +372,18 @@ impl HaClient {
                 result,
                 error,
             } => {
-                if (EVENTS_ID..EVENTS_ID + SUBSCRIBED_EVENTS.len() as u32).contains(&id) {
+                if let Some(h) = self.history.as_ref().filter(|h| h.ha_id == id) {
+                    let r = if success {
+                        Ok(history_rows(
+                            result.as_ref().unwrap_or(&serde_json::Value::Null),
+                            self.cfg.source,
+                        ))
+                    } else {
+                        Err(error.map_or_else(|| "unknown".into(), |e| e.code))
+                    };
+                    out.history = Some((h.req, r));
+                    self.history = None;
+                } else if (EVENTS_ID..EVENTS_ID + SUBSCRIBED_EVENTS.len() as u32).contains(&id) {
                     if !success {
                         tracing::warn!(?error, "subscribe_events failed");
                     }
@@ -370,6 +437,9 @@ impl HaClient {
     }
 
     fn on_closed(&mut self, now_ms: u64, out: &mut Outputs) {
+        if let Some(h) = self.history.take() {
+            out.history = Some((h.req, Err("disconnected".into())));
+        }
         for (_, cmd) in self.in_flight.drain(..) {
             out.results.push((
                 cmd,
@@ -392,7 +462,44 @@ impl HaClient {
         });
     }
 
+    fn on_history(
+        &mut self,
+        req: u32,
+        entities: &[EntityRef],
+        start_unix_s: i64,
+        end_unix_s: i64,
+        now_ms: u64,
+        out: &mut Outputs,
+    ) {
+        if self.phase != Phase::Connected {
+            out.history = Some((req, Err("not_connected".into())));
+            return;
+        }
+        if let Some(old) = self.history.take() {
+            out.history = Some((old.req, Err("superseded".into())));
+        }
+        let ha_id = self.alloc_id();
+        let ids: Vec<&str> = entities.iter().map(|e| e.id.as_str()).collect();
+        out.send.push(wire::history_during_period(
+            ha_id,
+            &ids,
+            &crate::time::iso8601_utc(start_unix_s),
+            &crate::time::iso8601_utc(end_unix_s),
+        ));
+        self.history = Some(HistoryReq {
+            req,
+            ha_id,
+            started_ms: now_ms,
+        });
+    }
+
     fn on_tick(&mut self, now_ms: u64, out: &mut Outputs) {
+        if let Some(h) = &self.history
+            && now_ms.saturating_sub(h.started_ms) >= HISTORY_TIMEOUT_MS
+        {
+            out.history = Some((h.req, Err("timeout".into())));
+            self.history = None;
+        }
         if let Some(r) = &self.registry
             && now_ms.saturating_sub(r.started_ms) >= REGISTRY_TIMEOUT_MS
         {
@@ -868,6 +975,71 @@ mod tests {
             5_200,
         );
         assert!(out.events.is_empty());
+    }
+
+    /// P4.4.2: one compressed history request, parsed into numeric points.
+    #[test]
+    fn history_request_and_compressed_rows() {
+        let mut c = connected(0);
+        let ids = [
+            EntityRef::new(SourceId(0), "sensor.a"),
+            EntityRef::new(SourceId(0), "sensor.b"),
+        ];
+        let out = input(
+            &mut c,
+            Input::History {
+                req: 9,
+                entities: &ids,
+                start_unix_s: 1_795_867_200,
+                end_unix_s: 1_795_953_600,
+                now_ms: 10,
+            },
+        );
+        let sent = sent(&out);
+        assert_eq!(sent.len(), 1);
+        let m = &sent[0];
+        assert_eq!(m["type"], "history/history_during_period");
+        assert_eq!(m["start_time"], "2026-11-28T12:00:00+00:00");
+        assert_eq!(m["end_time"], "2026-11-29T12:00:00+00:00");
+        assert_eq!(m["entity_ids"], json!(["sensor.a", "sensor.b"]));
+        assert_eq!(m["minimal_response"], true);
+        assert_eq!(m["no_attributes"], true);
+        let id = m["id"].as_u64().unwrap();
+        let out = text(
+            &mut c,
+            json!({"id": id, "type":"result","success":true,"result":{
+                "sensor.a":[{"s":"21.5","lu":1795867260.0},{"s":"unavailable","lu":1795867320.0},{"s":"22","lu":1795867380.5}],
+                "sensor.b":[]
+            }}),
+            20,
+        );
+        let (req, Ok(rows)) = out.history.expect("an answer") else {
+            panic!("error")
+        };
+        assert_eq!(req, 9);
+        let a = rows
+            .iter()
+            .find(|(e, _)| e.id.as_str() == "sensor.a")
+            .unwrap();
+        assert_eq!(a.1, vec![(1_795_867_260.0, 21.5), (1_795_867_380.5, 22.0)]);
+        // a timeout
+        input(
+            &mut c,
+            Input::History {
+                req: 10,
+                entities: &ids,
+                start_unix_s: 0,
+                end_unix_s: 1,
+                now_ms: 100,
+            },
+        );
+        let out = input(
+            &mut c,
+            Input::Tick {
+                now_ms: 100 + HISTORY_TIMEOUT_MS,
+            },
+        );
+        assert_eq!(out.history, Some((10, Err("timeout".into()))));
     }
 
     /// P4.3.1: a station binds to a device, so the list carries the device id.
