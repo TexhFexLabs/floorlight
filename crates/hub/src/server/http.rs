@@ -195,6 +195,14 @@ async fn pair_form(
     body: &[u8],
     kept: &str,
 ) -> Response {
+    let secure = Transport::of(conn.tls, conn.peer.ip(), headers).secure;
+    // another website could post codes from the owner's browser and keep pairing locked
+    // (review M8): a browser always sends `Origin` with a POST, and it must be the hub
+    if let Some(origin) = headers.get(header::ORIGIN)
+        && !super::same_origin(origin, headers.get(header::HOST), secure)
+    {
+        return (StatusCode::FORBIDDEN, "foreign origin").into_response();
+    }
     let body = String::from_utf8_lossy(body);
     let code = form_value(&body, "code").unwrap_or_default();
     let name = form_value(&body, "name")
@@ -217,7 +225,6 @@ async fn pair_form(
         .await;
     match answer {
         Some(Ok(res)) => {
-            let secure = Transport::of(conn.tls, conn.peer.ip(), headers).secure;
             let cookie = format!(
                 "{COOKIE}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age={COOKIE_MAX_AGE_S}{}",
                 res.token,
@@ -302,6 +309,22 @@ pub async fn root(State(st): State<AppState>, uri: Uri, headers: HeaderMap) -> R
             .into_response();
     }
     super::web_assets::serve("index.html", accept_encoding(&headers))
+}
+
+/// `GET /auth`: `204` while the browser's cookie belongs to a paired device, else `401`.
+/// The web client asks after an upgrade that failed before any frame, to tell a revoked
+/// or expired pairing (go to `/pair`) from a hub that is down (keep retrying; review M3).
+pub async fn auth(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    let paired = match cookie_token(&headers).map(str::to_owned) {
+        Some(token) => st.hub.authenticate(token).await.is_some(),
+        None => false,
+    };
+    let status = if paired {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::UNAUTHORIZED
+    };
+    (status, [(header::CACHE_CONTROL, "no-store")]).into_response()
 }
 
 fn accept_encoding(headers: &HeaderMap) -> Option<&str> {

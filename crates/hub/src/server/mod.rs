@@ -201,6 +201,7 @@ fn router(state: AppState) -> Router {
         .route("/health", get(|| async { "ok" }))
         .route("/ws", get(ws_upgrade))
         .route("/", get(http::root))
+        .route("/auth", get(http::auth))
         .route("/pair", post(http::pair).get(http::pair_page))
         .route("/local/code", post(http::local_code))
         .fallback(get(http::asset))
@@ -241,7 +242,7 @@ impl Transport {
 
 /// Whether a browser's `Origin` is exactly the hub as the browser reached it:
 /// `http(s)://<Host>`, with the scheme the connection (or the proxy in front) used.
-fn same_origin(origin: &HeaderValue, host: Option<&HeaderValue>, secure: bool) -> bool {
+pub(crate) fn same_origin(origin: &HeaderValue, host: Option<&HeaderValue>, secure: bool) -> bool {
     let (Ok(origin), Some(Ok(host))) = (origin.to_str(), host.map(HeaderValue::to_str)) else {
         return false;
     };

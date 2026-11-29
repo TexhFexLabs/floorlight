@@ -251,6 +251,69 @@ async fn no_origin_needs_bearer() {
     assert_eq!(a.status, 101, "{}", a.head);
 }
 
+/// Review M8: another website cannot post codes from the owner's browser (and so cannot
+/// keep pairing locked); the hub's own page can.
+#[tokio::test]
+async fn a_foreign_origin_cannot_post_the_pairing_form() {
+    let hub = hub().await;
+    let evil = [FORM, ("Origin", "http://evil.example")];
+    for _ in 0..6 {
+        let a = send(
+            &mut plain(&hub).await,
+            "POST",
+            "/pair",
+            &evil,
+            b"code=000000&name=x",
+        )
+        .await;
+        assert_eq!(a.status, 403, "{}", a.head);
+        assert!(a.header("set-cookie").is_none());
+    }
+    // the failure counter was not touched: the right code still pairs
+    let body = format!("code={}&name=Phone", hub.codes[0]);
+    let own = [FORM, ("Origin", "http://localhost")];
+    let a = send(
+        &mut plain(&hub).await,
+        "POST",
+        "/pair",
+        &own,
+        body.as_bytes(),
+    )
+    .await;
+    assert_eq!(a.status, 303, "{}", a.head);
+    assert!(a.header("set-cookie").is_some(), "{}", a.head);
+}
+
+/// Review M3: the web client asks whether its cookie is still good after a refused
+/// upgrade, so a revoked browser goes back to the pairing page.
+#[tokio::test]
+async fn auth_tells_whether_the_cookie_is_paired() {
+    let hub = hub().await;
+    let a = send(&mut plain(&hub).await, "GET", "/auth", &[], b"").await;
+    assert_eq!(a.status, 401, "{}", a.head);
+    let a = send(
+        &mut plain(&hub).await,
+        "GET",
+        "/auth",
+        &[("Cookie", "fl_token=00")],
+        b"",
+    )
+    .await;
+    assert_eq!(a.status, 401, "{}", a.head);
+    let token = cookie_token(&pair_form(&mut plain(&hub).await, &hub.codes[0]).await);
+    let cookie = format!("fl_token={token}");
+    let a = send(
+        &mut plain(&hub).await,
+        "GET",
+        "/auth",
+        &[("Cookie", &cookie)],
+        b"",
+    )
+    .await;
+    assert_eq!(a.status, 204, "{}", a.head);
+    assert_eq!(a.header("cache-control"), Some("no-store"));
+}
+
 #[tokio::test]
 async fn root_without_cookie_redirects_to_pair() {
     let hub = hub().await;
