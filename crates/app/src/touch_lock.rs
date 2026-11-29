@@ -190,8 +190,17 @@ mod tests {
     fn config_string_roundtrip() {
         let h = PinHash::new("1357").unwrap();
         let s = h.to_string();
-        assert!(s.starts_with("sha256$"), "{s}");
-        assert!(!s.contains("1357"), "the PIN itself is never stored");
+        // exactly `sha256$<16-byte salt hex>$<32-byte hash hex>`: nothing else (no PIN) is
+        // stored. (Checking `!s.contains("1357")` was flaky: random hex can contain it.)
+        let parts: Vec<&str> = s.split('$').collect();
+        assert_eq!(parts.len(), 3, "{s}");
+        assert_eq!(parts[0], "sha256");
+        assert_eq!((parts[1].len(), parts[2].len()), (32, 64), "{s}");
+        assert!(
+            parts[1..]
+                .iter()
+                .all(|p| p.bytes().all(|b| b.is_ascii_hexdigit()))
+        );
         let back: PinHash = s.parse().unwrap();
         assert!(back.verify("1357"));
         assert!("sha256$zz$00".parse::<PinHash>().is_err());
