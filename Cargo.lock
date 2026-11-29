@@ -4591,10 +4591,14 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "floorlight-core",
+ "floorlight-ha",
  "floorlight-house",
  "floorlight-testkit",
+ "futures-util",
  "serde",
  "serde_json",
+ "tokio",
+ "tokio-tungstenite",
  "toml",
 ]
 
