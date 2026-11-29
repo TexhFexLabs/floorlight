@@ -28,8 +28,8 @@ idle_cpu_percent = 2.0
 rss_mb = 250
 startup_ms = 6000
 
-[venue.lavapipe]   # GitHub CI and Docker: CPU-side regressions against main only
-mode = "relative"
+[venue.lavapipe]   # GitHub CI and Docker: numbers are reported, the gate does not block (ADR 0024 addendum 1)
+mode = "report-only"
 regression_pct = 20
 
 [venue.mac]

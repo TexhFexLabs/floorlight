@@ -274,7 +274,7 @@ mod tests {
         let b =
             load_budgets(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../budgets.toml")).unwrap();
         assert_eq!(b.venue["zimaboard"].orbit_frame_p95_ms, Some(16.7));
-        assert_eq!(b.venue["lavapipe"].mode().unwrap(), Mode::Relative);
+        assert_eq!(b.venue["lavapipe"].mode().unwrap(), Mode::ReportOnly);
         assert_eq!(b.venue["mac"].mode().unwrap(), Mode::ReportOnly);
         assert_eq!(b.global.binary_mb, 40.0);
     }

@@ -99,6 +99,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (M1); TLS with a custom CA is tested end to end against the mock HA (M4); the allocation
   test covers entity deltas and a running door swing (M6); `budget-check` fails when a
   budgeted scenario has no report (M7); workflow actions are pinned to commit SHAs (M10).
+- The lavapipe benchmark in CI is report-only (owner decision, ADR 0024 addendum 1); the
+  ZimaBoard absolute budgets stay the gate.
 - The lavapipe orbit gate in CI reports the median of 3 runs (`xtask bench --repeat 3`):
   single runs on shared runners varied by up to 80 % with no code change (same commit,
   2-CPU Docker: 5.6–6.1 ms on main and on the branch). The budget is unchanged.

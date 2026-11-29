@@ -49,3 +49,11 @@
 ## Consequences
 - Pi numbers stay "unverified" (see 0002).
 - [C] The 40 MB budget includes the embedded web assets (WASM ~5–10 MB uncompressed). The owner reviews this during spec approval.
+
+## Addendum 1 (2026-11-29, owner decision) [U]
+The lavapipe benchmark on shared GitHub runners is **report-only**: it still runs on every PR and prints its table, but it no longer fails CI.
+
+Why: shared runners vary by up to 80 % between runs of the same code. `main` measured orbit p95 23.6, 43.4 and 26.4 ms in three consecutive runs. Against a single baseline, the relative 20 % gate failed most phase 2 PRs without any regression; the same scenario in the CI Docker image with 2 CPUs showed `main` 5.6–5.9 ms and the branch 5.6–6.1 ms.
+
+The absolute budgets on the ZimaBoard stay the authority (SPEC §7). `xtask bench --repeat 3` (median of 3 runs) stays in place, so a stable relative gate can come back later, for example against a median baseline on a dedicated runner. That would need a new addendum.
+
