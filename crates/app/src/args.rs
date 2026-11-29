@@ -12,9 +12,20 @@ pub enum BenchScenario {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Role {
-    /// App and core in one process (the only role in phase 1).
+    /// App and core in one process, no listener (ADR 0004).
     #[default]
     Standalone,
+    /// Core plus hub server, no window (a headless hub).
+    Hub,
+    /// Core, hub server and the local UI in one process.
+    HubApp,
+}
+
+impl Role {
+    /// `true` if this role runs the hub server.
+    pub fn serves(self) -> bool {
+        matches!(self, Self::Hub | Self::HubApp)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -33,6 +44,8 @@ pub struct Args {
     pub import: Option<PathBuf>,
     /// Kiosk mode: imports use the in-app browser on `/media` (P6.3.2 extends it).
     pub kiosk: bool,
+    /// The hub port (`hub`, `hub+app`); default 7420.
+    pub port: Option<u16>,
 }
 
 /// `ws://` or `wss://`, the only schemes the HA WebSocket API uses.
@@ -47,7 +60,7 @@ pub fn validate_ha_url(url: &str) -> Result<(), String> {
 }
 
 pub const USAGE: &str = "usage: floorlight [--house <file.ron>] [--ha-url <ws(s)://host:port/api/websocket>] \
-[--role standalone] [--bench idle|orbit|toggle|startup] [--size <W>x<H>] [--ca-file <ca.pem>] \
+[--role standalone|hub|hub+app] [--port <n>] [--bench idle|orbit|toggle|startup] [--size <W>x<H>] [--ca-file <ca.pem>] \
 [--touch-editor] [--import <file.sh3>] [--kiosk]";
 
 /// Parses `1920x1080`.
@@ -83,9 +96,11 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--role" => {
                 args.role = match value("--role")?.as_str() {
                     "standalone" => Role::Standalone,
+                    "hub" => Role::Hub,
+                    "hub+app" => Role::HubApp,
                     other => {
                         return Err(format!(
-                            "unknown role `{other}` (only `standalone` exists for now)"
+                            "unknown role `{other}` (standalone, hub or hub+app)"
                         ));
                     }
                 }
@@ -104,6 +119,15 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--touch-editor" => args.touch_editor = true,
             "--import" => args.import = Some(PathBuf::from(value("--import")?)),
             "--kiosk" => args.kiosk = true,
+            "--port" => {
+                let v = value("--port")?;
+                args.port = Some(
+                    v.parse::<u16>()
+                        .ok()
+                        .filter(|&p| p != 0)
+                        .ok_or_else(|| format!("--port must be 1–65535, got `{v}`"))?,
+                );
+            }
             "-h" | "--help" => return Err(USAGE.to_string()),
             other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
         }
@@ -130,6 +154,18 @@ mod tests {
         assert!(a.kiosk);
         let a = parse_args(std::iter::empty()).unwrap();
         assert!(a.import.is_none() && !a.kiosk);
+    }
+
+    #[test]
+    fn hub_roles_and_port() {
+        let a = parse(&["--role", "hub", "--port", "7500"]).unwrap();
+        assert_eq!(a.role, Role::Hub);
+        assert_eq!(a.port, Some(7500));
+        assert!(a.role.serves());
+        let a = parse(&["--role", "hub+app"]).unwrap();
+        assert_eq!(a.role, Role::HubApp);
+        assert!(a.role.serves());
+        assert!(!Role::Standalone.serves());
     }
 
     #[test]
@@ -198,7 +234,9 @@ mod tests {
     fn rejects_bad_values() {
         assert!(parse(&["--house"]).unwrap_err().contains("needs a value"));
         assert!(parse(&["--bench", "fast"]).is_err());
-        assert!(parse(&["--role", "hub"]).is_err());
+        assert!(parse(&["--role", "server"]).is_err());
+        assert!(parse(&["--port", "0"]).is_err());
+        assert!(parse(&["--port", "70000"]).is_err());
         assert!(parse(&["--ha-url", "http://ha"]).is_err());
     }
 }

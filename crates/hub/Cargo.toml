@@ -8,9 +8,23 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# The axum glue (native only). The sans-io parts (fanout, roles) build without it.
+server = ["dep:axum", "dep:hyper", "dep:hyper-util", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util"]
+
 [dependencies]
 floorlight-core.workspace = true
 floorlight-protocol.workspace = true
+tracing = { workspace = true, features = ["std"] }
+axum = { workspace = true, optional = true, features = ["http1", "tokio"] }
+hyper = { workspace = true, optional = true, features = ["server", "http1"] }
+hyper-util = { workspace = true, optional = true, features = ["tokio"] }
+tokio = { workspace = true, optional = true, features = ["net", "rt", "time", "sync", "macros"] }
+tokio-tungstenite = { workspace = true, optional = true, features = ["handshake"] }
+futures-util = { workspace = true, optional = true, features = ["sink", "std"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "net", "time", "sync"] }
 
 [lints]
 workspace = true

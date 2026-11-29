@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use floorlight_protocol::{
     ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, EntityDiff, EntityRef,
-    EntityState, OptimisticPatch, ServerMsg,
+    EntityState, OptimisticPatch, Role, ServerMsg,
 };
 
 use crate::cache::{EntityCache, EntityKey, set_attr};
@@ -43,6 +43,8 @@ pub struct Replica {
     connection: ConnectionState,
     next_cmd: u32,
     scratch: Vec<EntityKey>,
+    /// The role the core granted this session (`Welcome`); `None` before it arrives.
+    role: Option<Role>,
 }
 
 impl Default for Replica {
@@ -61,6 +63,7 @@ impl Replica {
             connection: ConnectionState::Connecting,
             next_cmd: 1,
             scratch: Vec::new(),
+            role: None,
         }
     }
 
@@ -70,6 +73,7 @@ impl Replica {
             ServerMsg::Hello { .. }
             | ServerMsg::HouseRevision { .. }
             | ServerMsg::EntityList { .. } => {}
+            ServerMsg::Welcome { role, .. } => self.role = Some(*role),
             ServerMsg::ConnectionState(state) => {
                 self.connection = *state;
                 if *state != ConnectionState::Connected {
@@ -192,6 +196,11 @@ impl Replica {
 
     pub fn connection(&self) -> ConnectionState {
         self.connection
+    }
+
+    /// The role granted by the core or hub, once its `Welcome` arrived.
+    pub fn role(&self) -> Option<Role> {
+        self.role
     }
 
     pub fn is_pending(&self, key: EntityKey) -> bool {
@@ -344,6 +353,20 @@ mod tests {
             last_changed: Some(1.0),
             last_updated: Some(1.0),
         }])
+    }
+
+    #[test]
+    fn welcome_sets_the_role() {
+        let mut rep = Replica::new();
+        assert_eq!(rep.role(), None);
+        rep.apply(
+            &ServerMsg::Welcome {
+                role: Role::Viewer,
+                house_rev: 1,
+            },
+            0,
+        );
+        assert_eq!(rep.role(), Some(Role::Viewer));
     }
 
     /// A connected replica with `light.a` = "off".

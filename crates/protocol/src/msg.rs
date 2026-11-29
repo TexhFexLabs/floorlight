@@ -57,7 +57,21 @@ pub enum ConnectionState {
     Disconnected,
 }
 
+/// What a session may do on the hub. Ordered: `Viewer < Controller < Admin`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+pub enum Role {
+    /// Sees the house and its state; sends no commands.
+    Viewer,
+    /// Plus commands (switching lights, opening covers…).
+    Controller,
+    /// Plus house edits, settings, devices and credentials.
+    Admin,
+}
+
 /// Core/hub → client.
+///
+/// The layout of `Hello` is frozen (variant 0, fields unchanged) so that a version
+/// mismatch stays decodable by every peer. New information goes into new variants.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum ServerMsg {
     Hello {
@@ -83,6 +97,11 @@ pub enum ServerMsg {
         source: ListSource,
         entities: Vec<EntityInfo>,
     },
+    /// Sent after a successful `Hello` and before the first `Snapshot`.
+    Welcome {
+        role: Role,
+        house_rev: u64,
+    },
 }
 
 /// Where an entity list came from.
@@ -104,7 +123,7 @@ pub struct EntityInfo {
     pub device: Option<Box<str>>,
 }
 
-/// Client → core/hub.
+/// Client → core/hub. `Hello` is frozen like [`ServerMsg::Hello`].
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum ClientMsg {
     Hello {
@@ -237,6 +256,10 @@ mod tests {
             ServerMsg::ConnectionState(ConnectionState::AuthFailed),
             ServerMsg::ConnectionState(ConnectionState::Disconnected),
             ServerMsg::HouseRevision { rev: u64::MAX },
+            ServerMsg::Welcome {
+                role: Role::Controller,
+                house_rev: 3,
+            },
         ]
     }
 
@@ -272,6 +295,24 @@ mod tests {
     fn garbage_is_a_decode_error() {
         assert!(decode::<ServerMsg>(&[0xff, 0xff, 0xff]).is_err());
         assert!(decode::<ClientMsg>(&[]).is_err());
+    }
+
+    /// D4: the version handshake must stay decodable by every past and future peer.
+    #[test]
+    fn hello_layout_is_frozen() {
+        assert_eq!(
+            encode(&ServerMsg::Hello {
+                version: 1,
+                error: None
+            }),
+            [0, 1, 0]
+        );
+        assert_eq!(encode(&ClientMsg::Hello { version: 1 }), [0, 1]);
+    }
+
+    #[test]
+    fn roles_are_ordered() {
+        assert!(Role::Viewer < Role::Controller && Role::Controller < Role::Admin);
     }
 
     #[test]

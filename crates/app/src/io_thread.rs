@@ -1,5 +1,7 @@
-//! The I/O thread: a tokio `current_thread` runtime that owns the Home Assistant socket
-//! and the [`Core`], and talks to the UI replica through the in-process transport.
+//! The I/O thread: a tokio `current_thread` runtime that owns the Home Assistant socket,
+//! the [`Core`] and the session [`Fanout`]. It serves the in-process UI (`standalone`,
+//! `hub+app`) and, in the hub roles, the WebSocket clients of the hub server, which runs
+//! on the same runtime and talks to this loop only through channels (plan D1).
 //!
 //! The UI never blocks on it: UI → I/O uses `try_send` plus an [`IoWake`]; I/O → UI uses
 //! the client waker of the in-process pair (an `EventLoopProxy` in the shell).
@@ -10,11 +12,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use floorlight_core::{Core, HaEvents, SendError, ServerEnd, Upstream, Waker};
+use floorlight_core::{Core, HaEvents, ServerEnd, Upstream, Waker};
 use floorlight_ha::tokio_transport::{self, HaSocket, Received, TlsConfig, TransportError};
 use floorlight_ha::{HaClient, HaClientConfig, Input, Outputs, Token};
-use floorlight_protocol::{ServerMsg, SourceId};
-use tokio::sync::Notify;
+use floorlight_hub::fanout::{Fanout, Lane};
+use floorlight_hub::server::{self, HubEvent, ServerConfig};
+use floorlight_protocol::{Role, ServerMsg, SourceId};
+use tokio::sync::{Notify, mpsc};
 
 /// The interval of the HA client's clock tick (pings, missed-pong detection).
 const TICK: Duration = Duration::from_secs(1);
@@ -27,6 +31,12 @@ pub struct IoConfig {
     pub token: Token,
     /// Extra PEM CA certificates trusted for `wss://` (on top of the platform roots).
     pub ca_file: Option<PathBuf>,
+}
+
+/// The hub server the I/O thread runs next to the core (`hub`, `hub+app`).
+pub struct HubListen {
+    /// Bound by the caller, so the port is known before the thread starts.
+    pub listener: std::net::TcpListener,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -77,8 +87,19 @@ pub struct IoThread {
 }
 
 impl IoThread {
-    /// Starts the thread. `wake` must be the server-side waker `server` was created with.
+    /// Starts the thread for `standalone`. `wake` must be the server-side waker `server`
+    /// was created with.
     pub fn spawn(cfg: IoConfig, server: ServerEnd, wake: Arc<IoWake>) -> Result<Self, IoError> {
+        Self::spawn_with(cfg, Some(server), None, wake)
+    }
+
+    /// Starts the thread with an optional in-process UI and an optional hub server.
+    pub fn spawn_with(
+        cfg: IoConfig,
+        local: Option<ServerEnd>,
+        hub: Option<HubListen>,
+        wake: Arc<IoWake>,
+    ) -> Result<Self, IoError> {
         let ca = match &cfg.ca_file {
             None => None,
             Some(path) => Some(std::fs::read(path).map_err(|e| IoError::CaFile {
@@ -96,7 +117,7 @@ impl IoThread {
         let handle = std::thread::Builder::new()
             .name("floorlight-io".into())
             .spawn(move || {
-                rt.block_on(Io::new(cfg, tls, server, w).run());
+                rt.block_on(Io::new(cfg, tls, local, w).run(hub));
             })
             .map_err(|e| IoError::Runtime(e.to_string()))?;
         Ok(Self {
@@ -108,6 +129,15 @@ impl IoThread {
     /// Stops the runtime and waits for the thread.
     pub fn shutdown(mut self) {
         self.stop_and_join();
+    }
+
+    /// Blocks until the thread ends on its own (the headless `hub` role).
+    pub fn join(mut self) {
+        if let Some(h) = self.handle.take()
+            && h.join().is_err()
+        {
+            tracing::error!("the I/O thread panicked");
+        }
     }
 
     fn stop_and_join(&mut self) {
@@ -129,14 +159,16 @@ impl Drop for IoThread {
 struct Io {
     url: String,
     tls: TlsConfig,
-    server: ServerEnd,
     wake: Arc<IoWake>,
     start: Instant,
     ha: HaClient,
     core: Core,
     out: Outputs,
     msgs: Vec<ServerMsg>,
-    outbox: Outbox,
+    fanout: Fanout,
+    /// Started with an in-process UI: when it goes away, the thread ends.
+    has_ui: bool,
+    hub_rx: Option<mpsc::Receiver<HubEvent>>,
     socket: Option<HaSocket>,
     open_at_ms: Option<u64>,
     /// The UI end is gone; nothing left to serve.
@@ -144,14 +176,18 @@ struct Io {
 }
 
 impl Io {
-    fn new(cfg: IoConfig, tls: TlsConfig, server: ServerEnd, wake: Arc<IoWake>) -> Self {
+    fn new(cfg: IoConfig, tls: TlsConfig, local: Option<ServerEnd>, wake: Arc<IoWake>) -> Self {
+        let mut fanout = Fanout::new();
+        let has_ui = local.is_some();
+        if let Some(end) = local {
+            fanout.open(Role::Admin, Lane::Local(end));
+        }
         let jitter_seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos() as u64);
         Self {
             url: cfg.ha_url,
             tls,
-            server,
             wake,
             start: Instant::now(),
             ha: HaClient::new(HaClientConfig {
@@ -162,7 +198,9 @@ impl Io {
             core: Core::new(),
             out: Outputs::default(),
             msgs: Vec::new(),
-            outbox: Outbox::default(),
+            fanout,
+            has_ui,
+            hub_rx: None,
             socket: None,
             open_at_ms: None,
             ui_gone: false,
@@ -173,7 +211,21 @@ impl Io {
         u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
-    async fn run(mut self) {
+    async fn run(mut self, hub: Option<HubListen>) {
+        if let Some(hub) = hub {
+            let (handle, rx) = server::channel();
+            self.hub_rx = Some(rx);
+            let cfg = ServerConfig {
+                listener: hub.listener,
+                // device tokens and roles arrive with P3.1.2
+                role: Role::Controller,
+            };
+            tokio::spawn(async move {
+                if let Err(e) = server::serve(cfg, handle).await {
+                    tracing::error!(error = %e, "the hub server stopped");
+                }
+            });
+        }
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let now = self.now_ms();
@@ -201,9 +253,14 @@ impl Io {
                     }
                 }
                 () = self.wake.notify.notified() => self.drain_ui(),
+                ev = recv_hub(&mut self.hub_rx) => match ev {
+                    Some(ev) => self.on_hub(ev),
+                    None => self.hub_rx = None,
+                },
                 _ = tick.tick() => {
                     let now_ms = self.now_ms();
                     self.ha.handle(Input::Tick { now_ms }, &mut self.out);
+                    self.fanout.resync(&self.core);
                 }
                 () = sleep_until_opt(reconnect_due) => {
                     self.open_at_ms = None;
@@ -239,23 +296,53 @@ impl Io {
     }
 
     fn drain_ui(&mut self) {
-        while let Some(msg) = self.server.try_recv() {
-            let now_ms = self.now_ms();
-            match self.core.on_client(msg, &mut self.msgs) {
-                Some(Upstream::Command(id, cmd)) => self.ha.handle(
-                    Input::Command {
-                        id,
-                        cmd: &cmd,
-                        now_ms,
-                    },
-                    &mut self.out,
-                ),
-                Some(Upstream::ListEntities(req)) => {
-                    self.ha
-                        .handle(Input::ListRegistry { req, now_ms }, &mut self.out);
+        while let Some((session, msg)) = self.fanout.recv_local() {
+            let up = self.fanout.on_client(&mut self.core, session, msg);
+            self.forward(up);
+        }
+    }
+
+    fn on_hub(&mut self, ev: HubEvent) {
+        match ev {
+            HubEvent::Open {
+                role,
+                outlet,
+                reply,
+            } => {
+                let s = self.fanout.open(role, Lane::Remote(Box::new(outlet)));
+                tracing::info!(session = s.0, ?role, "hub client connected");
+                if reply.send(s).is_err() {
+                    self.fanout.close(s);
                 }
-                None => {}
             }
+            HubEvent::Msg { session, msg } => {
+                let up = self.fanout.on_client(&mut self.core, session, msg);
+                self.forward(up);
+            }
+            HubEvent::Closed { session } => {
+                tracing::info!(session = session.0, "hub client disconnected");
+                self.fanout.close(session);
+            }
+        }
+    }
+
+    /// Hands a client request to the HA client.
+    fn forward(&mut self, up: Option<Upstream>) {
+        let now_ms = self.now_ms();
+        match up {
+            Some(Upstream::Command(id, cmd)) => self.ha.handle(
+                Input::Command {
+                    id,
+                    cmd: &cmd,
+                    now_ms,
+                },
+                &mut self.out,
+            ),
+            Some(Upstream::ListEntities(req)) => {
+                self.ha
+                    .handle(Input::ListRegistry { req, now_ms }, &mut self.out);
+            }
+            None => {}
         }
     }
 
@@ -294,11 +381,8 @@ impl Io {
                     }
                 }
             }
-            if self
-                .outbox
-                .deliver(&self.server, &mut self.msgs, &self.core)
-                .is_err()
-            {
+            self.fanout.deliver(&self.core, &mut self.msgs);
+            if self.has_ui && !self.fanout.has_local() {
                 self.ui_gone = true;
             }
             match self.socket.take() {
@@ -316,79 +400,16 @@ impl Io {
     }
 }
 
-/// The UI end of the in-process pair is gone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct UiGone;
-
-/// Delivers server messages to the UI and keeps it in sync when the queue overflows
-/// (phase 1 review M1): a dropped message marks the UI as desynced, and the next delivery
-/// sends the connection state and a full snapshot first.
-#[derive(Debug, Default)]
-pub struct Outbox {
-    pub desynced: bool,
-}
-
-impl Outbox {
-    /// Sends `msgs` (draining it). Entity messages that a resync snapshot already covers
-    /// are dropped; command results still go out if there is room.
-    pub fn deliver(
-        &mut self,
-        server: &ServerEnd,
-        msgs: &mut Vec<ServerMsg>,
-        core: &Core,
-    ) -> Result<(), UiGone> {
-        let resync = self.desynced;
-        if resync {
-            let snapshot = [
-                ServerMsg::ConnectionState(core.connection()),
-                ServerMsg::Snapshot {
-                    entities: core.snapshot(),
-                },
-            ];
-            for msg in snapshot {
-                match server.send(msg) {
-                    Ok(()) => {}
-                    Err(SendError::Full) => {
-                        // still no room: try again on the next delivery
-                        msgs.clear();
-                        return Ok(());
-                    }
-                    Err(SendError::Closed) => return Err(UiGone),
-                }
-            }
-            self.desynced = false;
-        }
-        for msg in msgs.drain(..) {
-            let covered = matches!(
-                msg,
-                ServerMsg::Snapshot { .. }
-                    | ServerMsg::EntityDelta(_)
-                    | ServerMsg::ConnectionState(_)
-            );
-            if (resync || self.desynced) && covered {
-                continue;
-            }
-            match server.send(msg) {
-                Ok(()) => {}
-                Err(SendError::Full) if !resync => {
-                    tracing::warn!("UI queue full; resyncing with a snapshot");
-                    self.desynced = true;
-                }
-                Err(SendError::Full) => {
-                    tracing::warn!(
-                        "UI queue full right after a resync; a command result was dropped"
-                    );
-                }
-                Err(SendError::Closed) => return Err(UiGone),
-            }
-        }
-        Ok(())
-    }
-}
-
 async fn recv_opt(socket: &mut Option<HaSocket>) -> Received {
     match socket {
         Some(s) => tokio_transport::recv(s).await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn recv_hub(rx: &mut Option<mpsc::Receiver<HubEvent>>) -> Option<HubEvent> {
+    match rx {
+        Some(rx) => rx.recv().await,
         None => std::future::pending().await,
     }
 }
@@ -397,82 +418,5 @@ async fn sleep_until_opt(at: Option<tokio::time::Instant>) {
     match at {
         Some(at) => tokio::time::sleep_until(at).await,
         None => std::future::pending().await,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use floorlight_core::{ClientEnd, in_proc_pair};
-    use floorlight_protocol::{ConnectionState, EntityDiff, EntityRef, EntityState};
-
-    use super::*;
-
-    struct NoWake;
-    impl Waker for NoWake {
-        fn wake(&self) {}
-    }
-
-    fn entity(id: &str, state: &str) -> EntityDiff {
-        EntityDiff::Add {
-            id: EntityRef::new(SourceId(0), id),
-            state: EntityState {
-                state: state.into(),
-                attributes: vec![],
-                last_changed: 0.0,
-                last_updated: 0.0,
-            },
-        }
-    }
-
-    fn drain(c: &ClientEnd) -> Vec<ServerMsg> {
-        std::iter::from_fn(|| c.try_recv()).collect()
-    }
-
-    /// Phase 1 review M1: a message dropped on a full UI queue must not leave the replica
-    /// out of sync; the next delivery with room sends a fresh snapshot.
-    #[test]
-    fn full_queue_resyncs() {
-        let mut core = Core::new();
-        let mut ignored = Vec::new();
-        let diffs = [entity("light.a", "off"), entity("light.b", "on")];
-        core.on_ha(
-            HaEvents {
-                diffs: &diffs,
-                snapshot_complete: true,
-                results: &[],
-                state: Some(ConnectionState::Connected),
-            },
-            &mut ignored,
-        );
-        let (server, client) = in_proc_pair(Arc::new(NoWake), Arc::new(NoWake), 2);
-        let mut outbox = Outbox::default();
-        let mut msgs: Vec<ServerMsg> = (0..5)
-            .map(|_| ServerMsg::EntityDelta(vec![entity("light.a", "on")]))
-            .collect();
-        assert_eq!(outbox.deliver(&server, &mut msgs, &core), Ok(()));
-        assert!(msgs.is_empty());
-        assert!(outbox.desynced);
-        assert_eq!(drain(&client).len(), 2, "the queue held two");
-        // room again: the next delivery resyncs before anything else
-        let mut msgs = vec![ServerMsg::EntityDelta(vec![entity("light.b", "off")])];
-        assert_eq!(outbox.deliver(&server, &mut msgs, &core), Ok(()));
-        assert!(!outbox.desynced);
-        let got = drain(&client);
-        assert!(
-            matches!(&got[..], [ServerMsg::ConnectionState(ConnectionState::Connected), ServerMsg::Snapshot { entities }] if entities.len() == 2),
-            "{got:?}"
-        );
-        // the delta behind the resync waits for the next round (the queue holds 2)
-        assert!(!outbox.desynced);
-    }
-
-    #[test]
-    fn closed_ui_is_reported() {
-        let core = Core::new();
-        let (server, client) = in_proc_pair(Arc::new(NoWake), Arc::new(NoWake), 2);
-        drop(client);
-        let mut outbox = Outbox::default();
-        let mut msgs = vec![ServerMsg::ConnectionState(ConnectionState::Connecting)];
-        assert_eq!(outbox.deliver(&server, &mut msgs, &core), Err(UiGone));
     }
 }

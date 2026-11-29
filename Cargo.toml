@@ -43,6 +43,10 @@ rustls-platform-verifier = { version = "0.7.1", default-features = false }
 # already in the tree via rustls (ADR 0031 addenda 3 and 6)
 ring = { version = "=0.17.14", default-features = false }
 futures-util = { version = "0.3.34", default-features = false }
+# Hub server (ADR 0031 addendum 9). axum's `ws` feature is off: it pulls tokio-tungstenite 0.29.
+axum = { version = "=0.8.9", default-features = false }
+hyper = { version = "=1.13.0", default-features = false }
+hyper-util = { version = "=0.1.21", default-features = false }
 
 # Data
 serde = { version = "1.0.229", default-features = false }

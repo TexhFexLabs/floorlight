@@ -127,7 +127,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 
 | ✓ | ID | To-do | Size | Flags |
 |---|---|---|---|---|
-| ☐ | P3.1.1 | Hub server and protocol endpoint | M |  |
+| ☑ | P3.1.1 | Hub server and protocol endpoint | M |  |
 | ☐ | P3.1.2 | Pairing, tokens and roles | M |  |
 | ☐ | P3.1.3 | TLS and certificate pinning | M |  |
 | ☐ | P3.1.4 | House edits through the hub | S |  |

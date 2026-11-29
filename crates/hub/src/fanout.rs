@@ -1,0 +1,411 @@
+//! The sans-io router between the [`Core`] and its sessions (plan D1, D5).
+//!
+//! One session per connected client: the in-process UI (`Lane::Local`, always admin) and
+//! any number of remote clients (`Lane::Remote`). The router
+//! - checks every client message against the session's role,
+//! - gives each command and entity-list request a hub-wide id and maps the result back to
+//!   the session that sent it (two clients may use the same `CommandId`),
+//! - broadcasts state (connection, snapshots, deltas, house revisions) to every greeted
+//!   session and sends replies to their sender only,
+//! - never waits for a session: a full outlet marks the session desynced, and it gets the
+//!   connection state and a fresh snapshot once it has room again (phase 1 review M1).
+//!
+//! The I/O loop is the only owner, so there are no locks.
+
+use floorlight_core::{Core, SendError, ServerEnd, Upstream};
+use floorlight_protocol::{ClientMsg, CommandId, CommandOutcome, Role, ServerMsg};
+
+use crate::roles;
+
+/// Messages a remote session may have queued before it counts as stalled.
+pub const SESSION_QUEUE: usize = 256;
+
+/// Requests waiting for their result; beyond this the oldest are forgotten (their sender
+/// times out on its own, `COMMAND_TIMEOUT_MS`).
+const MAX_PENDING: usize = 4096;
+
+/// A session on the hub.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub struct SessionId(pub u32);
+
+/// Where a session's messages go. Sending never blocks.
+pub trait Outlet {
+    fn try_send(&mut self, msg: ServerMsg) -> Result<(), SendError>;
+}
+
+/// A session's outgoing side.
+enum Out {
+    Local(ServerEnd),
+    Remote(Box<dyn Outlet>),
+}
+
+impl Out {
+    fn try_send(&mut self, msg: ServerMsg) -> Result<(), SendError> {
+        match self {
+            Self::Local(end) => end.send(msg),
+            Self::Remote(o) => o.try_send(msg),
+        }
+    }
+}
+
+/// How a session is connected.
+pub enum Lane {
+    /// The in-process UI of `standalone` / `hub+app`. Always `admin`: it is the owner's
+    /// own screen on the core host.
+    Local(ServerEnd),
+    /// A WebSocket client; the outlet is its bounded queue (capacity [`SESSION_QUEUE`]).
+    Remote(Box<dyn Outlet>),
+}
+
+struct Session {
+    id: SessionId,
+    role: Role,
+    outlet: Out,
+    /// Answered `Hello`: receives broadcasts.
+    greeted: bool,
+    /// A message was dropped on a full outlet; resync before anything else.
+    desynced: bool,
+}
+
+/// A request in flight upstream: the hub-wide id and who asked under which id.
+#[derive(Clone, Copy)]
+struct Pending {
+    global: u32,
+    session: SessionId,
+    client: u32,
+}
+
+/// The session router. See the module docs.
+pub struct Fanout {
+    sessions: Vec<Session>,
+    next_session: u32,
+    next_global: u32,
+    commands: Vec<Pending>,
+    lists: Vec<Pending>,
+    house_rev: u64,
+    scratch: Vec<ServerMsg>,
+    gone: Vec<SessionId>,
+}
+
+impl Default for Fanout {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Entity state a resync snapshot already covers.
+fn covered(msg: &ServerMsg) -> bool {
+    matches!(
+        msg,
+        ServerMsg::Snapshot { .. } | ServerMsg::EntityDelta(_) | ServerMsg::ConnectionState(_)
+    )
+}
+
+impl Session {
+    /// Sends one message; `Err` means the peer is gone.
+    fn push(&mut self, msg: ServerMsg, core: &Core) -> Result<(), ()> {
+        if self.desynced {
+            if !self.try_resync(core)? {
+                return Ok(());
+            }
+            if covered(&msg) {
+                return Ok(());
+            }
+        }
+        match self.outlet.try_send(msg) {
+            Ok(()) => Ok(()),
+            Err(SendError::Full) => {
+                if !self.desynced {
+                    tracing::warn!(session = self.id.0, "session queue full; it will resync");
+                }
+                self.desynced = true;
+                Ok(())
+            }
+            Err(SendError::Closed) => Err(()),
+        }
+    }
+
+    /// Sends the connection state and a fresh snapshot. `Ok(false)`: still no room.
+    fn try_resync(&mut self, core: &Core) -> Result<bool, ()> {
+        match self
+            .outlet
+            .try_send(ServerMsg::ConnectionState(core.connection()))
+        {
+            Ok(()) => {}
+            Err(SendError::Full) => return Ok(false),
+            Err(SendError::Closed) => return Err(()),
+        }
+        match self.outlet.try_send(ServerMsg::Snapshot {
+            entities: core.snapshot(),
+        }) {
+            Ok(()) => {
+                self.desynced = false;
+                Ok(true)
+            }
+            Err(SendError::Full) => Ok(false),
+            Err(SendError::Closed) => Err(()),
+        }
+    }
+}
+
+impl Fanout {
+    pub fn new() -> Self {
+        Self {
+            sessions: Vec::new(),
+            next_session: 1,
+            next_global: 1,
+            commands: Vec::new(),
+            lists: Vec::new(),
+            house_rev: 0,
+            scratch: Vec::new(),
+            gone: Vec::new(),
+        }
+    }
+
+    /// The house revision announced in `Welcome`.
+    pub fn set_house_rev(&mut self, rev: u64) {
+        self.house_rev = rev;
+    }
+
+    /// Adds a session. A `Local` lane is always `admin`, whatever `role` says.
+    pub fn open(&mut self, role: Role, lane: Lane) -> SessionId {
+        let id = SessionId(self.next_session);
+        self.next_session = self.next_session.wrapping_add(1).max(1);
+        let (role, outlet) = match lane {
+            Lane::Local(end) => (Role::Admin, Out::Local(end)),
+            Lane::Remote(outlet) => (role, Out::Remote(outlet)),
+        };
+        self.sessions.push(Session {
+            id,
+            role,
+            outlet,
+            greeted: false,
+            desynced: false,
+        });
+        id
+    }
+
+    /// Removes a session; dropping its outlet ends a remote connection after it drained.
+    pub fn close(&mut self, s: SessionId) {
+        self.sessions.retain(|x| x.id != s);
+        self.commands.retain(|p| p.session != s);
+        self.lists.retain(|p| p.session != s);
+    }
+
+    pub fn is_open(&self, s: SessionId) -> bool {
+        self.sessions.iter().any(|x| x.id == s)
+    }
+
+    /// `true` while the in-process UI is connected.
+    pub fn has_local(&self) -> bool {
+        self.sessions
+            .iter()
+            .any(|x| matches!(x.outlet, Out::Local(_)))
+    }
+
+    /// The next message from an in-process UI, if any.
+    pub fn recv_local(&self) -> Option<(SessionId, ClientMsg)> {
+        self.sessions.iter().find_map(|x| match &x.outlet {
+            Out::Local(end) => end.try_recv().map(|m| (x.id, m)),
+            Out::Remote(_) => None,
+        })
+    }
+
+    pub fn is_desynced(&self, s: SessionId) -> bool {
+        self.sessions.iter().any(|x| x.id == s && x.desynced)
+    }
+
+    pub fn session_count(&self) -> usize {
+        self.sessions.len()
+    }
+
+    fn index(&self, s: SessionId) -> Option<usize> {
+        self.sessions.iter().position(|x| x.id == s)
+    }
+
+    fn next_global(&mut self) -> u32 {
+        let g = self.next_global;
+        self.next_global = self.next_global.wrapping_add(1).max(1);
+        g
+    }
+
+    /// Sends `msg` to one session; a gone peer closes it.
+    fn reply(&mut self, i: usize, msg: ServerMsg, core: &Core) {
+        if self.sessions[i].push(msg, core).is_err() {
+            let id = self.sessions[i].id;
+            self.close(id);
+        }
+    }
+
+    /// One client message: role check, id remap, then the core. Returns the request to
+    /// forward upstream, with its hub-wide id.
+    pub fn on_client(&mut self, core: &mut Core, s: SessionId, msg: ClientMsg) -> Option<Upstream> {
+        let i = self.index(s)?;
+        if let ClientMsg::Hello { .. } = msg {
+            self.hello(core, i, msg);
+            return None;
+        }
+        let session = &self.sessions[i];
+        if !session.greeted {
+            tracing::debug!(session = s.0, "message before hello; ignored");
+            return None;
+        }
+        if !roles::allowed(session.role, &msg) {
+            tracing::info!(session = s.0, role = ?session.role, "message not allowed for this role");
+            if let ClientMsg::Command { id, .. } = msg {
+                let outcome = CommandOutcome::Err {
+                    code: "forbidden".into(),
+                    message: "this device may not send commands".into(),
+                };
+                self.reply(i, ServerMsg::CommandResult { id, outcome }, core);
+            }
+            return None;
+        }
+        let msg = match msg {
+            ClientMsg::Command { id, cmd } => {
+                let global = self.next_global();
+                push_pending(&mut self.commands, global, s, id.0);
+                ClientMsg::Command {
+                    id: CommandId(global),
+                    cmd,
+                }
+            }
+            ClientMsg::ListEntities { req } => {
+                let global = self.next_global();
+                push_pending(&mut self.lists, global, s, req);
+                ClientMsg::ListEntities { req: global }
+            }
+            other => other,
+        };
+        let mut out = std::mem::take(&mut self.scratch);
+        let up = core.on_client(msg, &mut out);
+        // the core answers client requests only on `Hello`; keep any reply with the sender
+        for m in out.drain(..) {
+            if let Some(i) = self.index(s) {
+                self.reply(i, m, core);
+            }
+        }
+        self.scratch = out;
+        up
+    }
+
+    fn hello(&mut self, core: &mut Core, i: usize, msg: ClientMsg) {
+        let mut out = std::mem::take(&mut self.scratch);
+        core.on_client(msg, &mut out);
+        let refused = matches!(out.first(), Some(ServerMsg::Hello { error: Some(_), .. }));
+        let s = self.sessions[i].id;
+        let role = self.sessions[i].role;
+        for (n, m) in out.drain(..).enumerate() {
+            let Some(i) = self.index(s) else { break };
+            self.reply(i, m, core);
+            if n == 0 && !refused {
+                let welcome = ServerMsg::Welcome {
+                    role,
+                    house_rev: self.house_rev,
+                };
+                if let Some(i) = self.index(s) {
+                    self.reply(i, welcome, core);
+                }
+            }
+        }
+        self.scratch = out;
+        if refused {
+            tracing::info!(session = s.0, "protocol version mismatch; closing");
+            self.close(s);
+        } else if let Some(i) = self.index(s) {
+            self.sessions[i].greeted = true;
+        }
+    }
+
+    /// Core output → sessions: replies to their sender, everything else to every greeted
+    /// session. Drains `msgs`.
+    pub fn deliver(&mut self, core: &Core, msgs: &mut Vec<ServerMsg>) {
+        for msg in msgs.drain(..) {
+            match msg {
+                ServerMsg::CommandResult { id, outcome } => {
+                    let Some(p) = take_pending(&mut self.commands, id.0) else {
+                        tracing::debug!(id = id.0, "result for an unknown or closed request");
+                        continue;
+                    };
+                    let reply = ServerMsg::CommandResult {
+                        id: CommandId(p.client),
+                        outcome,
+                    };
+                    if let Some(i) = self.index(p.session) {
+                        self.reply(i, reply, core);
+                    }
+                }
+                ServerMsg::EntityList {
+                    req,
+                    source,
+                    entities,
+                } => {
+                    let Some(p) = take_pending(&mut self.lists, req) else {
+                        continue;
+                    };
+                    let reply = ServerMsg::EntityList {
+                        req: p.client,
+                        source,
+                        entities,
+                    };
+                    if let Some(i) = self.index(p.session) {
+                        self.reply(i, reply, core);
+                    }
+                }
+                ServerMsg::Hello { .. } | ServerMsg::Welcome { .. } => {
+                    tracing::debug!("a greeting without a session; dropped");
+                }
+                broadcast => self.broadcast(broadcast, core),
+            }
+        }
+        self.close_gone();
+    }
+
+    fn broadcast(&mut self, msg: ServerMsg, core: &Core) {
+        let last = self.sessions.iter().rposition(|s| s.greeted);
+        let Some(last) = last else { return };
+        for i in 0..last {
+            if self.sessions[i].greeted && self.sessions[i].push(msg.clone(), core).is_err() {
+                self.gone.push(self.sessions[i].id);
+            }
+        }
+        // the last receiver takes the message itself: no clone with a single session
+        if self.sessions[last].push(msg, core).is_err() {
+            self.gone.push(self.sessions[last].id);
+        }
+    }
+
+    fn close_gone(&mut self) {
+        while let Some(s) = self.gone.pop() {
+            self.close(s);
+        }
+    }
+
+    /// Resyncs every desynced session that has room again. Called on the I/O loop's tick,
+    /// so a stalled client recovers even when the house is quiet.
+    pub fn resync(&mut self, core: &Core) {
+        for i in 0..self.sessions.len() {
+            let s = &mut self.sessions[i];
+            if s.desynced && s.try_resync(core).is_err() {
+                self.gone.push(s.id);
+            }
+        }
+        self.close_gone();
+    }
+}
+
+fn push_pending(list: &mut Vec<Pending>, global: u32, session: SessionId, client: u32) {
+    if list.len() >= MAX_PENDING {
+        list.remove(0);
+    }
+    list.push(Pending {
+        global,
+        session,
+        client,
+    });
+}
+
+fn take_pending(list: &mut Vec<Pending>, global: u32) -> Option<Pending> {
+    let i = list.iter().position(|p| p.global == global)?;
+    Some(list.swap_remove(i))
+}

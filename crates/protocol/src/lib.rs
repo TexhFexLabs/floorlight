@@ -8,5 +8,5 @@ pub use entity::{
 };
 pub use msg::{
     ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, DecodeError, EntityInfo,
-    ListSource, OptimisticPatch, PROTOCOL_VERSION, ServerMsg, decode, encode,
+    ListSource, OptimisticPatch, PROTOCOL_VERSION, Role, ServerMsg, decode, encode,
 };

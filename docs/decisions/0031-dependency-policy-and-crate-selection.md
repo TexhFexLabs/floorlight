@@ -140,3 +140,19 @@ Decided by Claude on the owner's delegation.
 | `rfd` 0.18 (pinned `=0.18.0`, MSRV 1.92) | `floorlight-app`, feature `file-dialog` (default on) | the native "open file" dialog for imports on the desktop (macOS: NSOpenPanel; Linux: the XDG desktop portal over D-Bus, so no GTK is linked) | `default-features = false`, `xdg-portal` |
 
 New in `Cargo.lock`: `rfd` and, for macOS, `objc2-uniform-type-identifiers`. On Linux it adds nothing else (`libc`, `percent-encoding`, `pollster`, `raw-window-handle` are already in the tree); on macOS it otherwise uses the `objc2` crates winit already brings. Kiosk mode (`--kiosk`) and builds without `file-dialog` use an in-app browser confined to `/media` and `/run/media` instead. Rejected: `rfd`'s default `wayland` feature (not needed for the portal) and `gtk3` (links GTK).
+
+## Addendum 9 (2026-11-29, P3.1.1) [C]
+Decided by Claude on the owner's delegation. `axum` is listed in SPEC §14; this addendum records the pins, the features and one deviation from the plan's first choice.
+
+| Crate | Used by | Why | Features |
+|---|---|---|---|
+| `axum` 0.8 (pinned `=0.8.9`) | `floorlight-hub`, feature `server` (native only) | HTTP routes of the hub (`/health`, `/ws`; pairing and assets follow) | `default-features = false`, `http1`, `tokio` |
+| `hyper` 1 (pinned `=1.13.0`, already pulled in by axum) | `floorlight-hub`, feature `server` | `hyper::upgrade::on` for the hand-made WebSocket upgrade | `default-features = false`, `server`, `http1` |
+| `hyper-util` 0.1 (pinned `=0.1.21`, already pulled in by axum) | `floorlight-hub`, feature `server` | `TokioIo` turns the upgraded connection into a tokio stream | `default-features = false`, `tokio` |
+| `tokio-tungstenite` 0.30 (already pinned) | `floorlight-hub`, feature `server` | the WebSocket protocol on the upgraded connection | `handshake` (for `derive_accept_key`) |
+
+**axum's `ws` feature is off.** `cargo info axum@0.8.9` shows that it depends on `tokio-tungstenite` 0.29, a second tungstenite major next to the workspace's 0.30. As the phase 3 plan (Task 3.1.1, step 1) prescribes for that case, the hub checks the upgrade headers itself, answers `101` with the `Sec-WebSocket-Accept` key from tungstenite, and runs `tokio_tungstenite::WebSocketStream::from_raw_socket` on the hyper upgrade. `cargo tree -d -p floorlight-hub --features server` prints nothing: no duplicate crate.
+
+New in `Cargo.lock`: `axum`, `axum-core`, `hyper`, `hyper-util`, `http-body`, `http-body-util`, `httpdate`, `matchit`, `mime`, `sync_wrapper`, `tower`, `tower-layer`, `tower-service`. All are MIT or MIT/Apache-2.0.
+
+Rejected: axum with `ws` (two tungstenite majors in one binary); hyper alone without axum (the routes for pairing, the web assets and the health check would be hand-written; SPEC §14 names axum).

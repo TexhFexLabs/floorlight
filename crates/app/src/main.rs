@@ -7,7 +7,7 @@ use std::time::Instant;
 use floorlight_app::args::{Role, parse_args, validate_ha_url};
 use floorlight_app::bench::{BenchTiming, BenchWaker, run_bench};
 use floorlight_app::credentials::load_credentials;
-use floorlight_app::io_thread::{IoConfig, IoThread, IoWake};
+use floorlight_app::io_thread::{HubListen, IoConfig, IoThread, IoWake};
 use floorlight_app::paths::Paths;
 use floorlight_app::shell::{self, ProxyWaker, Scene, UiState, UserEvent};
 use floorlight_app::state::AppState;
@@ -45,8 +45,10 @@ fn init_logging() {
 
 fn run(start: Instant) -> Result<(), String> {
     let args = parse_args(std::env::args().skip(1))?;
-    let Role::Standalone = args.role;
     let paths = Paths::resolve().map_err(|e| e.to_string())?;
+    if args.role == Role::Hub {
+        return run_headless_hub(&args, &paths);
+    }
 
     // `--import <file>`: a new, unsaved house from another format, opened in the editor
     let (house, house_path) = match &args.import {
@@ -84,26 +86,25 @@ fn run(start: Instant) -> Result<(), String> {
         .ca_file
         .clone()
         .or_else(|| std::env::var_os("FLOORLIGHT_CA_FILE").map(PathBuf::from));
+    let role = args.role;
+    let port = args.port;
     let start_io = |server, wake| -> Result<Option<IoThread>, String> {
         let Some(ha_url) = ha_url.clone() else {
+            if role.serves() {
+                return Err("--role hub+app needs --ha-url for now".into());
+            }
             tracing::warn!("no --ha-url given; running without Home Assistant");
             return Ok(None);
         };
-        let creds_path = std::env::var_os("FLOORLIGHT_CREDENTIALS")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| paths.credentials_file());
-        let creds = load_credentials(&creds_path).map_err(|e| e.to_string())?;
-        IoThread::spawn(
-            IoConfig {
-                ha_url,
-                token: creds.ha_token,
-                ca_file: ca_file.clone(),
-            },
-            server,
-            wake,
-        )
-        .map(Some)
-        .map_err(|e| e.to_string())
+        let cfg = io_config(ha_url, ca_file.clone(), &paths)?;
+        let hub = if role.serves() {
+            Some(bind_hub(port)?)
+        } else {
+            None
+        };
+        IoThread::spawn_with(cfg, Some(server), hub, wake)
+            .map(Some)
+            .map_err(|e| e.to_string())
     };
     let mut state = AppState::new(OrbitCamera::framing(bounds));
     // start at the ground floor's home view, if the house has one
@@ -172,6 +173,48 @@ fn run(start: Instant) -> Result<(), String> {
         },
         start,
     )
+}
+
+fn io_config(ha_url: String, ca_file: Option<PathBuf>, paths: &Paths) -> Result<IoConfig, String> {
+    let creds_path = std::env::var_os("FLOORLIGHT_CREDENTIALS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| paths.credentials_file());
+    let creds = load_credentials(&creds_path).map_err(|e| e.to_string())?;
+    Ok(IoConfig {
+        ha_url,
+        token: creds.ha_token,
+        ca_file,
+    })
+}
+
+/// Binds the hub port on every interface (the hub serves the home network).
+fn bind_hub(port: Option<u16>) -> Result<HubListen, String> {
+    let port = port.unwrap_or(floorlight_hub::server::HUB_PORT);
+    let listener = std::net::TcpListener::bind(("0.0.0.0", port))
+        .map_err(|e| format!("cannot listen on port {port}: {e}"))?;
+    tracing::info!(port, "hub listening");
+    Ok(HubListen { listener })
+}
+
+/// `--role hub`: the core and the hub server, no window. Runs until the process is
+/// stopped (Ctrl-C or the service manager).
+fn run_headless_hub(args: &floorlight_app::args::Args, paths: &Paths) -> Result<(), String> {
+    let ha_url = args
+        .ha_url
+        .clone()
+        .or_else(|| std::env::var("FLOORLIGHT_HA_URL").ok())
+        .ok_or("--role hub needs --ha-url for now")?;
+    validate_ha_url(&ha_url)?;
+    let ca_file = args
+        .ca_file
+        .clone()
+        .or_else(|| std::env::var_os("FLOORLIGHT_CA_FILE").map(PathBuf::from));
+    let cfg = io_config(ha_url, ca_file, paths)?;
+    let hub = bind_hub(args.port)?;
+    let io =
+        IoThread::spawn_with(cfg, None, Some(hub), IoWake::new()).map_err(|e| e.to_string())?;
+    io.join();
+    Ok(())
 }
 
 /// The UI language: `FLOORLIGHT_LANG`, else the POSIX locale (`LC_ALL`, `LC_MESSAGES`,
