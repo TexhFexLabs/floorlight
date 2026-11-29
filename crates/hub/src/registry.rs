@@ -123,7 +123,8 @@ impl Registry {
             AdminRequest::GetHubSettings
             | AdminRequest::SetHubSettings(_)
             | AdminRequest::SetHaCredentials { .. }
-            | AdminRequest::SetDashboards(_) => {
+            | AdminRequest::SetDashboards(_)
+            | AdminRequest::ImportTheme { .. } => {
                 // the core host answers these itself (it owns `hub.toml`)
                 (ServerMsg::Devices(self.store.list()), None)
             }

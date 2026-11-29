@@ -79,6 +79,8 @@ pub struct NativeOptions {
     pub kiosk: bool,
     /// The client role's first-run pairing, if it is still needed.
     pub pairing: Option<PairingFlow>,
+    /// Role, hub, version and language of this process (P6.1.1).
+    pub process: floorlight_ui::app::settings::ProcessInfo,
 }
 
 /// The platform side: window, egui input and files.
@@ -89,6 +91,8 @@ struct NativeHost {
     rss: RssSampler,
     file_browser: Option<crate::file_browser::FileBrowser>,
     import: Option<Result<Import, String>>,
+    /// A file picked for the settings (themes, bundles; P6.1.1).
+    picked: Option<floorlight_ui::app::host::PickedFile>,
 }
 
 impl NativeHost {
@@ -205,6 +209,96 @@ impl Host for NativeHost {
         }
     }
 
+    fn process_info(&self) -> floorlight_ui::app::settings::ProcessInfo {
+        self.opts.process.clone()
+    }
+
+    fn device_settings(&mut self) -> floorlight_ui::app::settings::DeviceSettings {
+        match crate::config::DeviceConfig::load(&self.opts.config_path) {
+            Ok(c) => c.device_settings(),
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot read the device settings");
+                Default::default()
+            }
+        }
+    }
+
+    fn set_device_settings(
+        &mut self,
+        s: &floorlight_ui::app::settings::DeviceSettings,
+    ) -> Result<(), String> {
+        use crate::config::DeviceConfig;
+        s.validate().map_err(|e| e.key().to_owned())?;
+        DeviceConfig::load(&self.opts.config_path)
+            .and_then(|mut c| {
+                c.set_device_settings(s);
+                c.save(&self.opts.config_path)
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    fn pick_file(&mut self, purpose: floorlight_ui::app::host::FilePurpose) {
+        use floorlight_ui::app::host::{FilePurpose, PickedFile};
+        let (label, ext, max): (&str, &[&str], u64) = match purpose {
+            FilePurpose::Theme => ("Theme", &["toml"], crate::themes::THEME_MAX_BYTES),
+            FilePurpose::Bundle => ("floorlight", &["floorlight"], 256 << 20),
+        };
+        #[cfg(feature = "file-dialog")]
+        {
+            let Some(path) = rfd::FileDialog::new().add_filter(label, ext).pick_file() else {
+                return;
+            };
+            let too_big = std::fs::metadata(&path).map_or(true, |m| m.len() > max);
+            if too_big {
+                tracing::warn!(path = %path.display(), "the picked file is too large or unreadable");
+                return;
+            }
+            match std::fs::read(&path) {
+                Ok(bytes) => {
+                    self.picked = Some(PickedFile {
+                        purpose,
+                        name: path
+                            .file_name()
+                            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+                        bytes,
+                    });
+                }
+                Err(e) => tracing::warn!(error = %e, "cannot read the picked file"),
+            }
+        }
+        #[cfg(not(feature = "file-dialog"))]
+        {
+            let _ = (label, ext, max, PickedFile::clone);
+            tracing::warn!("built without a file dialog; import themes and bundles from the CLI");
+        }
+    }
+
+    fn take_file(&mut self) -> Option<floorlight_ui::app::host::PickedFile> {
+        self.picked.take()
+    }
+
+    fn save_file(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), String> {
+        #[cfg(feature = "file-dialog")]
+        {
+            let Some(path) = rfd::FileDialog::new().set_file_name(name).save_file() else {
+                return Ok(());
+            };
+            std::fs::write(&path, bytes).map_err(|e| e.to_string())
+        }
+        #[cfg(not(feature = "file-dialog"))]
+        {
+            let _ = (name, bytes);
+            Err("built without a file dialog".into())
+        }
+    }
+
+    fn restart(&mut self) {
+        if !self.opts.process.restart_supported {
+            return;
+        }
+        crate::restart::restart_now();
+    }
+
     fn set_prefs(&mut self, prefs: &floorlight_ui::app::DevicePrefs) {
         use crate::config::DeviceConfig;
         let saved = DeviceConfig::load(&self.opts.config_path).and_then(|mut c| {
@@ -262,6 +356,7 @@ pub fn run(
             rss: RssSampler::default(),
             file_browser: None,
             import: None,
+            picked: None,
         },
         start,
         marks: StartupMarks::new(0),

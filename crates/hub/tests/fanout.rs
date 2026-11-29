@@ -147,6 +147,7 @@ fn hello_is_answered_with_welcome_before_snapshot() {
                     role: Role::Viewer,
                     house_rev: 7
                 },
+                ServerMsg::HubInfo { .. },
                 ServerMsg::House { rev: 7, .. },
                 ServerMsg::ConnectionState(ConnectionState::Connected),
                 ServerMsg::Snapshot { entities },

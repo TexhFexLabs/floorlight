@@ -254,6 +254,19 @@ pub enum ServerMsg {
     Refused {
         what: Box<str>,
     },
+    /// The hub's app version (P6.1.1), after `Welcome`: a client shows a mismatch.
+    HubInfo {
+        version: Box<str>,
+    },
+    /// The client role's own link to the hub (P6.1.1, decision D4); the native client
+    /// sends it to its UI next to the `ConnectionState` it already sends, so settings can
+    /// tell "hub unreachable" from "HA down".
+    HubLink(ConnectionState),
+    /// The answer to `ClientMsg::ImportTheme` (P6.1.1), to the asking session.
+    ThemeImported {
+        ok: bool,
+        error: Option<Box<str>>,
+    },
 }
 
 /// Where the sun stands (P5.2.1): azimuth clockwise from geographic north, elevation above
@@ -340,6 +353,12 @@ pub enum ClientMsg {
     /// Admin: replaces the server dashboards (P4.4.3); written to `hub.toml` on the core
     /// host, then broadcast as `ServerMsg::Dashboards`.
     SetDashboards(crate::dash::Dashboards),
+    /// A user theme file to add (P6.1.1, admin): its file name and TOML text; the core
+    /// host validates it, writes `<config>/themes/<slug>.toml` and reloads the themes.
+    ImportTheme {
+        file_name: Box<str>,
+        text: Box<str>,
+    },
 }
 
 /// One series of the 24 h history (P4.4.2): 1-minute buckets as `[min, avg, max]`, oldest

@@ -184,7 +184,8 @@ impl Core {
             | ClientMsg::IssueCode { .. }
             | ClientMsg::GetHubSettings
             | ClientMsg::SetHubSettings(_)
-            | ClientMsg::SetHaCredentials { .. } => {
+            | ClientMsg::SetHaCredentials { .. }
+            | ClientMsg::ImportTheme { .. } => {
                 // device management is the hub's job (`floorlight_hub::fanout`)
                 tracing::debug!("device message reached the core; ignored");
                 None

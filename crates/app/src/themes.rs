@@ -123,6 +123,45 @@ fn builtin(dark: bool) -> ThemePalette {
         .expect("the built-in themes parse")
 }
 
+/// A file name for a theme name: lowercase ASCII letters and digits, `-` between words.
+pub fn theme_slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    let out = out.trim_end_matches('-').to_owned();
+    if out.is_empty() { "theme".into() } else { out }
+}
+
+/// Adds a user theme from the settings (P6.1.1): at most [`THEME_MAX_BYTES`], valid TOML
+/// with a name that is not a built-in one, every colour key and value valid. Written
+/// atomically to `<dir>/<slug>.toml` (an existing file of that name is replaced).
+pub fn import_theme(dir: &Path, text: &str) -> Result<std::path::PathBuf, String> {
+    if text.len() as u64 > THEME_MAX_BYTES {
+        return Err(format!(
+            "the theme is larger than {} KiB",
+            THEME_MAX_BYTES / 1024
+        ));
+    }
+    let (p, warnings) = parse_theme(text, builtin)?;
+    if let Some(w) = warnings.first() {
+        return Err(w.clone());
+    }
+    if ["Blueprint dark", "Blueprint light"].contains(&&*p.name) {
+        return Err(format!("`{}` is a built-in theme name", p.name));
+    }
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{}.toml", theme_slug(&p.name)));
+    let tmp = dir.join(format!(".{}.tmp", theme_slug(&p.name)));
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
 /// Reads a regular file of at most [`THEME_MAX_BYTES`] (review M4): special files (a
 /// FIFO, `/dev/zero` behind a symlink, a directory) are refused before reading, and the
 /// read itself is bounded, so a file that grows meanwhile cannot make it unbounded.
@@ -338,6 +377,29 @@ mod tests {
                 .any(|w| w.contains("zero.toml") && w.contains("regular")),
             "{w:?}"
         );
+    }
+
+    /// Phase 6 plan, Task 6.1.1: themes imported from the settings.
+    #[test]
+    fn import_theme_validates_and_writes() {
+        let dir = std::env::temp_dir().join(format!("fl-theme-import-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ok = "name = \"Ocean Night\"\ndark = true\n[colors]\naccent = \"#00aaff\"\n";
+        let path = import_theme(&dir, ok).unwrap();
+        assert_eq!(path, dir.join("ocean-night.toml"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), ok);
+        let (lib, _) = ThemeLibrary::load(Some(&dir));
+        assert!(lib.themes.iter().any(|t| &*t.name == "Ocean Night"));
+        // bad colour: refused with the key named
+        let bad = "name = \"Bad\"\n[colors]\nwall = \"#zz0000\"\n";
+        let e = import_theme(&dir, bad).unwrap_err();
+        assert!(e.contains("wall"), "{e}");
+        assert!(!dir.join("bad.toml").exists());
+        // a built-in name and an oversized file are refused
+        assert!(import_theme(&dir, "name = \"Blueprint dark\"\n").is_err());
+        let big = format!("name = \"Big\"\n# {}\n", "x".repeat(70 * 1024));
+        assert!(import_theme(&dir, &big).is_err());
+        assert!(import_theme(&dir, "not toml = = =").is_err());
     }
 
     #[test]

@@ -22,7 +22,8 @@ pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
         | ClientMsg::GetHubSettings
         | ClientMsg::SetHubSettings(_)
         | ClientMsg::SetHaCredentials { .. }
-        | ClientMsg::SetDashboards(_) => role == Role::Admin,
+        | ClientMsg::SetDashboards(_)
+        | ClientMsg::ImportTheme { .. } => role == Role::Admin,
     }
 }
 
@@ -43,6 +44,7 @@ pub fn request_name(msg: &ClientMsg) -> &'static str {
         ClientMsg::SetHubSettings(_) => "set-hub-settings",
         ClientMsg::SetHaCredentials { .. } => "set-ha-credentials",
         ClientMsg::SetDashboards(_) => "set-dashboards",
+        ClientMsg::ImportTheme { .. } => "import-theme",
     }
 }
 

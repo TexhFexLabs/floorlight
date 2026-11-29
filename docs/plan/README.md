@@ -50,6 +50,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P5.3.1 | WP5.3 PR | Dark/light Blueprint look on the Mac and on the iPhone via the hub: Auto switch at sunset (or set the mode in Hub settings), light theme colours, egui panels in both themes; user theme from `<config>/themes/*.toml` | 2026-11-29 |
 | P5.2.2 | WP5.2 PR | Sun and shadow optics on the Mac with your real house and HA location: sun patch strength behind windows (it is faint on the dark floor), night ambient (flat 0.45), look at three times of day; snapshots in the PR | 2026-11-29 |
 | P5.1.1 | WP5.1 PR | Lamp glow optics on the Mac against the real HA (lamps on, Blueprint dark): billboard size/strength, floor decal radius, spot cone visibility, LED line glow; snapshots in the PR. `orbit-lit` ZimaBoard number from the bench job | 2026-11-29 |
+| P6.1.1 | WP6.1 PR | Settings window (⚙ top right, editor bar buttons): usability on the Mac and the iPhone; role and hub status as a client (`--role client --connect server212:7420`), version line, language switch (live), theme import, startup role + restart; what is missing or confusing? | 2026-11-29 |
 
 ## Owner checkpoints (when you are needed)
 
@@ -182,7 +183,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 
 | ✓ | ID | To-do | Size | Flags |
 |---|---|---|---|---|
-| ☐ | P6.1.1 | Settings UI | M | 👤 |
+| ☑ | P6.1.1 | Settings UI | M | 👤 |
 | ☐ | P6.1.2 | `.floorlight` bundle export and import | M |  |
 | ☐ | P6.1.3 | Backup rotation and restore | S |  |
 | ☐ | P6.2.1 | HA login flow | M |  |

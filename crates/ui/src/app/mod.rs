@@ -7,6 +7,7 @@ pub mod host;
 pub mod input;
 pub mod quality;
 pub mod redraw;
+pub mod settings;
 pub mod shell;
 pub mod state;
 pub mod theme;

@@ -1,0 +1,359 @@
+//! Per-device settings (phase 6 plan, Task 6.1.1; SPEC §8.6 "per device"): role and hub
+//! address, language, quality and markers ([`DevicePrefs`]), kiosk idle/night values,
+//! the default view and the on-screen keyboard. Native: `config.toml`; web: storage.
+
+use super::host::DevicePrefs;
+
+/// How this process runs (SPEC §3). `Web` is the browser client.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ProcessRole {
+    #[default]
+    Standalone,
+    Hub,
+    HubApp,
+    Client,
+    Web,
+}
+
+impl ProcessRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Standalone => "standalone",
+            Self::Hub => "hub",
+            Self::HubApp => "hub+app",
+            Self::Client => "client",
+            Self::Web => "web",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "standalone" => Self::Standalone,
+            "hub" => Self::Hub,
+            "hub+app" => Self::HubApp,
+            "client" => Self::Client,
+            "web" => Self::Web,
+            _ => return None,
+        })
+    }
+
+    /// The Fluent key of its display name.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Standalone => "role-standalone",
+            Self::Hub => "role-hub",
+            Self::HubApp => "role-hub-app",
+            Self::Client => "role-client",
+            Self::Web => "role-web",
+        }
+    }
+}
+
+/// What the host tells the settings about the running process.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProcessInfo {
+    pub role: ProcessRole,
+    /// The hub this client talks to (`host:port`), for clients and the web client.
+    pub hub: Option<String>,
+    /// This app's version (`CARGO_PKG_VERSION`).
+    pub version: &'static str,
+    /// The host can restart itself with new startup settings (native only).
+    pub restart_supported: bool,
+    /// The language the system locale picks (shown for "System").
+    pub system_language: &'static str,
+}
+
+impl Default for ProcessInfo {
+    fn default() -> Self {
+        Self {
+            role: ProcessRole::Standalone,
+            hub: None,
+            version: env!("CARGO_PKG_VERSION"),
+            restart_supported: false,
+            system_language: "en",
+        }
+    }
+}
+
+/// When the on-screen keyboard opens (decision D9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum OskMode {
+    /// Kiosk, touch editor or a touch input: yes; mouse and keyboard: no.
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
+
+impl OskMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Always => "always",
+            Self::Never => "never",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "auto" => Self::Auto,
+            "always" => Self::Always,
+            "never" => Self::Never,
+            _ => return None,
+        })
+    }
+}
+
+/// Kiosk idle and night behaviour (ADR 0029, P6.3.2).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KioskSettings {
+    pub idle_home_s: u32,
+    pub dim_s: u32,
+    /// Brightness while dimmed, 0.05–1.0.
+    pub dim_level: f32,
+    /// Screen off from–to, minutes after local midnight; `None`: no night.
+    pub night: Option<(u16, u16)>,
+}
+
+impl Default for KioskSettings {
+    fn default() -> Self {
+        Self {
+            idle_home_s: 120,
+            dim_s: 300,
+            dim_level: 0.2,
+            night: None,
+        }
+    }
+}
+
+/// Parses `"22:00-06:00"`; empty → `Ok(None)`.
+pub fn parse_night(s: &str) -> Result<Option<(u16, u16)>, SettingsError> {
+    let s = s.trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    let hm = |t: &str| -> Option<u16> {
+        let (h, m) = t.trim().split_once(':')?;
+        let (h, m): (u16, u16) = (h.parse().ok()?, m.parse().ok()?);
+        (h < 24 && m < 60).then_some(h * 60 + m)
+    };
+    let (a, b) = s.split_once('-').ok_or(SettingsError::NightWindow)?;
+    match (hm(a), hm(b)) {
+        (Some(a), Some(b)) if a != b => Ok(Some((a, b))),
+        _ => Err(SettingsError::NightWindow),
+    }
+}
+
+/// The inverse of [`parse_night`].
+pub fn format_night(n: Option<(u16, u16)>) -> String {
+    match n {
+        Some((a, b)) => format!("{:02}:{:02}-{:02}:{:02}", a / 60, a % 60, b / 60, b % 60),
+        None => String::new(),
+    }
+}
+
+/// Why settings were not stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsError {
+    /// Dimming must come after the return to the home view.
+    DimBeforeHome,
+    DimLevel,
+    HubAddress,
+    NightWindow,
+    Language,
+    /// The host could not write the file.
+    Store,
+}
+
+impl SettingsError {
+    /// The Fluent key of its message.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::DimBeforeHome => "settings-err-dim-before-home",
+            Self::DimLevel => "settings-err-dim-level",
+            Self::HubAddress => "settings-err-hub-address",
+            Self::NightWindow => "settings-err-night",
+            Self::Language => "settings-err-language",
+            Self::Store => "settings-err-store",
+        }
+    }
+}
+
+/// `host` or `host:port` (or `[v6]:port`), port 1–65535: the `--connect` rule.
+pub fn valid_hub_address(s: &str) -> bool {
+    let s = s.trim();
+    let port_ok = |p: &str| p.parse::<u16>().is_ok_and(|p| p != 0);
+    if let Some(rest) = s.strip_prefix('[') {
+        return match rest.split_once(']') {
+            Some((h, "")) => !h.is_empty(),
+            Some((h, after)) => !h.is_empty() && after.strip_prefix(':').is_some_and(port_ok),
+            None => false,
+        };
+    }
+    if s.is_empty() || s.chars().any(char::is_whitespace) {
+        return false;
+    }
+    match s.rsplit_once(':') {
+        Some((h, p)) => !h.is_empty() && !h.contains(':') && port_ok(p),
+        None => true,
+    }
+}
+
+/// Everything this device stores about itself.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct DeviceSettings {
+    pub prefs: DevicePrefs,
+    /// `None`: follow the system locale.
+    pub language: Option<String>,
+    pub kiosk: KioskSettings,
+    /// A saved view's name; `None`: the house's home view.
+    pub default_view: Option<String>,
+    /// The role to start with (native; CLI flags win). `None`: standalone.
+    pub startup_role: Option<ProcessRole>,
+    /// The hub to connect to as a client (native).
+    pub startup_hub: Option<String>,
+    pub osk: OskMode,
+}
+
+impl DeviceSettings {
+    pub fn validate(&self) -> Result<(), SettingsError> {
+        let k = &self.kiosk;
+        if k.dim_s <= k.idle_home_s {
+            return Err(SettingsError::DimBeforeHome);
+        }
+        if !(0.05..=1.0).contains(&k.dim_level) {
+            return Err(SettingsError::DimLevel);
+        }
+        if k.night
+            .is_some_and(|(a, b)| a == b || a >= 1440 || b >= 1440)
+        {
+            return Err(SettingsError::NightWindow);
+        }
+        if let Some(l) = &self.language
+            && !crate::i18n::LANGUAGES.contains(&l.as_str())
+        {
+            return Err(SettingsError::Language);
+        }
+        let needs_hub = self.startup_role == Some(ProcessRole::Client);
+        match &self.startup_hub {
+            Some(h) if !valid_hub_address(h) => return Err(SettingsError::HubAddress),
+            None if needs_hub => return Err(SettingsError::HubAddress),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The language to use: the override, else the system's.
+    pub fn effective_language(&self, info: &ProcessInfo) -> &str {
+        self.language.as_deref().unwrap_or(info.system_language)
+    }
+
+    /// Reads the web client's `k=v;k=v` storage (prefs keys plus `language`, `osk`,
+    /// `default_view`, kiosk keys); bad values keep their defaults.
+    pub fn parse_pairs(text: &str) -> Self {
+        let mut s = Self {
+            prefs: DevicePrefs::parse_pairs(text),
+            ..Self::default()
+        };
+        for (k, v) in text.split(';').filter_map(|kv| kv.split_once('=')) {
+            let v = v.trim();
+            match k.trim() {
+                "language" if crate::i18n::LANGUAGES.contains(&v) => s.language = Some(v.into()),
+                "osk" => s.osk = OskMode::parse(v).unwrap_or_default(),
+                "default_view" if !v.is_empty() => s.default_view = Some(v.into()),
+                _ => {}
+            }
+        }
+        s
+    }
+
+    /// The inverse of [`DeviceSettings::parse_pairs`] (startup role and kiosk are native).
+    pub fn to_pairs(&self) -> String {
+        let mut out = self.prefs.to_pairs();
+        if let Some(l) = &self.language {
+            out.push_str(";language=");
+            out.push_str(l);
+        }
+        out.push_str(";osk=");
+        out.push_str(self.osk.as_str());
+        if let Some(v) = &self.default_view {
+            // `;` and `=` would break the format
+            out.push_str(";default_view=");
+            out.extend(v.chars().filter(|c| !matches!(c, ';' | '=')));
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ok() -> DeviceSettings {
+        DeviceSettings::default()
+    }
+
+    #[test]
+    fn defaults_are_valid() {
+        assert_eq!(ok().validate(), Ok(()));
+    }
+
+    #[test]
+    fn every_error_is_found() {
+        let mut s = ok();
+        s.kiosk.dim_s = 100;
+        assert_eq!(s.validate(), Err(SettingsError::DimBeforeHome));
+        let mut s = ok();
+        s.kiosk.dim_level = 0.0;
+        assert_eq!(s.validate(), Err(SettingsError::DimLevel));
+        let mut s = ok();
+        s.kiosk.night = Some((600, 600));
+        assert_eq!(s.validate(), Err(SettingsError::NightWindow));
+        let mut s = ok();
+        s.language = Some("fr".into());
+        assert_eq!(s.validate(), Err(SettingsError::Language));
+        let mut s = ok();
+        s.startup_role = Some(ProcessRole::Client);
+        assert_eq!(
+            s.validate(),
+            Err(SettingsError::HubAddress),
+            "a client needs a hub"
+        );
+        s.startup_hub = Some("hub box".into());
+        assert_eq!(s.validate(), Err(SettingsError::HubAddress));
+        s.startup_hub = Some("server212:7420".into());
+        assert_eq!(s.validate(), Ok(()));
+    }
+
+    #[test]
+    fn hub_addresses() {
+        for good in ["h", "h:1", "192.168.1.2:7420", "[::1]:7420", "[fe80::1]"] {
+            assert!(valid_hub_address(good), "{good}");
+        }
+        for bad in ["", "h:0", "h:99999", ":7420", "a:b:c", "[::1]x", "h :1"] {
+            assert!(!valid_hub_address(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn night_parses_and_formats() {
+        assert_eq!(parse_night("22:00-06:00"), Ok(Some((1320, 360))));
+        assert_eq!(parse_night(""), Ok(None));
+        assert_eq!(parse_night("22:00-22:00"), Err(SettingsError::NightWindow));
+        assert_eq!(parse_night("25:00-06:00"), Err(SettingsError::NightWindow));
+        assert_eq!(format_night(Some((1320, 360))), "22:00-06:00");
+    }
+
+    #[test]
+    fn pairs_round_trip() {
+        let mut s = ok();
+        s.language = Some("de".into());
+        s.osk = OskMode::Always;
+        s.default_view = Some("Kitchen;x".into());
+        let back = DeviceSettings::parse_pairs(&s.to_pairs());
+        assert_eq!(back.language.as_deref(), Some("de"));
+        assert_eq!(back.osk, OskMode::Always);
+        assert_eq!(back.default_view.as_deref(), Some("Kitchenx"));
+        assert_eq!(back.prefs, s.prefs);
+    }
+}

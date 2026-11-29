@@ -403,6 +403,38 @@ impl Io {
     /// Loads the built-in and user themes (`<config>/themes/*.toml` next to `hub.toml`)
     /// and sends the spec for the current hub settings to every session (P5.3.1). A
     /// broken theme only logs a warning.
+    /// A theme file from the settings (P6.1.1): stored next to `hub.toml`, then every
+    /// session gets the new theme list.
+    fn import_theme(&mut self, s: SessionId, text: &str) {
+        let dir = self
+            .settings
+            .as_ref()
+            .and_then(|f| f.hub_toml.parent())
+            .map(|d| d.join("themes"));
+        let result = match dir {
+            Some(d) => crate::themes::import_theme(&d, text),
+            None => Err("this core host has no config directory".into()),
+        };
+        let reply = match result {
+            Ok(path) => {
+                tracing::info!(path = %path.display(), "theme imported");
+                self.load_themes();
+                ServerMsg::ThemeImported {
+                    ok: true,
+                    error: None,
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "theme import refused");
+                ServerMsg::ThemeImported {
+                    ok: false,
+                    error: Some(e.into()),
+                }
+            }
+        };
+        self.fanout.send_to(s, reply, &self.core);
+    }
+
     fn load_themes(&mut self) {
         let dir = self
             .settings
@@ -792,6 +824,7 @@ impl Io {
                 return self.set_credentials(s, &url, &token.0);
             }
             AdminRequest::SetDashboards(d) => return self.set_dashboards(d),
+            AdminRequest::ImportTheme { text, .. } => return self.import_theme(s, &text),
             _ => {}
         }
         let (reply, revoked) = match self.registry.as_mut() {

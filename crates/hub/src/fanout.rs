@@ -93,6 +93,12 @@ pub enum AdminRequest {
     /// New server dashboards (P4.4.3): the host stores them, then calls
     /// [`Fanout::set_dashboards`].
     SetDashboards(floorlight_protocol::dash::Dashboards),
+    /// A user theme file (P6.1.1): the host validates, stores and reloads, then answers
+    /// `ThemeImported`.
+    ImportTheme {
+        file_name: Box<str>,
+        text: Box<str>,
+    },
 }
 
 /// How a session reached the hub, for the credential guard (P3.1.6).
@@ -517,6 +523,10 @@ impl Fanout {
             ClientMsg::RevokeDevice { id } => Some(AdminRequest::RevokeDevice(*id)),
             ClientMsg::IssueCode { role } => Some(AdminRequest::IssueCode(*role)),
             ClientMsg::SetDashboards(d) => Some(AdminRequest::SetDashboards(d.clone())),
+            ClientMsg::ImportTheme { file_name, text } => Some(AdminRequest::ImportTheme {
+                file_name: file_name.clone(),
+                text: text.clone(),
+            }),
             _ => None,
         };
         if let Some(req) = admin {
@@ -591,6 +601,11 @@ impl Fanout {
                 };
                 if let Some(i) = self.index(s) {
                     self.reply(i, welcome, core);
+                }
+                // the client compares versions (P6.1.1)
+                if let Some(i) = self.index(s) {
+                    let version = env!("CARGO_PKG_VERSION").into();
+                    self.reply(i, ServerMsg::HubInfo { version }, core);
                 }
                 // every role needs the house to render it
                 if let (Some(m), Some(i)) = (self.house_msg(), self.index(s)) {

@@ -56,6 +56,8 @@ enum WebEvent {
     Pump,
     /// The GPU setup finished (the result is in `WebApp::gpu`).
     GpuReady,
+    /// A picked file was read (P6.1.1): one frame takes it.
+    FilePicked,
 }
 
 struct ProxyWaker(EventLoopProxy<WebEvent>, WebEvent);
@@ -97,7 +99,18 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
         .dyn_into()
         .map_err(|_| format!("#{canvas_id} is not a canvas"))?;
     let query = window.location().search().unwrap_or_default();
-    let lang = language_from_locale(&window.navigator().language().unwrap_or_default());
+    let system = language_from_locale(&window.navigator().language().unwrap_or_default());
+    // a language chosen in the settings wins (P6.1.1)
+    let lang = local_storage()
+        .and_then(|s| s.get_item(PREFS_KEY).ok().flatten())
+        .and_then(|t| floorlight_ui::app::settings::DeviceSettings::parse_pairs(&t).language)
+        .and_then(|l| {
+            floorlight_ui::i18n::LANGUAGES
+                .iter()
+                .copied()
+                .find(|x| *x == l)
+        })
+        .unwrap_or(system);
 
     let event_loop = EventLoop::<WebEvent>::with_user_event()
         .build()
@@ -160,6 +173,8 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
             window: None,
             egui: None,
             canvas,
+            picked: Rc::new(std::cell::RefCell::new(None)),
+            proxy: proxy.clone(),
         },
         backend,
         server,
@@ -181,10 +196,22 @@ fn local_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok().flatten()
 }
 
+/// Private windows may refuse storage: the settings then last for this page only.
+fn store_settings(s: &floorlight_ui::app::settings::DeviceSettings) {
+    if let Some(st) = local_storage()
+        && let Err(e) = st.set_item(PREFS_KEY, &s.to_pairs())
+    {
+        console_error(&format!("cannot store the device settings: {e:?}"));
+    }
+}
+
 struct WebHost {
     window: Option<Arc<Window>>,
     egui: Option<egui_winit::State>,
     canvas: HtmlCanvasElement,
+    /// A file the browser read for the settings (themes, bundles).
+    picked: Rc<std::cell::RefCell<Option<floorlight_ui::app::host::PickedFile>>>,
+    proxy: EventLoopProxy<WebEvent>,
 }
 
 impl Host for WebHost {
@@ -226,15 +253,58 @@ impl Host for WebHost {
     }
 
     fn set_prefs(&mut self, prefs: &floorlight_ui::app::DevicePrefs) {
-        // private windows may refuse storage: the preference then lasts for this page only
-        if let Some(s) = local_storage()
-            && let Err(e) = s.set_item(PREFS_KEY, &prefs.to_pairs())
-        {
-            console_error(&format!("cannot store the viewer preferences: {e:?}"));
+        // the other device settings share the key: keep them
+        let mut all = self.device_settings();
+        all.prefs = *prefs;
+        store_settings(&all);
+    }
+
+    fn process_info(&self) -> floorlight_ui::app::settings::ProcessInfo {
+        let window = web_sys::window();
+        let hub = window.as_ref().and_then(|w| w.location().host().ok());
+        let lang = window
+            .and_then(|w| w.navigator().language())
+            .map_or("en", |l| language_from_locale(&l));
+        floorlight_ui::app::settings::ProcessInfo {
+            role: floorlight_ui::app::settings::ProcessRole::Web,
+            hub,
+            version: env!("CARGO_PKG_VERSION"),
+            restart_supported: false,
+            system_language: lang,
         }
     }
 
+    fn device_settings(&mut self) -> floorlight_ui::app::settings::DeviceSettings {
+        local_storage()
+            .and_then(|s| s.get_item(PREFS_KEY).ok().flatten())
+            .map(|t| floorlight_ui::app::settings::DeviceSettings::parse_pairs(&t))
+            .unwrap_or_default()
+    }
+
+    fn set_device_settings(
+        &mut self,
+        s: &floorlight_ui::app::settings::DeviceSettings,
+    ) -> Result<(), String> {
+        s.validate().map_err(|e| e.key().to_owned())?;
+        store_settings(s);
+        Ok(())
+    }
+
     /// A conflicting save becomes a download (P3.1.4).
+    fn pick_file(&mut self, purpose: floorlight_ui::app::host::FilePurpose) {
+        if let Err(e) = pick_file(purpose, self.picked.clone(), self.proxy.clone()) {
+            console_error(&format!("cannot open the file picker: {e}"));
+        }
+    }
+
+    fn take_file(&mut self) -> Option<floorlight_ui::app::host::PickedFile> {
+        self.picked.borrow_mut().take()
+    }
+
+    fn save_file(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), String> {
+        crate::transport::download_bytes(name, &bytes).map(|_| ())
+    }
+
     fn save_conflict(&mut self, doc: &str) -> Result<String, String> {
         let unix_s = js_sys::Date::now() as u64 / 1000;
         download(&format!("house-conflict-{unix_s}.ron"), doc)
@@ -394,6 +464,7 @@ impl ApplicationHandler<WebEvent> for WebApp {
                 Backend::Hub(link) => link.pump(),
             },
             WebEvent::GpuReady => self.gpu_ready(),
+            WebEvent::FilePicked => self.host.request_redraw(),
         }
     }
 
@@ -425,4 +496,61 @@ impl ApplicationHandler<WebEvent> for WebApp {
             None => ControlFlow::Wait,
         });
     }
+}
+
+/// Opens the browser's file picker; the read file lands in `slot` and one frame is asked
+/// for (P6.1.1). Files over the purpose's limit are dropped with a console message.
+fn pick_file(
+    purpose: floorlight_ui::app::host::FilePurpose,
+    slot: Rc<std::cell::RefCell<Option<floorlight_ui::app::host::PickedFile>>>,
+    proxy: EventLoopProxy<WebEvent>,
+) -> Result<(), String> {
+    use floorlight_ui::app::host::{FilePurpose, PickedFile};
+    let fail = |e: JsValue| format!("{e:?}");
+    let document = web_sys::window()
+        .and_then(|w| w.document())
+        .ok_or("no document")?;
+    let input: web_sys::HtmlInputElement = document
+        .create_element("input")
+        .map_err(fail)?
+        .dyn_into()
+        .map_err(|_| "not an input".to_string())?;
+    input.set_type("file");
+    let (accept, max) = match purpose {
+        FilePurpose::Theme => (".toml", 64 * 1024),
+        FilePurpose::Bundle => (".floorlight", 256 << 20),
+    };
+    input.set_accept(accept);
+    let reader = input.clone();
+    let on_change = Closure::<dyn FnMut()>::new(move || {
+        let Some(file) = reader.files().and_then(|l| l.get(0)) else {
+            return;
+        };
+        if file.size() > max as f64 {
+            console_error("the picked file is too large");
+            return;
+        }
+        let name = file.name();
+        let slot = slot.clone();
+        let proxy = proxy.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            match wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await {
+                Ok(buf) => {
+                    let bytes = js_sys::Uint8Array::new(&buf).to_vec();
+                    *slot.borrow_mut() = Some(PickedFile {
+                        purpose,
+                        name,
+                        bytes,
+                    });
+                    let _ = proxy.send_event(WebEvent::FilePicked);
+                }
+                Err(e) => console_error(&format!("cannot read the picked file: {e:?}")),
+            }
+        });
+    });
+    input.set_onchange(Some(on_change.as_ref().unchecked_ref()));
+    // the input lives as long as the page; one closure per pick is small
+    on_change.forget();
+    input.click();
+    Ok(())
 }

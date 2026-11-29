@@ -117,11 +117,18 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), ConfigError> {
         std::fs::create_dir_all(dir).map_err(io)?;
     }
     let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text).map_err(io)?;
-    #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)).map_err(io)?;
+        use std::io::Write as _;
+        let mut f = std::fs::File::create(&tmp).map_err(io)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(std::fs::Permissions::from_mode(0o600))
+                .map_err(io)?;
+        }
+        f.write_all(text.as_bytes()).map_err(io)?;
+        // the new file is on disk before it replaces the old one (P6.1.1)
+        f.sync_all().map_err(io)?;
     }
     std::fs::rename(&tmp, path).map_err(io)
 }
@@ -306,6 +313,107 @@ impl DeviceConfig {
         }
     }
 
+    fn section(&self, name: &str) -> Option<&toml::Table> {
+        self.table.get(name).and_then(|v| v.as_table())
+    }
+
+    fn section_mut(&mut self, name: &str) -> &mut toml::Table {
+        let v = self
+            .table
+            .entry(name)
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        if !v.is_table() {
+            *v = toml::Value::Table(toml::Table::new());
+        }
+        v.as_table_mut().expect("a table")
+    }
+
+    /// Every per-device setting (P6.1.1): `[viewer]` prefs, `[device]` (role, hub,
+    /// language, default view, osk) and `[kiosk]`. Missing or invalid values keep their
+    /// defaults.
+    pub fn device_settings(&self) -> floorlight_ui::app::settings::DeviceSettings {
+        use floorlight_ui::app::settings::{DeviceSettings, OskMode, ProcessRole, parse_night};
+        let mut s = DeviceSettings {
+            prefs: self.prefs(),
+            ..Default::default()
+        };
+        let text = |t: &toml::Table, k: &str| t.get(k).and_then(|v| v.as_str()).map(str::to_owned);
+        if let Some(d) = self.section("device") {
+            s.language = text(d, "language")
+                .filter(|l| floorlight_ui::i18n::LANGUAGES.contains(&l.as_str()));
+            s.default_view = text(d, "default_view").filter(|v| !v.is_empty());
+            s.startup_role = text(d, "role").and_then(|r| ProcessRole::parse(&r));
+            s.startup_hub = text(d, "hub").filter(|h| !h.is_empty());
+            s.osk = text(d, "osk")
+                .and_then(|o| OskMode::parse(&o))
+                .unwrap_or_default();
+        }
+        if let Some(k) = self.section("kiosk") {
+            let secs = |key: &str, dflt: u32| {
+                k.get(key)
+                    .and_then(|v| v.as_integer())
+                    .and_then(|i| u32::try_from(i).ok())
+                    .unwrap_or(dflt)
+            };
+            s.kiosk.idle_home_s = secs("idle_home_s", s.kiosk.idle_home_s);
+            s.kiosk.dim_s = secs("dim_s", s.kiosk.dim_s);
+            if let Some(l) = k.get("dim_level").and_then(|v| v.as_float()) {
+                s.kiosk.dim_level = l as f32;
+            }
+            if let Some(n) = k.get("night").and_then(|v| v.as_str()) {
+                match parse_night(n) {
+                    Ok(n) => s.kiosk.night = n,
+                    Err(_) => tracing::warn!(night = %n, "ignoring an invalid [kiosk] night"),
+                }
+            }
+        }
+        if s.validate().is_err() {
+            tracing::warn!("ignoring invalid kiosk timings in config.toml");
+            s.kiosk = Default::default();
+        }
+        s
+    }
+
+    /// Writes `s` into the table (call [`DeviceConfig::save`] after validating it).
+    pub fn set_device_settings(&mut self, s: &floorlight_ui::app::settings::DeviceSettings) {
+        use floorlight_ui::app::settings::format_night;
+        self.set_prefs(&s.prefs);
+        let put = |t: &mut toml::Table, k: &str, v: Option<&str>| match v {
+            Some(v) => {
+                t.insert(k.into(), toml::Value::String(v.into()));
+            }
+            None => {
+                t.remove(k);
+            }
+        };
+        let d = self.section_mut("device");
+        put(d, "language", s.language.as_deref());
+        put(d, "default_view", s.default_view.as_deref());
+        put(d, "role", s.startup_role.map(|r| r.as_str()));
+        put(d, "hub", s.startup_hub.as_deref());
+        put(d, "osk", Some(s.osk.as_str()));
+        let k = self.section_mut("kiosk");
+        k.insert(
+            "idle_home_s".into(),
+            toml::Value::Integer(i64::from(s.kiosk.idle_home_s)),
+        );
+        k.insert(
+            "dim_s".into(),
+            toml::Value::Integer(i64::from(s.kiosk.dim_s)),
+        );
+        k.insert(
+            "dim_level".into(),
+            toml::Value::Float(f64::from(s.kiosk.dim_level)),
+        );
+        put(
+            k,
+            "night",
+            Some(&format_night(s.kiosk.night))
+                .filter(|n| !n.is_empty())
+                .map(|n| n.as_str()),
+        );
+    }
+
     pub fn set_touch_pin(&mut self, pin_hash: Option<&str>) {
         let section = self
             .table
@@ -327,6 +435,47 @@ impl DeviceConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Phase 6 plan, Task 6.1.1: every per-device setting is written and read back, and
+    /// unknown keys survive.
+    #[test]
+    fn device_settings_round_trip() {
+        use floorlight_ui::app::settings::{DeviceSettings, OskMode, ProcessRole};
+        let dir =
+            std::env::temp_dir().join(format!("floorlight-config-{}-devset", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "[custom]\nkeep = 1\n").unwrap();
+        let mut s = DeviceSettings {
+            language: Some("de".into()),
+            osk: OskMode::Never,
+            default_view: Some("Kitchen".into()),
+            startup_role: Some(ProcessRole::Client),
+            startup_hub: Some("server212:7420".into()),
+            ..Default::default()
+        };
+        s.kiosk.idle_home_s = 90;
+        s.kiosk.dim_s = 400;
+        s.kiosk.dim_level = 0.3;
+        s.kiosk.night = Some((1320, 360));
+        s.prefs.room_label_dist_m = 20.0;
+        let mut c = DeviceConfig::load(&path).unwrap();
+        c.set_device_settings(&s);
+        c.save(&path).unwrap();
+        let back = DeviceConfig::load(&path).unwrap().device_settings();
+        assert_eq!(back, s);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("keep = 1"), "{text}");
+        assert!(text.contains("night = \"22:00-06:00\""), "{text}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        assert!(!path.with_extension("toml.tmp").exists());
+    }
 
     fn tempdir(name: &str) -> std::path::PathBuf {
         let d =

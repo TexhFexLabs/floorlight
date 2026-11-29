@@ -3,3 +3,4 @@
 pub mod devices;
 pub mod hub_settings;
 pub mod pairing;
+pub mod settings;

@@ -107,6 +107,14 @@ pub struct UiState {
     pub hud: DebugHud,
     /// Places the screen furniture (phase 6 plan, Task 5.F.1).
     pub chrome: crate::chrome::Chrome,
+    /// The settings window (P6.1.1).
+    pub settings: crate::panels::settings::SettingsPanel,
+    /// What the settings window asked for this frame.
+    pub settings_action: Option<crate::panels::settings::SettingsAction>,
+    /// Open the settings on this tab after the frame.
+    pub settings_request: Option<crate::panels::settings::Tab>,
+    /// What the host said about this process (first frame on).
+    pub process: crate::app::settings::ProcessInfo,
     /// The object list on the left (P5.F.5).
     pub objects: crate::lists::ObjectList,
     /// What the object list asked for this frame.
@@ -153,6 +161,10 @@ impl UiState {
             hud: DebugHud::default(),
             chrome: crate::chrome::Chrome::default(),
             objects: crate::lists::ObjectList::default(),
+            settings: Default::default(),
+            settings_action: None,
+            settings_request: None,
+            process: Default::default(),
             list_action: None,
             egui_free_rect: None,
             stats: FrameStats::new(),
@@ -791,6 +803,7 @@ impl Shell {
         if let Some(result) = host.take_import() {
             self.adopt_import(result, now_ms);
         }
+        self.settings_actions(host);
         if let Some(a) = self.ui.devices_action.take() {
             use crate::panels::devices::DevicesAction;
             let msg = match a {
@@ -936,6 +949,79 @@ impl Shell {
             host,
         );
         full
+    }
+
+    /// Opens the settings window and carries out what it asked for (P6.1.1).
+    fn settings_actions(&mut self, host: &mut dyn Host) {
+        use crate::panels::settings::SettingsAction;
+        if let Some(tab) = self.ui.settings_request.take() {
+            self.ui.process = host.process_info();
+            self.ui.settings.open_with(tab, host.device_settings());
+            if self.state.replica.role() == Some(floorlight_protocol::Role::Admin) {
+                self.ui.hub_settings_action =
+                    Some(crate::panels::hub_settings::HubSettingsAction::Refresh);
+                if self.ui.hub {
+                    self.ui.devices_action = Some(crate::panels::devices::DevicesAction::Refresh);
+                }
+            }
+            self.request_redraw();
+        }
+        match self.ui.settings_action.take() {
+            Some(SettingsAction::SaveDevice(s)) => {
+                if let Err(e) = s.validate() {
+                    self.ui.settings.failed(e);
+                } else {
+                    match host.set_device_settings(&s) {
+                        Ok(()) => {
+                            let lang = s.effective_language(&self.ui.process).to_owned();
+                            if lang != self.ui.i18n.lang() {
+                                self.ui.i18n = crate::I18n::new(&lang);
+                            }
+                            self.prefs = Some(s.prefs);
+                            self.ui.settings.saved(s);
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "cannot store the device settings");
+                            self.ui
+                                .settings
+                                .failed(crate::app::settings::SettingsError::Store);
+                        }
+                    }
+                }
+                self.request_redraw();
+            }
+            Some(SettingsAction::Hub(a)) => self.ui.hub_settings_action = Some(a),
+            Some(SettingsAction::Devices(a)) => self.ui.devices_action = Some(a),
+            Some(SettingsAction::ImportTheme) => {
+                host.pick_file(crate::app::host::FilePurpose::Theme)
+            }
+            Some(SettingsAction::Restart) => host.restart(),
+            Some(SettingsAction::Dashboards) => {
+                self.ui.dashboard_setup_action = Some(
+                    self.ui
+                        .dashboard_setup
+                        .open(self.state.replica.dashboards()),
+                );
+                self.request_redraw();
+            }
+            None => {}
+        }
+        if let Some(f) = host.take_file()
+            && f.purpose == crate::app::host::FilePurpose::Theme
+        {
+            match String::from_utf8(f.bytes) {
+                Ok(text) => {
+                    let msg = ClientMsg::ImportTheme {
+                        file_name: f.name.into(),
+                        text: text.into(),
+                    };
+                    if let Err(e) = self.client.send(msg) {
+                        tracing::warn!(error = %e, "theme import could not be queued");
+                    }
+                }
+                Err(_) => tracing::warn!("the theme file is not UTF-8 text"),
+            }
+        }
     }
 
     /// Rebuilds the overlays from the house, the dashboards and the replica.
@@ -2254,38 +2340,16 @@ fn build_ui(
             // the touch editor and its PIN are native only (plan, Task 3.3.1)
             let clicks = editor_bar(root, &ui.i18n, e, ui.hub, !cfg!(target_arch = "wasm32"));
             ui.egui_free_rect = Some(root.available_rect_before_wrap());
+            // the editor's buttons open the settings window on their tab (P6.1.1)
             if clicks.settings {
-                ui.hub_settings_action = Some(ui.hub_settings.open());
-            }
-            if let Some(a) = ui.hub_settings.show(
-                root.ctx(),
-                &ui.i18n,
-                app.hub_settings(),
-                app.replica.theme().map_or(&[][..], |t| &t.available[..]),
-            ) {
-                ui.hub_settings_action = Some(a);
+                ui.settings_request = Some(crate::panels::settings::Tab::Hub);
             }
             ui.import_request |= clicks.import;
             if clicks.devices {
-                ui.devices_action = Some(ui.devices.open());
-            }
-            if let Some(a) = ui.devices.show(
-                root.ctx(),
-                &ui.i18n,
-                app.devices(),
-                app.pair_code(),
-                unix_ms,
-            ) {
-                ui.devices_action = Some(a);
+                ui.settings_request = Some(crate::panels::settings::Tab::Devices);
             }
             if clicks.dashboards {
                 ui.dashboard_setup_action = Some(ui.dashboard_setup.open(app.replica.dashboards()));
-            }
-            if let Some(a) = ui
-                .dashboard_setup
-                .show(root.ctx(), &ui.i18n, app.entities())
-            {
-                ui.dashboard_setup_action = Some(a);
             }
             if clicks.touch_pin {
                 ui.pin_setup = Some(String::new());
@@ -2354,6 +2418,19 @@ fn build_ui(
                 ) {
                     ui.floor_request = Some(choice);
                 }
+                let label = ui.i18n.t("settings-button");
+                let gear = ui
+                    .chrome
+                    .show(
+                        root.ctx(),
+                        crate::chrome::Slot::TopRight,
+                        "settings-button",
+                        |area| area.button(label.as_ref()).clicked(),
+                    )
+                    .inner;
+                if gear {
+                    ui.settings_request = Some(crate::panels::settings::Tab::Device);
+                }
                 wall_toggle(
                     root.ctx(),
                     &mut ui.chrome,
@@ -2396,6 +2473,48 @@ fn build_ui(
                         super::touch_ui::edit_button(root.ctx(), &mut ui.chrome, &ui.i18n);
                 }
             }
+        }
+        {
+            let admin = app.replica.role() == Some(floorlight_protocol::Role::Admin);
+            let hub_status = match (ui.process.role, app.replica.hub_link()) {
+                (crate::app::settings::ProcessRole::Client, Some(ConnectionState::Connected))
+                | (crate::app::settings::ProcessRole::Web, _) => {
+                    crate::panels::settings::HubStatus::Reachable {
+                        version: app.replica.hub_version().map(Into::into),
+                    }
+                }
+                (crate::app::settings::ProcessRole::Client, Some(s)) => {
+                    crate::panels::settings::HubStatus::Unreachable(s)
+                }
+                (crate::app::settings::ProcessRole::Client, None) => {
+                    crate::panels::settings::HubStatus::Unreachable(ConnectionState::Connecting)
+                }
+                _ => crate::panels::settings::HubStatus::NotAClient,
+            };
+            let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
+            let view = crate::panels::settings::SettingsView {
+                info: &ui.process,
+                admin,
+                hub: ui.hub,
+                hub_settings: app.hub_settings(),
+                hub_status,
+                themes: app.replica.theme().map_or(&[][..], |t| &t.available[..]),
+                devices: app.devices(),
+                pair_code: app.pair_code(),
+                theme_result: app.theme_imported(),
+                views: &views,
+                unix_ms,
+            };
+            if let Some(a) = ui.settings.show(root.ctx(), &ui.i18n, view) {
+                ui.settings_action = Some(a);
+            }
+        }
+        // from the editor bar or the settings' hub tab
+        if let Some(a) = ui
+            .dashboard_setup
+            .show(root.ctx(), &ui.i18n, app.entities())
+        {
+            ui.dashboard_setup_action = Some(a);
         }
         if let Some(entry) = &mut ui.pin_entry {
             ui.touch_request =

@@ -1,0 +1,189 @@
+//! The settings window (phase 6 plan, Task 6.1.1).
+
+mod common;
+
+use common::*;
+use floorlight_protocol::{ClientMsg, ConnectionState, Role, ServerMsg};
+use floorlight_ui::app::settings::{ProcessInfo, ProcessRole, SettingsError};
+use floorlight_ui::panels::settings::{SettingsAction, Tab};
+
+fn welcome(server: &floorlight_core::ServerEnd, role: Role) {
+    server
+        .send(ServerMsg::Welcome { role, house_rev: 1 })
+        .unwrap();
+}
+
+fn open_settings(
+    size: (u32, u32),
+    role: Role,
+    lang: &str,
+) -> (
+    floorlight_ui::app::shell::Shell,
+    floorlight_core::ServerEnd,
+    FakeHost,
+) {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), size, vec![], lang);
+    welcome(&server, role);
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    let gear = area_rect(&shell, "settings-button").expect("gear button");
+    click(&mut shell, &mut host, gear.center(), 64);
+    settle(&mut shell, &mut host);
+    (shell, server, host)
+}
+
+#[test]
+fn viewer_gear_opens_settings() {
+    for size in [(800, 480), (1920, 1080)] {
+        let (shell, _s, _h) = open_settings(size, Role::Admin, "en");
+        assert!(shell.ui.settings.open);
+        assert_eq!(shell.ui.settings.tab, Tab::Device);
+        let r = area_rect(&shell, "settings-window").expect("window");
+        assert!(
+            r.max.x <= size.0 as f32 && r.max.y <= size.1 as f32 + 1.0,
+            "{r:?} at {size:?}"
+        );
+    }
+}
+
+#[test]
+fn admin_gets_hub_settings_on_open() {
+    let (_shell, server, _h) = open_settings((1920, 1080), Role::Admin, "en");
+    let msgs = drain(&server);
+    assert!(
+        msgs.iter().any(|m| matches!(m, ClientMsg::GetHubSettings)),
+        "{msgs:?}"
+    );
+}
+
+#[test]
+fn non_admin_sees_only_this_device() {
+    assert_eq!(
+        floorlight_ui::panels::settings::SettingsPanel::tabs(false, true),
+        [Tab::Device]
+    );
+    assert_eq!(
+        floorlight_ui::panels::settings::SettingsPanel::tabs(true, true),
+        [Tab::Device, Tab::HomeAssistant, Tab::Hub, Tab::Devices]
+    );
+    let (mut shell, server, mut host) = open_settings((1920, 1080), Role::Viewer, "en");
+    assert!(
+        !drain(&server)
+            .iter()
+            .any(|m| matches!(m, ClientMsg::GetHubSettings))
+    );
+    let out = shell.ui_pass_for_test(200, &mut host);
+    let t = texts(&out);
+    assert!(t.iter().any(|t| t == "This device"), "{t:?}");
+    assert!(!t.iter().any(|t| t == "Home Assistant"), "{t:?}");
+}
+
+#[test]
+fn client_shows_hub_status_and_version_mismatch() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1920, 1080), vec![], "en");
+    host.process = ProcessInfo {
+        role: ProcessRole::Client,
+        hub: Some("server212:7420".into()),
+        ..ProcessInfo::default()
+    };
+    welcome(&server, Role::Controller);
+    server
+        .send(ServerMsg::HubLink(ConnectionState::Connected))
+        .unwrap();
+    server
+        .send(ServerMsg::HubInfo {
+            version: "0.9.0".into(),
+        })
+        .unwrap();
+    shell.wake(5, &mut host);
+    shell.ui.settings_request = Some(Tab::Device);
+    settle(&mut shell, &mut host);
+    let out = shell.ui_pass_for_test(200, &mut host);
+    let t = texts(&out);
+    assert!(t.iter().any(|t| t == "server212:7420"), "{t:?}");
+    assert!(t.iter().any(|t| t == "connected"), "{t:?}");
+    assert!(
+        t.iter()
+            .any(|t| t.contains("0.9.0") && t.contains(env!("CARGO_PKG_VERSION"))),
+        "{t:?}"
+    );
+    // the link drops: shown as not reachable
+    server
+        .send(ServerMsg::HubLink(ConnectionState::Reconnecting {
+            attempt: 1,
+            retry_in_ms: 1000,
+        }))
+        .unwrap();
+    shell.wake(300, &mut host);
+    let out = shell.ui_pass_for_test(320, &mut host);
+    assert!(texts(&out).iter().any(|t| t == "not reachable"));
+}
+
+#[test]
+fn language_switch_applies_next_frame() {
+    let (mut shell, _s, mut host) = open_settings((1920, 1080), Role::Admin, "en");
+    let mut s = host.device.clone();
+    s.prefs = host.prefs;
+    s.language = Some("de".into());
+    shell.ui.settings_action = Some(SettingsAction::SaveDevice(s));
+    shell.ui_pass_for_test(200, &mut host);
+    assert_eq!(host.stores, 1);
+    let out = shell.ui_pass_for_test(216, &mut host);
+    assert!(
+        texts(&out).iter().any(|t| t == "Dieses Gerät"),
+        "{:?}",
+        texts(&out)
+    );
+}
+
+#[test]
+fn invalid_dim_shows_error_and_does_not_store() {
+    let (mut shell, _s, mut host) = open_settings((1920, 1080), Role::Admin, "en");
+    let mut s = host.device.clone();
+    s.kiosk.dim_s = 60;
+    shell.ui.settings_action = Some(SettingsAction::SaveDevice(s));
+    shell.ui_pass_for_test(200, &mut host);
+    assert_eq!(host.stores, 0);
+    assert_eq!(
+        shell.ui.settings.error(),
+        Some(SettingsError::DimBeforeHome)
+    );
+    let out = shell.ui_pass_for_test(216, &mut host);
+    assert!(
+        texts(&out)
+            .iter()
+            .any(|t| t.contains("Dimming must come after"))
+    );
+}
+
+#[test]
+fn theme_import_sends_the_file() {
+    let (mut shell, server, mut host) = open_settings((1920, 1080), Role::Admin, "en");
+    shell.ui.settings_action = Some(SettingsAction::ImportTheme);
+    shell.ui_pass_for_test(200, &mut host);
+    assert_eq!(host.picks, [floorlight_ui::app::host::FilePurpose::Theme]);
+    host.picked = Some(floorlight_ui::app::host::PickedFile {
+        purpose: floorlight_ui::app::host::FilePurpose::Theme,
+        name: "ocean.toml".into(),
+        bytes: b"name = \"Ocean\"\n".to_vec(),
+    });
+    drain(&server);
+    shell.ui_pass_for_test(216, &mut host);
+    let msgs = drain(&server);
+    assert!(
+        msgs.iter()
+            .any(|m| matches!(m, ClientMsg::ImportTheme { text, .. } if text.contains("Ocean"))),
+        "{msgs:?}"
+    );
+}
+
+#[test]
+fn startup_role_change_offers_restart() {
+    let (mut shell, _s, mut host) = open_settings((1920, 1080), Role::Admin, "en");
+    host.process.restart_supported = true;
+    let mut s = host.device.clone();
+    s.startup_role = Some(ProcessRole::HubApp);
+    shell.ui.settings_action = Some(SettingsAction::SaveDevice(s));
+    shell.ui_pass_for_test(200, &mut host);
+    assert!(shell.ui.settings.restart_needed);
+}

@@ -47,8 +47,26 @@ fn init_logging() {
 }
 
 fn run(start: Instant) -> Result<(), String> {
-    let args = parse_args(std::env::args().skip(1))?;
+    let mut args = parse_args(std::env::args().skip(1))?;
     let paths = Paths::resolve().map_err(|e| e.to_string())?;
+    // per-device settings (P6.1.1): the stored startup role, language and more
+    let device = floorlight_app::config::DeviceConfig::load(&paths.config_file())
+        .map(|c| c.device_settings())
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "cannot read config.toml; using defaults");
+            Default::default()
+        });
+    floorlight_app::args::apply_startup(&mut args, &device);
+    let language = device
+        .language
+        .as_deref()
+        .and_then(|l| {
+            floorlight_ui::i18n::LANGUAGES
+                .iter()
+                .copied()
+                .find(|x| *x == l)
+        })
+        .unwrap_or_else(ui_language);
     match &args.cli {
         Some(Cli::HubPair { role }) => {
             return floorlight_app::hub_cli::request_code(&paths.hub_dir(), args.port, *role);
@@ -113,7 +131,7 @@ fn run(start: Instant) -> Result<(), String> {
         None => {}
     }
     if args.role == Role::Client {
-        return run_client(&args, &paths, start);
+        return run_client(&args, &paths, language, start);
     }
     // hub-wide settings live in hub.toml on the core host (P3.1.5)
     let unix_s = floorlight_app::hub_cli::unix_ms() / 1000;
@@ -219,7 +237,7 @@ fn run(start: Instant) -> Result<(), String> {
             rev: house_rev,
         },
         {
-            let mut ui = UiState::new(I18n::new(ui_language()));
+            let mut ui = UiState::new(I18n::new(language));
             ui.touch_editor = args.touch_editor;
             ui.hub = args.role.serves();
             ui.kiosk = args.kiosk;
@@ -231,6 +249,7 @@ fn run(start: Instant) -> Result<(), String> {
             config_path: paths.config_file(),
             kiosk: args.kiosk,
             pairing: None,
+            process: process_info(&args),
         },
         start,
     )
@@ -241,6 +260,7 @@ fn run(start: Instant) -> Result<(), String> {
 fn run_client(
     args: &floorlight_app::args::Args,
     paths: &Paths,
+    language: &'static str,
     start: Instant,
 ) -> Result<(), String> {
     use floorlight_app::credentials::{HubCredentials, load_hub, save_hub};
@@ -278,7 +298,7 @@ fn run_client(
         ProxyWaker::new(event_loop.create_proxy()),
         IN_PROC_CAPACITY,
     );
-    let mut ui = UiState::new(I18n::new(ui_language()));
+    let mut ui = UiState::new(I18n::new(language));
     ui.touch_editor = args.touch_editor;
     ui.kiosk = args.kiosk;
     let mut pairing = None;
@@ -353,6 +373,7 @@ fn run_client(
             config_path: paths.config_file(),
             kiosk: args.kiosk,
             pairing,
+            process: process_info(args),
         },
         start,
     )
@@ -604,8 +625,19 @@ fn run_headless_hub(
     Ok(())
 }
 
-/// The UI language: `FLOORLIGHT_LANG`, else the POSIX locale (`LC_ALL`, `LC_MESSAGES`,
-/// `LANG`), else English. A settings override arrives with P6.1.1.
+/// What the settings show about this process (P6.1.1).
+fn process_info(args: &floorlight_app::args::Args) -> floorlight_ui::app::settings::ProcessInfo {
+    floorlight_ui::app::settings::ProcessInfo {
+        role: floorlight_app::args::process_role(args.role),
+        hub: args.connect.clone(),
+        version: env!("CARGO_PKG_VERSION"),
+        restart_supported: args.bench.is_none(),
+        system_language: ui_language(),
+    }
+}
+
+/// The system's UI language: `FLOORLIGHT_LANG`, else the POSIX locale (`LC_ALL`,
+/// `LC_MESSAGES`, `LANG`), else English. The settings' language overrides it (P6.1.1).
 fn ui_language() -> &'static str {
     ["FLOORLIGHT_LANG", "LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()

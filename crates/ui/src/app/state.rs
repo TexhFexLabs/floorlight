@@ -111,6 +111,8 @@ pub struct AppState {
     entity_req: u32,
     /// The hub refused the entity list (not an admin; P5.F.5).
     entities_refused: bool,
+    /// The last theme import's answer (P6.1.1).
+    theme_imported: Option<Result<(), String>>,
     /// The hub's paired devices and the last pairing code (admin, P3.1.2).
     devices: Option<Vec<floorlight_protocol::DeviceInfo>>,
     pair_code: Option<crate::panels::devices::ShownCode>,
@@ -292,6 +294,7 @@ impl AppState {
             entities: None,
             entity_req: 0,
             entities_refused: false,
+            theme_imported: None,
             devices: None,
             pair_code: None,
             hub_settings: None,
@@ -437,6 +440,11 @@ impl AppState {
         &[floorlight_protocol::EntityInfo],
     )> {
         self.entities.as_ref().map(|(s, l)| (*s, l.as_slice()))
+    }
+
+    /// The last theme import's answer (P6.1.1).
+    pub fn theme_imported(&self) -> Option<&Result<(), String>> {
+        self.theme_imported.as_ref()
     }
 
     /// The hub refused the last entity list request: this device is not an admin.
@@ -919,6 +927,15 @@ impl AppState {
                 }
                 ServerMsg::HubSettings(s) => {
                     self.hub_settings = Some(s);
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::ThemeImported { ok, error } => {
+                    self.theme_imported = Some(if ok {
+                        Ok(())
+                    } else {
+                        Err(error.map_or_else(String::new, String::from))
+                    });
                     changed = true;
                     continue;
                 }
