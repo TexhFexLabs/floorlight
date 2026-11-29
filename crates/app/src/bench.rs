@@ -293,16 +293,16 @@ pub fn run_bench(
                     }
                 }
             }
-            let p95 = |s: &FrameStats| (s.count() > 0).then(|| s.percentile(0.95));
+            let p95 = |s: &FrameStats| (s.count() > 0).then(|| s.p95());
             report.input_to_present_p95_ms = p95(&probe.input_to_present);
             report.ws_to_present_p95_ms = p95(&probe.ws_to_present);
         }
     }
 
     report.frames = frame_count;
-    report.frame_p50_ms = frames.percentile(0.5);
-    report.frame_p95_ms = frames.percentile(0.95);
-    report.frame_p99_ms = frames.percentile(0.99);
+    report.frame_p50_ms = frames.p50();
+    report.frame_p95_ms = frames.p95();
+    report.frame_p99_ms = frames.p99();
     report.rss_mb = rss_bytes().map_or(0.0, |b| b as f32 / (1024.0 * 1024.0));
     report.gpu_mb = off.gpu.mem.total() as f32 / (1024.0 * 1024.0);
     Ok(report)

@@ -1,5 +1,7 @@
 # Phase 1 budget report
 
+> **Correction (2026-11-29):** every percentile in this report (frame p50/p95/p99, `input → present` p95, `ws → present` p95) is wrong. The bench passed fractions (`0.95`) to `FrameStats::percentile`, which takes 0–100, so each "p95" is about the fastest sample. The numbers below are lower bounds, not percentiles, and do not prove the frame-time or latency budgets. Idle frames, CPU, RAM, startup and binary size are not affected. The fix and the new measurements are in the PR "fix(core): report real percentiles"; the ZimaBoard bench on `main` gives the corrected values.
+
 Date: 2026-11-28 · Code: branch `wp/1.7-slice` (stack #10 → #11 → #12 → #13 → WP1.7 PR) · Budgets: [`budgets.toml`](../../budgets.toml), SPEC §7.
 
 How the numbers were taken:

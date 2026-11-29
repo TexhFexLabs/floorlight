@@ -1995,7 +1995,7 @@ mod tests {
         for _ in 0..300 {
             ui.record_frame_ms(10.0);
         }
-        assert!(ui.shown_stats().percentile(0.95) < 11.0);
+        assert!(ui.shown_stats().p95() < 11.0);
         assert_eq!(ui.shown_stats().count(), 300);
         let mut native = UiState::new(I18n::new("en"));
         for _ in 0..1000 {
