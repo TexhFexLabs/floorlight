@@ -10,8 +10,8 @@ pub use entity::{
     attr_map,
 };
 pub use msg::{
-    ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, DecodeError, DeviceId,
-    DeviceInfo, EntityInfo, HubSettings, ListSource, OptimisticPatch, PROTOCOL_VERSION,
+    BundleDiff, ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, DecodeError,
+    DeviceId, DeviceInfo, EntityInfo, HubSettings, ListSource, OptimisticPatch, PROTOCOL_VERSION,
     PairRequest, PairResponse, Role, SaveOutcome, Secret, SeriesHistory, ServerMsg, SunState,
     artwork_key, decode, encode,
 };

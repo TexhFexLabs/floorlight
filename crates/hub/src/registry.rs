@@ -124,7 +124,9 @@ impl Registry {
             | AdminRequest::SetHubSettings(_)
             | AdminRequest::SetHaCredentials { .. }
             | AdminRequest::SetDashboards(_)
-            | AdminRequest::ImportTheme { .. } => {
+            | AdminRequest::ImportTheme { .. }
+            | AdminRequest::ExportBundle { .. }
+            | AdminRequest::ImportBundle { .. } => {
                 // the core host answers these itself (it owns `hub.toml`)
                 (ServerMsg::Devices(self.store.list()), None)
             }

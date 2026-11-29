@@ -274,6 +274,8 @@ pub struct Shell {
         floorlight_protocol::EntityRef,
         Option<crate::overlay::format::ValueKind>,
     )>,
+    /// A picked bundle waiting for "Apply" (P6.1.2).
+    pending_bundle: Option<Vec<u8>>,
     /// The object whose panel asked for history last (P5.F.2).
     history_panel: Option<floorlight_house::ObjectId>,
     palette: Palette,
@@ -329,6 +331,7 @@ impl Shell {
             redraw: false,
             route: PointerRoute::default(),
             history_panel: None,
+            pending_bundle: None,
             climate_kinds: Vec::new(),
             palette: Palette::blueprint_dark_placeholder(),
             overlays: OverlaySet::default(),
@@ -996,6 +999,26 @@ impl Shell {
                 host.pick_file(crate::app::host::FilePurpose::Theme)
             }
             Some(SettingsAction::Restart) => host.restart(),
+            Some(SettingsAction::ExportBundle { with_secrets }) => {
+                self.send(ClientMsg::ExportBundle { with_secrets });
+            }
+            Some(SettingsAction::ImportBundle) => {
+                host.pick_file(crate::app::host::FilePurpose::Bundle)
+            }
+            Some(SettingsAction::ApplyBundle { with_secrets }) => {
+                if let Some(bytes) = self.pending_bundle.take() {
+                    self.send(ClientMsg::ImportBundle {
+                        bytes,
+                        with_secrets,
+                        apply: true,
+                    });
+                }
+            }
+            Some(SettingsAction::CancelBundle) => {
+                self.pending_bundle = None;
+                self.state.clear_bundle();
+                self.request_redraw();
+            }
             Some(SettingsAction::Dashboards) => {
                 self.ui.dashboard_setup_action = Some(
                     self.ui
@@ -1006,7 +1029,24 @@ impl Shell {
             }
             None => {}
         }
-        if let Some(f) = host.take_file()
+        if let Some((name, bytes)) = self.state.take_bundle_download()
+            && let Err(e) = host.save_file(&name, bytes)
+        {
+            tracing::warn!(error = %e, "cannot save the bundle");
+        }
+        let picked = host.take_file();
+        if let Some(f) = picked
+            .as_ref()
+            .filter(|f| f.purpose == crate::app::host::FilePurpose::Bundle)
+        {
+            self.pending_bundle = Some(f.bytes.clone());
+            self.send(ClientMsg::ImportBundle {
+                bytes: f.bytes.clone(),
+                with_secrets: false,
+                apply: false,
+            });
+        }
+        if let Some(f) = picked
             && f.purpose == crate::app::host::FilePurpose::Theme
         {
             match String::from_utf8(f.bytes) {
@@ -1021,6 +1061,13 @@ impl Shell {
                 }
                 Err(_) => tracing::warn!("the theme file is not UTF-8 text"),
             }
+        }
+    }
+
+    /// Sends `msg` to the core host (a full queue is logged).
+    fn send(&self, msg: ClientMsg) {
+        if let Err(e) = self.client.send(msg) {
+            tracing::warn!(error = %e, "request could not be queued");
         }
     }
 
@@ -2502,6 +2549,9 @@ fn build_ui(
                 devices: app.devices(),
                 pair_code: app.pair_code(),
                 theme_result: app.theme_imported(),
+                bundle_preview: app.bundle_preview(),
+                bundle_result: app.bundle_result(),
+                secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),
                 views: &views,
                 unix_ms,
             };

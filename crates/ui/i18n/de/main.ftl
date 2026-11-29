@@ -309,3 +309,19 @@ role-hub-app = Hub mit App
 role-client = Client eines Hubs
 role-web = Browser
 settings-dashboards = Dashboards und Schwellwerte …
+
+# bundles (P6.1.2)
+settings-tab-bundle = Sicherungsdatei
+bundle-export = Alles in eine .floorlight-Datei exportieren
+bundle-include-credentials = Zugangsdaten einschließen (HA-Token, Hub-Kopplung)
+bundle-secrets-warning = Wer diese Datei hat, kann dein Zuhause steuern. Bewahre sie sicher auf.
+bundle-secrets-insecure = Zugangsdaten brauchen eine sichere Verbindung (HTTPS oder dieses Gerät) und werden hier weggelassen.
+bundle-export-button = Exportieren …
+bundle-import = Eine .floorlight-Datei importieren
+bundle-import-button = Datei wählen …
+bundle-from-version = Geschrieben von floorlight { $version }
+bundle-houses-new = Neue Häuser:
+bundle-themes-new = Neue Themes:
+bundle-themes-kept = Behaltene Themes (existieren schon):
+bundle-config-changes = Geänderte Einstellungen:
+bundle-apply = Übernehmen

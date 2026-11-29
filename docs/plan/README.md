@@ -184,7 +184,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ✓ | ID | To-do | Size | Flags |
 |---|---|---|---|---|
 | ☑ | P6.1.1 | Settings UI | M | 👤 |
-| ☐ | P6.1.2 | `.floorlight` bundle export and import | M |  |
+| ☑ | P6.1.2 | `.floorlight` bundle export and import | M |  |
 | ☐ | P6.1.3 | Backup rotation and restore | S |  |
 | ☐ | P6.2.1 | HA login flow | M |  |
 | ☐ | P6.2.2 | Optional keyring | S |  |

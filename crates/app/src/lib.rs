@@ -3,6 +3,7 @@
 pub mod args;
 pub mod artwork;
 pub mod bench;
+pub mod bundle;
 pub mod config;
 pub mod credentials;
 pub mod file_browser;

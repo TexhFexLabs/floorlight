@@ -21,6 +21,7 @@ pub enum Tab {
     HomeAssistant,
     Hub,
     Devices,
+    Bundle,
 }
 
 impl Tab {
@@ -30,6 +31,7 @@ impl Tab {
             Self::HomeAssistant => "settings-tab-ha",
             Self::Hub => "settings-tab-hub",
             Self::Devices => "settings-tab-devices",
+            Self::Bundle => "settings-tab-bundle",
         }
     }
 }
@@ -47,6 +49,17 @@ pub enum SettingsAction {
     Restart,
     /// Open the dashboards and thresholds editor.
     Dashboards,
+    /// Export a bundle; credentials only with the tick.
+    ExportBundle {
+        with_secrets: bool,
+    },
+    /// Pick a bundle and preview it.
+    ImportBundle,
+    /// Apply the previewed bundle.
+    ApplyBundle {
+        with_secrets: bool,
+    },
+    CancelBundle,
 }
 
 /// The hub as a client sees it.
@@ -74,6 +87,10 @@ pub struct SettingsView<'a> {
     pub pair_code: Option<&'a ShownCode>,
     /// The last theme import's answer (`Ok` or the error text).
     pub theme_result: Option<&'a Result<(), String>>,
+    pub bundle_preview: Option<&'a floorlight_protocol::BundleDiff>,
+    pub bundle_result: Option<&'a (bool, Vec<String>)>,
+    /// The session's transport may carry credentials.
+    pub secure: bool,
     /// The saved views of the house (for the default view).
     pub views: &'a [String],
     pub unix_ms: u64,
@@ -93,6 +110,9 @@ pub struct SettingsPanel {
     pub restart_needed: bool,
     pub hub: HubSettingsPanel,
     pub devices: DevicesPanel,
+    /// The bundle tab's ticks.
+    export_secrets: bool,
+    import_secrets: bool,
 }
 
 impl SettingsPanel {
@@ -134,6 +154,7 @@ impl SettingsPanel {
             if hub {
                 t.push(Tab::Devices);
             }
+            t.push(Tab::Bundle);
         }
         t
     }
@@ -205,6 +226,7 @@ impl SettingsPanel {
                                 }
                             }
                         }
+                        Tab::Bundle => action = self.bundle_tab(ui, i18n, &v),
                         Tab::Devices => {
                             action = self
                                 .devices
@@ -420,6 +442,87 @@ impl SettingsPanel {
                 ui.add(egui::TextEdit::singleline(&mut self.night_text).hint_text("22:00-06:00"));
                 ui.end_row();
             });
+    }
+
+    fn bundle_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        v: &SettingsView<'_>,
+    ) -> Option<SettingsAction> {
+        let mut action = None;
+        ui.label(egui::RichText::new(i18n.t("bundle-export")).strong());
+        ui.checkbox(
+            &mut self.export_secrets,
+            i18n.t("bundle-include-credentials"),
+        );
+        if self.export_secrets {
+            ui.colored_label(ui.visuals().warn_fg_color, i18n.t("bundle-secrets-warning"));
+            if !v.secure {
+                ui.weak(i18n.t("bundle-secrets-insecure"));
+            }
+        }
+        if ui.button(i18n.t("bundle-export-button")).clicked() {
+            action = Some(SettingsAction::ExportBundle {
+                with_secrets: self.export_secrets,
+            });
+        }
+        ui.separator();
+        ui.label(egui::RichText::new(i18n.t("bundle-import")).strong());
+        match v.bundle_preview {
+            None => {
+                if ui.button(i18n.t("bundle-import-button")).clicked() {
+                    action = Some(SettingsAction::ImportBundle);
+                }
+            }
+            Some(d) => {
+                let mut args = crate::FluentArgs::new();
+                args.set("version", d.app_version.to_string());
+                ui.label(i18n.t_args("bundle-from-version", Some(&args)));
+                let list = |ui: &mut egui::Ui, key: &str, items: &[Box<str>]| {
+                    if !items.is_empty() {
+                        ui.label(i18n.t(key));
+                        for it in items {
+                            ui.label(format!("  • {it}"));
+                        }
+                    }
+                };
+                list(ui, "bundle-houses-new", &d.houses_new);
+                list(ui, "bundle-themes-new", &d.themes_new);
+                list(ui, "bundle-themes-kept", &d.themes_kept);
+                list(ui, "bundle-config-changes", &d.config_changes);
+                if d.has_credentials {
+                    ui.checkbox(
+                        &mut self.import_secrets,
+                        i18n.t("bundle-include-credentials"),
+                    );
+                    if self.import_secrets && !v.secure {
+                        ui.weak(i18n.t("bundle-secrets-insecure"));
+                    }
+                }
+                ui.horizontal(|ui| {
+                    if ui.button(i18n.t("bundle-apply")).clicked() {
+                        action = Some(SettingsAction::ApplyBundle {
+                            with_secrets: d.has_credentials && self.import_secrets,
+                        });
+                    }
+                    if ui.button(i18n.t("editor-cancel")).clicked() {
+                        action = Some(SettingsAction::CancelBundle);
+                    }
+                });
+            }
+        }
+        if let Some((ok, notes)) = v.bundle_result {
+            let color = if *ok {
+                ui.visuals().text_color()
+            } else {
+                ui.visuals().error_fg_color
+            };
+            for n in notes {
+                ui.colored_label(color, n.as_str());
+            }
+        }
+        action
     }
 
     /// Save, restart and the error: under the scrolled form, always visible.

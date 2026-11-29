@@ -126,6 +126,21 @@ pub struct HubSettings {
 pub struct DeviceId(pub u32);
 
 /// A paired device as admins see it. Never carries its token.
+/// What importing a bundle would change (P6.1.2), shown before it is applied.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct BundleDiff {
+    /// House files the bundle adds (always as new files).
+    pub houses_new: Vec<Box<str>>,
+    pub themes_new: Vec<Box<str>>,
+    /// Themes that exist already and are kept.
+    pub themes_kept: Vec<Box<str>>,
+    /// Changed settings, one per key: `"theme: auto → dark"`.
+    pub config_changes: Vec<Box<str>>,
+    pub has_credentials: bool,
+    /// The app version that wrote the bundle.
+    pub app_version: Box<str>,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct DeviceInfo {
     pub id: DeviceId,
@@ -267,6 +282,18 @@ pub enum ServerMsg {
         ok: bool,
         error: Option<Box<str>>,
     },
+    /// An exported `.floorlight` bundle (P6.1.2), to the asking session.
+    Bundle {
+        name: Box<str>,
+        bytes: Vec<u8>,
+    },
+    /// What importing the sent bundle would change (P6.1.2).
+    BundlePreview(BundleDiff),
+    /// The bundle was applied (or refused): one note per step, or the error.
+    BundleApplied {
+        ok: bool,
+        notes: Vec<Box<str>>,
+    },
 }
 
 /// Where the sun stands (P5.2.1): azimuth clockwise from geographic north, elevation above
@@ -358,6 +385,18 @@ pub enum ClientMsg {
     ImportTheme {
         file_name: Box<str>,
         text: Box<str>,
+    },
+    /// Export a bundle (P6.1.2, admin). Credentials only if asked for and the session's
+    /// transport may carry them.
+    ExportBundle {
+        with_secrets: bool,
+    },
+    /// A bundle to preview (`apply: false`) or apply (P6.1.2, admin). Browser uploads are
+    /// bounded by the hub's 16 MiB message limit.
+    ImportBundle {
+        bytes: Vec<u8>,
+        with_secrets: bool,
+        apply: bool,
     },
 }
 

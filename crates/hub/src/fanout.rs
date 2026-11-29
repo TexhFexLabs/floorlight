@@ -99,6 +99,15 @@ pub enum AdminRequest {
         file_name: Box<str>,
         text: Box<str>,
     },
+    /// Bundles (P6.1.2): the host builds, previews or applies them.
+    ExportBundle {
+        with_secrets: bool,
+    },
+    ImportBundle {
+        bytes: Vec<u8>,
+        with_secrets: bool,
+        apply: bool,
+    },
 }
 
 /// How a session reached the hub, for the credential guard (P3.1.6).
@@ -526,6 +535,18 @@ impl Fanout {
             ClientMsg::ImportTheme { file_name, text } => Some(AdminRequest::ImportTheme {
                 file_name: file_name.clone(),
                 text: text.clone(),
+            }),
+            ClientMsg::ExportBundle { with_secrets } => Some(AdminRequest::ExportBundle {
+                with_secrets: *with_secrets,
+            }),
+            ClientMsg::ImportBundle {
+                bytes,
+                with_secrets,
+                apply,
+            } => Some(AdminRequest::ImportBundle {
+                bytes: bytes.clone(),
+                with_secrets: *with_secrets,
+                apply: *apply,
             }),
             _ => None,
         };

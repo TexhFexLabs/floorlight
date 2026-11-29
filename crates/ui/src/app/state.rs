@@ -113,6 +113,10 @@ pub struct AppState {
     entities_refused: bool,
     /// The last theme import's answer (P6.1.1).
     theme_imported: Option<Result<(), String>>,
+    /// Bundles (P6.1.2): an export to save, a preview, the last apply's notes.
+    bundle_download: Option<(String, Vec<u8>)>,
+    bundle_preview: Option<floorlight_protocol::BundleDiff>,
+    bundle_result: Option<(bool, Vec<String>)>,
     /// The hub's paired devices and the last pairing code (admin, P3.1.2).
     devices: Option<Vec<floorlight_protocol::DeviceInfo>>,
     pair_code: Option<crate::panels::devices::ShownCode>,
@@ -295,6 +299,9 @@ impl AppState {
             entity_req: 0,
             entities_refused: false,
             theme_imported: None,
+            bundle_download: None,
+            bundle_preview: None,
+            bundle_result: None,
             devices: None,
             pair_code: None,
             hub_settings: None,
@@ -440,6 +447,27 @@ impl AppState {
         &[floorlight_protocol::EntityInfo],
     )> {
         self.entities.as_ref().map(|(s, l)| (*s, l.as_slice()))
+    }
+
+    /// An exported bundle to hand to the host once (P6.1.2).
+    pub fn take_bundle_download(&mut self) -> Option<(String, Vec<u8>)> {
+        self.bundle_download.take()
+    }
+
+    /// What the sent bundle would change.
+    pub fn bundle_preview(&self) -> Option<&floorlight_protocol::BundleDiff> {
+        self.bundle_preview.as_ref()
+    }
+
+    /// The last bundle apply: ok and its notes.
+    pub fn bundle_result(&self) -> Option<&(bool, Vec<String>)> {
+        self.bundle_result.as_ref()
+    }
+
+    /// Forgets the preview (cancel).
+    pub fn clear_bundle(&mut self) {
+        self.bundle_preview = None;
+        self.bundle_result = None;
     }
 
     /// The last theme import's answer (P6.1.1).
@@ -927,6 +955,23 @@ impl AppState {
                 }
                 ServerMsg::HubSettings(s) => {
                     self.hub_settings = Some(s);
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::Bundle { name, bytes } => {
+                    self.bundle_download = Some((name.into(), bytes));
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::BundlePreview(d) => {
+                    self.bundle_preview = Some(d);
+                    self.bundle_result = None;
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::BundleApplied { ok, notes } => {
+                    self.bundle_preview = None;
+                    self.bundle_result = Some((ok, notes.into_iter().map(String::from).collect()));
                     changed = true;
                     continue;
                 }

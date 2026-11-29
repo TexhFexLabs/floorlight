@@ -64,7 +64,13 @@ fn non_admin_sees_only_this_device() {
     );
     assert_eq!(
         floorlight_ui::panels::settings::SettingsPanel::tabs(true, true),
-        [Tab::Device, Tab::HomeAssistant, Tab::Hub, Tab::Devices]
+        [
+            Tab::Device,
+            Tab::HomeAssistant,
+            Tab::Hub,
+            Tab::Devices,
+            Tab::Bundle
+        ]
     );
     let (mut shell, server, mut host) = open_settings((1920, 1080), Role::Viewer, "en");
     assert!(
@@ -186,4 +192,77 @@ fn startup_role_change_offers_restart() {
     shell.ui.settings_action = Some(SettingsAction::SaveDevice(s));
     shell.ui_pass_for_test(200, &mut host);
     assert!(shell.ui.settings.restart_needed);
+}
+
+/// Phase 6 plan, Task 6.1.2: export saves the hub's bytes; import previews, then applies
+/// the same bytes.
+#[test]
+fn bundle_export_and_import_flow() {
+    let (mut shell, server, mut host) = open_settings((1920, 1080), Role::Admin, "en");
+    drain(&server);
+    shell.ui.settings_action = Some(SettingsAction::ExportBundle {
+        with_secrets: false,
+    });
+    shell.ui_pass_for_test(200, &mut host);
+    assert!(drain(&server).iter().any(|m| matches!(
+        m,
+        ClientMsg::ExportBundle {
+            with_secrets: false
+        }
+    )));
+    server
+        .send(ServerMsg::Bundle {
+            name: "x.floorlight".into(),
+            bytes: vec![1, 2, 3],
+        })
+        .unwrap();
+    shell.wake(210, &mut host);
+    shell.ui_pass_for_test(216, &mut host);
+    assert_eq!(
+        host.saved_files,
+        [("x.floorlight".to_owned(), vec![1, 2, 3])]
+    );
+
+    shell.ui.settings_action = Some(SettingsAction::ImportBundle);
+    shell.ui_pass_for_test(232, &mut host);
+    assert_eq!(host.picks, [floorlight_ui::app::host::FilePurpose::Bundle]);
+    host.picked = Some(floorlight_ui::app::host::PickedFile {
+        purpose: floorlight_ui::app::host::FilePurpose::Bundle,
+        name: "y.floorlight".into(),
+        bytes: vec![9, 9],
+    });
+    shell.ui_pass_for_test(248, &mut host);
+    let sent = drain(&server);
+    assert!(
+        sent.iter().any(
+            |m| matches!(m, ClientMsg::ImportBundle { apply: false, bytes, .. } if bytes == &[9, 9])
+        ),
+        "{sent:?}"
+    );
+    server
+        .send(ServerMsg::BundlePreview(floorlight_protocol::BundleDiff {
+            houses_new: vec!["home.ron".into()],
+            app_version: "1.0.0".into(),
+            ..Default::default()
+        }))
+        .unwrap();
+    shell.wake(260, &mut host);
+    shell.ui.settings.tab = Tab::Bundle;
+    let out = shell.ui_pass_for_test(264, &mut host);
+    assert!(
+        texts(&out).iter().any(|t| t.contains("home.ron")),
+        "{:?}",
+        texts(&out)
+    );
+    shell.ui.settings_action = Some(SettingsAction::ApplyBundle {
+        with_secrets: false,
+    });
+    shell.ui_pass_for_test(280, &mut host);
+    let sent = drain(&server);
+    assert!(
+        sent.iter().any(
+            |m| matches!(m, ClientMsg::ImportBundle { apply: true, bytes, .. } if bytes == &[9, 9])
+        ),
+        "{sent:?}"
+    );
 }

@@ -66,9 +66,6 @@ pub struct ImportTargets<'a> {
     pub hub_toml: &'a Path,
 }
 
-/// Largest file inside a bundle.
-const MAX_ENTRY_BYTES: u64 = 64 << 20;
-
 /// The lock every core host (`standalone`, `hub`, `hub+app`: the roles that own the house
 /// file, plan D2) holds on `hub/lock` for its lifetime (an OS file lock, so a crash never
 /// leaves it stuck). `floorlight import` refuses while it is held (review N4).
@@ -112,7 +109,18 @@ pub fn import_cli(
             let out = write_house(to.houses_dir, file, &text)?;
             Ok(vec![format!("house imported to {}", out.display())])
         }
-        "floorlight" => import_bundle(file, with_secrets, to),
+        "floorlight" => {
+            let size = std::fs::metadata(file)
+                .map_err(|e| format!("{}: {e}", file.display()))?
+                .len();
+            if size > crate::bundle::MAX_BUNDLE_BYTES {
+                return Err(format!("{} is too large", file.display()));
+            }
+            let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+            let b = crate::bundle::read(&bytes).map_err(|e| e.to_string())?;
+            let unix_s = crate::hub_cli::unix_ms() / 1000;
+            crate::bundle::apply(&b, with_secrets, to, unix_s)
+        }
         _ => {
             let imp = import_file(file).map_err(|e| format!("{}: {e}", file.display()))?;
             let text = floorlight_house::model::to_ron_string(&imp.house);
@@ -130,114 +138,6 @@ fn write_house(houses: &Path, name: &Path, text: &str) -> Result<std::path::Path
     let out = new_house_path(houses, name);
     std::fs::write(&out, text).map_err(|e| format!("{}: {e}", out.display()))?;
     Ok(out)
-}
-
-fn import_bundle(
-    file: &Path,
-    with_secrets: bool,
-    to: &ImportTargets<'_>,
-) -> Result<Vec<String>, String> {
-    use std::io::Read;
-    let f = std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let mut zip = zip::ZipArchive::new(f).map_err(|e| format!("not a bundle: {e}"))?;
-    // every name first: one unsafe entry refuses the whole bundle (zip slip)
-    let mut names = Vec::with_capacity(zip.len());
-    for i in 0..zip.len() {
-        let e = zip.by_index(i).map_err(|e| e.to_string())?;
-        let Some(name) = e.enclosed_name() else {
-            let raw = e.name().map(|n| n.into_owned()).unwrap_or_default();
-            return Err(format!("unsafe path in the bundle: {raw}"));
-        };
-        if e.size() > MAX_ENTRY_BYTES {
-            return Err(format!("{} is too large", name.display()));
-        }
-        names.push((i, name, e.is_dir()));
-    }
-    let mut read = |i: usize| -> Result<Vec<u8>, String> {
-        let mut e = zip.by_index(i).map_err(|e| e.to_string())?;
-        let mut buf = Vec::new();
-        e.read_to_end(&mut buf).map_err(|e| e.to_string())?;
-        Ok(buf)
-    };
-    let manifest = names
-        .iter()
-        .find(|(_, n, _)| n.as_os_str() == "manifest.toml")
-        .ok_or("the bundle has no manifest.toml")?;
-    let manifest = String::from_utf8(read(manifest.0)?).map_err(|e| e.to_string())?;
-    let format = manifest
-        .parse::<toml::Table>()
-        .map_err(|e| format!("manifest.toml: {e}"))?
-        .get("format")
-        .and_then(toml::Value::as_integer);
-    if format != Some(1) {
-        return Err(format!(
-            "unsupported bundle format {format:?} (this version reads 1)"
-        ));
-    }
-    let mut report = Vec::new();
-    for (i, name, dir) in &names {
-        if *dir {
-            continue;
-        }
-        let mut parts = name.components();
-        let first = parts
-            .next()
-            .map(|c| c.as_os_str().to_string_lossy().into_owned());
-        let rest: std::path::PathBuf = parts.collect();
-        match (first.as_deref(), rest.as_os_str().is_empty()) {
-            (Some("manifest.toml"), true) => {}
-            (Some("houses"), false) if rest.extension().is_some_and(|e| e == "ron") => {
-                let text = String::from_utf8(read(*i)?).map_err(|e| e.to_string())?;
-                let out = write_house(to.houses_dir, &rest, &text)?;
-                report.push(format!("house imported to {}", out.display()));
-            }
-            (Some("themes"), false) => {
-                let out = to.config_dir.join("themes").join(&rest);
-                if out.exists() {
-                    report.push(format!("theme {} exists; kept", rest.display()));
-                    continue;
-                }
-                if let Some(d) = out.parent() {
-                    std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
-                }
-                std::fs::write(&out, read(*i)?).map_err(|e| e.to_string())?;
-                report.push(format!("theme imported to {}", out.display()));
-            }
-            (Some("config.toml"), true) => {
-                let bytes = read(*i)?;
-                String::from_utf8(bytes.clone())
-                    .ok()
-                    .and_then(|t| t.parse::<toml::Table>().ok())
-                    .ok_or("config.toml in the bundle is not valid TOML")?;
-                let target = to.config_dir.join("config.toml");
-                if target.exists() {
-                    let unix = crate::hub_cli::unix_ms() / 1000;
-                    let bak = to.config_dir.join(format!("config.toml.bak-{unix}"));
-                    std::fs::copy(&target, &bak).map_err(|e| e.to_string())?;
-                    report.push(format!("previous config kept as {}", bak.display()));
-                }
-                floorlight_hub::store::write_private(&target, &bytes).map_err(|e| e.to_string())?;
-                let unix = crate::hub_cli::unix_ms() / 1000;
-                crate::config::split_settings(&target, to.hub_toml, unix)
-                    .map_err(|e| e.to_string())?;
-                report.push("settings imported".into());
-            }
-            (Some("credentials.toml"), true) if with_secrets => {
-                let bytes = read(*i)?;
-                floorlight_hub::store::write_private(to.credentials, &bytes)
-                    .map_err(|e| e.to_string())?;
-                report.push(format!(
-                    "credentials imported to {}",
-                    to.credentials.display()
-                ));
-            }
-            (Some("credentials.toml"), true) => {
-                report.push("credentials skipped (use --with-secrets to import them)".into());
-            }
-            _ => report.push(format!("ignored {}", name.display())),
-        }
-    }
-    Ok(report)
 }
 
 #[cfg(test)]
