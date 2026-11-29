@@ -1,6 +1,8 @@
 //! `hub/devices.toml`: the paired devices with the SHA-256 of their tokens (mode 0600).
 //!
 //! ```toml
+//! next_id = 2
+//!
 //! [[device]]
 //! id = 1
 //! name = "Kitchen panel"
@@ -47,6 +49,10 @@ struct Device {
 
 #[derive(Serialize, Deserialize, Default)]
 struct File {
+    /// The id of the next paired device: ids are never reused, so a revoked device's
+    /// id cannot reach a new one (review M7). Missing in older files.
+    #[serde(default)]
+    next_id: u32,
     #[serde(default)]
     device: Vec<Device>,
 }
@@ -55,6 +61,7 @@ struct File {
 #[derive(Default)]
 pub struct DeviceStore {
     devices: Vec<(Device, Role, [u8; 32])>,
+    next_id: u32,
 }
 
 /// Refuses a file group or others can access (Unix). `Ok(false)`: it does not exist.
@@ -123,6 +130,8 @@ impl DeviceStore {
             path: path.to_path_buf(),
             msg: e.message().to_string(),
         })?;
+        let highest = file.device.iter().map(|d| d.id).max().unwrap_or(0);
+        let next_id = file.next_id.max(highest.saturating_add(1));
         let mut devices = Vec::with_capacity(file.device.len());
         for d in file.device {
             let bad = |what: &str| StoreError::Parse {
@@ -133,11 +142,12 @@ impl DeviceStore {
             let hash = parse_hash(&d.token_sha256).ok_or_else(|| bad("bad token hash"))?;
             devices.push((d, role, hash));
         }
-        Ok(Self { devices })
+        Ok(Self { devices, next_id })
     }
 
     pub fn save(&self, path: &Path) -> Result<(), StoreError> {
         let file = File {
+            next_id: self.next_id,
             device: self.devices.iter().map(|(d, _, _)| d.clone()).collect(),
         };
         let text = toml::to_string(&file).map_err(|e| StoreError::Parse {
@@ -153,7 +163,9 @@ impl DeviceStore {
 
     /// Adds a device for a freshly issued token.
     pub fn add(&mut self, name: &str, role: Role, token: &Token, now_ms: u64) -> DeviceId {
-        let id = self.devices.iter().map(|(d, _, _)| d.id).max().unwrap_or(0) + 1;
+        let highest = self.devices.iter().map(|(d, _, _)| d.id).max().unwrap_or(0);
+        let id = self.next_id.max(highest.saturating_add(1)).max(1);
+        self.next_id = id.saturating_add(1);
         let hash = token_hash(token.as_str());
         self.devices.push((
             Device {
@@ -175,6 +187,11 @@ impl DeviceStore {
         let before = self.devices.len();
         self.devices.retain(|(d, _, _)| d.id != id.0);
         self.devices.len() != before
+    }
+
+    /// Whether `id` is (still) paired.
+    pub fn contains(&self, id: DeviceId) -> bool {
+        self.devices.iter().any(|(d, _, _)| d.id == id.0)
     }
 
     /// The device a token belongs to. Compares every stored hash in constant time.

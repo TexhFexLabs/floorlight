@@ -151,6 +151,32 @@ fn store_keeps_only_hashes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Review M7: revoking the newest device never hands its id to the next pairing, not
+/// even after a restart.
+#[test]
+fn device_ids_are_never_reused() {
+    let dir = temp_dir("ids");
+    let path = dir.join("devices.toml");
+    let mut p = Pairing::new();
+    let mut token = || {
+        let code = p.issue(Role::Viewer, 0);
+        p.redeem(&req(&code.code), &FP, 1).unwrap().0
+    };
+    let mut store = DeviceStore::load(&path).unwrap();
+    let a = store.add("a", Role::Viewer, &token(), 1);
+    let b = store.add("b", Role::Viewer, &token(), 1);
+    assert!(store.revoke(b));
+    let c = store.add("c", Role::Viewer, &token(), 1);
+    assert_ne!(c, b, "the revoked id stays retired");
+    assert!(store.contains(a) && store.contains(c) && !store.contains(b));
+    assert!(store.revoke(c));
+    store.save(&path).unwrap();
+    let mut again = DeviceStore::load(&path).unwrap();
+    let d = again.add("d", Role::Viewer, &token(), 1);
+    assert!(d.0 > c.0, "{d:?} after {c:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[cfg(unix)]
 #[test]
 fn store_refuses_loose_permissions() {

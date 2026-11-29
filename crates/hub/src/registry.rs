@@ -32,6 +32,12 @@ impl Registry {
         self.fingerprint = fp;
     }
 
+    /// Whether `device` is still paired (a revoke may land between the token check and
+    /// the session's open; review M7).
+    pub fn is_paired(&self, device: DeviceId) -> bool {
+        self.store.contains(device)
+    }
+
     /// No device is paired yet (first start: issue an admin code).
     pub fn is_empty(&self) -> bool {
         self.store.is_empty()

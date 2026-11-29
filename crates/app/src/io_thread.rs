@@ -439,6 +439,12 @@ impl Io {
                 outlet,
                 reply,
             } => {
+                // revoked between the token check and now: dropping the reply ends the
+                // connection before it becomes a session (review M7)
+                if self.registry.as_ref().is_some_and(|r| !r.is_paired(device)) {
+                    tracing::info!(device = device.0, "refused a session of a revoked device");
+                    return;
+                }
                 let s = self.fanout.open(role, Lane::Remote(Box::new(outlet)));
                 self.fanout.bind_device(s, device);
                 self.fanout.set_transport(s, transport);
