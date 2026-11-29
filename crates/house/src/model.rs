@@ -260,6 +260,10 @@ pub struct Object {
     /// LED strip polyline in floor coordinates; z comes from `pos.2`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub points: Vec<(f32, f32)>,
+    /// The remote of a media player (Apple TV, P4.2.3); `None` = the sibling
+    /// `remote.<object id>` if HA has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<Entity>,
 }
 
 /// A measurement point (reserved for the WiFi map).

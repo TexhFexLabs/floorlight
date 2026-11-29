@@ -1900,6 +1900,13 @@ fn draw_egui(
         }
         if let Some(panel) = &mut ui.panel {
             let size = root.max_rect().size();
+            let remote = house
+                .floors
+                .iter()
+                .flat_map(|f| &f.objects)
+                .find(|o| o.id == panel.object)
+                .and_then(|o| o.remote.as_ref())
+                .map(floorlight_house::Entity::to_ref);
             let target = app
                 .panel_target(&panel.object)
                 .map(|(id, state, kind)| PanelTarget {
@@ -1910,6 +1917,7 @@ fn draw_egui(
                         .then(|| artwork.lookup(&app.replica, id))
                         .flatten(),
                     replica: Some(&app.replica),
+                    object_remote: remote.as_ref(),
                 });
             panel_out = Some(panel.show(
                 root,

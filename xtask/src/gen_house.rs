@@ -198,6 +198,7 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
             overlay: None,
             device: None,
             points: Vec::new(),
+            remote: None,
             fov: None,
         });
         n.lamp += 1;
@@ -214,6 +215,7 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
             overlay: None,
             device: None,
             points: Vec::new(),
+            remote: None,
             fov: None,
         });
         n.sensor += 1;
@@ -230,6 +232,7 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
             overlay: None,
             device: None,
             points: Vec::new(),
+            remote: None,
             fov: None,
         });
         n.appliance += 1;
@@ -251,6 +254,7 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
             overlay: None,
             device: None,
             points: Vec::new(),
+            remote: None,
             fov: None,
         });
         n.furniture += 1;

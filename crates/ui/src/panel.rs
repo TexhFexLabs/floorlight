@@ -81,6 +81,8 @@ pub struct PanelTarget<'a> {
     pub artwork: Option<egui::TextureId>,
     /// Every entity (media groups).
     pub replica: Option<&'a floorlight_core::Replica>,
+    /// The object's assigned remote, if any.
+    pub object_remote: Option<&'a EntityRef>,
 }
 
 /// What the panel produced in one frame.
@@ -168,6 +170,7 @@ impl DetailPanel {
                         memory,
                         artwork: t.artwork,
                         replica: t.replica,
+                        object_remote: t.object_remote,
                     };
                     out.commands = t.kind.panel(ui, &mut ctx);
                 }

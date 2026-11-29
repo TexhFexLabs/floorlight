@@ -149,6 +149,8 @@ pub enum EntityTarget {
     OpeningContact(WallId, OpeningId),
     /// One of a room's climate sensors (P4.1.3).
     RoomClimate(RoomId, ClimateSlot),
+    /// A media player object's remote (P4.2.3).
+    ObjectRemote(ObjectId),
 }
 
 /// Which sensor of a room's climate binding.
@@ -361,6 +363,7 @@ pub fn new_object(
             fov: None,
             device: None,
             points: Vec::new(),
+            remote: None,
         };
     };
     let ceiling = floor.height;
@@ -406,6 +409,7 @@ pub fn new_object(
         fov,
         device: None,
         points,
+        remote: None,
     }
 }
 
@@ -631,6 +635,7 @@ impl EditCommand {
                 let f = floor_mut(house, floor)?;
                 match target {
                     EntityTarget::Object(id) => object_mut(f, id)?.entity = entity.clone(),
+                    EntityTarget::ObjectRemote(id) => object_mut(f, id)?.remote = entity.clone(),
                     EntityTarget::OpeningContact(w, o) => {
                         opening_mut(wall_mut(f, w)?, o)?.contact = entity.clone();
                     }

@@ -323,7 +323,13 @@ impl Editor {
         let label = i18n.t(&kind_key(&o.kind)).into_owned();
         let (id, form) = self.object_form.as_mut().expect("set above");
         let (mut commit, mut delete, mut redraw, mut choose) = (false, false, false, false);
+        let mut choose_remote = false;
         let entity = o.entity.as_ref().map(|e| e.0.to_string());
+        let is_media = o
+            .entity
+            .as_ref()
+            .is_some_and(|e| e.0.starts_with("media_player."));
+        let remote = o.remote.as_ref().map(|e| e.0.to_string());
         let kind = o.kind.clone();
         let is_strip =
             o.kind == floorlight_house::ObjectKind::Lamp(floorlight_house::LampKind::LedStrip);
@@ -360,6 +366,13 @@ impl Editor {
                     ui.monospace(entity.as_deref().unwrap_or("–"));
                     choose = ui.button(i18n.t("picker-choose")).clicked();
                 });
+                if is_media {
+                    ui.horizontal(|ui| {
+                        ui.label(i18n.t("editor-remote"));
+                        ui.monospace(remote.as_deref().unwrap_or("–"));
+                        choose_remote = ui.button(i18n.t("picker-choose")).clicked();
+                    });
+                }
                 ui.horizontal(|ui| {
                     delete = ui.button(i18n.t("editor-delete")).clicked();
                     if is_strip && ui.button(i18n.t("editor-redraw-strip")).clicked() {
@@ -375,6 +388,11 @@ impl Editor {
         if choose {
             let assign = floorlight_house::edit::EntityTarget::Object(id.clone());
             self.open_picker(floor, assign, super::picker::Target::Object(kind));
+            return;
+        }
+        if choose_remote {
+            let assign = floorlight_house::edit::EntityTarget::ObjectRemote(id.clone());
+            self.open_picker(floor, assign, super::picker::Target::Remote);
             return;
         }
         if delete {

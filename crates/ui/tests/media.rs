@@ -127,6 +127,7 @@ fn house_with_tv(vis: OverlayVisibility) -> floorlight_house::House {
         fov: None,
         device: None,
         points: vec![],
+        remote: None,
     });
     h
 }
@@ -278,4 +279,109 @@ fn players_without_group_members_are_not_candidates() {
         ["media_player.sonos_b"],
         "not itself, not the TV, not a light"
     );
+}
+
+// --- Apple TV remote (P4.2.3)
+
+fn with(entities: &[&str]) -> Replica {
+    let mut r = Replica::new();
+    r.apply(
+        &ServerMsg::Snapshot {
+            entities: entities
+                .iter()
+                .map(|e| (EntityRef::new(SourceId(0), e), st("on", vec![])))
+                .collect(),
+        },
+        0,
+    );
+    r
+}
+
+#[test]
+fn explicit_remote_wins() {
+    use floorlight_ui::devices::media::sibling_remote;
+    let r = with(&["media_player.living_tv", "remote.living_tv", "remote.other"]);
+    let media = EntityRef::new(SourceId(0), "media_player.living_tv");
+    let other = EntityRef::new(SourceId(0), "remote.other");
+    assert_eq!(sibling_remote(&r, &media, Some(&other)), Some(other));
+    // an explicit one that HA does not know falls back to the sibling
+    let gone = EntityRef::new(SourceId(0), "remote.gone");
+    assert_eq!(
+        sibling_remote(&r, &media, Some(&gone)),
+        Some(EntityRef::new(SourceId(0), "remote.living_tv"))
+    );
+}
+
+#[test]
+fn same_object_id_is_found() {
+    use floorlight_ui::devices::media::sibling_remote;
+    let r = with(&["media_player.living_tv", "remote.living_tv"]);
+    let media = EntityRef::new(SourceId(0), "media_player.living_tv");
+    assert_eq!(
+        sibling_remote(&r, &media, None),
+        Some(EntityRef::new(SourceId(0), "remote.living_tv"))
+    );
+}
+
+#[test]
+fn no_remote_no_pad() {
+    use floorlight_ui::devices::media::sibling_remote;
+    let r = with(&["media_player.kitchen"]);
+    let media = EntityRef::new(SourceId(0), "media_player.kitchen");
+    assert_eq!(sibling_remote(&r, &media, None), None);
+}
+
+#[test]
+fn pad_sends_remote_commands() {
+    use floorlight_ui::devices::media::{REMOTE_PAD, remote_command};
+    let remote = EntityRef::new(SourceId(0), "remote.living_tv");
+    assert_eq!(
+        REMOTE_PAD,
+        [
+            "up",
+            "down",
+            "left",
+            "right",
+            "select",
+            "menu",
+            "home",
+            "play_pause"
+        ]
+    );
+    for name in REMOTE_PAD {
+        let Command::CallService {
+            domain,
+            service,
+            target,
+            data,
+            optimistic,
+        } = remote_command(&remote, name);
+        assert_eq!((&*domain, &*service), ("remote", "send_command"));
+        assert_eq!(target, remote);
+        assert_eq!(data, vec![("command".into(), AttrValue::Str(name.into()))]);
+        assert_eq!(optimistic, None);
+    }
+}
+
+#[test]
+fn object_remote_roundtrips_and_binds() {
+    use floorlight_house::edit::{EditCommand, EditStack, EntityTarget};
+    let mut h = house_with_tv(OverlayVisibility::Always);
+    let mut s = EditStack::new(10);
+    let floor = h.floors[0].id.clone();
+    s.apply(
+        &mut h,
+        EditCommand::SetEntity {
+            floor,
+            target: EntityTarget::ObjectRemote("tv".into()),
+            entity: Some(Entity("remote.living_tv".into())),
+        },
+    )
+    .unwrap();
+    let text = floorlight_house::to_ron_string(&h);
+    assert!(
+        text.contains(r#"remote: Some(Entity("remote.living_tv"))"#),
+        "{text}"
+    );
+    assert_eq!(from_ron_str(&text).unwrap(), h);
 }

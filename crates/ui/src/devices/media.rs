@@ -232,6 +232,76 @@ pub fn group_candidates(replica: &Replica, id: &EntityRef) -> Vec<(EntityRef, St
     out
 }
 
+/// The buttons of the remote pad, in `remote.send_command` names.
+pub const REMOTE_PAD: [&str; 8] = [
+    "up",
+    "down",
+    "left",
+    "right",
+    "select",
+    "menu",
+    "home",
+    "play_pause",
+];
+
+/// `remote.send_command` with one command; no optimistic patch.
+pub fn remote_command(remote: &EntityRef, name: &str) -> Command {
+    Command::CallService {
+        domain: "remote".into(),
+        service: "send_command".into(),
+        target: remote.clone(),
+        data: vec![("command".into(), AttrValue::Str(name.into()))],
+        optimistic: None,
+    }
+}
+
+/// The remote of a media player: the explicit one if HA knows it, else
+/// `remote.<object id of the player>` (the HA Apple TV integration names both after the
+/// device), else none. The device registry is admin-only, so it is not used here.
+pub fn sibling_remote(
+    replica: &Replica,
+    media: &EntityRef,
+    explicit: Option<&EntityRef>,
+) -> Option<EntityRef> {
+    if let Some(e) = explicit.filter(|e| replica.view(e).is_some()) {
+        return Some(e.clone());
+    }
+    let object_id = media.id.as_str().split_once('.')?.1;
+    let sibling = EntityRef::new(media.source, &format!("remote.{object_id}"));
+    replica.view(&sibling).is_some().then_some(sibling)
+}
+
+/// The d-pad, select, menu, home and play/pause.
+fn remote_pad(ui: &mut egui::Ui, remote: &EntityRef, out: &mut Vec<Command>) {
+    let mut button = |ui: &mut egui::Ui, label: &str, name: &str| {
+        if ui
+            .add(egui::Button::new(label).min_size(egui::vec2(44.0, 40.0)))
+            .clicked()
+        {
+            out.push(remote_command(remote, name));
+        }
+    };
+    egui::Grid::new("remote-pad").show(ui, |ui| {
+        ui.label("");
+        button(ui, "▲", "up");
+        ui.label("");
+        ui.end_row();
+        button(ui, "◀", "left");
+        button(ui, "OK", "select");
+        button(ui, "▶", "right");
+        ui.end_row();
+        ui.label("");
+        button(ui, "▼", "down");
+        ui.label("");
+        ui.end_row();
+    });
+    ui.horizontal(|ui| {
+        button(ui, "Menu", "menu");
+        button(ui, "⌂", "home");
+        button(ui, "⏯", "play_pause");
+    });
+}
+
 /// The play/pause button's symbol.
 pub fn play_pause_symbol(state: &EntityState) -> &'static str {
     if is_playing(state) { "⏸" } else { "▶" }
@@ -296,6 +366,13 @@ impl DeviceKind for Media {
             if c.volume {
                 ui.label(i18n.t("panel-volume"));
                 volume_slider(ui, mem, id, state, now, &mut out);
+            }
+            if let Some(remote) = ctx
+                .replica
+                .and_then(|r| sibling_remote(r, id, ctx.object_remote))
+            {
+                ui.label(i18n.t("panel-remote"));
+                remote_pad(ui, &remote, &mut out);
             }
             if let Some(replica) = ctx.replica
                 && attr(&state.attributes, "group_members").is_some()

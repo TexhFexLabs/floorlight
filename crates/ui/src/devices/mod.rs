@@ -33,6 +33,8 @@ pub struct PanelCtx<'a> {
     pub artwork: Option<egui::TextureId>,
     /// Every entity, for panels that list other players (Sonos groups, P4.2.2).
     pub replica: Option<&'a Replica>,
+    /// The remote assigned to the object in the house file (P4.2.3).
+    pub object_remote: Option<&'a EntityRef>,
 }
 
 /// One kind of device.
