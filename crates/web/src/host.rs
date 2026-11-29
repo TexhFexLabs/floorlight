@@ -1,0 +1,346 @@
+//! The browser host (wasm32 only): winit's web event loop on a canvas, the wgpu surface,
+//! egui-winit input and the clock (`performance.now()`).
+//!
+//! Frames come only from `Window::request_redraw`, which winit maps to one
+//! `requestAnimationFrame`; idle means no rAF and no timer.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use floorlight_core::{ServerEnd, Waker, in_proc_pair};
+use floorlight_render::{GpuContext, GpuOptions, MAX_ASSET_TEXTURE, OrbitCamera, gpu};
+use floorlight_ui::app::input::{self, WindowAction};
+use floorlight_ui::app::state::{bounds_or_default, home_pose};
+use floorlight_ui::app::{AppState, Host, Scene, Shell, UiState};
+use floorlight_ui::{I18n, language_from_locale};
+use wasm_bindgen::JsCast;
+use wasm_bindgen::prelude::*;
+use web_sys::HtmlCanvasElement;
+use winit::application::ApplicationHandler;
+use winit::event::{StartCause, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::platform::web::{EventLoopExtWebSys, WindowAttributesExtWebSys};
+use winit::window::{Window, WindowId};
+
+use crate::mock::MockCore;
+use crate::{BackendChoice, backend_choice};
+
+/// Messages into the winit loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WebEvent {
+    /// Server messages wait in the client end.
+    Wake,
+    /// Client messages wait for the (mock) core.
+    Pump,
+    /// The GPU setup finished (the result is in `WebApp::gpu`).
+    GpuReady,
+}
+
+struct ProxyWaker(EventLoopProxy<WebEvent>, WebEvent);
+
+impl Waker for ProxyWaker {
+    fn wake(&self) {
+        // fails only once the loop has exited
+        let _ = self.0.send_event(self.1);
+    }
+}
+
+type GpuSlot = Rc<RefCell<Option<Result<(GpuContext, wgpu::Surface<'static>), String>>>>;
+
+fn console_error(msg: &str) {
+    web_sys::console::error_1(&msg.into());
+}
+
+fn console_log(msg: &str) {
+    web_sys::console::log_1(&msg.into());
+}
+
+/// Milliseconds from the page's time origin (`performance.now()`), sub-millisecond.
+fn perf_now() -> f64 {
+    web_sys::window()
+        .and_then(|w| w.performance())
+        .map_or(0.0, |p| p.now())
+}
+
+/// Starts the client on the canvas with this id. Called once from `index.html`.
+#[wasm_bindgen]
+pub fn start(canvas_id: &str) -> Result<(), JsValue> {
+    // a panic message instead of "unreachable executed"
+    std::panic::set_hook(Box::new(|info| console_error(&info.to_string())));
+    let window = web_sys::window().ok_or("no window")?;
+    let document = window.document().ok_or("no document")?;
+    let canvas: HtmlCanvasElement = document
+        .get_element_by_id(canvas_id)
+        .ok_or_else(|| format!("no element #{canvas_id}"))?
+        .dyn_into()
+        .map_err(|_| format!("#{canvas_id} is not a canvas"))?;
+    let query = window.location().search().unwrap_or_default();
+    let lang = language_from_locale(&window.navigator().language().unwrap_or_default());
+
+    let event_loop = EventLoop::<WebEvent>::with_user_event()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let proxy = event_loop.create_proxy();
+    let (server, client) = in_proc_pair(
+        Arc::new(ProxyWaker(proxy.clone(), WebEvent::Pump)),
+        Arc::new(ProxyWaker(proxy.clone(), WebEvent::Wake)),
+        256,
+    );
+    // the demo house until the transport to the hub lands (Task 3.3.2)
+    let house =
+        floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+            .map_err(|e| e.to_string())?;
+    let geometry = floorlight_house::build_geometry(&house).map_err(|e| e.to_string())?;
+    let mut state = AppState::new(OrbitCamera::framing(bounds_or_default(&house)));
+    if let Some(pose) = home_pose(&house, 0) {
+        state.camera.set_pose(pose);
+    }
+    state.bind_house(&house);
+    let mock = MockCore::new(&house, 1);
+    let shell = Shell::new(
+        state,
+        client,
+        Scene {
+            house,
+            geometry,
+            rev: 1,
+        },
+        UiState::new(I18n::new(lang)),
+    );
+    let app = WebApp {
+        shell,
+        host: WebHost {
+            window: None,
+            egui: None,
+            canvas,
+        },
+        mock,
+        server,
+        proxy,
+        gpu: Rc::new(RefCell::new(None)),
+        backends: backend_choice(&query),
+        start: perf_now(),
+        gpu_started: false,
+    };
+    event_loop.spawn_app(app);
+    Ok(())
+}
+
+struct WebHost {
+    window: Option<Arc<Window>>,
+    egui: Option<egui_winit::State>,
+    canvas: HtmlCanvasElement,
+}
+
+impl Host for WebHost {
+    fn request_redraw(&mut self) {
+        if let Some(w) = &self.window {
+            w.request_redraw();
+        }
+    }
+
+    fn egui_input(&mut self) -> egui::RawInput {
+        match (&mut self.egui, &self.window) {
+            (Some(s), Some(w)) => s.take_egui_input(w),
+            _ => egui::RawInput::default(),
+        }
+    }
+
+    fn egui_output(&mut self, output: egui::PlatformOutput) {
+        if let (Some(s), Some(w)) = (&mut self.egui, &self.window) {
+            s.handle_platform_output(w, output);
+        }
+    }
+
+    fn recreate_surface(&mut self, instance: &wgpu::Instance) -> Option<wgpu::Surface<'static>> {
+        instance
+            .create_surface(wgpu::SurfaceTarget::Canvas(self.canvas.clone()))
+            .map_err(|e| console_error(&format!("cannot recreate the surface: {e}")))
+            .ok()
+    }
+
+    fn unix_ms(&self) -> u64 {
+        js_sys::Date::now() as u64
+    }
+
+    fn save_conflict(&mut self, _doc: &str) -> Result<String, String> {
+        // the download lands with the hub transport (Task 3.3.2)
+        Err("this client cannot export yet".into())
+    }
+}
+
+struct WebApp {
+    shell: Shell,
+    host: WebHost,
+    mock: MockCore,
+    server: ServerEnd,
+    proxy: EventLoopProxy<WebEvent>,
+    gpu: GpuSlot,
+    backends: BackendChoice,
+    start: f64,
+    gpu_started: bool,
+}
+
+/// Requests an adapter and device on the canvas: WebGPU first, then WebGL2. Limits are
+/// the Pi limits capped by the adapter (`GpuContext::with_instance`).
+async fn init_gpu(
+    canvas: HtmlCanvasElement,
+    choice: BackendChoice,
+) -> Result<(GpuContext, wgpu::Surface<'static>), String> {
+    let mut tries = Vec::with_capacity(2);
+    if choice == BackendChoice::WebGpuThenWebGl2 && wgpu::util::is_browser_webgpu_supported().await
+    {
+        tries.push(wgpu::Backends::BROWSER_WEBGPU);
+    }
+    tries.push(wgpu::Backends::GL);
+    let mut last = String::from("no backend tried");
+    for backends in tries {
+        let instance = gpu::create_instance(backends, None);
+        let surface = match instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone())) {
+            Ok(s) => s,
+            Err(e) => {
+                last = format!("{backends:?}: cannot create the surface: {e}");
+                console_log(&last);
+                continue;
+            }
+        };
+        let opts = GpuOptions {
+            backends,
+            ..GpuOptions::default()
+        };
+        match GpuContext::with_instance(instance, opts, Some(&surface)).await {
+            Ok(ctx) => return Ok((ctx, surface)),
+            Err(e) => {
+                last = format!("{backends:?}: {e}");
+                console_log(&last);
+            }
+        }
+    }
+    Err(last)
+}
+
+impl WebApp {
+    fn now_ms(&self) -> u64 {
+        (perf_now() - self.start).max(0.0) as u64
+    }
+
+    fn gpu_ready(&mut self) {
+        let Some(result) = self.gpu.borrow_mut().take() else {
+            return;
+        };
+        let Some(window) = self.host.window.clone() else {
+            return;
+        };
+        match result {
+            Ok((gpu, surface)) => {
+                console_log(&format!(
+                    "floorlight: {} on {:?}, msaa {}, u32 indices {}",
+                    gpu.info.name, gpu.info.backend, gpu.msaa, gpu.index_u32
+                ));
+                let size = window.inner_size();
+                let scale = window.scale_factor();
+                self.shell.attach_gfx(
+                    gpu,
+                    surface,
+                    (size.width, size.height),
+                    scale,
+                    &mut self.host,
+                );
+            }
+            Err(e) => console_error(&format!("floorlight: no usable GPU: {e}")),
+        }
+    }
+
+    fn redraw(&mut self) {
+        let t0 = perf_now();
+        let now_ms = self.now_ms();
+        if self.shell.redraw(now_ms, &mut self.host) {
+            self.shell.record_frame_ms((perf_now() - t0) as f32);
+        }
+    }
+}
+
+impl ApplicationHandler<WebEvent> for WebApp {
+    fn new_events(&mut self, _event_loop: &ActiveEventLoop, cause: StartCause) {
+        if let StartCause::ResumeTimeReached { .. } = cause {
+            let now_ms = self.now_ms();
+            self.shell.timer(now_ms, &mut self.host);
+        }
+    }
+
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.gpu_started {
+            return;
+        }
+        self.gpu_started = true;
+        let attrs = Window::default_attributes()
+            .with_title("floorlight")
+            .with_canvas(Some(self.host.canvas.clone()));
+        let window = match event_loop.create_window(attrs) {
+            Ok(w) => Arc::new(w),
+            Err(e) => {
+                console_error(&format!("floorlight: cannot use the canvas: {e}"));
+                return;
+            }
+        };
+        self.host.egui = Some(egui_winit::State::new(
+            self.shell.egui_ctx().clone(),
+            egui::ViewportId::ROOT,
+            event_loop,
+            Some(window.scale_factor() as f32),
+            None,
+            Some(MAX_ASSET_TEXTURE as usize),
+        ));
+        self.host.window = Some(window);
+        let slot = self.gpu.clone();
+        let proxy = self.proxy.clone();
+        let canvas = self.host.canvas.clone();
+        let choice = self.backends;
+        wasm_bindgen_futures::spawn_local(async move {
+            let result = init_gpu(canvas, choice).await;
+            *slot.borrow_mut() = Some(result);
+            let _ = proxy.send_event(WebEvent::GpuReady);
+        });
+    }
+
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: WebEvent) {
+        match event {
+            WebEvent::Wake => {
+                let now_ms = self.now_ms();
+                self.shell.wake(now_ms, &mut self.host);
+            }
+            WebEvent::Pump => self.mock.pump(&self.server),
+            WebEvent::GpuReady => self.gpu_ready(),
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let consumed = match (&mut self.host.egui, &self.host.window) {
+            (Some(s), Some(w)) if !matches!(event, WindowEvent::RedrawRequested) => {
+                let r = s.on_window_event(w, &event);
+                if r.repaint {
+                    w.request_redraw();
+                }
+                r.consumed
+            }
+            _ => false,
+        };
+        let now_ms = self.now_ms();
+        match input::window_event(&mut self.shell, &event, consumed, now_ms, &mut self.host) {
+            WindowAction::Redraw => self.redraw(),
+            WindowAction::Exit => event_loop.exit(),
+            WindowAction::Nothing => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let now_ms = self.now_ms();
+        event_loop.set_control_flow(match self.shell.next_wake_ms() {
+            Some(ms) => ControlFlow::wait_duration(core::time::Duration::from_millis(
+                ms.saturating_sub(now_ms),
+            )),
+            None => ControlFlow::Wait,
+        });
+    }
+}

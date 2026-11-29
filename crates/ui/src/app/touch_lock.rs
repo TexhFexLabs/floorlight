@@ -120,4 +120,20 @@ mod tests {
         );
         assert!(lock.is_unlocked(4 + BACKOFF_MS));
     }
+
+    /// The host's PIN check (a hash) is not even run while the pad waits.
+    #[test]
+    fn a_waiting_pad_does_not_check() {
+        let mut lock = TouchLock::default();
+        for i in 0..MAX_ATTEMPTS {
+            lock.try_unlock(i as u64, || false);
+        }
+        let mut called = false;
+        let r = lock.try_unlock(10, || {
+            called = true;
+            true
+        });
+        assert!(matches!(r, Unlock::Wait { .. }));
+        assert!(!called);
+    }
 }

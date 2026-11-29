@@ -4,6 +4,7 @@ mod bench;
 mod budget;
 mod docker;
 mod gen_house;
+mod web;
 
 use std::process::ExitCode;
 
@@ -18,6 +19,7 @@ fn main() -> ExitCode {
                  size-check       <binary>: release binary against the size budget\n  \
                  docker-test      run fmt, clippy and test in the Linux CI container (lavapipe)\n  \
                  gen-bench-house  write examples/houses/bench.ron (deterministic, seed 42)\n  \
+                 web-build        [--dev]: the browser client in dist/\n  \
                  help             show this message"
             );
             ExitCode::SUCCESS
@@ -44,6 +46,7 @@ fn main() -> ExitCode {
         ),
         Some("budget-check") => report(budget_check(args)),
         Some("size-check") => report(size_check(args)),
+        Some("web-build") => report(web::web_build(&repo_root(), args)),
         Some(other) => {
             eprintln!("unknown xtask command: {other}");
             ExitCode::FAILURE

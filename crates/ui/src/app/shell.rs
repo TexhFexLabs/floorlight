@@ -271,9 +271,12 @@ impl Shell {
         let max = gpu.device.limits().max_texture_dimension_2d;
         let (fw, fh) = fit_surface(window_size, max);
         let caps = surface.get_capabilities(&gpu.adapter);
+        // a WebGPU canvas has no sRGB format: draw through an sRGB view of it
+        let (format, view_formats) =
+            floorlight_render::gpu::surface_formats(gpu.color_format, &caps.formats);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format: gpu.color_format,
+            format,
             color_space: wgpu::SurfaceColorSpace::Auto,
             width: fw.max(1),
             height: fh.max(1),
@@ -284,7 +287,7 @@ impl Shell {
                 .first()
                 .copied()
                 .unwrap_or(wgpu::CompositeAlphaMode::Auto),
-            view_formats: vec![],
+            view_formats,
         };
         if window_size.0 > 0 && window_size.1 > 0 {
             surface.configure(&gpu.device, &config);
@@ -387,7 +390,9 @@ impl Shell {
 
     /// Draws one frame. Returns whether a frame was presented.
     pub fn redraw(&mut self, now_ms: u64, host: &mut dyn Host) -> bool {
-        if self.suspended {
+        // no GPU yet (the web host requests it asynchronously): keep every pending update
+        // for the first real frame
+        if self.suspended || self.gfx.is_none() {
             return false;
         }
         // After an idle pause the first frame advances time by one nominal frame, not by
@@ -444,9 +449,10 @@ impl Shell {
         match (acquire_action(status, self.surface_retries), texture) {
             (AcquireAction::Draw | AcquireAction::DrawThenReconfigure, Some(frame)) => {
                 self.surface_retries = 0;
-                let view = frame
-                    .texture
-                    .create_view(&wgpu::TextureViewDescriptor::default());
+                let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
+                    format: Some(g.gpu.color_format),
+                    ..Default::default()
+                });
                 let size = (g.config.width, g.config.height);
                 let camera = match &self.editor {
                     Some(e) if e.view == EditorView::Plan => {
@@ -1716,7 +1722,120 @@ fn draw_egui(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use floorlight_core::{Waker, in_proc_pair};
+    use floorlight_protocol::{EntityRef, EntityState, ServerMsg, SourceId};
+
     use super::*;
+    use crate::PointerButton;
+    use crate::app::state::{first_lamp_centre, house_bounds, project};
+
+    struct NoWake;
+    impl Waker for NoWake {
+        fn wake(&self) {}
+    }
+
+    /// A host without a window: counts the frames the shell asks for.
+    #[derive(Default)]
+    struct FakeHost {
+        redraws: u32,
+    }
+
+    impl Host for FakeHost {
+        fn request_redraw(&mut self) {
+            self.redraws += 1;
+        }
+        fn egui_input(&mut self) -> egui::RawInput {
+            egui::RawInput::default()
+        }
+        fn egui_output(&mut self, _: egui::PlatformOutput) {}
+        fn unix_ms(&self) -> u64 {
+            0
+        }
+        fn save_conflict(&mut self, _: &str) -> Result<String, String> {
+            Ok("conflict.ron".into())
+        }
+    }
+
+    fn light(s: &str) -> EntityState {
+        EntityState {
+            state: s.into(),
+            attributes: vec![],
+            last_changed: 0.0,
+            last_updated: 0.0,
+        }
+    }
+
+    /// P3.3.1: the shell runs without a window or a GPU. One frame is asked for per state
+    /// change, a tap on the lamp sends a command, and idle schedules nothing.
+    #[test]
+    fn shell_runs_without_a_window() {
+        let (server, client) = in_proc_pair(Arc::new(NoWake), Arc::new(NoWake), 16);
+        let house =
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let geometry = floorlight_house::build_geometry(&house).unwrap();
+        let state = AppState::new(floorlight_render::OrbitCamera::framing(
+            house_bounds(&house).unwrap(),
+        ));
+        let mut shell = Shell::new(
+            state,
+            client,
+            Scene {
+                house: house.clone(),
+                geometry,
+                rev: 1,
+            },
+            UiState::new(I18n::new("en")),
+        );
+        assert!(matches!(server.try_recv(), Some(ClientMsg::Hello { .. })));
+        let mut host = FakeHost::default();
+        let vp = Vec2::new(800.0, 600.0);
+        shell.set_window((800, 600), 1.0);
+        assert_eq!(shell.next_wake_ms(), None, "idle = 0 frames");
+
+        server
+            .send(ServerMsg::ConnectionState(ConnectionState::Connected))
+            .unwrap();
+        server
+            .send(ServerMsg::Snapshot {
+                entities: vec![(EntityRef::new(SourceId(0), "light.demo"), light("off"))],
+            })
+            .unwrap();
+        shell.wake(0, &mut host);
+        assert_eq!(host.redraws, 1, "one state change, one frame");
+        shell.wake(5, &mut host);
+        assert_eq!(host.redraws, 1, "nothing new, no frame");
+        assert_eq!(shell.next_wake_ms(), None);
+
+        let lamp = project(
+            shell.state.camera.view_proj(vp),
+            first_lamp_centre(&house).unwrap(),
+            vp,
+        )
+        .unwrap();
+        shell.pointer(
+            PointerEvent::Down {
+                id: 0,
+                pos: lamp,
+                button: PointerButton::Primary,
+            },
+            10,
+            &mut host,
+        );
+        shell.pointer(PointerEvent::Up { id: 0, pos: lamp }, 20, &mut host);
+        // a tap may wait for the double-tap window: run the timer the shell asks for
+        while !matches!(server.try_recv(), Some(ClientMsg::Command { .. })) {
+            let at = shell.next_wake_ms().expect("the tap is still pending");
+            shell.timer(at, &mut host);
+        }
+        assert_eq!(host.redraws, 2, "the tap lights the lamp in one frame");
+        assert!(
+            shell.next_wake_ms().is_some(),
+            "the command's timeout is scheduled"
+        );
+    }
 
     #[test]
     fn replacing_the_house_saves_unsaved_edits_first() {
@@ -1728,6 +1847,48 @@ mod tests {
         assert!(!save_before_replacing(Some(&e)));
         e.dirty = true;
         assert!(save_before_replacing(Some(&e)));
+    }
+
+    /// P3.3.1: the web host has a window before its GPU is ready (adapter requests are
+    /// async). A frame requested in between must not use up the state's pending
+    /// instance and wall updates, or the first real frame misses them.
+    #[test]
+    fn a_frame_without_gpu_keeps_pending_updates() {
+        let (server, client) = in_proc_pair(Arc::new(NoWake), Arc::new(NoWake), 16);
+        let house =
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let geometry = floorlight_house::build_geometry(&house).unwrap();
+        let state = AppState::new(floorlight_render::OrbitCamera::framing(
+            house_bounds(&house).unwrap(),
+        ));
+        let mut shell = Shell::new(
+            state,
+            client,
+            Scene {
+                house,
+                geometry,
+                rev: 1,
+            },
+            UiState::new(I18n::new("en")),
+        );
+        let mut host = FakeHost::default();
+        shell.set_window((800, 600), 1.0);
+        server
+            .send(ServerMsg::Snapshot {
+                entities: vec![(EntityRef::new(SourceId(0), "light.demo"), light("off"))],
+            })
+            .unwrap();
+        shell.wake(0, &mut host);
+        assert!(!shell.redraw(16, &mut host), "nothing to draw on yet");
+        let mut changes = Vec::new();
+        shell.state.frame(32, 16.0, &mut changes);
+        assert!(!changes.is_empty(), "the lamp's update is still pending");
+        let mut slots = Vec::new();
+        assert!(
+            shell.state.views(32, &mut slots) || !slots.is_empty(),
+            "the walls' first state is still pending"
+        );
     }
 
     /// Phase 2 review I3: with `--touch-editor` or `--kiosk`, `E` never opens the full

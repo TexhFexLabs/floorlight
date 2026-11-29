@@ -83,7 +83,9 @@ jobs:
       - run: >-
           cargo check --target wasm32-unknown-unknown
           -p floorlight-protocol -p floorlight-core -p floorlight-ha -p floorlight-house
-          -p floorlight-render -p floorlight-ui -p floorlight-sources
+          -p floorlight-render -p floorlight-ui -p floorlight-sources -p floorlight-web
+      # the shared shell's winit mapping, as the web host uses it (P3.3.1)
+      - run: cargo check --target wasm32-unknown-unknown -p floorlight-ui --features winit
 
   deny:
     runs-on: ubuntu-latest

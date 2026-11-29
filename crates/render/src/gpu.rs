@@ -78,6 +78,30 @@ pub fn create_instance(
     wgpu::Instance::new(desc.with_env())
 }
 
+/// The format the renderer draws in: the surface's sRGB format, or the sRGB view of its
+/// first format. Browsers offer WebGPU canvases only as `bgra8unorm`/`rgba8unorm`; the
+/// shaders write linear colour, so they draw through an sRGB view (see
+/// [`surface_formats`]).
+pub fn pick_color_format(formats: &[wgpu::TextureFormat]) -> Option<wgpu::TextureFormat> {
+    formats
+        .iter()
+        .copied()
+        .find(wgpu::TextureFormat::is_srgb)
+        .or_else(|| formats.first().map(|f| f.add_srgb_suffix()))
+}
+
+/// The surface's own format and its extra view formats for drawing in `color`.
+pub fn surface_formats(
+    color: wgpu::TextureFormat,
+    supported: &[wgpu::TextureFormat],
+) -> (wgpu::TextureFormat, Vec<wgpu::TextureFormat>) {
+    if supported.contains(&color) {
+        (color, Vec::new())
+    } else {
+        (color.remove_srgb_suffix(), vec![color])
+    }
+}
+
 /// The highest sample count ≤ `requested` that both formats support (4 or 1).
 pub fn supported_msaa(adapter: &wgpu::Adapter, color: wgpu::TextureFormat, requested: u32) -> u32 {
     if requested < 4 {
@@ -146,14 +170,7 @@ impl GpuContext {
             .flags
             .contains(wgpu::DownlevelFlags::FULL_DRAW_INDEX_UINT32);
         let color_format = surface
-            .map(|s| s.get_capabilities(&adapter).formats)
-            .and_then(|formats| {
-                formats
-                    .iter()
-                    .copied()
-                    .find(wgpu::TextureFormat::is_srgb)
-                    .or(formats.first().copied())
-            })
+            .and_then(|s| pick_color_format(&s.get_capabilities(&adapter).formats))
             .unwrap_or(OFFSCREEN_FORMAT);
         let msaa = supported_msaa(&adapter, color_format, opts.msaa);
         tracing::info!(adapter = %info.name, backend = ?info.backend, driver = %info.driver, msaa, index_u32, "GPU ready");
@@ -168,5 +185,33 @@ impl GpuContext {
             mem: GpuMemTracker::new(),
             info,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// P3.3.1: a WebGPU canvas without an sRGB format still draws in sRGB, through a view.
+    #[test]
+    fn non_srgb_surfaces_draw_through_an_srgb_view() {
+        use wgpu::TextureFormat::*;
+        assert_eq!(
+            pick_color_format(&[Bgra8Unorm, Bgra8UnormSrgb]),
+            Some(Bgra8UnormSrgb)
+        );
+        assert_eq!(
+            pick_color_format(&[Bgra8Unorm, Rgba8Unorm]),
+            Some(Bgra8UnormSrgb)
+        );
+        assert_eq!(pick_color_format(&[]), None);
+        assert_eq!(
+            surface_formats(Bgra8UnormSrgb, &[Bgra8UnormSrgb]),
+            (Bgra8UnormSrgb, vec![])
+        );
+        assert_eq!(
+            surface_formats(Bgra8UnormSrgb, &[Bgra8Unorm]),
+            (Bgra8Unorm, vec![Bgra8UnormSrgb])
+        );
     }
 }

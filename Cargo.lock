@@ -1126,8 +1126,20 @@ dependencies = [
 name = "floorlight-web"
 version = "0.1.0"
 dependencies = [
+ "egui",
+ "egui-winit",
  "floorlight-core",
+ "floorlight-house",
  "floorlight-protocol",
+ "floorlight-render",
+ "floorlight-ui",
+ "js-sys",
+ "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+ "winit",
 ]
 
 [[package]]

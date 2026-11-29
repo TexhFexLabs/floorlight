@@ -176,3 +176,18 @@ Rejected: `rcgen` with its default `aws_lc_rs` backend (see addendum 3); generat
 P3.1.6 (same PR): `zip` (addendum 7, pinned `=9.9.0`) also becomes a direct dependency of `floorlight-app`, with the same single feature `deflate-flate2-zlib-rs`, to read `.floorlight` bundles in `floorlight import`. Nothing new enters `Cargo.lock`. Entry names go through `ZipFile::enclosed_name`, so a `../` entry refuses the whole bundle (zip slip). The hub lock (`hub/lock`) uses `std::fs::File::try_lock` (stable since Rust 1.89), so no `fs2`/`fd-lock` crate is needed.
 
 P3.2.1 (WP3.2 PR): the client role's hub link makes `tokio-tungstenite` (`handshake`), `tokio-rustls`, `rustls` and `futures-util` direct dependencies of `floorlight-app`, with the same pins and features as above. All were already in its tree through `floorlight-ha` and `floorlight-hub`; nothing new enters `Cargo.lock`.
+
+## Addendum 11 (2026-11-29, P3.3.1) [C]
+Decided by Claude on the owner's delegation. The browser client runs the shell shared with the native binary (`floorlight_ui::app`). Every crate below was already in `Cargo.lock` through `winit` and `wgpu`; nothing new enters the lock file.
+
+| Crate | Used by | Why | Features |
+|---|---|---|---|
+| `wasm-bindgen` 0.2 (pinned `=0.2.130`) | `floorlight-web` (wasm32 only) | the `start(canvas_id)` entry called from `index.html` | `std` |
+| `wasm-bindgen-futures` 0.4 (pinned `=0.4.80`) | `floorlight-web` (wasm32 only) | runs the async adapter and device request (`spawn_local`) | `std` |
+| `web-sys` 0.3 (pinned `=0.3.107`) | `floorlight-web` (wasm32 only) | canvas lookup, `performance.now()` (the injected clock), the query string, the console | `std`, `console`, `Document`, `Element`, `HtmlCanvasElement`, `Location`, `Navigator`, `Performance`, `Window` |
+| `js-sys` 0.3 (pinned `=0.3.107`) | `floorlight-web` (wasm32 only) | `Date.now()` for wall-clock time | `std` |
+| `wgpu` (already pinned) | `floorlight-render`, wasm32 target only | WebGPU first, WebGL2 as the fallback | `webgpu`, `webgl` |
+
+New internal edges: `floorlight-ui` uses `wgpu` and `egui-wgpu` (the shell owns the surface and the 2D pass) and, behind its new `winit` feature, `winit` (the window-event mapping both hosts share). All three were already pinned and in the tree. `floorlight-ui` stays wasm32-clean; CI checks it with and without `winit`.
+
+Rejected: `console_error_panic_hook` (a three-line `std::panic::set_hook` does the same), `eframe` (a second app framework next to the shared shell), `web-time` (the shell's clock is injected as `now_ms`; winit's `ControlFlow::wait_duration` avoids constructing an `Instant` on the web).

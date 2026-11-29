@@ -1,6 +1,6 @@
 [package]
 name = "floorlight-web"
-description = "WebAssembly client entry point (phase 3)."
+description = "WebAssembly client: the shared shell in the browser (phase 3)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,6 +14,31 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 floorlight-core.workspace = true
 floorlight-protocol.workspace = true
+floorlight-house.workspace = true
+tracing = { workspace = true, features = ["std"] }
+
+# The browser host itself only builds for wasm32; natively the crate is the testable parts.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+floorlight-render.workspace = true
+floorlight-ui = { workspace = true, features = ["winit"] }
+egui.workspace = true
+egui-winit.workspace = true
+wgpu.workspace = true
+winit = { workspace = true, features = ["rwh_06"] }
+wasm-bindgen = { workspace = true, features = ["std"] }
+wasm-bindgen-futures = { workspace = true, features = ["std"] }
+js-sys = { workspace = true, features = ["std"] }
+web-sys = { workspace = true, features = [
+  "std",
+  "console",
+  "Document",
+  "Element",
+  "HtmlCanvasElement",
+  "Location",
+  "Navigator",
+  "Performance",
+  "Window",
+] }
 
 [lints]
 workspace = true
