@@ -31,6 +31,8 @@ Legend: see [phase 1](phase-1-foundation.md). The step-level plan is written whe
   - A restore UI lists backups by date and type, and restoring first creates a backup of the current state.
 - **Deps:** P2.2.8
 
+Owner feedback (2026-11-29) for P6.1.1: the settings show plainly which role this app has (standalone, hub, hub+app, client) and, for a client, which hub it is connected to and whether that hub is reachable and up to date. User themes can be imported from the settings (phase 5 review M5).
+
 ## WP6.2 Authentication · branch `wp/6.2-auth`
 
 ### P6.2.1 HA login flow · M
@@ -77,6 +79,22 @@ Legend: see [phase 1](phase-1-foundation.md). The step-level plan is written whe
   - The language follows the system locale and can be overridden in settings.
   - 👤 The owner proofreads the German.
 - **Deps:** P6.1.1
+
+## WP6.6 UI and design pass · branch `wp/6.6-design`
+
+Owner feedback after phase 5 (2026-11-29): the app works, but it must look and feel finished, natively and in the browser.
+
+### P6.6.1 Design system and panels · M · 👤
+- **Accept:** one egui style for both themes (spacing, type scale, corner radius, colours from the theme files); the device detail panel (long press), the overlay cards and the hub/settings windows redesigned on it; screenshots of every panel at 800×480 and 1920×1080 in both themes; 👤 design review.
+- **Deps:** P5.3.1
+
+### P6.6.2 Object and device lists · M · 👤
+- **Accept:** a searchable list of the house's objects and of the HA devices/entities (left/right side panels), selecting an object focuses it in 3D and opens its panel; entity picking from the list in the editor.
+- **Deps:** P6.6.1, P5.F.5
+
+### P6.6.3 Pairing by QR code · S · 👤
+- **Accept:** the admin "issue code" view also shows a QR code that opens the hub's pairing page with the code filled in (URL with the code, never a token); scanning on the phone pairs it. New dependency only with an ADR 0031 addendum (a small QR encoder, or a hand-written one).
+- **Deps:** P3.1.2
 
 ## WP6.5 Release · branch `wp/6.5-release`
 

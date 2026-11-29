@@ -400,7 +400,6 @@ impl Io {
         self.rebind_history();
     }
 
-    /// Sends the next recorder batch, if one may go now (P4.4.2).
     /// Loads the built-in and user themes (`<config>/themes/*.toml` next to `hub.toml`)
     /// and sends the spec for the current hub settings to every session (P5.3.1). A
     /// broken theme only logs a warning.
@@ -433,6 +432,7 @@ impl Io {
         }
     }
 
+    /// Sends the next recorder batch, if one may go now (P4.4.2).
     fn request_history(&mut self, now_ms: u64) {
         if let Some((req, entities, start, end)) = self.history.next_request(now_ms) {
             self.ha.handle(

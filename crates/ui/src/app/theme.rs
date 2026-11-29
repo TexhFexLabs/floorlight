@@ -20,6 +20,18 @@ fn color(c: [f32; 4]) -> egui::Color32 {
     egui::Rgba::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]).into()
 }
 
+/// Pins egui to the theme's mode and sets its visuals there, so the OS switching between
+/// light and dark (macOS/iOS at sunset) does not swap in egui's default style (review I1).
+pub fn apply(ctx: &egui::Context, p: &ThemePalette) {
+    let theme = if p.dark {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    };
+    ctx.set_theme(theme);
+    ctx.set_visuals_of(theme, visuals(p));
+}
+
 /// egui visuals for a theme: egui's dark or light base with the theme's panel, text,
 /// accent and warning colours.
 pub fn visuals(p: &ThemePalette) -> egui::Visuals {
@@ -64,7 +76,16 @@ pub(crate) mod tests {
             mode,
             dark: palette("D", true),
             light: palette("L", false),
-            available: vec!["D".into(), "L".into()],
+            available: vec![
+                floorlight_protocol::theme::ThemeEntry {
+                    name: "D".into(),
+                    dark: true,
+                },
+                floorlight_protocol::theme::ThemeEntry {
+                    name: "L".into(),
+                    dark: false,
+                },
+            ],
         }
     }
 
@@ -94,6 +115,25 @@ pub(crate) mod tests {
             &*active_palette(&spec(ThemeMode::Light), sun(false)).name,
             "L"
         );
+    }
+
+    /// Review I1: the OS switching light/dark must not take the theme's colours away.
+    #[test]
+    fn apply_pins_egui_to_the_theme() {
+        let s = spec(ThemeMode::Auto);
+        let ctx = egui::Context::default();
+        for (p, before, after) in [
+            (&s.light, egui::Theme::Light, egui::Theme::Dark),
+            (&s.dark, egui::Theme::Dark, egui::Theme::Light),
+        ] {
+            // applied while the OS matched, then the OS switches at sunset
+            ctx.options_mut(|o| o.fallback_theme = before);
+            apply(&ctx, p);
+            ctx.options_mut(|o| o.fallback_theme = after);
+            let v = ctx.global_style().visuals.clone();
+            assert_eq!(v.dark_mode, p.dark);
+            assert_eq!(v.panel_fill, color(p.panel));
+        }
     }
 
     #[test]

@@ -22,6 +22,8 @@
 
 **Execution mode (owner decision):** one Claude session implements the to-dos itself, without a reviewer per task, and is tuned for throughput: 👤 checkpoints and questions are handled asynchronously through PRs, and the session does not wait for CI. After **each completed phase**, a fresh agent reviews the whole phase (mode B of the single prompt in MASTER-PROMPT.md). Findings are fixed before the next phase starts.
 
+**Owner feedback 2026-11-29:** WP5.F (bugs found in the owner's test) comes before phase 6; its step-level plan is part of the phase 6 step plan (mode C). UI/design wishes are WP6.6 and P6.1.1.
+
 **Approved step-level plans:** phase 1 (2026-11-28), phase 2 (2026-11-28), phase 3 (2026-11-29, Q1: option A), phase 4 (2026-11-29, Q1: A, Q2: A), phase 5 (2026-11-29, Q1–Q3: A).
 
 **Owner delegation (2026-11-28):** Claude decides open technical questions (choosing the recommended option and recording it in an ADR addendum or a superseding ADR) and merges PRs itself when CI is green and the stack is clean. The owner still runs the 👤 checkpoints.
@@ -170,6 +172,11 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P5.2.2 | Shadow map | L | 👤 🧪 |
 | ☑ | P5.3.1 | Theme files, dark/light, auto switch | M | 👤 |
 | ☑ | P5.3.2 | Quality presets | S |  |
+| ☐ | P5.F.1 | Debug HUD and climate display overlap (owner feedback) | S |  |
+| ☐ | P5.F.2 | Sensor objects show their value (badge, sparkline) | M |  |
+| ☐ | P5.F.3 | Heatmap shows nothing | S |  |
+| ☐ | P5.F.4 | Slider drags orbit the camera | S |  |
+| ☐ | P5.F.5 | Empty side lists | S |  |
 
 ### [Phase 6 – V1 completion](phase-6-v1-completion.md)
 
@@ -183,6 +190,9 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☐ | P6.3.1 | On-screen keyboard | M | 👤 |
 | ☐ | P6.3.2 | Kiosk mode and power behaviour | M | 👤 🧪 |
 | ☐ | P6.4.1 | Complete German and English | M | 👤 |
+| ☐ | P6.6.1 | Design system and panels | M | 👤 |
+| ☐ | P6.6.2 | Object and device lists | M | 👤 |
+| ☐ | P6.6.3 | Pairing by QR code | S | 👤 |
 | ☐ | P6.5.1 | V1 budget verification | M | 👤 🧪 |
 | ☐ | P6.5.2 | Documentation | M |  |
 | ☐ | P6.5.3 | Release 1.0.0 and going public | S | 👤 |

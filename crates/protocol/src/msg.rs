@@ -467,7 +467,10 @@ mod tests {
                 mode: crate::theme::ThemeMode::Auto,
                 dark: palette("Blueprint dark", true),
                 light: palette("Blueprint light", false),
-                available: vec!["Blueprint dark".into(), "Blueprint light".into()],
+                available: vec![crate::theme::ThemeEntry {
+                    name: "Blueprint dark".into(),
+                    dark: true,
+                }],
             })),
             ServerMsg::Hello {
                 version: PROTOCOL_VERSION,

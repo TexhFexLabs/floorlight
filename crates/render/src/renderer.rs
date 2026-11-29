@@ -339,7 +339,9 @@ impl ShadowPass {
 
     /// Whether this frame renders the map.
     fn due(&self) -> bool {
-        self.dirty && self.day && self.sun.is_some()
+        // `day` starts at −0.833° apparent elevation; below 0 the light would come from
+        // below the floor (review N1)
+        self.dirty && self.day && self.sun.is_some_and(|d| d.z > 0.0)
     }
 }
 
@@ -1434,7 +1436,14 @@ impl Renderer {
     pub fn set_house(&mut self, gpu: &GpuContext, geo: &HouseGeometry, objects: &SceneObjects) {
         self.chunks = make_chunks(gpu, &scene_mesh(geo));
         self.shadow.ceiling = make_chunks(gpu, &shadow_only_mesh(geo));
-        self.shadow.bounds = shadow_bounds(geo);
+        // objects outside the walls cast too (review N2)
+        self.shadow.bounds = match crate::scene::instance_bounds(&objects.instances) {
+            Some((lo, hi)) => {
+                let (a, b) = shadow_bounds(geo);
+                (a.min(lo), b.max(hi))
+            }
+            None => shadow_bounds(geo),
+        };
         self.shadow.dirty = true;
         self.shadow.write_light(gpu);
         self.slot_layout = crate::slots::SlotLayout::of(geo);

@@ -57,7 +57,14 @@ pub struct ThemeSpec {
     pub mode: ThemeMode,
     pub dark: ThemePalette,
     pub light: ThemePalette,
-    pub available: Vec<Box<str>>,
+    pub available: Vec<ThemeEntry>,
+}
+
+/// A theme an admin can pick, with its base (the dark picker lists only dark themes).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct ThemeEntry {
+    pub name: Box<str>,
+    pub dark: bool,
 }
 
 #[cfg(test)]

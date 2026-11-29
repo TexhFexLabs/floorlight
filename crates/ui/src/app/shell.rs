@@ -1380,7 +1380,7 @@ impl Shell {
     fn apply_theme(&mut self, theme: &floorlight_protocol::theme::ThemePalette) {
         tracing::info!(theme = %theme.name, "theme");
         self.palette = Palette::from(theme);
-        self.egui_ctx.set_visuals(super::theme::visuals(theme));
+        super::theme::apply(&self.egui_ctx, theme);
         let objects = self.bind_scene();
         if let Some(g) = &mut self.gfx {
             g.renderer.set_palette(&g.gpu, self.palette);

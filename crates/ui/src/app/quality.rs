@@ -1,5 +1,5 @@
-//! Auto quality (P5.3.2, Q3: A): one level down after 3 s of interaction frames whose
-//! frame time exceeds the Pi orbit budget; never back up within a session.
+//! Auto quality (P5.3.2, Q3: A): one level down when the p95 of a 3 s window of
+//! interaction frames exceeds the Pi orbit budget; never back up within a session.
 
 use floorlight_render::Quality;
 
@@ -7,8 +7,10 @@ use floorlight_render::Quality;
 #[derive(Clone, Debug)]
 pub struct AutoQuality {
     level: Quality,
-    /// Start of the current run of slow interaction frames (ms).
-    slow_since: Option<u64>,
+    /// Start of the current window of interaction frames (ms).
+    window_start: Option<u64>,
+    frames: u32,
+    slow: u32,
 }
 
 impl AutoQuality {
@@ -20,7 +22,9 @@ impl AutoQuality {
     pub fn new(start: Quality) -> Self {
         Self {
             level: start,
-            slow_since: None,
+            window_start: None,
+            frames: 0,
+            slow: 0,
         }
     }
 
@@ -30,21 +34,26 @@ impl AutoQuality {
 
     /// One drawn frame. `Some(level)`: switch to that level now. Frames while nothing is
     /// being moved by the user do not count and do not reset the window.
+    /// Allocation-free: three counters per window.
     pub fn on_frame(&mut self, now_ms: u64, frame_ms: f32, interacting: bool) -> Option<Quality> {
         if !interacting || self.level == Quality::Low {
             return None;
         }
-        if frame_ms <= Self::THRESHOLD_MS {
-            self.slow_since = None;
+        let start = *self.window_start.get_or_insert(now_ms);
+        self.frames += 1;
+        self.slow += u32::from(frame_ms > Self::THRESHOLD_MS);
+        if now_ms.saturating_sub(start) < Self::WINDOW_MS {
             return None;
         }
-        let since = *self.slow_since.get_or_insert(now_ms);
-        if now_ms.saturating_sub(since) < Self::WINDOW_MS {
-            return None;
-        }
-        self.level = self.level.step_down();
-        self.slow_since = None;
-        Some(self.level)
+        // p95 over the threshold ⇔ more than 5 % of the window's frames are slow
+        let step = self.slow * 20 > self.frames;
+        self.window_start = None;
+        self.frames = 0;
+        self.slow = 0;
+        step.then(|| {
+            self.level = self.level.step_down();
+            self.level
+        })
     }
 }
 
@@ -81,11 +90,29 @@ mod tests {
         for t in (0..10_000).step_by(20) {
             assert_eq!(q.on_frame(t, 80.0, false), None, "not interacting");
         }
+        // a slow burst shorter than the window decides nothing yet
         let mut t = 10_000;
         assert!(run(&mut q, &mut t, 2_900, 40.0).is_empty());
-        assert_eq!(q.on_frame(t, 10.0, true), None, "one fast frame resets");
-        assert!(run(&mut q, &mut t, 2_900, 40.0).is_empty());
         assert_eq!(q.level(), Quality::High);
+    }
+
+    /// Review M1: "p95 over 3 s", not "every frame over 3 s": alternating 20 ms and 45 ms
+    /// frames have a p95 of 45 ms and step down.
+    #[test]
+    fn uneven_frames_step_down_by_p95() {
+        let mut q = AutoQuality::new(Quality::High);
+        let mut steps = Vec::new();
+        for (i, t) in (0..3_100u64).step_by(20).enumerate() {
+            let ms = if i % 2 == 0 { 20.0 } else { 45.0 };
+            steps.extend(q.on_frame(t, ms, true));
+        }
+        assert_eq!(steps, [Quality::Medium]);
+        // 3 % slow frames: p95 is fast, no step
+        let mut q = AutoQuality::new(Quality::High);
+        for (i, t) in (0..9_000u64).step_by(20).enumerate() {
+            let ms = if i % 33 == 0 { 80.0 } else { 20.0 };
+            assert_eq!(q.on_frame(t, ms, true), None);
+        }
     }
 
     #[test]

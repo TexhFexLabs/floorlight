@@ -123,6 +123,30 @@ fn builtin(dark: bool) -> ThemePalette {
         .expect("the built-in themes parse")
 }
 
+/// Reads a regular file of at most [`THEME_MAX_BYTES`] (review M4): special files (a
+/// FIFO, `/dev/zero` behind a symlink, a directory) are refused before reading, and the
+/// read itself is bounded, so a file that grows meanwhile cannot make it unbounded.
+fn read_bounded(path: &Path) -> Result<String, String> {
+    use std::io::Read;
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("not a regular file; skipped".into());
+    }
+    if meta.len() > THEME_MAX_BYTES {
+        return Err("larger than 64 KiB; skipped".into());
+    }
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .map_err(|e| e.to_string())?
+        .take(THEME_MAX_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(|e| e.to_string())?;
+    if text.len() as u64 > THEME_MAX_BYTES {
+        return Err("larger than 64 KiB; skipped".into());
+    }
+    Ok(text)
+}
+
 /// Every theme the core host knows: the two built-ins first, then user themes by file
 /// name.
 #[derive(Clone, Debug)]
@@ -155,18 +179,7 @@ impl ThemeLibrary {
         files.sort();
         for path in files {
             let file = path.file_name().unwrap_or_default().to_string_lossy();
-            match std::fs::metadata(&path) {
-                Ok(m) if m.len() > THEME_MAX_BYTES => {
-                    warnings.push(format!("{file}: larger than 64 KiB; skipped"));
-                    continue;
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    warnings.push(format!("{file}: {e}"));
-                    continue;
-                }
-            }
-            let text = match std::fs::read_to_string(&path) {
+            let text = match read_bounded(&path) {
                 Ok(t) => t,
                 Err(e) => {
                     warnings.push(format!("{file}: {e}"));
@@ -213,7 +226,14 @@ impl ThemeLibrary {
             mode: ThemeMode::parse(settings.theme.as_deref()),
             dark: self.by_name(settings.theme_dark.as_deref(), true, &mut warnings),
             light: self.by_name(settings.theme_light.as_deref(), false, &mut warnings),
-            available: self.themes.iter().map(|t| t.name.clone()).collect(),
+            available: self
+                .themes
+                .iter()
+                .map(|t| floorlight_protocol::theme::ThemeEntry {
+                    name: t.name.clone(),
+                    dark: t.dark,
+                })
+                .collect(),
         };
         (spec, warnings)
     }
@@ -304,6 +324,22 @@ mod tests {
         assert_eq!(lib.themes.len(), 2);
     }
 
+    /// Review M4: a symlink to something that is not a regular file is refused.
+    #[cfg(unix)]
+    #[test]
+    fn special_files_are_skipped() {
+        let dir = tempdir();
+        std::os::unix::fs::symlink("/dev/zero", dir.join("zero.toml")).unwrap();
+        std::fs::create_dir(dir.join("adir.toml")).unwrap();
+        let (lib, w) = ThemeLibrary::load(Some(&dir));
+        assert_eq!(lib.themes.len(), 2);
+        assert!(
+            w.iter()
+                .any(|w| w.contains("zero.toml") && w.contains("regular")),
+            "{w:?}"
+        );
+    }
+
     #[test]
     fn builtin_wins_name_clash() {
         let dir = tempdir();
@@ -343,6 +379,10 @@ mod tests {
         assert_eq!(spec.mode, ThemeMode::Auto);
         assert!(w.is_empty());
         assert_eq!(spec.available.len(), 2);
+        assert!(
+            spec.available[0].dark && !spec.available[1].dark,
+            "review N5"
+        );
         s.theme = Some("light".into());
         s.theme_dark = Some("nope".into());
         let (spec, w) = lib.spec(&s);
