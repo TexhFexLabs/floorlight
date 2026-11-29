@@ -147,6 +147,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `idle-live` bench and a report-only `tap_to_confirmed_p95_ms` (P4.1.2); room labels and
   climate badges with temperature, humidity, CO₂ and further values, edited in a new room
   form (P4.1.3); a per-floor heatmap of temperature, humidity or CO₂ with a legend (P4.1.4).
+- Phase 4, media (WP4.2): media players glow while playing, a tap plays or pauses, and the
+  panel has artwork, title, artist, transport, volume and source controls; a media card
+  overlay with artwork, play/pause and volume. Artwork is fetched by the core host (`ureq`,
+  HA token only for HA-relative URLs, 256² RGBA, LRU 16) and sent to clients, which never
+  see the HA URL or token (P4.2.1). Sonos groups join and unjoin from the panel and show on
+  every member's card (P4.2.2). An Apple TV remote pad uses the assigned or sibling
+  `remote.*` entity (P4.2.3).
 
 ### Fixed
 

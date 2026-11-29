@@ -40,6 +40,9 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P2.2.9 | [#19](https://github.com/TexhFexLabs/floorlight/pull/19) | Touch editor with PIN (mouse emulation only; not verified on touch hardware) | 2026-11-28 |
 | P3.3.4 | WP3.3 PR | Phone over HTTPS (WebGPU, orbit p95 ≤ 33 ms with `?stats=1`), plain HTTP (WebGL2), toggle seen next frame, editor text input, Safari 26+ and Firefox desktop; numbers into `docs/perf/phase-3-web.md` | 2026-11-29 |
 | P4.1.4 | WP4.1 PR | Heatmap look on the Mac against the real HA: temperature, humidity, CO₂ on Blueprint dark, legend, neutral rooms without sensors; tint strength 0.55 and ramp OK? Screenshots | 2026-11-29 |
+| P4.2.1 | WP4.2 PR | Media cards with the real Apple TV, TV and Sonos (Mac standalone and iPhone via the hub): title, artist, artwork, play/pause and volume on the card, previous/next/source in the panel | 2026-11-29 |
+| P4.2.2 | WP4.2 PR | Group two or more real Sonos players from the panel, check the mark on every card, ungroup one; report timing | 2026-11-29 |
+| P4.2.3 | WP4.2 PR | Real Apple TV: d-pad, select, menu, home, play/pause from the panel; which entity ids HA uses if the remote is not found | 2026-11-29 |
 
 ## Owner checkpoints (when you are needed)
 
@@ -143,9 +146,9 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P4.1.2 | Redraw policy under live traffic | M | 🧪 |
 | ☑ | P4.1.3 | Room labels and climate badges | S |  |
 | ☑ | P4.1.4 | Heatmap | M | 👤 |
-| ☐ | P4.2.1 | Media card | M | 👤 |
-| ☐ | P4.2.2 | Sonos groups | S | 👤 |
-| ☐ | P4.2.3 | Apple TV remote | S | 👤 |
+| ☑ | P4.2.1 | Media card | M | 👤 |
+| ☑ | P4.2.2 | Sonos groups | S | 👤 |
+| ☑ | P4.2.3 | Apple TV remote | S | 👤 |
 | ☐ | P4.3.1 | Station widget | M |  |
 | ☐ | P4.3.2 | HydroNode profile | M | 👤 |
 | ☐ | P4.4.1 | DataSource trait, HA source and history buffers | M |  |
