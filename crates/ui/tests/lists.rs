@@ -1,0 +1,183 @@
+//! Side lists are never empty without a reason (phase 6 plan, Task 5.F.5).
+
+mod common;
+
+use common::*;
+use floorlight_protocol::ServerMsg;
+use floorlight_ui::lists::object_rows;
+
+#[test]
+fn unknown_entity_panel_is_not_blank() {
+    // the lamp's entity is not in the snapshot
+    let (mut shell, _s, mut host) = shell_with(minimal_house(), (1920, 1080), vec![], "en");
+    shell.ui.panel = Some(floorlight_ui::DetailPanel::new("lamp1".into()));
+    settle(&mut shell, &mut host);
+    let out = shell.ui_pass_for_test(64, &mut host);
+    let t = texts(&out);
+    assert!(t.iter().any(|t| t.contains("light.demo")), "{t:?}");
+    assert!(t.iter().any(|t| t.contains("not available")), "{t:?}");
+}
+
+#[test]
+fn refused_entity_list_is_explained() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1920, 1080), vec![], "en");
+    server
+        .send(ServerMsg::Refused {
+            what: "list-entities".into(),
+        })
+        .unwrap();
+    shell.wake(10, &mut host);
+    assert!(shell.state.entities_refused());
+}
+
+#[test]
+fn object_list_shows_every_object() {
+    let house = minimal_house();
+    let r = floorlight_core::Replica::new();
+    let rows = object_rows(&house, &r, "");
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter().any(|r| r.name == "light.demo"),
+        "{:?}",
+        rows.iter().map(|r| r.name.to_string()).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn object_list_filters_case_insensitively() {
+    let house = minimal_house();
+    let r = floorlight_core::Replica::new();
+    assert_eq!(object_rows(&house, &r, "LIGHT").len(), 1);
+    assert_eq!(
+        object_rows(&house, &r, "living").len(),
+        2,
+        "room name matches"
+    );
+    assert_eq!(object_rows(&house, &r, "zzz").len(), 0);
+}
+
+#[test]
+fn friendly_name_is_the_row_name() {
+    let house = minimal_house();
+    let mut r = floorlight_core::Replica::new();
+    r.apply(
+        &ServerMsg::Snapshot {
+            entities: vec![(
+                eref("light.demo"),
+                state("on", &[("friendly_name", "Floor lamp")]),
+            )],
+        },
+        0,
+    );
+    let rows = object_rows(&house, &r, "floor lamp");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "Floor lamp");
+}
+
+#[test]
+fn selecting_a_row_focuses_and_opens() {
+    let (mut shell, _s, mut host) = shell_with(minimal_house(), (1920, 1080), vec![], "en");
+    shell.ui.objects.open = true;
+    settle(&mut shell, &mut host);
+    let before = shell.state.camera.pose().target;
+    let row = area_or_widget_rect(&shell, "lamp1");
+    click(&mut shell, &mut host, row.center(), 64);
+    assert_eq!(
+        shell.ui.panel.as_ref().map(|p| p.object.as_str()),
+        Some("lamp1")
+    );
+    for t in 0..40 {
+        shell.ui_pass_for_test(100 + t * 16, &mut host);
+        shell.timer(100 + t * 16, &mut host);
+    }
+    let after = shell.state.camera.pose().target;
+    assert!(
+        after.distance(glam::Vec3::new(4.2, 3.2, 0.8))
+            < before.distance(glam::Vec3::new(4.2, 3.2, 0.8)),
+        "{before:?} → {after:?}"
+    );
+}
+
+#[test]
+fn empty_house_shows_hint() {
+    let mut house = minimal_house();
+    house.floors[0].objects.clear();
+    let (mut shell, _s, mut host) = shell_with(house, (1920, 1080), vec![], "en");
+    shell.ui.objects.open = true;
+    settle(&mut shell, &mut host);
+    let out = shell.ui_pass_for_test(64, &mut host);
+    assert!(
+        texts(&out).iter().any(|t| t.contains("No objects")),
+        "{:?}",
+        texts(&out)
+    );
+}
+
+/// The rect of the object list row of `id` (stored by the list for tests and focus).
+fn area_or_widget_rect(shell: &floorlight_ui::app::shell::Shell, id: &str) -> egui::Rect {
+    shell
+        .ui
+        .objects
+        .row_rect(id)
+        .unwrap_or_else(|| panic!("no row for {id}"))
+}
+
+fn run_once(f: impl FnMut(&egui::Context)) -> egui::FullOutput {
+    let ctx = egui::Context::default();
+    let mut f = f;
+    let mut out = egui::FullOutput::default();
+    for _ in 0..2 {
+        out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                ..Default::default()
+            },
+            |ui| f(ui.ctx()),
+        );
+        out.textures_delta.clear();
+    }
+    out
+}
+
+#[test]
+fn picker_shows_admin_only_hint() {
+    let house = minimal_house();
+    let mut e = floorlight_ui::editor::Editor::new(&house, glam::Vec2::new(1280.0, 800.0));
+    e.open_picker(
+        "eg".into(),
+        floorlight_house::edit::EntityTarget::Object("lamp1".into()),
+        floorlight_ui::editor::picker::Target::Object(floorlight_house::ObjectKind::Box),
+    );
+    let i18n = floorlight_ui::I18n::new("en");
+    let out = run_once(|ctx| e.show_picker(ctx, &i18n, None, true));
+    assert!(
+        texts(&out)
+            .iter()
+            .any(|t| t.contains("Only an admin device")),
+        "{:?}",
+        texts(&out)
+    );
+}
+
+#[test]
+fn device_combo_falls_back_to_entities() {
+    use floorlight_protocol::EntityInfo;
+    let info = |id: &str| EntityInfo {
+        id: eref(id),
+        name: id.into(),
+        device: None,
+        device_id: None,
+    };
+    let list = vec![
+        info("sensor.zima_processor_use"),
+        info("sensor.zima_memory_use_percent"),
+        info("sensor.nas_cpu"),
+    ];
+    let g = floorlight_ui::dashboard::setup::group_devices(&list);
+    assert_eq!(g.len(), 2, "{:?}", g.keys().collect::<Vec<_>>());
+    let zima = g.values().find(|(n, _)| n == "zima").expect("zima group");
+    assert_eq!(zima.1.len(), 2);
+}

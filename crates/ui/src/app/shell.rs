@@ -107,6 +107,10 @@ pub struct UiState {
     pub hud: DebugHud,
     /// Places the screen furniture (phase 6 plan, Task 5.F.1).
     pub chrome: crate::chrome::Chrome,
+    /// The object list on the left (P5.F.5).
+    pub objects: crate::lists::ObjectList,
+    /// What the object list asked for this frame.
+    pub list_action: Option<crate::lists::ListAction>,
     /// The root UI's rect left free by panels in the last frame (the 3D view's part).
     pub egui_free_rect: Option<egui::Rect>,
     pub stats: FrameStats,
@@ -148,6 +152,8 @@ impl UiState {
             view_save_done: None,
             hud: DebugHud::default(),
             chrome: crate::chrome::Chrome::default(),
+            objects: crate::lists::ObjectList::default(),
+            list_action: None,
             egui_free_rect: None,
             stats: FrameStats::new(),
             stats_window: None,
@@ -764,6 +770,11 @@ impl Shell {
         }
         self.state
             .panel_shown(self.ui.panel.as_ref().map(|p| &p.object));
+        if let Some(crate::lists::ListAction::Focus(id)) = self.ui.list_action.take() {
+            self.state.focus_object(&self.scene.house, &id);
+            self.ui.panel = Some(crate::DetailPanel::new(id));
+            self.request_redraw();
+        }
         self.request_panel_history();
         let pending: Vec<_> = self
             .editor
@@ -2208,6 +2219,18 @@ fn build_ui(
                     replica: Some(&app.replica),
                     object_remote: remote.as_ref(),
                 });
+            panel.missing = target
+                .is_none()
+                .then(|| {
+                    house
+                        .floors
+                        .iter()
+                        .flat_map(|f| &f.objects)
+                        .find(|o| o.id == panel.object)
+                        .and_then(|o| o.entity.as_ref())
+                        .map(|e| e.0.to_string())
+                })
+                .flatten();
             panel_out = Some(panel.show(
                 root,
                 PanelLayout::for_size(size.x, size.y),
@@ -2216,6 +2239,13 @@ fn build_ui(
                 now_ms,
                 connection == ConnectionState::Connected,
             ));
+        }
+        // the object list (viewer only; P5.F.5)
+        if editor.is_none()
+            && !ui.dashboard.is_open()
+            && let Some(a) = ui.objects.show(root, &ui.i18n, house, &app.replica)
+        {
+            ui.list_action = Some(a);
         }
         ui.egui_free_rect = Some(root.available_rect_before_wrap());
         ui.chrome.begin(root.available_rect_before_wrap());
@@ -2292,7 +2322,7 @@ fn build_ui(
             e.show_floors(root.ctx(), &ui.i18n, house);
             e.show_library(root.ctx(), &ui.i18n);
             e.show_object_form(root.ctx(), &ui.i18n, house, app.replica.dashboards());
-            e.show_picker(root.ctx(), &ui.i18n, app.entities());
+            e.show_picker(root.ctx(), &ui.i18n, app.entities(), app.entities_refused());
             if let Some(Some(i)) = floor_switcher(
                 root.ctx(),
                 &mut ui.chrome,
@@ -2334,6 +2364,19 @@ fn build_ui(
                 );
                 if let Some(v) = prefs.heatmap {
                     crate::heat::legend(root.ctx(), &mut ui.chrome, &ui.i18n, v, heat_sources);
+                }
+                if !ui.objects.open {
+                    let label = ui.i18n.t("list-button");
+                    ui.chrome.show(
+                        root.ctx(),
+                        crate::chrome::Slot::TopLeft,
+                        "list-button",
+                        |area| {
+                            if area.button(label.as_ref()).clicked() {
+                                ui.objects.open = true;
+                            }
+                        },
+                    );
                 }
                 ui.view_choice = views_menu(root.ctx(), &mut ui.chrome, &ui.i18n, house);
                 if viewer_import_allowed(ui.touch_editor) {

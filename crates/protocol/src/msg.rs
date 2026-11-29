@@ -248,6 +248,12 @@ pub enum ServerMsg {
     /// The themes (P5.3.1): after `Dashboards` on hello and to every session when an admin
     /// changes them.
     Theme(Box<crate::theme::ThemeSpec>),
+    /// The session's role may not send this request (phase 6 plan, Task 5.F.5): the
+    /// request's stable name (`"list-entities"`, …), so the client can say why nothing
+    /// arrives. Commands keep their `CommandResult` with code `forbidden`.
+    Refused {
+        what: Box<str>,
+    },
 }
 
 /// Where the sun stands (P5.2.1): azimuth clockwise from geographic north, elevation above

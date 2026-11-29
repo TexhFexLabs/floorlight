@@ -267,6 +267,25 @@ fn viewer_cannot_command() {
     );
 }
 
+/// Phase 6 plan, Task 5.F.5: a refused admin-only request is answered, so the client can
+/// say why its list stays empty instead of "loading" forever.
+#[test]
+fn non_admin_list_entities_is_refused() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let (v, q) = remote(&mut f, &mut core, Role::Viewer, 16);
+    q.drain();
+    assert_eq!(
+        f.on_client(&mut core, v, ClientMsg::ListEntities { req: 7 }),
+        None
+    );
+    let got = q.drain();
+    assert!(
+        matches!(&got[..], [ServerMsg::Refused { what }] if &**what == "list-entities"),
+        "{got:?}"
+    );
+}
+
 #[test]
 fn controller_cannot_list_entities_or_save() {
     let mut core = connected_core();
@@ -479,6 +498,10 @@ fn house_saves_are_routed_and_broadcast() {
     assert_eq!(
         qb.drain(),
         [
+            // the viewer's refused save is answered (P5.F.5)
+            ServerMsg::Refused {
+                what: "save-house".into()
+            },
             ServerMsg::HouseRevision { rev: 2 },
             ServerMsg::House {
                 rev: 2,

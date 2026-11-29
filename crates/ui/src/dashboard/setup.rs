@@ -65,6 +65,9 @@ impl DashboardSetup {
                 // Add server from HA device
                 let all_entities = entities.map(|(_, l)| l).unwrap_or(&[]);
                 let devices = group_devices(all_entities);
+                if entities.is_some_and(|(s, _)| s == ListSource::States) {
+                    ui.weak(i18n.t("list-no-devices"));
+                }
                 ui.horizontal(|ui| {
                     ui.label(i18n.t("dash-setup-add-device"));
                     let selected_label = self
@@ -265,8 +268,25 @@ fn threshold_input(ui: &mut egui::Ui, label: &str, value: &mut Option<f32>) {
     }
 }
 
-fn group_devices(entities: &[EntityInfo]) -> BTreeMap<String, (String, Vec<EntityInfo>)> {
+/// The entities by HA device. Without a device registry (the state-list fallback, the web
+/// demo) entities are grouped by the first word of their object id
+/// (`sensor.zima_processor_use` → `zima`), so the device combo is never empty (P5.F.5).
+pub fn group_devices(entities: &[EntityInfo]) -> BTreeMap<String, (String, Vec<EntityInfo>)> {
     let mut map: BTreeMap<String, (String, Vec<EntityInfo>)> = BTreeMap::new();
+    if entities.iter().all(|e| e.device_id.is_none()) {
+        for e in entities {
+            let object = e.id.id.as_str().split_once('.').map_or("", |(_, o)| o);
+            let prefix = object.split('_').next().unwrap_or(object);
+            if prefix.is_empty() {
+                continue;
+            }
+            map.entry(format!("prefix:{prefix}"))
+                .or_insert_with(|| (prefix.to_owned(), Vec::new()))
+                .1
+                .push(e.clone());
+        }
+        return map;
+    }
     for e in entities {
         let Some(dev_id) = &e.device_id else {
             continue;

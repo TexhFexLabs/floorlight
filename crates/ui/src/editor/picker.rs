@@ -116,6 +116,7 @@ impl super::Editor {
         ctx: &egui::Context,
         i18n: &crate::I18n,
         list: Option<(floorlight_protocol::ListSource, &[EntityInfo])>,
+        refused: bool,
     ) {
         use floorlight_house::Entity;
         use floorlight_house::edit::EditCommand;
@@ -133,6 +134,10 @@ impl super::Editor {
                 ui.add(egui::TextEdit::singleline(&mut p.query).hint_text(i18n.t("picker-search")))
                     .request_focus();
                 match list {
+                    // a viewer or controller never gets the list: say so (P5.F.5)
+                    None if refused => {
+                        ui.label(i18n.t("list-admin-only"));
+                    }
                     None => {
                         ui.label(i18n.t("picker-loading"));
                     }
