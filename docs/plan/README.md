@@ -45,7 +45,6 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P4.2.3 | WP4.2 PR | Real Apple TV: d-pad, select, menu, home, play/pause from the panel; which entity ids HA uses if the remote is not found | 2026-11-29 |
 | P4.3.2 | WP4.3 PR | Capture HydroNode fixtures from your HA (`cargo xtask capture-ha`), read and share the file; then bind your station and compare badge, AQI accent and panel with the HydroNode app | 2026-11-29 |
 | P4.4.3 | WP4.4 PR | Add ZimaBoard/server via Editor → Dashboards, check auto-mapped tiles and thresholds, inspect layout at full window and 800×480, swipe/tab between servers, open a 24 h chart, restart to verify backfill, and check on iPhone/iPad via the hub | 2026-11-29 |
-| P4.1.2 🧪 | [#33](https://github.com/TexhFexLabs/floorlight/pull/33) | **Budget decision:** `idle-live` CPU 2.42 % > 2.0 % on the ZimaBoard (frames 1.00/s = limit). Options: A profile and optimise the per-message path (recommended; phase 4 review I3), B accept until P6.5.1, C change the scenario. Review fix I2 removed one per-message cost; the rest needs `perf` on the board | 2026-11-29 |
 
 ## Owner checkpoints (when you are needed)
 

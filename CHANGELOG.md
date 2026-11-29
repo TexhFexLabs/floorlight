@@ -247,6 +247,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hosts (P3.3.1, plan D7).
 
 - The ZimaBoard bench skips changes that touch only documentation (`docs/**`, `*.md`).
+- `idle-live` CPU budget on the ZimaBoard raised from 2 % to 5 % (live traffic, not idle;
+  pure idle stays 2 %; ADR 0024 addendum 2). The macOS nightly runs only on its schedule,
+  the ZimaBoard bench only on `main` and by hand, and CI skips documentation-only changes.
 
 - Device texture limit: content textures stay ≤ 2048, window-sized render targets may use
   up to 4096 so 2560 × 1440 and Retina windows work; oversized windows are scaled with
