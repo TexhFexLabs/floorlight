@@ -299,6 +299,10 @@ impl DeviceConfig {
                 "heatmap".into(),
                 toml::Value::String(p.heatmap.map_or("none", |h| h.as_str()).into()),
             );
+            t.insert(
+                "quality".into(),
+                toml::Value::String(p.quality.as_str().into()),
+            );
         }
     }
 
@@ -417,6 +421,7 @@ mod tests {
             marker_density: MarkerDensity::None,
             room_label_dist_m: 7.5,
             heatmap: Some(floorlight_render::heat::HeatValue::Humidity),
+            quality: floorlight_render::Quality::Low,
         };
         c.set_touch_pin(Some("sha256$00$11"));
         c.set_prefs(&p);

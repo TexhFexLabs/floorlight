@@ -125,7 +125,6 @@ struct MeshChunk {
 }
 
 struct Targets {
-    size: (u32, u32),
     msaa_color: Option<(TrackedTexture, wgpu::TextureView)>,
     depth: (TrackedTexture, wgpu::TextureView),
 }
@@ -163,6 +162,13 @@ pub struct Renderer {
     edges: Option<(TrackedBuffer, u32)>,
     glow: GlowPass,
     shadow: ShadowPass,
+    /// The shared pipeline layout (pipelines are rebuilt on an MSAA change).
+    layout: wgpu::PipelineLayout,
+    quality: crate::quality::QualitySettings,
+    /// The window size; the scene is drawn at `render_size()`.
+    window: (u32, u32),
+    blit: Blit,
+    scaled: Option<Scaled>,
     targets: Targets,
     draw_calls: u32,
 }
@@ -790,6 +796,19 @@ impl GlowPass {
         }
     }
 
+    /// New pipelines for another MSAA count (P5.3.2).
+    fn rebuild(
+        &mut self,
+        gpu: &GpuContext,
+        layout: &wgpu::PipelineLayout,
+        format: wgpu::TextureFormat,
+        msaa: u32,
+    ) {
+        let module = shader(gpu, "glow", include_str!("shaders/glow.wgsl"));
+        self.quad_pipeline = glow_pipeline(gpu, layout, format, msaa, &module, false);
+        self.cone_pipeline = glow_pipeline(gpu, layout, format, msaa, &module, true);
+    }
+
     fn set(&mut self, gpu: &GpuContext, objects: &SceneObjects) {
         let (instances, cone_start, of_slot) = glow_instances(&objects.glows, &objects.instances);
         self.buf = (!instances.is_empty()).then(|| {
@@ -946,10 +965,178 @@ fn make_targets(
         (t, view)
     };
     Targets {
-        size,
         msaa_color: (msaa > 1).then(|| tex("msaa colour", format)),
         depth: tex("depth", DEPTH_FORMAT),
     }
+}
+
+/// The wall, block and edge pipelines for one MSAA count.
+fn scene_pipelines(
+    gpu: &GpuContext,
+    layout: &wgpu::PipelineLayout,
+    format: wgpu::TextureFormat,
+    msaa: u32,
+) -> (
+    wgpu::RenderPipeline,
+    wgpu::RenderPipeline,
+    wgpu::RenderPipeline,
+) {
+    let mesh_layout = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<MeshVertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &MESH_ATTRS,
+    };
+    let cube_layout = wgpu::VertexBufferLayout {
+        array_stride: 24,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &CUBE_ATTRS,
+    };
+    let instance_layout = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<BlockInstance>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &INSTANCE_ATTRS,
+    };
+    let edge_layout = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<EdgeInstance>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &EDGE_ATTRS,
+    };
+    let wall_pipeline = pipeline(
+        gpu,
+        layout,
+        format,
+        msaa,
+        &PipelineSpec {
+            label: "walls",
+            body: include_str!("shaders/walls.wgsl"),
+            buffers: &[Some(mesh_layout)],
+            cull: Some(wgpu::Face::Back),
+        },
+    );
+    let block_pipeline = pipeline(
+        gpu,
+        layout,
+        format,
+        msaa,
+        &PipelineSpec {
+            label: "blocks",
+            body: include_str!("shaders/blocks.wgsl"),
+            buffers: &[Some(cube_layout), Some(instance_layout)],
+            cull: Some(wgpu::Face::Back),
+        },
+    );
+    let edge_pipeline = pipeline(
+        gpu,
+        layout,
+        format,
+        msaa,
+        &PipelineSpec {
+            label: "edges",
+            body: include_str!("shaders/edges.wgsl"),
+            buffers: &[Some(edge_layout)],
+            cull: None,
+        },
+    );
+    (wall_pipeline, block_pipeline, edge_pipeline)
+}
+
+/// Stretches the scaled scene onto the surface (P5.3.2).
+struct Blit {
+    pipeline: wgpu::RenderPipeline,
+    bgl: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+}
+
+impl Blit {
+    fn new(gpu: &GpuContext, format: wgpu::TextureFormat) -> Self {
+        let bgl = gpu
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("blit"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+        let layout = gpu
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("blit"),
+                bind_group_layouts: &[Some(&bgl)],
+                immediate_size: 0,
+            });
+        let module = gpu
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("blit"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("shaders/blit.wgsl").into()),
+            });
+        let pipeline = gpu
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("blit"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
+        let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("blit"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        Self {
+            pipeline,
+            bgl,
+            sampler,
+        }
+    }
+}
+
+/// The scene drawn at a lower resolution (render scale < 1) and its blit bind group.
+struct Scaled {
+    _texture: TrackedTexture,
+    view: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
+}
+
+/// The size the scene is drawn at: the window scaled, at least 1 × 1.
+fn scaled_size(window: (u32, u32), scale: f32) -> (u32, u32) {
+    let f = |v: u32| ((v as f32 * scale).round() as u32).clamp(1, v.max(1));
+    (f(window.0), f(window.1))
 }
 
 impl Renderer {
@@ -1070,62 +1257,8 @@ impl Renderer {
                 bind_group_layouts: &[Some(&bgl)],
                 immediate_size: 0,
             });
-        let mesh_layout = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<MeshVertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &MESH_ATTRS,
-        };
-        let cube_layout = wgpu::VertexBufferLayout {
-            array_stride: 24,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &CUBE_ATTRS,
-        };
-        let instance_layout = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<BlockInstance>() as u64,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &INSTANCE_ATTRS,
-        };
-        let edge_layout = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<EdgeInstance>() as u64,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &EDGE_ATTRS,
-        };
-        let wall_pipeline = pipeline(
-            gpu,
-            &layout,
-            color_format,
-            msaa,
-            &PipelineSpec {
-                label: "walls",
-                body: include_str!("shaders/walls.wgsl"),
-                buffers: &[Some(mesh_layout)],
-                cull: Some(wgpu::Face::Back),
-            },
-        );
-        let block_pipeline = pipeline(
-            gpu,
-            &layout,
-            color_format,
-            msaa,
-            &PipelineSpec {
-                label: "blocks",
-                body: include_str!("shaders/blocks.wgsl"),
-                buffers: &[Some(cube_layout), Some(instance_layout)],
-                cull: Some(wgpu::Face::Back),
-            },
-        );
-        let edge_pipeline = pipeline(
-            gpu,
-            &layout,
-            color_format,
-            msaa,
-            &PipelineSpec {
-                label: "edges",
-                body: include_str!("shaders/edges.wgsl"),
-                buffers: &[Some(edge_layout)],
-                cull: None,
-            },
-        );
+        let (wall_pipeline, block_pipeline, edge_pipeline) =
+            scene_pipelines(gpu, &layout, color_format, msaa);
         let glow = GlowPass::new(gpu, &layout, color_format, msaa);
         let cube = ShapeMesh::new(gpu, "cube", unit_cube());
         let cylinder = ShapeMesh::new(gpu, "cylinder", unit_cylinder(CYLINDER_SEGMENTS));
@@ -1157,13 +1290,108 @@ impl Renderer {
             edges: None,
             glow,
             shadow,
+            layout,
+            quality: crate::quality::QualitySettings {
+                msaa,
+                ..crate::quality::QualitySettings::of(crate::quality::Quality::High)
+            },
+            window: size,
+            blit: Blit::new(gpu, color_format),
+            scaled: None,
             targets: make_targets(gpu, color_format, msaa, size),
             draw_calls: 0,
         }
     }
 
+    /// The window size.
     pub fn size(&self) -> (u32, u32) {
-        self.targets.size
+        self.window
+    }
+
+    /// The size the scene is drawn at (the window times the render scale, P5.3.2).
+    pub fn render_size(&self) -> (u32, u32) {
+        scaled_size(self.window, self.quality.scale)
+    }
+
+    /// The shadow map size of the current preset.
+    pub fn shadow_size(&self) -> u32 {
+        self.shadow.size
+    }
+
+    /// Applies a quality preset (P5.3.2): pipelines and targets are recreated once when
+    /// MSAA or the scale change, the shadow map is resized and marked dirty, cones follow.
+    /// The same preset again does nothing. 4× MSAA falls back to 1× where unsupported.
+    pub fn set_quality(&mut self, gpu: &GpuContext, q: crate::quality::QualitySettings) {
+        let msaa = crate::gpu::supported_msaa(&gpu.adapter, self.color_format, q.msaa);
+        let q = crate::quality::QualitySettings { msaa, ..q };
+        if q == self.quality {
+            return;
+        }
+        if msaa != self.msaa {
+            self.msaa = msaa;
+            (self.wall_pipeline, self.block_pipeline, self.edge_pipeline) =
+                scene_pipelines(gpu, &self.layout, self.color_format, msaa);
+            self.glow
+                .rebuild(gpu, &self.layout, self.color_format, msaa);
+        }
+        if q.shadow != self.shadow.size {
+            self.shadow.size = q.shadow;
+            if self.shadow.map.size != 1 {
+                self.shadow.map = ShadowMap::new(gpu, q.shadow);
+                self.rebind(gpu);
+            }
+            self.shadow.dirty = true;
+            self.shadow.write_light(gpu);
+        }
+        self.glow.cones = q.cones;
+        self.quality = q;
+        self.remake_targets(gpu);
+    }
+
+    fn remake_targets(&mut self, gpu: &GpuContext) {
+        let size = self.render_size();
+        self.targets = make_targets(gpu, self.color_format, self.msaa, size);
+        self.scaled = (size != self.window).then(|| {
+            let texture = TrackedTexture::new(
+                &gpu.device,
+                &wgpu::TextureDescriptor {
+                    label: Some("scaled scene"),
+                    size: wgpu::Extent3d {
+                        width: size.0,
+                        height: size.1,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: self.color_format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+                &gpu.mem,
+            );
+            let view = texture.texture.create_view(&Default::default());
+            let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("blit"),
+                layout: &self.blit.bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.blit.sampler),
+                    },
+                ],
+            });
+            Scaled {
+                _texture: texture,
+                view,
+                bind_group,
+            }
+        });
     }
 
     pub fn msaa(&self) -> u32 {
@@ -1195,10 +1423,11 @@ impl Renderer {
     /// Recreates the render targets. A 0 × 0 size (minimised window) is ignored and the
     /// renderer stays valid.
     pub fn resize(&mut self, gpu: &GpuContext, size: (u32, u32)) {
-        if size.0 == 0 || size.1 == 0 || size == self.targets.size {
+        if size.0 == 0 || size.1 == 0 || size == self.window {
             return;
         }
-        self.targets = make_targets(gpu, self.color_format, self.msaa, size);
+        self.window = size;
+        self.remake_targets(gpu);
     }
 
     /// Uploads a house: wall/floor meshes, edges and one block instance per object.
@@ -1474,9 +1703,11 @@ impl Renderer {
             self.shadow.renders += 1;
         }
         let [r, g, b, a] = self.palette.background.map(f64::from);
+        // at a render scale below 1 the scene goes into the scaled texture first
+        let scene_target = self.scaled.as_ref().map_or(target, |s| &s.view);
         let (view, resolve) = match &self.targets.msaa_color {
-            Some((_, msaa_view)) => (msaa_view, Some(target)),
-            None => (target, None),
+            Some((_, msaa_view)) => (msaa_view, Some(scene_target)),
+            None => (scene_target, None),
         };
         let mut calls = 0;
         {
@@ -1533,6 +1764,27 @@ impl Renderer {
                 calls += 1;
             }
             calls += self.glow.draw(&mut pass);
+        }
+        if let Some(scaled) = &self.scaled {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("blit"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.blit.pipeline);
+            pass.set_bind_group(0, &scaled.bind_group, &[]);
+            pass.draw(0..3, 0..1);
         }
         self.draw_calls = calls;
         encoder.finish()

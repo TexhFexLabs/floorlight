@@ -31,15 +31,21 @@ pub struct BenchArgs {
     pub remote: bool,
     /// With `--remote`: the paired hub to measure against, instead of one in-process.
     pub connect: Option<String>,
+    /// `--quality low|medium|high|auto` for the app (P5.3.2); the report gets a suffix.
+    pub quality: Option<String>,
 }
 
 impl BenchArgs {
     /// The report's scenario name (and file stem).
     pub fn report_name(&self) -> String {
-        if self.remote {
+        let base = if self.remote {
             format!("{}-remote", self.scenario)
         } else {
             self.scenario.clone()
+        };
+        match &self.quality {
+            Some(q) => format!("{base}-{q}"),
+            None => base,
         }
     }
 }
@@ -54,6 +60,7 @@ pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchA
         repeat: 1,
         remote: false,
         connect: None,
+        quality: None,
     };
     while let Some(flag) = it.next() {
         let mut v = || it.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -72,6 +79,13 @@ pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchA
             }
             "--remote" => a.remote = true,
             "--connect" => a.connect = Some(v()?),
+            "--quality" => {
+                let q = v()?;
+                if !["low", "medium", "high", "auto"].contains(&q.as_str()) {
+                    return Err("--quality must be low, medium, high or auto".into());
+                }
+                a.quality = Some(q);
+            }
             other => return Err(format!("unknown flag `{other}`")),
         }
     }
@@ -262,6 +276,9 @@ fn run_once(root: &Path, a: &BenchArgs) -> Result<BenchReport, String> {
         if a.remote {
             cmd.arg("--remote");
         }
+        if let Some(q) = &a.quality {
+            cmd.args(["--quality", q]);
+        }
         if let Some(c) = &a.connect {
             cmd.args(["--connect", c]);
         }
@@ -420,6 +437,31 @@ mod tests {
         let m = median_report(vec![r(7.0, 1)]).unwrap();
         assert_eq!(m.frames, 1);
         assert!(median_report(vec![]).is_none());
+    }
+
+    /// P5.3.2: `--quality` goes to the app and into the report's file name.
+    #[test]
+    fn quality_flag() {
+        let it = |v: &[&str]| {
+            v.iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
+        let a = parse(
+            &root(),
+            it(&["--scenario", "orbit", "--venue", "mac", "--quality", "low"]),
+        )
+        .unwrap();
+        assert_eq!(a.quality.as_deref(), Some("low"));
+        assert_eq!(a.report_name(), "orbit-low");
+        assert!(
+            parse(
+                &root(),
+                it(&["--scenario", "orbit", "--venue", "mac", "--quality", "x"])
+            )
+            .is_err()
+        );
     }
 
     /// P5.1.1: `orbit-lit` turns every bound light on at full brightness (warm white).

@@ -21,6 +21,8 @@ pub struct DevicePrefs {
     pub room_label_dist_m: f32,
     /// What the heatmap shows; `None` = off (P4.1.4).
     pub heatmap: Option<floorlight_render::heat::HeatValue>,
+    /// Render quality of this device (P5.3.2).
+    pub quality: floorlight_render::Quality,
 }
 
 impl Default for DevicePrefs {
@@ -29,6 +31,7 @@ impl Default for DevicePrefs {
             marker_density: MarkerDensity::All,
             room_label_dist_m: ROOM_LABEL_DIST_M,
             heatmap: None,
+            quality: floorlight_render::Quality::Auto,
         }
     }
 }
@@ -47,10 +50,11 @@ impl DevicePrefs {
     /// The inverse of [`DevicePrefs::parse_pairs`].
     pub fn to_pairs(&self) -> String {
         format!(
-            "marker_density={};room_label_distance_m={};heatmap={}",
+            "marker_density={};room_label_distance_m={};heatmap={};quality={}",
             self.marker_density.as_str(),
             self.room_label_dist_m,
-            self.heatmap.map_or("none", |h| h.as_str())
+            self.heatmap.map_or("none", |h| h.as_str()),
+            self.quality.as_str()
         )
     }
 
@@ -72,6 +76,13 @@ impl DevicePrefs {
                     true
                 }
                 _ => false,
+            },
+            "quality" => match floorlight_render::Quality::parse(value) {
+                Some(q) => {
+                    self.quality = q;
+                    true
+                }
+                None => false,
             },
             "heatmap" => match value {
                 "none" => {
@@ -189,8 +200,14 @@ mod tests {
             marker_density: MarkerDensity::Important,
             room_label_dist_m: 8.5,
             heatmap: Some(floorlight_render::heat::HeatValue::Co2),
+            quality: floorlight_render::Quality::Medium,
         };
         assert_eq!(DevicePrefs::parse_pairs(&p.to_pairs()), p);
+        // P5.3.2: an unknown level keeps Auto
+        assert_eq!(
+            DevicePrefs::parse_pairs("quality=ultra").quality,
+            floorlight_render::Quality::Auto
+        );
         let off = DevicePrefs::default();
         assert_eq!(DevicePrefs::parse_pairs(&off.to_pairs()), off);
         let q = DevicePrefs::parse_pairs("room_label_distance_m=100;marker_density=bogus;x=1");

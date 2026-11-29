@@ -79,6 +79,8 @@ pub const SHADOW_EVERY: u64 = 60;
 /// Scenario durations; tests shorten them.
 #[derive(Clone, Copy, Debug)]
 pub struct BenchTiming {
+    /// The quality preset (P5.3.2); Auto is resolved for the adapter.
+    pub quality: floorlight_render::Quality,
     pub idle: Duration,
     pub orbit: Duration,
     pub taps: u32,
@@ -88,6 +90,7 @@ pub struct BenchTiming {
 impl Default for BenchTiming {
     fn default() -> Self {
         Self {
+            quality: floorlight_render::Quality::Auto,
             idle: Duration::from_secs(IDLE_SECS),
             orbit: Duration::from_secs(ORBIT_SECS),
             taps: TAPS,
@@ -167,6 +170,13 @@ pub fn run_bench(
         size,
         Palette::blueprint_dark_placeholder(),
     );
+    let level = match timing.quality {
+        floorlight_render::Quality::Auto => {
+            floorlight_render::auto_level(gpu.info.backend, &gpu.info.name)
+        }
+        q => q,
+    };
+    renderer.set_quality(&gpu, floorlight_render::QualitySettings::of(level));
     let objects = object_instances(house, renderer.palette());
     renderer.set_house(&gpu, geometry, &objects);
     state.set_scene(house, &objects);
@@ -215,6 +225,7 @@ pub fn run_bench(
         backend,
         resolution: size,
         startup_ms,
+        quality: Some(level.as_str().into()),
         ..BenchReport::default()
     };
 

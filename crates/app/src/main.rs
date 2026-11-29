@@ -182,7 +182,10 @@ fn run(start: Instant) -> Result<(), String> {
             &client,
             &waker,
             start,
-            BenchTiming::default(),
+            BenchTiming {
+                quality: args.quality.unwrap_or_default(),
+                ..BenchTiming::default()
+            },
         )?;
         if args.remote {
             report.scenario = "toggle-remote".into();

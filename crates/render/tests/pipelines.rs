@@ -555,3 +555,54 @@ fn set_palette_recolours_the_next_frame() {
         .count();
     assert!(changed > (size.0 * size.1) as usize / 2);
 }
+
+/// Review focus 5 (P5.3.2): switching presets recreates targets and pipelines once,
+/// resizes the shadow map, and does not leak GPU memory.
+#[test]
+fn set_quality_recreates_targets_once() {
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let size = (200, 100);
+    let h = house("devices");
+    let geo = build_geometry(&h).unwrap();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
+    r.set_house(&gpu, &geo, &object_instances(&h, &palette));
+    r.set_sun(&gpu, Some(sun_dir(200.0, 35.0)), true);
+    let high = QualitySettings::of(Quality::High);
+    r.set_quality(&gpu, high);
+    let calls_high = draw_calls(&gpu, &mut r, size);
+    assert_eq!(r.shadow_size(), 2048);
+    let renders = r.shadow_renders();
+    r.set_quality(&gpu, QualitySettings::of(Quality::Low));
+    assert_eq!(r.msaa(), 1);
+    assert_eq!(r.render_size(), (150, 75));
+    assert_eq!(r.shadow_size(), 1024);
+    let calls_low = draw_calls(&gpu, &mut r, size);
+    assert_eq!(r.shadow_renders(), renders + 1, "the resized map is dirty");
+    assert_eq!(calls_low, calls_high - 1, "no cones at Low");
+    // memory settles: High → Low → High → Low ends where the first Low was
+    let low_mem = gpu.mem.total();
+    for q in [Quality::High, Quality::Low, Quality::High, Quality::Low] {
+        r.set_quality(&gpu, QualitySettings::of(q));
+        draw_calls(&gpu, &mut r, size);
+    }
+    assert_eq!(gpu.mem.total(), low_mem);
+    // the same preset again changes nothing
+    let n = r.shadow_renders();
+    r.set_quality(&gpu, QualitySettings::of(Quality::Low));
+    draw_calls(&gpu, &mut r, size);
+    assert_eq!(r.shadow_renders(), n);
+}
+
+#[test]
+fn msaa_falls_back_when_unsupported() {
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, (64, 64), palette);
+    r.set_quality(&gpu, QualitySettings::of(Quality::High));
+    assert_eq!(
+        r.msaa(),
+        floorlight_render::gpu::supported_msaa(&gpu.adapter, OFFSCREEN_FORMAT, 4)
+    );
+    assert_eq!(r.render_size(), (64, 64));
+}

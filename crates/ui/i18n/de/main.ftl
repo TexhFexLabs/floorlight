@@ -232,3 +232,11 @@ dash-setup-warn = Warnung
 dash-setup-crit = Kritisch
 dash-setup-add-generic = Weiteren Sensor hinzufügen:
 editor-server = Server-Dashboard
+
+# Quality presets (P5.3.2)
+settings-quality = Qualität
+settings-quality-auto = Automatisch
+settings-quality-low = Niedrig
+settings-quality-medium = Mittel
+settings-quality-high = Hoch
+hud-quality = Qualität

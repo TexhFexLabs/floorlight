@@ -170,6 +170,7 @@ fn soak_10min_heap_growth_below_1mb() {
     let hud = DebugHud {
         visible: true,
         backend: "",
+        quality: "high",
     };
     let mut stats = floorlight_core::FrameStats::new();
     let lamp = first_lamp_centre(&house).unwrap();

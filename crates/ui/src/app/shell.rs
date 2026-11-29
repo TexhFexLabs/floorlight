@@ -224,6 +224,12 @@ pub struct Shell {
     animating: bool,
     last_frame_ms: Option<u64>,
     surface_retries: u32,
+    /// The quality preference the renderer was set up for (P5.3.2); `None`: apply again.
+    quality_pref: Option<floorlight_render::Quality>,
+    /// Auto quality's watcher (only while the preference is Auto).
+    auto_quality: Option<super::quality::AutoQuality>,
+    /// A step down to apply in the next frame.
+    quality_step: Option<floorlight_render::Quality>,
     /// Instance updates of the current frame, reused.
     changes: Vec<(u32, floorlight_render::BlockInstance)>,
     /// Slot texture updates of the current frame (cutaway, floor views), reused.
@@ -279,6 +285,9 @@ impl Shell {
             suspended: false,
             animating: false,
             last_frame_ms: None,
+            quality_pref: None,
+            auto_quality: None,
+            quality_step: None,
             surface_retries: 0,
             changes: Vec::with_capacity(64),
             slot_changes: Vec::with_capacity(256),
@@ -389,6 +398,8 @@ impl Shell {
             renderer,
             egui,
         });
+        // a new renderer starts at its defaults: apply the quality preference again
+        self.quality_pref = None;
         self.request_redraw();
         if std::mem::take(&mut self.ui.start_in_editor) {
             let mut e = Editor::new(&self.scene.house, self.viewport());
@@ -461,6 +472,14 @@ impl Shell {
     /// Records the time the last presented frame took (the debug HUD).
     pub fn record_frame_ms(&mut self, ms: f32) {
         self.ui.record_frame_ms(ms);
+        // Auto quality steps down after 3 s of slow interaction frames (P5.3.2, Q3)
+        if let (Some(auto), Some(now)) = (&mut self.auto_quality, self.last_frame_ms)
+            && let Some(level) = auto.on_frame(now, ms, self.animating)
+        {
+            tracing::info!(quality = level.as_str(), "auto quality steps down");
+            self.quality_step = Some(level);
+            self.request_redraw();
+        }
     }
 
     /// Draws one frame. Returns whether a frame was presented.
@@ -556,6 +575,24 @@ impl Shell {
             self.ui.dashboard.forget_history_request();
         }
         let Some(g) = &mut self.gfx else { return false };
+        if self.quality_pref != Some(prefs.quality) {
+            self.quality_pref = Some(prefs.quality);
+            let level = match prefs.quality {
+                floorlight_render::Quality::Auto => {
+                    floorlight_render::auto_level(g.gpu.info.backend, &g.gpu.info.name)
+                }
+                q => q,
+            };
+            self.auto_quality = (prefs.quality == floorlight_render::Quality::Auto)
+                .then(|| super::quality::AutoQuality::new(level));
+            self.quality_step = Some(level);
+        }
+        if let Some(level) = self.quality_step.take() {
+            tracing::info!(quality = level.as_str(), "quality");
+            g.renderer
+                .set_quality(&g.gpu, floorlight_render::QualitySettings::of(level));
+            self.ui.hud.quality = level.as_str();
+        }
         if self.heat.take_upload() {
             g.renderer.set_heat_field(&g.gpu, self.heat.field_mut());
         }
@@ -1603,6 +1640,20 @@ fn wall_toggle(
                     if let Some(v) = crate::heat::heat_menu(ui, i18n, prefs.heatmap) {
                         prefs.heatmap = v;
                     }
+                    ui.menu_button(i18n.t("settings-quality"), |ui| {
+                        use floorlight_render::Quality;
+                        for (q, key) in [
+                            (Quality::Auto, "settings-quality-auto"),
+                            (Quality::Low, "settings-quality-low"),
+                            (Quality::Medium, "settings-quality-medium"),
+                            (Quality::High, "settings-quality-high"),
+                        ] {
+                            if ui.radio(prefs.quality == q, i18n.t(key)).clicked() {
+                                prefs.quality = q;
+                                ui.close();
+                            }
+                        }
+                    });
                 });
             });
         });
