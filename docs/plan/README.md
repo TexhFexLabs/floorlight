@@ -129,7 +129,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P3.2.1 | `--connect` client | M | 👤 |
 | ☑ | P3.3.1 | WASM application shell | L |  |
 | ☑ | P3.3.2 | Web transport and authentication | M |  |
-| ☐ | P3.3.3 | Web build, embedding and PWA | M |  |
+| ☑ | P3.3.3 | Web build, embedding and PWA | M |  |
 | ☐ | P3.3.4 | Phone test | S | 👤 🧪 |
 | ☐ | P3.3.5 | Remote-access documentation | S |  |
 
