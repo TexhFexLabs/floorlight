@@ -154,6 +154,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   see the HA URL or token (P4.2.1). Sonos groups join and unjoin from the panel and show on
   every member's card (P4.2.2). An Apple TV remote pad uses the assigned or sibling
   `remote.*` entity (P4.2.3).
+- Phase 4, stations (WP4.3): a station object shows chosen values of one HA device (or a
+  hand-picked entity list), current state only, indoors or outdoors, with its own panel
+  (P4.3.1); the HydroNode profile adds an incident badge by severity, the air quality band as
+  accent and the analysis with live `hydronode_*` events, which the core now subscribes to and
+  forwards; `cargo xtask capture-ha` records a redacted fixture (P4.3.2).
 
 ### Fixed
 

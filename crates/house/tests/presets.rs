@@ -40,6 +40,7 @@ fn obj(kind: ObjectKind) -> Object {
         device: None,
         points: Vec::new(),
         remote: None,
+        station: None,
     }
 }
 

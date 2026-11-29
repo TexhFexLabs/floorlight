@@ -19,6 +19,10 @@ pub const AUTH_TIMEOUT_MS: u64 = 10_000;
 const SUBSCRIBE_ID: u32 = 1;
 /// Session-local id of the `get_config` request.
 const GET_CONFIG_ID: u32 = 2;
+/// Session-local id of the first `subscribe_events` request; one per subscribed type.
+const EVENTS_ID: u32 = 3;
+/// The HA event types the core subscribes to and forwards (P4.3.2).
+pub const SUBSCRIBED_EVENTS: [&str; 2] = ["hydronode_incident", "hydronode_analysis"];
 
 /// A Home Assistant access token. Never printed.
 #[derive(Clone, PartialEq, Eq)]
@@ -97,6 +101,8 @@ pub struct Outputs {
     pub core_config: Option<HaCoreConfig>,
     /// The answer to `Input::ListRegistry`: the entities, or the HA error code.
     pub entity_list: Option<(u32, RegistryResult)>,
+    /// Subscribed HA events (P4.3.2).
+    pub events: Vec<floorlight_protocol::HaEvent>,
 }
 
 impl Outputs {
@@ -105,6 +111,7 @@ impl Outputs {
         self.diffs.clear();
         self.snapshot_complete = false;
         self.results.clear();
+        self.events.clear();
         self.state = None;
         self.open_socket_at_ms = None;
         self.close_socket = false;
@@ -164,11 +171,13 @@ fn registry_infos(
                     let name = str_of(e, "name")
                         .or_else(|| str_of(e, "original_name"))
                         .unwrap_or_else(|| id.clone());
-                    let device = str_of(e, "device_id").and_then(|d| device_name(&d));
+                    let device_id = str_of(e, "device_id");
+                    let device = device_id.as_deref().and_then(device_name);
                     Some(EntityInfo {
                         id: EntityRef::new(source, &id),
                         name: name.into(),
                         device: device.map(Into::into),
+                        device_id: device_id.map(Into::into),
                     })
                 })
                 .collect()
@@ -254,12 +263,16 @@ impl HaClient {
                 self.phase = Phase::Connected;
                 self.backoff.reset();
                 self.attempt = 0;
-                self.next_id = GET_CONFIG_ID + 1;
+                self.next_id = EVENTS_ID + SUBSCRIBED_EVENTS.len() as u32;
                 self.awaiting_snapshot = true;
                 self.last_ping_ms = now_ms;
                 self.missed_pongs = 0;
                 out.send.push(wire::subscribe_entities(SUBSCRIBE_ID));
                 out.send.push(wire::get_config(GET_CONFIG_ID));
+                for (i, t) in SUBSCRIBED_EVENTS.iter().enumerate() {
+                    out.send
+                        .push(wire::subscribe_events(EVENTS_ID + i as u32, t));
+                }
                 out.state = Some(ConnectionState::Connected);
             }
             Incoming::AuthInvalid { message } => {
@@ -277,6 +290,25 @@ impl HaClient {
                     out.snapshot_complete = true;
                 }
             }
+            Incoming::Event { id, event }
+                if (EVENTS_ID..EVENTS_ID + SUBSCRIBED_EVENTS.len() as u32).contains(&id)
+                    && self.phase == Phase::Connected =>
+            {
+                let event_type = event.get("event_type").and_then(|t| t.as_str());
+                if let Some(t) = event_type.filter(|t| SUBSCRIBED_EVENTS.contains(t)) {
+                    out.events.push(floorlight_protocol::HaEvent {
+                        event_type: t.into(),
+                        time_s: event
+                            .get("time_fired")
+                            .and_then(|t| t.as_str())
+                            .and_then(wire::parse_iso8601)
+                            .unwrap_or(0.0),
+                        data: event
+                            .get("data")
+                            .map_or(floorlight_protocol::AttrValue::Null, wire::json_to_attr),
+                    });
+                }
+            }
             Incoming::Event { .. } | Incoming::Other => {}
             Incoming::Result {
                 id,
@@ -284,7 +316,11 @@ impl HaClient {
                 result,
                 error,
             } => {
-                if id == GET_CONFIG_ID {
+                if (EVENTS_ID..EVENTS_ID + SUBSCRIBED_EVENTS.len() as u32).contains(&id) {
+                    if !success {
+                        tracing::warn!(?error, "subscribe_events failed");
+                    }
+                } else if id == GET_CONFIG_ID {
                     out.core_config = result.as_ref().and_then(HaCoreConfig::from_result);
                 } else if id == SUBSCRIBE_ID {
                     if !success {
@@ -543,7 +579,9 @@ mod tests {
             sent(&out),
             vec![
                 json!({"id":1,"type":"subscribe_entities"}),
-                json!({"id":2,"type":"get_config"})
+                json!({"id":2,"type":"get_config"}),
+                json!({"id":3,"type":"subscribe_events","event_type":"hydronode_incident"}),
+                json!({"id":4,"type":"subscribe_events","event_type":"hydronode_analysis"})
             ]
         );
         assert_eq!(out.state, Some(ConnectionState::Connected));
@@ -784,6 +822,80 @@ mod tests {
         assert_eq!(list[0].device.as_deref(), Some("Living hue"));
         assert_eq!(&*list[1].name, "Coffee");
         assert_eq!(list[1].device, None);
+    }
+
+    /// P4.3.2: the HydroNode events are subscribed on every new session and decoded.
+    #[test]
+    fn subscribes_to_hydronode_events_after_reconnect() {
+        let mut c = connected(0);
+        input(&mut c, Input::Closed { now_ms: 10 });
+        let out = input(&mut c, Input::Tick { now_ms: 5_000 });
+        let _ = out;
+        input(&mut c, Input::Opened { now_ms: 5_000 });
+        text(
+            &mut c,
+            json!({"type":"auth_required","ha_version":"2026.11.0"}),
+            5_001,
+        );
+        let out = text(&mut c, json!({"type":"auth_ok","ha_version":"x"}), 5_002);
+        let types: Vec<String> = sent(&out)
+            .iter()
+            .filter(|m| m["type"] == "subscribe_events")
+            .map(|m| m["event_type"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(types, SUBSCRIBED_EVENTS);
+        let out = text(
+            &mut c,
+            json!({"id":4,"type":"event","event":{
+                "event_type":"hydronode_analysis",
+                "time_fired":"2026-11-29T12:00:00.500+00:00",
+                "data":{"stationId":"s1","severity":"high","summary":"Dry"}
+            }}),
+            5_100,
+        );
+        assert_eq!(out.events.len(), 1);
+        let e = &out.events[0];
+        assert_eq!(&*e.event_type, "hydronode_analysis");
+        assert!((e.time_s - 1_795_953_600.5).abs() < 1e-3, "{}", e.time_s);
+        assert!(matches!(
+            floorlight_protocol::attr_map(&e.data, "summary"),
+            Some(floorlight_protocol::AttrValue::Str(s)) if &**s == "Dry"
+        ));
+        // other subscriptions' events are ignored
+        let out = text(
+            &mut c,
+            json!({"id":99,"type":"event","event":{"event_type":"x","data":{}}}),
+            5_200,
+        );
+        assert!(out.events.is_empty());
+    }
+
+    /// P4.3.1: a station binds to a device, so the list carries the device id.
+    #[test]
+    fn registry_carries_device_ids() {
+        let mut c = connected(0);
+        let (ents, devs) = registry_req(&mut c);
+        text(
+            &mut c,
+            json!({"id":devs,"type":"result","success":true,"result":[
+                {"id":"dev1","name":"Station","name_by_user":null}
+            ]}),
+            20,
+        );
+        let out = text(
+            &mut c,
+            json!({"id":ents,"type":"result","success":true,"result":[
+                {"entity_id":"sensor.t","name":"Temp","device_id":"dev1"},
+                {"entity_id":"sensor.loose","name":"Loose","device_id":null}
+            ]}),
+            30,
+        );
+        let (_, Ok(list)) = out.entity_list.expect("a list") else {
+            panic!("registry error")
+        };
+        assert_eq!(list[0].device_id.as_deref(), Some("dev1"));
+        assert_eq!(list[0].device.as_deref(), Some("Station"));
+        assert_eq!(list[1].device_id, None);
     }
 
     #[test]

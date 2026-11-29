@@ -739,6 +739,7 @@ impl Io {
                     snapshot_complete: self.out.snapshot_complete,
                     results: &self.out.results,
                     state: self.out.state,
+                    events: &self.out.events,
                 },
                 &mut self.msgs,
             );

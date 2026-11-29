@@ -67,6 +67,28 @@ pub fn attr<'a>(attrs: &'a Attributes, key: &str) -> Option<&'a AttrValue> {
         .map(|i| &attrs[i].1)
 }
 
+/// Looks up `key` in an [`AttrValue::Map`] (sorted by key); `None` for anything else.
+pub fn attr_map<'a>(v: &'a AttrValue, key: &str) -> Option<&'a AttrValue> {
+    match v {
+        AttrValue::Map(m) => m
+            .binary_search_by(|(k, _)| (**k).cmp(key))
+            .ok()
+            .map(|i| &m[i].1),
+        _ => None,
+    }
+}
+
+/// A Home Assistant event the core forwards (P4.3.2: `hydronode_incident`,
+/// `hydronode_analysis`).
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct HaEvent {
+    pub event_type: Box<str>,
+    /// `time_fired`, Unix seconds (0 if HA did not send a readable time).
+    pub time_s: f64,
+    /// The event's `data` object.
+    pub data: AttrValue,
+}
+
 /// The state of one entity.
 ///
 /// `state` is an `Arc<str>` (not `Box<str>`): applying a diff to a cache clones the

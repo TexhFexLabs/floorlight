@@ -278,3 +278,31 @@ fn room_climate_roundtrips() {
     assert_eq!(c.values.len(), 1);
     assert_eq!(to_ron_string(&back), text);
 }
+
+/// P4.3.1: a station binds a device (or a manual list) and the values shown, in order.
+#[test]
+fn station_binding_roundtrips() {
+    let text = with(|h| {
+        let mut o = h.floors[0].objects[0].clone();
+        o.id = "station".into();
+        o.kind = ObjectKind::Sensor(SensorKind::Station);
+        o.pos = (-3.0, -3.0, 0.0); // outdoors
+        o.station = Some(StationBinding {
+            device: Some("dev1".into()),
+            entities: vec![Entity("sensor.t".into()), Entity("sensor.wind".into())],
+            shown: vec![Entity("sensor.wind".into()), Entity("sensor.t".into())],
+            profile: None,
+        });
+        h.floors[0].objects.push(o);
+    });
+    assert!(text.contains("Station"), "{text}");
+    let back = from_ron_str(&text).unwrap();
+    let st = back.floors[0]
+        .objects
+        .iter()
+        .find(|o| o.id.as_str() == "station")
+        .unwrap();
+    let b = st.station.as_ref().unwrap();
+    assert_eq!(b.shown[0].0.as_ref(), "sensor.wind");
+    assert_eq!(to_ron_string(&back), text);
+}

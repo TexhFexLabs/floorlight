@@ -256,3 +256,55 @@ fn overlay_visibility_is_allowed_in_the_touch_editor() {
     };
     assert!(e.apply(&mut h, cmd).is_some());
 }
+
+/// P4.3.1: binding a station by device takes every entity of the device; the shown
+/// values keep the user's order.
+#[test]
+fn station_form_binds_a_device() {
+    use floorlight_house::{ObjectId, ObjectKind, SensorKind};
+    use floorlight_protocol::{EntityInfo, EntityRef, SourceId};
+    use floorlight_ui::editor::station_form::StationForm;
+    let mut h = house();
+    let obj = floorlight_house::edit::new_object(
+        &h,
+        0,
+        ObjectKind::Sensor(SensorKind::Station),
+        (-2.0, -2.0),
+    );
+    let id: ObjectId = obj.id.clone();
+    let mut e = Editor::new(&h, VP);
+    assert!(
+        e.apply(
+            &mut h,
+            EditCommand::AddObject {
+                floor: FloorId::from("eg"),
+                object: obj
+            }
+        )
+        .is_some()
+    );
+    let info = |eid: &str, name: &str| EntityInfo {
+        id: EntityRef::new(SourceId(0), eid),
+        name: name.into(),
+        device: Some("Garden".into()),
+        device_id: Some("dev1".into()),
+    };
+    let list = vec![info("sensor.wind", "Wind"), info("sensor.temp", "Temp")];
+    let mut form = StationForm::new(FloorId::from("eg"), id.clone(), None);
+    form.choose_device(&list, "dev1");
+    assert_eq!(form.entities.len(), 2);
+    // the user shows wind first, then temperature
+    form.toggle_shown(&EntityRef::new(SourceId(0), "sensor.wind"));
+    form.toggle_shown(&EntityRef::new(SourceId(0), "sensor.temp"));
+    let cmd = form.command();
+    assert!(e.apply(&mut h, cmd).is_some());
+    let o = h.floors[0].objects.iter().find(|o| o.id == id).unwrap();
+    let b = o.station.as_ref().unwrap();
+    assert_eq!(b.device.as_deref(), Some("dev1"));
+    let shown: Vec<_> = b.shown.iter().map(|e| e.0.as_ref()).collect();
+    assert_eq!(shown, ["sensor.wind", "sensor.temp"]);
+    // move temperature up
+    let mut form = StationForm::new(FloorId::from("eg"), id.clone(), Some(b.clone()));
+    form.move_up(1);
+    assert_eq!(form.shown[0].id.as_str(), "sensor.temp");
+}

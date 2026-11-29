@@ -132,6 +132,46 @@ pub fn subscribe_entities(id: u32) -> String {
     json!({"id": id, "type": "subscribe_entities"}).to_string()
 }
 
+/// Subscribes to one HA event type (P4.3.2).
+pub fn subscribe_events(id: u32, event_type: &str) -> String {
+    json!({"id": id, "type": "subscribe_events", "event_type": event_type}).to_string()
+}
+
+/// `YYYY-MM-DDTHH:MM:SS[.fff][Z|±HH:MM]` as Unix seconds (HA's `time_fired`).
+pub fn parse_iso8601(s: &str) -> Option<f64> {
+    let b = s.as_bytes();
+    let num = |r: std::ops::Range<usize>| -> Option<i64> { s.get(r)?.parse().ok() };
+    if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || (b[10] != b'T' && b[10] != b' ') {
+        return None;
+    }
+    let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (h, mi, sec) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    let mut rest = &s[19..];
+    let mut frac = 0.0;
+    if let Some(r) = rest.strip_prefix('.') {
+        let n = r.bytes().take_while(u8::is_ascii_digit).count();
+        frac = format!("0.{}", &r[..n]).parse().ok()?;
+        rest = &r[n..];
+    }
+    let offset = match rest {
+        "" | "Z" => 0,
+        r if r.len() == 6 && (r.starts_with('+') || r.starts_with('-')) => {
+            let sign = if r.starts_with('-') { -1 } else { 1 };
+            sign * (r[1..3].parse::<i64>().ok()? * 3600 + r[4..6].parse::<i64>().ok()? * 60)
+        }
+        _ => return None,
+    };
+    // days from civil (Howard Hinnant)
+    let y2 = if mo <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some((days * 86_400 + h * 3600 + mi * 60 + sec - offset) as f64 + frac)
+}
+
 pub fn get_config(id: u32) -> String {
     json!({"id": id, "type": "get_config"}).to_string()
 }
@@ -209,4 +249,27 @@ pub fn json_to_attrs(o: &Map<String, Value>) -> Attributes {
         .collect();
     attrs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     attrs
+}
+
+#[cfg(test)]
+mod time_tests {
+    use super::parse_iso8601;
+
+    #[test]
+    fn iso8601_forms() {
+        assert_eq!(parse_iso8601("1970-01-01T00:00:00Z"), Some(0.0));
+        assert_eq!(
+            parse_iso8601("2026-11-29T12:00:00+00:00"),
+            Some(1_795_953_600.0)
+        );
+        assert_eq!(
+            parse_iso8601("2026-11-29T13:00:00+01:00"),
+            Some(1_795_953_600.0)
+        );
+        assert_eq!(
+            parse_iso8601("2024-02-29T00:00:00.25Z"),
+            Some(1_709_164_800.25)
+        );
+        assert_eq!(parse_iso8601("nonsense"), None);
+    }
 }

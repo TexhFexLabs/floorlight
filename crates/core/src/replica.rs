@@ -51,7 +51,12 @@ pub struct Replica {
     /// The document of the save in flight (base revision, doc).
     saving: Option<(u64, Box<str>)>,
     save_result: Option<(u64, SaveOutcome)>,
+    /// The latest forwarded HA events, newest first (P4.3.2).
+    events: std::collections::VecDeque<floorlight_protocol::HaEvent>,
 }
+
+/// HA events the replica keeps.
+pub const EVENT_RING: usize = 32;
 
 impl Default for Replica {
     fn default() -> Self {
@@ -74,6 +79,7 @@ impl Replica {
             house_changed: false,
             saving: None,
             save_result: None,
+            events: std::collections::VecDeque::with_capacity(EVENT_RING),
         }
     }
 
@@ -89,6 +95,12 @@ impl Replica {
             | ServerMsg::CredentialsResult { .. }
             | ServerMsg::Heartbeat
             | ServerMsg::Artwork { .. } => {}
+            ServerMsg::HaEvent(e) => {
+                if self.events.len() == EVENT_RING {
+                    self.events.pop_back();
+                }
+                self.events.push_front(e.clone());
+            }
             ServerMsg::Welcome { role, .. } => {
                 self.role = Some(*role);
                 // a new session: a save in flight (or its answer) went down with the old
@@ -237,6 +249,11 @@ impl Replica {
 
     pub fn id_of(&self, key: EntityKey) -> Option<&EntityRef> {
         self.cache.id_of(key)
+    }
+
+    /// The latest forwarded HA events, newest first (at most [`EVENT_RING`]).
+    pub fn events(&self) -> impl Iterator<Item = &floorlight_protocol::HaEvent> {
+        self.events.iter()
     }
 
     /// Every known entity with the state the UI shows (overlays applied).
@@ -403,6 +420,25 @@ pub fn toggle(replica: &Replica, id: &EntityRef) -> Option<Command> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn events_are_a_ring_newest_first() {
+        let mut rep = Replica::new();
+        for i in 0..40 {
+            rep.apply(
+                &ServerMsg::HaEvent(floorlight_protocol::HaEvent {
+                    event_type: "hydronode_analysis".into(),
+                    time_s: f64::from(i),
+                    data: floorlight_protocol::AttrValue::Null,
+                }),
+                0,
+            );
+        }
+        let times: Vec<f64> = rep.events().map(|e| e.time_s).collect();
+        assert_eq!(times.len(), EVENT_RING);
+        assert_eq!(times[0], 39.0);
+        assert_eq!(times[EVENT_RING - 1], 8.0);
+    }
     use std::sync::Arc;
 
     use floorlight_protocol::{

@@ -86,6 +86,7 @@ fn connected_core() -> Core {
             snapshot_complete: true,
             results: &[],
             state: Some(ConnectionState::Connected),
+            events: &[],
         },
         &mut Vec::new(),
     );

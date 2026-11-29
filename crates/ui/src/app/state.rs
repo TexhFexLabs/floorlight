@@ -862,6 +862,8 @@ impl AppState {
                 }
                 continue;
             }
+            // forwarded HA events are rare (HydroNode): the panel shows them at once
+            changed |= matches!(msg, ServerMsg::HaEvent(_));
             self.replica.apply(&msg, now_ms);
         }
         changed | self.collect_dirty(now_ms)
@@ -1779,6 +1781,7 @@ mod tests {
             id: EntityRef::new(SourceId(0), "light.a"),
             name: "A".into(),
             device: None,
+            device_id: None,
         }];
         // an answer to an older request is ignored
         s.send(ServerMsg::EntityList {

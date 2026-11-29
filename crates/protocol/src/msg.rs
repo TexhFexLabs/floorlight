@@ -219,6 +219,8 @@ pub enum ServerMsg {
     /// The hub is alive: sent to every remote session every 10 s. Browsers cannot see
     /// WebSocket pings, so they rely on this to notice a dead hub (review I6).
     Heartbeat,
+    /// A forwarded Home Assistant event (P4.3.2), broadcast to every session.
+    HaEvent(crate::HaEvent),
     /// The answer to `ClientMsg::GetArtwork` (P4.2.1): the entity's `entity_picture`,
     /// fitted into `size` (256 × 256), RGBA8 row by row. Empty `rgba`: not available.
     /// `key` is [`artwork_key`] of the picture URL the image belongs to.
@@ -247,6 +249,9 @@ pub struct EntityInfo {
     pub name: Box<str>,
     /// The device name, if known.
     pub device: Option<Box<str>>,
+    /// The HA device id (registry only; `None` on the state-list fallback). A station
+    /// widget binds every entity of one device (P4.3.1).
+    pub device_id: Option<Box<str>>,
 }
 
 /// Client → core/hub. `Hello` is frozen like [`ServerMsg::Hello`].

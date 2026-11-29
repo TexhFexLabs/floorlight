@@ -10,6 +10,7 @@ fn info(id: &str, name: &str) -> EntityInfo {
         id: EntityRef::new(SourceId(0), id),
         name: name.into(),
         device: None,
+        device_id: None,
     }
 }
 

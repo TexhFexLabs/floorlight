@@ -205,6 +205,25 @@ pub enum SensorKind {
     Contact,
     Presence,
     Generic,
+    /// A weather or environment station showing several values (P4.3.1).
+    Station,
+}
+
+/// What a station object shows (P4.3.1).
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize, Default)]
+pub struct StationBinding {
+    /// The HA device id, when bound through the registry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<Box<str>>,
+    /// Every entity of the device (or the manual list), for profiles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entities: Vec<Entity>,
+    /// The values the widget shows, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shown: Vec<Entity>,
+    /// A widget profile id (`"hydronode"`); `None` = the first that matches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Box<str>>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -264,6 +283,9 @@ pub struct Object {
     /// `remote.<object id>` if HA has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote: Option<Entity>,
+    /// A station's binding (P4.3.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub station: Option<StationBinding>,
 }
 
 /// A measurement point (reserved for the WiFi map).

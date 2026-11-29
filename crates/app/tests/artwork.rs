@@ -40,6 +40,7 @@ fn core_with(picture: &str) -> Core {
             snapshot_complete: true,
             results: &[],
             state: None,
+            events: &[],
         },
         &mut Vec::new(),
     );

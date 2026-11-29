@@ -232,6 +232,7 @@ mod tests {
             device: None,
             points: Vec::new(),
             remote: None,
+            station: None,
         }
     }
 

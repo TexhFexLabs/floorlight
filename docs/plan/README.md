@@ -43,6 +43,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P4.2.1 | WP4.2 PR | Media cards with the real Apple TV, TV and Sonos (Mac standalone and iPhone via the hub): title, artist, artwork, play/pause and volume on the card, previous/next/source in the panel | 2026-11-29 |
 | P4.2.2 | WP4.2 PR | Group two or more real Sonos players from the panel, check the mark on every card, ungroup one; report timing | 2026-11-29 |
 | P4.2.3 | WP4.2 PR | Real Apple TV: d-pad, select, menu, home, play/pause from the panel; which entity ids HA uses if the remote is not found | 2026-11-29 |
+| P4.3.2 | WP4.3 PR | Capture HydroNode fixtures from your HA (`cargo xtask capture-ha`), read and share the file; then bind your station and compare badge, AQI accent and panel with the HydroNode app | 2026-11-29 |
 
 ## Owner checkpoints (when you are needed)
 
@@ -149,8 +150,8 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P4.2.1 | Media card | M | 👤 |
 | ☑ | P4.2.2 | Sonos groups | S | 👤 |
 | ☑ | P4.2.3 | Apple TV remote | S | 👤 |
-| ☐ | P4.3.1 | Station widget | M |  |
-| ☐ | P4.3.2 | HydroNode profile | M | 👤 |
+| ☑ | P4.3.1 | Station widget | M |  |
+| ☑ | P4.3.2 | HydroNode profile | M | 👤 |
 | ☐ | P4.4.1 | DataSource trait, HA source and history buffers | M |  |
 | ☐ | P4.4.2 | Backfill from the HA recorder | S |  |
 | ☐ | P4.4.3 | Dashboard page | M | 👤 |
