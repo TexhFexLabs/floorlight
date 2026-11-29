@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. In this project the owner chose native execution (CLAUDE.md): one session implements every task itself; a fresh agent reviews the finished phase.
 
+**Status:** approved by the owner on 2026-11-29 (Q1: option A).
+
 **Goal:** one device acts as the hub. Native and browser clients pair with it and work exactly like standalone, with the same "next frame" behaviour.
 
 **Architecture:**
@@ -209,7 +211,12 @@ None. All phase 2 findings are fixed (`docs/reviews/phase-2.md`).
 - [ ] **Step 1: ADR addendum 10.**
   - `rcgen` (pin the current version; `default-features = false`, features `ring`, `pem`). No `aws-lc-rs`.
   - `tokio-rustls` becomes direct (same version as in the tree).
-  - **This task waits for the owner's answer to open question Q1 below.** The ADR 0009 wording "the pairing code confirms the fingerprint" depends on it. If the owner picks B or C, a superseding ADR goes into this PR (CLAUDE.md gate).
+  - **Q1 answered by the owner (2026-11-29): option A.** This PR adds **ADR 0037 "Certificate pinning at pairing"**. It supersedes the pinning sentence of ADR 0009 and the matching line of ADR 0033 (CLAUDE.md gate):
+    - the client shows the fingerprint (`AB12 CD34 …`) and the user compares it with the line the hub prints next to the code;
+    - `fp_proof` binds the pairing to the fingerprint the client saw;
+    - the code alone does not prove the fingerprint (offline guessing of 10⁶ codes), which is why the user's comparison is part of the flow.
+
+    Mark the old sentences "superseded by 0037" and add the ADR to `docs/decisions/README.md`.
 - [ ] **Step 2: Failing tests** (`hub/tests/tls.rs`):
   - `cert_is_created_once_and_reused`: the same fingerprint after a restart; `key.pem` is 0600.
   - `wrong_fingerprint_refuses_to_connect`: `PinnedVerifier` with a different fingerprint → the handshake fails; nothing is sent.
@@ -489,7 +496,7 @@ WP3.2:  3.2.1 (needs 3.1.3)
 WP3.3:  3.3.1 (needs 3.1.1, 3.1.4) → 3.3.2 (needs 3.1.2) → 3.3.3 → 3.3.4 ; 3.3.3 → 3.3.5
 ```
 
-Recommended order: WP3.1 (3.1.1, 3.1.2, 3.1.4, 3.1.5, then 3.1.3 and 3.1.6 once Q1 is answered) → WP3.2 → WP3.3. Each branch is stacked on the previous one while its PR is not merged. Task 3.3.1 step 2 (the move) is the riskiest refactor of the phase. It runs on a branch with no other open change in `app::shell`.
+Recommended order: WP3.1 (3.1.1, 3.1.2, 3.1.3, 3.1.4, 3.1.5, 3.1.6) → WP3.2 → WP3.3. Each branch is stacked on the previous one while its PR is not merged. Task 3.3.1 step 2 (the move) is the riskiest refactor of the phase. It runs on a branch with no other open change in `app::shell`.
 
 ## Decisions taken in this plan (owner delegation, recorded in the ADR addenda named above)
 
@@ -507,14 +514,14 @@ Recommended order: WP3.1 (3.1.1, 3.1.2, 3.1.4, 3.1.5, then 3.1.3 and 3.1.6 once 
 | D10 | HA login flow through the hub waits for P6.2.1; tokens only now | pull P6.2.1 forward | the login flow is its own to-do |
 | D11 | A minimal Devices panel now, folded into the settings UI in P6.1.1 | no UI until P6.1.1 | P3.1.2 requires a revoke action in the UI |
 
-## Open question for the owner
+## Owner decision Q1 (answered 2026-11-29: option A)
 
 **Q1 – What does "the pairing code confirms the fingerprint" mean (ADR 0009, P3.1.3)?** A 6-digit code has only 10⁶ values. Suppose the code is mixed into a proof over the fingerprint (`fp_proof` above). An attacker who sits between client and hub on the LAN *during* pairing can then crack the proof offline in milliseconds and pair with the real hub. So the code alone does **not** cryptographically prove the fingerprint.
 
 | Option | What it means | Cost |
 |---|---|---|
-| **A (recommended)** | `fp_proof` (stops a passive or careless MITM) **plus** the client shows the fingerprint (`AB12 CD34 …`), which the user compares with the line the hub prints next to the code. This is the same model as SSH's first connection. | No new crate. The ADR 0009 sentence is reworded in a superseding ADR: the user confirms the fingerprint, and the code binds the pairing to it. |
+| **A (chosen)** | `fp_proof` (stops a passive or careless MITM) **plus** the client shows the fingerprint (`AB12 CD34 …`), which the user compares with the line the hub prints next to the code. This is the same model as SSH's first connection. | No new crate. The ADR 0009 sentence is reworded in a superseding ADR: the user confirms the fingerprint, and the code binds the pairing to it. |
 | B | A PAKE (SPAKE2) over the code: cryptographically sound even with a 6-digit code | New crates (`spake2`, `curve25519-dalek`, …) and an ADR 0031 addendum; more code to review |
 | C | A longer code for native clients (for example 6 digits + 8 fingerprint characters typed by the user) | Typing effort; the web code stays 6 digits |
 
-Until it is answered, Tasks 3.1.1, 3.1.2, 3.1.4 and 3.1.5 can go ahead. Task 3.1.3 waits.
+The owner chose A. Task 3.1.3 implements it and writes ADR 0037.
