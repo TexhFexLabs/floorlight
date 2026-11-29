@@ -2165,6 +2165,58 @@ fn build_ui(
         }
         connection_banner(root, &ui.i18n, connection);
         host.host_ui(root.ctx(), &ui.i18n);
+        // panels first: the free rect (pointer routing, chrome) must exclude them, or a
+        // drag on a panel's slider orbits the camera (P5.F.4)
+        // a station has no single entity: its own panel (P4.3.1)
+        let station = ui.panel.as_ref().and_then(|p| {
+            house
+                .floors
+                .iter()
+                .flat_map(|f| &f.objects)
+                .find(|o| o.id == p.object)
+                .and_then(|o| o.station.as_ref())
+        });
+        if let Some(b) = station {
+            let profiles = crate::profiles::ProfileRegistry::builtin();
+            if crate::overlay::station::station_panel(
+                root.ctx(),
+                &ui.i18n,
+                &app.replica,
+                b,
+                &profiles,
+            ) {
+                ui.panel = None;
+            }
+        } else if let Some(panel) = &mut ui.panel {
+            let size = root.max_rect().size();
+            let remote = house
+                .floors
+                .iter()
+                .flat_map(|f| &f.objects)
+                .find(|o| o.id == panel.object)
+                .and_then(|o| o.remote.as_ref())
+                .map(floorlight_house::Entity::to_ref);
+            let target = app
+                .panel_target(&panel.object)
+                .map(|(id, state, kind)| PanelTarget {
+                    id,
+                    state,
+                    kind,
+                    artwork: (kind.id() == "media")
+                        .then(|| artwork.lookup(&app.replica, id))
+                        .flatten(),
+                    replica: Some(&app.replica),
+                    object_remote: remote.as_ref(),
+                });
+            panel_out = Some(panel.show(
+                root,
+                PanelLayout::for_size(size.x, size.y),
+                target,
+                &ui.i18n,
+                now_ms,
+                connection == ConnectionState::Connected,
+            ));
+        }
         ui.egui_free_rect = Some(root.available_rect_before_wrap());
         ui.chrome.begin(root.available_rect_before_wrap());
         if let Some(e) = editor.as_mut() {
@@ -2320,56 +2372,6 @@ fn build_ui(
             if !timed_notice(root.ctx(), "notice", 56.0, &text, now_ms, until) {
                 ui.notice = None;
             }
-        }
-        // a station has no single entity: its own panel (P4.3.1)
-        let station = ui.panel.as_ref().and_then(|p| {
-            house
-                .floors
-                .iter()
-                .flat_map(|f| &f.objects)
-                .find(|o| o.id == p.object)
-                .and_then(|o| o.station.as_ref())
-        });
-        if let Some(b) = station {
-            let profiles = crate::profiles::ProfileRegistry::builtin();
-            if crate::overlay::station::station_panel(
-                root.ctx(),
-                &ui.i18n,
-                &app.replica,
-                b,
-                &profiles,
-            ) {
-                ui.panel = None;
-            }
-        } else if let Some(panel) = &mut ui.panel {
-            let size = root.max_rect().size();
-            let remote = house
-                .floors
-                .iter()
-                .flat_map(|f| &f.objects)
-                .find(|o| o.id == panel.object)
-                .and_then(|o| o.remote.as_ref())
-                .map(floorlight_house::Entity::to_ref);
-            let target = app
-                .panel_target(&panel.object)
-                .map(|(id, state, kind)| PanelTarget {
-                    id,
-                    state,
-                    kind,
-                    artwork: (kind.id() == "media")
-                        .then(|| artwork.lookup(&app.replica, id))
-                        .flatten(),
-                    replica: Some(&app.replica),
-                    object_remote: remote.as_ref(),
-                });
-            panel_out = Some(panel.show(
-                root,
-                PanelLayout::for_size(size.x, size.y),
-                target,
-                &ui.i18n,
-                now_ms,
-                connection == ConnectionState::Connected,
-            ));
         }
         if let Some((pos, until)) = ui.blocked_hint {
             if now_ms < until {

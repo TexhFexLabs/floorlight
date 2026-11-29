@@ -187,3 +187,111 @@ pub fn click(shell: &mut Shell, host: &mut FakeHost, pos: egui::Pos2, now_ms: u6
 pub fn drain(server: &ServerEnd) -> Vec<floorlight_protocol::ClientMsg> {
     std::iter::from_fn(|| server.try_recv()).collect()
 }
+
+/// A mouse drag through the shell's real routing (as `input::window_event` does): press
+/// and release go through `pointer_to_egui`, moves through `cursor_moved`. A UI pass runs
+/// after every step so egui sees the events too.
+pub fn mouse_drag(
+    shell: &mut Shell,
+    host: &mut FakeHost,
+    from: egui::Pos2,
+    to: egui::Pos2,
+    t0: u64,
+) {
+    use floorlight_ui::app::shell::PointerPhase;
+    use floorlight_ui::{PointerButton, PointerEvent};
+    let v = |p: egui::Pos2| glam::Vec2::new(p.x, p.y);
+    let mut t = t0;
+    shell.cursor_moved(v(from), t, host);
+    host.events.push(egui::Event::PointerMoved(from));
+    host.events.push(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: Default::default(),
+    });
+    if !shell.pointer_to_egui(PointerPhase::Press, v(from)) {
+        shell.pointer(
+            PointerEvent::Down {
+                id: 0,
+                pos: v(from),
+                button: PointerButton::Primary,
+            },
+            t,
+            host,
+        );
+    }
+    shell.ui_pass_for_test(t, host);
+    for i in 1..=10 {
+        t += 16;
+        let p = from + (to - from) * (i as f32 / 10.0);
+        shell.cursor_moved(v(p), t, host);
+        host.events.push(egui::Event::PointerMoved(p));
+        shell.ui_pass_for_test(t, host);
+    }
+    t += 16;
+    host.events.push(egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Default::default(),
+    });
+    if !shell.pointer_to_egui(PointerPhase::Release, v(to)) {
+        shell.pointer(PointerEvent::Up { id: 0, pos: v(to) }, t, host);
+    }
+    shell.ui_pass_for_test(t, host);
+}
+
+/// A one-finger touch drag through the shell's routing (ids as `input.rs` offsets them).
+pub fn touch_drag(
+    shell: &mut Shell,
+    host: &mut FakeHost,
+    from: egui::Pos2,
+    to: egui::Pos2,
+    t0: u64,
+) {
+    use floorlight_ui::app::shell::PointerPhase;
+    use floorlight_ui::{PointerButton, PointerEvent};
+    let v = |p: egui::Pos2| glam::Vec2::new(p.x, p.y);
+    let mut t = t0;
+    let to_egui = shell.pointer_to_egui(PointerPhase::Press, v(from));
+    host.events.push(egui::Event::PointerMoved(from));
+    host.events.push(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: Default::default(),
+    });
+    if !to_egui {
+        shell.pointer(
+            PointerEvent::Down {
+                id: 1,
+                pos: v(from),
+                button: PointerButton::Touch,
+            },
+            t,
+            host,
+        );
+    }
+    shell.ui_pass_for_test(t, host);
+    for i in 1..=10 {
+        t += 16;
+        let p = from + (to - from) * (i as f32 / 10.0);
+        host.events.push(egui::Event::PointerMoved(p));
+        if !shell.pointer_to_egui(PointerPhase::Move, v(p)) {
+            shell.pointer(PointerEvent::Move { id: 1, pos: v(p) }, t, host);
+        }
+        shell.ui_pass_for_test(t, host);
+    }
+    t += 16;
+    host.events.push(egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Default::default(),
+    });
+    if !shell.pointer_to_egui(PointerPhase::Release, v(to)) {
+        shell.pointer(PointerEvent::Up { id: 1, pos: v(to) }, t, host);
+    }
+    shell.ui_pass_for_test(t, host);
+}
