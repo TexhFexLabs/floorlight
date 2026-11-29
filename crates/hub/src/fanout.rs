@@ -64,6 +64,12 @@ pub enum Routed {
         base: u64,
         doc: Box<str>,
     },
+    /// To the core host: the artwork of a media player (P4.2.1). The host answers with
+    /// [`Fanout::send_to`].
+    Artwork {
+        session: SessionId,
+        entity: floorlight_protocol::EntityRef,
+    },
 }
 
 /// Hub-level requests from admin sessions.
@@ -458,6 +464,9 @@ impl Fanout {
                     doc,
                 });
             }
+            ClientMsg::GetArtwork { entity } => {
+                return Some(Routed::Artwork { session: s, entity });
+            }
             other => other,
         };
         let msg = match msg {
@@ -563,6 +572,7 @@ impl Fanout {
                 | ServerMsg::SaveResult { .. }
                 | ServerMsg::HubSettings(_)
                 | ServerMsg::CredentialsResult { .. }
+                | ServerMsg::Artwork { .. }
                 | ServerMsg::Heartbeat => {
                     tracing::debug!("a per-session reply without a session; dropped");
                 }

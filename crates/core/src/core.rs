@@ -107,6 +107,15 @@ impl Core {
         }
     }
 
+    /// The current state of `id`, if the core knows it (P4.2.1: the core host reads a
+    /// media player's `entity_picture`).
+    pub fn entity(
+        &self,
+        id: &floorlight_protocol::EntityRef,
+    ) -> Option<&floorlight_protocol::EntityState> {
+        self.cache.get(self.cache.key_of(id)?)
+    }
+
     /// Handles one client message. Replies go to `out`; a request to forward upstream is
     /// returned.
     pub fn on_client(&mut self, msg: ClientMsg, out: &mut Vec<ServerMsg>) -> Option<Upstream> {
@@ -129,7 +138,7 @@ impl Core {
             }
             ClientMsg::Command { id, cmd } => Some(Upstream::Command(id, cmd)),
             ClientMsg::ListEntities { req } => Some(Upstream::ListEntities(req)),
-            ClientMsg::SaveHouse { .. } | ClientMsg::GetHouse => {
+            ClientMsg::SaveHouse { .. } | ClientMsg::GetHouse | ClientMsg::GetArtwork { .. } => {
                 // the house belongs to the core host (`floorlight_hub::fanout` routes it)
                 tracing::debug!("house message reached the core; ignored");
                 None

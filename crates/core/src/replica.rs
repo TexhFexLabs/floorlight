@@ -87,7 +87,8 @@ impl Replica {
             | ServerMsg::PairCode { .. }
             | ServerMsg::HubSettings(_)
             | ServerMsg::CredentialsResult { .. }
-            | ServerMsg::Heartbeat => {}
+            | ServerMsg::Heartbeat
+            | ServerMsg::Artwork { .. } => {}
             ServerMsg::Welcome { role, .. } => {
                 self.role = Some(*role);
                 // a new session: a save in flight (or its answer) went down with the old
