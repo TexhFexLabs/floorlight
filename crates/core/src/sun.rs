@@ -117,6 +117,9 @@ impl SunTracker {
             (None, _) => true,
             (Some(None), None) => false,
             (Some(None), Some(_)) | (Some(Some(_)), None) => true,
+            // below the horizon nothing on screen follows the sun (flat night ambient, no
+            // shadow pass, dark theme): only the flips matter (review I2)
+            (Some(Some(old)), Some(new)) if !old.day && !new.day => false,
             (Some(Some(old)), Some(new)) => {
                 new.day != old.day || angle_deg(&old, &new) >= SUN_MOVE_DEG
             }
@@ -279,6 +282,25 @@ mod tests {
         assert!(!after.day);
         let moved = angle_deg(&before, &after);
         assert!(moved < SUN_MOVE_DEG, "moved {moved}°");
+    }
+
+    /// Review I2: below the horizon nothing on screen depends on the sun's position, so
+    /// night moves are not sent; the flip at sunset and at sunrise is.
+    #[test]
+    fn night_moves_are_not_sent() {
+        let mut t = SunTracker::new();
+        t.set_location(Some(berlin()));
+        // sunset ~15:00 UTC, sunrise ~07:15 UTC the next day
+        let start = utc(2026, 12, 21, 14, 0, 0);
+        let mut sends = Vec::new();
+        for k in 0..(20 * 60) {
+            if let Some(s) = t.update(start + k * SUN_TICK_MS) {
+                sends.push(s.unwrap());
+            }
+        }
+        let night = sends.iter().filter(|s| !s.day).count();
+        assert_eq!(night, 1, "only the sunset flip: {night}");
+        assert!(sends.last().unwrap().day, "sunrise is sent");
     }
 
     #[test]

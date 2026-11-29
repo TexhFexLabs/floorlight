@@ -79,6 +79,18 @@ fn steady_orbit_render_path_zero_alloc() {
         }
     }
     renderer.set_heat_field(&gpu, Some(&mut heat));
+    // a fixed afternoon sun; the shadow map re-renders every 60 frames (P5.2.2, review M2)
+    let sun = floorlight_protocol::SunState {
+        azimuth_deg: 200.0,
+        elevation_deg: 35.0,
+        day: true,
+    };
+    renderer.set_sun(
+        &gpu,
+        Some(floorlight_render::sun_direction(&sun, house.north_deg)),
+        true,
+    );
+    let mut shadow_frames = 0u32;
     let mut app = AppState::new(OrbitCamera::framing(house_bounds(&house).unwrap()));
     app.set_scene(&house, &objects);
     app.set_walls(floorlight_render::views::wall_infos(
@@ -205,8 +217,12 @@ fn steady_orbit_render_path_zero_alloc() {
             .len();
         let o1 = blocks();
         // --- wgpu: the queue writes themselves
+        if i % 60 == 0 {
+            renderer.invalidate_shadow();
+        }
         renderer.flush_uploads(&gpu);
         let cmd = renderer.render(&gpu, &view, &camera);
+        shadow_frames += u32::from(measure && renderer.last_frame_rendered_shadow());
         gpu.queue.submit([cmd]);
         let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
         let b2 = blocks();
@@ -221,6 +237,10 @@ fn steady_orbit_render_path_zero_alloc() {
         frame_total as f64 / 300.0
     );
     assert!(swings > 0, "the door swing ran");
+    assert!(
+        shadow_frames >= 5,
+        "shadow frames measured: {shadow_frames}"
+    );
     let lit = renderer
         .glow_instances()
         .iter()
