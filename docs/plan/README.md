@@ -38,7 +38,6 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | To-do | PR | What to test / decide | Since |
 |---|---|---|---|
 | P2.2.9 | [#19](https://github.com/TexhFexLabs/floorlight/pull/19) | Touch editor with PIN (mouse emulation only; not verified on touch hardware) | 2026-11-28 |
-| P3.2.1 | [#25](https://github.com/TexhFexLabs/floorlight/pull/25) | Mac as a client of the ZimaBoard hub: pair (compare the fingerprint), toggle, pull the hub's cable for 10 s, `cargo xtask bench --scenario toggle --remote --connect <zima>` | 2026-11-29 |
 
 ## Owner checkpoints (when you are needed)
 

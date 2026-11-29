@@ -135,6 +135,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The client role noticed a lost hub only when the TCP connection closed; behind a pulled
+  cable it stayed "connected". The hub link now pings every 5 s and reconnects after 15 s
+  without any frame (found in the ZimaBoard test, P3.2.1). `xtask bench --remote --connect`
+  uses this machine's pairing instead of the mock credentials.
+
 - Phase 2 review (`docs/reviews/phase-2.md`): object ids are unique across the whole house
   (two floors reusing an id bound both lamps to one object) (C1); the Sweet Home 3D import
   refuses oversized files and inflation bombs (I1) and snaps rooms drawn on inner wall faces
