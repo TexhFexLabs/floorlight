@@ -45,7 +45,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P2.3.1 | [#20](https://github.com/TexhFexLabs/floorlight/pull/20) | Cutaway: plinth height, 250 ms, which walls Auto lowers | 2026-11-29 |
 | P2.3.2 | [#20](https://github.com/TexhFexLabs/floorlight/pull/20) | Floor views: readability of the dimmed lower floor, exploded gap | 2026-11-29 |
 | P2.4.1 | [#21](https://github.com/TexhFexLabs/floorlight/pull/21) | Optional: import one of your own Sweet Home 3D files | 2026-11-29 |
-| P3.2.1 | WP3.2 PR | Mac as a client of the ZimaBoard hub: pair (compare the fingerprint), toggle, pull the hub's cable for 10 s, `cargo xtask bench --scenario toggle --remote --connect <zima>` | 2026-11-29 |
+| P3.2.1 | [#25](https://github.com/TexhFexLabs/floorlight/pull/25) | Mac as a client of the ZimaBoard hub: pair (compare the fingerprint), toggle, pull the hub's cable for 10 s, `cargo xtask bench --scenario toggle --remote --connect <zima>` | 2026-11-29 |
 
 ## Owner checkpoints (when you are needed)
 
