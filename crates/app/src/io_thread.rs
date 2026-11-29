@@ -371,6 +371,10 @@ impl Io {
                 }
             }
         }
+        // the UI's last messages (the save on window close) are handled even if the stop
+        // came while the loop was busy, for example connecting to an unreachable HA
+        // (review I4); what they would send to HA is dropped with the connection
+        self.drain_ui();
         if let Some(s) = self.socket.take() {
             tokio_transport::close(s).await;
         }
