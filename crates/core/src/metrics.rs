@@ -41,6 +41,10 @@ impl FrameStats {
     /// The `p`-th percentile (0–100) as the centre of its bucket; samples above 100 ms
     /// report as [`Self::MAX_MS`]. 0 when empty.
     pub fn percentile(&self, p: f32) -> f32 {
+        debug_assert!(
+            p == 0.0 || p >= 1.0,
+            "percentile takes 0-100, not a fraction (got {p}); use p50/p95/p99"
+        );
         if self.count == 0 {
             return 0.0;
         }
@@ -59,6 +63,18 @@ impl FrameStats {
             }
         }
         Self::MAX_MS
+    }
+
+    pub fn p50(&self) -> f32 {
+        self.percentile(50.0)
+    }
+
+    pub fn p95(&self) -> f32 {
+        self.percentile(95.0)
+    }
+
+    pub fn p99(&self) -> f32 {
+        self.percentile(99.0)
     }
 
     pub fn count(&self) -> u64 {
@@ -180,6 +196,28 @@ mod tests {
         );
         assert!((s.percentile(99.0) - 99.0).abs() <= 0.25);
         assert!((s.percentile(100.0) - 100.0).abs() <= 0.25);
+    }
+
+    /// The HUD and the bench passed fractions (0.95) to `percentile`, which takes 0–100,
+    /// and so reported the fastest frame as "p95". The named helpers cannot be misused.
+    #[test]
+    fn named_percentiles() {
+        let mut s = FrameStats::new();
+        for ms in 1..=100 {
+            s.record_ms(ms as f32);
+        }
+        assert!((s.p50() - 50.0).abs() <= 0.25, "{}", s.p50());
+        assert!((s.p95() - 95.0).abs() <= 0.25, "{}", s.p95());
+        assert!((s.p99() - 99.0).abs() <= 0.25, "{}", s.p99());
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "0-100")]
+    fn a_fraction_is_refused() {
+        let mut s = FrameStats::new();
+        s.record_ms(8.0);
+        let _ = s.percentile(0.95);
     }
 
     #[test]

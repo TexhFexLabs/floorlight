@@ -43,6 +43,13 @@ pub fn connection_banner(ui: &mut egui::Ui, i18n: &I18n, state: ConnectionState)
         });
 }
 
+/// Frames per second (from the median) and the p95 frame time in ms.
+pub fn hud_values(stats: &FrameStats) -> (f32, f32) {
+    let p50 = stats.p50();
+    let fps = if p50 > 0.0 { 1000.0 / p50 } else { 0.0 };
+    (fps, stats.p95())
+}
+
 /// Frame-time and memory overlay, toggled with F3.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct DebugHud {
@@ -63,9 +70,7 @@ impl DebugHud {
         if !self.visible {
             return;
         }
-        let p50 = stats.percentile(0.5);
-        let p95 = stats.percentile(0.95);
-        let fps = if p50 > 0.0 { 1000.0 / p50 } else { 0.0 };
+        let (fps, p95) = hud_values(stats);
         let mib = |b: u64| b as f64 / (1024.0 * 1024.0);
         egui::Area::new(egui::Id::unique("floorlight-debug-hud"))
             // bottom left: clear of the wall toggle and the touch editor button
@@ -132,6 +137,18 @@ mod tests {
                 .unwrap()
                 .contains("credentials.toml")
         );
+    }
+
+    /// The HUD showed the 0.95th percentile (the fastest frame) as "p95".
+    #[test]
+    fn hud_shows_the_real_p95() {
+        let mut stats = FrameStats::new();
+        for ms in 1..=100 {
+            stats.record_ms(ms as f32);
+        }
+        let (fps, p95) = hud_values(&stats);
+        assert!((p95 - 95.0).abs() <= 0.25, "{p95}");
+        assert!((fps - 20.0).abs() < 0.2, "{fps}");
     }
 
     #[test]
