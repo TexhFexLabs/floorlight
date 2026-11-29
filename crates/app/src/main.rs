@@ -10,7 +10,7 @@ use floorlight_app::credentials::load_credentials;
 use floorlight_app::io_thread::{IoConfig, IoThread, IoWake};
 use floorlight_app::paths::Paths;
 use floorlight_app::shell::{self, ProxyWaker, Scene, UiState, UserEvent};
-use floorlight_app::state::{AppState, house_bounds};
+use floorlight_app::state::AppState;
 use floorlight_core::{IN_PROC_CAPACITY, in_proc_pair};
 use floorlight_protocol::{ClientMsg, PROTOCOL_VERSION};
 use floorlight_render::OrbitCamera;
@@ -71,7 +71,7 @@ fn run(start: Instant) -> Result<(), String> {
     };
     let geometry = floorlight_house::build_geometry(&house)
         .map_err(|e| format!("cannot build house geometry: {e}"))?;
-    let bounds = house_bounds(&house).ok_or("the house has no wall nodes")?;
+    let bounds = floorlight_app::state::bounds_or_default(&house);
 
     let ha_url = args
         .ha_url

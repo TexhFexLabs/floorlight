@@ -755,6 +755,10 @@ impl Shell {
                 );
                 self.scene.path = crate::import::new_house_path(&houses, path);
                 self.scene.house = imp.house;
+                // frame the new house (its coordinates can be anywhere) (review M7)
+                self.state.camera = floorlight_render::OrbitCamera::framing(
+                    crate::state::bounds_or_default(&self.scene.house),
+                );
                 self.geometry.invalidate_all();
                 self.rebuild_scene(&[]);
                 let vp = Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32)
