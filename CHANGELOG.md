@@ -174,6 +174,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and strength follow the emitter's emissive (staged with it, no per-frame allocation) and
   the cutaway and floor views; bench scenario `orbit-lit` with every bench-house lamp on,
   checked against the orbit budget (P5.1.1).
+- Phase 5, sun and shadows (WP5.2): the core host computes the live sun (NREL SPA via
+  `solar-positioning` 0.8.0, from HA's `get_config` location) and broadcasts `ServerMsg::Sun`
+  only when it moved ≥ 1° or day/night flipped (P5.2.1); a cached 2048² sun shadow map with
+  3×3 PCF, cast by walls, floors, the shadow-only ceiling slabs and objects, so sunlight
+  enters only through windows; re-rendered only when the sun, the house or a door/window leaf
+  changes; night ambient below the horizon; bench reports `shadow_frame_p95_ms` (P5.2.2).
 
 ### Fixed
 
