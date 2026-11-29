@@ -22,7 +22,7 @@
 
 **Execution mode (owner decision):** one Claude session implements the to-dos itself, without a reviewer per task, and is tuned for throughput: 👤 checkpoints and questions are handled asynchronously through PRs, and the session does not wait for CI. After **each completed phase**, a fresh agent reviews the whole phase (mode B of the single prompt in MASTER-PROMPT.md). Findings are fixed before the next phase starts.
 
-**Approved step-level plans:** phase 1 (2026-11-28), phase 2 (2026-11-28).
+**Approved step-level plans:** phase 1 (2026-11-28), phase 2 (2026-11-28), phase 3 (2026-11-29, Q1: option A).
 
 **Owner delegation (2026-11-28):** Claude decides open technical questions (choosing the recommended option and recording it in an ADR addendum or a superseding ADR) and merges PRs itself when CI is green and the stack is clean. The owner still runs the 👤 checkpoints.
 
