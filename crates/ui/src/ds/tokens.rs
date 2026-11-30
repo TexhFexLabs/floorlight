@@ -209,55 +209,8 @@ mod tests {
     use super::*;
     use crate::ds::color::contrast;
 
-    /// The built-in theme files, parsed like the core host does (core keys, given optional
-    /// keys, then the derivation).
-    pub(crate) fn builtin_palettes() -> Vec<ThemePalette> {
-        [
-            include_str!("../../../app/themes/obsidian.toml"),
-            include_str!("../../../app/themes/papier.toml"),
-            include_str!("../../../app/themes/graphit-lime.toml"),
-            include_str!("../../../app/themes/terminal.toml"),
-            include_str!("../../../app/themes/ember.toml"),
-            include_str!("../../../app/themes/blueprint-nacht.toml"),
-        ]
-        .iter()
-        .map(|text| {
-            let get = |k: &str| {
-                text.lines()
-                    .find(|l| l.split('=').next().is_some_and(|x| x.trim() == k))
-                    .and_then(|l| l.split('"').nth(1))
-            };
-            let hex = |k: &str| {
-                let s = get(k).unwrap_or("#000000").trim_start_matches('#');
-                floorlight_protocol::theme::rgb(u32::from_str_radix(s, 16).unwrap())
-            };
-            let mut p = ThemePalette {
-                name: get("name").unwrap().into(),
-                dark: !text.contains("dark = false"),
-                mono: get("font") == Some("mono"),
-                background: hex("background"),
-                wall: hex("wall"),
-                floor: hex("floor"),
-                block: hex("block"),
-                edge: hex("edge"),
-                accent: hex("accent"),
-                text: hex("text"),
-                panel: hex("panel"),
-                warn: hex("warn"),
-                surface: hex("surface"),
-                card: hex("card"),
-                dim: hex("dim"),
-                faint: hex("faint"),
-                on_accent: hex("on_accent"),
-                ok: hex("ok"),
-                alert: hex("alert"),
-                info: hex("info"),
-                glow: hex("glow"),
-            };
-            p.derive_missing(|k| get(k).is_some());
-            p
-        })
-        .collect()
+    fn builtin_palettes() -> Vec<ThemePalette> {
+        crate::ds::gallery::builtin_palettes()
     }
 
     #[test]

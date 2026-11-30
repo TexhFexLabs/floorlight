@@ -254,6 +254,9 @@ fn run(start: Instant) -> Result<(), String> {
             ui.hub = args.role.serves();
             ui.kiosk = args.kiosk;
             ui.start_in_editor = args.import.is_some();
+            if args.gallery {
+                ui.gallery = Some(floorlight_ui::ds::gallery::Gallery::default());
+            }
             ui
         },
         NativeOptions {

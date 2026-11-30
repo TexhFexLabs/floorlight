@@ -81,6 +81,8 @@ pub struct Args {
     pub remote: bool,
     /// `--demo` (P8.0.2): the built-in demo house and source instead of Home Assistant.
     pub demo: bool,
+    /// `--gallery` (P8.1.9): the component gallery (runs on the demo).
+    pub gallery: bool,
 }
 
 /// Applies the startup role and hub stored in the settings (P6.1.1, decision D3) unless
@@ -168,7 +170,7 @@ pub fn validate_ha_url(url: &str) -> Result<(), String> {
 
 pub const USAGE: &str = "usage: floorlight [--house <file.ron>] [--ha-url <ws(s)://host:port/api/websocket>] \
 [--role standalone|hub|hub+app|client] [--port <n>] [--connect <host[:port]>] [--bench idle|idle-live|orbit|orbit-lit|toggle|startup] [--quality low|medium|high|auto] [--remote] [--size <W>x<H>] [--ca-file <ca.pem>] \
-[--touch-editor] [--import <file.sh3>] [--kiosk] [--demo]
+[--touch-editor] [--import <file.sh3>] [--kiosk] [--demo] [--gallery]
        floorlight hub pair --role viewer|controller|admin [--port <n>]
        floorlight import <file.ron|file.sh3|bundle.floorlight> [--with-secrets]
        floorlight pair --connect <host[:port]> --code <123456> [--name <device>] [--fingerprint <AB12 CD34 …>]";
@@ -300,6 +302,10 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--connect" => args.connect = Some(value("--connect")?),
             "--remote" => args.remote = true,
             "--demo" => args.demo = true,
+            "--gallery" => {
+                args.gallery = true;
+                args.demo = true;
+            }
             "-h" | "--help" => return Err(USAGE.to_string()),
             other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
         }

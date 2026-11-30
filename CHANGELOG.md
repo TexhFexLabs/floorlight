@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   state, skeleton; sparkline, area chart (band, mean, cached dotted fill, dashed
   threshold), disk cell bar, table, KPI tile; navigation rail, phone tab bar, header and
   settings side navigation (P8.1.8).
+- Component gallery: `floorlight --gallery` (runs on the demo) and `?gallery=1` in the web
+  client show every component, the six themes, motion and density switches, the three
+  breakpoint frames and the icon set (P8.1.9).
 
 ### Added
 

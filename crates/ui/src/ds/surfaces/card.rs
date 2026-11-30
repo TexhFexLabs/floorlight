@@ -94,7 +94,7 @@ impl<'a> KeyValueGrid<'a> {
         let n = n.min(self.columns);
         let w = (ui.available_width() - t.space[3] * (n as f32 - 1.0)) / n as f32;
         for row in self.items.chunks(n) {
-            ui.horizontal(|ui| {
+            ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = t.space[3];
                 for &(label, value, mono) in row {
                     ui.allocate_ui(egui::vec2(w, 0.0), |ui| {

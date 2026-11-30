@@ -58,7 +58,7 @@ fn ui_chars() -> BTreeSet<char> {
 }
 
 /// The typographic characters Geist covers that UI text may use (design spec §4.3).
-const ALLOWED: &str = "·–—…°²₂→←äöüÄÖÜß€×„“”‚‘’−•";
+const ALLOWED: &str = "·–—…°²₂→←äöüÄÖÜß€×„“”‚‘’−•Ø";
 
 #[test]
 fn every_drawn_character_has_a_glyph() {

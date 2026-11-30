@@ -111,6 +111,8 @@ pub struct UiState {
     pub dashboard_setup: crate::dashboard::setup::DashboardSetup,
     pub dashboard_setup_action: Option<crate::dashboard::setup::DashboardSetupAction>,
     pub hud: DebugHud,
+    /// `--gallery` / `?gallery=1` (P8.1.9): the component gallery replaces the UI.
+    pub gallery: Option<crate::ds::gallery::Gallery>,
     /// Places the screen furniture (phase 6 plan, Task 5.F.1).
     pub chrome: crate::chrome::Chrome,
     /// The settings window (P6.1.1).
@@ -176,6 +178,7 @@ impl UiState {
             view_save: None,
             view_save_done: None,
             hud: DebugHud::default(),
+            gallery: None,
             chrome: crate::chrome::Chrome::default(),
             objects: crate::lists::ObjectList::default(),
             dim_alpha: 0.0,
@@ -2647,6 +2650,12 @@ fn build_ui(
     ui.osk.inject(&mut raw);
     let mut full = ctx.run_ui(raw, |root| {
         ui.osk.begin_frame(root.ctx());
+        if let Some(g) = ui.gallery.as_mut() {
+            g.show(root);
+            ui.osk.show(root, &ui.i18n, ui.kiosk);
+            ui.osk.end_frame(root.ctx());
+            return;
+        }
         // presence under the overlays (P7.3.1, P7.3.2)
         if let Some(p) = presence.as_deref_mut() {
             let vp = root.ctx().content_rect().size();

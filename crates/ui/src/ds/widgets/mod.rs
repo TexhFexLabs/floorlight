@@ -57,12 +57,15 @@ pub(crate) fn focus_ring(
     }
 }
 
-/// A text galley in `font` and `color`, not wrapping.
+/// A text galley in `font`, not wrapping. Its colour is the placeholder, so the colour
+/// given to `painter.galley` (hover, selected, disabled) is the one drawn; `_color` only
+/// documents the usual colour at the call site.
 pub(crate) fn galley(
     ui: &egui::Ui,
     text: &str,
     font: egui::FontId,
-    color: Color32,
+    _color: Color32,
 ) -> std::sync::Arc<egui::Galley> {
-    ui.painter().layout_no_wrap(text.to_owned(), font, color)
+    ui.painter()
+        .layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER)
 }

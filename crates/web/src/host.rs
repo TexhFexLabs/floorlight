@@ -26,7 +26,7 @@ use winit::window::{Window, WindowId};
 use crate::bridge::ws_url;
 use crate::mock::MockCore;
 use crate::transport::{WsLink, download};
-use crate::{BackendChoice, FrameClock, backend_choice, query_param, stats_flag};
+use crate::{BackendChoice, FrameClock, backend_choice, gallery_flag, query_param, stats_flag};
 
 /// Where the shell's messages go.
 enum Backend {
@@ -154,6 +154,9 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
     // admins manage the hub from here too; the hub checks every message's role
     ui.hub = !demo;
     // `?stats=1`: frame-time p95 of the last 300 frames and the graphics API (P3.3.4)
+    if gallery_flag(&query) {
+        ui.gallery = Some(floorlight_ui::ds::gallery::Gallery::default());
+    }
     if stats_flag(&query) {
         ui.hud.visible = true;
         ui.stats_window = Some(300);
