@@ -49,7 +49,7 @@ Quit any running `floorlight` first (`pkill -f target/release/floorlight`).
 
 Start each one in the background with its log in `/tmp/fl-preview-<name>.log`.
 
-**Screenshots:** take window captures only (`screencapture -x -o -l <window-id> out.png`; the window id comes from `osascript` / System Events). Never capture the full screen, because other windows show private data.
+**Screenshots:** take window captures only (`screencapture -x -o -l <window-id> out.png`). Never capture the full screen, because other windows show private data. On macOS, query the window id via `CGWindowListCopyWindowInfo` (Swift) filtering `kCGWindowName` containing `"floorlight"` — `winit` creates a hidden unnamed helper window, so matching by owner name or size alone can grab the wrong window.
 
 ## 4. Web client
 

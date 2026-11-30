@@ -28,12 +28,12 @@ Then check the actual state:
    → Merge it yourself (`gh pr merge N --merge --delete-branch`). Stacks bottom-up: retarget the next PR to `main` first (`gh pr edit N --base main`), then merge it. Never force-push `main`.
 
 A. FIX FIRST: an open PR has red CI, OR my comments on a PR / in this chat are not yet addressed.
-   → Check out that branch. Fix it test-first. Run fmt, clippy -D warnings and test, then commit and push.
+   → Check out that branch. Fix it test-first. Run `.superpowers/check.sh` (fmt, clippy -D warnings, test, wasm32 check), then commit and push.
      Reply on the PR. If a fix changes a stacked branch, rebase the branches stacked on it and force-push them with --force-with-lease (only wp/* branches, never main).
      If my comment confirms a checkpoint, remove it from "Pending owner checkpoints".
 
 B. PHASE REVIEW DUE: every to-do of a phase is ☑ and docs/reviews/phase-<N>.md does not exist.
-   → Start ONE fresh, independent reviewer subagent with the Agent tool. Give it:
+   → Start ONE fresh, independent reviewer subagent. Give it:
      - docs/SPEC.md, the ADRs, docs/plan/phase-<N>-*.md and docs/plan/details/phase-<N>-*-steps.md
      - the phase branches and PRs
      - this job:
@@ -42,11 +42,11 @@ B. PHASE REVIEW DUE: every to-do of a phase is ☑ and docs/reviews/phase-<N>.md
        - run fmt, clippy, test, the wasm check and the bench scenarios available here
        - report the findings ranked by severity, with file:line
      Save the report as docs/reviews/phase-<N>.md.
-     Fix all critical and important findings test-first on `wp/<N>.R-review-fixes`, stacked on the last phase branch.
+     Fix all critical and important findings test-first on `wp/<N>.R-review-fixes`, stacked on the last phase branch (phase 8 exception: commit the report and fixes directly onto `wp/8-redesign`).
      Put disputed or nit findings into the summary as questions for me, and keep going.
 
 C. PHASE NEEDS A STEP-LEVEL PLAN: the next phase has no step-level plan, or its plan is not marked approved in docs/plan/README.md.
-   → Read the code that exists now and use its real interfaces. Write docs/plan/details/phase-<N>-<slug>-steps.md with the superpowers:writing-plans skill.
+   → Read the code that exists now and use its real interfaces. Write docs/plan/details/phase-<N>-<slug>-steps.md with concrete files, signatures, tests and commands.
      Commit it on `wp/<N>.0-plan`, then push and open a PR.
      Show me a short German summary and ask for approval. This is a HARD STOP: wait for my answer.
      After I approve, mark the plan approved in docs/plan/README.md and continue the loop.
@@ -54,21 +54,21 @@ C. PHASE NEEDS A STEP-LEVEL PLAN: the next phase has no step-level plan, or its 
 P. PREVIEW DUE (phase 8): the next open to-do in the phase 8 order is a 👁 preview.
    → Follow docs/dev/preview.md: build, deploy the hub + web client to the ZimaBoard and start the Mac app (demo and real house) from the same commit.
      Send me a short German message: what changed, what runs where, the quality level, window screenshots.
-     Then ask 2–4 concrete questions with AskUserQuestion. Each option carries "E x/10" (your recommendation) and "A x/10" (effort), with the recommended option first.
+     Then ask 2–4 concrete questions using the multiple-choice question tool (e.g. AskUserQuestion / ask_question). Each option carries "E x/10" (your recommendation) and "A x/10" (effort), with the recommended option first.
      This is a HARD WAIT: do nothing else until I answer.
      Record my answers in docs/design/README.md §10, fix what I asked for (test-first where it is logic), then mark the preview ☑ and continue the loop.
 
 D. IMPLEMENT: otherwise.
-   → Take the first work package that has open to-dos and whose dependencies are done or exist on a branch.
+   → Take the first work package that has open to-dos and whose dependencies are done or exist on a branch (in phase 8, follow the execution order at the end of docs/plan/details/phase-8-ui-redesign-steps.md rather than the table order in docs/plan/README.md).
      Tell me in 2–3 lines what you are starting, then start without waiting.
      Branch `wp/<n.m>-<slug>` from main. If a dependency is not merged yet, branch from the dependency's branch instead and set the PR base to that branch (stacked PRs).
-     Use the superpowers:executing-plans skill and follow the step-level plan, one to-do after another, test-first. Do it yourself; no reviewer agent per task.
+     Follow the step-level plan, one to-do after another, test-first. Do it yourself; no reviewer agent per task.
      After each to-do:
-       - run `cargo fmt --all`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test --workspace`
-       - commit only if all three pass (Conventional Commits)
+       - run `.superpowers/check.sh` (runs `cargo fmt --all`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-targets`, `cargo check -p floorlight-web --target wasm32-unknown-unknown`, and the target/ disk guard)
+       - commit only if everything passes (Conventional Commits)
        - push
-       - set the to-do to ☑ in docs/plan/README.md
-     At the end of the work package: add a CHANGELOG entry and open the PR. Do NOT wait for CI; mode A picks up red CI in the next loop.
+       - set the to-do to ☑ in docs/plan/README.md and add a CHANGELOG entry under `[Unreleased]`
+     At the end of the work package: open the PR. Do NOT wait for CI; mode A picks up red CI in the next loop.
      Phase 8 exception: everything goes onto the one branch `wp/8-redesign` (stacked on main). Push after every to-do, but open NO PR before P8.R.2 (no CI until then).
      Before committing a visual to-do, run the app (`--demo`) and compare it with docs/design/ref/*.png and the mockup HTML yourself (window screenshots only).
 
