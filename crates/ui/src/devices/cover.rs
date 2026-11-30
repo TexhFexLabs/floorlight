@@ -7,7 +7,7 @@ use floorlight_core::{Replica, VisualState, cover_visual};
 use floorlight_house::ObjectKind;
 use floorlight_protocol::{AttrValue, Command, EntityRef, EntityState, OptimisticPatch, attr};
 
-use super::{DeviceKind, PanelCtx, state_line};
+use super::{DeviceKind, PanelCtx};
 
 pub struct Cover;
 
@@ -99,29 +99,34 @@ impl DeviceKind for Cover {
 
     fn panel(&self, ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) -> Vec<Command> {
         let mut out = Vec::new();
-        state_line(ui, ctx);
         let (id, i18n, now) = (ctx.id, ctx.i18n, ctx.now_ms);
         ui.add_enabled_ui(ctx.enabled, |ui| {
             ui.horizontal(|ui| {
-                let b = |k| egui::Button::new(i18n.t(k)).min_size(egui::vec2(80.0, 40.0));
-                if ui.add(b("cover-open")).clicked() {
+                let mut b = |k| super::widgets::action(ui, &i18n.t(k)).clicked();
+                if b("cover-open") {
                     out.push(cover_command(id, true));
                 }
-                if ui.add(b("cover-stop")).clicked() {
+                if b("cover-stop") {
                     out.push(simple(id, "stop_cover"));
                 }
-                if ui.add(b("cover-close")).clicked() {
+                if b("cover-close") {
                     out.push(cover_command(id, false));
                 }
             });
             if let Some(AttrValue::Num(cur)) = attr(&ctx.state.attributes, "current_position") {
                 let mem = &mut *ctx.memory;
                 let mut v = mem.local_position.unwrap_or(*cur).clamp(0.0, 100.0);
-                ui.label(i18n.t("cover-position"));
-                let r = ui.add(
-                    egui::Slider::new(&mut v, 0.0..=100.0)
-                        .suffix(" %")
-                        .fixed_decimals(0),
+                super::widgets::gap(ui);
+                super::widgets::label_value(
+                    ui,
+                    &i18n.t("cover-position"),
+                    Some(&format!("{v:.0} %")),
+                );
+                let r = super::widgets::slider(
+                    ui,
+                    &mut v,
+                    0.0..=100.0,
+                    crate::ds::widgets::SliderStyle::Thin,
                 );
                 if r.changed() {
                     mem.local_position = Some(v);

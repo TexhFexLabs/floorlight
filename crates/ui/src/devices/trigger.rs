@@ -5,7 +5,7 @@ use floorlight_core::{Replica, VisualState};
 use floorlight_house::ObjectKind;
 use floorlight_protocol::{Command, EntityRef, EntityState};
 
-use super::{DeviceKind, PanelCtx, state_line};
+use super::{DeviceKind, PanelCtx};
 
 pub struct Trigger;
 
@@ -47,12 +47,15 @@ impl DeviceKind for Trigger {
     }
 
     fn panel(&self, ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) -> Vec<Command> {
-        state_line(ui, ctx);
         let mut out = Vec::new();
-        let run = ui.add_enabled(
-            ctx.enabled,
-            egui::Button::new(ctx.i18n.t("trigger-run")).min_size(egui::vec2(120.0, 44.0)),
-        );
+        let run = ui
+            .add_enabled_ui(ctx.enabled, |ui| {
+                crate::ds::widgets::Button::new(&ctx.i18n.t("trigger-run"))
+                    .kind(crate::ds::widgets::ButtonKind::Primary)
+                    .icon(crate::ds::icon::Icon::Play)
+                    .show(ui)
+            })
+            .inner;
         if run.clicked() {
             out.extend(trigger_command(ctx.id));
         }

@@ -18,6 +18,7 @@ mod lock;
 pub mod media;
 mod switch;
 mod trigger;
+pub(crate) mod widgets;
 
 pub use climate::{Climate, climate_mode_command, climate_temperature_command};
 pub use contact::{Contact, OPENING_CLASSES};
@@ -143,11 +144,49 @@ impl Default for DeviceRegistry {
     }
 }
 
-/// The state line every panel starts with.
-pub(crate) fn state_line(ui: &mut egui::Ui, ctx: &PanelCtx<'_>) {
-    ui.label(format!(
-        "{}: {}",
-        ctx.i18n.t("panel-state"),
-        ctx.state.state
-    ));
+/// The state in big light type (read-only kinds: contacts, generic entities).
+pub(crate) fn state_big(ui: &mut egui::Ui, ctx: &PanelCtx<'_>) {
+    let t = crate::ds::tokens(ui.ctx());
+    let key = format!("panel-state-{}", ctx.state.state);
+    let word = ctx.i18n.t(&key);
+    let word = if word.starts_with("panel-state-") {
+        ctx.state.state.to_string()
+    } else {
+        word.into_owned()
+    };
+    ui.label(crate::ds::text::display(word, &t, true));
+}
+
+/// The on/off card of a switchable entity (switch, input_boolean, other on/off domains):
+/// the same command a tap in the model sends.
+pub(crate) fn onoff_card(ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) -> Vec<Command> {
+    let on = &*ctx.state.state == "on";
+    if !matches!(&*ctx.state.state, "on" | "off") {
+        state_big(ui, ctx);
+        return Vec::new();
+    }
+    let title = ctx.i18n.t(if on {
+        "panel-turn-off"
+    } else {
+        "panel-turn-on"
+    });
+    let hint = ctx.i18n.t("panel-hint-tap");
+    let flipped = ui
+        .add_enabled_ui(ctx.enabled, |ui| {
+            widgets::toggle_card(ui, &title, Some(&hint), on)
+        })
+        .inner;
+    if !flipped {
+        return Vec::new();
+    }
+    vec![Command::CallService {
+        domain: ctx.id.domain().into(),
+        service: if on { "turn_off" } else { "turn_on" }.into(),
+        target: ctx.id.clone(),
+        data: Vec::new(),
+        optimistic: Some(floorlight_protocol::OptimisticPatch {
+            state: Some(std::sync::Arc::from(if on { "off" } else { "on" })),
+            set_attrs: Vec::new(),
+        }),
+    }]
 }

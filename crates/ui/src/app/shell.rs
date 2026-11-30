@@ -4055,7 +4055,8 @@ fn panel_info(
         }
     }
     info.changed = crate::panel::changed_ago(i18n, st.last_changed, unix_ms);
-    if matches!(kind.id(), "light" | "switch" | "onoff" | "media") {
+    // the on/off card carries the tap hint for lights and switches (P8.4.2)
+    if kind.id() == "media" {
         info.hint = Some(i18n.t("panel-hint-tap").into_owned());
     }
     info

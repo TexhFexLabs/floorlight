@@ -4,7 +4,7 @@ use floorlight_core::{Replica, VisualState, onoff_visual, toggle};
 use floorlight_house::ObjectKind;
 use floorlight_protocol::{Command, EntityRef, EntityState};
 
-use super::{DeviceKind, PanelCtx, state_line};
+use super::{DeviceKind, PanelCtx};
 
 /// Accent of an on/off block while on, linear RGB.
 pub const ONOFF_ACCENT: [f32; 3] = [0.25, 0.85, 0.65];
@@ -36,7 +36,7 @@ impl DeviceKind for Generic {
         if ctx.id.domain() == "sensor" && crate::overlay::format::numeric(ctx.state).is_some() {
             sensor_panel(ui, ctx);
         } else {
-            state_line(ui, ctx);
+            super::state_big(ui, ctx);
         }
         Vec::new()
     }
@@ -48,7 +48,11 @@ fn sensor_panel(ui: &mut egui::Ui, ctx: &PanelCtx<'_>) {
     use crate::overlay::format::{format_value, kind_of};
     let mut text = String::new();
     format_value(&mut text, ctx.state, kind_of(ctx.state), ctx.i18n.lang());
-    ui.label(egui::RichText::new(text).size(28.0).strong());
+    ui.label(crate::ds::text::display(
+        text,
+        &crate::ds::tokens(ui.ctx()),
+        true,
+    ));
     ui.add_space(8.0);
     let empty = ctx.i18n.t("sensor-no-history");
     match ctx.replica {
@@ -91,7 +95,6 @@ impl DeviceKind for OnOff {
     }
 
     fn panel(&self, ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) -> Vec<Command> {
-        state_line(ui, ctx);
-        Vec::new()
+        super::onoff_card(ui, ctx)
     }
 }

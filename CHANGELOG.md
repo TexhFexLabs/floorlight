@@ -106,6 +106,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through the same kind on the visible floors, the title in display type, a "room ·
   state" sub line, chips (entity id, light capabilities), "In the room" rows with the
   room's sensors and sparklines, and a footer "Changed 3 min ago" (P8.4.1).
+- Device panels in the design's look: lights get the on/off card with the tap hint, a thick
+  brightness bar, a warm-to-cold colour temperature track labelled with the light's own
+  range ("warm 2.200 K / kalt 6.000 K") and eight colour swatches (the free colour picker
+  stays under "Custom colour"); switches and other on/off entities get the same card;
+  covers, locks and triggers use the design buttons; climate shows the setpoint in display
+  type with a stepper and mode buttons; fans the card and a speed slider; contacts and
+  plain entities their state in display type. The "State: …" line is gone (the sub line
+  under the title shows it) (P8.4.2).
 
 ### Added
 

@@ -5,7 +5,7 @@ use floorlight_core::{Replica, VisualState};
 use floorlight_house::ObjectKind;
 use floorlight_protocol::{AttrValue, Command, EntityRef, EntityState, attr};
 
-use super::{DeviceKind, PanelCtx, state_line};
+use super::{DeviceKind, PanelCtx};
 
 /// `device_class` values of a `binary_sensor` that report an opening.
 pub const OPENING_CLASSES: [&str; 4] = ["door", "window", "opening", "garage_door"];
@@ -38,7 +38,7 @@ impl DeviceKind for Contact {
     }
 
     fn panel(&self, ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) -> Vec<Command> {
-        state_line(ui, ctx);
+        super::state_big(ui, ctx);
         Vec::new()
     }
 }

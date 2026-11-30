@@ -9,7 +9,7 @@ use floorlight_protocol::{
     AttrValue, Attributes, Command, EntityRef, EntityState, OptimisticPatch, attr,
 };
 
-use super::{DeviceKind, PanelCtx, state_line};
+use super::{DeviceKind, PanelCtx};
 use crate::panel::PanelMemory;
 
 /// HA's `MediaPlayerEntityFeature` bits.
@@ -343,7 +343,6 @@ impl DeviceKind for Media {
 
     fn panel(&self, ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) -> Vec<Command> {
         let mut out = Vec::new();
-        state_line(ui, ctx);
         let (id, state, now, i18n) = (ctx.id, ctx.state, ctx.now_ms, ctx.i18n);
         let c = media_controls(state);
         if let Some(tex) = ctx.artwork {
