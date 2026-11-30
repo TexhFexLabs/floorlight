@@ -161,6 +161,11 @@ pub enum EditCommand {
         elevation: f32,
         height: f32,
     },
+    /// Sets (or, with `None`, removes) a floor's roof (P7.6.1).
+    SetRoof {
+        floor: FloorId,
+        roof: Option<crate::model::Roof>,
+    },
     /// Replaces the trigger bar's entities (P7.1.4).
     SetTriggers {
         triggers: Vec<Entity>,
@@ -505,7 +510,8 @@ impl EditCommand {
             | Self::SetOverlay { floor, .. }
             | Self::SetStation { floor, .. }
             | Self::SetObjectServer { floor, .. }
-            | Self::SetPresence { floor, .. } => {
+            | Self::SetPresence { floor, .. }
+            | Self::SetRoof { floor, .. } => {
                 if !out.contains(floor) {
                     out.push(floor.clone());
                 }
@@ -796,6 +802,7 @@ impl EditCommand {
                     rooms: Vec::new(),
                     objects: Vec::new(),
                     measurements: Vec::new(),
+                    roof: None,
                 });
             }
             Self::RenameFloor { floor, name } => floor_mut(house, floor)?.name = name.clone(),
@@ -822,6 +829,7 @@ impl EditCommand {
                 f.elevation = *elevation;
                 f.height = *height;
             }
+            Self::SetRoof { floor, roof } => floor_mut(house, floor)?.roof = *roof,
             Self::Batch(cmds) => {
                 for c in cmds {
                     c.apply_to(house)?;

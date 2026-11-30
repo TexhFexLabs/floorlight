@@ -871,6 +871,8 @@ impl Shell {
             self.ui.wall_mode
         };
         self.state.set_wall_mode(mode);
+        // the plan view looks down on the walls: never under a roof
+        self.state.set_roofs(prefs.roof && !plan);
         let exploded = self.ui.exploded && self.editor.is_none();
         if exploded != self.state.exploded() {
             self.state.set_exploded(exploded);
@@ -2223,6 +2225,9 @@ fn wall_toggle(
                 if let Some(v) = crate::heat::heat_menu(ui, i18n, prefs.heatmap) {
                     prefs.heatmap = v;
                 }
+                // roofs show only with every wall high (P7.6.1)
+                ui.toggle_value(&mut prefs.roof, i18n.t("view-roof"))
+                    .on_hover_text(i18n.t("view-roof-hint"));
                 ui.menu_button(i18n.t("settings-quality"), |ui| {
                     use floorlight_render::Quality;
                     for (q, key) in [

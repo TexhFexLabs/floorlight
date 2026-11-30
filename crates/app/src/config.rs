@@ -285,6 +285,7 @@ impl DeviceConfig {
                     toml::Value::String(s) => s.clone(),
                     toml::Value::Float(f) => f.to_string(),
                     toml::Value::Integer(i) => i.to_string(),
+                    toml::Value::Boolean(b) => b.to_string(),
                     _ => continue,
                 };
                 if !p.set(k, &text) {
@@ -317,6 +318,7 @@ impl DeviceConfig {
                 "quality".into(),
                 toml::Value::String(p.quality.as_str().into()),
             );
+            t.insert("roof".into(), toml::Value::Boolean(p.roof));
         }
     }
 
@@ -583,6 +585,7 @@ mod tests {
             room_label_dist_m: 7.5,
             heatmap: Some(floorlight_render::heat::HeatValue::Humidity),
             quality: floorlight_render::Quality::Low,
+            roof: false,
         };
         c.set_touch_pin(Some("sha256$00$11"));
         c.set_prefs(&p);

@@ -116,6 +116,48 @@ pub struct Floor {
     /// Reserved for the WiFi map.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub measurements: Vec<Measurement>,
+    /// The roof over this floor's walls (P7.6.1); normally only on the top floor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roof: Option<Roof>,
+}
+
+/// A simple roof over a floor's wall footprint (P7.6.1, plan decision D14).
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Roof {
+    pub kind: RoofKind,
+    /// How far the roof reaches past the outer wall faces, metres (0–1.5).
+    pub overhang: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub enum RoofKind {
+    /// A slab of this thickness (0.05–0.5 m) on top of the walls.
+    Flat { thickness: f32 },
+    /// Two slopes meeting at a ridge. `ridge_deg`: the ridge direction, counter-clockwise
+    /// from +X; `pitch_deg`: the slope angle (5–60°).
+    Gable { ridge_deg: f32, pitch_deg: f32 },
+}
+
+/// Valid roof pitch, degrees.
+pub const ROOF_PITCH_DEG: (f32, f32) = (5.0, 60.0);
+/// Valid roof overhang, metres.
+pub const ROOF_OVERHANG_M: (f32, f32) = (0.0, 1.5);
+/// Valid flat roof thickness, metres.
+pub const ROOF_THICKNESS_M: (f32, f32) = (0.05, 0.5);
+
+impl Roof {
+    /// Whether every number is finite and in range.
+    pub fn is_valid(&self) -> bool {
+        let within = |v: f32, (lo, hi): (f32, f32)| v.is_finite() && (lo..=hi).contains(&v);
+        within(self.overhang, ROOF_OVERHANG_M)
+            && match self.kind {
+                RoofKind::Flat { thickness } => within(thickness, ROOF_THICKNESS_M),
+                RoofKind::Gable {
+                    ridge_deg,
+                    pitch_deg,
+                } => ridge_deg.is_finite() && within(pitch_deg, ROOF_PITCH_DEG),
+            }
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -463,6 +505,12 @@ pub fn validate(h: &House) -> Result<(), HouseError> {
             return Err(invalid(
                 f.id.as_str(),
                 "floor height must be a positive number",
+            ));
+        }
+        if f.roof.is_some_and(|r| !r.is_valid()) {
+            return Err(invalid(
+                f.id.as_str(),
+                "roof pitch must be 5–60°, overhang 0–1.5 m, thickness 0.05–0.5 m",
             ));
         }
         for (id, &(x, y)) in &f.nodes {

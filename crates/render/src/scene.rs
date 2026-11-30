@@ -343,6 +343,10 @@ pub fn scene_mesh(geo: &HouseGeometry) -> SceneMesh {
         push(&mut out, &f.meshes.floor, MATERIAL_FLOOR, |_| {
             layout.floor_slot(fi)
         });
+        // roofs look like walls, in their own slot (P7.6.1)
+        push(&mut out, &f.meshes.roof, MATERIAL_WALL, |_| {
+            layout.roof_slot(fi)
+        });
     }
     out
 }
@@ -364,7 +368,7 @@ pub fn shadow_only_mesh(geo: &HouseGeometry) -> SceneMesh {
     out
 }
 
-/// The bounds of everything that casts a shadow: walls and ceiling slabs.
+/// The bounds of everything that casts a shadow: walls, ceiling slabs and roofs.
 pub fn shadow_bounds(geo: &HouseGeometry) -> (Vec3, Vec3) {
     let pts = geo.floors.iter().flat_map(|f| {
         f.walls
@@ -373,6 +377,7 @@ pub fn shadow_bounds(geo: &HouseGeometry) -> (Vec3, Vec3) {
             .iter()
             .chain(&f.meshes.floor.positions)
             .chain(&f.meshes.ceiling_shadow_only.positions)
+            .chain(&f.meshes.roof.positions)
     });
     let (lo, hi) = pts.fold(
         (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
@@ -552,6 +557,38 @@ mod tests {
             (m.pre * m.local).abs_diff_eq(inst, 1e-5),
             "pre * local is the uploaded model"
         );
+    }
+
+    /// P7.6.1: roof vertices and edges use the roof slot of their floor.
+    #[test]
+    fn roof_uses_its_roof_slot() {
+        let mut house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+        let plain = scene_mesh(&floorlight_house::build_geometry(&house).unwrap());
+        house.floors[0].roof = Some(floorlight_house::Roof {
+            kind: floorlight_house::RoofKind::Gable {
+                ridge_deg: 0.0,
+                pitch_deg: 30.0,
+            },
+            overhang: 0.3,
+        });
+        let geo = floorlight_house::build_geometry(&house).unwrap();
+        let mesh = scene_mesh(&geo);
+        let layout = crate::slots::SlotLayout::of(&geo);
+        let roof = layout.roof_slot(0);
+        let added = &mesh.vertices[plain.vertices.len()..];
+        assert!(!added.is_empty());
+        assert!(
+            added
+                .iter()
+                .all(|v| v.slot == roof && v.material == MATERIAL_WALL)
+        );
+        assert!(
+            plain.vertices.iter().all(|v| v.slot != roof),
+            "nothing else in the roof slot"
+        );
+        assert!(edge_instances(&geo).iter().any(|e| e.slot == roof));
+        let (_, hi) = shadow_bounds(&geo);
+        assert!(hi.z > 2.6 + 1.0, "the roof casts: {hi}");
     }
 
     #[test]

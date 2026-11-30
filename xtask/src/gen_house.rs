@@ -283,6 +283,7 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
         rooms,
         objects,
         measurements: Vec::new(),
+        roof: None,
     }
 }
 

@@ -103,6 +103,9 @@ pub struct AppState {
     exploded: bool,
     floors: Vec<(f32, f32)>,
     floor_slots: Vec<u32>,
+    /// The roof slot of every floor and the user's roof toggle (P7.6.1).
+    roof_slots: Vec<u32>,
+    roofs_on: bool,
     floor_anims: Vec<FloorAnim>,
     floor_targets: Vec<floorlight_render::views::FloorVisual>,
     slot_cache: Vec<floorlight_render::slots::SlotState>,
@@ -377,6 +380,8 @@ impl AppState {
             exploded: false,
             floors: Vec::new(),
             floor_slots: Vec::new(),
+            roof_slots: Vec::new(),
+            roofs_on: true,
             floor_anims: Vec::new(),
             floor_targets: Vec::new(),
             slot_cache: Vec::new(),
@@ -755,6 +760,11 @@ impl AppState {
         self.wall_mode = mode;
     }
 
+    /// The user's roof toggle (P7.6.1); roofs still show only with every wall high.
+    pub fn set_roofs(&mut self, on: bool) {
+        self.roofs_on = on;
+    }
+
     /// The floors the views animate (after every scene upload).
     pub fn set_floors(&mut self, house: &floorlight_house::House) {
         let layout = floorlight_render::slots::SlotLayout::of_house(house);
@@ -765,6 +775,9 @@ impl AppState {
             .collect();
         self.floor_slots = (0..house.floors.len())
             .map(|i| layout.floor_slot(i))
+            .collect();
+        self.roof_slots = (0..house.floors.len())
+            .map(|i| layout.roof_slot(i))
             .collect();
         self.floor_anims = vec![
             FloorAnim {
@@ -930,6 +943,15 @@ impl AppState {
         }
         for (i, &slot) in self.floor_slots.iter().enumerate() {
             let st = floor_state(&self.floor_anims, i, SlotState::NORMAL.cap_z);
+            push_changed(&mut self.slot_cache, out, slot, st);
+        }
+        // roofs follow their floor's look, but only show with every wall high (P7.6.1)
+        let roofs = floorlight_render::views::roofs_shown(view, self.wall_mode, self.roofs_on);
+        for (i, &slot) in self.roof_slots.iter().enumerate() {
+            let mut st = floor_state(&self.floor_anims, i, SlotState::NORMAL.cap_z);
+            if !roofs {
+                st.visible = 0.0;
+            }
             push_changed(&mut self.slot_cache, out, slot, st);
         }
         animating
@@ -2545,8 +2567,8 @@ mod tests {
         assert!(!app.views(0, &mut out));
         assert_eq!(
             out.len(),
-            4 + 1,
-            "every wall and the floor get their first state"
+            4 + 1 + 1,
+            "every wall, the floor and its roof get their first state"
         );
         let low_before: Vec<u32> = out
             .iter()
@@ -2579,6 +2601,48 @@ mod tests {
         out.clear();
         app.views(1000 + u64::from(CUTAWAY_MS), &mut out);
         assert!(out.iter().all(|(_, s)| s.cap_z > 2.5), "{out:?}");
+    }
+
+    /// P7.6.1: the roof shows only with every wall high and the toggle on; the cutaway,
+    /// "all low" and the exploded view hide it.
+    #[test]
+    fn roof_hidden_in_cutaway() {
+        use floorlight_render::slots::SlotLayout;
+        use floorlight_render::views::WallMode;
+        let (mut app, _s, _c, mut house) = minimal_scene();
+        house.floors[0].roof = Some(floorlight_house::Roof {
+            kind: floorlight_house::RoofKind::Gable {
+                ridge_deg: 0.0,
+                pitch_deg: 30.0,
+            },
+            overhang: 0.3,
+        });
+        app.set_walls(walls_of(&house));
+        app.set_floors(&house);
+        let roof = SlotLayout::of_house(&house).roof_slot(0);
+        let mut out = Vec::new();
+        let mut shown = |app: &mut AppState, t: u64| {
+            out.clear();
+            app.views(t, &mut out);
+            out.iter()
+                .rev()
+                .find(|(s, _)| *s == roof)
+                .map(|(_, st)| st.visible)
+        };
+        assert_eq!(shown(&mut app, 0), Some(0.0), "the cutaway hides it");
+        app.set_wall_mode(WallMode::AllHigh);
+        assert_eq!(shown(&mut app, 10), Some(1.0), "all walls high: shown");
+        assert_eq!(shown(&mut app, 20), None, "unchanged: nothing sent");
+        app.set_roofs(false);
+        assert_eq!(shown(&mut app, 30), Some(0.0), "the toggle hides it");
+        app.set_roofs(true);
+        assert_eq!(shown(&mut app, 40), Some(1.0));
+        app.set_wall_mode(WallMode::AllLow);
+        assert_eq!(shown(&mut app, 50), Some(0.0), "walls low hide it");
+        app.set_wall_mode(WallMode::AllHigh);
+        assert_eq!(shown(&mut app, 60), Some(1.0));
+        app.set_exploded(true);
+        assert_eq!(shown(&mut app, 70), Some(0.0), "the exploded view hides it");
     }
 
     fn two_floors() -> floorlight_house::House {

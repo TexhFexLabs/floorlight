@@ -30,6 +30,7 @@ fn floor(nodes: &[(&str, (f32, f32))], walls: &[(&str, &str, &str, f32)]) -> Flo
         rooms: vec![],
         objects: vec![],
         measurements: vec![],
+        roof: None,
     }
 }
 

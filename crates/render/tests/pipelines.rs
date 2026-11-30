@@ -221,7 +221,11 @@ fn slot_states_lower_walls_and_hide_floors() {
     let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
     r.set_house(&gpu, &geo, &object_instances(&h, &palette));
     let layout = r.slot_layout().clone();
-    assert_eq!(layout.len(), 4 + 1);
+    assert_eq!(
+        layout.len(),
+        4 + 1 + 1,
+        "walls, the floor and its roof (P7.6.1)"
+    );
     let cam = iso_camera(Vec3::ZERO, Vec3::new(5.0, 4.0, 2.6), size);
     let bg = |img: &image::RgbaImage| {
         let b = img.get_pixel(0, 0).0;

@@ -427,6 +427,7 @@ fn from_home_xml_limited(text: &str, max_elements: usize) -> Result<Import, Impo
         rooms: Vec::new(),
         objects: Vec::new(),
         measurements: Vec::new(),
+        roof: None,
     };
     let mut b = Builder {
         floors: Vec::new(),

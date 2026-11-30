@@ -48,6 +48,7 @@ fn wall_floor(openings: Vec<Opening>) -> Floor {
         rooms: vec![],
         objects: vec![],
         measurements: vec![],
+        roof: None,
     }
 }
 
