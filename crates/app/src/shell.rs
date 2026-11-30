@@ -93,6 +93,8 @@ struct NativeHost {
     import: Option<Result<Import, String>>,
     /// A file picked for the settings (themes, bundles; P6.1.1).
     picked: Option<floorlight_ui::app::host::PickedFile>,
+    /// The kiosk's backlight, looked up on the first power change (P6.3.2).
+    backlight: Option<Option<crate::backlight::Backlight>>,
 }
 
 impl NativeHost {
@@ -303,6 +305,31 @@ impl Host for NativeHost {
         }
     }
 
+    fn set_power(&mut self, power: floorlight_ui::kiosk::Power, dim_level: f32) -> bool {
+        let b = self.backlight.get_or_insert_with(|| {
+            let b = crate::backlight::find(std::path::Path::new(crate::backlight::SYSFS));
+            match &b {
+                Some(_) => tracing::info!("kiosk dims through the backlight"),
+                None => tracing::info!("no writable backlight; the kiosk dims with an overlay"),
+            }
+            b
+        });
+        match b {
+            Some(b) => match b.set(power, dim_level) {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::warn!(error = %e, "cannot set the backlight");
+                    false
+                }
+            },
+            None => false,
+        }
+    }
+
+    fn local_day_ms(&self) -> u64 {
+        crate::local_time::day_ms(crate::hub_cli::unix_ms(), crate::local_time::offset_s())
+    }
+
     fn restart(&mut self) {
         if !self.opts.process.restart_supported {
             return;
@@ -346,7 +373,12 @@ struct Native {
     start: Instant,
     marks: StartupMarks,
     fatal: Option<String>,
+    /// Kiosk: the mouse cursor hides at this time (3 s without movement, P6.3.2).
+    cursor_hide_at: Option<Instant>,
 }
+
+/// The kiosk hides the cursor after this long without mouse movement.
+const CURSOR_HIDE: Duration = Duration::from_secs(3);
 
 /// Runs the shell until the window closes.
 pub fn run(
@@ -368,8 +400,10 @@ pub fn run(
             file_browser: None,
             import: None,
             picked: None,
+            backlight: None,
         },
         start,
+        cursor_hide_at: None,
         marks: StartupMarks::new(0),
         fatal: None,
     };
@@ -388,9 +422,15 @@ impl Native {
     }
 
     fn init_gfx(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
-        let attrs = Window::default_attributes()
+        let mut attrs = Window::default_attributes()
             .with_title("floorlight")
             .with_inner_size(LogicalSize::new(1280.0, 800.0));
+        if self.host.opts.kiosk {
+            // kiosk (P6.3.2): fullscreen without decorations
+            attrs = attrs
+                .with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)))
+                .with_decorations(false);
+        }
         let window = Arc::new(
             event_loop
                 .create_window(attrs)
@@ -458,6 +498,12 @@ impl Native {
 impl ApplicationHandler<UserEvent> for Native {
     fn new_events(&mut self, _event_loop: &ActiveEventLoop, cause: StartCause) {
         if let StartCause::ResumeTimeReached { .. } = cause {
+            if self.cursor_hide_at.is_some_and(|t| t <= Instant::now()) {
+                self.cursor_hide_at = None;
+                if let Some(w) = &self.host.window {
+                    w.set_cursor_visible(false);
+                }
+            }
             let now_ms = self.now_ms();
             self.shell.timer(now_ms, &mut self.host);
         }
@@ -512,6 +558,14 @@ impl ApplicationHandler<UserEvent> for Native {
             }
             _ => false,
         };
+        if self.host.opts.kiosk && matches!(event, WindowEvent::CursorMoved { .. }) {
+            if self.cursor_hide_at.is_none()
+                && let Some(w) = &self.host.window
+            {
+                w.set_cursor_visible(true);
+            }
+            self.cursor_hide_at = Some(Instant::now() + CURSOR_HIDE);
+        }
         let now_ms = self.now_ms();
         match input::window_event(&mut self.shell, &event, consumed, now_ms, &mut self.host) {
             WindowAction::Redraw => self.redraw(),
@@ -521,8 +575,16 @@ impl ApplicationHandler<UserEvent> for Native {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        event_loop.set_control_flow(match self.shell.next_wake_ms() {
-            Some(ms) => ControlFlow::WaitUntil(self.start + Duration::from_millis(ms)),
+        let shell = self
+            .shell
+            .next_wake_ms()
+            .map(|ms| self.start + Duration::from_millis(ms));
+        let at = match (shell, self.cursor_hide_at) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        event_loop.set_control_flow(match at {
+            Some(t) => ControlFlow::WaitUntil(t),
             None => ControlFlow::Wait,
         });
     }

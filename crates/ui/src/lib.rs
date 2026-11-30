@@ -10,6 +10,7 @@ pub mod gesture;
 pub mod heat;
 pub mod hud;
 pub mod i18n;
+pub mod kiosk;
 pub mod lists;
 pub mod osk;
 pub mod overlay;

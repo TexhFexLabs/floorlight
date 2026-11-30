@@ -2,6 +2,7 @@
 
 pub mod args;
 pub mod artwork;
+pub mod backlight;
 pub mod bench;
 pub mod bundle;
 pub mod config;
@@ -14,6 +15,7 @@ pub mod hub_cli;
 pub mod hub_client;
 pub mod import;
 pub mod io_thread;
+pub mod local_time;
 pub mod mem;
 pub mod paths;
 pub mod restart;

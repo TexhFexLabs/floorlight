@@ -1,0 +1,4 @@
+# Lets members of the "video" group set the display backlight, so the floorlight kiosk can
+# dim and turn the screen off (P6.3.2). Install to /etc/udev/rules.d/ and add the kiosk
+# user to "video": sudo usermod -aG video floorlight
+ACTION=="add", SUBSYSTEM=="backlight", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%k/brightness"
