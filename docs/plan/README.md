@@ -57,6 +57,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P6.6.1 | WP6.6 PR | Design tokens in both themes (Mac + iPhone): settings, detail panel, dashboard page, server mini overlay, editor plan colours in dark and light; the redesign replaces the values in `crates/ui/src/style.rs` | 2026-11-30 |
 | P6.6.2 | WP6.6 PR | ☰ Objects → tabs Objects and Devices: search, devices grouped and unplaced first, a click focuses the object; does it help to find and place devices? | 2026-11-30 |
 | P6.6.3 | WP6.6 PR | Settings → Devices → issue a code: scan the QR with the iPhone; Safari opens the hub's pairing page with the code filled in; pair and land in the web client | 2026-11-30 |
+| P6.5.1 | WP6.5 PR | Read `docs/perf/v1.md`; deliver the phone web numbers (orbit p95 with `?stats=1` on the iPhone over the hub) so the "pending owner" row can be filled | 2026-11-30 |
 
 ## Owner checkpoints (when you are needed)
 
@@ -200,7 +201,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P6.6.1 | Design system and panels | M | 👤 |
 | ☑ | P6.6.2 | Object and device lists | M | 👤 |
 | ☑ | P6.6.3 | Pairing by QR code | S | 👤 |
-| ☐ | P6.5.1 | V1 budget verification | M | 👤 🧪 |
+| ☑ | P6.5.1 | V1 budget verification | M | 👤 🧪 |
 | ☑ | P6.5.2 | Documentation | M |  |
 | ☐ | P6.5.3 | Release 1.0.0 and going public | S | 👤 |
 
