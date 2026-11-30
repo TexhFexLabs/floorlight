@@ -1,0 +1,5 @@
+[
+  {"key": "name", "name": "homeassistant", "id": "4f1c2b8e9a0d", "status": "running", "created": "2026-11-27T08:12:44.123456789Z", "command": "/init", "cpu": {"total": 2.31}, "cpu_percent": 2.31, "memory": {"usage": 412160000, "limit": 8237817856}, "memory_usage": 412160000, "io": {}, "network": {}, "uptime": "3 days", "engine": "docker", "image": "ghcr.io/home-assistant/home-assistant:stable"},
+  {"key": "name", "name": "Uptime-Kuma", "id": "a83d77f0c5e1", "status": "exited", "created": "2026-11-20T10:00:00Z", "command": "node server/server.js", "cpu": {"total": 0.0}, "memory": {}, "io": {}, "network": {}, "uptime": "", "engine": "docker", "image": "louislam/uptime-kuma:1"},
+  {"key": "name", "name": "glances", "id": "0b9e3f2a7d11", "status": "running", "created": "2026-11-27T08:12:50Z", "command": "glances -w", "cpu": {"total": 0.84}, "memory": {"usage": 61440000, "limit": 8237817856}, "io": {}, "network": {}, "uptime": "3 days", "engine": "podman", "image": "nicolargo/glances:latest"}
+]

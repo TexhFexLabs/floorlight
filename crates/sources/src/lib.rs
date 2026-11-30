@@ -4,11 +4,12 @@
 //! [`HistoryStore`]. Push sources (the HA entity source, fed by the existing connection)
 //! hand over what arrived; poll sources (Prometheus, Glances; phase 7) fetch when due.
 //!
-//! The poll sources ([`prometheus`], phase 7) only parse here: the host fetches over HTTP
+//! The poll sources ([`prometheus`], [`glances`], phase 7) only parse here: the host fetches over HTTP
 //! and hands the body over; the result is synthetic entities under the source's own
 //! [`SourceId`] (decision D9).
 
 pub mod backfill;
+pub mod glances;
 mod poll;
 pub mod prometheus;
 
