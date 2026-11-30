@@ -334,3 +334,117 @@ fn click_device_with_object_selected_assigns() {
     }
     assert_eq!(action, Some(ListAction::Assign(eref("light.kitchen"))));
 }
+
+// --- P8.6.4: the list page
+
+fn list_page() -> (
+    floorlight_ui::app::shell::Shell,
+    floorlight_core::ServerEnd,
+    FakeHost,
+) {
+    let (mut shell, server, mut host) = shell_with(
+        minimal_house(),
+        (1440, 900),
+        vec![(
+            eref("light.demo"),
+            state("on", &[("friendly_name", "Floor lamp")]),
+        )],
+        "en",
+    );
+    server
+        .send(ServerMsg::Welcome {
+            role: floorlight_protocol::Role::Admin,
+            house_rev: 1,
+            device: None,
+        })
+        .unwrap();
+    shell.wake(5, &mut host);
+    shell.set_page(floorlight_ui::app::page::Page::List, &mut host);
+    settle(&mut shell, &mut host);
+    (shell, server, host)
+}
+
+#[test]
+fn show_in_3d_switches_page_and_opens_panel() {
+    let (mut shell, _s, mut host) = list_page();
+    shell.ui_pass_for_test(40, &mut host);
+    let out = shell.ui_pass_for_test(56, &mut host);
+    // the button on the lamp's row
+    let lamp = text_pos(&out, "Floor lamp").unwrap_or_else(|| panic!("{:?}", texts(&out)));
+    let at = shell
+        .ui
+        .objects
+        .row_rect("lamp1")
+        .map(|r| egui::pos2(r.max.x - 50.0, lamp.y))
+        .expect("the lamp row");
+    click(&mut shell, &mut host, at, 80);
+    shell.ui_pass_for_test(120, &mut host);
+    assert_eq!(shell.ui.page, floorlight_ui::app::page::Page::Scene3d);
+    assert_eq!(
+        shell.ui.panel.as_ref().map(|p| p.object.as_str()),
+        Some("lamp1")
+    );
+}
+
+#[test]
+fn unplaced_tab_lists_unbound() {
+    let (mut shell, server, mut host) = list_page();
+    drain(&server);
+    shell.ui.objects.tab = floorlight_ui::lists::ListTab::Unplaced;
+    shell.ui_pass_for_test(20, &mut host);
+    shell.ui_pass_for_test(24, &mut host);
+    let req = drain(&server)
+        .into_iter()
+        .find_map(|m| match m {
+            floorlight_protocol::ClientMsg::ListEntities { req } => Some(req),
+            _ => None,
+        })
+        .expect("the tab asks for the entity list");
+    server
+        .send(ServerMsg::EntityList {
+            req,
+            source: floorlight_protocol::ListSource::Registry,
+            entities: vec![
+                info("light.demo", "Floor lamp", Some("Hue lamp")),
+                info("switch.fan", "Ceiling fan", None),
+            ],
+        })
+        .unwrap();
+    shell.wake(30, &mut host);
+    shell.ui_pass_for_test(40, &mut host);
+    let out = shell.ui_pass_for_test(56, &mut host);
+    let t = texts(&out);
+    assert!(t.iter().any(|x| x == "Ceiling fan"), "{t:?}");
+    assert!(!t.iter().any(|x| x == "Hue lamp"), "placed: {t:?}");
+}
+
+#[test]
+fn inline_switch_toggles() {
+    let (mut shell, server, mut host) = list_page();
+    shell.ui_pass_for_test(40, &mut host);
+    shell.ui_pass_for_test(56, &mut host);
+    drain(&server);
+    let sw = shell
+        .ui
+        .objects
+        .switch_rect("lamp1")
+        .expect("the lamp's switch");
+    click(&mut shell, &mut host, sw.center(), 80);
+    shell.ui_pass_for_test(120, &mut host);
+    let sent: Vec<String> = drain(&server)
+        .into_iter()
+        .filter_map(|m| match m {
+            floorlight_protocol::ClientMsg::Command {
+                cmd: floorlight_protocol::Command::CallService { service, .. },
+                ..
+            } => Some(service.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, ["turn_off"]);
+    assert_eq!(
+        shell.ui.page,
+        floorlight_ui::app::page::Page::List,
+        "the switch does not leave the page"
+    );
+}

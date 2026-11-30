@@ -175,6 +175,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and Backup file: rows with pills and inline confirmations. The device form is a draft
   with an "Unsaved changes – Discard / Save" bar, and leaving with unsaved changes asks
   first (P8.6.3).
+- List page v2: the title with the object count, tabs Objects / Devices / Unplaced and the
+  search; objects grouped by floor and room with counts, each row with its icon, name,
+  entity id, state (status dot and word or value), an inline switch for lights, switches
+  and fans, and "Show in 3D" (opens the 3D view, flies there and opens the panel); devices
+  and unplaced devices as rows with a placed dot (P8.6.4).
 
 ### Added
 

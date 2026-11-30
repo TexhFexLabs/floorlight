@@ -409,11 +409,21 @@ heat-no-sources-humidity = No room has a humidity sensor. Place a sensor object 
 heat-no-sources-co2 = No room has a CO₂ sensor. Place a sensor object in a room or bind one in the room's settings.
 
 # object list (P5.F.5)
+list-eyebrow = { $n ->
+    [one] Objects · 1 object
+   *[other] Objects · { $n } objects
+}
+list-title = List
+list-unplaced = Unplaced
+list-show-3d = Show in 3D
+list-no-room = No room
+list-device-unplaced-pill = Unplaced
 list-objects = Objects
 list-filter = Search …
 list-empty = No objects yet. Place devices in the editor (E).
 list-no-match = Nothing matches.
 list-button = Objects
+list-loading = Loading the Home Assistant entities …
 list-admin-only = Only an admin device can load the Home Assistant entities.
 list-no-devices = Home Assistant did not send its device registry; choose entities directly.
 panel-entity-missing = { $entity } is not available in Home Assistant.

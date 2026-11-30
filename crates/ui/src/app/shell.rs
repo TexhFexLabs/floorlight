@@ -1235,6 +1235,11 @@ impl Shell {
             Some(crate::lists::ListAction::RequestEntities) => {
                 self.state.request_entities(&self.client);
             }
+            Some(crate::lists::ListAction::Toggle(e)) => {
+                // the list's inline switch (P8.6.4)
+                self.palette_toggle(&e, now_ms);
+                self.request_redraw();
+            }
             Some(crate::lists::ListAction::Assign(entity)) => {
                 let house = &self.scene.house;
                 if let Some(e) = self.editor.as_mut()
