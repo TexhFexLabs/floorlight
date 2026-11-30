@@ -466,3 +466,25 @@ elevation-open = Wandansicht
 elevation-title = Wandansicht
 elevation-hint = Tür oder Fenster ziehen zum Verschieben, die rechte Kante für die Breite, die obere Kante für die Höhe.
 tap-confirm-run = Ausführen
+
+## Phase 8 navigation and shell
+nav-3d = 3D-Ansicht
+nav-dashboard = Dashboard
+nav-list = Liste
+nav-editor = Editor
+nav-theme = Theme
+nav-settings = Einstellungen
+nav-search-hint = Geräte, Räume und Entitäten suchen
+nav-ha-label = Home Assistant
+nav-conn-connected = Mit Home Assistant verbunden
+nav-theme-dark = Dunkel
+nav-theme-light = Hell
+nav-theme-all = Einstellungen → Hub
+nav-role-admin = Admin
+nav-role-controller = Steuerung
+nav-role-viewer = Ansicht
+nav-version-mismatch = Hub { $hub } / { $client }
+editor-leave-title = Ungespeicherte Änderungen
+editor-leave-body = Änderungen vor dem Verlassen des Editors speichern?
+editor-leave-save = Speichern und verlassen
+editor-leave-discard = Verwerfen

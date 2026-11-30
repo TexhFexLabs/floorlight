@@ -6,8 +6,10 @@ mod header;
 mod rail;
 mod sidenav;
 mod tabbar;
+mod theme_popover;
 
 pub use header::{Header, HeaderOut};
 pub use rail::{NavItem, NavRail};
 pub use sidenav::{SideGroup, SideItem, SideNav};
 pub use tabbar::TabBar;
+pub use theme_popover::{ThemePopover, ThemePopoverOut};

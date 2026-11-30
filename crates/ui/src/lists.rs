@@ -201,6 +201,35 @@ impl ObjectList {
             .map(|(_, r)| *r)
     }
 
+    /// Draws the list as a full page body (P8.3.1; restyled in P8.6.4).
+    pub fn show_page(
+        &mut self,
+        root: &mut egui::Ui,
+        i18n: &I18n,
+        house: &House,
+        replica: &Replica,
+        devices: DeviceSource<'_>,
+    ) -> Option<ListAction> {
+        let tk = crate::ds::tokens(root.ctx());
+        let mut action = None;
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(tk.bg).inner_margin(egui::Margin {
+                left: 20,
+                right: 20,
+                top: 16,
+                bottom: 16,
+            }))
+            .show(root, |ui| {
+                ui.scope_builder(
+                    egui::UiBuilder::new().scope_id(egui::Id::unique("list-page-body")),
+                    |ui| {
+                        action = self.show_contents(ui, i18n, house, replica, devices, false);
+                    },
+                );
+            });
+        action
+    }
+
     /// Draws the list into a left `egui::Panel` of `root` (call with the other panels).
     pub fn show(
         &mut self,
@@ -210,11 +239,6 @@ impl ObjectList {
         replica: &Replica,
         devices: DeviceSource<'_>,
     ) -> Option<ListAction> {
-        let DeviceSource {
-            entities,
-            refused,
-            assign_to,
-        } = devices;
         if !self.open {
             self.rows.clear();
             return None;
@@ -225,139 +249,150 @@ impl ObjectList {
             .resizable(false)
             .exact_size(width)
             .show(root, |ui| {
-                ui.horizontal(|ui| {
-                    ui.heading(i18n.t("list-objects"));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if crate::ds::icon::button(
-                            ui,
-                            crate::ds::icon::Icon::X,
-                            egui::vec2(40.0, 40.0),
-                        )
+                action = self.show_contents(ui, i18n, house, replica, devices, true);
+            });
+        action
+    }
+
+    fn show_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        house: &House,
+        replica: &Replica,
+        devices: DeviceSource<'_>,
+        show_close: bool,
+    ) -> Option<ListAction> {
+        let DeviceSource {
+            entities,
+            refused,
+            assign_to,
+        } = devices;
+        let mut action = None;
+        ui.horizontal(|ui| {
+            ui.heading(i18n.t("list-objects"));
+            if show_close {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::ds::icon::button(ui, crate::ds::icon::Icon::X, egui::vec2(40.0, 40.0))
                         .on_hover_text(i18n.t("panel-close"))
                         .clicked()
-                        {
-                            self.open = false;
-                        }
-                    });
-                });
-                ui.horizontal(|ui| {
-                    for (t, key) in [
-                        (ListTab::Objects, "list-objects"),
-                        (ListTab::Devices, "list-devices"),
-                    ] {
-                        if ui.selectable_label(self.tab == t, i18n.t(key)).clicked() {
-                            self.tab = t;
-                        }
+                    {
+                        self.open = false;
                     }
                 });
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.filter).hint_text(i18n.t("list-filter")),
-                );
-                ui.separator();
-                if self.tab == ListTab::Devices {
-                    self.rows.clear();
-                    if !self.requested {
-                        self.requested = true;
-                        action = Some(ListAction::RequestEntities);
-                    }
-                    let Some(list) = entities else {
-                        ui.weak(i18n.t(if refused {
-                            "list-admin-only"
-                        } else {
-                            "list-loading"
-                        }));
-                        return;
-                    };
-                    if let Some((object, kind)) = assign_to {
-                        let mut args = crate::FluentArgs::new();
-                        args.set("object", object.to_owned());
-                        ui.label(i18n.t_args("list-assign-hint", Some(&args)));
-                        let cands = assign_candidates(list, kind, &self.filter);
-                        if cands.is_empty() {
-                            ui.weak(i18n.t("list-no-match"));
-                            return;
-                        }
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            for e in cands {
-                                let resp = ui.add_sized(
-                                    [ui.available_width(), 44.0],
-                                    egui::Button::new(format!("{}\n{}", e.name, e.id.id.as_str()))
-                                        .frame(false),
-                                );
-                                if resp.clicked() {
-                                    action = Some(ListAction::Assign(e.id.clone()));
-                                }
-                            }
-                        });
-                        return;
-                    }
-                    let rows = device_rows(list, house, &self.filter);
-                    if rows.is_empty() {
-                        ui.weak(i18n.t("list-no-match"));
-                        return;
-                    }
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        for r in &rows {
-                            let mark = if r.placed { "•" } else { "·" };
-                            let names: Vec<&str> = r.entities.iter().map(|e| &*e.name).collect();
-                            let resp = ui.add_sized(
-                                [ui.available_width(), 44.0],
-                                egui::Button::new(format!(
-                                    "{mark} {}\n{}",
-                                    r.title,
-                                    names.join(", ")
-                                ))
-                                .frame(false),
-                            );
-                            let resp = if r.placed {
-                                resp
-                            } else {
-                                resp.on_hover_text(i18n.t("list-device-unplaced"))
-                            };
-                            if resp.clicked()
-                                && let Some(o) = &r.object
-                            {
-                                action = Some(ListAction::Focus(o.as_str().into()));
-                            }
-                        }
-                    });
-                    return;
+            }
+        });
+        ui.horizontal(|ui| {
+            for (t, key) in [
+                (ListTab::Objects, "list-objects"),
+                (ListTab::Devices, "list-devices"),
+            ] {
+                if ui.selectable_label(self.tab == t, i18n.t(key)).clicked() {
+                    self.tab = t;
                 }
-                self.requested = false;
-                let rows = object_rows(house, replica, &self.filter);
-                self.rows.clear();
-                if rows.is_empty() {
-                    ui.weak(i18n.t(if self.filter.trim().is_empty() {
-                        "list-empty"
-                    } else {
-                        "list-no-match"
-                    }));
-                    return;
+            }
+        });
+        ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(i18n.t("list-filter")));
+        ui.separator();
+        if self.tab == ListTab::Devices {
+            self.rows.clear();
+            if !self.requested {
+                self.requested = true;
+                action = Some(ListAction::RequestEntities);
+            }
+            let Some(list) = entities else {
+                ui.weak(i18n.t(if refused {
+                    "list-admin-only"
+                } else {
+                    "list-loading"
+                }));
+                return action;
+            };
+            if let Some((object, kind)) = assign_to {
+                let mut args = crate::FluentArgs::new();
+                args.set("object", object.to_owned());
+                ui.label(i18n.t_args("list-assign-hint", Some(&args)));
+                let cands = assign_candidates(list, kind, &self.filter);
+                if cands.is_empty() {
+                    ui.weak(i18n.t("list-no-match"));
+                    return action;
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    for r in &rows {
-                        let floor = house.floors.get(r.floor).map_or("", |f| f.name.as_str());
-                        let sub = match r.room {
-                            Some(room) => format!("{floor} · {room}"),
-                            None => floor.to_owned(),
-                        };
+                    for e in cands {
                         let resp = ui.add_sized(
                             [ui.available_width(), 44.0],
-                            egui::Button::new(format!(
-                                "{}\n{}{}",
-                                r.name,
-                                sub,
-                                r.state.map(|s| format!(" · {s}")).unwrap_or_default()
-                            ))
-                            .frame(false),
+                            egui::Button::new(format!("{}\n{}", e.name, e.id.id.as_str()))
+                                .frame(false),
                         );
-                        self.rows.push((r.id.clone(), resp.rect));
                         if resp.clicked() {
-                            action = Some(ListAction::Focus(r.id.clone()));
+                            action = Some(ListAction::Assign(e.id.clone()));
                         }
                     }
                 });
+                return action;
+            }
+            let rows = device_rows(list, house, &self.filter);
+            if rows.is_empty() {
+                ui.weak(i18n.t("list-no-match"));
+                return action;
+            }
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                for r in &rows {
+                    let mark = if r.placed { "•" } else { "·" };
+                    let names: Vec<&str> = r.entities.iter().map(|e| &*e.name).collect();
+                    let resp = ui.add_sized(
+                        [ui.available_width(), 44.0],
+                        egui::Button::new(format!("{mark} {}\n{}", r.title, names.join(", ")))
+                            .frame(false),
+                    );
+                    let resp = if r.placed {
+                        resp
+                    } else {
+                        resp.on_hover_text(i18n.t("list-device-unplaced"))
+                    };
+                    if resp.clicked()
+                        && let Some(o) = &r.object
+                    {
+                        action = Some(ListAction::Focus(o.as_str().into()));
+                    }
+                }
             });
+            return action;
+        }
+        self.requested = false;
+        let rows = object_rows(house, replica, &self.filter);
+        self.rows.clear();
+        if rows.is_empty() {
+            ui.weak(i18n.t(if self.filter.trim().is_empty() {
+                "list-empty"
+            } else {
+                "list-no-match"
+            }));
+            return action;
+        }
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for r in &rows {
+                let floor = house.floors.get(r.floor).map_or("", |f| f.name.as_str());
+                let sub = match r.room {
+                    Some(room) => format!("{floor} · {room}"),
+                    None => floor.to_owned(),
+                };
+                let resp = ui.add_sized(
+                    [ui.available_width(), 44.0],
+                    egui::Button::new(format!(
+                        "{}\n{}{}",
+                        r.name,
+                        sub,
+                        r.state.map(|s| format!(" · {s}")).unwrap_or_default()
+                    ))
+                    .frame(false),
+                );
+                self.rows.push((r.id.clone(), resp.rect));
+                if resp.clicked() {
+                    action = Some(ListAction::Focus(r.id.clone()));
+                }
+            }
+        });
         action
     }
 }

@@ -47,21 +47,27 @@ fn no_colour_literals_outside_style() {
     assert!(bad.is_empty(), "colour literals: {bad:#?}");
 }
 
-/// The viewer chrome's buttons are at least egui's interact height from the tokens
-/// (32 px) at 800×480.
+/// The viewer chrome's buttons and rail items are at least egui's interact height from the
+/// tokens (32 px) at 800×480.
 #[test]
 fn chrome_buttons_are_tall_enough() {
+    use floorlight_ui::app::page::NavTarget;
     let (mut shell, _s, mut host) = shell_with(minimal_house(), (800, 480), vec![], "en");
-    shell.ui.settings_request = Some(floorlight_ui::panels::settings::Tab::Device);
     settle(&mut shell, &mut host);
-    // the chrome buttons
-    for id in [
-        "settings-button",
-        "list-button",
-        "wall-toggle",
-        "view-menus",
-        "views-menu",
+    for target in [
+        NavTarget::Scene3d,
+        NavTarget::Dashboard,
+        NavTarget::List,
+        NavTarget::Theme,
+        NavTarget::Settings,
     ] {
+        let r = shell
+            .ui
+            .nav_rect(target)
+            .unwrap_or_else(|| panic!("{target:?}"));
+        assert!(r.height() >= 32.0, "{target:?}: {r:?}");
+    }
+    for id in ["wall-toggle", "view-menus", "views-menu"] {
         let r = area_rect(&shell, id).unwrap_or_else(|| panic!("{id}"));
         assert!(r.height() >= 32.0, "{id}: {r:?}");
     }

@@ -1,12 +1,24 @@
 //! A popover under (or above) an anchor rect: panel fill, `line2` border, popover shadow.
 //! It closes on a click outside or Escape.
 
-use egui::{Rect, Stroke, Ui};
+use egui::{Align2, Rect, Stroke, Ui};
+
+/// Where the popover opens relative to its anchor rect.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PopoverPlace {
+    /// Under the anchor, left-aligned (clamped inside the screen).
+    #[default]
+    Below,
+    /// To the right of the anchor, bottom-aligned with the anchor (for items at the bottom
+    /// of the navigation rail).
+    RightBottom,
+}
 
 pub struct Popover {
     id: egui::Id,
     anchor: Rect,
     width: f32,
+    place: PopoverPlace,
 }
 
 impl Popover {
@@ -15,11 +27,17 @@ impl Popover {
             id: egui::Id::unique("ds-popover").with(id),
             anchor,
             width: 240.0,
+            place: PopoverPlace::Below,
         }
     }
 
     pub fn width(mut self, w: f32) -> Self {
         self.width = w;
+        self
+    }
+
+    pub fn place(mut self, place: PopoverPlace) -> Self {
+        self.place = place;
         self
     }
 
@@ -35,16 +53,34 @@ impl Popover {
         }
         let t = crate::ds::tokens(ctx);
         let screen = ctx.content_rect();
-        let below = self.anchor.max.y + 8.0;
-        let x = self
-            .anchor
-            .min
-            .x
-            .min(screen.max.x - self.width - 8.0)
-            .max(screen.min.x + 8.0);
+        let (pos, pivot) = match self.place {
+            PopoverPlace::Below => {
+                let below = self.anchor.max.y + 8.0;
+                let x = self
+                    .anchor
+                    .min
+                    .x
+                    .min(screen.max.x - self.width - 8.0)
+                    .max(screen.min.x + 8.0);
+                (egui::pos2(x, below), Align2::LEFT_TOP)
+            }
+            PopoverPlace::RightBottom => {
+                let x = (self.anchor.max.x + 8.0)
+                    .min(screen.max.x - self.width - 8.0)
+                    .max(screen.min.x + 8.0);
+                let y = self
+                    .anchor
+                    .max
+                    .y
+                    .min(screen.max.y - 12.0)
+                    .max(screen.min.y + 40.0);
+                (egui::pos2(x, y), Align2::LEFT_BOTTOM)
+            }
+        };
         let r = egui::Area::new(self.id)
             .order(egui::Order::Foreground)
-            .fixed_pos(egui::pos2(x, below))
+            .pivot(pivot)
+            .fixed_pos(pos)
             .show(ctx, |ui| {
                 egui::Frame::new()
                     .fill(t.panel)

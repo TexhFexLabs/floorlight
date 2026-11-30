@@ -4,6 +4,7 @@ mod common;
 
 use common::*;
 use floorlight_protocol::{ClientMsg, ConnectionState, Role, ServerMsg};
+use floorlight_ui::app::page::{NavTarget, Page};
 use floorlight_ui::app::settings::{ProcessInfo, ProcessRole, SettingsError};
 use floorlight_ui::panels::settings::{SettingsAction, Tab};
 
@@ -30,7 +31,10 @@ fn open_settings(
     welcome(&server, role);
     shell.wake(5, &mut host);
     settle(&mut shell, &mut host);
-    let gear = area_rect(&shell, "settings-button").expect("gear button");
+    let gear = shell
+        .ui
+        .nav_rect(NavTarget::Settings)
+        .expect("settings rail item");
     click(&mut shell, &mut host, gear.center(), 64);
     settle(&mut shell, &mut host);
     (shell, server, host)
@@ -41,12 +45,11 @@ fn viewer_gear_opens_settings() {
     for size in [(800, 480), (1920, 1080)] {
         let (shell, _s, _h) = open_settings(size, Role::Admin, "en");
         assert!(shell.ui.settings.open);
+        assert_eq!(shell.ui.page, Page::Settings(Tab::Device));
         assert_eq!(shell.ui.settings.tab, Tab::Device);
-        let r = area_rect(&shell, "settings-window").expect("window");
-        assert!(
-            r.max.x <= size.0 as f32 && r.max.y <= size.1 as f32 + 1.0,
-            "{r:?} at {size:?}"
-        );
+        let rail = shell.ui.rail_rect.expect("rail");
+        let header = shell.ui.header_rect.expect("header");
+        assert!(rail.max.x <= size.0 as f32 && header.max.y <= size.1 as f32);
     }
 }
 
@@ -86,7 +89,13 @@ fn non_admin_sees_only_this_device() {
     let out = shell.ui_pass_for_test(200, &mut host);
     let t = texts(&out);
     assert!(t.iter().any(|t| t == "This device"), "{t:?}");
-    assert!(!t.iter().any(|t| t == "Home Assistant"), "{t:?}");
+    // Header always shows the "Home Assistant" status chip; no admin settings tabs exist.
+    assert_eq!(
+        t.iter().filter(|t| t.as_str() == "Home Assistant").count(),
+        1,
+        "{t:?}"
+    );
+    assert!(!t.iter().any(|t| t == "Hub" || t == "Backups"), "{t:?}");
 }
 
 #[test]

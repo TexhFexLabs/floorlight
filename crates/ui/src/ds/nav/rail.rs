@@ -17,17 +17,30 @@ pub struct NavRail<'a, T: Copy + PartialEq> {
     top: &'a [NavItem<'a, T>],
     bottom: &'a [NavItem<'a, T>],
     active: Option<T>,
+    logo: Option<T>,
     status: Option<(Color32, &'a str)>,
 }
 
 impl<'a, T: Copy + PartialEq> NavRail<'a, T> {
+    /// Rail width on Desktop breakpoints (design spec §4.5).
+    pub const WIDTH_DESKTOP: f32 = 64.0;
+    /// Rail width on Compact breakpoints (design spec §4.5).
+    pub const WIDTH_COMPACT: f32 = 56.0;
+
     pub fn new(top: &'a [NavItem<'a, T>], bottom: &'a [NavItem<'a, T>], active: Option<T>) -> Self {
         Self {
             top,
             bottom,
             active,
+            logo: None,
             status: None,
         }
+    }
+
+    /// Makes the top logo tile clickable, returning `id` when clicked.
+    pub fn logo(mut self, id: T) -> Self {
+        self.logo = Some(id);
+        self
     }
 
     /// The connection dot at the very bottom, with its tooltip.
@@ -38,19 +51,40 @@ impl<'a, T: Copy + PartialEq> NavRail<'a, T> {
 
     /// Paints the rail into `rect`; returns the clicked item's id.
     pub fn show(self, ui: &mut Ui, rect: Rect) -> Option<T> {
+        let mut rects = Vec::new();
+        self.show_with_rects(ui, rect, &mut rects)
+    }
+
+    /// Like [`NavRail::show`], also recording each item's screen rect into `rects` (for
+    /// popover anchoring and tests).
+    pub fn show_with_rects(self, ui: &mut Ui, rect: Rect, rects: &mut Vec<(T, Rect)>) -> Option<T> {
         let t = crate::ds::tokens(ui.ctx());
         let p = ui.painter();
         p.rect_filled(rect, 0.0, t.surface);
         p.vline(rect.max.x - 0.5, rect.y_range(), Stroke::new(1.0, t.line));
         let side = 40.0;
         let x = rect.center().x - side / 2.0;
-        // logo tile
-        let logo = Rect::from_min_size(pos2(x, rect.min.y + 12.0), vec2(side, side));
-        p.rect_filled(logo, t.radius.input, t.accent);
-        icon::paint(p, Icon::FlCube, logo.shrink(10.0), t.on_accent, 2.0);
         let mut clicked = None;
+        // logo tile (34px inside top 56px band, matching FL Sidebar.dc.html)
+        let logo_side = 34.0;
+        let logo = Rect::from_min_size(
+            pos2(rect.center().x - logo_side / 2.0, rect.min.y + 11.0),
+            vec2(logo_side, logo_side),
+        );
+        if let Some(logo_id) = self.logo {
+            let resp = ui
+                .interact(logo, egui::Id::unique("ds-rail-logo"), Sense::click())
+                .on_hover_text("floorlight");
+            if resp.clicked() {
+                clicked = Some(logo_id);
+            }
+        }
+        let p = ui.painter();
+        p.rect_filled(logo, 9.0, t.accent);
+        icon::paint(p, Icon::FlCube, logo.shrink(8.0), t.on_accent, 2.0);
         let mut item = |ui: &mut Ui, it: &NavItem<'a, T>, y: f32| {
             let r = Rect::from_min_size(pos2(x, y), vec2(side, side));
+            rects.push((it.id, r));
             let resp = ui
                 .interact(
                     r,
@@ -83,7 +117,7 @@ impl<'a, T: Copy + PartialEq> NavRail<'a, T> {
                 clicked = Some(it.id);
             }
         };
-        let mut y = logo.max.y + 20.0;
+        let mut y = logo.max.y + 22.0;
         for it in self.top {
             item(ui, it, y);
             y += side + 6.0;
@@ -95,7 +129,13 @@ impl<'a, T: Copy + PartialEq> NavRail<'a, T> {
             y += side + 6.0;
         }
         if let Some((c, tip)) = self.status {
-            let at = pos2(rect.center().x, rect.max.y - 12.0 - dot_h / 2.0);
+            let sep_y = rect.max.y - 12.0 - dot_h - 4.0;
+            ui.painter().hline(
+                (rect.center().x - 18.0)..=(rect.center().x + 18.0),
+                sep_y,
+                Stroke::new(1.0, t.line),
+            );
+            let at = pos2(rect.center().x, rect.max.y - 12.0 - dot_h / 2.0 + 2.0);
             let r = Rect::from_center_size(at, vec2(24.0, 24.0));
             ui.interact(r, egui::Id::unique("ds-rail-status"), Sense::hover())
                 .on_hover_text(tip);

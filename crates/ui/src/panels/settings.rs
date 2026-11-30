@@ -189,6 +189,38 @@ impl SettingsPanel {
         t
     }
 
+    /// Draws the settings as a full page body inside `root` (P8.3.1, D10; restyled in P8.6.3).
+    pub fn show_page(
+        &mut self,
+        root: &mut egui::Ui,
+        i18n: &I18n,
+        v: SettingsView<'_>,
+    ) -> Option<SettingsAction> {
+        let tabs = Self::tabs(v.admin, v.hub);
+        if !tabs.contains(&self.tab) {
+            self.tab = Tab::Device;
+        }
+        self.hub.sync(v.hub_settings);
+        let tk = crate::ds::tokens(root.ctx());
+        let mut action = None;
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(tk.bg).inner_margin(egui::Margin {
+                left: 20,
+                right: 20,
+                top: 16,
+                bottom: 16,
+            }))
+            .show(root, |ui| {
+                ui.scope_builder(
+                    egui::UiBuilder::new().scope_id(egui::Id::unique("settings-page-body")),
+                    |ui| {
+                        action = self.show_body(ui, i18n, &v, &tabs, None);
+                    },
+                );
+            });
+        action
+    }
+
     pub fn show(
         &mut self,
         ctx: &egui::Context,
@@ -215,100 +247,109 @@ impl SettingsPanel {
             .max_width((screen.width() - 32.0).max(280.0))
             .max_height((screen.height() - 48.0).max(240.0))
             .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for t in &tabs {
-                        let b = egui::Button::selectable(self.tab == *t, i18n.t(t.key()))
-                            .min_size(egui::vec2(44.0, 36.0));
-                        if ui.add(b).clicked() && self.tab != *t {
-                            self.tab = *t;
-                            if *t == Tab::Backups {
-                                action = Some(SettingsAction::RefreshBackups);
-                            }
-                        }
-                    }
-                });
-                ui.separator();
-                let footer = self.tab == Tab::Device;
-                // save and its error sit above the form: always visible, whatever scrolls
-                if footer {
-                    if let Some(a) = self.device_footer(ui, i18n, &v) {
-                        action = Some(a);
-                    }
-                    ui.separator();
-                }
-                egui::ScrollArea::vertical()
-                    .max_height(if footer {
-                        // the tabs and the footer keep their room on small screens
-                        (screen.height() * 0.55)
-                            .min(screen.height() - 260.0)
-                            .max(100.0)
-                    } else {
-                        (screen.height() - 140.0).max(120.0)
-                    })
-                    .show(ui, |ui| match self.tab {
-                        Tab::Device => self.device_tab(ui, i18n, &v),
-                        Tab::HomeAssistant | Tab::Hub => {
-                            if self.tab == Tab::HomeAssistant
-                                && let Some(a) = self.login_form(ui, i18n, &v)
-                            {
-                                action = Some(a);
-                            }
-                            if let Some(s) = v.hub_settings
-                                && self.tab == Tab::Hub
-                                && let Some(a) =
-                                    super::hub_settings::house_picker(ui, i18n, s, v.house_error)
-                            {
-                                action = Some(SettingsAction::Hub(a));
-                            }
-                            if v.hub_settings.is_none() {
-                                ui.label(i18n.t("devices-loading"));
-                            } else if let Some(a) = self.hub.body(ui, i18n, v.themes) {
-                                action = Some(SettingsAction::Hub(a));
-                            }
-                            if self.tab == Tab::Hub {
-                                ui.separator();
-                                if ui.button(i18n.t("settings-import-theme")).clicked() {
-                                    action = Some(SettingsAction::ImportTheme);
-                                }
-                                match v.theme_result {
-                                    Some(Ok(())) => {
-                                        ui.label(i18n.t("settings-theme-imported"));
-                                    }
-                                    Some(Err(e)) => {
-                                        ui.colored_label(
-                                            ui.visuals().error_fg_color,
-                                            i18n.notice(e),
-                                        );
-                                    }
-                                    None => {}
-                                }
-                            }
-                        }
-                        Tab::Bundle => action = self.bundle_tab(ui, i18n, &v),
-                        Tab::Backups => {
-                            if let Some(a) = self.backups_tab(ui, i18n, &v) {
-                                action = Some(a);
-                            }
-                        }
-                        Tab::Devices => {
-                            action = self
-                                .devices
-                                .body(
-                                    ui,
-                                    i18n,
-                                    v.devices,
-                                    v.pair_code,
-                                    v.unix_ms,
-                                    v.info.pair_base.as_deref(),
-                                )
-                                .map(SettingsAction::Devices);
-                        }
-                    });
+                action = self.show_body(ui, i18n, &v, &tabs, Some(screen.height()));
             });
         if !open {
             self.open = false;
             self.devices.cancel_revoke();
         }
+        action
+    }
+
+    fn show_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        v: &SettingsView<'_>,
+        tabs: &[Tab],
+        window_h: Option<f32>,
+    ) -> Option<SettingsAction> {
+        let mut action = None;
+        ui.horizontal_wrapped(|ui| {
+            for t in tabs {
+                let b = egui::Button::selectable(self.tab == *t, i18n.t(t.key()))
+                    .min_size(egui::vec2(44.0, 36.0));
+                if ui.add(b).clicked() && self.tab != *t {
+                    self.tab = *t;
+                    if *t == Tab::Backups {
+                        action = Some(SettingsAction::RefreshBackups);
+                    }
+                }
+            }
+        });
+        ui.separator();
+        let footer = self.tab == Tab::Device;
+        // save and its error sit above the form: always visible, whatever scrolls
+        if footer {
+            if let Some(a) = self.device_footer(ui, i18n, v) {
+                action = Some(a);
+            }
+            ui.separator();
+        }
+        let mut scroll = egui::ScrollArea::vertical();
+        if let Some(h) = window_h {
+            scroll = scroll.max_height(if footer {
+                // the tabs and the footer keep their room on small screens
+                (h * 0.55).min(h - 260.0).max(100.0)
+            } else {
+                (h - 140.0).max(120.0)
+            });
+        }
+        scroll.show(ui, |ui| match self.tab {
+            Tab::Device => self.device_tab(ui, i18n, v),
+            Tab::HomeAssistant | Tab::Hub => {
+                if self.tab == Tab::HomeAssistant
+                    && let Some(a) = self.login_form(ui, i18n, v)
+                {
+                    action = Some(a);
+                }
+                if let Some(s) = v.hub_settings
+                    && self.tab == Tab::Hub
+                    && let Some(a) = super::hub_settings::house_picker(ui, i18n, s, v.house_error)
+                {
+                    action = Some(SettingsAction::Hub(a));
+                }
+                if v.hub_settings.is_none() {
+                    ui.label(i18n.t("devices-loading"));
+                } else if let Some(a) = self.hub.body(ui, i18n, v.themes) {
+                    action = Some(SettingsAction::Hub(a));
+                }
+                if self.tab == Tab::Hub {
+                    ui.separator();
+                    if ui.button(i18n.t("settings-import-theme")).clicked() {
+                        action = Some(SettingsAction::ImportTheme);
+                    }
+                    match v.theme_result {
+                        Some(Ok(())) => {
+                            ui.label(i18n.t("settings-theme-imported"));
+                        }
+                        Some(Err(e)) => {
+                            ui.colored_label(ui.visuals().error_fg_color, i18n.notice(e));
+                        }
+                        None => {}
+                    }
+                }
+            }
+            Tab::Bundle => action = self.bundle_tab(ui, i18n, v),
+            Tab::Backups => {
+                if let Some(a) = self.backups_tab(ui, i18n, v) {
+                    action = Some(a);
+                }
+            }
+            Tab::Devices => {
+                action = self
+                    .devices
+                    .body(
+                        ui,
+                        i18n,
+                        v.devices,
+                        v.pair_code,
+                        v.unix_ms,
+                        v.info.pair_base.as_deref(),
+                    )
+                    .map(SettingsAction::Devices);
+            }
+        });
         action
     }
 

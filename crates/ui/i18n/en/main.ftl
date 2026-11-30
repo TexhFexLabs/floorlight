@@ -466,3 +466,25 @@ elevation-open = Wall view
 elevation-title = Wall view
 elevation-hint = Drag a door or window to move it, its right edge for the width, its top edge for the height.
 tap-confirm-run = Run
+
+## Phase 8 navigation and shell
+nav-3d = 3D view
+nav-dashboard = Dashboard
+nav-list = List
+nav-editor = Editor
+nav-theme = Theme
+nav-settings = Settings
+nav-search-hint = Search devices, rooms and entities
+nav-ha-label = Home Assistant
+nav-conn-connected = Connected to Home Assistant
+nav-theme-dark = Dark
+nav-theme-light = Light
+nav-theme-all = Settings → Hub
+nav-role-admin = Admin
+nav-role-controller = Controller
+nav-role-viewer = Viewer
+nav-version-mismatch = Hub { $hub } / { $client }
+editor-leave-title = Unsaved changes
+editor-leave-body = Save your changes before leaving the editor?
+editor-leave-save = Save and leave
+editor-leave-discard = Discard

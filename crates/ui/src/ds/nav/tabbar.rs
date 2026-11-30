@@ -20,6 +20,11 @@ impl<'a, T: Copy + PartialEq> TabBar<'a, T> {
     pub const HEIGHT: f32 = 56.0;
 
     pub fn show(self, ui: &mut Ui, rect: Rect) -> Option<T> {
+        let mut rects = Vec::new();
+        self.show_with_rects(ui, rect, &mut rects)
+    }
+
+    pub fn show_with_rects(self, ui: &mut Ui, rect: Rect, rects: &mut Vec<(T, Rect)>) -> Option<T> {
         let t = crate::ds::tokens(ui.ctx());
         let p = ui.painter();
         p.rect_filled(rect, 0.0, t.surface);
@@ -32,6 +37,7 @@ impl<'a, T: Copy + PartialEq> TabBar<'a, T> {
                 pos2(rect.min.x + w * i as f32, rect.min.y),
                 vec2(w, Self::HEIGHT),
             );
+            rects.push((it.id, r));
             let resp = ui.interact(r, egui::Id::unique("ds-tab").with(i), Sense::click());
             let on = self.active == Some(it.id);
             let fg = if on { t.text } else { t.dim };

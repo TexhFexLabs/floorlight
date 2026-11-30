@@ -68,6 +68,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   paired `DeviceInfo` on remote hub sessions; `Replica` exposes `ha_info()` and
   `this_device()`; `[device] name` in `config.toml` overrides the system hostname fallback
   for standalone/hub; `ds::nav::Header` supports a prominent version-mismatch pill (P8.3.3).
+- Shell navigation and pages: left navigation rail (64 px Desktop, 56 px Compact) with logo,
+  3D/Dashboard/List/Editor (admin only, hidden in kiosk without touch editor), live theme
+  popover with swatches, Settings and connection dot; phone bottom tab bar; top header with
+  house picker breadcrumb, search bar, HA status chip, bell, version-mismatch pill and
+  device identity; page router (`ui::app::page::Page`) with unsaved-editor-changes guard;
+  old 3D/Dashboard pill and floating settings/list buttons removed (P8.3.1).
 
 ### Added
 

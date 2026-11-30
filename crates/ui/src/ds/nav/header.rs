@@ -6,15 +6,30 @@ use egui::{Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use crate::ds::icon::{self, Icon};
 use crate::ds::layout::Breakpoint;
 use crate::ds::surfaces::{Avatar, Chip, Pill};
-use crate::ds::text::{self, Weight, font};
+use crate::ds::text::{Weight, font};
 
 /// What was clicked in the header.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HeaderOut {
     pub house: bool,
+    pub house_rect: Rect,
     pub search: bool,
     pub ha: bool,
     pub bell: bool,
+    pub bell_rect: Rect,
+}
+
+impl Default for HeaderOut {
+    fn default() -> Self {
+        Self {
+            house: false,
+            house_rect: Rect::NOTHING,
+            search: false,
+            ha: false,
+            bell: false,
+            bell_rect: Rect::NOTHING,
+        }
+    }
 }
 
 pub struct Header<'a> {
@@ -33,11 +48,17 @@ pub struct Header<'a> {
 }
 
 impl Header<'_> {
+    /// Header height on Desktop breakpoints (design spec §4.5).
+    pub const HEIGHT_DESKTOP: f32 = 56.0;
+    /// Header height on Compact and Phone breakpoints (design spec §4.5).
+    pub const HEIGHT_COMPACT: f32 = 48.0;
+
     pub fn show(self, ui: &mut Ui, rect: Rect) -> HeaderOut {
         let t = crate::ds::tokens(ui.ctx());
         let bp = Breakpoint::of(ui.ctx().content_rect().size());
         let mut out = HeaderOut::default();
         let p = ui.painter();
+        p.rect_filled(rect, 0.0, t.surface);
         p.hline(rect.x_range(), rect.max.y - 0.5, Stroke::new(1.0, t.line));
         let cy = rect.center().y;
         // breadcrumb
@@ -48,6 +69,7 @@ impl Header<'_> {
         );
         let mut x = rect.min.x + t.space[4];
         let house_r = Rect::from_min_size(pos2(x, cy - 14.0), vec2(hg.size().x + 22.0, 28.0));
+        out.house_rect = house_r;
         let hr = ui.interact(house_r, egui::Id::unique("ds-header-house"), Sense::click());
         out.house = hr.clicked();
         let p = ui.painter();
@@ -68,37 +90,51 @@ impl Header<'_> {
             font(Weight::Regular, t.size.body),
             t.dim,
         );
+        let pg_w = pg.size().x;
         p.galley(pos2(x, cy - pg.size().y / 2.0), pg, t.dim);
+        let left_end = x + pg_w;
         // right side, from the right edge
         let mut rx = rect.max.x - t.space[4];
-        let mut child = |w: f32, ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
-            let r = Rect::from_min_max(pos2(rx - w, rect.min.y), pos2(rx, rect.max.y));
+        let child = |rx: &mut f32, w: f32, ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
+            let r = Rect::from_min_max(pos2(*rx - w, rect.min.y), pos2(*rx, rect.max.y));
             let mut c = ui.new_child(
                 egui::UiBuilder::new()
                     .max_rect(r)
                     .layout(egui::Layout::right_to_left(egui::Align::Center)),
             );
             add(&mut c);
-            rx = c.min_rect().min.x - t.space[2];
+            *rx = c.min_rect().min.x - t.space[2];
         };
         if bp == Breakpoint::Desktop {
-            child(200.0, ui, &mut |ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        egui::RichText::new(self.device)
-                            .font(font(Weight::Medium, t.size.small))
-                            .color(t.text),
-                    );
-                    ui.label(text::small(self.role, &t));
-                });
-                Avatar::new(self.initials).show(ui);
-            });
+            let p = ui.painter();
+            let dg = p.layout_no_wrap(
+                self.device.to_owned(),
+                font(Weight::Medium, t.size.small),
+                t.text,
+            );
+            let rg = p.layout_no_wrap(
+                self.role.to_owned(),
+                font(Weight::Regular, t.size.small - 0.5),
+                t.dim,
+            );
+            let text_w = dg.size().x.max(rg.size().x);
+            let total_h = dg.size().y + rg.size().y + 2.0;
+            let text_x = rx - text_w;
+            let text_y = cy - total_h / 2.0;
+            p.galley(pos2(text_x, text_y), dg.clone(), t.text);
+            p.galley(pos2(text_x, text_y + dg.size().y + 2.0), rg, t.dim);
+            let av_x = text_x - 10.0 - 32.0;
+            let av_r = Rect::from_min_size(pos2(av_x, cy - 16.0), vec2(32.0, 32.0));
+            let mut av_ui = ui.new_child(egui::UiBuilder::new().max_rect(av_r));
+            Avatar::new(self.initials).show(&mut av_ui);
+            rx = av_x - t.space[3];
         }
-        child(40.0, ui, &mut |ui| {
+        child(&mut rx, 40.0, ui, &mut |ui| {
             let r = crate::ds::widgets::IconButton::new(Icon::Bell)
                 .size(32.0)
                 .show(ui);
             out.bell = r.clicked();
+            out.bell_rect = r.rect;
             if self.notices > 0 {
                 let at = r.rect.right_top() + vec2(-6.0, 6.0);
                 ui.painter().circle_filled(at, 7.0, t.alert);
@@ -110,33 +146,37 @@ impl Header<'_> {
                 ui.painter().galley(at - g.size() / 2.0, g, Color32::WHITE); // style-ok: badge text
             }
         });
-        child(180.0, ui, &mut |ui| {
-            out.ha = Chip::new(self.ha_label)
-                .dot(self.ha_status)
-                .show(ui)
-                .interact(Sense::click())
-                .clicked();
-        });
+        if bp != Breakpoint::Phone {
+            child(&mut rx, 180.0, ui, &mut |ui| {
+                out.ha = Chip::new(self.ha_label)
+                    .dot(self.ha_status)
+                    .show(ui)
+                    .interact(Sense::click())
+                    .clicked();
+            });
+        }
         if let Some(mismatch) = self.version_mismatch {
-            child(220.0, ui, &mut |ui| {
+            child(&mut rx, 220.0, ui, &mut |ui| {
                 Pill::new(mismatch, t.warn).show(ui);
             });
         }
-        if bp == Breakpoint::Desktop {
-            let w = 280.0_f32.min(rx - x - 40.0).max(120.0);
-            let r = Rect::from_min_size(pos2(rx - w, cy - 17.0), vec2(w, 34.0));
+        let search_space = rx - left_end - 32.0;
+        if bp == Breakpoint::Desktop && search_space >= 140.0 {
+            let w = 420.0_f32.min(search_space);
+            let cx = ((left_end + rx) * 0.5).clamp(left_end + 16.0 + w * 0.5, rx - 16.0 - w * 0.5);
+            let r = Rect::from_center_size(pos2(cx, cy), vec2(w, 34.0));
             let resp = ui.interact(r, egui::Id::unique("ds-header-search"), Sense::click());
             out.search = resp.clicked();
             let p = ui.painter();
             p.rect_filled(
                 r,
                 t.radius.input,
-                if resp.hovered() { t.card } else { t.surface },
+                if resp.hovered() { t.card } else { t.panel },
             );
             p.rect_stroke(
                 r,
                 t.radius.input,
-                Stroke::new(1.0, t.line2),
+                Stroke::new(1.0, if resp.hovered() { t.line2 } else { t.line }),
                 StrokeKind::Inside,
             );
             icon::paint(
@@ -165,7 +205,7 @@ impl Header<'_> {
             p.rect_stroke(kr, 5.0, Stroke::new(1.0, t.line2), StrokeKind::Inside);
             p.galley(kr.center() - k.size() / 2.0, k, t.dim);
         } else {
-            child(40.0, ui, &mut |ui| {
+            child(&mut rx, 40.0, ui, &mut |ui| {
                 out.search = crate::ds::widgets::IconButton::new(Icon::Search)
                     .size(32.0)
                     .show(ui)

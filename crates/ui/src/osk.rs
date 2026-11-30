@@ -119,10 +119,24 @@ impl Osk {
         }
     }
 
-    /// Moves the queued key presses into `raw` (before `run_ui`).
-    pub fn inject(&mut self, raw: &mut egui::RawInput) {
-        self.injected = !self.pending.is_empty();
-        raw.events.append(&mut self.pending);
+    /// Moves the queued key presses into `raw` (before `run_ui`) once the target field has
+    /// focus. If a key tap caused the field to surrender focus on the previous frame, keeps
+    /// the queue for one frame while [`Osk::begin_frame`] restores focus and asks for a
+    /// repaint.
+    pub fn inject(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if self.pending.is_empty() {
+            self.injected = false;
+            return;
+        }
+        let focused = self
+            .target
+            .is_some_and(|id| ctx.memory(|m| m.has_focus(id)));
+        if focused {
+            self.injected = true;
+            raw.events.append(&mut self.pending);
+        } else {
+            self.injected = true;
+        }
     }
 
     /// Call after the frame's widgets: follows the focused text field.
@@ -142,7 +156,13 @@ impl Osk {
                 self.target = None;
                 self.dismissed = None;
             }
-            _ => {}
+            _ => {
+                // Keep the target field focused across OSK taps so injected text arrives
+                // on the very next frame (egui promotes request_focus at end_pass).
+                if let Some(id) = self.target {
+                    ctx.memory_mut(|m| m.request_focus(id));
+                }
+            }
         }
     }
 
@@ -199,7 +219,7 @@ impl Osk {
         if self.layout != Layout::Symbols {
             self.layout = default_layout(i18n.lang());
         }
-        let screen = root.max_rect();
+        let screen = root.available_rect_before_wrap();
         let rows = match self.layout {
             Layout::Qwertz => QWERTZ,
             Layout::Qwerty => QWERTY,
@@ -354,7 +374,7 @@ mod tests {
                 events: std::mem::take(&mut self.events),
                 ..Default::default()
             };
-            self.osk.inject(&mut raw);
+            self.osk.inject(&self.ctx, &mut raw);
             let i18n = I18n::new(lang);
             let mut out = self.ctx.run_ui(raw, |ui| {
                 self.osk.begin_frame(ui.ctx());

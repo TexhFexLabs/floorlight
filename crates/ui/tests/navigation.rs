@@ -1,0 +1,212 @@
+//! Navigation rail, header, phone tab bar, theme popover and editor leave guard (P8.3.1).
+
+mod common;
+
+use common::*;
+use floorlight_protocol::{Role, ServerMsg};
+use floorlight_ui::app::page::{NavTarget, Page};
+use floorlight_ui::panels::settings::Tab;
+
+fn welcome(server: &floorlight_core::ServerEnd, role: Role) {
+    server
+        .send(ServerMsg::Welcome {
+            role,
+            house_rev: 1,
+            device: None,
+        })
+        .unwrap();
+}
+
+#[test]
+fn rail_switches_pages() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 900), vec![], "en");
+    welcome(&server, Role::Admin);
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+
+    assert_eq!(shell.ui.page, Page::Scene3d);
+    assert!(
+        area_rect(&shell, "viewer-page-tabs").is_none(),
+        "old 3D/Dashboard pill must be gone"
+    );
+    assert!(
+        area_rect(&shell, "settings-button").is_none(),
+        "old settings gear button must be gone"
+    );
+
+    let dash_r = shell
+        .ui
+        .nav_rect(NavTarget::Dashboard)
+        .expect("dashboard rail item");
+    click(&mut shell, &mut host, dash_r.center(), 64);
+    assert_eq!(shell.ui.page, Page::Dashboard);
+
+    let list_r = shell.ui.nav_rect(NavTarget::List).expect("list rail item");
+    click(&mut shell, &mut host, list_r.center(), 80);
+    assert_eq!(shell.ui.page, Page::List);
+
+    let settings_r = shell
+        .ui
+        .nav_rect(NavTarget::Settings)
+        .expect("settings rail item");
+    click(&mut shell, &mut host, settings_r.center(), 96);
+    assert_eq!(shell.ui.page, Page::Settings(Tab::Device));
+
+    let editor_r = shell
+        .ui
+        .nav_rect(NavTarget::Editor)
+        .expect("editor rail item");
+    click(&mut shell, &mut host, editor_r.center(), 112);
+    assert_eq!(shell.ui.page, Page::Editor);
+    assert!(shell.editor().is_some());
+
+    let scene_r = shell.ui.nav_rect(NavTarget::Scene3d).expect("3d rail item");
+    click(&mut shell, &mut host, scene_r.center(), 128);
+    assert_eq!(shell.ui.page, Page::Scene3d);
+    assert!(shell.editor().is_none());
+}
+
+#[test]
+fn editor_item_hidden_for_viewer_and_kiosk() {
+    // Viewer: no editor item
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 900), vec![], "en");
+    welcome(&server, Role::Viewer);
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    assert!(
+        shell.ui.nav_rect(NavTarget::Editor).is_none(),
+        "viewer must not see Editor in the rail"
+    );
+
+    // Admin in kiosk without touch editor: no editor item
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (800, 480), vec![], "en");
+    shell.ui.kiosk = true;
+    shell.ui.touch_editor = false;
+    welcome(&server, Role::Admin);
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    assert!(
+        shell.ui.nav_rect(NavTarget::Editor).is_none(),
+        "kiosk without touch editor must not see Editor in the rail"
+    );
+
+    // Admin in kiosk WITH touch editor: editor item is shown
+    shell.ui.touch_editor = true;
+    settle(&mut shell, &mut host);
+    assert!(
+        shell.ui.nav_rect(NavTarget::Editor).is_some(),
+        "kiosk with touch editor should show Editor in the rail"
+    );
+}
+
+#[test]
+fn phone_shows_tab_bar_not_rail() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (390, 844), vec![], "en");
+    welcome(&server, Role::Admin);
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+
+    assert!(
+        shell.ui.rail_rect.is_none(),
+        "phone must not render the left rail"
+    );
+    let bar = shell
+        .ui
+        .tab_bar_rect
+        .expect("phone must render bottom tab bar");
+    assert!(bar.min.y > 700.0, "tab bar should sit at bottom: {bar:?}");
+
+    let dash_r = shell
+        .ui
+        .nav_rect(NavTarget::Dashboard)
+        .expect("dashboard tab");
+    click(&mut shell, &mut host, dash_r.center(), 64);
+    assert_eq!(shell.ui.page, Page::Dashboard);
+}
+
+#[test]
+fn compact_rail_is_56() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (800, 480), vec![], "en");
+    welcome(&server, Role::Admin);
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+
+    let rail = shell.ui.rail_rect.expect("compact rail");
+    assert!(
+        (rail.width() - 56.0).abs() < 1.0,
+        "compact rail width should be 56, got {}",
+        rail.width()
+    );
+}
+
+#[test]
+fn theme_popover_switches_theme_live() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 900), vec![], "en");
+    welcome(&server, Role::Admin);
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+
+    assert!(
+        floorlight_ui::ds::tokens(shell.egui_ctx()).dark,
+        "starts in a dark theme"
+    );
+    let theme_btn = shell
+        .ui
+        .nav_rect(NavTarget::Theme)
+        .expect("theme rail button");
+    click(&mut shell, &mut host, theme_btn.center(), 64);
+    settle(&mut shell, &mut host);
+
+    let papier_r = shell
+        .ui
+        .theme_popover_rect("Papier")
+        .expect("Papier row in theme popover");
+    click(&mut shell, &mut host, papier_r.center(), 96);
+    settle(&mut shell, &mut host);
+
+    assert!(
+        !floorlight_ui::ds::tokens(shell.egui_ctx()).dark,
+        "clicking Papier switches the active tokens to light live"
+    );
+}
+
+#[test]
+fn leaving_editor_with_changes_asks() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 900), vec![], "en");
+    welcome(&server, Role::Admin);
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+
+    let editor_r = shell
+        .ui
+        .nav_rect(NavTarget::Editor)
+        .expect("editor rail item");
+    click(&mut shell, &mut host, editor_r.center(), 64);
+    assert_eq!(shell.ui.page, Page::Editor);
+    assert!(shell.editor().is_some());
+
+    // Mark the editor dirty
+    shell.mark_editor_dirty_for_test();
+
+    // Try to navigate to Dashboard via rail
+    let dash_r = shell
+        .ui
+        .nav_rect(NavTarget::Dashboard)
+        .expect("dashboard rail item");
+    click(&mut shell, &mut host, dash_r.center(), 96);
+    settle(&mut shell, &mut host);
+
+    // Must still be in Editor and show the confirmation prompt
+    assert_eq!(shell.ui.page, Page::Editor);
+    assert!(shell.editor().is_some());
+    assert!(
+        shell.ui.leave_editor_prompt.is_some(),
+        "dirty editor must ask before leaving"
+    );
+    let out = shell.ui_pass_for_test(112, &mut host);
+    let t = texts(&out);
+    assert!(
+        t.iter().any(|s| s.contains("Unsaved changes")),
+        "prompt title missing: {t:?}"
+    );
+}

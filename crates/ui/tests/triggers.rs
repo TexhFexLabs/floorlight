@@ -49,12 +49,12 @@ fn trigger_bar_shows_and_runs_house_triggers() {
 }
 
 #[test]
-fn trigger_bar_sits_below_the_page_tabs() {
+fn trigger_bar_sits_below_the_header() {
     let (shell, _server, _host) = shell();
-    let tabs = area_rect(&shell, "viewer-page-tabs").expect("tabs");
+    let header = shell.ui.header_rect.expect("header");
     let bar = area_rect(&shell, "trigger-bar").expect("bar");
-    assert!(disjoint(tabs, bar), "tabs {tabs:?} bar {bar:?}");
-    assert!(bar.top() >= tabs.bottom());
+    assert!(disjoint(header, bar), "header {header:?} bar {bar:?}");
+    assert!(bar.top() >= header.bottom());
 }
 
 #[test]

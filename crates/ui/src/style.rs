@@ -115,6 +115,15 @@ pub fn set_motion(ctx: &egui::Context, motion: MotionMode) {
     }
 }
 
+/// Changes the interaction density of the stored tokens (P8.1.6).
+pub fn set_density(ctx: &egui::Context, density: Density) {
+    let mut t = tokens(ctx);
+    if t.density != density {
+        t.density = density;
+        ctx.data_mut(|d| d.insert_temp(store_id(), t));
+    }
+}
+
 /// The tokens [`apply`] set last, or the fallback.
 pub fn tokens(ctx: &egui::Context) -> Tokens {
     ctx.data(|d| d.get_temp(store_id()))
