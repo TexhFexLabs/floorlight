@@ -14,6 +14,7 @@ fn tap_night_field(kiosk: bool) -> (floorlight_ui::app::shell::Shell, FakeHost) 
         .send(ServerMsg::Welcome {
             role: Role::Viewer,
             house_rev: 1,
+            device: None,
         })
         .unwrap();
     shell.wake(5, &mut host);

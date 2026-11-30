@@ -4,9 +4,16 @@
 use std::sync::Arc;
 
 use floorlight_protocol::{
-    ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, EntityDiff, EntityRef,
-    EntityState, OptimisticPatch, Role, SaveOutcome, ServerMsg,
+    ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, DeviceInfo, EntityDiff,
+    EntityRef, EntityState, OptimisticPatch, Role, SaveOutcome, ServerMsg,
 };
+
+/// Home Assistant version and entity count reported by the core host (P8.3.3).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct HaInfo {
+    pub version: Box<str>,
+    pub entity_count: u32,
+}
 
 use crate::cache::{EntityCache, EntityKey, set_attr};
 
@@ -45,6 +52,10 @@ pub struct Replica {
     scratch: Vec<EntityKey>,
     /// The role the core granted this session (`Welcome`); `None` before it arrives.
     role: Option<Role>,
+    /// The paired device identity of this client (`Welcome`, P8.3.3); `None` for local UI.
+    this_device: Option<DeviceInfo>,
+    /// Home Assistant version and entity count (`HaInfo`, P8.3.3).
+    ha_info: Option<HaInfo>,
     /// The hub's app version (`HubInfo`, P6.1.1).
     hub_version: Option<Box<str>>,
     /// The client role's own link to the hub (`HubLink`, P6.1.1).
@@ -90,6 +101,8 @@ impl Replica {
             next_cmd: 1,
             scratch: Vec::new(),
             role: None,
+            this_device: None,
+            ha_info: None,
             hub_version: None,
             hub_link: None,
             house: None,
@@ -128,6 +141,15 @@ impl Replica {
             | ServerMsg::RestoreFailed(_)
             | ServerMsg::HouseRefused(_) => {}
             ServerMsg::HubInfo { version } => self.hub_version = Some(version.clone()),
+            ServerMsg::HaInfo {
+                version,
+                entity_count,
+            } => {
+                self.ha_info = Some(HaInfo {
+                    version: version.clone(),
+                    entity_count: *entity_count,
+                });
+            }
             ServerMsg::HubLink(s) => self.hub_link = Some(*s),
             ServerMsg::HaEvent(e) => {
                 if self.events.len() == EVENT_RING {
@@ -149,8 +171,9 @@ impl Replica {
                     self.history.import(h);
                 }
             }
-            ServerMsg::Welcome { role, .. } => {
+            ServerMsg::Welcome { role, device, .. } => {
                 self.role = Some(*role);
+                self.this_device = device.clone();
                 // the UI asks for its series again in the new session
                 self.history.clear();
                 // a new session: a save in flight (or its answer) went down with the old
@@ -407,6 +430,16 @@ impl Replica {
     /// The role granted by the core or hub, once its `Welcome` arrived.
     pub fn role(&self) -> Option<Role> {
         self.role
+    }
+
+    /// This client's paired device info from the hub's `Welcome` (P8.3.3).
+    pub fn this_device(&self) -> Option<&DeviceInfo> {
+        self.this_device.as_ref()
+    }
+
+    /// Home Assistant version and entity count from the core host (P8.3.3).
+    pub fn ha_info(&self) -> Option<&HaInfo> {
+        self.ha_info.as_ref()
     }
 
     /// The hub's app version, once it said (P6.1.1).
@@ -691,6 +724,7 @@ mod tests {
             &ServerMsg::Welcome {
                 role: Role::Admin,
                 house_rev: 5,
+                device: None,
             },
             0,
         );
@@ -704,6 +738,7 @@ mod tests {
             &ServerMsg::Welcome {
                 role: Role::Admin,
                 house_rev: 5,
+                device: None,
             },
             0,
         );
@@ -718,6 +753,7 @@ mod tests {
             &ServerMsg::Welcome {
                 role: Role::Viewer,
                 house_rev: 1,
+                device: None,
             },
             0,
         );

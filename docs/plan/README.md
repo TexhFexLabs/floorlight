@@ -263,7 +263,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☐ | P8.2.4 | 3D overlays v2 | M |  |
 | ☐ | P8.3.1 | Navigation and pages | L |  |
 | ☐ | P8.3.2 | 3D view chrome | M |  |
-| ☐ | P8.3.3 | Identity and HA info | S |  |
+| ☑ | P8.3.3 | Identity and HA info | S |  |
 | ☐ | P8.3.4 | Banners and HUD | S |  |
 | ☐ | P8.3.5 | Preview 2: shell and 3D | S | 👁 |
 | ☐ | P8.4.1 | Panel frame v2 | M |  |

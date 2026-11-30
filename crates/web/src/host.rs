@@ -277,6 +277,7 @@ impl Host for WebHost {
             system_language: lang,
             keyring: false,
             pair_base: web_sys::window().and_then(|w| w.location().origin().ok()),
+            hostname: "floorlight".into(),
         }
     }
 

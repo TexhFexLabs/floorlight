@@ -422,3 +422,21 @@ fn denied_registry_falls_back_to_states() {
     assert_eq!(source, ListSource::States);
     assert_eq!(entities.len(), 3);
 }
+
+/// P8.3.3: HA's version from `auth_ok` and entity count reach the replica via `HaInfo`.
+#[test]
+fn ha_version_reaches_replica() {
+    let mock = MockHa::start(scenario());
+    let (_io, client) = start(&mock, "mock-token");
+    let mut replica = Replica::new();
+    wait_for(
+        &client,
+        Some(&mut replica),
+        T,
+        |m| matches!(m, ServerMsg::HaInfo { entity_count, .. } if *entity_count == 3),
+    )
+    .expect("HaInfo with entity_count == 3");
+    let info = replica.ha_info().expect("replica ha_info");
+    assert_eq!(&*info.version, "2026.11.0");
+    assert_eq!(info.entity_count, 3);
+}

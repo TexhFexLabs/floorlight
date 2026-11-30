@@ -272,6 +272,8 @@ pub enum ServerMsg {
     Welcome {
         role: Role,
         house_rev: u64,
+        /// The connecting client's own paired device info on remote hub sessions (P8.3.3).
+        device: Option<DeviceInfo>,
     },
     /// The current house document (RON), after `Welcome`, on `GetHouse` and on every new
     /// revision saved by another session.
@@ -371,6 +373,11 @@ pub enum ServerMsg {
     /// A house switch (`ClientMsg::SelectHouse`) was refused (P7.6.3), to the asking
     /// session; the served house is unchanged.
     HouseRefused(Notice),
+    /// Home Assistant version and entity count from the core host (P8.3.3).
+    HaInfo {
+        version: Box<str>,
+        entity_count: u32,
+    },
 }
 
 /// Where the sun stands (P5.2.1): azimuth clockwise from geographic north, elevation above
@@ -687,6 +694,7 @@ mod tests {
             ServerMsg::Welcome {
                 role: Role::Controller,
                 house_rev: 3,
+                device: None,
             },
             ServerMsg::House {
                 rev: 2,
@@ -851,5 +859,31 @@ mod tests {
     #[test]
     fn version_is_one() {
         assert_eq!(PROTOCOL_VERSION, 1);
+    }
+
+    /// P8.3.3: `HaInfo` and `Welcome` with `device` round-trip through postcard.
+    #[test]
+    fn postcard_roundtrip_new_messages() {
+        let msgs = [
+            ServerMsg::Welcome {
+                role: Role::Admin,
+                house_rev: 7,
+                device: Some(DeviceInfo {
+                    id: DeviceId(4),
+                    name: "Wanddisplay Flur".into(),
+                    role: Role::Admin,
+                    paired_ms: 1_700_000_000_000,
+                    last_seen_ms: 1_700_000_500_000,
+                }),
+            },
+            ServerMsg::HaInfo {
+                version: "2026.11.0".into(),
+                entity_count: 214,
+            },
+        ];
+        for msg in msgs {
+            let bytes = encode(&msg);
+            assert_eq!(decode::<ServerMsg>(&bytes).unwrap(), msg);
+        }
     }
 }

@@ -661,7 +661,7 @@ fn run_headless_hub(
     Ok(())
 }
 
-/// What the settings show about this process (P6.1.1).
+/// What the settings show about this process (P6.1.1, P8.3.3).
 fn process_info(args: &floorlight_app::args::Args) -> floorlight_ui::app::settings::ProcessInfo {
     floorlight_ui::app::settings::ProcessInfo {
         role: floorlight_app::args::process_role(args.role),
@@ -671,7 +671,35 @@ fn process_info(args: &floorlight_app::args::Args) -> floorlight_ui::app::settin
         system_language: ui_language(),
         keyring: floorlight_app::secret_store::KEYRING_BUILT,
         pair_base: floorlight_app::args::pair_base(args),
+        hostname: system_hostname(),
     }
+}
+
+/// Hostname fallback for `DeviceSettings.device_name` (P8.3.3, D22).
+fn system_hostname() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("scutil")
+            .args(["--get", "ComputerName"])
+            .output()
+            && out.status.success()
+        {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            if !s.is_empty() {
+                return s;
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(s) = std::fs::read_to_string("/etc/hostname") {
+            let s = s.trim().to_owned();
+            if !s.is_empty() {
+                return s;
+            }
+        }
+    }
+    "floorlight".into()
 }
 
 /// The system's UI language: `FLOORLIGHT_LANG`, else the POSIX locale (`LC_ALL`,

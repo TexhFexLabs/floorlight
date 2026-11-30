@@ -364,6 +364,7 @@ impl DeviceConfig {
                 .get("keyring")
                 .and_then(toml::Value::as_bool)
                 .unwrap_or(false);
+            s.device_name = text(d, "name").filter(|n| !n.trim().is_empty());
         }
         if let Some(k) = self.section("kiosk") {
             let secs = |key: &str, dflt: u32| {
@@ -410,6 +411,14 @@ impl DeviceConfig {
         put(d, "hub", s.startup_hub.as_deref());
         put(d, "osk", Some(s.osk.as_str()));
         d.insert("keyring".into(), toml::Value::Boolean(s.keyring));
+        put(
+            d,
+            "name",
+            s.device_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty()),
+        );
         let k = self.section_mut("kiosk");
         k.insert(
             "idle_home_s".into(),

@@ -145,7 +145,8 @@ fn hello_is_answered_with_welcome_before_snapshot() {
                 ServerMsg::Hello { error: None, .. },
                 ServerMsg::Welcome {
                     role: Role::Viewer,
-                    house_rev: 7
+                    house_rev: 7,
+                    device: None,
                 },
                 ServerMsg::HubInfo { .. },
                 ServerMsg::House { rev: 7, .. },
@@ -322,7 +323,8 @@ fn local_lane_is_admin() {
     assert!(
         got.contains(&ServerMsg::Welcome {
             role: Role::Admin,
-            house_rev: 0
+            house_rev: 0,
+            device: None,
         }),
         "{got:?}"
     );
@@ -759,4 +761,28 @@ fn house_replaced_reaches_every_session() {
             "{got:?}"
         );
     }
+}
+
+/// P8.3.3: `Welcome` carries the paired device's identity so clients can show their name.
+#[test]
+fn welcome_carries_device() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let q = Queue::new(16);
+    let s = f.open(Role::Controller, Lane::Remote(Box::new(q.clone())));
+    let dev = floorlight_protocol::DeviceInfo {
+        id: floorlight_protocol::DeviceId(7),
+        name: "Wanddisplay Flur".into(),
+        role: Role::Controller,
+        paired_ms: 1_700_000_000_000,
+        last_seen_ms: 1_700_000_123_000,
+    };
+    f.set_device_info(s, dev.clone());
+    f.on_client(&mut core, s, hello());
+    let mut rep = floorlight_core::Replica::new();
+    for m in q.drain() {
+        rep.apply(&m, 0);
+    }
+    assert_eq!(rep.this_device(), Some(&dev));
+    assert_eq!(rep.role(), Some(Role::Controller));
 }

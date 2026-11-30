@@ -63,6 +63,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   radial fade, premixed vertical wall faces (`mix(bg, wall, 0.18)`) with bright top caps,
   alpha-blended crisp edges (0.6 alpha), and theme-tinted `glow` for neutral/warm lamps
   while saturated RGB lights preserve their hue (P8.2.3).
+- Identity and HA info: `HaClient` retains HA's version from `auth_ok`; `ServerMsg::HaInfo`
+  delivers HA version and entity count, and `ServerMsg::Welcome` carries the client's own
+  paired `DeviceInfo` on remote hub sessions; `Replica` exposes `ha_info()` and
+  `this_device()`; `[device] name` in `config.toml` overrides the system hostname fallback
+  for standalone/hub; `ds::nav::Header` supports a prominent version-mismatch pill (P8.3.3).
 
 ### Added
 

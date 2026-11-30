@@ -235,6 +235,7 @@ mod tests {
             &encode(&ServerMsg::Welcome {
                 role: Role::Viewer,
                 house_rev: 1,
+                device: None,
             }),
             0.0,
         )

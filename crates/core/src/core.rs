@@ -50,6 +50,10 @@ pub struct Core {
     sun: crate::sun::SunTracker,
     /// Display names of the extra sources (P7.8.2), for the picker list.
     source_names: Vec<(floorlight_protocol::SourceId, Box<str>)>,
+    /// Home Assistant version from `auth_ok` (P8.3.3).
+    ha_version: Option<Box<str>>,
+    /// The `(version, entity_count)` last sent in `ServerMsg::HaInfo`.
+    last_ha_info: Option<(Box<str>, u32)>,
 }
 
 impl Default for Core {
@@ -67,7 +71,37 @@ impl Core {
             changed: Vec::new(),
             sun: crate::sun::SunTracker::new(),
             source_names: Vec::new(),
+            ha_version: None,
+            last_ha_info: None,
         }
+    }
+
+    /// Records the HA version reported by `auth_ok` (P8.3.3) and broadcasts `HaInfo`.
+    pub fn set_ha_version(&mut self, version: &str, out: &mut Vec<ServerMsg>) {
+        if version.is_empty() {
+            return;
+        }
+        self.ha_version = Some(version.into());
+        self.emit_ha_info(out);
+    }
+
+    fn emit_ha_info(&mut self, out: &mut Vec<ServerMsg>) {
+        let Some(version) = &self.ha_version else {
+            return;
+        };
+        let count = u32::try_from(self.cache.len()).unwrap_or(u32::MAX);
+        if self
+            .last_ha_info
+            .as_ref()
+            .is_some_and(|(v, c)| v == version && *c == count)
+        {
+            return;
+        }
+        self.last_ha_info = Some((version.clone(), count));
+        out.push(ServerMsg::HaInfo {
+            version: version.clone(),
+            entity_count: count,
+        });
     }
 
     /// Recomputes the sun (call every [`crate::sun::SUN_TICK_MS`] and right after a new
@@ -151,6 +185,7 @@ impl Core {
                 outcome: outcome.clone(),
             });
         }
+        self.emit_ha_info(out);
     }
 
     /// Applies what another upstream source produced (a second HA instance or a poll data
@@ -363,6 +398,12 @@ impl Core {
         out.push(ServerMsg::ConnectionState(self.connection));
         if let Some(s) = self.sun() {
             out.push(ServerMsg::Sun(Some(s)));
+        }
+        if let Some(version) = &self.ha_version {
+            out.push(ServerMsg::HaInfo {
+                version: version.clone(),
+                entity_count: u32::try_from(self.cache.len()).unwrap_or(u32::MAX),
+            });
         }
         if self.connection == ConnectionState::Connected || !self.cache.is_empty() {
             out.push(ServerMsg::Snapshot {

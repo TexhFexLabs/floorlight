@@ -233,4 +233,18 @@ impl DeviceStore {
             })
             .collect()
     }
+
+    /// Info for one paired device (P8.3.3, sent in `Welcome` to connecting clients).
+    pub fn get(&self, id: DeviceId) -> Option<DeviceInfo> {
+        self.devices
+            .iter()
+            .find(|(d, _, _)| d.id == id.0)
+            .map(|(d, role, _)| DeviceInfo {
+                id: DeviceId(d.id),
+                name: d.name.as_str().into(),
+                role: *role,
+                paired_ms: d.paired_ms,
+                last_seen_ms: d.last_seen_ms,
+            })
+    }
 }

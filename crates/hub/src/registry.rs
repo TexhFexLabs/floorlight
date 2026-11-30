@@ -44,6 +44,11 @@ impl Registry {
         self.store.contains(device)
     }
 
+    /// The paired device's info, if still paired (P8.3.3).
+    pub fn device_info(&self, device: DeviceId) -> Option<floorlight_protocol::DeviceInfo> {
+        self.store.get(device)
+    }
+
     /// No device is paired yet (first start: issue an admin code).
     pub fn is_empty(&self) -> bool {
         self.store.is_empty()

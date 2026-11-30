@@ -149,6 +149,8 @@ pub struct Outputs {
     pub events: Vec<floorlight_protocol::HaEvent>,
     /// The answer to `Input::History` (P4.4.2).
     pub history: Option<(u32, HistoryResult)>,
+    /// Home Assistant version reported by `auth_ok` (P8.3.3).
+    pub ha_version: Option<Box<str>>,
 }
 
 impl Outputs {
@@ -159,6 +161,7 @@ impl Outputs {
         self.results.clear();
         self.events.clear();
         self.history = None;
+        self.ha_version = None;
         self.state = None;
         self.open_socket_at_ms = None;
         self.close_socket = false;
@@ -247,6 +250,8 @@ pub struct HaClient {
     last_ping_ms: u64,
     missed_pongs: u32,
     opened_ms: u64,
+    /// Version reported by the latest `auth_ok` (P8.3.3).
+    ha_version: Option<Box<str>>,
 }
 
 impl HaClient {
@@ -265,7 +270,13 @@ impl HaClient {
             last_ping_ms: 0,
             missed_pongs: 0,
             opened_ms: 0,
+            ha_version: None,
         }
+    }
+
+    /// Home Assistant version reported by `auth_ok`, if any (P8.3.3).
+    pub fn ha_version(&self) -> Option<&str> {
+        self.ha_version.as_deref()
     }
 
     /// Requests the first socket.
@@ -321,7 +332,7 @@ impl HaClient {
                     out.send.push(wire::auth(self.cfg.token.expose()));
                 }
             }
-            Incoming::AuthOk { .. } => {
+            Incoming::AuthOk { ha_version } => {
                 self.phase = Phase::Connected;
                 self.backoff.reset();
                 self.attempt = 0;
@@ -329,6 +340,10 @@ impl HaClient {
                 self.awaiting_snapshot = true;
                 self.last_ping_ms = now_ms;
                 self.missed_pongs = 0;
+                if !ha_version.is_empty() {
+                    self.ha_version = Some(ha_version.clone());
+                    out.ha_version = Some(ha_version);
+                }
                 out.send.push(wire::subscribe_entities(SUBSCRIBE_ID));
                 out.send.push(wire::get_config(GET_CONFIG_ID));
                 for (i, t) in SUBSCRIBED_EVENTS.iter().enumerate() {

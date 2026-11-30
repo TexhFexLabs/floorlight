@@ -1217,6 +1217,7 @@ impl Io {
             },
             &mut self.msgs,
         );
+        self.core.set_ha_version("2026.11.0", &mut self.msgs);
         let now = unix_ms();
         self.core.tick(now, &mut self.msgs);
         self.last_sun_ms = now;
@@ -1346,7 +1347,11 @@ impl Io {
                     return;
                 }
                 let s = self.fanout.open(role, Lane::Remote(Box::new(outlet)));
-                self.fanout.bind_device(s, device);
+                if let Some(info) = self.registry.as_ref().and_then(|r| r.device_info(device)) {
+                    self.fanout.set_device_info(s, info);
+                } else {
+                    self.fanout.bind_device(s, device);
+                }
                 self.fanout.set_transport(s, transport);
                 tracing::info!(
                     session = s.0,
@@ -1667,6 +1672,9 @@ impl Io {
                 tracing::info!(?state, "Home Assistant connection");
             }
             let new_location = self.out.core_config.is_some();
+            if let Some(v) = self.out.ha_version.take() {
+                self.core.set_ha_version(&v, &mut self.msgs);
+            }
             self.core.on_ha(
                 HaEvents {
                     diffs: &self.out.diffs,

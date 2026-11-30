@@ -9,7 +9,11 @@ use floorlight_ui::panels::settings::{SettingsAction, Tab};
 
 fn welcome(server: &floorlight_core::ServerEnd, role: Role) {
     server
-        .send(ServerMsg::Welcome { role, house_rev: 1 })
+        .send(ServerMsg::Welcome {
+            role,
+            house_rev: 1,
+            device: None,
+        })
         .unwrap();
 }
 

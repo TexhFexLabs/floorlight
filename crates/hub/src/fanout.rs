@@ -160,6 +160,8 @@ struct Session {
     outlet: Out,
     /// The paired device behind a remote session (closed when it is revoked).
     device: Option<DeviceId>,
+    /// Full device info for remote sessions (sent in `Welcome`, P8.3.3).
+    device_info: Option<floorlight_protocol::DeviceInfo>,
     transport: Transport,
     /// Answered `Hello`: receives broadcasts.
     greeted: bool,
@@ -414,6 +416,7 @@ impl Fanout {
             role,
             outlet,
             device: None,
+            device_info: None,
             transport,
             greeted: false,
             desynced: false,
@@ -436,6 +439,14 @@ impl Fanout {
     pub fn bind_device(&mut self, s: SessionId, device: DeviceId) {
         if let Some(i) = self.index(s) {
             self.sessions[i].device = Some(device);
+        }
+    }
+
+    /// Records the paired device's identity so `Welcome` carries it (P8.3.3).
+    pub fn set_device_info(&mut self, s: SessionId, info: floorlight_protocol::DeviceInfo) {
+        if let Some(i) = self.index(s) {
+            self.sessions[i].device = Some(info.id);
+            self.sessions[i].device_info = Some(info);
         }
     }
 
@@ -656,6 +667,7 @@ impl Fanout {
                 let welcome = ServerMsg::Welcome {
                     role,
                     house_rev: self.house_rev(),
+                    device: self.sessions[i].device_info.clone(),
                 };
                 if let Some(i) = self.index(s) {
                     self.reply(i, welcome, core);

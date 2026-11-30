@@ -234,6 +234,7 @@ fn devices_tab_asks_for_the_entity_list_once() {
         .send(ServerMsg::Welcome {
             role: floorlight_protocol::Role::Admin,
             house_rev: 1,
+            device: None,
         })
         .unwrap();
     shell.wake(5, &mut host);

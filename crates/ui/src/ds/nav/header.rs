@@ -5,7 +5,7 @@ use egui::{Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::ds::icon::{self, Icon};
 use crate::ds::layout::Breakpoint;
-use crate::ds::surfaces::{Avatar, Chip};
+use crate::ds::surfaces::{Avatar, Chip, Pill};
 use crate::ds::text::{self, Weight, font};
 
 /// What was clicked in the header.
@@ -28,6 +28,8 @@ pub struct Header<'a> {
     pub initials: &'a str,
     pub device: &'a str,
     pub role: &'a str,
+    /// Hub vs. client version mismatch banner shown prominently in the header (P8.3.3, review focus 4).
+    pub version_mismatch: Option<&'a str>,
 }
 
 impl Header<'_> {
@@ -115,6 +117,11 @@ impl Header<'_> {
                 .interact(Sense::click())
                 .clicked();
         });
+        if let Some(mismatch) = self.version_mismatch {
+            child(220.0, ui, &mut |ui| {
+                Pill::new(mismatch, t.warn).show(ui);
+            });
+        }
         if bp == Breakpoint::Desktop {
             let w = 280.0_f32.min(rx - x - 40.0).max(120.0);
             let r = Rect::from_min_size(pos2(rx - w, cy - 17.0), vec2(w, 34.0));
@@ -166,5 +173,88 @@ impl Header<'_> {
             });
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn collect_text(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+        fn walk(s: &egui::Shape, out: &mut Vec<String>) {
+            match s {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+                egui::Shape::Vec(v) => {
+                    for c in v {
+                        walk(c, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for cs in shapes {
+            walk(&cs.shape, &mut out);
+        }
+        out
+    }
+
+    fn run_header(size: egui::Vec2, mismatch: Option<&str>) -> Vec<String> {
+        let ctx = egui::Context::default();
+        let t = crate::ds::Tokens::fallback();
+        crate::style::apply(&ctx, &t, egui::Visuals::dark());
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(size.x, 56.0));
+            Header {
+                house: "Unser Zuhause",
+                page: "3D-Ansicht",
+                search_hint: "Suchen",
+                shortcut: "Ctrl K",
+                ha_label: "Home Assistant",
+                ha_status: t.ok,
+                notices: 2,
+                initials: "WF",
+                device: "Wanddisplay Flur",
+                role: "Hub mit App · Admin",
+                version_mismatch: mismatch,
+            }
+            .show(ui, rect);
+        });
+        out.textures_delta.clear();
+        collect_text(&out.shapes)
+    }
+
+    /// P8.3.3: desktop header renders the device name, initials and role.
+    #[test]
+    fn header_shows_name_and_role() {
+        let texts = run_header(vec2(1440.0, 900.0), None);
+        assert!(
+            texts.iter().any(|s| s.contains("Wanddisplay Flur")),
+            "device name missing: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|s| s.contains("Hub mit App · Admin")),
+            "role missing: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|s| s == "WF"),
+            "initials missing: {texts:?}"
+        );
+    }
+
+    /// Review focus 4 (P8.3.3): a hub/client version mismatch is visible in the new header.
+    #[test]
+    fn version_mismatch_banner_visible_in_new_header() {
+        for size in [vec2(1440.0, 900.0), vec2(800.0, 480.0)] {
+            let texts = run_header(size, Some("Hub 0.2.0 / 0.1.0"));
+            assert!(
+                texts.iter().any(|s| s.contains("Hub 0.2.0 / 0.1.0")),
+                "mismatch missing at {size:?}: {texts:?}"
+            );
+        }
     }
 }
