@@ -299,6 +299,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The lavapipe orbit gate in CI reports the median of 3 runs (`xtask bench --repeat 3`):
   single runs on shared runners varied by up to 80 % with no code change (same commit,
   2-CPU Docker: 5.6–6.1 ms on main and on the branch). The budget is unchanged.
+- Phase 6 review fixes (`docs/reviews/phase-6.md`): the kiosk sees touches on panels and
+  the on-screen keyboard, and a wake touch reaches no widget (C1); bundles up to 16 MiB
+  keep the session, larger ones are refused with a message (I1); an abandoned MFA step no
+  longer blocks later sign-ins, a wrong code can be retried, the prompt has Cancel (I2); an
+  applied bundle's hub settings and credentials take effect at once (I3); an export with
+  credentials carries keyring secrets (I4); bundle, theme and restore messages are
+  translated (`Notice`, `ServerMsg::RestoreFailed`) (I5); a revoked login shows the
+  sign-in banner on every client (I6); bundle themes are validated (M6); a restart keeps
+  the command line's role when none is stored (M5).
 
 ### Changed
 
