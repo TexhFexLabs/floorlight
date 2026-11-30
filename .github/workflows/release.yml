@@ -1,0 +1,127 @@
+name: Release
+
+# On a `v*` tag: release binaries with the browser client embedded, uploaded to a draft
+# GitHub Release (P6.5.3). The owner checks the draft and publishes it.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  # A release must never ship without the web client: `FLOORLIGHT_REQUIRE_WEB=1` turns
+  # the hub's "no dist/" warning into an error (phase 3 review N2). This job proves it.
+  require-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: rustup toolchain install
+      - name: The hub build fails without dist/
+        env:
+          FLOORLIGHT_REQUIRE_WEB: "1"
+        run: |
+          test ! -e dist/index.html
+          if cargo check -p floorlight-hub --features web-assets; then
+            echo "FLOORLIGHT_REQUIRE_WEB=1 did not fail without dist/" >&2
+            exit 1
+          fi
+
+  build:
+    needs: require-web
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            features: web
+          - name: linux-aarch64
+            os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            features: web
+            cross: true
+          - name: macos-aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            features: web,keyring
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: rustup toolchain install
+      - name: Tools (wasm-bindgen CLI pinned to the crate, binaryen)
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then brew install binaryen; else
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends binaryen
+          fi
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - run: cargo xtask web-build
+      - run: cargo xtask web-size-check
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        if: matrix.cross
+        with:
+          tool: cross
+      - name: Build
+        env:
+          FLOORLIGHT_REQUIRE_WEB: "1"
+        run: |
+          if [ "${{ matrix.cross }}" = "true" ]; then
+            cross build --release --target ${{ matrix.target }} -p floorlight-app --features ${{ matrix.features }}
+          else
+            cargo build --release --target ${{ matrix.target }} -p floorlight-app --features ${{ matrix.features }}
+          fi
+      - run: cargo xtask size-check target/${{ matrix.target }}/release/floorlight
+      - name: Package
+        run: |
+          v="${GITHUB_REF_NAME}"
+          d="floorlight-${v}-${{ matrix.name }}"
+          mkdir -p "$d"
+          cp "target/${{ matrix.target }}/release/floorlight" "$d/"
+          cp README.md LICENSE* CHANGELOG.md "$d/" 2>/dev/null || true
+          cp -R packaging "$d/"
+          tar czf "$d.tar.gz" "$d"
+          shasum -a 256 "$d.tar.gz" > "$d.tar.gz.sha256"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.name }}
+          path: floorlight-*.tar.gz*
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: out
+      - name: Release notes from the CHANGELOG
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          awk -v v="$v" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          test -s notes.md || echo "See CHANGELOG.md." > notes.md
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=""
+          case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" --draft $pre --verify-tag \
+            --title "floorlight $GITHUB_REF_NAME" --notes-file notes.md out/*/floorlight-*

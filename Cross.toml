@@ -1,0 +1,4 @@
+# `cross` runs builds in a container; release builds must see FLOORLIGHT_REQUIRE_WEB
+# (phase 3 review N2, P6.5.3).
+[build.env]
+passthrough = ["FLOORLIGHT_REQUIRE_WEB"]
