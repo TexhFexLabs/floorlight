@@ -149,7 +149,7 @@ mod tests {
         assert!(
             banner_text(&I18n::new("de"), ConnectionState::AuthFailed)
                 .unwrap()
-                .contains("credentials.toml")
+                .contains("Einstellungen")
         );
     }
 

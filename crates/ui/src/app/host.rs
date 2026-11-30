@@ -183,9 +183,7 @@ pub trait Host {
     /// Stores a new touch editor PIN.
     fn set_pin(&mut self, pin: &str) -> Result<(), SetPinError> {
         let _ = pin;
-        Err(SetPinError::Failed(
-            "this platform has no touch editor".into(),
-        ))
+        Err(SetPinError::Failed("touch-pin-unsupported".into()))
     }
 
     /// This device's viewer preferences.

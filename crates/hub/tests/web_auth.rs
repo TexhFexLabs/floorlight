@@ -94,6 +94,7 @@ async fn hub() -> Hub {
 struct Answer {
     status: u16,
     head: String,
+    body: Vec<u8>,
 }
 
 impl Answer {
@@ -131,9 +132,29 @@ async fn send<S: AsyncRead + AsyncWrite + Unpin>(
         assert!(n > 0, "connection closed before the head");
         raw.extend_from_slice(&buf[..n]);
     }
-    let head = String::from_utf8_lossy(&raw).into_owned();
+    let end = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    let head = String::from_utf8_lossy(&raw[..end]).into_owned();
     let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
-    Answer { status, head }
+    let len: usize = head
+        .lines()
+        .find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.eq_ignore_ascii_case("content-length")
+                .then(|| v.trim().parse().ok())?
+        })
+        .unwrap_or(0);
+    while raw.len() < end + len {
+        let n = tokio::time::timeout(Duration::from_secs(5), s.read(&mut buf))
+            .await
+            .expect("the body within 5 s")
+            .unwrap();
+        if n == 0 {
+            break;
+        }
+        raw.extend_from_slice(&buf[..n]);
+    }
+    let body = raw[end..].to_vec();
+    Answer { status, head, body }
 }
 
 async fn plain(hub: &Hub) -> TcpStream {
@@ -185,6 +206,44 @@ async fn pair_page_is_served() {
     let a = send(&mut plain(&hub).await, "GET", "/pair", &[], b"").await;
     assert_eq!(a.status, 200);
     assert!(a.header("content-type").unwrap().starts_with("text/html"));
+}
+
+/// Phase 6 plan, Task 6.4.1: the pairing page speaks the browser's language (DE or EN),
+/// not both at once.
+#[tokio::test]
+async fn pair_page_follows_accept_language() {
+    let hub = hub().await;
+    let de = send(
+        &mut plain(&hub).await,
+        "GET",
+        "/pair",
+        &[("Accept-Language", "de-DE,de;q=0.9,en;q=0.8")],
+        b"",
+    )
+    .await;
+    let page = String::from_utf8_lossy(&de.body).into_owned();
+    assert!(
+        page.contains("Browser koppeln") && !page.contains("Pair this browser"),
+        "{page}"
+    );
+    assert!(page.contains("lang=\"de\""));
+    let en = send(
+        &mut plain(&hub).await,
+        "GET",
+        "/pair?error=wrong",
+        &[("Accept-Language", "fr,en;q=0.5")],
+        b"",
+    )
+    .await;
+    let page = String::from_utf8_lossy(&en.body).into_owned();
+    assert!(
+        page.contains("Pair this browser") && !page.contains("koppeln"),
+        "{page}"
+    );
+    assert!(
+        page.contains("Wrong or expired code.") && !page.contains("Falscher"),
+        "{page}"
+    );
 }
 
 #[tokio::test]

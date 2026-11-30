@@ -368,10 +368,14 @@ impl DashboardPage {
                                 ui.horizontal(|ui| {
                                     ui.strong(egui::RichText::new(&self.val_buf).size(22.0));
                                     if let Some(w) = tile.warn {
-                                        ui.weak(format!("warn ≥ {w}"));
+                                        let mut a = crate::FluentArgs::new();
+                                        a.set("v", w.to_string());
+                                        ui.weak(i18n.t_args("dash-threshold-warn", Some(&a)));
                                     }
                                     if let Some(c) = tile.crit {
-                                        ui.weak(format!("crit ≥ {c}"));
+                                        let mut a = crate::FluentArgs::new();
+                                        a.set("v", c.to_string());
+                                        ui.weak(i18n.t_args("dash-threshold-crit", Some(&a)));
                                     }
                                 });
                                 ui.add_space(6.0);

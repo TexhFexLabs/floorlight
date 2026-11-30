@@ -2390,12 +2390,8 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor, hub: bool, pin: 
             ui.label(i18n.t(view));
             ui.weak(i18n.t("editor-keys"));
             if let Some(msg) = &e.message {
-                // editor messages are either Fluent keys (`room-…`) or error texts
-                let text = if msg.starts_with("room-") || msg.starts_with("opening-") {
-                    i18n.t(msg).into_owned()
-                } else {
-                    msg.clone()
-                };
+                // editor messages are Fluent keys or error texts (P6.4.1)
+                let text = i18n.message(msg);
                 ui.colored_label(egui::Color32::from_rgb(255, 120, 100), text);
             }
         });

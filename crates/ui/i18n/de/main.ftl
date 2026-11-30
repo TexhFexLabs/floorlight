@@ -2,7 +2,7 @@
 conn-connecting = Verbinde mit Home Assistant …
 conn-reconnecting = Verbindung verloren. Neuer Versuch ({ $attempt }) …
 conn-cert-changed = Das Zertifikat des Hubs hat sich geändert. Bitte dieses Gerät neu koppeln (floorlight pair).
-conn-auth-failed = Home Assistant hat den Zugriffstoken abgelehnt. Bitte credentials.toml prüfen.
+conn-auth-failed = Home Assistant hat den Zugang abgelehnt. Melde dich unter Einstellungen → Home Assistant neu an.
 conn-disconnected = Keine Verbindung zu Home Assistant.
 
 # Debug-HUD (F3)
@@ -84,7 +84,11 @@ floors-height = Raumhöhe
 floors-add = Etage hinzufügen
 floors-default-name = Etage { $number }
 floors-delete-title = Etage löschen
-editor-floor-delete-confirm = „{ $name }“ mit { $objects } Objekten löschen? Rückgängig holt sie zurück.
+editor-floor-delete-confirm = { $objects ->
+    [0] „{ $name }“ löschen? Rückgängig holt sie zurück.
+    [one] „{ $name }“ mit einem Objekt löschen? Rückgängig holt sie zurück.
+   *[other] „{ $name }“ mit { $objects } Objekten löschen? Rückgängig holt sie zurück.
+}
 editor-tool-object = Objekt
 editor-library = Bibliothek
 editor-x = x
@@ -156,7 +160,7 @@ views-home = Startansicht dieser Etage
 import-button = Importieren …
 import-title = Sweet-Home-3D-Datei importieren
 import-empty = Hier gibt es keine .sh3-Dateien. Stecke einen USB-Stick ein.
-import-report = { $walls } Wände, { $openings } Türen und Fenster, { $rooms } Räume und { $objects } Objekte importiert; { $skipped } Elemente übersprungen. Speichern mit Strg/Cmd+S.
+import-report = Importiert. Wände: { $walls }, Türen und Fenster: { $openings }, Räume: { $rooms }, Objekte: { $objects }, übersprungen: { $skipped }. Speichern mit Strg/Cmd+S.
 touch-pin-wait = Zu viele falsche PINs. Versuche es in einer Minute erneut.
 devices-button = Geräte …
 devices-title = Gekoppelte Geräte
@@ -167,9 +171,18 @@ devices-revoke-confirm = Wirklich entziehen
 devices-new-code = Neuer Kopplungscode für:
 devices-code-valid = Für ein Gerät mit der Rolle { $role }; { $min } Min. gültig. Gib ihn auf dem neuen Gerät ein.
 devices-just-now = gerade eben
-devices-min-ago = vor { $n } Min.
-devices-h-ago = vor { $n } Std.
-devices-days-ago = vor { $n } Tagen
+devices-min-ago = { $n ->
+    [one] vor 1 Minute
+   *[other] vor { $n } Min.
+}
+devices-h-ago = { $n ->
+    [one] vor 1 Stunde
+   *[other] vor { $n } Std.
+}
+devices-days-ago = { $n ->
+    [one] gestern
+   *[other] vor { $n } Tagen
+}
 role-viewer = Betrachter
 role-controller = Bediener
 role-admin = Admin
@@ -362,3 +375,10 @@ settings-keyring-hint = Home-Assistant-Token im Schlüsselbund des Systems ableg
 # on-screen keyboard (P6.3.1)
 osk-space = Leerzeichen
 osk-close = Tastatur schließen
+
+# messages without a key of their own (P6.4.1)
+error-detail = Etwas ist schiefgegangen: { $detail }
+touch-pin-unsupported = Dieses Gerät hat keinen Touch-Editor.
+demo-cannot-save = Die Demo kann nicht speichern. Verbinde dich mit einem Hub.
+dash-threshold-warn = Warnung ab { $v }
+dash-threshold-crit = kritisch ab { $v }

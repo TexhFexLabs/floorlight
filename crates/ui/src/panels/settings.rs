@@ -441,7 +441,7 @@ impl SettingsPanel {
                         ui.label(i18n.t("settings-startup-hub"));
                         let mut text = d.startup_hub.clone().unwrap_or_default();
                         if ui
-                            .add(egui::TextEdit::singleline(&mut text).hint_text("server:7420"))
+                            .add(egui::TextEdit::singleline(&mut text).hint_text("server:7420")) // i18n-ok: an example value
                             .changed()
                         {
                             d.startup_hub =
@@ -527,7 +527,7 @@ impl SettingsPanel {
                     ui.label(i18n.t("hub-settings-ha-url"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.login_url)
-                            .hint_text("ws://homeassistant.local:8123/api/websocket"),
+                            .hint_text("ws://homeassistant.local:8123/api/websocket"), // i18n-ok: an example value
                     );
                     ui.end_row();
                     ui.label(i18n.t("ha-login-user"));
