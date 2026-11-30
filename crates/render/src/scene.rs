@@ -125,6 +125,20 @@ pub struct SceneObjects {
     pub leaves: Vec<SceneLeaf>,
     /// The glow of every lamp emitter (P5.1.1).
     pub glows: Vec<crate::glow::GlowSource>,
+    /// Every `PartRole::Moving` part (blind slabs, fan blades; P7.1.1, P7.1.2).
+    pub movers: Vec<SceneMover>,
+}
+
+/// A part that its device moves. The instance model is `pre * motion * local`, where
+/// `motion` acts in object unit space (x, y −0.5…0.5, z 0…1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneMover {
+    pub object: ObjectId,
+    pub slot: u32,
+    /// Object unit space → world.
+    pub pre: Mat4,
+    /// Unit cube → object unit space.
+    pub local: Mat4,
 }
 
 /// A door leaf or window sash that a contact sensor animates.
@@ -207,7 +221,9 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
                     picks.push((o.id.clone(), m));
                     pick_floors.push(fi);
                 }
-                all.push((ids.len(), p.role, p.shape, inst));
+                let mover = (p.role == PartRole::Moving && p.space == PartSpace::Unit)
+                    .then_some((model * base, p.local));
+                all.push((ids.len(), p.role, p.shape, inst, mover));
             }
             ids.push(o.id.clone());
         }
@@ -224,10 +240,18 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
             push_leaves(house, palette, &mut out);
             out.cylinder_start = out.instances.len() as u32;
         }
-        for (obj, role, _, inst) in all.iter().filter(|p| p.2 == shape) {
+        for (obj, role, _, inst, mover) in all.iter().filter(|p| p.2 == shape) {
             let slot = out.instances.len() as u32;
             out.instances.push(*inst);
             out.objects[*obj].1.push((slot, *role));
+            if let Some((pre, local)) = mover {
+                out.movers.push(SceneMover {
+                    object: out.objects[*obj].0.clone(),
+                    slot,
+                    pre: *pre,
+                    local: *local,
+                });
+            }
         }
     }
     let mut glows = Vec::new();
@@ -319,6 +343,10 @@ pub fn scene_mesh(geo: &HouseGeometry) -> SceneMesh {
         push(&mut out, &f.meshes.floor, MATERIAL_FLOOR, |_| {
             layout.floor_slot(fi)
         });
+        // roofs look like walls, in their own slot (P7.6.1)
+        push(&mut out, &f.meshes.roof, MATERIAL_WALL, |_| {
+            layout.roof_slot(fi)
+        });
     }
     out
 }
@@ -340,7 +368,7 @@ pub fn shadow_only_mesh(geo: &HouseGeometry) -> SceneMesh {
     out
 }
 
-/// The bounds of everything that casts a shadow: walls and ceiling slabs.
+/// The bounds of everything that casts a shadow: walls, ceiling slabs and roofs.
 pub fn shadow_bounds(geo: &HouseGeometry) -> (Vec3, Vec3) {
     let pts = geo.floors.iter().flat_map(|f| {
         f.walls
@@ -349,6 +377,7 @@ pub fn shadow_bounds(geo: &HouseGeometry) -> (Vec3, Vec3) {
             .iter()
             .chain(&f.meshes.floor.positions)
             .chain(&f.meshes.ceiling_shadow_only.positions)
+            .chain(&f.meshes.roof.positions)
     });
     let (lo, hi) = pts.fold(
         (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
@@ -506,6 +535,62 @@ mod tests {
 
     /// Phase 2 review M5: a leaf uses its wall's slot (so it drops with the cutaway), with
     /// the cap flag set.
+    #[test]
+    fn moving_parts_are_listed_with_their_transforms() {
+        let mut house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let mut o = house.floors[0].objects[0].clone();
+        o.id = "blind".into();
+        o.kind = floorlight_house::ObjectKind::Preset("blind".into());
+        house.floors[0].objects.push(o);
+        let scene = object_instances(&house, &Palette::blueprint_dark_placeholder());
+        let movers: Vec<_> = scene
+            .movers
+            .iter()
+            .filter(|m| m.object.as_str() == "blind")
+            .collect();
+        assert_eq!(movers.len(), 1);
+        let m = movers[0];
+        let inst = Mat4::from_cols_array_2d(&scene.instances[m.slot as usize].model);
+        assert!(
+            (m.pre * m.local).abs_diff_eq(inst, 1e-5),
+            "pre * local is the uploaded model"
+        );
+    }
+
+    /// P7.6.1: roof vertices and edges use the roof slot of their floor.
+    #[test]
+    fn roof_uses_its_roof_slot() {
+        let mut house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+        let plain = scene_mesh(&floorlight_house::build_geometry(&house).unwrap());
+        house.floors[0].roof = Some(floorlight_house::Roof {
+            kind: floorlight_house::RoofKind::Gable {
+                ridge_deg: 0.0,
+                pitch_deg: 30.0,
+            },
+            overhang: 0.3,
+        });
+        let geo = floorlight_house::build_geometry(&house).unwrap();
+        let mesh = scene_mesh(&geo);
+        let layout = crate::slots::SlotLayout::of(&geo);
+        let roof = layout.roof_slot(0);
+        let added = &mesh.vertices[plain.vertices.len()..];
+        assert!(!added.is_empty());
+        assert!(
+            added
+                .iter()
+                .all(|v| v.slot == roof && v.material == MATERIAL_WALL)
+        );
+        assert!(
+            plain.vertices.iter().all(|v| v.slot != roof),
+            "nothing else in the roof slot"
+        );
+        assert!(edge_instances(&geo).iter().any(|e| e.slot == roof));
+        let (_, hi) = shadow_bounds(&geo);
+        assert!(hi.z > 2.6 + 1.0, "the roof casts: {hi}");
+    }
+
     #[test]
     fn leaves_follow_their_wall_slot() {
         let house = from_ron_str(include_str!("../../../examples/houses/devices.ron")).unwrap();

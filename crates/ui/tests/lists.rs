@@ -249,3 +249,87 @@ fn devices_tab_asks_for_the_entity_list_once() {
         .count();
     assert_eq!(asks, 1);
 }
+
+/// P7.6.4: the device list's assign mode offers what the picker offers for the object.
+#[test]
+fn picker_and_list_share_filtering() {
+    use floorlight_house::{LampKind, ObjectKind};
+    use floorlight_ui::editor::picker::{EntityPicker, Target, accepts};
+    use floorlight_ui::lists::assign_candidates;
+    let list = vec![
+        info("light.kitchen", "Kitchen", None),
+        info("light.hall", "Hall", None),
+        info("switch.fan", "Fan", None),
+        info("sensor.temp", "Temperature", None),
+    ];
+    let lamp = ObjectKind::Lamp(LampKind::Ceiling);
+    for q in ["", "kit", "zzz"] {
+        let from_list: Vec<&str> = assign_candidates(&list, &lamp, q)
+            .iter()
+            .map(|e| e.id.id.as_str())
+            .collect();
+        let from_picker: Vec<&str> =
+            EntityPicker::filter(&list, q, &*accepts(&Target::Object(lamp.clone())))
+                .into_iter()
+                .map(|i| list[i].id.id.as_str())
+                .collect();
+        assert_eq!(from_list, from_picker, "query {q:?}");
+    }
+    assert_eq!(assign_candidates(&list, &lamp, "").len(), 2, "lights only");
+}
+
+/// P7.6.4: with an object selected in the editor, a click on a device assigns it.
+#[test]
+fn click_device_with_object_selected_assigns() {
+    use floorlight_house::{LampKind, ObjectKind};
+    use floorlight_ui::lists::{ListAction, ListTab, ObjectList};
+    let list = vec![info("light.kitchen", "Kitchen", None)];
+    let house = minimal_house();
+    let replica = floorlight_core::Replica::new();
+    let i18n = floorlight_ui::I18n::new("en");
+    let mut ol = ObjectList::default();
+    ol.open = true;
+    ol.tab = ListTab::Devices;
+    let kind = ObjectKind::Lamp(LampKind::Ceiling);
+    let ctx = egui::Context::default();
+    let mut action = None;
+    let mut pos = None;
+    for pass in 0..3 {
+        let mut raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        if let Some(p) = pos {
+            raw.events.push(egui::Event::PointerMoved(p));
+            raw.events.push(egui::Event::PointerButton {
+                pos: p,
+                button: egui::PointerButton::Primary,
+                pressed: pass == 1,
+                modifiers: Default::default(),
+            });
+        }
+        let mut out = ctx.run_ui(raw, |root| {
+            if let Some(a) = ol.show(
+                root,
+                &i18n,
+                &house,
+                &replica,
+                floorlight_ui::lists::DeviceSource {
+                    entities: Some(&list),
+                    refused: false,
+                    assign_to: Some(("lamp1", &kind)),
+                },
+            ) {
+                action = Some(a);
+            }
+        });
+        out.textures_delta.clear();
+        if pos.is_none() {
+            pos = text_pos(&out, "Kitchen\nlight.kitchen");
+        }
+    }
+    assert_eq!(action, Some(ListAction::Assign(eref("light.kitchen"))));
+}

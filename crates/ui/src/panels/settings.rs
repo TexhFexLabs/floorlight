@@ -109,6 +109,8 @@ pub struct SettingsView<'a> {
     pub bundle_preview: Option<&'a floorlight_protocol::BundleDiff>,
     pub bundle_result: Option<&'a (bool, Vec<floorlight_protocol::Notice>)>,
     pub restore_error: Option<&'a floorlight_protocol::Notice>,
+    /// A refused house switch (P7.6.3).
+    pub house_error: Option<&'a floorlight_protocol::Notice>,
     /// The session's transport may carry credentials.
     pub secure: bool,
     /// The saved views of the house (for the default view).
@@ -251,10 +253,17 @@ impl SettingsPanel {
                             {
                                 action = Some(a);
                             }
+                            if let Some(s) = v.hub_settings
+                                && self.tab == Tab::Hub
+                                && let Some(a) =
+                                    super::hub_settings::house_picker(ui, i18n, s, v.house_error)
+                            {
+                                action = Some(SettingsAction::Hub(a));
+                            }
                             if v.hub_settings.is_none() {
                                 ui.label(i18n.t("devices-loading"));
-                            } else {
-                                action = self.hub.body(ui, i18n, v.themes).map(SettingsAction::Hub);
+                            } else if let Some(a) = self.hub.body(ui, i18n, v.themes) {
+                                action = Some(SettingsAction::Hub(a));
                             }
                             if self.tab == Tab::Hub {
                                 ui.separator();

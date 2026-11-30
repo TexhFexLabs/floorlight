@@ -18,6 +18,8 @@ pub struct FrameNeeds {
     pub keep_animating: bool,
     /// A door leaf or window sash moved this frame: the shadow map is stale (P5.2.2).
     pub leaves_moved: bool,
+    /// A visible fan spins: draw again at the spin frame rate (30 FPS, P7.1.2).
+    pub spinning: bool,
 }
 
 /// What a gesture did.
@@ -74,6 +76,10 @@ pub struct AppState {
     scene_vis_buf: Vec<floorlight_render::views::FloorVisual>,
     /// Every entity the 3D scene shows (objects, opening contacts) with its floor.
     scene_floors: Vec<(EntityRef, usize)>,
+    /// Every entity presence shows (radar targets, occupancy) with its floor (P7.3.1).
+    presence_floors: Vec<(EntityRef, usize)>,
+    /// Presence is drawn this frame (not in the editor or on the dashboard page).
+    presence_drawn: bool,
     /// Bound entities whose view changed since the last frame.
     dirty: Vec<EntityKey>,
     scratch: Vec<EntityKey>,
@@ -83,6 +89,8 @@ pub struct AppState {
     binding_of: HashMap<ObjectId, usize>,
     /// Door leaves and window sashes driven by contact sensors.
     leaves: Vec<LeafBinding>,
+    /// Covers and fans (P7.1.1, P7.1.2).
+    motions: Vec<MotionBinding>,
     /// Every pick box with its floor, to rebuild the pick set when the floor changes.
     all_picks: Vec<(ObjectId, glam::Mat4, usize)>,
     /// The floor taps reach; `None` = all floors.
@@ -97,6 +105,9 @@ pub struct AppState {
     exploded: bool,
     floors: Vec<(f32, f32)>,
     floor_slots: Vec<u32>,
+    /// The roof slot of every floor and the user's roof toggle (P7.6.1).
+    roof_slots: Vec<u32>,
+    roofs_on: bool,
     floor_anims: Vec<FloorAnim>,
     floor_targets: Vec<floorlight_render::views::FloorVisual>,
     slot_cache: Vec<floorlight_render::slots::SlotState>,
@@ -124,6 +135,8 @@ pub struct AppState {
     bundle_result: Option<(bool, Vec<floorlight_protocol::Notice>)>,
     /// A refused backup restore (phase 6 review I5).
     restore_error: Option<floorlight_protocol::Notice>,
+    /// A refused house switch (P7.6.3); cleared by the next hub settings.
+    house_error: Option<floorlight_protocol::Notice>,
     /// The hub's paired devices and the last pairing code (admin, P3.1.2).
     devices: Option<Vec<floorlight_protocol::DeviceInfo>>,
     pair_code: Option<crate::panels::devices::ShownCode>,
@@ -166,6 +179,76 @@ struct ObjectBinding {
 enum Target {
     Object(usize),
     Leaf(usize),
+    Motion(usize),
+}
+
+/// How long a cover takes to follow a position change (ease-out, as doors).
+pub const COVER_MS: u32 = 300;
+
+/// The thinnest a fully open blind's slab gets (a rolled-up blind stays visible).
+const COVER_MIN_SCALE: f32 = 0.03;
+
+/// The moving parts of one object (P7.1.1, P7.1.2): cover slabs scale from their top,
+/// fan blades spin around the object's +Z.
+#[derive(Debug)]
+struct MotionBinding {
+    /// The object binding (for the device kind and the entity).
+    binding: usize,
+    /// Slot, object unit space → world, unit cube → object unit space, the part's top z.
+    slots: Vec<(u32, glam::Mat4, glam::Mat4, f32)>,
+    open: f32,
+    tween: Option<Tween>,
+    placed: bool,
+    /// Revolutions per second; 0 = still.
+    spin: f32,
+    /// Radians.
+    angle: f32,
+    /// A new target arrived this frame: draw the models once.
+    pending: bool,
+}
+
+impl MotionBinding {
+    fn push_models(
+        &self,
+        open: f32,
+        changes: &mut Vec<(u32, BlockInstance)>,
+        base: &[BlockInstance],
+    ) {
+        let rot = glam::Mat4::from_rotation_z(self.angle);
+        let k = (1.0 - open).clamp(COVER_MIN_SCALE, 1.0);
+        for &(slot, pre, local, top) in &self.slots {
+            let scale = glam::Mat4::from_translation(glam::Vec3::new(0.0, 0.0, top))
+                * glam::Mat4::from_scale(glam::Vec3::new(1.0, 1.0, k))
+                * glam::Mat4::from_translation(glam::Vec3::new(0.0, 0.0, -top));
+            if let Some(b) = base.get(slot as usize) {
+                changes.push((
+                    slot,
+                    BlockInstance {
+                        model: (pre * rot * scale * local).to_cols_array_2d(),
+                        ..*b
+                    },
+                ));
+            }
+        }
+    }
+
+    /// Heads for `open`: placed at once the first time, animated afterwards.
+    fn set_open(&mut self, open: f32, now_ms: u64) -> bool {
+        if !self.placed {
+            self.placed = true;
+            self.open = open;
+            return true;
+        }
+        match &mut self.tween {
+            Some(t) if t.to != open => t.retarget(open, now_ms),
+            Some(_) => {}
+            None if self.open != open => {
+                self.tween = Some(Tween::new(self.open, open, now_ms, COVER_MS));
+            }
+            None => return false,
+        }
+        true
+    }
 }
 
 /// A room's outline and its x/y bounds (min, max).
@@ -282,12 +365,15 @@ impl AppState {
             sun_pending: false,
             theme_shown: None,
             scene_floors: Vec::new(),
+            presence_floors: Vec::new(),
+            presence_drawn: true,
             dirty: Vec::new(),
             scratch: Vec::new(),
             registry: DeviceRegistry::builtin(),
             bindings: Vec::new(),
             binding_of: HashMap::new(),
             leaves: Vec::new(),
+            motions: Vec::new(),
             all_picks: Vec::new(),
             active_floor: None,
             wall_mode: floorlight_render::views::WallMode::Auto,
@@ -297,6 +383,8 @@ impl AppState {
             exploded: false,
             floors: Vec::new(),
             floor_slots: Vec::new(),
+            roof_slots: Vec::new(),
+            roofs_on: true,
             floor_anims: Vec::new(),
             floor_targets: Vec::new(),
             slot_cache: Vec::new(),
@@ -313,6 +401,7 @@ impl AppState {
             bundle_preview: None,
             bundle_result: None,
             restore_error: None,
+            house_error: None,
             devices: None,
             pair_code: None,
             hub_settings: None,
@@ -331,6 +420,7 @@ impl AppState {
         self.bindings.clear();
         self.binding_of.clear();
         self.leaves.clear();
+        self.motions.clear();
         self.slots_of.clear();
         let object_of: HashMap<&ObjectId, &floorlight_house::Object> = house
             .floors
@@ -365,6 +455,33 @@ impl AppState {
                 explicit,
                 object: o.kind.clone(),
                 server: o.server.clone(),
+            });
+        }
+        for m in &scene.movers {
+            let Some(&bi) = self.binding_of.get(&m.object) else {
+                continue;
+            };
+            let top = m.local.transform_point3(glam::Vec3::new(0.0, 0.0, 0.5)).z;
+            let part = (m.slot, m.pre, m.local, top);
+            if let Some(mb) = self.motions.iter_mut().find(|mb| mb.binding == bi) {
+                mb.slots.push(part);
+                continue;
+            }
+            if let Some(e) = &self.bindings[bi].entity {
+                self.slots_of
+                    .entry(e.clone())
+                    .or_default()
+                    .push(Target::Motion(self.motions.len()));
+            }
+            self.motions.push(MotionBinding {
+                binding: bi,
+                slots: vec![part],
+                open: 0.0,
+                tween: None,
+                placed: false,
+                spin: 0.0,
+                angle: 0.0,
+                pending: false,
             });
         }
         for leaf in &scene.leaves {
@@ -474,6 +591,11 @@ impl AppState {
     pub fn clear_ha_login(&mut self) {
         self.ha_login = None;
         self.ha_login_wrong_code = false;
+    }
+
+    /// The last refused house switch.
+    pub fn house_error(&self) -> Option<&floorlight_protocol::Notice> {
+        self.house_error.as_ref()
     }
 
     /// The last refused backup restore.
@@ -641,6 +763,11 @@ impl AppState {
         self.wall_mode = mode;
     }
 
+    /// The user's roof toggle (P7.6.1); roofs still show only with every wall high.
+    pub fn set_roofs(&mut self, on: bool) {
+        self.roofs_on = on;
+    }
+
     /// The floors the views animate (after every scene upload).
     pub fn set_floors(&mut self, house: &floorlight_house::House) {
         let layout = floorlight_render::slots::SlotLayout::of_house(house);
@@ -651,6 +778,9 @@ impl AppState {
             .collect();
         self.floor_slots = (0..house.floors.len())
             .map(|i| layout.floor_slot(i))
+            .collect();
+        self.roof_slots = (0..house.floors.len())
+            .map(|i| layout.roof_slot(i))
             .collect();
         self.floor_anims = vec![
             FloorAnim {
@@ -818,6 +948,15 @@ impl AppState {
             let st = floor_state(&self.floor_anims, i, SlotState::NORMAL.cap_z);
             push_changed(&mut self.slot_cache, out, slot, st);
         }
+        // roofs follow their floor's look, but only show with every wall high (P7.6.1)
+        let roofs = floorlight_render::views::roofs_shown(view, self.wall_mode, self.roofs_on);
+        for (i, &slot) in self.roof_slots.iter().enumerate() {
+            let mut st = floor_state(&self.floor_anims, i, SlotState::NORMAL.cap_z);
+            if !roofs {
+                st.visible = 0.0;
+            }
+            push_changed(&mut self.slot_cache, out, slot, st);
+        }
         animating
     }
 
@@ -836,6 +975,7 @@ impl AppState {
     /// the exploded view shows every floor.
     fn refresh_scene_visibility(&mut self) {
         self.policy.clear_visible(Vis::SCENE);
+        self.policy.clear_visible(Vis::PRESENCE);
         if !self.dash_closed {
             // the dashboard page covers the scene; closing it refreshes the bits
             return;
@@ -847,7 +987,40 @@ impl AppState {
             let on = states.get(*f).is_none_or(|v| v.visible);
             self.policy.set_visible(e, Vis::SCENE, on);
         }
+        // presence is drawn on shown floors only, never in the exploded view
+        for (e, f) in &self.presence_floors {
+            let on =
+                self.presence_drawn && !self.exploded && states.get(*f).is_none_or(|v| v.visible);
+            self.policy.set_visible(e, Vis::PRESENCE, on);
+        }
         self.scene_vis_buf = states;
+    }
+
+    /// Binds the entities presence shows (P7.3.1, P7.3.2); call when it is rebuilt.
+    pub fn bind_presence(&mut self, presence: &crate::presence::Presence) {
+        self.policy.clear_bound(Vis::PRESENCE);
+        self.presence_floors.clear();
+        for (e, floor, fast) in presence.entities() {
+            let class = if fast { Class::Fast } else { Class::Discrete };
+            self.policy.bind(e, Vis::PRESENCE, class);
+            self.presence_floors.push((e.clone(), floor));
+        }
+        self.refresh_scene_visibility();
+    }
+
+    /// Whether presence is drawn (review M2): while it is not, its entities ask for no
+    /// frames. Cheap when unchanged (called every frame).
+    pub fn set_presence_drawn(&mut self, drawn: bool) {
+        if drawn != self.presence_drawn {
+            self.presence_drawn = drawn;
+            self.refresh_scene_visibility();
+        }
+    }
+
+    /// Whether floor `i` is drawn at its own height now (shown, not exploded): presence
+    /// draws only there.
+    pub fn floor_shown(&self, i: usize) -> bool {
+        !self.exploded && self.scene_vis_buf.get(i).is_none_or(|v| v.visible)
     }
 
     /// Binds the entities of every overlay (P4.1.2); call when the set is rebuilt.
@@ -1003,6 +1176,7 @@ impl AppState {
                 }
                 ServerMsg::HubSettings(s) => {
                     self.hub_settings = Some(s);
+                    self.house_error = None;
                     changed = true;
                     continue;
                 }
@@ -1048,6 +1222,11 @@ impl AppState {
                 }
                 ServerMsg::RestoreFailed(n) => {
                     self.restore_error = Some(n);
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::HouseRefused(n) => {
+                    self.house_error = Some(n);
                     changed = true;
                     continue;
                 }
@@ -1271,6 +1450,14 @@ impl AppState {
         let (Some(kind), Some(entity)) = (self.kind_of(binding), binding.entity.as_ref()) else {
             return GestureOutcome::default();
         };
+        // a thermostat has no single action: a tap shows its controls (P7.1.2)
+        if kind.tap_opens_panel() {
+            return GestureOutcome {
+                redraw: true,
+                open_panel: Some(binding.id.clone()),
+                ..GestureOutcome::default()
+            };
+        }
         if self
             .replica
             .view(entity)
@@ -1376,6 +1563,21 @@ impl AppState {
             for &target in bindings {
                 let bi = match target {
                     Target::Object(bi) => bi,
+                    Target::Motion(mi) => {
+                        let b = &self.bindings[self.motions[mi].binding];
+                        let visual = view
+                            .map(|v| {
+                                self.registry
+                                    .resolve(b.explicit, id.domain(), v, &b.object)
+                                    .visual(v)
+                            })
+                            .unwrap_or_default();
+                        let m = &mut self.motions[mi];
+                        m.spin = visual.spin;
+                        // drawn once below, after the tween and spin advanced
+                        m.pending |= m.set_open(visual.open, now_ms);
+                        continue;
+                    }
                     Target::Leaf(li) => {
                         // an opening contact is a contact whatever its device class
                         let open = match (view, self.registry.by_id("contact")) {
@@ -1431,11 +1633,46 @@ impl AppState {
                 animating = true;
             }
         }
+        let mut spinning = false;
+        for m in &mut self.motions {
+            let entity = self.bindings[m.binding].entity.as_ref();
+            let spins =
+                m.spin > 0.0 && entity.is_some_and(|e| self.policy.is_visible_in(e, Vis::SCENE));
+            if m.tween.is_none() && !spins && !m.pending {
+                continue;
+            }
+            m.pending = false;
+            if spins {
+                spinning = true;
+                // dt is capped, so a long pause does not jump the blades
+                let dt = dt_ms.clamp(0.0, 100.0) / 1000.0;
+                m.angle = (m.angle + m.spin * std::f32::consts::TAU * dt) % std::f32::consts::TAU;
+            }
+            let open = match m.tween {
+                Some(t) if t.done(now_ms) => {
+                    m.open = t.to;
+                    m.tween = None;
+                    m.open
+                }
+                Some(t) => {
+                    animating = true;
+                    t.value(now_ms)
+                }
+                None => m.open,
+            };
+            // a cover's slab casts a visible shadow; fan blades do not at this scale, and a
+            // shadow re-render in every spin frame costs ~6 ms on the ZimaBoard (review I3)
+            if m.spin == 0.0 || m.tween.is_some() {
+                leaves_moved = true;
+            }
+            m.push_models(open, changes, &self.base);
+        }
         self.dirty.clear();
         changes.sort_unstable_by_key(|(slot, _)| *slot);
         FrameNeeds {
             keep_animating: self.camera.update(dt_ms) | animating,
             leaves_moved,
+            spinning,
         }
     }
 }
@@ -2032,6 +2269,164 @@ mod tests {
         assert!(changes.is_empty(), "idle after the swing");
     }
 
+    /// `minimal.ron` plus a blind (`cover.blind`) and a fan (`fan.ceiling`).
+    fn motion_scene(
+        entities: Vec<(EntityRef, EntityState)>,
+    ) -> (
+        AppState,
+        ServerEnd,
+        ClientEnd,
+        floorlight_render::SceneObjects,
+    ) {
+        let (mut app, s, c) = setup();
+        let mut house =
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let base = house.floors[0].objects[0].clone();
+        for (id, preset, entity) in [
+            ("blind", "blind", "cover.blind"),
+            ("fan", "fan", "fan.ceiling"),
+        ] {
+            let mut o = base.clone();
+            o.id = id.into();
+            o.kind = floorlight_house::ObjectKind::Preset(preset.into());
+            o.entity = Some(floorlight_house::Entity(entity.into()));
+            house.floors[0].objects.push(o);
+        }
+        let objects = floorlight_render::object_instances(
+            &house,
+            &floorlight_render::Palette::blueprint_dark_placeholder(),
+        );
+        app.set_scene(&house, &objects);
+        app.set_floors(&house);
+        s.send(ServerMsg::ConnectionState(ConnectionState::Connected))
+            .unwrap();
+        s.send(ServerMsg::Snapshot { entities }).unwrap();
+        app.on_server_msgs(&c, 0);
+        (app, s, c, objects)
+    }
+
+    fn mover_slots(objects: &floorlight_render::SceneObjects, object: &str) -> Vec<u32> {
+        objects
+            .movers
+            .iter()
+            .filter(|m| m.object.as_str() == object)
+            .map(|m| m.slot)
+            .collect()
+    }
+
+    #[test]
+    fn cover_position_change_animates_then_stops() {
+        let closed = state("cover.blind", "closed");
+        let (mut app, s, c, objects) = motion_scene(vec![closed]);
+        let slab = mover_slots(&objects, "blind")[0];
+        let mut changes = Vec::new();
+        app.frame(0, 16.0, &mut changes);
+        assert!(
+            changes.iter().any(|(sl, _)| *sl == slab),
+            "placed in the first frame"
+        );
+        changes.clear();
+        assert!(!app.frame(16, 16.0, &mut changes).keep_animating);
+        s.send(change("cover.blind", "open")).unwrap();
+        assert!(app.on_server_msgs(&c, 1000), "a cover change needs a frame");
+        let mut running = Vec::new();
+        for t in [1000, 1100, 1200, 1300] {
+            changes.clear();
+            let needs = app.frame(t, 16.0, &mut changes);
+            running.push(needs.keep_animating);
+            assert!(
+                changes.iter().any(|(sl, _)| *sl == slab),
+                "the slab moves at {t}"
+            );
+        }
+        assert_eq!(running, [true, true, true, false]);
+        // fully open: the slab is a thin strip at the top
+        let m = glam::Mat4::from_cols_array_2d(
+            &changes.iter().find(|(sl, _)| *sl == slab).unwrap().1.model,
+        );
+        let base = glam::Mat4::from_cols_array_2d(&objects.instances[slab as usize].model);
+        let h = |m: glam::Mat4| m.transform_vector3(glam::Vec3::Z).length();
+        assert!(h(m) < h(base) * 0.05, "open slab {} of {}", h(m), h(base));
+        changes.clear();
+        let idle = app.frame(1316, 16.0, &mut changes);
+        assert!(!idle.keep_animating && !idle.spinning && changes.is_empty());
+    }
+
+    #[test]
+    fn spinning_fan_keeps_drawing_until_off() {
+        let mut fan = state("fan.ceiling", "on");
+        fan.1.attributes = vec![(
+            "percentage".into(),
+            floorlight_protocol::AttrValue::Num(50.0),
+        )];
+        let (mut app, s, c, objects) = motion_scene(vec![fan]);
+        let blades = mover_slots(&objects, "fan");
+        assert_eq!(blades.len(), 2);
+        let mut changes = Vec::new();
+        let needs = app.frame(0, 16.0, &mut changes);
+        assert!(needs.spinning, "a visible fan that is on spins");
+        changes.clear();
+        let spin = app.frame(16, 16.0, &mut changes);
+        assert!(
+            spin.spinning && !spin.leaves_moved,
+            "spinning blades never re-render the shadow map (phase 7 review I3)"
+        );
+        assert!(
+            !needs.keep_animating,
+            "spinning is paced by the shell, not continuous"
+        );
+        changes.clear();
+        let needs = app.frame(33, 33.0, &mut changes);
+        assert!(needs.spinning);
+        assert!(
+            blades.iter().all(|b| changes.iter().any(|(sl, _)| sl == b)),
+            "the blades turn"
+        );
+        s.send(change("fan.ceiling", "off")).unwrap();
+        app.on_server_msgs(&c, 100);
+        changes.clear();
+        assert!(!app.frame(100, 16.0, &mut changes).spinning, "off: still");
+        changes.clear();
+        let idle = app.frame(200, 16.0, &mut changes);
+        assert!(
+            !idle.spinning && !idle.keep_animating && changes.is_empty(),
+            "idle"
+        );
+    }
+
+    #[test]
+    fn presence_asks_for_no_frames_while_not_drawn() {
+        let (mut app, _s, _c, _o) = motion_scene(vec![]);
+        let mut h =
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
+                .unwrap();
+        h.floors[0].rooms[0].occupancy = Some(floorlight_house::Entity("binary_sensor.fp2".into()));
+        app.bind_presence(&crate::presence::Presence::from_house(&h));
+        let id = EntityRef::new(SourceId(0), "binary_sensor.fp2");
+        assert!(app.policy.is_visible_in(&id, Vis::PRESENCE));
+        app.set_presence_drawn(false);
+        assert!(
+            !app.policy.is_visible_in(&id, Vis::PRESENCE),
+            "the editor is open"
+        );
+        app.set_presence_drawn(true);
+        assert!(app.policy.is_visible_in(&id, Vis::PRESENCE));
+    }
+
+    #[test]
+    fn hidden_floor_fan_does_not_spin() {
+        let fan = state("fan.ceiling", "on");
+        let (mut app, _s, _c, _objects) = motion_scene(vec![fan]);
+        let fan_id = EntityRef::new(SourceId(0), "fan.ceiling");
+        app.policy.set_visible(&fan_id, Vis::SCENE, false);
+        // an overlay showing the fan's entity does not make the hidden blades spin (M1)
+        app.policy.bind(&fan_id, Vis::OVERLAY, Class::Discrete);
+        app.policy.set_visible(&fan_id, Vis::OVERLAY, true);
+        let mut changes = Vec::new();
+        assert!(!app.frame(0, 16.0, &mut changes).spinning);
+    }
+
     #[test]
     fn panel_commands_go_out_optimistically() {
         let (mut app, s, c, _house) = minimal_scene();
@@ -2218,8 +2613,8 @@ mod tests {
         assert!(!app.views(0, &mut out));
         assert_eq!(
             out.len(),
-            4 + 1,
-            "every wall and the floor get their first state"
+            4 + 1 + 1,
+            "every wall, the floor and its roof get their first state"
         );
         let low_before: Vec<u32> = out
             .iter()
@@ -2252,6 +2647,48 @@ mod tests {
         out.clear();
         app.views(1000 + u64::from(CUTAWAY_MS), &mut out);
         assert!(out.iter().all(|(_, s)| s.cap_z > 2.5), "{out:?}");
+    }
+
+    /// P7.6.1: the roof shows only with every wall high and the toggle on; the cutaway,
+    /// "all low" and the exploded view hide it.
+    #[test]
+    fn roof_hidden_in_cutaway() {
+        use floorlight_render::slots::SlotLayout;
+        use floorlight_render::views::WallMode;
+        let (mut app, _s, _c, mut house) = minimal_scene();
+        house.floors[0].roof = Some(floorlight_house::Roof {
+            kind: floorlight_house::RoofKind::Gable {
+                ridge_deg: 0.0,
+                pitch_deg: 30.0,
+            },
+            overhang: 0.3,
+        });
+        app.set_walls(walls_of(&house));
+        app.set_floors(&house);
+        let roof = SlotLayout::of_house(&house).roof_slot(0);
+        let mut out = Vec::new();
+        let mut shown = |app: &mut AppState, t: u64| {
+            out.clear();
+            app.views(t, &mut out);
+            out.iter()
+                .rev()
+                .find(|(s, _)| *s == roof)
+                .map(|(_, st)| st.visible)
+        };
+        assert_eq!(shown(&mut app, 0), Some(0.0), "the cutaway hides it");
+        app.set_wall_mode(WallMode::AllHigh);
+        assert_eq!(shown(&mut app, 10), Some(1.0), "all walls high: shown");
+        assert_eq!(shown(&mut app, 20), None, "unchanged: nothing sent");
+        app.set_roofs(false);
+        assert_eq!(shown(&mut app, 30), Some(0.0), "the toggle hides it");
+        app.set_roofs(true);
+        assert_eq!(shown(&mut app, 40), Some(1.0));
+        app.set_wall_mode(WallMode::AllLow);
+        assert_eq!(shown(&mut app, 50), Some(0.0), "walls low hide it");
+        app.set_wall_mode(WallMode::AllHigh);
+        assert_eq!(shown(&mut app, 60), Some(1.0));
+        app.set_exploded(true);
+        assert_eq!(shown(&mut app, 70), Some(0.0), "the exploded view hides it");
     }
 
     fn two_floors() -> floorlight_house::House {

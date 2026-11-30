@@ -102,6 +102,9 @@ pub enum PartRole {
     Emitter,
     /// A door leaf or window sash.
     Leaf,
+    /// Moved by its device: a blind or garage door slab (scaled from its top), a fan blade
+    /// (spun around the object's +Z) (P7.1.1, P7.1.2).
+    Moving,
 }
 
 /// The space a part's `local` transform maps into.
@@ -200,7 +203,7 @@ pub fn object_parts(o: &Object, out: &mut Vec<Part>) {
             }
         },
         ObjectKind::Preset(id) => match crate::presets::preset(id) {
-            Some(p) => out.extend(p.parts.iter().map(|b| boxed(b.min, b.max, Cube, Body))),
+            Some(p) => out.extend(p.parts.iter().map(|b| boxed(b.min, b.max, Cube, b.role))),
             // an unknown preset (from a newer build) is drawn as one box
             None => out.push(boxed([-0.5, -0.5, 0.0], [0.5, 0.5, 1.0], Cube, Body)),
         },
@@ -234,6 +237,7 @@ mod tests {
             remote: None,
             station: None,
             server: None,
+            targets: Vec::new(),
         }
     }
 
@@ -255,6 +259,30 @@ mod tests {
                 })
             })
         })
+    }
+
+    #[test]
+    fn device_presets_have_moving_and_lit_parts() {
+        let roles = |id: &str| -> Vec<PartRole> {
+            parts(ObjectKind::Preset(id.into()))
+                .iter()
+                .map(|p| p.role)
+                .collect()
+        };
+        for id in ["blind", "garage_door", "fan"] {
+            assert!(roles(id).contains(&PartRole::Moving), "{id}");
+        }
+        for id in ["lock", "thermostat"] {
+            assert!(roles(id).contains(&PartRole::Emitter), "{id}");
+        }
+        for id in ["blind", "garage_door", "fan", "lock", "thermostat"] {
+            assert!(
+                parts(ObjectKind::Preset(id.into()))
+                    .iter()
+                    .all(inside_unit_box),
+                "{id}"
+            );
+        }
     }
 
     #[test]

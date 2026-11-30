@@ -78,7 +78,8 @@ pub struct ObjectDrag {
 }
 
 impl Editor {
-    fn selected_object<'a>(&self, house: &'a House) -> Option<&'a Object> {
+    /// The object selected on the current floor, if any.
+    pub fn selected_object<'a>(&self, house: &'a House) -> Option<&'a Object> {
         let Some(Hit::Object(id)) = &self.selection else {
             return None;
         };
@@ -308,6 +309,7 @@ impl Editor {
     }
 
     /// The properties form of the selected object (position, yaw, size at 1 cm).
+    #[allow(clippy::too_many_lines)]
     pub fn show_object_form(
         &mut self,
         ctx: &egui::Context,
@@ -325,9 +327,16 @@ impl Editor {
         let current = Transform::of(o);
         if self.object_form.as_ref().is_none_or(|(id, _)| id != &o.id) {
             self.object_form = Some((o.id.clone(), current));
+            self.radar_prefix = None;
+        }
+        if o.kind == floorlight_house::ObjectKind::Sensor(floorlight_house::SensorKind::Presence)
+            && self.radar_prefix.is_none()
+        {
+            self.radar_prefix = Some(radar_prefix_of(o));
         }
         let floor = house.floors[self.floor].id.clone();
         let label = i18n.t(&kind_key(&o.kind)).into_owned();
+        let radar_prefix = &mut self.radar_prefix;
         let (id, form) = self.object_form.as_mut().expect("set above");
         let (mut commit, mut delete, mut redraw, mut choose) = (false, false, false, false);
         let mut choose_remote = false;
@@ -355,6 +364,13 @@ impl Editor {
             || matches!(&o.kind, floorlight_house::ObjectKind::Preset(p) if p.as_ref() == "server");
         let current_server = o.server.clone();
         let mut new_server = current_server.clone();
+        let is_presence = matches!(
+            o.kind,
+            floorlight_house::ObjectKind::Sensor(floorlight_house::SensorKind::Presence)
+        );
+        let target_count = o.targets.len();
+        let fov = o.fov;
+        let mut fill_targets: Option<String> = None;
         egui::Window::new(format!("{label} · {id}"))
             .id(egui::Id::unique("object-form"))
             .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 48.0))
@@ -401,6 +417,18 @@ impl Editor {
                 });
                 if is_station {
                     bind_station = ui.button(i18n.t("station-bind")).clicked();
+                }
+                if is_presence && let Some(prefix) = radar_prefix.as_mut() {
+                    let mut args = crate::FluentArgs::new();
+                    args.set("count", target_count);
+                    ui.label(i18n.t_args("presence-targets", Some(&args)));
+                    ui.horizontal(|ui| {
+                        ui.text_edit_singleline(prefix);
+                        if ui.button(i18n.t("presence-fill")).clicked() {
+                            fill_targets = Some(prefix.trim().to_owned());
+                        }
+                    });
+                    ui.small(i18n.t("presence-fill-hint"));
                 }
                 if is_media {
                     ui.horizontal(|ui| {
@@ -459,6 +487,14 @@ impl Editor {
                 floor: floor.clone(),
                 id: id.clone(),
                 visibility: new_visibility,
+            });
+        }
+        if let Some(prefix) = fill_targets.filter(|p| !p.is_empty()) {
+            self.pending.push(EditCommand::SetPresence {
+                floor: floor.clone(),
+                id: id.clone(),
+                targets: ld2450_targets(&prefix),
+                fov: fov.or(Some(LD2450_FOV)),
             });
         }
         if new_server != current_server {
@@ -553,5 +589,38 @@ impl Editor {
             1.0,
             accent,
         );
+    }
+}
+
+/// The LD2450's field: ±60°, 6 m (P7.3.1).
+pub const LD2450_FOV: floorlight_house::Fov = floorlight_house::Fov {
+    h_deg: 120.0,
+    range_m: 6.0,
+};
+
+/// The three LD2450 targets ESPHome names `<prefix>_target_<n>_x` / `_y`.
+pub fn ld2450_targets(prefix: &str) -> Vec<(floorlight_house::Entity, floorlight_house::Entity)> {
+    (1..=3)
+        .map(|n| {
+            (
+                floorlight_house::Entity(format!("{prefix}_target_{n}_x").into()),
+                floorlight_house::Entity(format!("{prefix}_target_{n}_y").into()),
+            )
+        })
+        .collect()
+}
+
+/// A starting prefix for the radar field: from the first target or the object's entity
+/// (`sensor.hall_radar_target_1_x` → `sensor.hall_radar`), else `sensor.`.
+pub fn radar_prefix_of(o: &floorlight_house::Object) -> String {
+    let from = o
+        .targets
+        .first()
+        .map(|(x, _)| x.0.as_ref())
+        .or(o.entity.as_ref().map(|e| e.0.as_ref()))
+        .unwrap_or("sensor.");
+    match from.find("_target_") {
+        Some(i) => from[..i].to_owned(),
+        None => from.to_owned(),
     }
 }

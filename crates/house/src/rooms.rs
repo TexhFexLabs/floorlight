@@ -232,6 +232,7 @@ mod label_tests {
             name: "L".into(),
             boundary,
             climate: None,
+            occupancy: None,
         };
         (f, room)
     }

@@ -20,7 +20,7 @@ Press **E** to open the editor (on a touch kiosk: the edit button, protected by 
 | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z | undo, redo |
 | Ctrl/Cmd+S | save |
 
-1. **Floors:** the floors panel adds floors with name, elevation and height.
+1. **Floors:** the floors panel adds floors with name, elevation and height. Below the list it offers a roof for the top floor: none, flat (thickness, overhang) or gable (pitch, ridge direction, overhang).
 2. **Walls:** the wall tool draws connected walls; ends snap to existing nodes and to right angles. Thickness is set per wall.
 3. **Rooms** are found automatically from closed wall loops. Click a room to name it and bind its climate sensors (temperature, humidity, CO₂).
 4. **Doors and windows:** the door and window tools place an opening on a wall; set width, height, sill, hinge side and swing. Bind a contact sensor and the door swings in 3D.
@@ -35,6 +35,7 @@ Every save makes a backup first ([backups.md](backups.md)).
 - Double-tap a room floor to focus it; double-tap outside to go back.
 - The floor switcher (bottom left) shows one floor, all floors, or the **exploded** view.
 - The wall toggle (top right) switches between cutaway, all walls high and all walls low.
+- The roof shows only with all walls high, so the cutaway, all walls low and the exploded view always let you look inside; **Roof** next to the markers menu hides it altogether on this device.
 
 ## The file format
 

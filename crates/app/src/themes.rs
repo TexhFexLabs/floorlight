@@ -333,6 +333,8 @@ mod tests {
             web: true,
             has_token: false,
             credentials_allowed: false,
+            house: None,
+            houses: Vec::new(),
         }
     }
 

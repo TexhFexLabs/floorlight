@@ -129,6 +129,7 @@ impl Registry {
             | AdminRequest::ImportBundle { .. }
             | AdminRequest::ListBackups
             | AdminRequest::RestoreBackup(_)
+            | AdminRequest::SelectHouse(_)
             | AdminRequest::HaLogin { .. }
             | AdminRequest::HaLoginMfa(_)
             | AdminRequest::HaLoginCancel => {

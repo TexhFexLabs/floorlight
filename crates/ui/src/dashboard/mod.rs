@@ -135,14 +135,29 @@ impl DashboardPage {
         self.history_requested_rev = None;
     }
 
-    /// Draws the floating "3D | Dashboard" tab pill in viewer mode. Returns `true` if the
-    /// page changed.
+    /// Draws the floating "3D | Dashboard" tab pill in viewer mode, at the top centre of
+    /// the whole screen. Returns `true` if the page changed.
     pub fn show_tab_bar(&mut self, ctx: &egui::Context, i18n: &I18n) -> bool {
+        let mut chrome = crate::chrome::Chrome::default();
+        chrome.begin(ctx.content_rect());
+        self.show_tab_bar_in(ctx, &mut chrome, i18n)
+    }
+
+    /// Like [`DashboardPage::show_tab_bar`], as the first element of the chrome's top
+    /// centre slot, so the trigger bar (P7.1.4) stacks below it instead of under it.
+    pub fn show_tab_bar_in(
+        &mut self,
+        ctx: &egui::Context,
+        chrome: &mut crate::chrome::Chrome,
+        i18n: &I18n,
+    ) -> bool {
         let mut changed = false;
-        egui::Area::new(egui::Id::unique("viewer-page-tabs"))
-            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 8.0))
-            .order(egui::Order::Foreground)
-            .show(ctx, |area| {
+        chrome.show_with(
+            ctx,
+            crate::chrome::Slot::TopCenter,
+            "viewer-page-tabs",
+            |a| a.order(egui::Order::Foreground),
+            |area| {
                 egui::Frame::popup(area.style())
                     .inner_margin(egui::Margin::symmetric(6, 4))
                     .show(area, |ui| {
@@ -164,7 +179,8 @@ impl DashboardPage {
                             }
                         });
                     });
-            });
+            },
+        );
         changed
     }
 

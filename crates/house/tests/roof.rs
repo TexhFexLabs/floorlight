@@ -1,0 +1,203 @@
+//! Roofs (P7.6.1): model, validation, edit command and geometry.
+
+use floorlight_house::edit::{EditCommand, EditStack};
+use floorlight_house::*;
+use glam::Vec3;
+
+/// A 10 × 8 m box (outer faces) of 0.2 m walls on a 2.5 m floor at elevation 0.
+fn house(roof: Option<Roof>) -> House {
+    let text = r#"House(schema: 1, name: "Box", north_deg: 0.0, floors: [Floor(id: "eg", name: "eg", elevation: 0.0, height: 2.5,
+        nodes: {"a": (0.1, 0.1), "b": (9.9, 0.1), "c": (9.9, 7.9), "d": (0.1, 7.9)},
+        walls: [
+          Wall(id: "ab", from: "a", to: "b", thickness: 0.2),
+          Wall(id: "bc", from: "b", to: "c", thickness: 0.2),
+          Wall(id: "cd", from: "c", to: "d", thickness: 0.2),
+          Wall(id: "da", from: "d", to: "a", thickness: 0.2),
+        ],
+        rooms: [Room(id: "r1", name: "Room", boundary: ["a", "b", "c", "d"])])])"#;
+    let mut h = from_ron_str(text).unwrap();
+    h.floors[0].roof = roof;
+    h
+}
+
+fn gable(ridge_deg: f32, pitch_deg: f32, overhang: f32) -> Roof {
+    Roof {
+        kind: RoofKind::Gable {
+            ridge_deg,
+            pitch_deg,
+        },
+        overhang,
+    }
+}
+
+fn flat(thickness: f32, overhang: f32) -> Roof {
+    Roof {
+        kind: RoofKind::Flat { thickness },
+        overhang,
+    }
+}
+
+fn bounds(m: &Mesh) -> (Vec3, Vec3) {
+    m.positions.iter().fold(
+        (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+        |(lo, hi), p| (lo.min(Vec3::from(*p)), hi.max(Vec3::from(*p))),
+    )
+}
+
+/// Area of the triangles facing up (normal z > 0.5).
+fn top_area(m: &Mesh) -> f32 {
+    m.indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .filter(|t| m.normals[t[0] as usize][2] > 0.5)
+        .map(|t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+            (b - a).cross(c - a).length() / 2.0
+        })
+        .sum()
+}
+
+#[test]
+fn gable_roof_ridge_height() {
+    // ridge along x: the width across it is 8 m
+    let h = house(Some(gable(0.0, 30.0, 0.0)));
+    let geo = build_geometry(&h).unwrap();
+    let roof = &geo.floors[0].meshes.roof;
+    assert!(!roof.is_empty());
+    let (lo, hi) = bounds(roof);
+    let eaves = 2.5;
+    assert!((hi.z - eaves - 2.309).abs() < 1e-3, "ridge at {}", hi.z);
+    assert!((lo.z - eaves).abs() < 1e-3, "eaves at {}", lo.z);
+    assert!((lo.x - 0.0).abs() < 1e-3 && (hi.x - 10.0).abs() < 1e-3);
+    assert!((lo.y - 0.0).abs() < 1e-3 && (hi.y - 8.0).abs() < 1e-3);
+    // rotated by 90°: the width across the ridge is 10 m
+    let h = house(Some(gable(90.0, 30.0, 0.0)));
+    let roof = &build_geometry(&h).unwrap().floors[0].meshes.roof;
+    let (_, hi) = bounds(roof);
+    assert!((hi.z - eaves - 5.0 * 30f32.to_radians().tan()).abs() < 1e-3);
+    // every vertex is tagged as roof
+    assert!(roof.wall_index.iter().all(|&t| t == ROOF_TAG));
+}
+
+#[test]
+fn gable_overhang_extends_the_slopes() {
+    let h = house(Some(gable(0.0, 30.0, 0.5)));
+    let roof = &build_geometry(&h).unwrap().floors[0].meshes.roof;
+    let (lo, hi) = bounds(roof);
+    assert!((lo.x + 0.5).abs() < 1e-3 && (hi.x - 10.5).abs() < 1e-3);
+    assert!((lo.y + 0.5).abs() < 1e-3 && (hi.y - 8.5).abs() < 1e-3);
+    // the slope continues past the walls: the eaves edge drops by overhang × tan(pitch)
+    assert!((lo.z - (2.5 - 0.5 * 30f32.to_radians().tan())).abs() < 1e-3);
+    assert!((hi.z - 2.5 - 2.309).abs() < 1e-3, "the ridge does not move");
+}
+
+#[test]
+fn flat_roof_covers_footprint() {
+    let h = house(Some(flat(0.2, 0.5)));
+    let roof = &build_geometry(&h).unwrap().floors[0].meshes.roof;
+    let (lo, hi) = bounds(roof);
+    assert!((lo.z - 2.5).abs() < 1e-4 && (hi.z - 2.7).abs() < 1e-4);
+    assert!((lo.x + 0.5).abs() < 1e-3 && (hi.x - 10.5).abs() < 1e-3);
+    assert!((lo.y + 0.5).abs() < 1e-3 && (hi.y - 8.5).abs() < 1e-3);
+    assert!(
+        (top_area(roof) - 11.0 * 9.0).abs() < 1e-2,
+        "{}",
+        top_area(roof)
+    );
+    // without overhang the slab is exactly the outer outline
+    let h = house(Some(flat(0.2, 0.0)));
+    let roof = &build_geometry(&h).unwrap().floors[0].meshes.roof;
+    assert!((top_area(roof) - 80.0).abs() < 1e-2);
+}
+
+/// An L-shaped house: the flat slab follows the outline (no roof over the notch).
+#[test]
+fn flat_roof_follows_an_l_shape() {
+    let text = r#"House(schema: 1, name: "L", north_deg: 0.0, floors: [Floor(id: "eg", name: "eg", elevation: 0.0, height: 2.5,
+        nodes: {"a": (0.0, 0.0), "b": (6.0, 0.0), "c": (6.0, 2.0), "d": (2.0, 2.0), "e": (2.0, 6.0), "g": (0.0, 6.0)},
+        walls: [
+          Wall(id: "ab", from: "a", to: "b", thickness: 0.2),
+          Wall(id: "bc", from: "b", to: "c", thickness: 0.2),
+          Wall(id: "cd", from: "c", to: "d", thickness: 0.2),
+          Wall(id: "de", from: "d", to: "e", thickness: 0.2),
+          Wall(id: "eg", from: "e", to: "g", thickness: 0.2),
+          Wall(id: "ga", from: "g", to: "a", thickness: 0.2),
+        ],
+        rooms: [Room(id: "r1", name: "L", boundary: ["a", "b", "c", "d", "e", "g"])])])"#;
+    let mut h = from_ron_str(text).unwrap();
+    h.floors[0].roof = Some(flat(0.2, 0.3));
+    let roof = &build_geometry(&h).unwrap().floors[0].meshes.roof;
+    // outer outline 6.2 × 6.2 minus the 4 × 4 notch; grown by 0.3 on every side, the
+    // outline is 6.8 × 6.8 and the notch keeps its 4 × 4
+    let grown = 6.8 * 6.8 - 4.0 * 4.0;
+    assert!((top_area(roof) - grown).abs() < 1e-2, "{}", top_area(roof));
+}
+
+#[test]
+fn a_house_without_roofs_has_no_roof_geometry() {
+    let h = house(None);
+    let geo = build_geometry(&h).unwrap();
+    assert!(geo.floors[0].meshes.roof.is_empty());
+    assert!(!geo.floors[0].edge_tags.contains(&ROOF_TAG));
+    // a roof adds roof edges
+    let h = house(Some(gable(0.0, 30.0, 0.3)));
+    let geo = build_geometry(&h).unwrap();
+    assert!(geo.floors[0].edge_tags.contains(&ROOF_TAG));
+}
+
+#[test]
+fn roof_is_optional_in_the_file() {
+    let h = house(None);
+    let text = to_ron_string(&h);
+    assert!(!text.contains("roof"), "no new key for roof-less floors");
+    let h = house(Some(gable(15.0, 35.0, 0.4)));
+    let back = from_ron_str(&to_ron_string(&h)).unwrap();
+    assert_eq!(back, h);
+    assert_eq!(back.schema, 1);
+}
+
+#[test]
+fn roof_values_are_validated() {
+    for (roof, ok) in [
+        (gable(0.0, 4.9, 0.0), false),
+        (gable(0.0, 60.1, 0.0), false),
+        (gable(0.0, 5.0, 0.0), true),
+        (gable(0.0, 60.0, 1.5), true),
+        (gable(f32::NAN, 30.0, 0.0), false),
+        (gable(0.0, 30.0, -0.1), false),
+        (gable(0.0, 30.0, 1.6), false),
+        (flat(0.04, 0.0), false),
+        (flat(0.51, 0.0), false),
+        (flat(0.05, 0.0), true),
+        (flat(0.5, 0.0), true),
+    ] {
+        let h = house(Some(roof));
+        assert_eq!(validate(&h).is_ok(), ok, "{roof:?}");
+    }
+}
+
+#[test]
+fn set_roof_is_undoable() {
+    let mut h = house(None);
+    let mut stack = EditStack::new(50);
+    let floor = FloorId::from("eg");
+    let cmd = EditCommand::SetRoof {
+        floor: floor.clone(),
+        roof: Some(gable(0.0, 30.0, 0.3)),
+    };
+    assert_eq!(cmd.floors(), vec![floor.clone()]);
+    stack.apply(&mut h, cmd).unwrap();
+    assert_eq!(h.floors[0].roof, Some(gable(0.0, 30.0, 0.3)));
+    stack.undo(&mut h).unwrap();
+    assert_eq!(h.floors[0].roof, None);
+    stack.redo(&mut h).unwrap();
+    assert!(h.floors[0].roof.is_some());
+    // invalid values are refused and leave the house as it was
+    let bad = EditCommand::SetRoof {
+        floor,
+        roof: Some(gable(0.0, 80.0, 0.3)),
+    };
+    assert!(stack.apply(&mut h, bad).is_err());
+    assert_eq!(h.floors[0].roof, Some(gable(0.0, 30.0, 0.3)));
+}

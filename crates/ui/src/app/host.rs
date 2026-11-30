@@ -23,6 +23,8 @@ pub struct DevicePrefs {
     pub heatmap: Option<floorlight_render::heat::HeatValue>,
     /// Render quality of this device (P5.3.2).
     pub quality: floorlight_render::Quality,
+    /// Show roofs when every wall is high (P7.6.1).
+    pub roof: bool,
 }
 
 impl Default for DevicePrefs {
@@ -32,6 +34,7 @@ impl Default for DevicePrefs {
             room_label_dist_m: ROOM_LABEL_DIST_M,
             heatmap: None,
             quality: floorlight_render::Quality::Auto,
+            roof: true,
         }
     }
 }
@@ -50,11 +53,12 @@ impl DevicePrefs {
     /// The inverse of [`DevicePrefs::parse_pairs`].
     pub fn to_pairs(&self) -> String {
         format!(
-            "marker_density={};room_label_distance_m={};heatmap={};quality={}",
+            "marker_density={};room_label_distance_m={};heatmap={};quality={};roof={}",
             self.marker_density.as_str(),
             self.room_label_dist_m,
             self.heatmap.map_or("none", |h| h.as_str()),
-            self.quality.as_str()
+            self.quality.as_str(),
+            self.roof
         )
     }
 
@@ -83,6 +87,13 @@ impl DevicePrefs {
                     true
                 }
                 None => false,
+            },
+            "roof" => match value.parse::<bool>() {
+                Ok(b) => {
+                    self.roof = b;
+                    true
+                }
+                Err(_) => false,
             },
             "heatmap" => match value {
                 "none" => {
@@ -262,8 +273,13 @@ mod tests {
             room_label_dist_m: 8.5,
             heatmap: Some(floorlight_render::heat::HeatValue::Co2),
             quality: floorlight_render::Quality::Medium,
+            roof: false,
         };
         assert_eq!(DevicePrefs::parse_pairs(&p.to_pairs()), p);
+        // P7.6.1: roofs default to on; a bad value keeps it
+        assert!(DevicePrefs::default().roof);
+        assert!(DevicePrefs::parse_pairs("roof=maybe").roof);
+        assert!(!DevicePrefs::parse_pairs("roof=false").roof);
         // P5.3.2: an unknown level keeps Auto
         assert_eq!(
             DevicePrefs::parse_pairs("quality=ultra").quality,

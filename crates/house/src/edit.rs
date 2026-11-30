@@ -102,6 +102,13 @@ pub enum EditCommand {
         binding: Option<crate::model::StationBinding>,
     },
     /// Links (or unlinks) a server object to a dashboard server id (P4.4.4).
+    /// A presence radar's targets and field of view (P7.3.1).
+    SetPresence {
+        floor: FloorId,
+        id: ObjectId,
+        targets: Vec<(Entity, Entity)>,
+        fov: Option<crate::model::Fov>,
+    },
     SetObjectServer {
         floor: FloorId,
         id: ObjectId,
@@ -154,6 +161,15 @@ pub enum EditCommand {
         elevation: f32,
         height: f32,
     },
+    /// Sets (or, with `None`, removes) a floor's roof (P7.6.1).
+    SetRoof {
+        floor: FloorId,
+        roof: Option<crate::model::Roof>,
+    },
+    /// Replaces the trigger bar's entities (P7.1.4).
+    SetTriggers {
+        triggers: Vec<Entity>,
+    },
     /// Several edits as one undo step.
     Batch(Vec<EditCommand>),
 }
@@ -170,6 +186,8 @@ pub enum EntityTarget {
     RoomClimate(RoomId, ClimateSlot),
     /// A media player object's remote (P4.2.3).
     ObjectRemote(ObjectId),
+    /// A room's occupancy sensor (FP2 zones, P7.3.2).
+    RoomOccupancy(RoomId),
 }
 
 /// Which sensor of a room's climate binding.
@@ -386,6 +404,7 @@ pub fn new_object(
             remote: None,
             station: None,
             server: None,
+            targets: Vec::new(),
         };
     };
     let ceiling = floor.height;
@@ -434,6 +453,7 @@ pub fn new_object(
         remote: None,
         station: None,
         server: None,
+        targets: Vec::new(),
     }
 }
 
@@ -457,7 +477,8 @@ impl EditCommand {
             | Self::SetFloorLevels { .. }
             | Self::SaveView { .. }
             | Self::DeleteView { .. }
-            | Self::SetHomeView { .. } => true,
+            | Self::SetHomeView { .. }
+            | Self::SetTriggers { .. } => true,
             Self::Batch(cmds) => cmds.iter().any(Self::house_scope),
             _ => false,
         }
@@ -488,7 +509,9 @@ impl EditCommand {
             | Self::SetEntity { floor, .. }
             | Self::SetOverlay { floor, .. }
             | Self::SetStation { floor, .. }
-            | Self::SetObjectServer { floor, .. } => {
+            | Self::SetObjectServer { floor, .. }
+            | Self::SetPresence { floor, .. }
+            | Self::SetRoof { floor, .. } => {
                 if !out.contains(floor) {
                     out.push(floor.clone());
                 }
@@ -504,7 +527,8 @@ impl EditCommand {
             Self::AddFloor { .. }
             | Self::SaveView { .. }
             | Self::DeleteView { .. }
-            | Self::SetHomeView { .. } => {}
+            | Self::SetHomeView { .. }
+            | Self::SetTriggers { .. } => {}
             Self::Batch(cmds) => cmds.iter().for_each(|c| c.collect_floors(out)),
         }
     }
@@ -553,6 +577,7 @@ impl EditCommand {
                     name: name.clone(),
                     boundary: boundary.clone(),
                     climate: None,
+                    occupancy: None,
                 });
                 if *exterior {
                     let ext = exterior_walls(f);
@@ -657,6 +682,16 @@ impl EditCommand {
             Self::SetStation { floor, id, binding } => {
                 object_mut(floor_mut(house, floor)?, id)?.station = binding.clone();
             }
+            Self::SetPresence {
+                floor,
+                id,
+                targets,
+                fov,
+            } => {
+                let o = object_mut(floor_mut(house, floor)?, id)?;
+                o.targets.clone_from(targets);
+                o.fov = *fov;
+            }
             Self::SetObjectServer { floor, id, server } => {
                 object_mut(floor_mut(house, floor)?, id)?.server = server.clone();
             }
@@ -684,6 +719,14 @@ impl EditCommand {
                     EntityTarget::OpeningContact(w, o) => {
                         opening_mut(wall_mut(f, w)?, o)?.contact = entity.clone();
                     }
+                    EntityTarget::RoomOccupancy(room) => {
+                        f.rooms
+                            .iter_mut()
+                            .find(|r| &r.id == room)
+                            .ok_or_else(|| not_found(room))?
+                            .occupancy
+                            .clone_from(entity);
+                    }
                     EntityTarget::RoomClimate(room, slot) => {
                         let r = f
                             .rooms
@@ -710,6 +753,7 @@ impl EditCommand {
                     }
                 }
             }
+            Self::SetTriggers { triggers } => house.triggers.clone_from(triggers),
             Self::SaveView { view } => match house.views.iter_mut().find(|v| v.name == view.name) {
                 Some(v) => {
                     *v = crate::model::View {
@@ -758,6 +802,7 @@ impl EditCommand {
                     rooms: Vec::new(),
                     objects: Vec::new(),
                     measurements: Vec::new(),
+                    roof: None,
                 });
             }
             Self::RenameFloor { floor, name } => floor_mut(house, floor)?.name = name.clone(),
@@ -784,6 +829,7 @@ impl EditCommand {
                 f.elevation = *elevation;
                 f.height = *height;
             }
+            Self::SetRoof { floor, roof } => floor_mut(house, floor)?.roof = *roof,
             Self::Batch(cmds) => {
                 for c in cmds {
                     c.apply_to(house)?;
@@ -1067,6 +1113,7 @@ enum Snap {
     House {
         floors: Vec<Floor>,
         views: Vec<crate::model::View>,
+        triggers: Vec<Entity>,
     },
 }
 
@@ -1076,6 +1123,7 @@ impl Snap {
             Self::House {
                 floors: house.floors.clone(),
                 views: house.views.clone(),
+                triggers: house.triggers.clone(),
             }
         } else {
             Self::Floors(snapshot(house, ids)?)
@@ -1085,9 +1133,14 @@ impl Snap {
     fn restore(&self, house: &mut House) {
         match self {
             Self::Floors(f) => restore(house, f),
-            Self::House { floors, views } => {
+            Self::House {
+                floors,
+                views,
+                triggers,
+            } => {
                 house.floors.clone_from(floors);
                 house.views.clone_from(views);
+                house.triggers.clone_from(triggers);
             }
         }
     }

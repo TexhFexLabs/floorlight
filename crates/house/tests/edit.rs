@@ -232,3 +232,59 @@ fn views_save_delete_and_one_home_per_floor() {
     bad.views.push(View { home: true, ..v });
     assert!(matches!(validate(&bad), Err(HouseError::Invalid { .. })));
 }
+
+#[test]
+fn set_triggers_is_undoable() {
+    let mut house =
+        floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+            .unwrap();
+    assert!(house.triggers.is_empty(), "an old file has no triggers");
+    let mut stack = floorlight_house::edit::EditStack::new(10);
+    let t = vec![floorlight_house::Entity("scene.movie".into())];
+    stack
+        .apply(
+            &mut house,
+            floorlight_house::edit::EditCommand::SetTriggers {
+                triggers: t.clone(),
+            },
+        )
+        .unwrap();
+    assert_eq!(house.triggers, t);
+    stack.undo(&mut house);
+    assert!(house.triggers.is_empty());
+    assert!(
+        !floorlight_house::to_ron_string(&house).contains("triggers"),
+        "an empty list is not written"
+    );
+}
+
+#[test]
+fn set_presence_targets_and_fov() {
+    let mut house = minimal();
+    let floor = house.floors[0].id.clone();
+    let id = house.floors[0].objects[0].id.clone();
+    let mut stack = EditStack::new(10);
+    let t = vec![(
+        Entity("sensor.r_target_1_x".into()),
+        Entity("sensor.r_target_1_y".into()),
+    )];
+    let fov = Some(Fov {
+        h_deg: 120.0,
+        range_m: 6.0,
+    });
+    stack
+        .apply(
+            &mut house,
+            EditCommand::SetPresence {
+                floor,
+                id,
+                targets: t.clone(),
+                fov,
+            },
+        )
+        .unwrap();
+    assert_eq!(house.floors[0].objects[0].targets, t);
+    assert_eq!(house.floors[0].objects[0].fov, fov);
+    stack.undo(&mut house);
+    assert!(house.floors[0].objects[0].targets.is_empty());
+}

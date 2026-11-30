@@ -71,7 +71,7 @@ impl StationForm {
 
     /// The edit that stores the binding.
     pub fn command(&self) -> EditCommand {
-        let ent = |l: &[EntityRef]| l.iter().map(|e| Entity(e.id.as_str().into())).collect();
+        let ent = |l: &[EntityRef]| l.iter().map(Entity::from_ref).collect();
         EditCommand::SetStation {
             floor: self.floor.clone(),
             id: self.object.clone(),

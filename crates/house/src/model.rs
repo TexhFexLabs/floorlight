@@ -45,15 +45,33 @@ id_type!(RoomId);
 id_type!(ObjectId);
 id_type!(FloorId);
 
-/// An entity reference in a house file: `Entity("light.kitchen")`.
-/// The source is implicit (the default source) in V1.
+/// An entity reference in a house file: `Entity("light.kitchen")` for the primary Home
+/// Assistant (source 0), `Entity("2:sensor.cpu")` for source 2 (another HA instance or a
+/// data source from `hub.toml`; P7.8.2).
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 #[serde(rename = "Entity")]
 pub struct Entity(pub Box<str>);
 
 impl Entity {
     pub fn to_ref(&self) -> EntityRef {
-        EntityRef::new(SourceId::default(), &self.0)
+        match self.0.split_once(':') {
+            Some((n, id)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+                match n.parse::<u16>() {
+                    Ok(source) => EntityRef::new(SourceId(source), id),
+                    Err(_) => EntityRef::new(SourceId::default(), &self.0),
+                }
+            }
+            _ => EntityRef::new(SourceId::default(), &self.0),
+        }
+    }
+
+    /// The house file spelling of `r`: no prefix for source 0.
+    pub fn from_ref(r: &EntityRef) -> Self {
+        if r.source == SourceId::default() {
+            Self(r.id.as_str().into())
+        } else {
+            Self(format!("{}:{}", r.source.0, r.id.as_str()).into())
+        }
     }
 }
 
@@ -76,6 +94,9 @@ pub struct House {
     pub floors: Vec<Floor>,
     #[serde(default)]
     pub views: Vec<View>,
+    /// Scenes, scripts and buttons shown in the trigger bar (P7.1.4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<Entity>,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -95,6 +116,48 @@ pub struct Floor {
     /// Reserved for the WiFi map.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub measurements: Vec<Measurement>,
+    /// The roof over this floor's walls (P7.6.1); normally only on the top floor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roof: Option<Roof>,
+}
+
+/// A simple roof over a floor's wall footprint (P7.6.1, plan decision D14).
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Roof {
+    pub kind: RoofKind,
+    /// How far the roof reaches past the outer wall faces, metres (0–1.5).
+    pub overhang: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub enum RoofKind {
+    /// A slab of this thickness (0.05–0.5 m) on top of the walls.
+    Flat { thickness: f32 },
+    /// Two slopes meeting at a ridge. `ridge_deg`: the ridge direction, counter-clockwise
+    /// from +X; `pitch_deg`: the slope angle (5–60°).
+    Gable { ridge_deg: f32, pitch_deg: f32 },
+}
+
+/// Valid roof pitch, degrees.
+pub const ROOF_PITCH_DEG: (f32, f32) = (5.0, 60.0);
+/// Valid roof overhang, metres.
+pub const ROOF_OVERHANG_M: (f32, f32) = (0.0, 1.5);
+/// Valid flat roof thickness, metres.
+pub const ROOF_THICKNESS_M: (f32, f32) = (0.05, 0.5);
+
+impl Roof {
+    /// Whether every number is finite and in range.
+    pub fn is_valid(&self) -> bool {
+        let within = |v: f32, (lo, hi): (f32, f32)| v.is_finite() && (lo..=hi).contains(&v);
+        within(self.overhang, ROOF_OVERHANG_M)
+            && match self.kind {
+                RoofKind::Flat { thickness } => within(thickness, ROOF_THICKNESS_M),
+                RoofKind::Gable {
+                    ridge_deg,
+                    pitch_deg,
+                } => ridge_deg.is_finite() && within(pitch_deg, ROOF_PITCH_DEG),
+            }
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -156,6 +219,9 @@ pub struct Room {
     pub boundary: Vec<NodeId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub climate: Option<RoomClimate>,
+    /// A `binary_sensor` that says someone is in the room (Aqara FP2 zones; P7.3.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occupancy: Option<Entity>,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, Default)]
@@ -289,6 +355,10 @@ pub struct Object {
     /// The dashboard server id linked to a server object (P4.4.4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<Box<str>>,
+    /// A presence radar's targets as (x, y) sensor pairs in millimetres, sensor frame:
+    /// +y straight ahead, +x to the right (LD2450 via ESPHome; P7.3.1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<(Entity, Entity)>,
 }
 
 /// A measurement point (reserved for the WiFi map).
@@ -435,6 +505,12 @@ pub fn validate(h: &House) -> Result<(), HouseError> {
             return Err(invalid(
                 f.id.as_str(),
                 "floor height must be a positive number",
+            ));
+        }
+        if f.roof.is_some_and(|r| !r.is_valid()) {
+            return Err(invalid(
+                f.id.as_str(),
+                "roof pitch must be 5–60°, overhang 0–1.5 m, thickness 0.05–0.5 m",
             ));
         }
         for (id, &(x, y)) in &f.nodes {

@@ -111,6 +111,8 @@ pub enum AdminRequest {
     /// House backups (P6.1.3): the core host owns the house file.
     ListBackups,
     RestoreBackup(Box<str>),
+    /// Serve another house of the houses folder, by file stem (P7.6.3).
+    SelectHouse(Box<str>),
     /// The HA login flow (P6.2.1).
     HaLogin {
         url: Box<str>,
@@ -570,6 +572,7 @@ impl Fanout {
             ClientMsg::HaLoginMfa { code } => Some(AdminRequest::HaLoginMfa(code.clone())),
             ClientMsg::HaLoginCancel => Some(AdminRequest::HaLoginCancel),
             ClientMsg::RestoreBackup { name } => Some(AdminRequest::RestoreBackup(name.clone())),
+            ClientMsg::SelectHouse { stem } => Some(AdminRequest::SelectHouse(stem.clone())),
             ClientMsg::ExportBundle { with_secrets } => Some(AdminRequest::ExportBundle {
                 with_secrets: *with_secrets,
             }),

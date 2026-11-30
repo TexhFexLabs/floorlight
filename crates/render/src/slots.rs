@@ -43,7 +43,8 @@ pub fn texture_size(n: usize) -> (u32, u32) {
 }
 
 /// Which slot each wall and floor mesh uses: all walls in floor order, then one slot per
-/// floor (floor and ceiling meshes).
+/// floor (floor and ceiling meshes), then one roof slot per floor (P7.6.1; the roof shows
+/// and hides on its own but follows its floor's look).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SlotLayout {
     /// First wall slot of each floor.
@@ -52,34 +53,30 @@ pub struct SlotLayout {
     floor_slots: Vec<u32>,
 }
 
+/// The layout for floors with these wall counts.
+fn layout(walls: impl ExactSizeIterator<Item = usize>) -> SlotLayout {
+    let floors = walls.len();
+    let mut wall_base = Vec::with_capacity(floors);
+    let mut n = 0u32;
+    for w in walls {
+        wall_base.push(n);
+        n += w as u32;
+    }
+    let floor_slots = (0..floors as u32).map(|i| n + i).collect();
+    SlotLayout {
+        wall_base,
+        floor_slots,
+    }
+}
+
 impl SlotLayout {
     pub fn of(geo: &HouseGeometry) -> Self {
-        let mut wall_base = Vec::with_capacity(geo.floors.len());
-        let mut n = 0u32;
-        for f in &geo.floors {
-            wall_base.push(n);
-            n += f.walls.walls.len() as u32;
-        }
-        let floor_slots = (0..geo.floors.len() as u32).map(|i| n + i).collect();
-        Self {
-            wall_base,
-            floor_slots,
-        }
+        layout(geo.floors.iter().map(|f| f.walls.walls.len()))
     }
 
-    /// The same layout from the house (one slot per wall, then per floor).
+    /// The same layout from the house (one slot per wall, then per floor, then per roof).
     pub fn of_house(house: &floorlight_house::House) -> Self {
-        let mut wall_base = Vec::with_capacity(house.floors.len());
-        let mut n = 0u32;
-        for f in &house.floors {
-            wall_base.push(n);
-            n += f.walls.len() as u32;
-        }
-        let floor_slots = (0..house.floors.len() as u32).map(|i| n + i).collect();
-        Self {
-            wall_base,
-            floor_slots,
-        }
+        layout(house.floors.iter().map(|f| f.walls.len()))
     }
 
     pub fn wall_slot(&self, floor: usize, wall: u32) -> u32 {
@@ -90,18 +87,26 @@ impl SlotLayout {
         self.floor_slots.get(floor).copied().unwrap_or(0)
     }
 
-    /// The slot of a mesh tag on a floor (`u32::MAX` = the floor's own meshes).
+    /// The slot of a floor's roof (P7.6.1).
+    pub fn roof_slot(&self, floor: usize) -> u32 {
+        self.floor_slot(floor) + self.floor_slots.len() as u32
+    }
+
+    /// The slot of a mesh tag on a floor (`u32::MAX` = the floor's own meshes,
+    /// [`floorlight_house::ROOF_TAG`] = its roof).
     pub fn slot_of_tag(&self, floor: usize, tag: u32) -> u32 {
-        if tag == u32::MAX {
-            self.floor_slot(floor)
-        } else {
-            self.wall_slot(floor, tag)
+        match tag {
+            u32::MAX => self.floor_slot(floor),
+            floorlight_house::ROOF_TAG => self.roof_slot(floor),
+            _ => self.wall_slot(floor, tag),
         }
     }
 
     /// Number of slots.
     pub fn len(&self) -> usize {
-        self.floor_slots.last().map_or(0, |&s| s as usize + 1)
+        self.floor_slots
+            .last()
+            .map_or(0, |&s| s as usize + 1 + self.floor_slots.len())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -126,13 +131,13 @@ mod tests {
     }
 
     #[test]
-    fn layout_puts_walls_first_then_floors() {
+    fn layout_puts_walls_first_then_floors_then_roofs() {
         let h = floorlight_house::from_ron_str(include_str!("../../../examples/houses/bench.ron"))
             .unwrap();
         let geo = floorlight_house::build_geometry(&h).unwrap();
         let l = SlotLayout::of(&geo);
         let walls: usize = geo.floors.iter().map(|f| f.walls.walls.len()).sum();
-        assert_eq!(l.len(), walls + geo.floors.len());
+        assert_eq!(l.len(), walls + 2 * geo.floors.len());
         assert_eq!(l.wall_slot(0, 0), 0);
         assert_eq!(l.wall_slot(1, 0), geo.floors[0].walls.walls.len() as u32);
         assert_eq!(l.floor_slot(0), walls as u32);
@@ -140,6 +145,12 @@ mod tests {
         // a floor tag maps to the floor slot
         assert_eq!(l.slot_of_tag(1, u32::MAX), l.floor_slot(1));
         assert_eq!(l.slot_of_tag(1, 3), l.wall_slot(1, 3));
+        // roofs come after every floor slot
+        let floors = geo.floors.len() as u32;
+        assert_eq!(l.roof_slot(0), walls as u32 + floors);
+        assert_eq!(l.roof_slot(1), walls as u32 + floors + 1);
+        assert_eq!(l.slot_of_tag(1, floorlight_house::ROOF_TAG), l.roof_slot(1));
+        assert_eq!(l.len() as u32, l.roof_slot(geo.floors.len() - 1) + 1);
         assert_eq!(SlotState::default(), SlotState::NORMAL);
         assert_eq!(SlotLayout::of_house(&h), l, "house and geometry agree");
     }

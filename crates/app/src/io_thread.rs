@@ -322,6 +322,8 @@ struct Io {
     ca_pem: Option<Vec<u8>>,
     /// The 24 h history and its recorder backfill (P4.4.2).
     history: crate::history_host::HistoryHost,
+    /// More HA instances and poll data sources from `hub.toml` (P7.8.2, P7.5).
+    sources: crate::sources::Sources,
     /// Unix ms of the last sun computation (P5.2.1).
     last_sun_ms: u64,
     /// Media artwork (P4.2.1); fetches run in `spawn_blocking` and report through
@@ -369,6 +371,7 @@ impl Io {
         }
         Self {
             history,
+            sources: crate::sources::Sources::none(),
             last_sun_ms: 0,
             ca_pem: None,
             artwork,
@@ -732,6 +735,78 @@ impl Io {
         self.fanout.send_to(s, ServerMsg::Backups(list), &self.core);
     }
 
+    /// The houses folder of this core host: `houses_dir` in `hub.toml`, else
+    /// `<config>/houses` (like `main.rs` and the bundles).
+    fn houses_dir(&self) -> Option<PathBuf> {
+        let f = self.settings.as_ref()?;
+        Some(
+            f.hub
+                .houses_dir
+                .clone()
+                .unwrap_or_else(|| f.hub_toml.parent().unwrap_or(&f.hub_toml).join("houses")),
+        )
+    }
+
+    /// Serves the house `stem` of the houses folder (P7.6.3): it is opened like at start
+    /// (migration with a backup), becomes a new revision for every session and is stored
+    /// in `hub.toml`. An unknown stem or a broken file leaves the served house as it is.
+    fn select_house(&mut self, s: SessionId, stem: &str) {
+        let refuse = |this: &mut Self, key: &str| {
+            let n = Notice::new(key).arg("name", stem);
+            this.fanout
+                .send_to(s, ServerMsg::HouseRefused(n), &this.core);
+        };
+        let Some(dir) = self.houses_dir() else {
+            return refuse(self, "house-unknown");
+        };
+        // only a listed stem: never a path, so nothing outside the folder is opened
+        if !crate::house_host::house_stems(&dir)
+            .iter()
+            .any(|h| &**h == stem)
+        {
+            tracing::warn!(stem, "house switch refused: no such house");
+            return refuse(self, "house-unknown");
+        }
+        let Some(old) = self.house.as_mut() else {
+            return refuse(self, "house-switch-failed");
+        };
+        let path = dir.join(format!("{stem}.ron"));
+        if old.path() == path {
+            return self.hub_settings(s, None);
+        }
+        // a starter house or an import lives only in memory until its first save: write
+        // it first, so switching away loses nothing
+        if !old.on_disk() {
+            let doc = old.doc().to_owned();
+            if let SaveOutcome::Failed { message } | SaveOutcome::Invalid { message } =
+                old.save(old.rev(), &doc)
+            {
+                tracing::error!(%message, "cannot store the current house before a switch");
+                return refuse(self, "house-switch-failed");
+            }
+        }
+        let mut new = match HouseHost::open(&path, old.backups_dir()) {
+            Ok(h) => h,
+            Err(e) => {
+                tracing::warn!(error = %e, "house switch refused");
+                return refuse(self, "house-switch-failed");
+            }
+        };
+        new.bump_above(old.rev());
+        let (rev, doc) = (new.rev(), new.doc().to_owned());
+        tracing::info!(path = %path.display(), rev, "serving another house");
+        self.house = Some(new);
+        self.fanout.house_replaced(rev, &doc, &self.core);
+        self.rebind_history();
+        if let Some(f) = self.settings.as_mut() {
+            f.hub.house = Some(path);
+            if let Err(e) = f.hub.save(&f.hub_toml) {
+                tracing::error!(error = %e, "cannot save hub.toml");
+            }
+        }
+        self.hub_settings(s, None);
+    }
+
     /// The files a bundle reads and writes on this core host (P6.1.2).
     fn bundle_paths(&self) -> Option<(PathBuf, PathBuf, PathBuf, PathBuf, PathBuf)> {
         let f = self.settings.as_ref()?;
@@ -884,6 +959,8 @@ impl Io {
         // a running login belongs to the old setup
         self.login = None;
         self.restart_ha(url);
+        // imported [[sources]] take effect now (review M6)
+        self.start_sources();
         true
     }
 
@@ -1006,6 +1083,7 @@ impl Io {
                 }
             });
         }
+        self.start_sources();
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let now = self.now_ms();
@@ -1061,6 +1139,7 @@ impl Io {
                     self.on_connected(r);
                 }
                 Some(ev) = self.auth_rx.recv() => self.on_auth(ev),
+                Some(ev) = self.sources.events.recv() => self.on_source(ev),
                 Some((key, result)) = self.art_rx.recv() => {
                     let now_ms = self.now_ms();
                     for (s, msg) in self.artwork.on_fetched(key, result, now_ms) {
@@ -1080,6 +1159,57 @@ impl Io {
         if let Some(s) = self.socket.take() {
             tokio_transport::close(s).await;
         }
+    }
+
+    /// (Re)starts the extra sources from `hub.toml` (P7.8.2); the old tasks end when their
+    /// `Sources` is dropped.
+    fn start_sources(&mut self) {
+        self.sources = crate::sources::Sources::none();
+        if let Some(files) = &self.settings
+            && !files.hub.sources.is_empty()
+        {
+            self.core.set_source_names(
+                files
+                    .hub
+                    .sources
+                    .iter()
+                    .map(|c| {
+                        let name = if c.name.is_empty() {
+                            format!("#{}", c.id)
+                        } else {
+                            c.name.clone()
+                        };
+                        (SourceId(c.id), name.into())
+                    })
+                    .collect(),
+            );
+            self.sources = crate::sources::Sources::spawn(
+                &files.hub.sources,
+                Some(&files.credentials),
+                &self.tls,
+                self.ca_pem.as_deref(),
+            );
+        }
+    }
+
+    /// An extra source reported (P7.8.2, P7.5).
+    fn on_source(&mut self, ev: crate::sources::SourceEvent) {
+        // a lost connection must not leave stale values on screen (review I2)
+        if let Some(state) = ev.state
+            && state != floorlight_protocol::ConnectionState::Connected
+        {
+            self.core.mark_unavailable(ev.source, &mut self.msgs);
+        }
+        self.core.on_source(
+            ev.source,
+            &ev.diffs,
+            ev.snapshot_complete,
+            &ev.results,
+            &mut self.msgs,
+        );
+        // their numbers feed the 24 h history like HA sensors (dashboards, sparklines)
+        self.history
+            .on_ha(&ev.diffs, false, self.now_ms(), unix_s());
     }
 
     /// The connect task finished (or panicked, which counts as a failed connect).
@@ -1225,7 +1355,14 @@ impl Io {
                 Err(e) => tracing::warn!(error = %e, "hub settings refused"),
             }
         }
-        let reply = cfg.settings(has_token, allowed);
+        let mut reply = cfg.settings(has_token, allowed);
+        if let Some(dir) = self.houses_dir() {
+            reply.house = self
+                .house
+                .as_ref()
+                .and_then(|h| crate::house_host::stem_in(h.path(), &dir));
+            reply.houses = crate::house_host::house_stems(&dir);
+        }
         if changed {
             // theme mode or picks may have changed: user theme files are read again too
             self.load_themes();
@@ -1341,6 +1478,7 @@ impl Io {
                 return;
             }
             AdminRequest::RestoreBackup(name) => return self.restore_backup(s, &name),
+            AdminRequest::SelectHouse(stem) => return self.select_house(s, &stem),
             AdminRequest::ExportBundle { with_secrets } => {
                 return self.export_bundle(s, with_secrets);
             }
@@ -1385,6 +1523,18 @@ impl Io {
             None => None,
         };
         match up {
+            // another source's entity (P7.8.2)
+            Some(Upstream::Command(id, cmd)) if cmd.target().source != SourceId(0) => {
+                if !self.sources.command(id, cmd) {
+                    let outcome = floorlight_protocol::CommandOutcome::Err {
+                        code: "unknown_source".into(),
+                        message: "this entity's source is not configured or takes no commands"
+                            .into(),
+                    };
+                    self.core
+                        .on_source(SourceId(0), &[], false, &[(id, outcome)], &mut self.msgs);
+                }
+            }
             Some(Upstream::Command(id, cmd)) => self.ha.handle(
                 Input::Command {
                     id,

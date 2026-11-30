@@ -50,6 +50,16 @@ impl Mesh {
         }
     }
 
+    /// A triangle facing `n`; the winding is fixed up to match.
+    pub fn triangle_facing(&mut self, [a, b, c]: [Vec3; 3], n: Vec3, tag: u32) {
+        let i = [a, b, c].map(|p| self.vertex(p, n, tag));
+        if (b - a).cross(c - a).dot(n) >= 0.0 {
+            self.indices.extend_from_slice(&i);
+        } else {
+            self.indices.extend_from_slice(&[i[0], i[2], i[1]]);
+        }
+    }
+
     /// A horizontal polygon at height `z`, facing up (`up`) or down. Concave is fine.
     pub fn polygon(&mut self, pts: &[Vec2], z: f32, up: bool, tag: u32) {
         if pts.len() < 3 {

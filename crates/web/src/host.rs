@@ -44,6 +44,7 @@ fn empty_house() -> floorlight_house::House {
         units: Default::default(),
         floors: Vec::new(),
         views: Vec::new(),
+        triggers: Vec::new(),
     }
 }
 

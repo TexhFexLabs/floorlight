@@ -31,6 +31,7 @@ everything house-specific lives in configuration and house files.
 | [Install and first start](docs/guide/install.md) | build, roles, quick start per role, file locations |
 | [Your first house](docs/guide/first-house.md) | import from Sweet Home 3D or draw it in the editor |
 | [Connect Home Assistant](docs/guide/home-assistant.md) | sign in, tokens, what floorlight uses |
+| [More sources](docs/guide/sources.md) | another Home Assistant, Prometheus, Glances, Uptime Kuma |
 | [Hub, clients and the web client](docs/guide/hub-and-web.md) | pairing, roles, phones |
 | [Remote access](docs/guide/remote-access.md) | Tailscale or a reverse proxy |
 | [Kiosk](docs/guide/kiosk.md) | wall display under cage |

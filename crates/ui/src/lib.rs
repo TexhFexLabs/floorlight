@@ -16,6 +16,7 @@ pub mod osk;
 pub mod overlay;
 pub mod panel;
 pub mod panels;
+pub mod presence;
 pub mod profiles;
 pub mod qr;
 pub mod style;

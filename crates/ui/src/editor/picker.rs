@@ -16,6 +16,8 @@ pub enum Target {
     Climate,
     /// A media player object's remote (P4.2.3).
     Remote,
+    /// A room's occupancy sensor (P7.3.2): binary sensors only.
+    Occupancy,
 }
 
 /// The domains a target accepts.
@@ -35,6 +37,7 @@ pub fn accepts(target: &Target) -> Box<dyn Fn(&str) -> bool> {
         }
         Target::Climate => Box::new(|d| d == "sensor"),
         Target::Remote => Box::new(|d| d == "remote"),
+        Target::Occupancy => Box::new(|d| d == "binary_sensor"),
         Target::Object(ObjectKind::Sensor(_)) => {
             Box::new(|d| d == "sensor" || d == "binary_sensor")
         }
@@ -161,7 +164,7 @@ impl super::Editor {
                                         None => format!("{} — {}", e.name, e.id.id.as_str()),
                                     };
                                     if ui.selectable_label(false, label).clicked() {
-                                        chosen = Some(Some(Entity(e.id.id.as_str().into())));
+                                        chosen = Some(Some(Entity::from_ref(&e.id)));
                                     }
                                 }
                             });

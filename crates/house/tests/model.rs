@@ -306,3 +306,32 @@ fn station_binding_roundtrips() {
     assert_eq!(b.shown[0].0.as_ref(), "sensor.wind");
     assert_eq!(to_ron_string(&back), text);
 }
+
+/// P7.8.2: `"<source>:<entity>"` names an entity of another source; no prefix is source 0.
+#[test]
+fn entity_with_source_prefix_parses() {
+    use floorlight_protocol::{EntityRef, SourceId};
+    assert_eq!(
+        Entity("light.a".into()).to_ref(),
+        EntityRef::new(SourceId(0), "light.a")
+    );
+    assert_eq!(
+        Entity("2:sensor.cpu".into()).to_ref(),
+        EntityRef::new(SourceId(2), "sensor.cpu")
+    );
+    // not a number: kept as it is (HA ids never contain ':')
+    assert_eq!(
+        Entity("x:sensor.a".into()).to_ref(),
+        EntityRef::new(SourceId(0), "x:sensor.a")
+    );
+    for r in [
+        EntityRef::new(SourceId(0), "light.a"),
+        EntityRef::new(SourceId(3), "binary_sensor.kuma_web"),
+    ] {
+        assert_eq!(Entity::from_ref(&r).to_ref(), r);
+    }
+    assert_eq!(
+        &*Entity::from_ref(&EntityRef::new(SourceId(0), "light.a")).0,
+        "light.a"
+    );
+}

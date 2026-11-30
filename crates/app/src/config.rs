@@ -25,6 +25,7 @@ pub const HUB_KEYS: &[&str] = &[
     "tls_cert",
     "tls_key",
     "web",
+    "sources",
 ];
 
 /// Hub-wide settings (`hub.toml` on the core host).
@@ -64,6 +65,9 @@ pub struct HubConfig {
         skip_serializing_if = "floorlight_protocol::dash::Dashboards::is_empty"
     )]
     pub dashboards: floorlight_protocol::dash::Dashboards,
+    /// More Home Assistant instances and data sources (`[[sources]]`, P7.8.2, P7.5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<crate::sources::SourceConfig>,
     /// Keys this version does not know; kept on save.
     #[serde(flatten)]
     pub extra: toml::Table,
@@ -175,6 +179,9 @@ impl HubConfig {
             web: self.web.unwrap_or(true),
             has_token,
             credentials_allowed,
+            // filled in by the core host, which knows the served house (P7.6.3)
+            house: None,
+            houses: Vec::new(),
         }
     }
 
@@ -278,6 +285,7 @@ impl DeviceConfig {
                     toml::Value::String(s) => s.clone(),
                     toml::Value::Float(f) => f.to_string(),
                     toml::Value::Integer(i) => i.to_string(),
+                    toml::Value::Boolean(b) => b.to_string(),
                     _ => continue,
                 };
                 if !p.set(k, &text) {
@@ -310,6 +318,7 @@ impl DeviceConfig {
                 "quality".into(),
                 toml::Value::String(p.quality.as_str().into()),
             );
+            t.insert("roof".into(), toml::Value::Boolean(p.roof));
         }
     }
 
@@ -576,6 +585,7 @@ mod tests {
             room_label_dist_m: 7.5,
             heatmap: Some(floorlight_render::heat::HeatValue::Humidity),
             quality: floorlight_render::Quality::Low,
+            roof: false,
         };
         c.set_touch_pin(Some("sha256$00$11"));
         c.set_prefs(&p);

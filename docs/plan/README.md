@@ -26,7 +26,7 @@
 
 **Owner decision 2026-11-30 (batched blocks and scope):** one PR per block instead of one per work package (see CLAUDE.md, Git workflow). Block 1 = WP6.5 without P6.5.3; block 2 = phase 7; block 3 = UI redesign; release 1.0.0 after block 3. Phase 7 step plan approved in advance. Deferred "with the iOS app, in a few weeks": WP7.2 RoomPlan, WP7.4 WiFi map, P7.8.3 mobile apps. P7.9.1 waits for a Pi. P7.8.1 waits for wgpu 31 on crates.io. P7.7.2 ships a macOS `.app` only, no Homebrew tap.
 
-**Approved step-level plans:** phase 1 (2026-11-28), phase 2 (2026-11-28), phase 3 (2026-11-29, Q1: option A), phase 4 (2026-11-29, Q1: A, Q2: A), phase 5 (2026-11-29, Q1–Q3: A), phase 6 incl. WP5.F (2026-11-29, approved in advance by the owner; decisions D1–D12 taken by Claude on the owner's delegation).
+**Approved step-level plans:** phase 1 (2026-11-28), phase 2 (2026-11-28), phase 3 (2026-11-29, Q1: option A), phase 4 (2026-11-29, Q1: A, Q2: A), phase 5 (2026-11-29, Q1–Q3: A), phase 6 incl. WP5.F (2026-11-29, approved in advance by the owner; decisions D1–D12 taken by Claude on the owner's delegation), phase 7 (2026-11-30, approved in advance by the owner; decisions D1–D17 in `details/phase-7-extras-steps.md`).
 
 **Owner delegation (2026-11-28):** Claude decides open technical questions (choosing the recommended option and recording it in an ADR addendum or a superseding ADR) and merges PRs itself when CI is green and the stack is clean. The owner still runs the 👤 checkpoints.
 
@@ -60,6 +60,8 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P6.6.2 | WP6.6 PR | ☰ Objects → tabs Objects and Devices: search, devices grouped and unplaced first, a click focuses the object; does it help to find and place devices? | 2026-11-30 |
 | P6.6.3 | WP6.6 PR | Settings → Devices → issue a code: scan the QR with the iPhone; Safari opens the hub's pairing page with the code filled in; pair and land in the web client | 2026-11-30 |
 | P6.5.1 | Block 1 PR | Look at `docs/perf/v1.md`; the phone row needs your P3.3.4 numbers (orbit p95 with `?stats=1`) | 2026-11-30 |
+| P7.x | Block 2 PR (#55) | Phase 7 by hand (owner: optional, "if Claude tested it, fine"): covers, fans, locks, triggers, roof, wall view, house switch | 2026-11-30 |
+| P7.7.1 | Block 2 PR | Install the `.deb` from the draft release on the ZimaBoard (`sudo useradd -r floorlight`, `sudo apt install ./floorlight_*.deb`, `sudo systemctl enable --now floorlight-hub`); runs only after the release tag (block 3) | 2026-11-30 |
 | P6.5.2 | Block 1 PR | Read the guides in `docs/guide/` as a new user would; screenshots follow after the redesign | 2026-11-30 |
 
 ## Owner checkpoints (when you are needed)
@@ -212,26 +214,26 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 
 | ✓ | ID | To-do | Size | Flags |
 |---|---|---|---|---|
-| ☐ | P7.1.1 | cover | M |  |
-| ☐ | P7.1.2 | climate + fan | M |  |
-| ☐ | P7.1.3 | lock | S |  |
-| ☐ | P7.1.4 | scene / script / button | S |  |
-| ☐ | P7.2.1 | Spike: real scans | M | 👤 |
-| ☐ | P7.2.2 | RoomPlan importer | M |  |
-| ☐ | P7.3.1 | LD2450 targets | M |  |
-| ☐ | P7.3.2 | Aqara FP2 zones | S |  |
-| ☐ | P7.4.1 | Measurement mode | M |  |
-| ☐ | P7.4.2 | Simulation (optional) | M |  |
-| ☐ | P7.5.1 | Prometheus source | M | |
-| ☐ | P7.5.2 | Glances source | S | |
-| ☐ | P7.5.3 | Uptime Kuma source | S | |
-| ☐ | P7.6.1 | Roof (flat or gable) | M | |
-| ☐ | P7.6.2 | Wall view / elevation editing | M | |
-| ☐ | P7.6.3 | Active house picker (from P6.1.1) | S | |
-| ☐ | P7.6.4 | Assign from the device list (from P6.6.2) | S | |
-| ☐ | P7.7.1 | .deb + tarballs amd64/arm64 + systemd units | M | |
-| ☐ | P7.7.2 | macOS .app via Homebrew tap | M | |
-| ☐ | P7.8.1 | Upgrade to wgpu 31, winit 0.31 and the matching egui release, as soon as egui supports them | M | |
-| ☐ | P7.8.2 | Multiple HA instances (`SourceId` already exists) | M | |
-| ☐ | P7.8.3 | Native mobile apps (iOS/Android via wgpu and winit), evaluated against the PWA | L | |
-| ☐ | P7.9.1 | Pi hardware validation | M | 👤 🧪 |
+| ☑ | P7.1.1 | cover | M |  |
+| ☑ | P7.1.2 | climate + fan | M |  |
+| ☑ | P7.1.3 | lock | S |  |
+| ☑ | P7.1.4 | scene / script / button | S |  |
+| ⏸ | P7.2.1 | Spike: real scans | M | 👤 |
+| ⏸ | P7.2.2 | RoomPlan importer | M |  |
+| ☑ | P7.3.1 | LD2450 targets | M |  |
+| ☑ | P7.3.2 | Aqara FP2 zones | S |  |
+| ⏸ | P7.4.1 | Measurement mode | M |  |
+| ⏸ | P7.4.2 | Simulation (optional) | M |  |
+| ☑ | P7.5.1 | Prometheus source | M | |
+| ☑ | P7.5.2 | Glances source | S | |
+| ☑ | P7.5.3 | Uptime Kuma source | S | |
+| ☑ | P7.6.1 | Roof (flat or gable) | M | |
+| ☑ | P7.6.2 | Wall view / elevation editing | M | |
+| ☑ | P7.6.3 | Active house picker (from P6.1.1) | S | |
+| ☑ | P7.6.4 | Assign from the device list (from P6.6.2) | S | |
+| ☑ | P7.7.1 | .deb + tarballs amd64/arm64 + systemd units | M | |
+| ☑ | P7.7.2 | macOS .app (no Homebrew tap, owner 2026-11-30) | M | |
+| ⏸ | P7.8.1 | Upgrade to wgpu 31, winit 0.31 and the matching egui release, as soon as egui supports them | M | |
+| ☑ | P7.8.2 | Multiple HA instances (`SourceId` already exists) | M | |
+| ⏸ | P7.8.3 | Native mobile apps (iOS/Android via wgpu and winit), evaluated against the PWA | L | |
+| ⏸ | P7.9.1 | Pi hardware validation | M | 👤 🧪 |

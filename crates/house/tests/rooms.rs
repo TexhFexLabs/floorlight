@@ -33,6 +33,7 @@ fn floor(nodes: &[(&str, (f32, f32))], walls: &[(&str, &str)]) -> Floor {
         rooms: vec![],
         objects: vec![],
         measurements: vec![],
+        roof: None,
     }
 }
 
@@ -245,6 +246,7 @@ fn room_at_concave() {
         name: "L".into(),
         boundary: ["a", "b", "c", "d", "e", "g"].map(NodeId::from).to_vec(),
         climate: None,
+        occupancy: None,
     });
     assert_eq!(
         room_at(&f, Vec2::new(1.0, 4.0)).map(|r| r.id.as_str()),

@@ -63,6 +63,12 @@ pub struct UiState {
     pub panel: Option<crate::DetailPanel>,
     /// "Disconnected" hint at this logical position, until this time (ms).
     pub blocked_hint: Option<(Vec2, u64)>,
+    /// A tap that asks first (locks, garage doors; P7.1.1, P7.1.3): the prompt is open.
+    pub confirm: Option<floorlight_house::ObjectId>,
+    /// The prompt was confirmed this frame.
+    pub confirm_done: Option<floorlight_house::ObjectId>,
+    /// A trigger bar button was clicked this frame (P7.1.4).
+    pub trigger_request: Option<floorlight_protocol::EntityRef>,
     /// A floor chosen in the switcher this frame (`Some(None)` = all floors).
     pub floor_request: Option<Option<usize>>,
     /// Offer the PIN-protected touch editor (`--touch-editor`; native only).
@@ -143,6 +149,9 @@ impl UiState {
             i18n,
             panel: None,
             blocked_hint: None,
+            confirm: None,
+            confirm_done: None,
+            trigger_request: None,
             floor_request: None,
             touch_editor: false,
             pin_entry: None,
@@ -235,6 +244,9 @@ pub struct Modifiers {
 
 /// How long the "disconnected" hint stays after a blocked tap.
 const BLOCKED_HINT_MS: u64 = 2_000;
+/// One frame of a spinning fan: 30 FPS keeps the blades smooth at half the cost of 60
+/// (P7.1.2, phase 7 plan D2).
+pub const SPIN_FRAME_MS: u64 = 33;
 /// egui never repaints by itself more often than this while idle (a tooltip fade, say).
 const MAX_EGUI_REPAINT_DELAY: Duration = Duration::from_secs(5);
 
@@ -270,6 +282,10 @@ pub struct Shell {
     pub ui: UiState,
     /// egui asked for a repaint at this time (ms; animations, tooltips).
     egui_repaint_at: Option<u64>,
+    /// A visible fan spins: the next spin frame (P7.1.2, 30 FPS).
+    spin_wake_at: Option<u64>,
+    /// Radar markers and occupied rooms (P7.3.1, P7.3.2).
+    presence: crate::presence::Presence,
     /// The open editor (desktop: `E`), if any.
     editor: Option<Editor>,
     /// Per-floor geometry; edits rebuild only the floors they touch.
@@ -348,6 +364,8 @@ impl Shell {
             slot_changes: Vec::with_capacity(256),
             ui,
             egui_repaint_at: None,
+            spin_wake_at: None,
+            presence: crate::presence::Presence::default(),
             editor: None,
             geometry: GeometryCache::new(),
             modifiers: Modifiers::default(),
@@ -754,6 +772,7 @@ impl Shell {
                         prefs: &mut new_prefs,
                         artwork: &mut self.artwork,
                         heat_sources: self.heat.sources(),
+                        presence: show_overlays.then_some(&mut self.presence),
                     },
                     self.window_size,
                     host,
@@ -852,15 +871,20 @@ impl Shell {
             self.ui.wall_mode
         };
         self.state.set_wall_mode(mode);
+        // the plan view looks down on the walls: never under a roof
+        self.state.set_roofs(prefs.roof && !plan);
         let exploded = self.ui.exploded && self.editor.is_none();
         if exploded != self.state.exploded() {
             self.state.set_exploded(exploded);
         }
         let walls = self.state.views(now_ms, &mut self.slot_changes);
         self.animating = needs.keep_animating || walls;
+        self.spin_wake_at = needs.spinning.then_some(now_ms + SPIN_FRAME_MS);
 
         let viewport = self.viewport();
         let show_overlays = self.editor.is_none() && !self.ui.dashboard.is_open();
+        // presence is drawn with the overlays only (review M2)
+        self.state.set_presence_drawn(show_overlays);
         if show_overlays {
             self.overlays.update(
                 &self.state.camera,
@@ -911,6 +935,17 @@ impl Shell {
         if let Some(out) = panel_out {
             self.apply_panel(out, now_ms);
         }
+        if let Some(id) = self.ui.trigger_request.take()
+            && let Some(cmd) = crate::devices::trigger_command(&id)
+            && self.state.send_command(cmd, &self.client, now_ms)
+        {
+            self.request_redraw();
+        }
+        if let Some(object) = self.ui.confirm_done.take()
+            && self.state.confirm_tap(&object, &self.client, now_ms)
+        {
+            self.request_redraw();
+        }
         self.apply_overlays(overlay_open, overlay_dashboard, new_prefs, now_ms, host);
         for entity in self.artwork.take_wanted() {
             if let Err(e) = self.client.send(ClientMsg::GetArtwork { entity }) {
@@ -927,6 +962,20 @@ impl Shell {
             }
             Some(crate::lists::ListAction::RequestEntities) => {
                 self.state.request_entities(&self.client);
+            }
+            Some(crate::lists::ListAction::Assign(entity)) => {
+                let house = &self.scene.house;
+                if let Some(e) = self.editor.as_mut()
+                    && let Some(o) = e.selected_object(house)
+                {
+                    let cmd = floorlight_house::edit::EditCommand::SetEntity {
+                        floor: house.floors[e.floor].id.clone(),
+                        target: floorlight_house::edit::EntityTarget::Object(o.id.clone()),
+                        entity: Some(floorlight_house::Entity::from_ref(&entity)),
+                    };
+                    e.pending.push(cmd);
+                    self.request_redraw();
+                }
             }
             None => {}
         }
@@ -967,6 +1016,9 @@ impl Shell {
                     url: url.into(),
                     token: floorlight_protocol::Secret(token.into()),
                 },
+                HubSettingsAction::SelectHouse(stem) => {
+                    ClientMsg::SelectHouse { stem: stem.into() }
+                }
             };
             if let Err(e) = self.client.send(msg) {
                 tracing::warn!(error = %e, "settings request could not be queued");
@@ -1077,6 +1129,7 @@ impl Shell {
                 prefs: &mut new_prefs,
                 artwork: &mut self.artwork,
                 heat_sources: self.heat.sources(),
+                presence: show_overlays.then_some(&mut self.presence),
             },
             info,
             host,
@@ -1265,6 +1318,8 @@ impl Shell {
             Some(&self.state.replica),
         );
         self.state.bind_overlays(&self.overlays);
+        self.presence = crate::presence::Presence::from_house(&self.scene.house);
+        self.state.bind_presence(&self.presence);
     }
 
     /// Whether a sensor object's value kind changed (its first state arrived, or HA
@@ -2034,6 +2089,10 @@ impl Shell {
                 self.ui.panel = Some(crate::DetailPanel::new(object));
                 redraw = true;
             }
+            if let Some(object) = out.confirm {
+                self.ui.confirm = Some(object);
+                redraw = true;
+            }
             if let Some(server_id) = out.open_dashboard
                 && self
                     .ui
@@ -2075,6 +2134,10 @@ impl Shell {
             self.egui_repaint_at = None;
             self.request_redraw();
         }
+        if self.spin_wake_at.is_some_and(|t| t <= now_ms) {
+            self.spin_wake_at = None;
+            self.request_redraw();
+        }
         // Revert timed-out commands now, even if no frame can be drawn (minimised):
         // a deadline left overdue would make the host's loop spin (review I1).
         let deadline_due = self
@@ -2103,6 +2166,7 @@ impl Shell {
             self.gestures.next_poll_ms(),
             self.state.replica.next_deadline_ms(),
             self.egui_repaint_at,
+            self.spin_wake_at,
             self.state.next_wake_ms(),
             self.idle
                 .as_ref()
@@ -2163,6 +2227,9 @@ fn wall_toggle(
                 if let Some(v) = crate::heat::heat_menu(ui, i18n, prefs.heatmap) {
                     prefs.heatmap = v;
                 }
+                // roofs show only with every wall high (P7.6.1)
+                ui.toggle_value(&mut prefs.roof, i18n.t("view-roof"))
+                    .on_hover_text(i18n.t("view-roof-hint"));
                 ui.menu_button(i18n.t("settings-quality"), |ui| {
                     use floorlight_render::Quality;
                     for (q, key) in [
@@ -2183,6 +2250,39 @@ fn wall_toggle(
 }
 
 /// The saved views of the house, top left; returns the one picked.
+/// The house's scenes, scripts and buttons as a row at the top (P7.1.4). Returns the one
+/// clicked this frame.
+fn trigger_bar(
+    ctx: &egui::Context,
+    chrome: &mut crate::chrome::Chrome,
+    app: &AppState,
+    house: &House,
+) -> Option<floorlight_protocol::EntityRef> {
+    if house.triggers.is_empty() {
+        return None;
+    }
+    let enabled = app.controls_enabled();
+    let mut clicked = None;
+    chrome.show(ctx, crate::chrome::Slot::TopCenter, "trigger-bar", |ui| {
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for e in &house.triggers {
+                    let id = e.to_ref();
+                    let name = app.replica.view(&id).map_or_else(
+                        || id.id.0.to_string(),
+                        |s| crate::panel::display_name(&id, s).to_owned(),
+                    );
+                    let b = egui::Button::new(name).min_size(egui::vec2(0.0, 40.0));
+                    if ui.add_enabled(enabled, b).clicked() {
+                        clicked = Some(id);
+                    }
+                }
+            });
+        });
+    });
+    clicked
+}
+
 fn views_menu(
     ctx: &egui::Context,
     chrome: &mut crate::chrome::Chrome,
@@ -2329,6 +2429,8 @@ struct EguiFrame<'a> {
     artwork: &'a mut crate::overlay::artwork::ArtworkCache,
     /// Rooms that feed the heatmap's value (the legend explains an empty one).
     heat_sources: usize,
+    /// Presence markers and occupied rooms; `None` in the editor and on the dashboard.
+    presence: Option<&'a mut crate::presence::Presence>,
 }
 
 /// A gesture while the editor is open. Returns whether a frame is needed and the edit it
@@ -2404,6 +2506,10 @@ struct BarClicks {
     devices: bool,
     settings: bool,
     dashboards: bool,
+    /// ☰ Objects / Devices (P7.6.4).
+    list: bool,
+    /// Open the wall view of this wall (P7.6.2).
+    wall_view: Option<floorlight_house::WallId>,
 }
 
 /// The editor's top bar: tools, mode, the wall thickness and the last error.
@@ -2429,6 +2535,15 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor, hub: bool, pin: 
             ui.selectable_value(&mut e.tool, Tool::Window, i18n.t("editor-tool-window"));
             ui.selectable_value(&mut e.tool, Tool::Object, i18n.t("editor-tool-object"));
             ui.toggle_value(&mut e.floors_open, i18n.t("floors-title"));
+            ui.toggle_value(&mut e.triggers_open, i18n.t("triggers-title"));
+            clicks.list = ui.button(i18n.t("list-button")).clicked();
+            if let Some(
+                floorlight_house::edit::Hit::Wall(w) | floorlight_house::edit::Hit::Opening(w, _),
+            ) = &e.selection
+                && ui.button(i18n.t("elevation-open")).clicked()
+            {
+                clicks.wall_view = Some(w.clone());
+            }
             clicks.touch_pin = pin && ui.button(i18n.t("editor-touch-pin")).clicked();
             clicks.import = ui.button(i18n.t("import-button")).clicked();
             clicks.devices = hub && ui.button(i18n.t("devices-button")).clicked();
@@ -2513,11 +2628,25 @@ fn build_ui(
         prefs,
         artwork,
         heat_sources,
+        mut presence,
     } = frame;
     let mut raw = raw;
     ui.osk.inject(&mut raw);
     let mut full = ctx.run_ui(raw, |root| {
         ui.osk.begin_frame(root.ctx());
+        // presence under the overlays (P7.3.1, P7.3.2)
+        if let Some(p) = presence.as_deref_mut() {
+            let vp = root.ctx().content_rect().size();
+            let view_proj = app.camera.view_proj(Vec2::new(vp.x, vp.y));
+            let tokens = crate::style::tokens(root.ctx());
+            p.draw(
+                root.ctx(),
+                &app.replica,
+                view_proj,
+                &|f| app.floor_shown(f),
+                &tokens,
+            );
+        }
         // behind everything else (Order::Background), after the 3D pass
         if let Some(set) = overlays {
             let mut octx = OverlayCtx {
@@ -2610,16 +2739,28 @@ fn build_ui(
             ui.osk.target().is_some(),
         );
         ui.osk.show(root, &ui.i18n, want_osk);
-        // the object list (viewer only; P5.F.5)
-        if editor.is_none()
+        // the object list (P5.F.5); in the full editor its devices tab assigns to the
+        // selected object (P7.6.4)
+        let full_editor = editor
+            .as_ref()
+            .is_some_and(|e| e.scope == EditorScope::Full);
+        let assign_to = editor
+            .as_ref()
+            .filter(|_| full_editor)
+            .and_then(|e| e.selected_object(house))
+            .map(|o| (o.id.as_str(), &o.kind));
+        if (editor.is_none() || full_editor)
             && !ui.dashboard.is_open()
             && let Some(a) = ui.objects.show(
                 root,
                 &ui.i18n,
                 house,
                 &app.replica,
-                app.entities().map(|(_, l)| l),
-                app.entities_refused(),
+                crate::lists::DeviceSource {
+                    entities: app.entities().map(|(_, l)| l),
+                    refused: app.entities_refused(),
+                    assign_to,
+                },
             )
         {
             ui.list_action = Some(a);
@@ -2644,6 +2785,12 @@ fn build_ui(
             }
             if clicks.touch_pin {
                 ui.pin_setup = Some(String::new());
+            }
+            if clicks.list {
+                ui.objects.open = !ui.objects.open;
+            }
+            if let Some(w) = clicks.wall_view.clone() {
+                e.open_wall_view(house, w);
             }
             if clicks.save_view {
                 ui.view_save = Some((String::new(), false));
@@ -2675,6 +2822,8 @@ fn build_ui(
             e.show_station_form(root.ctx(), &ui.i18n, app.entities());
             e.show_opening_form(root.ctx(), &ui.i18n, house);
             e.show_floors(root.ctx(), &ui.i18n, house);
+            e.show_wall_view(root.ctx(), &ui.i18n, house);
+            e.show_triggers(root.ctx(), &ui.i18n, house, app.entities().map(|(_, l)| l));
             e.show_library(root.ctx(), &ui.i18n);
             e.show_object_form(root.ctx(), &ui.i18n, house, app.replica.dashboards());
             e.show_picker(root.ctx(), &ui.i18n, app.entities(), app.entities_refused());
@@ -2692,7 +2841,8 @@ fn build_ui(
                 e.draw_plan(root, house, Vec2::new(vp.x, vp.y), background);
             }
         } else {
-            ui.dashboard.show_tab_bar(root.ctx(), &ui.i18n);
+            ui.dashboard
+                .show_tab_bar_in(root.ctx(), &mut ui.chrome, &ui.i18n);
             if ui.dashboard.is_open() {
                 ui.egui_free_rect = None;
                 let now_unix_s = (unix_ms > 0).then_some((unix_ms / 1_000) as i64);
@@ -2747,6 +2897,9 @@ fn build_ui(
                     );
                 }
                 ui.view_choice = views_menu(root.ctx(), &mut ui.chrome, &ui.i18n, house);
+                if let Some(t) = trigger_bar(root.ctx(), &mut ui.chrome, app, house) {
+                    ui.trigger_request = Some(t);
+                }
                 if viewer_import_allowed(ui.touch_editor) {
                     ui.chrome.show(
                         root.ctx(),
@@ -2799,6 +2952,7 @@ fn build_ui(
                 bundle_preview: app.bundle_preview(),
                 bundle_result: app.bundle_result(),
                 restore_error: app.restore_error(),
+                house_error: app.house_error(),
                 secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),
                 views: &views,
                 unix_ms,
@@ -2849,6 +3003,46 @@ fn build_ui(
                     .request_repaint_after(Duration::from_millis(until - now_ms));
             } else {
                 ui.blocked_hint = None;
+            }
+        }
+        if let Some(object) = ui.confirm.clone() {
+            match app.panel_target(&object) {
+                Some((id, state, kind)) => {
+                    let mut args = crate::FluentArgs::new();
+                    args.set("name", crate::panel::display_name(id, state).to_owned());
+                    let action = kind
+                        .tap_label(state)
+                        .map_or_else(|| ui.i18n.t("tap-confirm-run"), |k| ui.i18n.t(k));
+                    args.set("action", action.to_string());
+                    let text = ui.i18n.t_args("tap-confirm", Some(&args));
+                    let (mut ok, mut cancel) = (false, false);
+                    egui::Window::new(egui::RichText::new(text.as_ref()).strong())
+                        .id(egui::Id::unique("tap-confirm"))
+                        .collapsible(false)
+                        .resizable(false)
+                        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                        .show(root.ctx(), |w| {
+                            w.horizontal(|w| {
+                                let size = egui::vec2(120.0, 44.0);
+                                ok = w
+                                    .add(egui::Button::new(ui.i18n.t("editor-ok")).min_size(size))
+                                    .clicked();
+                                cancel = w
+                                    .add(
+                                        egui::Button::new(ui.i18n.t("editor-cancel"))
+                                            .min_size(size),
+                                    )
+                                    .clicked();
+                            });
+                        });
+                    if ok {
+                        ui.confirm_done = ui.confirm.take();
+                    } else if cancel {
+                        ui.confirm = None;
+                    }
+                }
+                // the object or its entity is gone
+                None => ui.confirm = None,
             }
         }
         let mut chrome = std::mem::take(&mut ui.chrome);

@@ -1,6 +1,10 @@
 //! The house editor (P2.2): plan view, selection, undoable edits.
 
+pub mod elevation;
 pub mod floors;
+pub use floors::{RoofChoice, roof_of_choice, top_floor};
+mod triggers;
+pub use triggers::trigger_candidates;
 pub mod gizmo;
 pub mod picker;
 pub mod room_form;
@@ -71,8 +75,16 @@ pub struct Editor {
     pub opening_form: Option<(floorlight_house::WallId, floorlight_house::Opening)>,
     /// The floors window is open.
     pub floors_open: bool,
+    /// The trigger bar window (P7.1.4).
+    pub triggers_open: bool,
+    /// The radar prefix field of the selected presence sensor (P7.3.1).
+    pub radar_prefix: Option<String>,
+    /// The wall view (elevation editing, P7.6.2).
+    pub wall_view: Option<elevation::WallView>,
     /// Name, elevation and height being edited per floor.
     pub floor_forms: std::collections::HashMap<FloorId, (String, f32, f32)>,
+    /// The top floor's roof being edited (P7.6.1).
+    pub roof_form: Option<(FloorId, Option<floorlight_house::Roof>)>,
     /// A floor waiting for the delete confirmation.
     pub confirm_delete: Option<FloorId>,
     /// The object being moved, rotated or scaled.
@@ -138,7 +150,11 @@ impl Editor {
             drag: None,
             opening_form: None,
             floors_open: false,
+            triggers_open: false,
+            radar_prefix: None,
+            wall_view: None,
             floor_forms: std::collections::HashMap::new(),
+            roof_form: None,
             confirm_delete: None,
             object_drag: None,
             object_kind: floorlight_house::ObjectKind::Box,

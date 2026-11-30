@@ -40,7 +40,7 @@ fn first_match_wins() {
     assert_eq!(kind_id(&reg, None, "light.a", "on"), "light");
     assert_eq!(kind_id(&reg, None, "switch.a", "on"), "switch");
     assert_eq!(kind_id(&reg, None, "input_boolean.a", "off"), "switch");
-    assert_eq!(kind_id(&reg, None, "fan.a", "on"), "onoff");
+    assert_eq!(kind_id(&reg, None, "fan.a", "on"), "fan");
     assert_eq!(kind_id(&reg, None, "sensor.a", "21.5"), "generic");
 }
 

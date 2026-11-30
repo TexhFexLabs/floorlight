@@ -27,6 +27,23 @@ impl super::Editor {
         self.open_picker(floor, assign, Target::Climate);
     }
 
+    /// Opens the picker for the room's occupancy sensor (P7.3.2).
+    pub fn choose_occupancy(&mut self) {
+        let Some(f) = &self.room_form else { return };
+        let (floor, assign) = (f.floor.clone(), EntityTarget::RoomOccupancy(f.room.clone()));
+        self.open_picker(floor, assign, Target::Occupancy);
+    }
+
+    /// Unbinds the room's occupancy sensor.
+    pub fn clear_occupancy(&mut self) {
+        let Some(f) = &self.room_form else { return };
+        self.pending.push(EditCommand::SetEntity {
+            floor: f.floor.clone(),
+            target: EntityTarget::RoomOccupancy(f.room.clone()),
+            entity: None,
+        });
+    }
+
     /// Unbinds one of the room's climate sensors.
     pub fn clear_climate(&mut self, slot: ClimateSlot) {
         let Some(f) = &self.room_form else { return };
@@ -55,6 +72,7 @@ impl super::Editor {
         let climate = room.climate.clone().unwrap_or_default();
         let (mut rename, mut close) = (false, false);
         let mut choose = None;
+        let mut occupancy: Option<bool> = None;
         let mut clear = None;
         egui::Window::new(i18n.t("editor-room-form-title"))
             .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 48.0))
@@ -92,6 +110,17 @@ impl super::Editor {
                         });
                         ui.end_row();
                     }
+                    ui.label(i18n.t("editor-occupancy"));
+                    ui.label(room.occupancy.as_ref().map_or("–", |e| e.0.as_ref()));
+                    ui.horizontal(|ui| {
+                        if ui.button(i18n.t("picker-choose")).clicked() {
+                            occupancy = Some(true);
+                        }
+                        if room.occupancy.is_some() && ui.small_button("×").clicked() {
+                            occupancy = Some(false);
+                        }
+                    });
+                    ui.end_row();
                     for (i, e) in climate.values.iter().enumerate() {
                         ui.label(i18n.t("editor-climate-value"));
                         ui.label(e.0.as_ref());
@@ -117,6 +146,11 @@ impl super::Editor {
         }
         if let Some(slot) = clear {
             self.clear_climate(slot);
+        }
+        match occupancy {
+            Some(true) => self.choose_occupancy(),
+            Some(false) => self.clear_occupancy(),
+            None => {}
         }
         if let Some(slot) = choose {
             self.choose_climate(slot);

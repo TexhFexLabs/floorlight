@@ -16,6 +16,8 @@ pub enum HubSettingsAction {
         url: String,
         token: String,
     },
+    /// Serve another house of the houses folder, by file stem (P7.6.3).
+    SelectHouse(String),
 }
 
 /// The editable copy of the settings.
@@ -63,6 +65,9 @@ impl Draft {
             web: self.web,
             has_token: base.has_token,
             credentials_allowed: base.credentials_allowed,
+            // read-only: `ClientMsg::SelectHouse` switches the house (P7.6.3)
+            house: base.house.clone(),
+            houses: base.houses.clone(),
         })
     }
 }
@@ -218,6 +223,39 @@ impl HubSettingsPanel {
     }
 }
 
+/// The active house (P7.6.3): a combo of the houses folder; picking another one asks the
+/// core host to serve it. `error` is the last refused switch.
+pub fn house_picker(
+    ui: &mut egui::Ui,
+    i18n: &I18n,
+    s: &HubSettings,
+    error: Option<&floorlight_protocol::Notice>,
+) -> Option<HubSettingsAction> {
+    let mut action = None;
+    ui.horizontal(|ui| {
+        ui.label(i18n.t("hub-settings-house"));
+        let shown = s.house.as_deref().map_or_else(
+            || i18n.t("hub-settings-house-other").to_string(),
+            Into::into,
+        );
+        egui::ComboBox::from_id_salt("hub-house")
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                for h in &s.houses {
+                    let active = s.house.as_deref() == Some(&**h);
+                    if ui.selectable_label(active, &**h).clicked() && !active {
+                        action = Some(HubSettingsAction::SelectHouse(h.to_string()));
+                    }
+                }
+            });
+    });
+    ui.weak(i18n.t("hub-settings-house-hint"));
+    if let Some(e) = error {
+        crate::style::error_label(ui, i18n.notice(e));
+    }
+    action
+}
+
 fn mode_key(m: ThemeMode) -> &'static str {
     match m {
         ThemeMode::Auto => "hub-settings-theme-auto",
@@ -261,6 +299,8 @@ mod tests {
             web: true,
             has_token: true,
             credentials_allowed: false,
+            house: None,
+            houses: Vec::new(),
         }
     }
 

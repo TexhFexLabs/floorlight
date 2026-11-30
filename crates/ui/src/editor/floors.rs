@@ -2,7 +2,9 @@
 //! floors window.
 
 use floorlight_house::edit::EditCommand;
-use floorlight_house::{FloorId, House};
+use floorlight_house::{
+    FloorId, House, ROOF_OVERHANG_M, ROOF_PITCH_DEG, ROOF_THICKNESS_M, Roof, RoofKind,
+};
 
 use super::Editor;
 use crate::I18n;
@@ -49,8 +51,167 @@ pub fn floor_switcher(
     choice
 }
 
+/// The floor a roof row is offered for: the highest one (the last of equals).
+pub fn top_floor(house: &House) -> Option<usize> {
+    // `max_by` returns the last of equal elements
+    (0..house.floors.len()).max_by(|&a, &b| {
+        house.floors[a]
+            .elevation
+            .total_cmp(&house.floors[b].elevation)
+    })
+}
+
+/// The three choices of the roof row (P7.6.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoofChoice {
+    None,
+    Flat,
+    Gable,
+}
+
+impl RoofChoice {
+    pub fn of(roof: Option<Roof>) -> Self {
+        match roof.map(|r| r.kind) {
+            None => Self::None,
+            Some(RoofKind::Flat { .. }) => Self::Flat,
+            Some(RoofKind::Gable { .. }) => Self::Gable,
+        }
+    }
+}
+
+/// Default overhang of a new roof, metres.
+const NEW_ROOF_OVERHANG_M: f32 = 0.5;
+
+/// `roof` switched to `choice`: the same roof if it already is that kind, otherwise a
+/// default roof of that kind keeping the overhang.
+pub fn roof_of_choice(roof: Option<Roof>, choice: RoofChoice) -> Option<Roof> {
+    if RoofChoice::of(roof) == choice {
+        return roof;
+    }
+    let overhang = roof.map_or(NEW_ROOF_OVERHANG_M, |r| r.overhang);
+    let kind = match choice {
+        RoofChoice::None => return None,
+        RoofChoice::Flat => RoofKind::Flat { thickness: 0.25 },
+        RoofChoice::Gable => RoofKind::Gable {
+            ridge_deg: 0.0,
+            pitch_deg: 35.0,
+        },
+    };
+    Some(Roof { kind, overhang })
+}
+
+/// Whether a value field's edit is done (not mid-drag).
+fn committed(r: &egui::Response) -> bool {
+    r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged())
+}
+
 impl Editor {
-    /// The floors window: rename, levels, order, delete (with confirmation) and add.
+    /// The roof row of the top floor: none, flat or gable, and their values.
+    fn roof_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        house: &House,
+        pending: &mut Vec<EditCommand>,
+    ) {
+        let Some(top) = top_floor(house) else {
+            return;
+        };
+        let f = &house.floors[top];
+        if self.roof_form.as_ref().is_none_or(|(id, _)| *id != f.id) {
+            self.roof_form = Some((f.id.clone(), f.roof));
+        }
+        let Some((_, form)) = self.roof_form.as_mut() else {
+            return;
+        };
+        ui.separator();
+        let mut args = fluent_bundle::FluentArgs::new();
+        args.set("name", f.name.clone());
+        ui.strong(i18n.t_args("floors-roof-title", Some(&args)));
+        let choice = RoofChoice::of(*form);
+        ui.horizontal(|ui| {
+            for (c, key) in [
+                (RoofChoice::None, "floors-roof-none"),
+                (RoofChoice::Flat, "floors-roof-flat"),
+                (RoofChoice::Gable, "floors-roof-gable"),
+            ] {
+                let b = egui::Button::selectable(choice == c, i18n.t(key))
+                    .min_size(egui::vec2(48.0, 32.0));
+                if ui.add(b).clicked() && choice != c {
+                    *form = roof_of_choice(*form, c);
+                    pending.push(EditCommand::SetRoof {
+                        floor: f.id.clone(),
+                        roof: *form,
+                    });
+                }
+            }
+        });
+        let Some(roof) = form.as_mut() else {
+            return;
+        };
+        let mut done = false;
+        let range = |(lo, hi): (f32, f32)| lo..=hi;
+        egui::Grid::new("roof").num_columns(2).show(ui, |ui| {
+            match &mut roof.kind {
+                RoofKind::Flat { thickness } => {
+                    ui.label(i18n.t("floors-roof-thickness"));
+                    let r = ui.add(
+                        egui::DragValue::new(thickness)
+                            .speed(0.01)
+                            .range(range(ROOF_THICKNESS_M))
+                            .fixed_decimals(2)
+                            .suffix(" m"),
+                    );
+                    done |= committed(&r);
+                    ui.end_row();
+                }
+                RoofKind::Gable {
+                    ridge_deg,
+                    pitch_deg,
+                } => {
+                    ui.label(i18n.t("floors-roof-pitch"));
+                    let r = ui.add(
+                        egui::DragValue::new(pitch_deg)
+                            .speed(0.5)
+                            .range(range(ROOF_PITCH_DEG))
+                            .fixed_decimals(0)
+                            .suffix("°"),
+                    );
+                    done |= committed(&r);
+                    ui.end_row();
+                    ui.label(i18n.t("floors-roof-ridge"));
+                    let r = ui.add(
+                        egui::DragValue::new(ridge_deg)
+                            .speed(1.0)
+                            .range(0.0..=180.0)
+                            .fixed_decimals(0)
+                            .suffix("°"),
+                    );
+                    done |= committed(&r);
+                    ui.end_row();
+                }
+            }
+            ui.label(i18n.t("floors-roof-overhang"));
+            let r = ui.add(
+                egui::DragValue::new(&mut roof.overhang)
+                    .speed(0.01)
+                    .range(range(ROOF_OVERHANG_M))
+                    .fixed_decimals(2)
+                    .suffix(" m"),
+            );
+            done |= committed(&r);
+            ui.end_row();
+        });
+        if done {
+            pending.push(EditCommand::SetRoof {
+                floor: f.id.clone(),
+                roof: Some(*roof),
+            });
+        }
+    }
+
+    /// The floors window: rename, levels, order, delete (with confirmation), the top
+    /// floor's roof and add.
     pub fn show_floors(&mut self, ctx: &egui::Context, i18n: &I18n, house: &House) {
         if !self.floors_open {
             return;
@@ -126,6 +287,8 @@ impl Editor {
                         ui.end_row();
                     }
                 });
+                self.roof_row(ui, i18n, house, &mut pending);
+                ui.separator();
                 if ui.button(i18n.t("floors-add")).clicked() {
                     let mut args = fluent_bundle::FluentArgs::new();
                     args.set("number", house.floors.len() + 1);
@@ -162,6 +325,7 @@ impl Editor {
         if !pending.is_empty() {
             // the forms re-read the house after the edits
             self.floor_forms.clear();
+            self.roof_form = None;
         }
         self.pending.extend(pending);
     }

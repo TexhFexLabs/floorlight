@@ -15,6 +15,22 @@ pub enum ListAction {
     Focus(ObjectId),
     /// The devices tab needs HA's entity list (P6.6.2).
     RequestEntities,
+    /// Bind this entity to the object selected in the editor (P7.6.4).
+    Assign(floorlight_protocol::EntityRef),
+}
+
+/// The entities the devices tab offers for assigning to an object of `kind`: exactly what
+/// the editor's entity picker offers (same domain rules, same ranking; P7.6.4).
+pub fn assign_candidates<'a>(
+    list: &'a [floorlight_protocol::EntityInfo],
+    kind: &floorlight_house::ObjectKind,
+    filter: &str,
+) -> Vec<&'a floorlight_protocol::EntityInfo> {
+    use crate::editor::picker::{EntityPicker, Target, accepts};
+    EntityPicker::filter(list, filter, &*accepts(&Target::Object(kind.clone())))
+        .into_iter()
+        .map(|i| &list[i])
+        .collect()
 }
 
 /// The list's tabs.
@@ -50,7 +66,7 @@ pub fn device_rows<'a>(
             .floors
             .iter()
             .flat_map(|f| &f.objects)
-            .find(|o| o.entity.as_ref().is_some_and(|b| &*b.0 == e.id.id.as_str()))
+            .find(|o| o.entity.as_ref().is_some_and(|b| b.to_ref() == e.id))
             .map(|o| o.id.as_str().to_owned())
     };
     let mut rows: Vec<DeviceRow<'a>> = Vec::new();
@@ -153,6 +169,17 @@ pub fn object_rows<'a>(house: &'a House, replica: &'a Replica, filter: &str) -> 
     out
 }
 
+/// What the devices tab has to work with.
+#[derive(Clone, Copy, Default)]
+pub struct DeviceSource<'a> {
+    /// HA's entity list, once it arrived.
+    pub entities: Option<&'a [floorlight_protocol::EntityInfo]>,
+    /// The hub refused the list (not an admin).
+    pub refused: bool,
+    /// The object selected in the full editor (name, kind): the tab assigns (P7.6.4).
+    pub assign_to: Option<(&'a str, &'a floorlight_house::ObjectKind)>,
+}
+
 /// The left side panel with the object list.
 #[derive(Default)]
 pub struct ObjectList {
@@ -181,9 +208,13 @@ impl ObjectList {
         i18n: &I18n,
         house: &House,
         replica: &Replica,
-        entities: Option<&[floorlight_protocol::EntityInfo]>,
-        refused: bool,
+        devices: DeviceSource<'_>,
     ) -> Option<ListAction> {
+        let DeviceSource {
+            entities,
+            refused,
+            assign_to,
+        } = devices;
         if !self.open {
             self.rows.clear();
             return None;
@@ -234,6 +265,29 @@ impl ObjectList {
                         }));
                         return;
                     };
+                    if let Some((object, kind)) = assign_to {
+                        let mut args = crate::FluentArgs::new();
+                        args.set("object", object.to_owned());
+                        ui.label(i18n.t_args("list-assign-hint", Some(&args)));
+                        let cands = assign_candidates(list, kind, &self.filter);
+                        if cands.is_empty() {
+                            ui.weak(i18n.t("list-no-match"));
+                            return;
+                        }
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            for e in cands {
+                                let resp = ui.add_sized(
+                                    [ui.available_width(), 44.0],
+                                    egui::Button::new(format!("{}\n{}", e.name, e.id.id.as_str()))
+                                        .frame(false),
+                                );
+                                if resp.clicked() {
+                                    action = Some(ListAction::Assign(e.id.clone()));
+                                }
+                            }
+                        });
+                        return;
+                    }
                     let rows = device_rows(list, house, &self.filter);
                     if rows.is_empty() {
                         ui.weak(i18n.t("list-no-match"));

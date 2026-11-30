@@ -48,6 +48,8 @@ pub struct Core {
     )>,
     changed: Vec<EntityKey>,
     sun: crate::sun::SunTracker,
+    /// Display names of the extra sources (P7.8.2), for the picker list.
+    source_names: Vec<(floorlight_protocol::SourceId, Box<str>)>,
 }
 
 impl Default for Core {
@@ -64,6 +66,7 @@ impl Core {
             snapshot: Vec::new(),
             changed: Vec::new(),
             sun: crate::sun::SunTracker::new(),
+            source_names: Vec::new(),
         }
     }
 
@@ -74,6 +77,11 @@ impl Core {
         if let Some(s) = self.sun.update(unix_ms) {
             out.push(ServerMsg::Sun(s));
         }
+    }
+
+    /// Names the extra sources (P7.8.2) for the picker list.
+    pub fn set_source_names(&mut self, names: Vec<(floorlight_protocol::SourceId, Box<str>)>) {
+        self.source_names = names;
     }
 
     /// The sun the clients were last told about.
@@ -110,6 +118,12 @@ impl Core {
                     self.snapshot.push((id.clone(), state.clone()));
                 }
             }
+            // other sources keep their entities (P7.8.2)
+            for (_, id, state) in self.cache.iter() {
+                if id.source != floorlight_protocol::SourceId::default() {
+                    self.snapshot.push((id.clone(), state.clone()));
+                }
+            }
             self.changed.clear();
             self.cache.replace_all(&self.snapshot, &mut self.changed);
             out.push(ServerMsg::Snapshot {
@@ -136,6 +150,74 @@ impl Core {
                 id: *id,
                 outcome: outcome.clone(),
             });
+        }
+    }
+
+    /// Applies what another upstream source produced (a second HA instance or a poll data
+    /// source; P7.8.2). Only `source`'s entities change. A complete snapshot becomes a
+    /// delta (adds plus removes of that source's vanished entities), so clients never drop
+    /// the other sources' entities. Command results are forwarded as they are.
+    pub fn on_source(
+        &mut self,
+        source: floorlight_protocol::SourceId,
+        diffs: &[EntityDiff],
+        snapshot_complete: bool,
+        results: &[(CommandId, CommandOutcome)],
+        out: &mut Vec<ServerMsg>,
+    ) {
+        let mut applied: Vec<EntityDiff> = Vec::new();
+        if snapshot_complete {
+            let gone: Vec<floorlight_protocol::EntityRef> = self
+                .cache
+                .iter()
+                .filter(|(_, id, _)| id.source == source)
+                .filter(|(_, id, _)| !diffs.iter().any(|d| d.id() == *id))
+                .map(|(_, id, _)| id.clone())
+                .collect();
+            for id in gone {
+                let d = EntityDiff::Remove { id };
+                if self.cache.apply(&d).is_some() {
+                    applied.push(d);
+                }
+            }
+        }
+        for d in diffs.iter().filter(|d| d.id().source == source) {
+            if self.cache.apply(d).is_some() {
+                applied.push(d.clone());
+            }
+        }
+        if !applied.is_empty() {
+            out.push(ServerMsg::EntityDelta(applied));
+        }
+        for (id, outcome) in results {
+            out.push(ServerMsg::CommandResult {
+                id: *id,
+                outcome: outcome.clone(),
+            });
+        }
+    }
+
+    /// Marks every entity of `source` unavailable (an extra HA instance lost its
+    /// connection; review I2). Its next snapshot restores them. Sends only real changes.
+    pub fn mark_unavailable(
+        &mut self,
+        source: floorlight_protocol::SourceId,
+        out: &mut Vec<ServerMsg>,
+    ) {
+        let diffs: Vec<EntityDiff> = self
+            .cache
+            .iter()
+            .filter(|(_, id, s)| id.source == source && &*s.state != "unavailable")
+            .map(|(_, id, s)| EntityDiff::Add {
+                id: id.clone(),
+                state: floorlight_protocol::EntityState {
+                    state: "unavailable".into(),
+                    ..s.clone()
+                },
+            })
+            .collect();
+        if !diffs.is_empty() {
+            self.on_source(source, &diffs, false, &[], out);
         }
     }
 
@@ -190,6 +272,7 @@ impl Core {
             | ClientMsg::ImportBundle { .. }
             | ClientMsg::ListBackups
             | ClientMsg::RestoreBackup { .. }
+            | ClientMsg::SelectHouse { .. }
             | ClientMsg::HaLogin { .. }
             | ClientMsg::HaLoginMfa { .. }
             | ClientMsg::HaLoginCancel => {
@@ -209,7 +292,29 @@ impl Core {
         out: &mut Vec<ServerMsg>,
     ) {
         let (source, entities) = match result {
-            Ok(list) => (ListSource::Registry, list),
+            Ok(mut list) => {
+                // the other sources' entities, named by their source (review I1)
+                for (_, id, s) in self.cache.iter() {
+                    if id.source == floorlight_protocol::SourceId::default() {
+                        continue;
+                    }
+                    let device = self
+                        .source_names
+                        .iter()
+                        .find(|(sid, _)| *sid == id.source)
+                        .map(|(_, n)| n.clone());
+                    list.push(EntityInfo {
+                        id: id.clone(),
+                        name: match attr(&s.attributes, "friendly_name") {
+                            Some(AttrValue::Str(n)) => n.clone(),
+                            _ => id.id.as_str().into(),
+                        },
+                        device,
+                        device_id: None,
+                    });
+                }
+                (ListSource::Registry, list)
+            }
             Err(code) => {
                 tracing::info!(%code, "entity registry not available; using the state list");
                 let list = self

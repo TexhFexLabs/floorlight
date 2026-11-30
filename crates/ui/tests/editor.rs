@@ -308,3 +308,30 @@ fn station_form_binds_a_device() {
     form.move_up(1);
     assert_eq!(form.shown[0].id.as_str(), "sensor.temp");
 }
+
+/// P7.3.2: the room form binds an occupancy sensor (binary sensors only).
+#[test]
+fn room_form_binds_an_occupancy_sensor() {
+    use floorlight_house::edit::EntityTarget;
+    use floorlight_ui::editor::picker::{Target, accepts};
+    let mut h = house();
+    let mut e = Editor::new(&h, VP);
+    let px = e.plan.floor_to_screen(Vec2::new(2.5, 2.0), VP);
+    e.double_click_room(&h, px, VP);
+    e.choose_occupancy();
+    let p = e.picker.as_ref().expect("the picker");
+    assert_eq!(p.assign, EntityTarget::RoomOccupancy("r1".into()));
+    assert_eq!(p.target, Target::Occupancy);
+    let ok = accepts(&p.target);
+    assert!(ok("binary_sensor") && !ok("sensor"));
+    let set = EditCommand::SetEntity {
+        floor: FloorId::from("eg"),
+        target: EntityTarget::RoomOccupancy("r1".into()),
+        entity: Some(floorlight_house::Entity("binary_sensor.fp2_living".into())),
+    };
+    assert!(e.apply(&mut h, set).is_some());
+    assert_eq!(
+        h.floors[0].rooms[0].occupancy,
+        Some(floorlight_house::Entity("binary_sensor.fp2_living".into()))
+    );
+}

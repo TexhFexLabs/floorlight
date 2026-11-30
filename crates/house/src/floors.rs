@@ -1,4 +1,5 @@
-//! Room floors, the shadow-only ceiling slab per floor, and the whole-house build.
+//! Room floors, the shadow-only ceiling slab and the roof per floor, and the whole-house
+//! build.
 
 use std::collections::BTreeMap;
 
@@ -8,6 +9,7 @@ use crate::edges::feature_edges_tagged;
 use crate::mesh::{Mesh, WallMesh};
 use crate::model::{Floor, FloorId, House};
 use crate::openings::{OpeningPivot, opening_pivots};
+use crate::roof::{ROOF_TAG, build_roof};
 use crate::walls::{EdgeKind, GeometryError, build_wall_mesh, footprints};
 
 /// Feature-edge angle for the outline pass.
@@ -20,6 +22,10 @@ pub struct FloorMeshes {
     /// The outer outline of the walls at ceiling height, facing down. Drawn only into the
     /// shadow map (sunlight enters only through windows; ADR 0013), never visible.
     pub ceiling_shadow_only: Mesh,
+    /// The roof (P7.6.1), tagged [`crate::roof::ROOF_TAG`]; empty without one.
+    pub roof: Mesh,
+    /// The roof's feature edges.
+    pub roof_edges: Vec<[Vec3; 2]>,
 }
 
 /// Everything the renderer needs for one floor.
@@ -30,7 +36,8 @@ pub struct FloorGeometry {
     pub meshes: FloorMeshes,
     /// Line segments for the outline pass (walls and floors).
     pub edges: Vec<[Vec3; 2]>,
-    /// The wall index of each edge (`u32::MAX` for floor outlines).
+    /// The wall index of each edge (`u32::MAX` for floor outlines, `ROOF_TAG` for the
+    /// roof).
     pub edge_tags: Vec<u32>,
 }
 
@@ -95,12 +102,15 @@ pub fn build_floor_meshes(floor: &Floor) -> Result<FloorMeshes, GeometryError> {
             .collect();
         out.floor.polygon(&pts, floor.elevation, true, u32::MAX);
     }
-    for ring in outline_loops(floor)? {
-        if signed_area(&ring) > 0.0 {
-            out.ceiling_shadow_only
-                .polygon(&ring, floor.elevation + floor.height, false, u32::MAX);
-        }
+    let mut outer = outline_loops(floor)?;
+    outer.retain(|ring| signed_area(ring) > 0.0);
+    for ring in &outer {
+        out.ceiling_shadow_only
+            .polygon(ring, floor.elevation + floor.height, false, u32::MAX);
     }
+    let roof = build_roof(floor, &outer, EDGE_ANGLE_DEG);
+    out.roof = roof.mesh;
+    out.roof_edges = roof.edges;
     Ok(out)
 }
 
@@ -117,6 +127,10 @@ pub fn build_floor_geometry(
     for (e, _) in feature_edges_tagged(&meshes.floor, EDGE_ANGLE_DEG) {
         edges.push(e);
         edge_tags.push(u32::MAX);
+    }
+    for &e in &meshes.roof_edges {
+        edges.push(e);
+        edge_tags.push(ROOF_TAG);
     }
     let pivots = opening_pivots(f)?;
     Ok((

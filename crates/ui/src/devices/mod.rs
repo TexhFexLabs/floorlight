@@ -8,16 +8,26 @@ use floorlight_protocol::{Command, EntityRef, EntityState};
 
 use crate::I18n;
 
+mod climate;
 mod contact;
+mod cover;
+mod fan;
 mod generic;
 mod light;
+mod lock;
 pub mod media;
 mod switch;
+mod trigger;
 
+pub use climate::{Climate, climate_mode_command, climate_temperature_command};
 pub use contact::{Contact, OPENING_CLASSES};
+pub use cover::{Cover, cover_command, cover_position_command};
+pub use fan::{Fan, fan_percentage_command};
 pub use generic::{Generic, OnOff};
 pub use light::{Light, LightChange, LightControls, light_command, light_controls};
+pub use lock::{Lock, lock_command};
 pub use switch::Switch;
+pub use trigger::{TRIGGER_DOMAINS, Trigger, trigger_command};
 
 /// What a detail panel gets to draw.
 pub struct PanelCtx<'a> {
@@ -51,6 +61,15 @@ pub trait DeviceKind: Send + Sync {
     fn requires_confirmation(&self, _state: &EntityState) -> bool {
         false
     }
+    /// The Fluent key naming what a tap does now (`"lock-unlock"`), for the confirmation
+    /// prompt.
+    fn tap_label(&self, _state: &EntityState) -> Option<&'static str> {
+        None
+    }
+    /// A tap opens the detail panel instead of acting (thermostats; P7.1.2).
+    fn tap_opens_panel(&self) -> bool {
+        false
+    }
     /// The detail panel; returns the commands its controls produced.
     fn panel(&self, ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) -> Vec<Command>;
 }
@@ -70,7 +89,7 @@ impl DeviceRegistry {
         }
     }
 
-    /// The built-in kinds: `light`, `switch`, `contact`, `onoff`, then `generic` as the
+    /// The built-in kinds: `light`, `switch`, `contact`, `media`, `cover`, …, `onoff`, then `generic` as the
     /// fallback. `contact` comes before `onoff` because contacts report `on`/`off` too.
     pub fn builtin() -> Self {
         let mut reg = Self::empty();
@@ -78,6 +97,11 @@ impl DeviceRegistry {
         reg.register(Box::new(Switch));
         reg.register(Box::new(Contact));
         reg.register(Box::new(media::Media));
+        reg.register(Box::new(Cover));
+        reg.register(Box::new(Climate));
+        reg.register(Box::new(Fan));
+        reg.register(Box::new(Lock));
+        reg.register(Box::new(Trigger));
         reg.register(Box::new(OnOff));
         reg
     }

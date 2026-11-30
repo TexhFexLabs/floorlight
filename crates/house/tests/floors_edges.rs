@@ -49,9 +49,11 @@ fn l_floor() -> Floor {
             name: "L".into(),
             boundary: ids.iter().map(|i| NodeId::from(*i)).collect(),
             climate: None,
+            occupancy: None,
         }],
         objects: vec![],
         measurements: vec![],
+        roof: None,
     }
 }
 
@@ -219,6 +221,7 @@ fn window_reveal_edges_do_not_run_floor_to_ceiling() {
         rooms: vec![],
         objects: vec![],
         measurements: vec![],
+        roof: None,
     };
     let wm = build_wall_mesh(&f).unwrap();
     let edges = feature_edges(&wm.mesh, 30.0);

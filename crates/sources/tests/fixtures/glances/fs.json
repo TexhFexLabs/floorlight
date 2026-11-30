@@ -1,0 +1,5 @@
+[
+  {"device_name": "/dev/mmcblk0p2", "fs_type": "ext4", "mnt_point": "/", "size": 62268981248, "used": 14570340352, "free": 44507099136, "percent": 24.7, "key": "mnt_point"},
+  {"device_name": "/dev/sda1", "fs_type": "ext4", "mnt_point": "/srv/Media Data", "size": 1967317549056, "used": 1180390529433, "free": 686926979072, "percent": 63.2, "key": "mnt_point"},
+  {"device_name": "/dev/mmcblk0p1", "fs_type": "vfat", "mnt_point": "/boot/firmware", "size": 535805952, "used": 66060288, "free": 469745664, "percent": 12.3, "key": "mnt_point"}
+]

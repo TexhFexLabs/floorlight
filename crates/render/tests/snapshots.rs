@@ -677,3 +677,68 @@ fn themes_dark_and_light() {
         check(name, &gpu, &img);
     }
 }
+
+/// P7.6.1: the minimal house under a gable roof; with the roof slot hidden (cutaway, walls
+/// low, exploded) the picture is the roof-less house again.
+#[test]
+fn gable_roof() {
+    use floorlight_render::slots::SlotState;
+    let mut house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+    house.floors[0].roof = Some(floorlight_house::Roof {
+        kind: floorlight_house::RoofKind::Gable {
+            ridge_deg: 0.0,
+            pitch_deg: 35.0,
+        },
+        overhang: 0.4,
+    });
+    let geo = build_geometry(&house).unwrap();
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    r.set_house(&gpu, &geo, &object_instances(&house, &palette));
+    let (min, max) = geo
+        .floors
+        .iter()
+        .flat_map(|f| {
+            f.walls
+                .mesh
+                .positions
+                .iter()
+                .chain(&f.meshes.roof.positions)
+        })
+        .fold(
+            (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+            |(lo, hi), p| (lo.min(Vec3::from(*p)), hi.max(Vec3::from(*p))),
+        );
+    let camera = iso_camera(min, max, SIZE);
+    let roofed = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    sanity(&roofed);
+    check("gable_roof", &gpu, &roofed);
+    let roof = r.slot_layout().roof_slot(0);
+    r.set_slot_states(
+        &gpu,
+        &[(
+            roof,
+            SlotState {
+                visible: 0.0,
+                ..SlotState::NORMAL
+            },
+        )],
+    );
+    let open = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    // the roof hides the room: hiding it changes a good share of the picture
+    let changed = roofed
+        .pixels()
+        .zip(open.pixels())
+        .filter(|(a, b)| a != b)
+        .count();
+    let share = changed as f64 / f64::from(SIZE.0 * SIZE.1);
+    assert!(share > 0.02, "hiding the roof changed {share}");
+    // and the result matches the same house without a roof
+    house.floors[0].roof = None;
+    let plain_geo = build_geometry(&house).unwrap();
+    r.set_house(&gpu, &plain_geo, &object_instances(&house, &palette));
+    let plain = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    let c = compare(&plain, &open);
+    assert!(c.passes(), "{} of {} pixels differ", c.differing, c.total);
+}

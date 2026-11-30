@@ -167,6 +167,7 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
                     node(c, r + 1),
                 ],
                 climate: None,
+                occupancy: None,
             });
         }
     }
@@ -202,6 +203,7 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
             station: None,
             server: None,
             fov: None,
+            targets: Vec::new(),
         });
         n.lamp += 1;
     }
@@ -221,6 +223,7 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
             station: None,
             server: None,
             fov: None,
+            targets: Vec::new(),
         });
         n.sensor += 1;
     }
@@ -240,6 +243,7 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
             station: None,
             server: None,
             fov: None,
+            targets: Vec::new(),
         });
         n.appliance += 1;
     }
@@ -264,6 +268,7 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
             station: None,
             server: None,
             fov: None,
+            targets: Vec::new(),
         });
         n.furniture += 1;
     }
@@ -278,6 +283,7 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
         rooms,
         objects,
         measurements: Vec::new(),
+        roof: None,
     }
 }
 
@@ -322,6 +328,7 @@ pub fn bench_house(seed: u64) -> House {
         units: Units::Metric,
         floors: vec![eg, og],
         views,
+        triggers: Vec::new(),
     }
 }
 

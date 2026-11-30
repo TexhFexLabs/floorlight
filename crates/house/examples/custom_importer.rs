@@ -65,8 +65,10 @@ impl Importer for LineWalls {
                 rooms: Vec::new(),
                 objects: Vec::new(),
                 measurements: Vec::new(),
+                roof: None,
             }],
             views: Vec::new(),
+            triggers: Vec::new(),
         };
         validate(&house).map_err(ImportError::Invalid)?;
         Ok(Import { house, report })

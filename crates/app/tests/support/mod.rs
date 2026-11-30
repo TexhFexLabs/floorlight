@@ -85,8 +85,24 @@ pub fn start(mock: &MockHaHandle, with_ui: bool) -> TestHub {
     start_with_ha(&mock.url, mock.token(), with_ui)
 }
 
+/// Like [`start`], with `hub.toml` settings and a `credentials.toml` text (P7.8.2).
+#[allow(dead_code)]
+pub fn start_with_config(mock: &MockHaHandle, hub: HubConfig, credentials: &str) -> TestHub {
+    start_inner(&mock.url, mock.token(), false, hub, credentials)
+}
+
 /// Like [`start`], with any Home Assistant URL (for example one that never answers).
 pub fn start_with_ha(ha_url: &str, ha_token: &str, with_ui: bool) -> TestHub {
+    start_inner(ha_url, ha_token, with_ui, HubConfig::default(), "")
+}
+
+fn start_inner(
+    ha_url: &str,
+    ha_token: &str,
+    with_ui: bool,
+    hub: HubConfig,
+    credentials: &str,
+) -> TestHub {
     let dir = temp_dir("hub");
     let mut registry = Registry::open(dir.join("hub").join("devices.toml")).unwrap();
     let codes = [Role::Viewer, Role::Controller, Role::Admin].map(|r| registry.issue(r, now_ms()));
@@ -94,6 +110,9 @@ pub fn start_with_ha(ha_url: &str, ha_token: &str, with_ui: bool) -> TestHub {
     let addr = listener.local_addr().unwrap().to_string();
     let house_file = dir.join("home.ron");
     std::fs::write(&house_file, MINIMAL).unwrap();
+    if !credentials.is_empty() {
+        std::fs::write(dir.join("credentials.toml"), credentials).unwrap();
+    }
     let (io, local) = spawn(
         &dir,
         &house_file,
@@ -102,6 +121,7 @@ pub fn start_with_ha(ha_url: &str, ha_token: &str, with_ui: bool) -> TestHub {
         listener,
         registry,
         with_ui,
+        hub,
     );
     let fingerprint = HubCert::load_or_create(&dir.join("hub"))
         .unwrap()
@@ -134,6 +154,7 @@ pub fn start_with_ha(ha_url: &str, ha_token: &str, with_ui: bool) -> TestHub {
 }
 
 /// The hub's I/O thread on `listener`, with TLS from `dir/hub`.
+#[allow(clippy::too_many_arguments)]
 fn spawn(
     dir: &std::path::Path,
     house_file: &std::path::Path,
@@ -142,6 +163,7 @@ fn spawn(
     listener: TcpListener,
     registry: Registry,
     with_ui: bool,
+    hub_config: HubConfig,
 ) -> (IoThread, Option<ClientEnd>) {
     let wake = IoWake::new();
     let (server, local) = if with_ui {
@@ -171,7 +193,7 @@ fn spawn(
             house: Some(house),
             settings: Some(HostFiles {
                 hub_toml: dir.join("hub.toml"),
-                hub: HubConfig::default(),
+                hub: hub_config,
                 credentials: dir.join("credentials.toml"),
             }),
         },
@@ -211,6 +233,7 @@ impl TestHub {
             listener,
             registry,
             false,
+            HubConfig::default(),
         );
         self.io = Some(io);
     }

@@ -6,6 +6,9 @@
 pub struct PresetBox {
     pub min: [f32; 3],
     pub max: [f32; 3],
+    /// `Body`, `Emitter` (lit by the device: lock pins, thermostat faces) or `Moving`
+    /// (blind slabs, fan blades; phase 7).
+    pub role: crate::parts::PartRole,
 }
 
 /// A multi-box preset.
@@ -18,7 +21,29 @@ pub struct Preset {
 }
 
 const fn b(min: [f32; 3], max: [f32; 3]) -> PresetBox {
-    PresetBox { min, max }
+    PresetBox {
+        min,
+        max,
+        role: crate::parts::PartRole::Body,
+    }
+}
+
+/// A part a cover or fan moves (P7.1.1, P7.1.2).
+const fn m(min: [f32; 3], max: [f32; 3]) -> PresetBox {
+    PresetBox {
+        min,
+        max,
+        role: crate::parts::PartRole::Moving,
+    }
+}
+
+/// A part the device lights (P7.1.2, P7.1.3).
+const fn e(min: [f32; 3], max: [f32; 3]) -> PresetBox {
+    PresetBox {
+        min,
+        max,
+        role: crate::parts::PartRole::Emitter,
+    }
 }
 
 /// Every preset, in library order.
@@ -99,6 +124,49 @@ pub const PRESETS: &[Preset] = &[
             b([-0.45, -0.5, 0.4], [0.45, -0.48, 0.41]),
             b([-0.45, -0.5, 0.6], [0.45, -0.48, 0.61]),
             b([-0.45, -0.5, 0.8], [0.45, -0.48, 0.81]),
+        ],
+    },
+    // phase 7 device presets
+    Preset {
+        id: "blind",
+        default_size: (1.2, 0.06, 1.4),
+        parts: &[
+            b([-0.5, -0.5, 0.94], [0.5, 0.5, 1.0]),
+            m([-0.48, -0.3, 0.0], [0.48, 0.3, 0.94]),
+        ],
+    },
+    Preset {
+        id: "garage_door",
+        default_size: (2.5, 0.08, 2.1),
+        parts: &[
+            b([-0.5, -0.5, 0.96], [0.5, 0.5, 1.0]),
+            m([-0.5, -0.4, 0.0], [0.5, 0.4, 0.96]),
+        ],
+    },
+    Preset {
+        id: "fan",
+        default_size: (1.0, 1.0, 0.4),
+        parts: &[
+            b([-0.03, -0.03, 0.4], [0.03, 0.03, 1.0]),
+            b([-0.1, -0.1, 0.2], [0.1, 0.1, 0.4]),
+            m([-0.5, -0.06, 0.25], [0.5, 0.06, 0.3]),
+            m([-0.06, -0.5, 0.25], [0.06, 0.5, 0.3]),
+        ],
+    },
+    Preset {
+        id: "lock",
+        default_size: (0.08, 0.05, 0.16),
+        parts: &[
+            b([-0.5, -0.5, 0.0], [0.5, 0.5, 0.7]),
+            e([-0.25, -0.5, 0.72], [0.25, 0.5, 1.0]),
+        ],
+    },
+    Preset {
+        id: "thermostat",
+        default_size: (0.12, 0.03, 0.12),
+        parts: &[
+            b([-0.5, -0.5, 0.0], [0.5, 0.5, 1.0]),
+            e([-0.4, -0.5, 0.2], [0.4, -0.3, 0.8]),
         ],
     },
 ];

@@ -1,0 +1,17 @@
+{
+  "config": {"slug": "home", "title": "Home", "description": null, "icon": "/icon.svg", "theme": "auto", "published": true, "showTags": false, "customCSS": "", "footerText": null, "showPoweredBy": true, "googleAnalyticsId": null, "showCertificateExpiry": false, "autoRefreshInterval": 300},
+  "incident": null,
+  "publicGroupList": [
+    {"id": 1, "name": "Services", "weight": 1, "monitorList": [
+      {"id": 1, "name": "Home Assistant", "sendUrl": 0, "type": "http"},
+      {"id": 2, "name": "Zigbee2MQTT", "sendUrl": 0, "type": "http"},
+      {"id": 3, "name": "NAS (SMB)", "sendUrl": 0, "type": "port"},
+      {"id": 4, "name": "Backup Job", "sendUrl": 0, "type": "push"}
+    ]},
+    {"id": 2, "name": "Network", "weight": 2, "monitorList": [
+      {"id": 5, "name": "Router", "sendUrl": 0, "type": "ping"},
+      {"id": 1, "name": "Home Assistant", "sendUrl": 0, "type": "http"}
+    ]}
+  ],
+  "maintenanceList": []
+}

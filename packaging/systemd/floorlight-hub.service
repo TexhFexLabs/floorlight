@@ -1,0 +1,46 @@
+# floorlight as a headless hub (talks to Home Assistant, serves native clients and
+# browsers on port 7420), see docs/guide/install.md and docs/guide/hub-and-web.md.
+# Create the user once (its home holds ~/.config/floorlight), install the unit to
+# /etc/systemd/system/ (the .deb puts it in /lib/systemd/system/), then:
+#   sudo useradd --create-home floorlight
+#   sudo systemctl enable --now floorlight-hub.service
+# The first start prints the admin pairing code: journalctl -u floorlight-hub
+[Unit]
+Description=floorlight hub
+Documentation=https://github.com/TexhFexLabs/floorlight/blob/main/docs/guide/hub-and-web.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=floorlight
+# a bare name: systemd finds /usr/bin (the .deb) or /usr/local/bin (a tarball install)
+ExecStart=floorlight --role hub
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+# Hardening: the hub needs the network and its own home directory, nothing else.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=-/home/floorlight
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

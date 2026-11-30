@@ -155,6 +155,12 @@ impl FloorView {
     }
 }
 
+/// Whether roofs show (P7.6.1): only with the user's toggle on and every wall high, so the
+/// cutaway, "all low" and the exploded view always let the user look in.
+pub fn roofs_shown(view: FloorView, chosen: WallMode, toggle: bool) -> bool {
+    toggle && view.wall_mode(chosen) == WallMode::AllHigh
+}
+
 /// How one floor is drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FloorVisual {
@@ -337,6 +343,16 @@ mod tests {
         assert_eq!(normal.wall_mode(WallMode::Auto), WallMode::Auto);
         assert_eq!(FloorView::Exploded.overlays(), OverlayFilter::ImportantOnly);
         assert_eq!(normal.overlays(), OverlayFilter::All);
+    }
+
+    #[test]
+    fn roofs_show_only_with_all_walls_high() {
+        let normal = FloorView::Normal { active: None };
+        assert!(roofs_shown(normal, WallMode::AllHigh, true));
+        assert!(!roofs_shown(normal, WallMode::AllHigh, false), "toggle off");
+        assert!(!roofs_shown(normal, WallMode::Auto, true), "cutaway");
+        assert!(!roofs_shown(normal, WallMode::AllLow, true));
+        assert!(!roofs_shown(FloorView::Exploded, WallMode::AllHigh, true));
     }
 
     /// Phase 2 review M4: on an L-shaped room the node centroid lies outside the room, so

@@ -77,6 +77,7 @@ fn house_with_server(server_id: &str) -> House {
         remote: None,
         station: None,
         server: Some(server_id.into()),
+        targets: vec![],
     });
     h
 }

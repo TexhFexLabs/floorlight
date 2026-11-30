@@ -1,0 +1,1 @@
+{"status":"success","data":{"resultType":"vector","result":[{"metric":{"instance":"server212:9100","job":"node"},"value":[1764496800.123,"0.4166666666666667"]}]}}

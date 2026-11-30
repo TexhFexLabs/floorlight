@@ -294,6 +294,7 @@ impl Builder {
             name,
             boundary,
             climate: None,
+            occupancy: None,
         });
     }
 
@@ -333,6 +334,7 @@ impl Builder {
             remote: None,
             station: None,
             server: None,
+            targets: Vec::new(),
         });
     }
 
@@ -425,6 +427,7 @@ fn from_home_xml_limited(text: &str, max_elements: usize) -> Result<Import, Impo
         rooms: Vec::new(),
         objects: Vec::new(),
         measurements: Vec::new(),
+        roof: None,
     };
     let mut b = Builder {
         floors: Vec::new(),
@@ -475,6 +478,7 @@ fn from_home_xml_limited(text: &str, max_elements: usize) -> Result<Import, Impo
         units: Units::Metric,
         floors: b.floors,
         views: Vec::new(),
+        triggers: Vec::new(),
     };
     validate(&house).map_err(ImportError::Invalid)?;
     let mut report = b.report;

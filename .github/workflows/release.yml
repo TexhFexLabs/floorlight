@@ -1,0 +1,101 @@
+name: Release
+
+# Release packages (P7.7.1/P7.7.2, ADR 0030): on a version tag, build the tarballs and
+# .debs for amd64 and arm64, the macOS arm64 tarball and floorlight.app, and upload them
+# to a DRAFT GitHub release. A maintainer reviews and publishes the draft by hand. Tags are pushed by maintainers only, so this never runs
+# for a fork's pull request.
+on:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # the hub must embed the web client in a release (crates/hub/build.rs)
+  FLOORLIGHT_REQUIRE_WEB: "1"
+
+jobs:
+  draft:
+    # forks have no business publishing this project's releases
+    if: github.repository == 'TexhFexLabs/floorlight'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Tag matches the workspace version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != v$version"; exit 1; }
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "floorlight $GITHUB_REF_NAME" --notes "See CHANGELOG.md."
+
+  linux:
+    needs: draft
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            cargo: cargo
+          - target: aarch64-unknown-linux-gnu
+            cargo: cross
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: rustup toolchain install
+      - name: Tools (wasm-bindgen CLI pinned to the crate, binaryen)
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends binaryen
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        with:
+          tool: cross,cargo-deb
+      - run: cargo xtask web-build
+      - name: Release build
+        env:
+          # cross runs the build in a container; hand the switch through
+          CROSS_BUILD_ENV_PASSTHROUGH: FLOORLIGHT_REQUIRE_WEB
+        run: ${{ matrix.cargo }} build --release --locked --target ${{ matrix.target }} -p floorlight-app --features web
+      - run: cargo xtask size-check target/${{ matrix.target }}/release/floorlight
+      - run: cargo xtask dist --target ${{ matrix.target }} --bin target/${{ matrix.target }}/release/floorlight
+      - run: cargo deb -p floorlight-app --no-build --no-strip --target ${{ matrix.target }} --output target/dist/
+      - name: Upload to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" target/dist/*.tar.gz target/dist/*.deb --clobber
+
+  macos:
+    needs: draft
+    # Apple Silicon. Not macos-14: GitHub retires pinned macOS images (see nightly.yml).
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: rustup toolchain install
+      - name: Tools (wasm-bindgen CLI pinned to the crate, binaryen)
+        run: |
+          brew install binaryen
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - run: cargo xtask web-build
+      - run: cargo build --release --locked --target aarch64-apple-darwin -p floorlight-app --features web
+      - run: cargo xtask size-check target/aarch64-apple-darwin/release/floorlight
+      - run: cargo xtask dist --target aarch64-apple-darwin --bin target/aarch64-apple-darwin/release/floorlight
+      # unsigned floorlight.app and its zip (P7.7.2)
+      - run: cargo xtask macos-app --bin target/aarch64-apple-darwin/release/floorlight
+      - name: Upload to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" target/dist/*.tar.gz target/dist/*.zip --clobber
