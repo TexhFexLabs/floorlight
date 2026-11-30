@@ -14,10 +14,12 @@ Continue the floorlight project. Talk to me in German. Goal: get as much planned
 
 ## 0. Load context
 Read CLAUDE.md, docs/SPEC.md, docs/plan/README.md and docs/plan/MASTER-PROMPT.md.
+While phase 8 (UI redesign) is open, also read docs/design/README.md (spec + preview log), docs/plan/details/phase-8-ui-redesign-steps.md and docs/dev/preview.md, and look at docs/design/ref/*.png.
 Then check the actual state:
 - git status, git fetch
 - local and remote branches `wp/*`
 - `gh pr list --state all --limit 30` and `gh pr checks` for every open PR
+- phase 8: `git log --oneline main..wp/8-redesign` (the branch has no PR until P8.R.2; its ☑ marks in docs/plan/README.md on that branch are the status)
 - comments on open PRs since their last commit
 - the section "Pending owner checkpoints" in docs/plan/README.md
 
@@ -49,6 +51,13 @@ C. PHASE NEEDS A STEP-LEVEL PLAN: the next phase has no step-level plan, or its 
      Show me a short German summary and ask for approval. This is a HARD STOP: wait for my answer.
      After I approve, mark the plan approved in docs/plan/README.md and continue the loop.
 
+P. PREVIEW DUE (phase 8): the next open to-do in the phase 8 order is a 👁 preview.
+   → Follow docs/dev/preview.md: build, deploy the hub + web client to the ZimaBoard and start the Mac app (demo and real house) from the same commit.
+     Send me a short German message: what changed, what runs where, the quality level, window screenshots.
+     Then ask 2–4 concrete questions with AskUserQuestion. Each option carries "E x/10" (your recommendation) and "A x/10" (effort), with the recommended option first.
+     This is a HARD WAIT: do nothing else until I answer.
+     Record my answers in docs/design/README.md §10, fix what I asked for (test-first where it is logic), then mark the preview ☑ and continue the loop.
+
 D. IMPLEMENT: otherwise.
    → Take the first work package that has open to-dos and whose dependencies are done or exist on a branch.
      Tell me in 2–3 lines what you are starting, then start without waiting.
@@ -60,6 +69,8 @@ D. IMPLEMENT: otherwise.
        - push
        - set the to-do to ☑ in docs/plan/README.md
      At the end of the work package: add a CHANGELOG entry and open the PR. Do NOT wait for CI; mode A picks up red CI in the next loop.
+     Phase 8 exception: everything goes onto the one branch `wp/8-redesign` (stacked on main). Push after every to-do, but open NO PR before P8.R.2 (no CI until then).
+     Before committing a visual to-do, run the app (`--demo`) and compare it with docs/design/ref/*.png and the mockup HTML yourself (window screenshots only).
 
 ## 2. Owner checkpoints (👤) do not stop you
 When a to-do has 👤:
@@ -83,6 +94,7 @@ Stop only when every remaining work package depends on an open question or check
 
 ## 4. Hard stops (end the session)
 - mode C waits for my plan approval;
+- mode P waits for my preview answer (if the session must end before I answer, end with the summary; the next session starts at mode P again);
 - nothing independent is left (see section 3);
 - the context has been auto-compacted once: finish the current to-do (commit and push), then end.
 
@@ -100,6 +112,7 @@ Stop only when every remaining work package depends on an open question or check
 | Red CI or your feedback is open | A | — |
 | A phase is fully implemented | B | disputed findings (asynchronously) |
 | The next phase has no step-level plan | C | approval in chat. This is the only real waiting point. |
+| A 👁 preview is next (phase 8) | P | look at the deployed app and answer in the chat. The session waits. |
 | Otherwise | D | 👤 checkpoints, asynchronously in the PR |
 
 **Your job:**

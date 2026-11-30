@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..700&family=Geist+Mono:wght@400..600&display=swap" rel="stylesheet">
+<script src="./theme.js"></script>
+<style>html,body{margin:0;height:100%;background:#050506}a{color:inherit}a:hover{color:var(--text)}</style>
+</helmet>
+<div style="height:100vh;min-height:620px;display:grid;grid-template-columns:64px minmax(0,1fr);grid-template-rows:56px minmax(0,1fr);background:var(--bg);color:var(--text);font-family:var(--font);overflow:hidden">
+  <div style="grid-row:1 / span 2;display:flex;min-height:0"><dc-import name="FL Sidebar" active="themes" hint-size="64px,100%" style="height:100%;width:64px"></dc-import></div>
+  <header style="display:flex;align-items:center;gap:10px;padding:0 20px;border-bottom:1px solid var(--line);background:var(--surface);font-size:14px">
+    <span style="font-weight:500">Unser Zuhause</span><span style="color:var(--faint)">/</span><span style="color:var(--dim)">Themes</span>
+  </header>
+  <main style="overflow-y:auto;padding:28px 28px 60px">
+    <div style="max-width:1320px;margin:0 auto;display:flex;flex-direction:column;gap:24px">
+      <div style="display:flex;align-items:flex-end;gap:20px;flex-wrap:wrap">
+        <div style="flex:1;min-width:300px">
+          <div style="font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:var(--dim)">6 Vorschläge · 5 dunkel, 1 hell</div>
+          <div style="font-size:36px;font-weight:300;letter-spacing:-0.02em;margin-top:8px">Themes</div>
+          <div style="font-size:13px;color:var(--dim);margin-top:10px;max-width:620px;line-height:1.55;text-wrap:pretty">Jedes Theme ist eine TOML-Datei im bestehenden Format von <span style="font-family:'Geist Mono',monospace;color:var(--text)">crates/app/themes/</span>. Die neun Pflichtfelder bleiben gleich; die optionalen Felder darunter erweitern <span style="font-family:'Geist Mono',monospace;color:var(--text)">ThemePalette</span> für das neue Design.</div>
+        </div>
+        <div style="font-size:12.5px;color:var(--dim)">Aktiv: <span style="color:var(--text)">{{ activeName }}</span></div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:18px">
+        <sc-for list="{{ themes }}" as="t" hint-placeholder-count="6">
+          <section style="border-radius:18px;background:var(--panel);border:1px solid {{ t.bd }};overflow:hidden;display:flex;flex-direction:column">
+            <div style="position:relative;height:210px;background:{{ t.c.bg }};border-bottom:1px solid var(--line);overflow:hidden">
+              <div style="position:absolute;left:0;top:0;bottom:0;width:30px;background:{{ t.c.surface }};border-right:1px solid {{ t.c.line }}"></div>
+              <div style="position:absolute;left:8px;top:10px;width:14px;height:14px;border-radius:4px;background:{{ t.c.accent }}"></div>
+              <div style="position:absolute;left:44px;top:16px;font-family:{{ t.c.font }};font-size:9px;letter-spacing:0.16em;color:{{ t.c.dim }}">ERDGESCHOSS</div>
+              <div style="position:absolute;left:44px;top:30px;font-family:{{ t.c.font }};font-size:20px;font-weight:300;color:{{ t.c.text }}">Unser Zuhause</div>
+              <svg viewBox="0 0 300 170" style="position:absolute;right:-6px;bottom:-14px;width:300px;height:170px">
+                <path d="M150 30L270 90L150 150L30 90Z" style="fill:{{ t.c.floor }};stroke:{{ t.c.line }}"></path>
+                <path d="M30 90L150 30L150 8L30 68Z" style="fill:{{ t.c.wall }};fill-opacity:0.16;stroke:{{ t.c.edge }};stroke-opacity:0.6"></path>
+                <path d="M150 30L270 90L270 68L150 8Z" style="fill:{{ t.c.wall }};fill-opacity:0.26;stroke:{{ t.c.edge }};stroke-opacity:0.6"></path>
+                <path d="M30 68L150 8L270 68" style="fill:none;stroke:{{ t.c.wall }};stroke-width:3"></path>
+                <path d="M150 30L150 150M90 60L210 120" style="stroke:{{ t.c.wall }};stroke-width:2;stroke-opacity:0.7"></path>
+                <path d="M95 82L125 67L145 77L115 92Z" style="fill:{{ t.c.block }};fill-opacity:0.55;stroke:{{ t.c.edge }};stroke-opacity:0.5"></path>
+                <ellipse cx="190" cy="92" rx="34" ry="17" style="fill:{{ t.c.glow }};fill-opacity:0.22"></ellipse>
+                <circle cx="190" cy="78" r="4.5" style="fill:{{ t.c.glow }}"></circle>
+              </svg>
+              <div style="position:absolute;left:44px;bottom:16px;width:128px;padding:9px 10px;border-radius:9px;background:{{ t.c.panel }};border:1px solid {{ t.c.line2 }}">
+                <div style="font-family:{{ t.c.font }};font-size:9.5px;color:{{ t.c.dim }}">Deckenlampe</div>
+                <div style="font-family:{{ t.c.font }};font-size:17px;font-weight:300;color:{{ t.c.text }};margin-top:2px">78 %</div>
+                <div style="height:4px;border-radius:2px;background:{{ t.c.line2 }};margin-top:6px"><div style="width:78%;height:100%;border-radius:2px;background:{{ t.c.accent }}"></div></div>
+              </div>
+              <div style="position:absolute;right:14px;top:14px;display:flex;gap:5px">
+                <span style="padding:3px 7px;border-radius:5px;font-family:{{ t.c.font }};font-size:9px;color:{{ t.c.ok }};border:1px solid {{ t.c.ok }}">OK</span>
+                <span style="padding:3px 7px;border-radius:5px;font-family:{{ t.c.font }};font-size:9px;color:{{ t.c.warn }};border:1px solid {{ t.c.warn }}">Warnung</span>
+                <span style="padding:3px 7px;border-radius:5px;font-family:{{ t.c.font }};font-size:9px;color:{{ t.c.alert }};border:1px solid {{ t.c.alert }}">Kritisch</span>
+              </div>
+            </div>
+            <div style="padding:16px 18px;display:flex;flex-direction:column;gap:14px;flex:1">
+              <div style="display:flex;align-items:center;gap:10px">
+                <div style="flex:1">
+                  <div style="font-size:16px">{{ t.name }}</div>
+                  <div style="font-size:12px;color:var(--dim);margin-top:3px">{{ t.desc }}</div>
+                </div>
+                <button onClick="{{ t.apply }}" style="height:34px;padding:0 14px;border-radius:9px;border:{{ t.btnBd }};background:{{ t.btnBg }};color:{{ t.btnColor }};font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap">{{ t.btn }}</button>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(9,1fr);gap:4px">
+                <sc-for list="{{ t.sw }}" as="s" hint-placeholder-count="9">
+                  <div title="{{ s.k }} {{ s.v }}" style="display:flex;flex-direction:column;gap:4px;min-width:0">
+                    <span style="height:26px;border-radius:6px;background:{{ s.v }};border:1px solid var(--line2)"></span>
+                    <span style="font-size:9.5px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ s.k }}</span>
+                  </div>
+                </sc-for>
+              </div>
+              <pre style="margin:0;padding:12px 14px;border-radius:10px;background:var(--bg);border:1px solid var(--line);font-family:'Geist Mono',monospace;font-size:11px;line-height:1.6;color:var(--dim);overflow-x:auto;white-space:pre">{{ t.toml }}</pre>
+            </div>
+          </section>
+        </sc-for>
+      </div>
+      <section style="border-radius:18px;background:var(--panel);border:1px solid var(--line);padding:22px 24px">
+        <div style="font-size:16px">Für die Umsetzung in egui</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px 28px;margin-top:16px">
+          <sc-for list="{{ notes }}" as="n" hint-placeholder-count="6">
+            <div>
+              <div style="font-size:11px;letter-spacing:0.14em;text-transform:uppercase;color:var(--faint)">{{ n.k }}</div>
+              <div style="font-size:13px;color:var(--dim);margin-top:8px;line-height:1.6;text-wrap:pretty">{{ n.v }}</div>
+            </div>
+          </sc-for>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  state = { active: 'obsidian' };
+  componentDidMount() {
+    this.on = (e) => this.setState({ active: e.detail });
+    window.addEventListener('fl-theme', this.on);
+    if (window.FLTheme) this.setState({ active: window.FLTheme.get() });
+  }
+  componentWillUnmount() { window.removeEventListener('fl-theme', this.on); }
+  renderVals() {
+    const T = (window.FLTheme && window.FLTheme.THEMES) || {};
+    const desc = {
+      obsidian: 'Tiefschwarz, weiße Akzente. Standard.', lime: 'Graphit mit Limettengrün, warm-organisch.',
+      terminal: 'Schwarz-grün, durchgehend Monospace.', ember: 'Warmes Schwarz mit Bernstein-Akzent.',
+      blueprint: 'Das bisherige Blueprint, entsättigt und dunkler.', paper: 'Helles Gegenstück für den Auto-Modus bei Tag.',
+    };
+    const req = [['background', 'bg'], ['wall', 'wall'], ['floor', 'floor'], ['block', 'block'], ['edge', 'edge'], ['accent', 'accent'], ['text', 'text'], ['panel', 'panel'], ['warn', 'warn']];
+    const opt = [['surface', 'surface'], ['card', 'card'], ['ok', 'ok'], ['alert', 'alert'], ['info', 'info'], ['glow', 'glow']];
+    const themes = Object.keys(T).map((k) => {
+      const t = T[k], on = k === this.state.active;
+      const toml = `name = "${t.name}"\ndark = ${t.dark}\n\n[colors]\n` + req.map(([a, b]) => `${a.padEnd(10)} = "${t[b]}"`).join('\n') +
+        `\n\n# optional (neu)\n` + opt.map(([a, b]) => `${a.padEnd(10)} = "${t[b]}"`).join('\n') + `\nfont       = "${k === 'terminal' ? 'mono' : 'sans'}"`;
+      return { name: t.name, desc: desc[k], c: t, toml, sw: req.map(([a, b]) => ({ k: a, v: t[b] })),
+        bd: on ? 'var(--accent)' : 'var(--line)', btn: on ? 'Aktiv' : 'Anwenden',
+        btnBg: on ? 'var(--accent)' : 'transparent', btnColor: on ? 'var(--on-accent)' : 'var(--text)', btnBd: on ? 'none' : '1px solid var(--line2)',
+        apply: () => window.FLTheme.set(k) };
+    });
+    const notes = [
+      { k: 'Tokens', v: 'style.rs::Tokens bekommt surface, card, ok, alert, info und glow direkt aus der Datei. Fehlt ein optionales Feld, bleibt die heutige Ableitung per mix() der Fallback, alte Theme-Dateien laufen weiter.' },
+      { k: 'Schrift', v: 'Geist (UI) und Geist Mono (Werte, IDs, Codes) als egui-FontDefinitions einbetten, beide SIL OFL. Das Terminal-Theme setzt font = "mono" und nutzt Geist Mono überall.' },
+      { k: 'Typo-Skala', v: '11 Eyebrow (Versalien, +0,16 em) · 12 klein · 13,5 Text · 15 Titel · 22 Abschnitt · 28–36 Display in Light 300. Große Zahlen immer Light.' },
+      { k: 'Flächen', v: 'Radien 8 / 10 / 14 / 16. Schwebende Overlays: panel mit 84 % Deckkraft über der Szene, 1 px Haarlinie (text mit 13 % Alpha), weicher Schatten. Kein Blur nötig, falls der Pi das nicht schafft.' },
+      { k: 'Status', v: 'Status nur als Punkt, Rahmen und Pille: Füllung 12 %, Rahmen 35 % der Statusfarbe. Text bleibt in voller Statusfarbe, damit der Kontrast auf panel über 4,5 : 1 liegt.' },
+      { k: 'Szene', v: 'Wände: Deckfläche wall voll, Seiten 14–22 %. Kanten edge mit 50–80 %. Licht: glow als radialer Verlauf auf dem Boden. Grundraster in line2, zum Rand ausgeblendet.' },
+    ];
+    return { themes, notes, activeName: (T[this.state.active] || {}).name || '' };
+  }
+}
+</script>
+</body>
+</html>

@@ -283,3 +283,15 @@ The web client is not changed here (whether paste works in the browser is checke
 Rejected: an own clipboard bridge per platform (three native APIs for what egui-winit already wraps).
 
 Same session, same cause class: the owner saw an empty box instead of ▶ on a media card. egui 0.37 ships the symbol fonts (NotoEmoji-Regular, emoji-icon-font, both already in `epaint_default_fonts`, addendum 4) only with its `monochrome_emoji_fonts` feature, which `floorlight-ui` now enables. No new crate. The web client's first load grows from 2.62 to 3.06 MiB gzip (budget 5 MiB), the native binary to 16.4 MiB (budget 40 MiB). Twelve symbols that even these fonts lack (→ ⇧ ⇪ ⌂ ⌫ ⏎ ⏯ ▲ ▼ ● ✎ ✕) were replaced by covered ones; `crates/ui/tests/glyphs.rs` checks every non-ASCII character in the UI's string literals and Fluent files against the fonts.
+
+## Addendum 19 (2026-11-30, phase 8 planning) [U]
+Owner decision with the redesign ([ADR 0040](0040-ui-design-system-on-egui.md)). **No new crate.** The redesign vendors two asset sets, which this addendum records like dependencies:
+
+| Asset | Used by | Why | Licence | Version |
+|---|---|---|---|---|
+| Geist and Geist Mono, static TTFs (Geist Light/Regular/Medium/SemiBold, Geist Mono Regular/Medium) | `floorlight-ui` (`include_bytes!`), the hub's `pair.html` (woff2) | the design's typography | SIL OFL 1.1 (`crates/ui/assets/fonts/OFL.txt`) | the latest tagged release of `vercel/geist-font` at P8.1.3, recorded in `crates/ui/assets/fonts/README.md` |
+| Lucide icons, SVG subset | `cargo xtask icons` → `crates/ui/src/ds/icons_gen.rs` | the design's stroke icons, drawn as vector paths | ISC (`crates/ui/assets/icons/LICENSE`) | the latest tagged release of `lucide-icons/lucide` at P8.1.4, recorded in `crates/ui/assets/icons/README.md` |
+
+Removed at the same time: egui's `default_fonts` and `monochrome_emoji_fonts` features in `floorlight-ui` (addendum 18's symbol fonts are no longer needed, because icons are vector paths). The xtask SVG converter is our own code (a small path-data parser); no `usvg`/`resvg`.
+
+Rejected: `egui_phosphor` and other icon-font crates (they couple to egui releases, and a font has a fixed stroke weight), and `resvg` + `tiny-skia` at runtime (new crates, a texture per size and colour).

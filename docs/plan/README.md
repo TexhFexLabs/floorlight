@@ -18,6 +18,7 @@
 |---|---|
 | **S / M / L** | Size: ≤ ½ day / ~1–2 days / ~3–5 days of agent work |
 | 👤 | The owner is needed: look, feel, a real device or account, or an action only the owner can take |
+| 👁 | Preview stop (phase 8): deploy, ask the owner in the chat and wait for the answer (master prompt mode P) |
 | 🧪 | Needs measurement on real hardware (ZimaBoard now; Pi and touch once they are available) |
 
 **Execution mode (owner decision):** one Claude session implements the to-dos itself, without a reviewer per task, and is tuned for throughput: 👤 checkpoints and questions are handled asynchronously through PRs, and the session does not wait for CI. After **each completed phase**, a fresh agent reviews the whole phase (mode B of the single prompt in MASTER-PROMPT.md). Findings are fixed before the next phase starts.
@@ -26,7 +27,9 @@
 
 **Owner decision 2026-11-30 (batched blocks and scope):** one PR per block instead of one per work package (see CLAUDE.md, Git workflow). Block 1 = WP6.5 without P6.5.3; block 2 = phase 7; block 3 = UI redesign; release 1.0.0 after block 3. Phase 7 step plan approved in advance. Deferred "with the iOS app, in a few weeks": WP7.2 RoomPlan, WP7.4 WiFi map, P7.8.3 mobile apps. P7.9.1 waits for a Pi. P7.8.1 waits for wgpu 31 on crates.io. P7.7.2 ships a macOS `.app` only, no Homebrew tap.
 
-**Approved step-level plans:** phase 1 (2026-11-28), phase 2 (2026-11-28), phase 3 (2026-11-29, Q1: option A), phase 4 (2026-11-29, Q1: A, Q2: A), phase 5 (2026-11-29, Q1–Q3: A), phase 6 incl. WP5.F (2026-11-29, approved in advance by the owner; decisions D1–D12 taken by Claude on the owner's delegation), phase 7 (2026-11-30, approved in advance by the owner; decisions D1–D17 in `details/phase-7-extras-steps.md`).
+**Owner decisions 2026-11-30 (UI redesign, block 3 = phase 8):** the redesign is planned as [phase 8](phase-8-ui-redesign.md) from the Claude Design export in [docs/design/](../design/README.md) (decisions U1–U20 there). One branch `wp/8-redesign`, no PR and no CI until P8.R.2; 👁 previews stop and ask the owner (mode P of the master prompt, deployment in [docs/dev/preview.md](../dev/preview.md)); targeted tests (ADR 0040); everything is required for 1.0.0, ordered by priority.
+
+**Approved step-level plans:** phase 1 (2026-11-28), phase 2 (2026-11-28), phase 3 (2026-11-29, Q1: option A), phase 4 (2026-11-29, Q1: A, Q2: A), phase 5 (2026-11-29, Q1–Q3: A), phase 6 incl. WP5.F (2026-11-29, approved in advance by the owner; decisions D1–D12 taken by Claude on the owner's delegation), phase 7 (2026-11-30, approved in advance by the owner; decisions D1–D17 in `details/phase-7-extras-steps.md`), phase 8 (2026-11-30, owner in the chat; decisions U1–U20 in `docs/design/README.md`, D1–D24 in `details/phase-8-ui-redesign-steps.md`).
 
 **Owner delegation (2026-11-28):** Claude decides open technical questions (choosing the recommended option and recording it in an ADR addendum or a superseding ADR) and merges PRs itself when CI is green and the stack is clean. The owner still runs the 👤 checkpoints.
 
@@ -237,3 +240,54 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P7.8.2 | Multiple HA instances (`SourceId` already exists) | M | |
 | ⏸ | P7.8.3 | Native mobile apps (iOS/Android via wgpu and winit), evaluated against the PWA | L | |
 | ⏸ | P7.9.1 | Pi hardware validation | M | 👤 🧪 |
+
+### [Phase 8 – UI redesign (block 3)](phase-8-ui-redesign.md)
+
+| ✓ | ID | To-do | Size | Flags |
+|---|---|---|---|---|
+| ☑ | P8.0.1 | Design references, ADRs and plan | S |  |
+| ☐ | P8.0.2 | Demo mode | M |  |
+| ☐ | P8.1.1 | Themes v2 | M |  |
+| ☐ | P8.1.2 | Tokens v2 | S |  |
+| ☐ | P8.1.3 | Fonts | M |  |
+| ☐ | P8.1.4 | Icons | M |  |
+| ☐ | P8.1.5 | Motion | S |  |
+| ☐ | P8.1.6 | Layout and density | S |  |
+| ☐ | P8.1.7 | Input components | L |  |
+| ☐ | P8.1.8 | Surface and data components | L |  |
+| ☐ | P8.1.9 | Component gallery | S |  |
+| ☐ | P8.1.10 | Preview 1: foundation | S | 👁 |
+| ☐ | P8.2.1 | Scene cache | M | 🧪 |
+| ☐ | P8.2.2 | Backdrop blur | M | 🧪 |
+| ☐ | P8.2.3 | Scene look v2 | M |  |
+| ☐ | P8.2.4 | 3D overlays v2 | M |  |
+| ☐ | P8.3.1 | Navigation and pages | L |  |
+| ☐ | P8.3.2 | 3D view chrome | M |  |
+| ☐ | P8.3.3 | Identity and HA info | S |  |
+| ☐ | P8.3.4 | Banners and HUD | S |  |
+| ☐ | P8.3.5 | Preview 2: shell and 3D | S | 👁 |
+| ☐ | P8.4.1 | Panel frame v2 | M |  |
+| ☐ | P8.4.2 | Device panels | M |  |
+| ☐ | P8.4.3 | Media panel | M |  |
+| ☐ | P8.4.4 | Floating card, station, server | S |  |
+| ☐ | P8.5.1 | Alerts | M |  |
+| ☐ | P8.5.2 | Notifications UI | S |  |
+| ☐ | P8.5.3 | Command palette | M |  |
+| ☐ | P8.6.1 | Glances extensions | S |  |
+| ☐ | P8.6.2 | Dashboard page v2 | L |  |
+| ☐ | P8.6.3 | Settings page v2 | L |  |
+| ☐ | P8.6.4 | List page | M |  |
+| ☐ | P8.6.5 | Pairing and first run | M |  |
+| ☐ | P8.6.6 | Preview 3: panels, alerts, search, pages | S | 👁 |
+| ☐ | P8.7.1 | Editor shell | L |  |
+| ☐ | P8.7.2 | Editor forms and touch input | M |  |
+| ☐ | P8.7.3 | Preview 4: editor | S | 👁 |
+| ☐ | P8.8.1 | Phone layout | M |  |
+| ☐ | P8.8.2 | Kiosk 800×480 and touch density | S |  |
+| ☐ | P8.8.3 | Motion pass | M |  |
+| ☐ | P8.8.4 | Theme audit | S |  |
+| ☐ | P8.8.5 | Strings, docs, screenshots | S |  |
+| ☐ | P8.8.6 | Performance verification | S | 🧪 |
+| ☐ | P8.8.7 | Preview 5: final | S | 👁 |
+| ☐ | P8.R.1 | Phase 8 review | M |  |
+| ☐ | P8.R.2 | PR, CI, merge (then P6.5.3) | S |  |

@@ -1,0 +1,332 @@
+# floorlight UI redesign – design specification
+
+> Status: approved by the owner on 2026-11-30 (decisions in the chat, recorded below as **[U]**). Calls Claude made on its own are marked **[C]**.
+> Plan: [phase 8](../plan/phase-8-ui-redesign.md) · Steps: [details](../plan/details/phase-8-ui-redesign-steps.md) · ADRs: [0040](../decisions/0040-ui-design-system-on-egui.md), [0041](../decisions/0041-themes-v2.md), [0042](../decisions/0042-scene-cache-and-backdrop-blur.md), [0043](../decisions/0043-alerts.md)
+
+## 1. Why
+
+The app is fast and complete, but it looks like a default egui demo:
+- stock egui widgets
+- the Ubuntu font
+- emoji and Unicode symbols as icons, which render as boxes on macOS
+
+The owner designed a new look in Claude Design: a black "mission control" style with glass panels, light-weight display type, hairlines and small status dots. The goal of phase 8 is that floorlight **looks exactly like that design**, on every platform (macOS, Debian/Linux, the web client, the kiosk), while keeping every performance budget and every existing feature.
+
+**Success:**
+- The owner puts a screenshot next to the reference PNG and sees the same design.
+- Every feature of today's app is reachable and styled in the same language.
+- Animations are smooth: UI-only changes cost a blit plus egui, not a 3D frame.
+- Idle still draws 0 frames.
+
+**Anti-goals (a failure even if it works):**
+- a second UI stack (HTML/webview) next to egui
+- a budget silently loosened
+- a feature lost because the mockup did not show it
+- emoji or Unicode symbols used as icons anywhere
+- a look that differs between native and web
+
+## 2. Source material
+
+| Path | What |
+|---|---|
+| `mockups/*.dc.html` | The six Claude Design screens (HTML + inline JS). They render in a browser with internet access (React and Babel come from unpkg): serve the folder with any static server and open a file. `theme.js` holds the six theme palettes. |
+| `ref/*.png` | Renders of the mockups in the Obsidian theme (Chrome, 1440×900; `*-full.png` at 1440×2400; `3d-narrow.png` at 820×1180). **These are the visual reference for every preview.** |
+| `mockups/claude-design-sync.md` | Claude Design's own map from screens to repo files. |
+
+The owner's inspiration screenshots (third-party products) are **not** in the repo for copyright reasons. In short, they show:
+- a dark mission-control map with glass callouts and leader lines
+- floating cards with sparklines
+- a KPI row with dotted area charts
+
+The mockups already carry that language.
+
+### Screen map
+
+| Mockup | App page | Code today |
+|---|---|---|
+| Floorlight 3D | 3D view (stage, title block, tool column, segmented bar, markers, detail panel, floating info card) | `ui/src/app/shell.rs`, `ui/src/panel.rs`, `ui/src/devices/*`, `ui/src/overlay/*`, `ui/src/chrome.rs` |
+| Floorlight Dashboard | Dashboard page (server dashboards) | `ui/src/dashboard/*` |
+| Floorlight Einstellungen | Settings page (full page, not a window) | `ui/src/panels/settings.rs`, `hub_settings.rs`, `devices.rs` |
+| Floorlight Koppeln | Web pairing page, native pairing dialog, connection banners | `hub/web/pair.html`, `ui/src/panels/pairing.rs`, `ui/src/hud.rs` |
+| Floorlight Themes | Theme files + the theme gallery in Settings → Hub (the page itself is a design document, not an app screen) | `app/themes/*.toml`, `ui/src/style.rs`, `ui/src/app/theme.rs` |
+| FL Sidebar | Navigation rail | new |
+
+## 3. Decisions (owner, 2026-11-30)
+
+| # | Topic | Decision |
+|---|---|---|
+| U1 | UI technology | **egui stays**. Build a design system module `crates/ui/src/ds/` and rebuild every screen on it. No Iced, no Slint, no webview, no Vello (ADR 0040). |
+| U2 | Icons | **Vector paths from SVG**: `cargo xtask icons` converts vendored SVGs (Lucide subset, ISC, plus our own) into Rust polylines. egui strokes them. No emoji, no Unicode symbols, no icon font. |
+| U3 | Glass | **Scene cache + real backdrop blur at quality High**. At Low/Medium (and Pi/kiosk) glass panels are ~90 % opaque without blur (ADR 0042). |
+| U4 | Navigation | Rail with 3D, Dashboard, List, Editor (admin only), and at the bottom the theme popover, Settings and the connection dot. Pairing becomes the first-run screen plus Settings → Devices. The theme gallery moves to Settings → Hub. |
+| U5 | Phone and kiosk | Claude derives the layouts and the owner reviews them in a preview. |
+| U6 | Notifications | Own rules in the core: open doors/windows, dashboard thresholds, unavailable bound devices, low battery. A bell with a list; a click flies to the object (ADR 0043). |
+| U7 | Search | Full command palette (⌘K / Ctrl+K) over rooms, objects, entities, dashboards, settings pages and actions. |
+| U8 | 3D look | Design-near and cheap: new theme colours, a ground grid fading at the edge, premixed wall side faces with bright top faces, lamp drop lines and halos, glow in the theme's `glow` colour. No real transparency. |
+| U9 | Themes | Six new themes (Obsidian, Graphit Lime, Terminal, Ember, Blueprint Nacht, Papier); the defaults are Obsidian (dark) and Papier (light). Old "Blueprint dark/light" settings migrate to Blueprint Nacht and Papier. Old user theme files keep working (ADR 0041). |
+| U10 | Previews | **Stop and ask** at fixed milestones: build, start on the Mac, deploy hub + web to the ZimaBoard, tell the owner what to look at, wait for the answer. |
+| U11 | Tests | **Targeted**: TDD for logic. Existing UI tests are adapted, plus a few new flow tests. The look is verified in previews, not with per-widget pixel tests. |
+| U12 | Dashboard data | Extend the Glances source (network, load, uptime, CPU temperature, container uptime, system info). The server dashboard gets the design layout. |
+| U13 | Device identity | The header shows the device name (a client uses its pairing name; hub and standalone get a "Device name" setting that defaults to the hostname) and its role. |
+| U14 | Motion | Switchable: **Subtle** (default) / **Expressive**, plus **Reduced** (automatic at quality Low and when the setting asks for it). |
+| U15 | Object/device list | **Its own full page** (not a side panel). A row action jumps to the 3D view, flies to the object and opens its panel. |
+| U16 | Editor | **Re-arranged in the design style**: a tool rail on the left, an inspector panel on the right, a context bar on top. |
+| U17 | Repo | The mockup HTML and the rendered PNGs are committed. The inspiration images are not. |
+| U18 | Workflow | One big branch `wp/8-redesign` (block 3). Commit per to-do and push. **No PR and no CI until the very end**; then the phase review, one PR, one CI run, merge, then release 1.0.0 (P6.5.3). |
+| U19 | Preview data | **Real house and a demo mode.** `floorlight --demo` (also `--role hub --demo`) runs a built-in demo house that matches the mockup (ground floor with living room, kitchen, bedroom, bath and office; 9 lamps; TV; front door; homelab server). A demo source plays scripted HA entities and Glances metrics and pre-fills 24 h of history, so the side-by-side with `ref/*.png` works at once. Each preview shows the demo and the owner's real house through the ZimaBoard hub. The demo mode also produces the README screenshots. |
+| U20 | Scope | **Everything is required for 1.0.0, ordered by priority.** Core first (design system, shell, 3D, panels, pages, editor), extras later (Expressive motion, phone polish), so the owner can still cut at a preview. |
+
+## 4. Design system (`crates/ui/src/ds/`)
+
+### 4.1 Tokens
+
+These come from the theme file; [ADR 0041](../decisions/0041-themes-v2.md) has the derivation when a field is missing:
+- surfaces: `bg`, `surface`, `panel`, `card`
+- text: `text`, `dim`, `faint`
+- accent: `accent`, `on_accent`
+- status: `ok`, `warn`, `alert`, `info`
+- scene: `wall`, `floor`, `block`, `edge`, `glow`
+- lines and overlays: `line` (7 % text on dark, 8 % on light), `line2` (13 % / 15 %), `glass` (`panel` at 84–90 %), `shade` (the shadow colour)
+
+Colour mixing uses **OKLab** (`ds::color::mix_oklab`). It matches the mockup's `color-mix(in oklab, …)`.
+
+| Token | Value |
+|---|---|
+| Type scale (logical px) | eyebrow 11 (uppercase, +0.16 em tracking) · small 12 · body 13.5 · title 15 · section 22 · display 28 / 36 (Light 300) |
+| Radii | 6 (chips), 8 (buttons), 10 (inputs, tool buttons), 14 (sections, cards), 16 (panels), 18 (large cards), 999 (pills) |
+| Spacing | 4 · 8 · 12 · 16 · 20 · 24 · 28 |
+| Hairline | 1 px `line`; card border 1 px `line`; floating surfaces 1 px `line2` |
+| Shadow | floating panels: 0 30 80 `shade`; popovers: 0 24 60 `shade` (egui `Shadow`) |
+| Touch | mouse density: control height 30–36; touch density (kiosk, phone, touch input seen): minimum 44 × 44 for anything tappable |
+| Status pill | fill 12 %, border 35 % of the status colour, text in the full status colour |
+
+**Contrast rules (tested over all six themes)** [C]:
+- `text` ≥ 7:1 on `panel`
+- `dim` ≥ 4.5:1 on `panel` and `card`
+- `faint` ≥ 3:1 on `panel`, and only for non-essential text (hints, axis labels)
+
+The mockup's Obsidian `faint` (#5f5f68 on #111113, ≈ 2.9:1) is nudged up until it passes.
+
+### 4.2 Typography
+
+- Geist (Light 300, Regular 400, Medium 500, SemiBold 600) and Geist Mono (Regular 400, Medium 500), static TTFs under SIL OFL 1.1 in `crates/ui/assets/fonts/`, registered as named egui font families.
+- egui's default fonts and emoji fonts are removed (`default_fonts` and `monochrome_emoji_fonts` off).
+- Numbers that must line up (values, codes, IDs, entity ids, times in tables) use Geist Mono.
+- Big numbers are always Light.
+- The Terminal theme sets `font = "mono"`: every family maps to Geist Mono.
+- Text shadows do not exist in egui. Room labels get a soft halo (the label drawn in `bg` at 4–8 offsets with low alpha, then the label) [C].
+
+### 4.3 Icons
+
+- Sources: `crates/ui/assets/icons/*.svg`, 24×24, stroke-based. Lucide for the general set (ISC, the version recorded in `assets/icons/README.md`), plus our own: the floorlight cube logo and anything Lucide lacks.
+- `cargo xtask icons` flattens path/circle/rect/line/polyline/polygon/ellipse into polylines (arcs and Béziers flattened to 0.05 units). It writes `crates/ui/src/ds/icons_gen.rs` with an `Icon` enum and `const` point data.
+- `--check` mode fails when the generated file is stale; a unit test runs it.
+- Drawing: `ds::icon::paint(painter, Icon, rect, colour, stroke_width)` with round caps and joins (stroke 1.6 in the rail, 1.7–1.8 in buttons, 2.0–2.2 in marker discs).
+- **No emoji or Unicode symbol in any UI string.** A test scans `ui/src` and the `.ftl` files. Allowed: typographic characters Geist covers (· – … ° ² ₂ → ←).
+
+### 4.4 Motion
+
+| Mode | Behaviour |
+|---|---|
+| Subtle (default) | 120–220 ms, ease-out cubic. Panel slide (200), sheet (220), segmented pill slide (160), switch knob (150), hover fade (120), number count-up (300, values only on first show), card fade (160), camera fly-to (450, ease-in-out) |
+| Expressive | Like Subtle, plus a critically damped spring with a slight overshoot for panels and the pill, a staggered list entry (30 ms per row, at most 8 rows), and a warning glow pulse on alert markers (at most 3 pulses, then steady) |
+| Reduced | Fades only, at most 120 ms; camera cuts instead of flying. Automatic at quality Low; selectable in Settings |
+
+Hard rule: an animation requests repaints only while it moves. Idle after settling = 0 frames (tested).
+
+### 4.5 Layout
+
+| Breakpoint | Rule | Chrome |
+|---|---|---|
+| Desktop | width ≥ 1000 and height ≥ 560 | rail 64, header 56, detail panel 330 docked left (the stage shifts right) |
+| Compact | 600 ≤ width < 1000, or height < 560 (kiosk 800×480) | rail 56, header 48, no search field (search icon opens the palette), detail panel as a bottom sheet |
+| Phone | width < 600 | no rail: bottom tab bar (3D, Dashboard, List, Settings); compact header; panels as bottom sheets with half/full snap; settings as list → detail navigation |
+
+- `ds::layout::columns(available, min_width, gap)` replaces CSS `grid auto-fit`.
+- `ds::layout::row` lays out label/help on the left and the control on the right, and wraps the control under the label when it is narrow.
+- Density is Touch when the kiosk flag is set, the window is Phone, or the last pointer event was touch.
+
+### 4.6 Components
+
+Every component takes `&Tokens` (via `ds::tokens(ctx)`) and has a light and a dark look, a hover state (mouse only), a pressed state, a disabled state and a focus ring (keyboard).
+
+- **Inputs:**
+  - `Button` (primary/secondary/ghost/danger; icon + label; sizes S/M/L)
+  - `IconButton` (glass tool button 40, plain 28/44)
+  - `Segmented` (sliding pill; optional eyebrow heads and separators, as in the bottom bar)
+  - `Switch`
+  - `Slider` (styles: thin accent; thick gradient bar for brightness; gradient track with ring knob for colour temperature)
+  - `Stepper`
+  - `TextField` (plain, mono, password; OSK hook)
+  - `CodeInput` (six boxes, auto-advance)
+  - `Checkbox`
+  - `SwatchRow`
+- **Display:**
+  - `Chip`, `Pill` (status), `StatusDot` (with a ring)
+  - `Avatar` (initials)
+  - `Eyebrow`, `Display` (big light number with unit)
+  - `KeyValueGrid` (the info grid in Settings)
+- **Surfaces:**
+  - `Card`, `Section` (eyebrow title + rows with hairlines)
+  - `GlassPanel` (tint, optional blurred backdrop, shadow)
+  - `FloatingBar` (the bottom segmented bar)
+  - `Popover`/`Menu`, `Sheet` (bottom sheet)
+  - `Banner` (connection states), `Toast`, `DirtyBar` ("Unsaved changes – Discard / Save")
+  - `EmptyState`, `Skeleton`
+- **Data:**
+  - `Sparkline`
+  - `AreaChart` (mean line, min–max band, dotted area fill with a cached mesh, dashed threshold, end dot, mono axis labels)
+  - `CellBar` (the disk segments)
+  - `Table` (header hairline, mono numeric columns)
+  - `KpiTile` (tinted when warn/alert)
+- **Navigation:** `NavRail`, `TabBar` (phone), `Header` (breadcrumb, search field, chips, bell, identity), `SideNav` (settings), `CommandPalette`.
+
+A **component gallery** (`floorlight --gallery`, web `?gallery=1`) shows every component in every state, with a theme and motion switcher. It is the first preview and stays as a developer tool.
+
+## 5. Screens
+
+The mockups define the desktop look. Everything below that the mockups do not show is derived in the same language **[C]** and checked in a preview.
+
+### 5.1 Shell (all pages)
+
+- **Rail** (FL Sidebar): the logo tile (accent fill, cube icon), then 3D, Dashboard, List and Editor (admin; hidden in kiosk without the touch editor). At the bottom: the theme popover (swatches, name, Dark/Light, "Settings → Hub" link), Settings, and the connection dot (ok/warn/alert, with a tooltip). The active item has a card fill and a `line2` border.
+- **Header**:
+  - the breadcrumb "House ▾ / Page" (▾ opens the house picker from P7.6.3 for admins)
+  - the search field with ⌘K
+  - the "Home Assistant" chip with a status dot
+  - the bell with a count badge
+  - the identity block (initials avatar, device name, "Role · Hub role")
+
+### 5.2 3D view
+
+- **Title block** (top left): eyebrow "FLOOR · N ROOMS", the house name as display text, and a status line ("● Live · 4 of 9 lamps on · ● 2 notices, 1 warning").
+- **Tool column** (top right, 40-px glass buttons): zoom in, zoom out, north (camera to azimuth 0, animated), home view, walls (cycles Auto → High → Low), layers (a popover with markers All/Important/None, roof, exploded view, saved views, quality).
+- **Bottom bar** (FloatingBar): "FLOOR All EG OG… | HEATMAP Off Temperature Humidity CO₂ | WALLS Auto High Low". It wraps on narrow screens; on Phone it becomes a horizontally scrolling chip row.
+- **Status text** (bottom right, mono, faint): "Sun 14:32 · Azimuth 212° · Altitude 18°" and the interaction hint. Hidden on Compact/Phone.
+- **Markers**: lamps are a dot with a halo and a dashed drop line to the floor; the selected one gets an accent ring. Devices with a state get a pill callout on a leader line with an icon disc (status colour), name and sub line. Room labels are eyebrow caps with a value sub line. On collision a marker first tries the mirrored side, then hides (the overlay layout gains candidate positions).
+- **Detail panel**:
+  - header: kind icon, "Lamp 1 of 9", ◀ ▶ through the same kind on the visible floors in reading order, ✕
+  - title (28 Light), sub line (room · state), chips (entity id in mono, capabilities)
+  - the kind's controls
+  - "In the room · Room": the room's bound sensors with sparkline and value
+  - footer: "Changed 3 min ago" from `last_changed`, and the interaction hint
+  - placement: docked left with the stage shifted (Desktop); a bottom sheet (Compact/Phone)
+- **Floating info card** (top right, left of the tool column): opened by a marker callout (server, media, door) with title, sub, status pill, big value, sparkline, source and age, and actions ("Open dashboard" / "Hide").
+- **Kinds without a mockup** use the same blocks:
+  - cover: position slider + open/stop/close buttons
+  - climate: big setpoint + stepper, mode segmented, current temperature
+  - fan: switch + speed slider + presets
+  - lock: big state + a confirm button
+  - media: artwork card, transport, volume, source, Apple TV d-pad as a ring of IconButtons, Sonos group chips
+  - trigger: a run button
+  - generic sensor: the AreaChart
+  - station/HydroNode: KPI grid + alert pill
+
+### 5.3 Dashboard
+
+- **Header**: eyebrow "SERVER DASHBOARDS · N SERVERS", the server name as display text, the live line ("Live · every 15 s", source kind, alert), server tabs (segmented with a status dot), and a "Thresholds" button (opens the dashboard setup).
+- **KPI row**: CPU, RAM, temperature, load, uptime; tiles without data are hidden.
+- **Cards**:
+  - CPU 24 h AreaChart (band, mean, warning line)
+  - storage per mount (CellBar)
+  - the services table (status pill, CPU, RAM, uptime, 24 h sparkline)
+  - network rx/tx area charts
+  - footer "History in RAM · 1-min resolution · Source: …"
+- Generic (non-server) dashboards use the same tiles in a column grid.
+
+### 5.4 Settings
+
+A full page (not a window):
+- left SideNav: eyebrow, the device name as the title, groups "Local" and "Hub-wide · Admin" with icons and badges
+- content: title, hint, sections
+
+Forms use a **draft**: a DirtyBar with Discard/Save appears on change; leaving with a dirty draft asks first.
+
+| Tab | Content (mockup content + today's settings in the same style) |
+|---|---|
+| This device | Info grid (role, hub status, version, address). **Display**: language, quality, markers, room labels from, motion (new), default view. **Input & security**: on-screen keyboard, secrets (keyring). **Start**: start as, hub address (client), device name (new). **Kiosk**: back home after, dim after, dimmed brightness, screen off at night. **Touch editor**: PIN setup. |
+| Home Assistant | Status card (ok/warn/alert, URL, "HA 2026.11 · 214 entities"), login (URL, user, password, then an MFA step), access token card (stored on the hub), further HA instances (list with status, from P7.8.2), data sources (read-only list from `hub.toml` with status). |
+| Hub | Theme mode cards (Auto/Dark/Light), dark theme grid, light theme grid (cards with mini previews), import theme; port, web client; active house; notification thresholds (door/window minutes, battery %, unavailable minutes); link "Dashboards and thresholds →". |
+| Devices | Device rows (icon, name, last seen, role pill, inline revoke confirmation, "This device"); new code: role segmented, big mono code, expiry bar, fingerprint, QR. |
+| Backups | Rows (mono date, kind pill, size, inline restore confirmation), footer note. |
+| Backup file | Export card (secrets checkbox + warning), import card (drop zone, then the preview list with Apply/Cancel). |
+
+### 5.5 List (own page)
+
+- A header with search and tabs: Objects / Devices / Unplaced.
+- Groups by floor, then room (eyebrow headers with counts).
+- Rows: icon, name, room, state, value, sparkline, status dot, an inline switch for switchable kinds, and "Show in 3D".
+- Desktop shows a table, Phone shows cards.
+- In the editor the same page offers "Place" and "Assign" (P7.6.4 behaviour).
+
+### 5.6 Editor
+
+- **Context bar** (top): floor selector, view Plan / 3D / Wall, undo/redo, the wall thickness field (wall tool), Triggers, Dashboards, Import, Touch PIN, and Save with a dirty state.
+- **Tool rail** (left, inside the stage): Select, Wall, Door, Window, Object.
+- **Inspector** (right GlassPanel): the selection's properties (wall, opening, object, room form, station form, entity picker as a palette-style list).
+- **Plan view**: grid in `line`, walls in `wall`, dimensions in Geist Mono, gizmo handles in `accent`.
+
+### 5.7 Pairing and first run
+
+- **Web `pair.html`**: the mockup's left card (logo tile, title, hint with the `floorlight hub pair` command, six code boxes, device name, Pair button, error line). Geist is served as woff2 from the hub's web assets; a tiny inline script handles auto-advance, and the page still works without JS (a single input).
+- **Native pairing dialog**: the mockup's right card (fingerprint grid, code + name, Pair, spinner).
+- **First run** (no house and no HA): a welcome page with three paths (connect to a hub, connect Home Assistant, import a house).
+- **Connection banners**: the four mockup styles, top centre of the stage.
+
+### 5.8 Overlay chrome on other surfaces
+
+On-screen keyboard (keys as cards, accent for Enter, 44-px minimum), PIN pad, import dialog, debug HUD (mono, faint): restyled with the same components.
+
+## 6. Data and functions the design needs
+
+| Need | Where | Decision |
+|---|---|---|
+| Notifications | `core/src/alerts.rs` (sans-io), computed on the core host, synced as a new appended protocol message | ADR 0043 |
+| Search | `ui/src/search.rs`: an index rebuilt on house/replica revision changes; subsequence scoring, no dependency | U7 |
+| HA version, entity count | `ha` keeps `ha_version` from `auth_ok`; the core host sends `HaInfo { version, entity_count }` (appended to the status message) | [C] |
+| Device name and hub role | Clients: the hub sends the connecting device's own `DeviceInfo` in the welcome. Hub/standalone: `Settings.device_name` (default hostname) | U13 |
+| Panel prev/next | UI only: `AppState` lists objects of a kind on visible floors | [C] |
+| Camera buttons | `Camera::zoom_step`, `Camera::face_north` (animated with the existing tween) | [C] |
+| Glances | `network`, `load`, `uptime`, `sensors` (CPU temp), container uptime, `system`/`core` info | U12 |
+| "Changed 3 min ago" | `EntityState.last_changed` exists; the UI formats it relative to the current time | — |
+| Room sensor rows | History exists for bound sensor objects and room climate; rows only list those | [C] |
+
+The protocol stays at version 1 with appended fields and messages (no release yet), as in phase 7. Hub and clients are always deployed from the same commit during previews.
+
+## 7. Performance
+
+- **Scene cache** (ADR 0042): the 3D scene renders into a persistent texture only when it changed. A UI-only frame blits that texture and paints egui. Every budget in `budgets.toml` stays.
+- **New bench scenario** `ui-anim`: hover sweeps and a panel slide over a static scene. Budget: ZimaBoard `ui_frame_p95_ms = 8.3` (120 Hz capable), Pi 16.7 (unverified).
+- **Blur**: the chain (½, ¼, ⅛ downsample + upsample) is recomputed only when the scene changed, not per UI frame. Quality High only.
+- **Fonts and icons**: the web bundle must stay ≤ 5 MiB gzip (today 3.06). Removing egui's emoji fonts offsets the Geist files.
+- **Allocation**: unchanged rules (render, core and replica allocation-free per frame; egui may allocate but must not grow). The chart's dotted area mesh is cached per data revision.
+
+## 8. Previews
+
+Previews are stop-and-ask checkpoints (U10, flag 👁 in the plan). Each one:
+1. builds the release binary on the Mac and deploys hub + web client to the ZimaBoard from the **same commit** ([docs/dev/preview.md](../dev/preview.md));
+2. starts the Mac app twice: `--demo` (for the side-by-side with `ref/*.png`) and as a client of the ZimaBoard hub (real house);
+3. states the quality level: previews run at **High** on the Mac (real blur). One screenshot at Medium shows the opaque glass fallback, so the owner judges both;
+4. lists what to look at, with screenshots, and asks the owner. The session waits for the answer and builds the feedback in before it moves on.
+
+Known, accepted differences from the mockups:
+- egui text rendering is not Chrome's
+- the room-label shadow is a drawn halo
+- glass blurs only the 3D scene, never another panel under it
+- no blur below quality High
+
+## 9. What stays the builder's call
+
+- exact pixel values not in the mockups (derive from the tokens above)
+- icon choice per action (from Lucide)
+- the order of rows inside a settings section
+- the wording of new strings (German first, in the mockups' tone; English equivalent)
+
+Anything that changes behaviour, adds a dependency or contradicts an ADR goes to the owner (CLAUDE.md gates).
+
+## 10. Preview log
+
+Each 👁 preview appends the date, what was shown, the owner's answers and the resulting changes here.
+
+| Preview | Date | Owner feedback | Changes |
+|---|---|---|---|
