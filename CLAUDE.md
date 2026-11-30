@@ -21,6 +21,7 @@ A native Rust 3D smart-home dashboard for Home Assistant.
 
 ## Git workflow
 - `main` must always build. One branch per work package: `wp/<n.m>-<slug>`. The only exception is P1.1.1, the bootstrap commit to `main`.
+- **Batched blocks (owner decision, 2026-11-30):** from WP6.5 on, several work packages share one block branch and one PR, so CI runs once per block. Blocks: 1 = rest of phase 6 without the release (`wp/6.5-v1-prep`), 2 = all of phase 7 incl. its review fixes (`wp/7-extras`), 3 = the UI redesign. Release 1.0.0 (P6.5.3) comes after block 3. Commit per to-do as before.
 - Commit at the end of every to-do using Conventional Commits, e.g. `feat(render): add instanced block rendering`. The scope is the crate name without the `floorlight-` prefix.
 - Before **every** commit, run all three; commit only if everything passes:
   ```
@@ -28,7 +29,7 @@ A native Rust 3D smart-home dashboard for Home Assistant.
   cargo clippy --all-targets --all-features -- -D warnings
   cargo test --workspace
   ```
-- Push the branch after every to-do. When the work package is done, open a PR (template checklist, link the to-do IDs). Once CI is green, the agent merges it itself (owner delegation, 2026-11-28; stacks bottom-up, retarget to `main` first).
+- Push the branch after every to-do. When the work package (or batched block) is done, open a PR (template checklist, link the to-do IDs). Once CI is green, the agent merges it itself (owner delegation, 2026-11-28; stacks bottom-up, retarget to `main` first).
 - In the same PR, set the to-do status in `docs/plan/README.md` (☐ → ☑) and add a `CHANGELOG.md` entry under `[Unreleased]`.
 - **Never commit secrets**: no tokens, no `.env`, no real house files with private data. Example configs use placeholders only.
 

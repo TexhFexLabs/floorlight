@@ -1,0 +1,47 @@
+# Hub, clients and the web client
+
+A **hub** owns the HA connection and the house. Native clients and browsers connect to it on port 7420 (`--port` changes it).
+
+## Start a hub
+
+```sh
+floorlight --role hub          # headless, e.g. on a home server
+floorlight --role hub+app      # a hub that also shows the house (wall display)
+```
+
+On the first start the hub prints a one-time **admin** pairing code to its log. More codes:
+
+```sh
+floorlight hub pair --role viewer|controller|admin
+```
+
+or in the app: **Settings → Devices → issue a code**, which also shows a QR code for phones.
+
+| Role | May |
+|---|---|
+| viewer | look |
+| controller | look and switch |
+| admin | also edit the house and change settings |
+
+Codes are valid for 5 minutes. Devices can be listed and revoked in **Settings → Devices**.
+
+## Native clients
+
+```sh
+floorlight pair --connect server:7420 --code 123456 --name laptop
+floorlight --role client --connect server:7420
+```
+
+`pair` shows the hub's certificate fingerprint; compare it with the one in the hub's log or settings. The client pins that certificate, so native traffic is always encrypted.
+
+## Browsers and phones
+
+Open `http://<hub>:7420/` (or `https://` when the hub has TLS, see below). Enter the pairing code on the page, or scan the QR code from **Settings → Devices**: it opens the pairing page with the code filled in. On a phone you can add the page to the home screen (PWA, needs HTTPS).
+
+Without HTTPS, browsers disable WebGPU and PWA install; the web client then uses WebGL2 and still works, just slower. For full speed and for access from outside your home, put the hub behind Tailscale or a reverse proxy: [remote-access.md](remote-access.md). Never expose the hub directly to the internet.
+
+## Settings: hub-wide and per device
+
+| Hub-wide (`hub.toml`, admins only) | Per device (`config.toml` or the browser) |
+|---|---|
+| HA connection, houses, dashboards, themes, thresholds | role and hub address, language, quality, marker density, kiosk settings, start view |

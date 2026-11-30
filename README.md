@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/TexhFexLabs/floorlight/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TexhFexLabs/floorlight/actions/workflows/ci.yml)
 
-> ⚠️ **Early stage – not usable yet.** The specification and plan are done; implementation is starting.
+> ⚠️ **Early stage.** V1 features are complete and in owner testing; no release yet. Raspberry Pi performance is not verified on hardware.
 
 floorlight shows your home as an interactive **3D model** and controls it through **Home Assistant**.
 Orbit, pan and zoom the house with finger or mouse. Tap a lamp in the model and it switches – visible in the
@@ -18,11 +18,25 @@ everything house-specific lives in configuration and house files.
 
 | Area | State |
 |---|---|
+| Code | V1 features complete (phases 1–6); phase 7 extras next, then the 1.0.0 release |
 | Specification | [docs/SPEC.md](docs/SPEC.md) |
 | Decisions (ADRs) | [docs/decisions/](docs/decisions/README.md) |
 | Plan and progress | [docs/plan/README.md](docs/plan/README.md) |
-| Remote access (browsers, phones) | [docs/guide/remote-access.md](docs/guide/remote-access.md) |
-| Code | phase 1 in progress |
+| Performance | [docs/perf/v1.md](docs/perf/v1.md) |
+
+## Documentation
+
+| Guide | |
+|---|---|
+| [Install and first start](docs/guide/install.md) | build, roles, quick start per role, file locations |
+| [Your first house](docs/guide/first-house.md) | import from Sweet Home 3D or draw it in the editor |
+| [Connect Home Assistant](docs/guide/home-assistant.md) | sign in, tokens, what floorlight uses |
+| [Hub, clients and the web client](docs/guide/hub-and-web.md) | pairing, roles, phones |
+| [Remote access](docs/guide/remote-access.md) | Tailscale or a reverse proxy |
+| [Kiosk](docs/guide/kiosk.md) | wall display under cage |
+| [Backups](docs/guide/backups.md) | automatic backups, `.floorlight` files |
+| [Architecture](docs/architecture.md) | crates, data flow, threads, protocol |
+| [Extending](docs/dev/extending.md) | new device kinds, overlays, data sources, importers |
 
 Target platforms: Linux x86_64 and aarch64 (Raspberry Pi 5 target, Pi 4 minimum – not yet verified on hardware),
 macOS for development and testing, modern browsers via the hub.

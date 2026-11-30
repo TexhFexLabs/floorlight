@@ -3,6 +3,7 @@
 mod bench;
 mod budget;
 mod capture;
+mod doc_links;
 mod docker;
 mod gen_house;
 mod i18n;
@@ -22,6 +23,7 @@ fn main() -> ExitCode {
                  docker-test      run fmt, clippy and test in the Linux CI container (lavapipe)\n  \
                  gen-bench-house  write examples/houses/bench.ron (deterministic, seed 42)\n  \
                  web-build        [--dev]: the browser client in dist/\n  \
+                 doc-links        relative links in README.md and docs/ resolve\n  \
                  web-size-check   dist/size.json against the 5 MiB first-load budget\n  \
                  mock-ha          [--house <ron>]: a mock Home Assistant for manual tests (prints URL and token)\n  \
                  capture-ha       --out <file> [--entities <glob,…>] [--events <type,…>] [--minutes <n>]: redacted HA fixture (FLOORLIGHT_HA_URL)\n  \
@@ -62,6 +64,7 @@ fn main() -> ExitCode {
         Some("budget-check") => report(budget_check(args)),
         Some("size-check") => report(size_check(args)),
         Some("web-build") => report(web::web_build(&repo_root(), args)),
+        Some("doc-links") => report(doc_links::run(&repo_root())),
         Some("i18n-check") => report(i18n::run(&repo_root())),
         Some("web-size-check") => report(web::web_size_check(&repo_root())),
         Some("mock-ha") => report(mock_ha(args)),
