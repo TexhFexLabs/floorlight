@@ -700,7 +700,7 @@ impl Editor {
                 let label = if self.wall.typed.is_empty() {
                     format!("{:.2} m", a.distance(b))
                 } else {
-                    format!("{} m ↩", self.wall.typed)
+                    format!("{} m · Enter", self.wall.typed)
                 };
                 painter.text(
                     mid + egui::vec2(8.0, -8.0),

@@ -8,6 +8,7 @@ mod doc_links;
 mod docker;
 mod gen_house;
 mod i18n;
+mod icons;
 mod macos_app;
 mod web;
 
@@ -29,6 +30,7 @@ fn main() -> ExitCode {
                  dist             --target <triple> --bin <path>: release tarball in target/dist/\n  \
                  macos-app        --bin <path>: unsigned target/dist/floorlight.app and its zip\n  \
                  web-size-check   dist/size.json against the 5 MiB first-load budget\n  \
+                 icons            [--check]: crates/ui/assets/icons/*.svg into ds/icons_gen.rs\n  \
                  mock-ha          [--house <ron>]: a mock Home Assistant for manual tests (prints URL and token)\n  \
                  capture-ha       --out <file> [--entities <glob,…>] [--events <type,…>] [--minutes <n>]: redacted HA fixture (FLOORLIGHT_HA_URL)\n  \
                  help             show this message"
@@ -72,6 +74,7 @@ fn main() -> ExitCode {
         Some("macos-app") => report(macos_app::macos_app(&repo_root(), args)),
         Some("doc-links") => report(doc_links::run(&repo_root())),
         Some("i18n-check") => report(i18n::run(&repo_root())),
+        Some("icons") => report(icons::run(&repo_root(), args)),
         Some("web-size-check") => report(web::web_size_check(&repo_root())),
         Some("mock-ha") => report(mock_ha(args)),
         Some(other) => {

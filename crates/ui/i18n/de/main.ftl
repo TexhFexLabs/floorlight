@@ -2,7 +2,7 @@
 conn-connecting = Verbinde mit Home Assistant …
 conn-reconnecting = Verbindung verloren. Neuer Versuch ({ $attempt }) …
 conn-cert-changed = Das Zertifikat des Hubs hat sich geändert. Bitte dieses Gerät neu koppeln (floorlight pair).
-conn-auth-failed = Home Assistant hat den Zugang abgelehnt. Melde dich unter Einstellungen ➡ Home Assistant neu an.
+conn-auth-failed = Home Assistant hat den Zugang abgelehnt. Melde dich unter Einstellungen → Home Assistant neu an.
 conn-disconnected = Keine Verbindung zu Home Assistant.
 
 # Debug-HUD (F3)
@@ -280,14 +280,14 @@ list-objects = Objekte
 list-filter = Suchen …
 list-empty = Noch keine Objekte. Platziere Geräte im Editor (E).
 list-no-match = Nichts gefunden.
-list-button = ☰ Objekte
+list-button = Objekte
 list-admin-only = Nur ein Admin-Gerät kann die Home-Assistant-Entitäten laden.
 list-no-devices = Home Assistant hat seine Geräteliste nicht geschickt; wähle die Entitäten direkt.
 panel-entity-missing = { $entity } ist in Home Assistant nicht verfügbar.
 
 # settings window (P6.1.1)
 settings-title = Einstellungen
-settings-button = ⚙ Einstellungen
+settings-button = Einstellungen
 settings-tab-device = Dieses Gerät
 settings-tab-ha = Home Assistant
 settings-tab-hub = Hub

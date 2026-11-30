@@ -8,7 +8,7 @@ use glam::Vec3;
 
 use super::{Importance, OverlayCtx, OverlayWidget};
 use crate::devices::media::{
-    is_playing, media_controls, play_pause, play_pause_symbol, text, volume_slider,
+    is_playing, media_controls, play_pause, play_pause_icon, text, volume_slider,
 };
 
 pub const MEDIA_CARD_PRIORITY: u8 = 50;
@@ -86,17 +86,26 @@ impl OverlayWidget for MediaCard {
                         let title = text(state, "media_title").unwrap_or(&state.state);
                         ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
                         if let Some(g) = crate::devices::media::grouped(ctx.replica, id) {
-                            ui.label(
-                                egui::RichText::new(format!("⛓ {} · {}", g.count, g.leader))
-                                    .small(),
-                            );
+                            ui.horizontal(|ui| {
+                                let c = ui.visuals().text_color();
+                                crate::ds::icon::inline(ui, crate::ds::icon::Icon::Link, c);
+                                ui.label(
+                                    egui::RichText::new(format!("{} · {}", g.count, g.leader))
+                                        .small(),
+                                );
+                            });
                         } else if let Some(a) = text(state, "media_artist") {
                             ui.add(egui::Label::new(egui::RichText::new(a).small()).truncate());
                         }
                         ui.add_enabled_ui(enabled, |ui| {
                             ui.horizontal(|ui| {
                                 if (c.play || c.pause)
-                                    && ui.button(play_pause_symbol(state)).clicked()
+                                    && crate::ds::icon::button(
+                                        ui,
+                                        play_pause_icon(state),
+                                        egui::vec2(32.0, 28.0),
+                                    )
+                                    .clicked()
                                 {
                                     ctx.commands.push(play_pause(id, state));
                                 }

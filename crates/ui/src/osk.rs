@@ -64,6 +64,9 @@ pub struct Osk {
     injected: bool,
     /// The last frame showed it.
     pub open: bool,
+    /// Where the icon keys were drawn last: shift, backspace, enter, close (tests find
+    /// them here, they have no text).
+    icon_keys: [egui::Rect; 4],
 }
 
 impl Default for Osk {
@@ -74,6 +77,7 @@ impl Default for Osk {
             pending: Vec::new(),
             target: None,
             rect: egui::Rect::NOTHING,
+            icon_keys: [egui::Rect::NOTHING; 4],
             dismissed: None,
             injected: false,
             open: false,
@@ -215,11 +219,14 @@ impl Osk {
                 for (r, row) in rows.iter().enumerate() {
                     ui.horizontal(|ui| {
                         if r == 2 && self.layout != Layout::Symbols {
-                            let label = if self.shift { "⬆" } else { "⏶" };
-                            if ui
-                                .add(egui::Button::new(label).min_size(size).selected(self.shift))
-                                .clicked()
-                            {
+                            let r = crate::ds::icon::button_selected(
+                                ui,
+                                crate::ds::icon::Icon::ArrowUp,
+                                size,
+                                self.shift,
+                            );
+                            self.icon_keys[0] = r.rect;
+                            if r.clicked() {
                                 acts.push(KeyAct::Shift);
                             }
                         }
@@ -233,8 +240,13 @@ impl Osk {
                                 acts.push(KeyAct::Char(c));
                             }
                         }
-                        if r == 2 && ui.add(egui::Button::new("⬅").min_size(size)).clicked() {
-                            acts.push(KeyAct::Backspace);
+                        if r == 2 {
+                            let r =
+                                crate::ds::icon::button(ui, crate::ds::icon::Icon::Delete, size);
+                            self.icon_keys[1] = r.rect;
+                            if r.clicked() {
+                                acts.push(KeyAct::Backspace);
+                            }
                         }
                     });
                 }
@@ -257,14 +269,16 @@ impl Osk {
                     {
                         acts.push(KeyAct::Space);
                     }
-                    if ui.add(egui::Button::new("↩").min_size(size)).clicked() {
+                    let r =
+                        crate::ds::icon::button(ui, crate::ds::icon::Icon::CornerDownLeft, size);
+                    self.icon_keys[2] = r.rect;
+                    if r.clicked() {
                         acts.push(KeyAct::Enter);
                     }
-                    if ui
-                        .add(egui::Button::new("✖").min_size(size))
-                        .on_hover_text(i18n.t("osk-close"))
-                        .clicked()
-                    {
+                    let r = crate::ds::icon::button(ui, crate::ds::icon::Icon::X, size)
+                        .on_hover_text(i18n.t("osk-close"));
+                    self.icon_keys[3] = r.rect;
+                    if r.clicked() {
                         acts.push(KeyAct::Close);
                     }
                 });
@@ -378,6 +392,12 @@ mod tests {
 
         /// The centre of the key labelled `label` in the last frame.
         fn key(&self, label: &str) -> egui::Pos2 {
+            let icon = ["shift", "backspace", "enter", "close"]
+                .iter()
+                .position(|k| *k == label);
+            if let Some(i) = icon {
+                return self.osk.icon_keys[i].center();
+            }
             fn walk(s: &egui::Shape, label: &str, found: &mut Option<egui::Pos2>) {
                 match s {
                     egui::Shape::Text(t) if t.galley.text() == label => {
@@ -419,7 +439,7 @@ mod tests {
     fn shift_is_one_shot_and_backspace_works() {
         let mut r = Rig::new();
         r.focus_field("en");
-        let p = r.key("⏶");
+        let p = r.key("shift");
         r.click(p, "en");
         let p = r.key("A");
         r.click(p, "en");
@@ -427,7 +447,7 @@ mod tests {
         r.click(p, "en");
         r.frame("en");
         assert_eq!(r.text, "Ab");
-        let p = r.key("⬅");
+        let p = r.key("backspace");
         r.click(p, "en");
         r.frame("en");
         assert_eq!(r.text, "A");
@@ -476,7 +496,7 @@ mod tests {
     fn enter_closes_and_a_press_elsewhere_forgets_the_field() {
         let mut r = Rig::new();
         r.focus_field("en");
-        let p = r.key("↩");
+        let p = r.key("enter");
         r.click(p, "en");
         r.frame("en");
         assert!(!r.osk.open);

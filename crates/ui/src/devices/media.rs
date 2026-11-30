@@ -273,38 +273,47 @@ pub fn sibling_remote(
 
 /// The d-pad, select, menu, home and play/pause.
 fn remote_pad(ui: &mut egui::Ui, remote: &EntityRef, out: &mut Vec<Command>) {
-    let mut button = |ui: &mut egui::Ui, label: &str, name: &str| {
-        if ui
-            .add(egui::Button::new(label).min_size(egui::vec2(44.0, 40.0)))
-            .clicked()
-        {
+    use crate::ds::icon::{Icon, button as icon_button};
+    let size = egui::vec2(44.0, 40.0);
+    // an icon, or a text label (`None` icon)
+    let mut button = |ui: &mut egui::Ui, icon: Option<Icon>, label: &str, name: &str| {
+        let r = match icon {
+            Some(i) => icon_button(ui, i, size),
+            None => ui.add(egui::Button::new(label).min_size(size)),
+        };
+        if r.clicked() {
             out.push(remote_command(remote, name));
         }
     };
     egui::Grid::new("remote-pad").show(ui, |ui| {
         ui.label("");
-        button(ui, "⏶", "up");
+        button(ui, Some(Icon::ChevronUp), "", "up");
         ui.label("");
         ui.end_row();
-        button(ui, "◀", "left");
-        button(ui, "OK", "select");
-        button(ui, "▶", "right");
+        button(ui, Some(Icon::ChevronLeft), "", "left");
+        button(ui, None, "OK", "select");
+        button(ui, Some(Icon::ChevronRight), "", "right");
         ui.end_row();
         ui.label("");
-        button(ui, "⏷", "down");
+        button(ui, Some(Icon::ChevronDown), "", "down");
         ui.label("");
         ui.end_row();
     });
     ui.horizontal(|ui| {
-        button(ui, "Menu", "menu");
-        button(ui, "🏠", "home");
-        button(ui, "⏵⏸", "play_pause");
+        button(ui, None, "Menu", "menu");
+        button(ui, Some(Icon::House), "", "home");
+        button(ui, Some(Icon::Play), "", "play_pause");
     });
 }
 
-/// The play/pause button's symbol.
-pub fn play_pause_symbol(state: &EntityState) -> &'static str {
-    if is_playing(state) { "⏸" } else { "▶" }
+/// The play/pause button's icon.
+pub fn play_pause_icon(state: &EntityState) -> crate::ds::icon::Icon {
+    use crate::ds::icon::Icon;
+    if is_playing(state) {
+        Icon::Pause
+    } else {
+        Icon::Play
+    }
 }
 
 impl DeviceKind for Media {
@@ -349,17 +358,16 @@ impl DeviceKind for Media {
         let mem = &mut *ctx.memory;
         ui.add_enabled_ui(ctx.enabled, |ui| {
             ui.horizontal(|ui| {
-                let button = |ui: &mut egui::Ui, s: &str| {
-                    ui.add(egui::Button::new(s).min_size(egui::vec2(48.0, 40.0)))
-                        .clicked()
+                let button = |ui: &mut egui::Ui, icon| {
+                    crate::ds::icon::button(ui, icon, egui::vec2(48.0, 40.0)).clicked()
                 };
-                if c.previous && button(ui, "⏮") {
+                if c.previous && button(ui, crate::ds::icon::Icon::SkipBack) {
                     out.push(call(id, "media_previous_track", Vec::new(), None));
                 }
-                if (c.play || c.pause) && button(ui, play_pause_symbol(state)) {
+                if (c.play || c.pause) && button(ui, play_pause_icon(state)) {
                     out.push(play_pause(id, state));
                 }
-                if c.next && button(ui, "⏭") {
+                if c.next && button(ui, crate::ds::icon::Icon::SkipForward) {
                     out.push(call(id, "media_next_track", Vec::new(), None));
                 }
             });

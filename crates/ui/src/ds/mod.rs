@@ -3,6 +3,9 @@
 //! use `crate::ds::*` instead of their own sizes and colours.
 
 pub mod color;
+pub mod icon;
+#[rustfmt::skip]
+pub mod icons_gen;
 pub mod text;
 pub mod tokens;
 

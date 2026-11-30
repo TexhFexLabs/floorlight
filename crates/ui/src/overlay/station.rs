@@ -129,11 +129,11 @@ impl OverlayWidget for StationWidget {
         let r = frame.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             if let Some(b) = badge.filter(|b| b.count > 0) {
-                ui.label(
-                    egui::RichText::new(format!("⚠ {}", b.count))
-                        .color(severity_colour(b.severity))
-                        .strong(),
-                );
+                ui.horizontal(|ui| {
+                    let c = severity_colour(b.severity);
+                    crate::ds::icon::inline(ui, crate::ds::icon::Icon::TriangleAlert, c);
+                    ui.label(egui::RichText::new(b.count.to_string()).color(c).strong());
+                });
             }
             for id in &self.shown {
                 match ctx.replica.view(id) {

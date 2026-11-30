@@ -118,7 +118,7 @@ fn panel_lists_summary_findings_and_recommendations() {
         all.contains("• Soil moisture fell below 35 % overnight."),
         "{all}"
     );
-    assert!(all.contains("➡ Water the bed this evening."), "{all}");
+    assert!(all.contains("→ Water the bed this evening."), "{all}");
     assert!(all.contains("dry_soil") && all.contains("high"), "{all}");
 }
 
@@ -133,7 +133,7 @@ fn live_event_reaches_the_panel_in_the_next_frame() {
     let live = |r: &Rig| {
         panel_lines(&r.state.replica, &r.binding)
             .first()
-            .is_some_and(|l| l.starts_with("⚫ live"))
+            .is_some_and(|l| l.starts_with("Live"))
     };
     let mut redraw_with_event = false;
     while !live(&r) && Instant::now() < deadline {
@@ -143,10 +143,7 @@ fn live_event_reaches_the_panel_in_the_next_frame() {
     }
     assert!(redraw_with_event, "the event asks for a frame");
     let lines = panel_lines(&r.state.replica, &r.binding);
-    assert!(
-        lines[0].starts_with("⚫ live hydronode_analysis"),
-        "{lines:?}"
-    );
+    assert!(lines[0].starts_with("Live hydronode_analysis"), "{lines:?}");
     assert!(lines[0].contains("Soil is dry."), "{lines:?}");
 }
 

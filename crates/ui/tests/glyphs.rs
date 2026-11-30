@@ -60,10 +60,6 @@ fn ui_chars() -> BTreeSet<char> {
 /// The typographic characters Geist covers that UI text may use (design spec §4.3).
 const ALLOWED: &str = "·–—…°²₂→←äöüÄÖÜß€×„“”‚‘’−•";
 
-/// Symbol glyphs still used as icons until P8.1.4 replaces them with vector icons.
-/// P8.1.4 empties this list.
-const PENDING_ICONS: &str = "↩⏭⏮⏵⏶⏷⏸▶◀○☰⚙⚠⚫⛓✏✖➡⬅⬆🏠🗑";
-
 #[test]
 fn every_drawn_character_has_a_glyph() {
     let ctx = egui::Context::default();
@@ -74,7 +70,7 @@ fn every_drawn_character_has_a_glyph() {
     let missing: Vec<char> = ctx.fonts_mut(|f| {
         ui_chars()
             .into_iter()
-            .filter(|&c| !PENDING_ICONS.contains(c) && !f.has_glyph(&font, c))
+            .filter(|&c| !f.has_glyph(&font, c))
             .collect()
     });
     assert!(
@@ -92,7 +88,7 @@ fn every_drawn_character_has_a_glyph() {
 fn ui_strings_use_only_covered_typographic_glyphs() {
     let bad: Vec<char> = ui_chars()
         .into_iter()
-        .filter(|&c| !ALLOWED.contains(c) && !PENDING_ICONS.contains(c))
+        .filter(|&c| !ALLOWED.contains(c))
         .collect();
     assert!(
         bad.is_empty(),

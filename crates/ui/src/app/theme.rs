@@ -44,8 +44,21 @@ pub fn visuals(p: &ThemePalette) -> egui::Visuals {
     v.panel_fill = panel;
     v.window_fill = panel;
     v.extreme_bg_color = color(p.background);
-    v.override_text_color = Some(color(p.text));
+    // text colour per widget state, not `override_text_color`: that would also paint
+    // selected text, which must use `on_accent` (P8.1.4 preview check)
+    let text = color(p.text);
+    for w in [
+        &mut v.widgets.noninteractive,
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+    ] {
+        w.fg_stroke.color = text;
+    }
     v.selection.bg_fill = accent;
+    // text on the accent (Papier and Obsidian have a near-black / near-white accent)
+    v.selection.stroke.color = color(p.on_accent);
     v.hyperlink_color = accent;
     v.warn_fg_color = color(p.warn);
     v
@@ -144,6 +157,7 @@ pub(crate) mod tests {
         assert!(!v.dark_mode);
         assert_eq!(v.panel_fill, color(s.light.panel));
         assert_eq!(v.selection.bg_fill, color(s.light.accent));
+        assert_eq!(v.selection.stroke.color, color(s.light.on_accent));
         assert!(visuals(&s.dark).dark_mode);
     }
 }

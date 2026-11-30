@@ -2301,12 +2301,17 @@ fn views_menu(
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.menu_button(i18n.t("views-title"), |ui| {
                 for (i, v) in house.views.iter().enumerate() {
-                    let label = if v.home {
-                        format!("🏠 {}", v.name)
+                    let r = if v.home {
+                        crate::ds::icon::labeled(
+                            ui,
+                            crate::ds::icon::Icon::House,
+                            &v.name,
+                            egui::Vec2::ZERO,
+                        )
                     } else {
-                        v.name.clone()
+                        ui.button(&v.name)
                     };
-                    if ui.button(label).clicked() {
+                    if r.clicked() {
                         choice = Some(i);
                         ui.close();
                     }
@@ -2510,7 +2515,7 @@ struct BarClicks {
     devices: bool,
     settings: bool,
     dashboards: bool,
-    /// ☰ Objects / Devices (P7.6.4).
+    /// Objects / Devices (P7.6.4).
     list: bool,
     /// Open the wall view of this wall (P7.6.2).
     wall_view: Option<floorlight_house::WallId>,
@@ -2870,7 +2875,15 @@ fn build_ui(
                         root.ctx(),
                         crate::chrome::Slot::TopRight,
                         "settings-button",
-                        |area| area.button(label.as_ref()).clicked(),
+                        |area| {
+                            crate::ds::icon::labeled(
+                                area,
+                                crate::ds::icon::Icon::SlidersHorizontal,
+                                label.as_ref(),
+                                egui::Vec2::ZERO,
+                            )
+                            .clicked()
+                        },
                     )
                     .inner;
                 if gear {
@@ -2894,7 +2907,13 @@ fn build_ui(
                         crate::chrome::Slot::TopLeft,
                         "list-button",
                         |area| {
-                            if area.button(label.as_ref()).clicked() {
+                            let r = crate::ds::icon::labeled(
+                                area,
+                                crate::ds::icon::Icon::List,
+                                label.as_ref(),
+                                egui::Vec2::ZERO,
+                            );
+                            if r.clicked() {
                                 ui.objects.open = true;
                             }
                         },

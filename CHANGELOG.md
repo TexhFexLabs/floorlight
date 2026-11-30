@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Geist and Geist Mono (OFL, release v1.9.2) as the only UI fonts, one egui family per
   weight; the Terminal theme maps every family to Geist Mono. egui's default and emoji
   fonts are gone: the web client's first load drops from 3.06 to 2.71 MiB gzip (P8.1.3).
+- Vector icons: 84 Lucide icons (ISC, tag 1.72.0) plus the floorlight cube, converted by
+  `cargo xtask icons [--check]` (paths, arcs, curves, circles, rounded rects flattened to
+  0.05 units) and stroked by `ds::icon`. Every emoji and symbol glyph in the UI is gone;
+  a test allows only typographic characters. Selected buttons use the theme's
+  `on_accent` text colour (P8.1.4).
 
 ### Added
 

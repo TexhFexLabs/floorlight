@@ -1,7 +1,7 @@
 # Connection banner
 conn-connecting = Connecting to Home Assistant …
 conn-reconnecting = Connection lost. Reconnecting (attempt { $attempt }) …
-conn-auth-failed = Home Assistant rejected the access. Sign in again in Settings ➡ Home Assistant.
+conn-auth-failed = Home Assistant rejected the access. Sign in again in Settings → Home Assistant.
 conn-disconnected = Disconnected from Home Assistant.
 conn-cert-changed = The hub's certificate changed. Pair this device again (floorlight pair).
 
@@ -280,14 +280,14 @@ list-objects = Objects
 list-filter = Search …
 list-empty = No objects yet. Place devices in the editor (E).
 list-no-match = Nothing matches.
-list-button = ☰ Objects
+list-button = Objects
 list-admin-only = Only an admin device can load the Home Assistant entities.
 list-no-devices = Home Assistant did not send its device registry; choose entities directly.
 panel-entity-missing = { $entity } is not available in Home Assistant.
 
 # settings window (P6.1.1)
 settings-title = Settings
-settings-button = ⚙ Settings
+settings-button = Settings
 settings-tab-device = This device
 settings-tab-ha = Home Assistant
 settings-tab-hub = Hub

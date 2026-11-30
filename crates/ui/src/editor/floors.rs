@@ -269,19 +269,25 @@ impl Editor {
                                 height: form.2,
                             });
                         }
-                        if ui.add_enabled(i > 0, egui::Button::new("⏶")).clicked() {
+                        let small = egui::vec2(28.0, 28.0);
+                        let icon = |ui: &mut egui::Ui, on: bool, icon| {
+                            ui.add_enabled_ui(on, |ui| crate::ds::icon::button(ui, icon, small))
+                                .inner
+                                .clicked()
+                        };
+                        if icon(ui, i > 0, crate::ds::icon::Icon::ArrowUp) {
                             pending.push(EditCommand::MoveFloor {
                                 floor: f.id.clone(),
                                 to_index: i - 1,
                             });
                         }
-                        if ui.add_enabled(i + 1 < n, egui::Button::new("⏷")).clicked() {
+                        if icon(ui, i + 1 < n, crate::ds::icon::Icon::ArrowDown) {
                             pending.push(EditCommand::MoveFloor {
                                 floor: f.id.clone(),
                                 to_index: i + 1,
                             });
                         }
-                        if ui.add_enabled(n > 1, egui::Button::new("🗑")).clicked() {
+                        if icon(ui, n > 1, crate::ds::icon::Icon::Trash2) {
                             self.confirm_delete = Some(f.id.clone());
                         }
                         ui.end_row();
