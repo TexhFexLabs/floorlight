@@ -79,3 +79,32 @@ workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { workspace = true, optional = true, features = ["keychain"] }
+
+# The .deb (P7.7.1, ADR 0030): built in the release workflow with the `cargo-deb` CI tool,
+# `cargo deb -p floorlight-app --no-build --target <triple>` after the release build.
+# Source paths are relative to this crate; `target/release/floorlight` is mapped to the
+# build's target directory by cargo-deb. The units are installed but not enabled: the
+# `floorlight` user is created by the admin (docs/guide/kiosk.md, docs/guide/install.md).
+[package.metadata.deb]
+name = "floorlight"
+maintainer = "TexhFexLabs <noreply@github.com>"
+copyright = "floorlight contributors, MIT OR Apache-2.0"
+license-file = ["../../LICENSE-MIT", "0"]
+extended-description = """\
+A native 3D smart-home dashboard for Home Assistant. One binary for every role: \
+standalone, headless hub (floorlight-hub.service), wall kiosk under cage \
+(floorlight-kiosk.service) and the embedded web client."""
+section = "misc"
+priority = "optional"
+depends = "$auto"
+suggests = "cage"
+assets = [
+    ["target/release/floorlight", "usr/bin/", "755"],
+    ["../../packaging/systemd/floorlight-hub.service", "lib/systemd/system/", "644"],
+    ["../../packaging/systemd/floorlight-kiosk.service", "lib/systemd/system/", "644"],
+    ["../../packaging/udev/90-floorlight-backlight.rules", "lib/udev/rules.d/", "644"],
+    ["../../README.md", "usr/share/doc/floorlight/", "644"],
+    ["../../CHANGELOG.md", "usr/share/doc/floorlight/", "644"],
+    ["../../LICENSE-APACHE", "usr/share/doc/floorlight/", "644"],
+    ["../../LICENSE-MIT", "usr/share/doc/floorlight/", "644"],
+]

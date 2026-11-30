@@ -1,5 +1,6 @@
 # floorlight as a wall kiosk under cage (a Wayland kiosk compositor), see
-# docs/guide/kiosk.md. Install to /etc/systemd/system/, then:
+# docs/guide/kiosk.md. Install to /etc/systemd/system/ (the .deb puts it in
+# /lib/systemd/system/), then:
 #   sudo systemctl enable --now floorlight-kiosk.service
 [Unit]
 Description=floorlight kiosk
@@ -17,7 +18,8 @@ StandardError=journal
 UtmpIdentifier=tty1
 UtmpMode=user
 Environment=XDG_SESSION_TYPE=wayland
-ExecStart=/usr/bin/cage -s -- /usr/local/bin/floorlight --kiosk
+# cage finds floorlight on the service PATH: /usr/bin (the .deb) or /usr/local/bin
+ExecStart=/usr/bin/cage -s -- floorlight --kiosk
 Restart=always
 RestartSec=2
 
