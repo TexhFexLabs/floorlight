@@ -22,8 +22,11 @@ default = ["file-dialog"]
 file-dialog = ["dep:rfd"]
 # The browser client served by the hub (P3.3.3; run `cargo xtask web-build` first).
 web = ["floorlight-hub/web-assets"]
+# Secrets in the system keyring instead of credentials.toml (P6.2.2).
+keyring = ["dep:keyring-core", "dep:apple-native-keyring-store"]
 
 [dependencies]
+keyring-core = { workspace = true, optional = true }
 floorlight-core.workspace = true
 floorlight-ha = { workspace = true, features = ["tokio"] }
 floorlight-house = { workspace = true, features = ["fs", "import-sh3d"] }
@@ -73,3 +76,6 @@ glam = { workspace = true, features = ["std"] }
 
 [lints]
 workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { workspace = true, optional = true, features = ["keychain"] }

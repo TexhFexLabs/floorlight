@@ -229,12 +229,23 @@ impl Host for NativeHost {
     ) -> Result<(), String> {
         use crate::config::DeviceConfig;
         s.validate().map_err(|e| e.key().to_owned())?;
+        let before = DeviceConfig::load(&self.opts.config_path)
+            .map(|c| c.device_settings().keyring)
+            .unwrap_or(false);
         DeviceConfig::load(&self.opts.config_path)
             .and_then(|mut c| {
                 c.set_device_settings(s);
                 c.save(&self.opts.config_path)
             })
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        if s.keyring != before {
+            // the HA secrets move with the switch (P6.2.2)
+            crate::secret_store::set_prefer_keyring(s.keyring);
+            let creds = self.opts.config_path.with_file_name("credentials.toml");
+            crate::credentials::relocate_ha_secrets(&creds, crate::secret_store::keyring())
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
 
     fn pick_file(&mut self, purpose: floorlight_ui::app::host::FilePurpose) {

@@ -357,3 +357,5 @@ ha-login-failed-invalid-url = Die Adresse muss mit ws:// oder wss:// beginnen.
 ha-login-failed-write-failed = Die Anmeldung konnte nicht gespeichert werden.
 ha-login-failed-expired = Von Home Assistant abgemeldet. Melde dich neu an.
 ha-login-failed-no-login = Keine Anmeldung wartet auf einen Code.
+settings-keyring = Geheimnisse
+settings-keyring-hint = Home-Assistant-Token im Schlüsselbund des Systems ablegen

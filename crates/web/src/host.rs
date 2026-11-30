@@ -271,6 +271,7 @@ impl Host for WebHost {
             version: env!("CARGO_PKG_VERSION"),
             restart_supported: false,
             system_language: lang,
+            keyring: false,
         }
     }
 

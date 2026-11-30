@@ -401,6 +401,11 @@ impl SettingsPanel {
                         }
                     });
                 ui.end_row();
+                if v.info.keyring {
+                    ui.label(i18n.t("settings-keyring"));
+                    ui.checkbox(&mut d.keyring, i18n.t("settings-keyring-hint"));
+                    ui.end_row();
+                }
                 ui.label(i18n.t("settings-osk"));
                 egui::ComboBox::from_id_salt("settings-osk")
                     .selected_text(i18n.t(osk_key(d.osk)))

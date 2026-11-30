@@ -57,6 +57,7 @@ fn run(start: Instant) -> Result<(), String> {
             Default::default()
         });
     floorlight_app::args::apply_startup(&mut args, &device);
+    floorlight_app::secret_store::set_prefer_keyring(device.keyring);
     let language = device
         .language
         .as_deref()
@@ -634,6 +635,7 @@ fn process_info(args: &floorlight_app::args::Args) -> floorlight_ui::app::settin
         version: env!("CARGO_PKG_VERSION"),
         restart_supported: args.bench.is_none(),
         system_language: ui_language(),
+        keyring: floorlight_app::secret_store::KEYRING_BUILT,
     }
 }
 

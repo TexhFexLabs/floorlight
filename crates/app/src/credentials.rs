@@ -38,6 +38,9 @@ struct HomeAssistant {
     token: String,
     #[serde(default)]
     refresh_token: Option<String>,
+    /// `"keyring"`: the secrets are in the system keyring (P6.2.2).
+    #[serde(default)]
+    store: Option<String>,
 }
 
 /// Loads `credentials.toml`. On Unix, refuses files that group or others can access.
@@ -47,6 +50,15 @@ struct HomeAssistant {
 /// token = "<long-lived access token>"
 /// ```
 pub fn load_credentials(path: &Path) -> Result<Credentials, CredentialsError> {
+    load_credentials_from(path, crate::secret_store::open_keyring)
+}
+
+/// [`load_credentials`] with the keyring to use when the file points to one (tests pass a
+/// memory store).
+pub fn load_credentials_from(
+    path: &Path,
+    keyring: impl FnOnce() -> Option<&'static dyn crate::secret_store::SecretStore>,
+) -> Result<Credentials, CredentialsError> {
     let meta = std::fs::metadata(path).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => CredentialsError::Missing(path.to_path_buf()),
         _ => CredentialsError::Io {
@@ -80,7 +92,18 @@ pub fn load_credentials(path: &Path) -> Result<Credentials, CredentialsError> {
             None => CredentialsError::Parse(e.message().to_string()),
         }
     })?;
-    let ha = file.home_assistant;
+    let mut ha = file.home_assistant;
+    if ha.store.as_deref() == Some("keyring") {
+        use crate::secret_store::{HA_REFRESH, HA_TOKEN};
+        let store = keyring().ok_or_else(|| {
+            CredentialsError::Parse(
+                "the HA token is in the system keyring, which is unavailable".into(),
+            )
+        })?;
+        let get = |k| store.get(k).map_err(CredentialsError::Parse);
+        ha.token = get(HA_TOKEN)?.unwrap_or_default();
+        ha.refresh_token = get(HA_REFRESH)?;
+    }
     if ha.token.is_empty() && ha.refresh_token.is_none() {
         return Err(CredentialsError::Parse(
             "[home_assistant] needs a token".into(),
@@ -109,6 +132,33 @@ pub fn save_ha_login(path: &Path, access: &str, refresh: &str) -> Result<(), Cre
 /// `refresh`: `Some` stores it, `None` removes a stored one (a long-lived token replaces a
 /// login).
 fn save_ha(path: &Path, token: &str, refresh: Option<&str>) -> Result<(), CredentialsError> {
+    save_ha_to(path, token, refresh, crate::secret_store::keyring())
+}
+
+/// Stores the HA secrets in `keyring` (the file gets `store = "keyring"`), or in the file
+/// when `keyring` is `None` or fails (with a warning).
+pub fn save_ha_to(
+    path: &Path,
+    token: &str,
+    refresh: Option<&str>,
+    keyring: Option<&dyn crate::secret_store::SecretStore>,
+) -> Result<(), CredentialsError> {
+    use crate::secret_store::{HA_REFRESH, HA_TOKEN};
+    let in_keyring = keyring.is_some_and(|k| {
+        let r = k.set(HA_TOKEN, token).and_then(|()| match refresh {
+            Some(r) => k.set(HA_REFRESH, r),
+            None => k.delete(HA_REFRESH),
+        });
+        if let Err(e) = &r {
+            tracing::warn!(error = %e, "cannot store the HA token in the keyring; using credentials.toml");
+        }
+        r.is_ok()
+    });
+    let (token, refresh) = if in_keyring {
+        ("", None)
+    } else {
+        (token, refresh)
+    };
     let io = |e: floorlight_hub::store::StoreError| CredentialsError::Io {
         path: path.to_path_buf(),
         msg: e.to_string(),
@@ -137,9 +187,40 @@ fn save_ha(path: &Path, token: &str, refresh: Option<&str>) -> Result<(), Creden
                 t.remove("refresh_token");
             }
         }
+        if in_keyring {
+            t.insert("store".into(), toml::Value::String("keyring".into()));
+        } else {
+            t.remove("store");
+        }
     }
     let text = toml::to_string(&table).map_err(|e| CredentialsError::Parse(e.to_string()))?;
     floorlight_hub::store::write_private(path, text.as_bytes()).map_err(io)
+}
+
+/// Moves the stored HA secrets into `keyring` (or back into the file with `None`), for the
+/// settings' keyring switch (P6.2.2).
+pub fn relocate_ha_secrets(
+    path: &Path,
+    keyring: Option<&dyn crate::secret_store::SecretStore>,
+) -> Result<(), CredentialsError> {
+    let c = match load_credentials(path) {
+        Ok(c) => c,
+        Err(CredentialsError::Missing(_)) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    save_ha_to(
+        path,
+        c.ha_token.expose(),
+        c.ha_refresh.as_ref().map(Token::expose),
+        keyring,
+    )?;
+    if keyring.is_none()
+        && let Some(k) = crate::secret_store::open_keyring()
+    {
+        let _ = k.delete(crate::secret_store::HA_TOKEN);
+        let _ = k.delete(crate::secret_store::HA_REFRESH);
+    }
+    Ok(())
 }
 
 /// The client role's pairing (`[hub]` in `credentials.toml`, P3.2.1).
@@ -237,6 +318,62 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    /// Phase 6 plan, Task 6.2.2: secrets go to the keyring and the file only points there.
+    #[test]
+    fn credentials_round_trip_through_a_store() {
+        use crate::secret_store::{MemoryStore, SecretStore};
+        static MEM: std::sync::LazyLock<MemoryStore> =
+            std::sync::LazyLock::new(MemoryStore::default);
+        let dir = std::env::temp_dir().join(format!("fl-cred-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("credentials.toml");
+        save_ha_to(&p, "acc-placeholder", Some("ref-placeholder"), Some(&*MEM)).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains("store = \"keyring\""), "{text}");
+        assert!(
+            !text.contains("placeholder"),
+            "no secret in the file: {text}"
+        );
+        let c = load_credentials_from(&p, || Some(&*MEM as &dyn SecretStore)).unwrap();
+        assert_eq!(c.ha_token.expose(), "acc-placeholder");
+        assert_eq!(
+            c.ha_refresh.as_ref().map(Token::expose),
+            Some("ref-placeholder")
+        );
+        // the keyring went away: a clear error, not an empty token
+        assert!(load_credentials_from(&p, || None).is_err());
+    }
+
+    /// A failing keyring leaves the secret in the 0600 file.
+    #[test]
+    fn keyring_failure_falls_back_to_file() {
+        use crate::secret_store::SecretStore;
+        struct Broken;
+        impl SecretStore for Broken {
+            fn get(&self, _: &str) -> Result<Option<String>, String> {
+                Err("locked".into())
+            }
+            fn set(&self, _: &str, _: &str) -> Result<(), String> {
+                Err("locked".into())
+            }
+            fn delete(&self, _: &str) -> Result<(), String> {
+                Err("locked".into())
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("fl-cred-broken-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("credentials.toml");
+        save_ha_to(&p, "tok-placeholder", None, Some(&Broken)).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(!text.contains("store"), "{text}");
+        assert_eq!(
+            load_credentials(&p).unwrap().ha_token.expose(),
+            "tok-placeholder"
+        );
+    }
 
     /// Phase 6 plan, Task 6.2.1: a login stores access and refresh token; a long-lived
     /// token replaces the login again.
