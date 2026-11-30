@@ -19,6 +19,7 @@ use floorlight_hub::fanout::{AdminRequest, Fanout, Lane, Routed, SessionId};
 use floorlight_hub::registry::Registry;
 
 use crate::hub_cli::unix_ms;
+use floorlight_core::alerts::ALERT_TICK_MS;
 use floorlight_core::sun::SUN_TICK_MS;
 use floorlight_hub::server::{self, HubEvent, ServerConfig, WebSwitch};
 use floorlight_protocol::{HubSettings, Notice, Role, SaveOutcome, ServerMsg, SourceId};
@@ -343,6 +344,12 @@ struct Io {
     login_seq: u64,
     /// `--demo` (P8.0.2): answers in place of Home Assistant.
     demo: Option<floorlight_sources::demo::DemoSource>,
+    /// The house or the dashboards changed: rebuild what the alert rules watch (P8.5.1).
+    alerts_stale: bool,
+    /// Entities changed (or the timer fired): re-evaluate the alerts before delivering.
+    alerts_dirty: bool,
+    /// Unix ms of the last timed alert evaluation.
+    last_alert_ms: u64,
 }
 
 impl Io {
@@ -397,6 +404,9 @@ impl Io {
             login: None,
             login_seq: 0,
             demo: None,
+            alerts_stale: true,
+            alerts_dirty: false,
+            last_alert_ms: 0,
             url: cfg.ha_url,
             tls,
             wake,
@@ -441,6 +451,8 @@ impl Io {
     /// Binds the history store to dashboard tile entities first, then the house's
     /// climate and station entities (P4.4.2, P4.4.3).
     fn rebind_history(&mut self) {
+        // the house or the dashboards changed: so did what the alerts watch (P8.5.1)
+        self.alerts_stale = true;
         let first = self
             .fanout
             .dashboards()
@@ -968,6 +980,8 @@ impl Io {
         self.restart_ha(url);
         // imported [[sources]] take effect now (review M6)
         self.start_sources();
+        // and the imported [alerts] thresholds (P8.5.1)
+        self.alerts_stale = true;
         true
     }
 
@@ -1040,6 +1054,33 @@ impl Io {
             tracing::warn!(theme = %w, "theme");
         }
         self.fanout.set_theme(spec, &self.core);
+    }
+
+    /// Rebuilds the alert bindings when the house or the dashboards changed, otherwise
+    /// re-evaluates after entity changes or every [`ALERT_TICK_MS`]; the core appends
+    /// `Alerts` only when the list changed (P8.5.1, ADR 0043).
+    fn update_alerts(&mut self) {
+        let now = unix_ms();
+        if now.saturating_sub(self.last_alert_ms) >= ALERT_TICK_MS {
+            self.last_alert_ms = now;
+            self.alerts_dirty = true;
+        }
+        if std::mem::take(&mut self.alerts_stale) {
+            self.alerts_dirty = false;
+            let cfg = self
+                .settings
+                .as_ref()
+                .map(|f| f.hub.alerts)
+                .unwrap_or_default();
+            let b = crate::alerts_host::alert_bindings(
+                self.house.as_ref().map(HouseHost::house),
+                self.fanout.dashboards(),
+            );
+            self.core
+                .configure_alerts(cfg.to_core(), b, now, &mut self.msgs);
+        } else if std::mem::take(&mut self.alerts_dirty) {
+            self.core.evaluate_alerts(now, &mut self.msgs);
+        }
     }
 
     /// Recomputes the sun every [`SUN_TICK_MS`]; the core sends it only when it moved
@@ -1256,6 +1297,7 @@ impl Io {
             &mut self.msgs,
         );
         self.history.on_ha(diffs, false, self.now_ms(), unix_s());
+        self.alerts_dirty = true;
     }
 
     /// (Re)starts the extra sources from `hub.toml` (P7.8.2); the old tasks end when their
@@ -1307,6 +1349,7 @@ impl Io {
         // their numbers feed the 24 h history like HA sensors (dashboards, sparklines)
         self.history
             .on_ha(&ev.diffs, false, self.now_ms(), unix_s());
+        self.alerts_dirty = true;
     }
 
     /// The connect task finished (or panicked, which counts as a failed connect).
@@ -1672,6 +1715,7 @@ impl Io {
                 tracing::info!(?state, "Home Assistant connection");
             }
             let new_location = self.out.core_config.is_some();
+            self.alerts_dirty |= !self.out.diffs.is_empty();
             if let Some(v) = self.out.ha_version.take() {
                 self.core.set_ha_version(&v, &mut self.msgs);
             }
@@ -1732,6 +1776,7 @@ impl Io {
                     }
                 }
             }
+            self.update_alerts();
             self.fanout.deliver(&self.core, &mut self.msgs);
             if self.has_ui && !self.fanout.has_local() {
                 self.ui_gone = true;

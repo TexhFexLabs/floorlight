@@ -56,6 +56,9 @@ pub struct Replica {
     this_device: Option<DeviceInfo>,
     /// Home Assistant version and entity count (`HaInfo`, P8.3.3).
     ha_info: Option<HaInfo>,
+    /// The core host's alerts (P8.5.1), most severe first, and a revision counter.
+    alerts: Vec<floorlight_protocol::Alert>,
+    alerts_rev: u32,
     /// The hub's app version (`HubInfo`, P6.1.1).
     hub_version: Option<Box<str>>,
     /// The client role's own link to the hub (`HubLink`, P6.1.1).
@@ -103,6 +106,8 @@ impl Replica {
             role: None,
             this_device: None,
             ha_info: None,
+            alerts: Vec::new(),
+            alerts_rev: 0,
             hub_version: None,
             hub_link: None,
             house: None,
@@ -141,6 +146,10 @@ impl Replica {
             | ServerMsg::RestoreFailed(_)
             | ServerMsg::HouseRefused(_) => {}
             ServerMsg::HubInfo { version } => self.hub_version = Some(version.clone()),
+            ServerMsg::Alerts(list) => {
+                self.alerts.clone_from(list);
+                self.alerts_rev = self.alerts_rev.wrapping_add(1);
+            }
             ServerMsg::HaInfo {
                 version,
                 entity_count,
@@ -440,6 +449,16 @@ impl Replica {
     /// Home Assistant version and entity count from the core host (P8.3.3).
     pub fn ha_info(&self) -> Option<&HaInfo> {
         self.ha_info.as_ref()
+    }
+
+    /// The core host's alerts, most severe first (P8.5.1, ADR 0043).
+    pub fn alerts(&self) -> &[floorlight_protocol::Alert] {
+        &self.alerts
+    }
+
+    /// Bumped on every `Alerts` message (the UI rebuilds what it derives from them).
+    pub fn alerts_rev(&self) -> u32 {
+        self.alerts_rev
     }
 
     /// The hub's app version, once it said (P6.1.1).

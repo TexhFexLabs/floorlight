@@ -68,9 +68,50 @@ pub struct HubConfig {
     /// More Home Assistant instances and data sources (`[[sources]]`, P7.8.2, P7.5).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<crate::sources::SourceConfig>,
+    /// Alert thresholds (`[alerts]`, P8.5.1, ADR 0043).
+    #[serde(default, skip_serializing_if = "AlertsConfig::is_default")]
+    pub alerts: AlertsConfig,
     /// Keys this version does not know; kept on save.
     #[serde(flatten)]
     pub extra: toml::Table,
+}
+
+/// `[alerts]` in `hub.toml` (P8.5.1, ADR 0043): when the core's alert rules fire.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AlertsConfig {
+    /// Minutes a door, window or garage may stay open.
+    pub open_min: u32,
+    /// Minutes a bound entity may stay unavailable.
+    pub unavailable_min: u32,
+    /// Battery percentage below which a battery alerts.
+    pub battery_pct: f32,
+}
+
+impl Default for AlertsConfig {
+    fn default() -> Self {
+        let d = floorlight_core::alerts::AlertConfig::default();
+        Self {
+            open_min: d.open_min,
+            unavailable_min: d.unavailable_min,
+            battery_pct: d.battery_pct,
+        }
+    }
+}
+
+impl AlertsConfig {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The core's form.
+    pub fn to_core(self) -> floorlight_core::alerts::AlertConfig {
+        floorlight_core::alerts::AlertConfig {
+            open_min: self.open_min,
+            unavailable_min: self.unavailable_min,
+            battery_pct: self.battery_pct,
+        }
+    }
 }
 
 /// Device settings; the whole file is kept as a table so unknown keys survive a save.
@@ -541,6 +582,17 @@ mod tests {
             "nothing of a refused change"
         );
         assert!(h.settings(true, false).has_token);
+    }
+
+    #[test]
+    fn alerts_section_defaults_and_overrides() {
+        let hub: HubConfig = toml::from_str("[alerts]\nopen_min = 5\n").unwrap();
+        assert_eq!(hub.alerts.open_min, 5);
+        assert_eq!(hub.alerts.unavailable_min, 2);
+        assert_eq!(hub.alerts.battery_pct, 15.0);
+        let none: HubConfig = toml::from_str("").unwrap();
+        assert!(none.alerts.is_default());
+        assert!(!toml::to_string(&none).unwrap().contains("[alerts]"));
     }
 
     #[test]

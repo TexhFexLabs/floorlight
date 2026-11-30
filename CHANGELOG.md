@@ -130,6 +130,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   KPI tiles per value and the HydroNode details; severity colours come from the theme.
   Room labels and climate badges no longer swallow clicks meant for a callout under them
   (P8.4.4).
+- Alerts (ADR 0043): the core host runs floorlight's own rules (a door, window or garage
+  open longer than 10 min, a dashboard tile over its warn/crit value, a bound entity
+  unavailable for 2 min, a battery below 15 %) on entity changes and every 30 s, and sends
+  the list as the new `Alerts` message only when it changed (also in the greeting and on
+  resync). Thresholds live in `hub.toml` `[alerts]` (`open_min`, `unavailable_min`,
+  `battery_pct`); the replica keeps the list (P8.5.1).
 
 ### Added
 

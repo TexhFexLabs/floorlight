@@ -378,6 +378,49 @@ pub enum ServerMsg {
         version: Box<str>,
         entity_count: u32,
     },
+    /// The current alerts (P8.5.1, ADR 0043), the whole list, sent only when it changed
+    /// (and in the greeting while it is not empty). Most severe first.
+    Alerts(Vec<Alert>),
+}
+
+/// How serious an alert is (ADR 0043).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum AlertSeverity {
+    Notice,
+    Warning,
+    Critical,
+}
+
+/// Which rule raised an alert (ADR 0043).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AlertRule {
+    /// A door, window or garage has been open longer than the threshold.
+    Open,
+    /// A dashboard tile crossed its warn or crit value.
+    Threshold,
+    /// A bound entity has been unavailable longer than the threshold.
+    Unavailable,
+    /// A bound battery is below the threshold.
+    Battery,
+}
+
+/// One alert computed by the core host (P8.5.1, ADR 0043).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Alert {
+    /// Stable while the condition lasts; a new episode (re-opened door, higher severity)
+    /// gets a new key, so a hidden alert comes back.
+    pub key: Box<str>,
+    pub severity: AlertSeverity,
+    pub rule: AlertRule,
+    pub entity: EntityRef,
+    /// The house object the entity belongs to, if any (a click flies there).
+    pub object: Option<Box<str>>,
+    /// The dashboard server of a threshold alert (a click opens its page).
+    pub server: Option<Box<str>>,
+    /// When the condition began, Unix milliseconds.
+    pub since_ms: u64,
+    /// The value behind a threshold or battery alert.
+    pub value: Option<f32>,
 }
 
 /// Where the sun stands (P5.2.1): azimuth clockwise from geographic north, elevation above
@@ -880,6 +923,16 @@ mod tests {
                 version: "2026.11.0".into(),
                 entity_count: 214,
             },
+            ServerMsg::Alerts(vec![Alert {
+                key: "open:binary_sensor.door:1700000000000".into(),
+                severity: AlertSeverity::Notice,
+                rule: AlertRule::Open,
+                entity: EntityRef::new(crate::SourceId(0), "binary_sensor.door"),
+                object: Some("door".into()),
+                server: None,
+                since_ms: 1_700_000_000_000,
+                value: None,
+            }]),
         ];
         for msg in msgs {
             let bytes = encode(&msg);

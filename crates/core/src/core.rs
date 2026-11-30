@@ -54,6 +54,9 @@ pub struct Core {
     ha_version: Option<Box<str>>,
     /// The `(version, entity_count)` last sent in `ServerMsg::HaInfo`.
     last_ha_info: Option<(Box<str>, u32)>,
+    /// Alerts (P8.5.1, ADR 0043) and what their rules watch.
+    alerts: crate::alerts::Alerts,
+    alert_bindings: crate::alerts::AlertBindings,
 }
 
 impl Default for Core {
@@ -73,7 +76,50 @@ impl Core {
             source_names: Vec::new(),
             ha_version: None,
             last_ha_info: None,
+            alerts: crate::alerts::Alerts::new(crate::alerts::AlertConfig::default()),
+            alert_bindings: crate::alerts::AlertBindings::default(),
         }
+    }
+
+    /// What the alert rules watch (rebuilt by the host when the house or the dashboards
+    /// change); re-evaluates at once.
+    pub fn set_alert_bindings(
+        &mut self,
+        b: crate::alerts::AlertBindings,
+        unix_ms: u64,
+        out: &mut Vec<ServerMsg>,
+    ) {
+        self.alert_bindings = b;
+        self.evaluate_alerts(unix_ms, out);
+    }
+
+    /// New thresholds (`hub.toml` `[alerts]`) and bindings together; re-evaluates once.
+    pub fn configure_alerts(
+        &mut self,
+        cfg: crate::alerts::AlertConfig,
+        b: crate::alerts::AlertBindings,
+        unix_ms: u64,
+        out: &mut Vec<ServerMsg>,
+    ) {
+        self.alerts.set_config(cfg);
+        self.set_alert_bindings(b, unix_ms, out);
+    }
+
+    /// Re-evaluates the alert rules (after entity changes and every
+    /// [`crate::alerts::ALERT_TICK_MS`]); appends `ServerMsg::Alerts` only when the list
+    /// changed.
+    pub fn evaluate_alerts(&mut self, unix_ms: u64, out: &mut Vec<ServerMsg>) {
+        if self
+            .alerts
+            .evaluate(&self.cache, &self.alert_bindings, unix_ms)
+        {
+            out.push(ServerMsg::Alerts(self.alerts.list().to_vec()));
+        }
+    }
+
+    /// The current alerts, most severe first.
+    pub fn alerts(&self) -> &[floorlight_protocol::Alert] {
+        self.alerts.list()
     }
 
     /// Records the HA version reported by `auth_ok` (P8.3.3) and broadcasts `HaInfo`.
@@ -410,6 +456,9 @@ impl Core {
                 entities: self.snapshot(),
             });
         }
+        if !self.alerts.list().is_empty() {
+            out.push(ServerMsg::Alerts(self.alerts.list().to_vec()));
+        }
     }
 }
 
@@ -418,6 +467,54 @@ mod tests {
     use floorlight_protocol::{EntityRef, EntityState, SourceId};
 
     use super::*;
+
+    /// P8.5.1: the core sends the alert list once when it changes, and the greeting of a
+    /// new client carries it.
+    #[test]
+    fn alerts_flow_to_clients_once_and_in_the_greeting() {
+        let mut core = Core::new();
+        let mut out = Vec::new();
+        let door = EntityRef::new(SourceId(0), "binary_sensor.front");
+        core.on_ha(
+            HaEvents {
+                diffs: &[EntityDiff::Add {
+                    id: door.clone(),
+                    state: EntityState {
+                        state: "on".into(),
+                        attributes: Vec::new(),
+                        last_changed: 1_000.0,
+                        last_updated: 1_000.0,
+                    },
+                }],
+                snapshot_complete: true,
+                results: &[],
+                state: None,
+                events: &[],
+                location: None,
+            },
+            &mut out,
+        );
+        out.clear();
+        let now = 1_000_000 + 11 * 60_000;
+        core.set_alert_bindings(
+            crate::alerts::AlertBindings {
+                watched: vec![crate::alerts::AlertWatch {
+                    entity: door,
+                    object: Some("front".into()),
+                    opening: true,
+                }],
+                tiles: Vec::new(),
+            },
+            now,
+            &mut out,
+        );
+        assert!(matches!(&out[..], [ServerMsg::Alerts(l)] if l.len() == 1));
+        out.clear();
+        core.evaluate_alerts(now + 30_000, &mut out);
+        assert!(out.is_empty(), "unchanged: nothing sent");
+        core.welcome(&mut out);
+        assert!(matches!(out.last(), Some(ServerMsg::Alerts(l)) if l.len() == 1));
+    }
     use crate::Replica;
 
     fn r(id: &str) -> EntityRef {

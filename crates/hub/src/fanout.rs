@@ -216,6 +216,7 @@ fn covered(msg: &ServerMsg) -> bool {
             | ServerMsg::EntityDelta(_)
             | ServerMsg::ConnectionState(_)
             | ServerMsg::Sun(_)
+            | ServerMsg::Alerts(_)
     )
 }
 
@@ -291,6 +292,15 @@ impl Session {
                 Err(SendError::Full) => return Ok(false),
                 Err(SendError::Closed) => return Err(()),
             }
+        }
+        // so are the alerts (P8.5.1): the whole list, even when it is empty now
+        match self
+            .outlet
+            .try_send(ServerMsg::Alerts(core.alerts().to_vec()))
+        {
+            Ok(()) => {}
+            Err(SendError::Full) => return Ok(false),
+            Err(SendError::Closed) => return Err(()),
         }
         for slot in [
             &mut self.lost_house,

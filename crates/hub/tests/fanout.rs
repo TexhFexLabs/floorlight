@@ -361,8 +361,10 @@ fn full_queue_resyncs() {
             &got[..],
             [
                 ServerMsg::ConnectionState(ConnectionState::Connected),
-                ServerMsg::Snapshot { entities }
-            ] if entities.len() == 2
+                ServerMsg::Snapshot { entities },
+                // current state like the snapshot (P8.5.1)
+                ServerMsg::Alerts(alerts),
+            ] if entities.len() == 2 && alerts.is_empty()
         ),
         "{got:?}"
     );
