@@ -1,0 +1,41 @@
+# Your first house
+
+A house is one RON file in `~/.config/floorlight/houses/`. You can draw it in the built-in editor, import a Sweet Home 3D file, or start from `examples/houses/minimal.ron`.
+
+## Import from Sweet Home 3D
+
+- In the app: the **Import …** button (top left), pick a `.sh3` file. The report lists walls, doors and windows, rooms and objects, and what was skipped. Save with Ctrl/Cmd+S.
+- From the command line: `floorlight import my-home.sh3` writes a new house file.
+- On a kiosk, the import browser lists `.sh3` files on USB sticks under `/media`.
+
+## Draw it in the editor
+
+Press **E** to open the editor (on a touch kiosk: the edit button, protected by the touch PIN; see [kiosk.md](kiosk.md)). Editing needs the `admin` role when you are connected to a hub.
+
+| Key | Action |
+|---|---|
+| E | open / close the editor (closing saves) |
+| Tab | switch between plan and 3D preview |
+| W | wall tool |
+| Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z | undo, redo |
+| Ctrl/Cmd+S | save |
+
+1. **Floors:** the floors panel adds floors with name, elevation and height.
+2. **Walls:** the wall tool draws connected walls; ends snap to existing nodes and to right angles. Thickness is set per wall.
+3. **Rooms** are found automatically from closed wall loops. Click a room to name it and bind its climate sensors (temperature, humidity, CO₂).
+4. **Doors and windows:** the door and window tools place an opening on a wall; set width, height, sill, hinge side and swing. Bind a contact sensor and the door swings in 3D.
+5. **Objects:** pick from the library (lamps, blocks, sensors, servers, media), place, move and rotate them.
+6. **Entities:** select an object and pick its Home Assistant entity. ☰ **Objects → Devices** lists every HA entity, unplaced ones first, to help you find what is still missing.
+
+Every save makes a backup first ([backups.md](backups.md)).
+
+## Views
+
+- **Views** (top left) saves the current camera as a named view and sets the home view per floor.
+- Double-tap a room floor to focus it; double-tap outside to go back.
+- The floor switcher (bottom left) shows one floor, all floors, or the **exploded** view.
+- The wall toggle (top right) switches between cutaway, all walls high and all walls low.
+
+## The file format
+
+The schema is in `crates/house/src/model.rs` (`House`, `Floor`, `Wall`, `Room`, `Object`); `examples/houses/` has small and large examples. Files carry `schema: 1`; older schemas are migrated on load after a backup.

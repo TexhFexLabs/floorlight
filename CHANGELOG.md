@@ -218,6 +218,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The left list gets a Devices tab (grouped, unplaced first, focus on click) (P6.6.2).
   Pairing by QR code: the issued code is shown as a QR of the hub's pairing page, which
   fills the code in (P6.6.3).
+- V1 performance report `docs/perf/v1.md`: every SPEC §7 budget on the ZimaBoard, the Mac and lavapipe; all ZimaBoard budgets met (P6.5.1).
+- User guides (install, first house, Home Assistant, hub and web, backups), `docs/architecture.md`, `docs/dev/extending.md` with four compiling examples (`DeviceKind`, `OverlayWidget`, `DataSource`, `Importer`) and `cargo xtask doc-links` with a test that every relative docs link resolves (P6.5.2).
 
 ### Fixed
 
