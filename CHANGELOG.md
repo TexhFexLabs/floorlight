@@ -136,6 +136,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the list as the new `Alerts` message only when it changed (also in the greeting and on
   resync). Thresholds live in `hub.toml` `[alerts]` (`open_min`, `unavailable_min`,
   `battery_pct`); the replica keeps the list (P8.5.1).
+- Notifications UI: the header bell counts the warnings (or every alert when there are
+  none) and opens the list (severity dot, "Haustür offen seit 12 Min.", "Homelab-Server:
+  Temperatur 87 °C", "backup ausgefallen"); a click flies to the object and opens its
+  panel (a door: its info card) or opens the server's dashboard; "Hide" hides an alert on
+  this device until a new episode. The 3D title line shows "2 Hinweise, 1 Warnung". A
+  service of a `Services` tile that is down is a critical alert, as on the dashboard
+  (P8.5.2).
 
 ### Added
 

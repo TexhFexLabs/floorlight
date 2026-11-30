@@ -106,6 +106,7 @@ fn threshold_warn_and_crit() {
             server: "homelab".into(),
             warn: Some(70.0),
             crit: Some(85.0),
+            service: false,
         }],
     };
     put(&mut cache, "sensor.cpu_temp", "60", &[], MIN);
@@ -240,6 +241,7 @@ fn most_severe_first() {
             server: "homelab".into(),
             warn: Some(80.0),
             crit: Some(95.0),
+            service: false,
         }],
     };
     put(
@@ -253,4 +255,30 @@ fn most_severe_first() {
     assert!(a.evaluate(&cache, &b, NOW));
     let sev: Vec<_> = a.list().iter().map(|x| x.severity).collect();
     assert_eq!(sev, [AlertSeverity::Critical, AlertSeverity::Notice]);
+}
+
+/// A service of a `Services` tile that is down is critical, like the dashboard shows it.
+#[test]
+fn service_down_is_critical() {
+    let mut cache = EntityCache::new();
+    let mut a = Alerts::new(AlertConfig::default());
+    let tile = |id: &str| AlertTile {
+        entity: r(id),
+        server: "homelab".into(),
+        warn: None,
+        crit: None,
+        service: true,
+    };
+    let b = AlertBindings {
+        watched: Vec::new(),
+        tiles: vec![tile("binary_sensor.nginx"), tile("binary_sensor.db")],
+    };
+    put(&mut cache, "binary_sensor.nginx", "running", &[], 0);
+    put(&mut cache, "binary_sensor.db", "unavailable", &[], 0);
+    assert!(!a.evaluate(&cache, &b, NOW), "unknown is not down");
+    put(&mut cache, "binary_sensor.db", "exited", &[], 0);
+    assert!(a.evaluate(&cache, &b, NOW));
+    assert_eq!(a.list().len(), 1);
+    assert_eq!(a.list()[0].severity, AlertSeverity::Critical);
+    assert_eq!(a.list()[0].entity, r("binary_sensor.db"));
 }

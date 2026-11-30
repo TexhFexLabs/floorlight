@@ -271,7 +271,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.4.3 | Media panel | M |  |
 | ☑ | P8.4.4 | Floating card, station, server | S |  |
 | ☑ | P8.5.1 | Alerts | M |  |
-| ☐ | P8.5.2 | Notifications UI | S |  |
+| ☑ | P8.5.2 | Notifications UI | S |  |
 | ☐ | P8.5.3 | Command palette | M |  |
 | ☐ | P8.6.1 | Glances extensions | S |  |
 | ☐ | P8.6.2 | Dashboard page v2 | L |  |

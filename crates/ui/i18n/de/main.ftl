@@ -110,6 +110,25 @@ card-open-for = Offen seit
 card-open-dashboard = Dashboard öffnen
 card-details = Details
 card-hide = Ausblenden
+alerts-title = Hinweise
+alerts-empty = Keine Hinweise
+alerts-hide = Auf diesem Gerät ausblenden
+alert-open = { $name } offen seit { $n } Min.
+alert-unavailable = { $name } nicht erreichbar seit { $n } Min.
+alert-battery = { $name }: Batterie { $v } %
+alert-threshold = { $server }: { $name } { $value }
+alert-service-down = { $server }: { $name } ausgefallen
+alert-sev-notice = Hinweis
+alert-sev-warning = Warnung
+alert-sev-critical = Kritisch
+chrome-alerts = { $all ->
+    [one] 1 Hinweis
+   *[other] { $all } Hinweise
+}{ $warn ->
+    [0] {""}
+    [one] , 1 Warnung
+   *[other] , { $warn } Warnungen
+}
 overlay-open-for = Offen seit { $n } Min.
 station-title = Station binden
 station-bind = Station binden …

@@ -39,18 +39,7 @@ impl TileLevel {
     }
 }
 
-/// Classifies a service entity's state: `Some(true)` = up, `Some(false)` = down,
-/// `None` = unavailable / unknown.
-fn service_up(state: &str) -> Option<bool> {
-    match state.trim().to_ascii_lowercase().as_str() {
-        "on" | "running" | "up" | "ok" | "connected" | "active" | "healthy" | "true" | "1" => {
-            Some(true)
-        }
-        "off" | "stopped" | "exited" | "dead" | "down" | "failed" | "error" | "disconnected"
-        | "false" | "0" => Some(false),
-        _ => None,
-    }
-}
+use floorlight_core::alerts::service_up;
 
 /// Counts `(up, down, total)` for a `Services` tile. Entities that are `unavailable` or
 /// missing count towards `total` (not `up` and not explicitly `down`).

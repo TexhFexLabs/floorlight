@@ -180,6 +180,12 @@ pub struct UiState {
     pub objects: crate::lists::ObjectList,
     /// What the object list asked for this frame.
     pub list_action: Option<crate::lists::ListAction>,
+    /// The bell's list and the alerts hidden on this device (P8.5.2).
+    pub alerts: crate::alerts_ui::AlertsUi,
+    /// Where the bell was drawn last frame.
+    pub bell_rect: Option<egui::Rect>,
+    /// A clicked alert, handled after the frame.
+    pub alert_action: Option<crate::alerts_ui::AlertAction>,
     /// The root UI's rect left free by panels in the last frame (the 3D view's part).
     pub egui_free_rect: Option<egui::Rect>,
     pub stats: FrameStats,
@@ -263,6 +269,9 @@ impl UiState {
             settings_request: None,
             process: Default::default(),
             list_action: None,
+            alerts: Default::default(),
+            bell_rect: None,
+            alert_action: None,
             egui_free_rect: None,
             stats: FrameStats::new(),
             stats_window: None,
@@ -1180,6 +1189,25 @@ impl Shell {
         }
         self.state
             .panel_shown(self.ui.panel.as_ref().map(|p| &p.object));
+        match self.ui.alert_action.take() {
+            Some(crate::alerts_ui::AlertAction::Dashboard(server)) => {
+                self.open_dashboard(&server, host);
+            }
+            Some(crate::alerts_ui::AlertAction::Object(id)) => {
+                if self.ui.page != Page::Scene3d {
+                    self.navigate_to(Page::Scene3d, now_ms, host);
+                }
+                let object = floorlight_house::ObjectId(id.clone());
+                if self.state.focus_object(&self.scene.house, &object) {
+                    self.ui.panel = Some(crate::DetailPanel::new(object));
+                } else if let Some(contact) = self.state.focus_opening(&self.scene.house, &id) {
+                    // a door or window: its info card (P8.4.4)
+                    self.ui.info_card = Some(crate::info_card::InfoTarget::Contact(contact));
+                }
+                self.request_redraw();
+            }
+            None => {}
+        }
         match self.ui.list_action.take() {
             Some(crate::lists::ListAction::Focus(id)) => {
                 if self.ui.page == Page::List {
@@ -3240,7 +3268,7 @@ fn build_ui(
                     shortcut,
                     ha_label: ha_label.as_ref(),
                     ha_status: conn_col,
-                    notices: 0,
+                    notices: crate::alerts_ui::badge_count(app.replica.alerts(), &ui.alerts),
                     initials: &initials,
                     device: device_name,
                     role: &role_line,
@@ -3248,6 +3276,26 @@ fn build_ui(
                 }
                 .show(area, r);
             });
+        // the bell and its list (P8.5.2)
+        ui.alerts.prune(app.replica.alerts());
+        ui.bell_rect =
+            (header_out.bell_rect != egui::Rect::NOTHING).then_some(header_out.bell_rect);
+        if header_out.bell {
+            ui.alerts.open = !ui.alerts.open;
+        }
+        if ui.alerts.open
+            && let Some(anchor) = ui.bell_rect
+            && let Some(a) = crate::alerts_ui::show(
+                &mut ui.alerts,
+                root.ctx(),
+                anchor,
+                &app.replica,
+                &ui.i18n,
+                unix_ms,
+            )
+        {
+            ui.alert_action = Some(a);
+        }
         if header_out.house && admin {
             ui.house_popover_open = !ui.house_popover_open;
             if ui.house_popover_open && app.hub_settings().is_none() {
@@ -3704,6 +3752,19 @@ fn build_ui(
                             connection,
                             sun: app.replica.sun(),
                             allow_import: viewer_import_allowed(ui.touch_editor),
+                            alerts: {
+                                let (all, warn) =
+                                    crate::alerts_ui::counts(app.replica.alerts(), &ui.alerts);
+                                (
+                                    all,
+                                    warn,
+                                    crate::alerts_ui::worst_color(
+                                        app.replica.alerts(),
+                                        &ui.alerts,
+                                        &tk,
+                                    ),
+                                )
+                            },
                         },
                         &mut ui.wall_mode,
                         &mut ui.exploded,

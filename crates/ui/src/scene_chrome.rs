@@ -73,6 +73,8 @@ pub struct SceneChromeCtx<'a> {
     pub connection: ConnectionState,
     pub sun: Option<SunState>,
     pub allow_import: bool,
+    /// `(visible alerts, of which warnings, worst colour)` for the title line (P8.5.2).
+    pub alerts: (usize, usize, Option<egui::Color32>),
 }
 
 /// Outputs produced by user interactions with the 3D chrome this frame.
@@ -203,6 +205,19 @@ pub fn show(
                     l_args.set("total", lamps_total);
                     let l_txt = i18n.t_args("chrome-lamps-on", Some(&l_args));
                     ui.label(text::small(l_txt.as_ref(), &t));
+                }
+                // "● 2 notices, 1 warning" (P8.5.2)
+                let (all, warn, color) = ctx.alerts;
+                if all > 0 {
+                    ui.add_space(6.0);
+                    let (dr, _) = ui.allocate_exact_size(vec2(6.0, 14.0), egui::Sense::hover());
+                    ui.painter()
+                        .circle_filled(dr.center(), 2.75, color.unwrap_or(t.warn));
+                    let mut a_args = crate::FluentArgs::new();
+                    a_args.set("all", all as i64);
+                    a_args.set("warn", warn as i64);
+                    let a_txt = i18n.t_args("chrome-alerts", Some(&a_args));
+                    ui.label(text::small(a_txt.as_ref(), &t));
                 }
             });
         });

@@ -57,6 +57,19 @@ pub fn alert_bindings(house: Option<&House>, dash: Option<&Dashboards>) -> Alert
     }
     for s in dash.map_or(&[][..], |d| &d.servers[..]) {
         for t in &s.tiles {
+            if t.metric == floorlight_protocol::dash::Metric::Services {
+                // every service: critical while down, as the tile shows it
+                for e in &t.entities {
+                    b.tiles.push(AlertTile {
+                        entity: e.clone(),
+                        server: s.id.clone(),
+                        warn: None,
+                        crit: None,
+                        service: true,
+                    });
+                }
+                continue;
+            }
             let Some(e) = t.entities.first() else {
                 continue;
             };
@@ -68,6 +81,7 @@ pub fn alert_bindings(house: Option<&House>, dash: Option<&Dashboards>) -> Alert
                 server: s.id.clone(),
                 warn: t.warn,
                 crit: t.crit,
+                service: false,
             });
         }
     }

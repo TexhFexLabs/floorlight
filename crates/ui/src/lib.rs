@@ -1,5 +1,6 @@
 //! egui overlays, panels, HUD and localisation.
 
+pub mod alerts_ui;
 pub mod app;
 pub mod chrome;
 pub mod climate;

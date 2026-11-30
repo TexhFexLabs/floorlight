@@ -110,6 +110,25 @@ card-open-for = Open for
 card-open-dashboard = Open dashboard
 card-details = Details
 card-hide = Hide
+alerts-title = Notifications
+alerts-empty = No notifications
+alerts-hide = Hide on this device
+alert-open = { $name } open for { $n } min
+alert-unavailable = { $name } unavailable for { $n } min
+alert-battery = { $name }: battery { $v } %
+alert-threshold = { $server }: { $name } { $value }
+alert-service-down = { $server }: { $name } down
+alert-sev-notice = Notice
+alert-sev-warning = Warning
+alert-sev-critical = Critical
+chrome-alerts = { $all ->
+    [one] 1 notice
+   *[other] { $all } notices
+}{ $warn ->
+    [0] {""}
+    [one] , 1 warning
+   *[other] , { $warn } warnings
+}
 overlay-open-for = Open for { $n } min
 station-title = Bind station
 station-bind = Bind station …

@@ -680,6 +680,37 @@ impl AppState {
         true
     }
 
+    /// Flies to the door or window opening `id` (an alert, P8.5.2) and returns its
+    /// contact entity; `None` when no opening with a contact has that id.
+    pub fn focus_opening(
+        &mut self,
+        house: &floorlight_house::House,
+        id: &str,
+    ) -> Option<floorlight_protocol::EntityRef> {
+        let (f, w, o) = house.floors.iter().find_map(|f| {
+            f.walls.iter().find_map(|w| {
+                w.openings
+                    .iter()
+                    .find(|o| o.id.as_str() == id)
+                    .map(|o| (f, w, o))
+            })
+        })?;
+        let contact = o.contact.as_ref()?.to_ref();
+        let (a, b) = (f.nodes.get(&w.from)?, f.nodes.get(&w.to)?);
+        let (a, b) = (glam::Vec2::new(a.0, a.1), glam::Vec2::new(b.0, b.1));
+        let p = a + (b - a).normalize_or_zero() * (o.offset + o.width * 0.5);
+        if self.focus_return.is_none() {
+            self.focus_return = Some(self.camera.pose());
+        }
+        self.camera.animate_to(floorlight_render::CameraPose {
+            target: glam::Vec3::new(p.x, p.y, f.elevation + o.sill + o.height * 0.5),
+            yaw_deg: self.camera.yaw_deg,
+            pitch_deg: 50.0,
+            distance: 6.0,
+        });
+        Some(contact)
+    }
+
     /// A double tap: flies to the room under `px`, or back to where it came from when the
     /// tap is outside every room. Returns `true` if the camera moves.
     fn focus(&mut self, px: Vec2, viewport: Vec2) -> bool {

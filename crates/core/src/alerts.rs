@@ -61,6 +61,8 @@ pub struct AlertTile {
     pub server: Box<str>,
     pub warn: Option<f32>,
     pub crit: Option<f32>,
+    /// One service of a `Services` tile: critical while it is down.
+    pub service: bool,
 }
 
 /// What the rules look at; the host rebuilds it when the house or the dashboards change.
@@ -87,6 +89,19 @@ const OPEN_COVERS: [&str; 3] = ["garage", "gate", "door"];
 fn device_class(s: &EntityState) -> Option<&str> {
     match attr(&s.attributes, "device_class") {
         Some(AttrValue::Str(c)) => Some(c),
+        _ => None,
+    }
+}
+
+/// Classifies a service entity's state: `Some(true)` = up, `Some(false)` = down, `None` =
+/// unavailable or unknown (shared with the dashboard's `Services` tile).
+pub fn service_up(state: &str) -> Option<bool> {
+    match state.trim().to_ascii_lowercase().as_str() {
+        "on" | "running" | "up" | "ok" | "connected" | "active" | "healthy" | "true" | "1" => {
+            Some(true)
+        }
+        "off" | "stopped" | "exited" | "dead" | "down" | "failed" | "error" | "disconnected"
+        | "false" | "0" => Some(false),
         _ => None,
     }
 }
@@ -201,15 +216,21 @@ impl Alerts {
         }
         for t in &b.tiles {
             let v = view(&t.entity).and_then(number);
-            let sev = v.and_then(|v| {
-                if t.crit.is_some_and(|c| v >= c) {
-                    Some(AlertSeverity::Critical)
-                } else if t.warn.is_some_and(|w| v >= w) {
-                    Some(AlertSeverity::Warning)
-                } else {
-                    None
-                }
-            });
+            let down =
+                t.service && view(&t.entity).is_some_and(|s| service_up(&s.state) == Some(false));
+            let sev = if t.service {
+                down.then_some(AlertSeverity::Critical)
+            } else {
+                v.and_then(|v| {
+                    if t.crit.is_some_and(|c| v >= c) {
+                        Some(AlertSeverity::Critical)
+                    } else if t.warn.is_some_and(|w| v >= w) {
+                        Some(AlertSeverity::Warning)
+                    } else {
+                        None
+                    }
+                })
+            };
             let Some(sev) = sev else {
                 self.crossed.remove(&t.entity);
                 continue;
