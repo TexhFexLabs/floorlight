@@ -1,7 +1,7 @@
 # Connection banner
 conn-connecting = Connecting to Home Assistant …
 conn-reconnecting = Connection lost. Reconnecting (attempt { $attempt }) …
-conn-auth-failed = Home Assistant rejected the access token. Check credentials.toml.
+conn-auth-failed = Home Assistant rejected the access. Sign in again in Settings → Home Assistant.
 conn-disconnected = Disconnected from Home Assistant.
 conn-cert-changed = The hub's certificate changed. Pair this device again (floorlight pair).
 
@@ -84,7 +84,11 @@ floors-height = Height
 floors-add = Add floor
 floors-default-name = Floor { $number }
 floors-delete-title = Delete floor
-editor-floor-delete-confirm = Delete “{ $name }” with its { $objects } objects? Undo brings it back.
+editor-floor-delete-confirm = { $objects ->
+    [0] Delete “{ $name }”? Undo brings it back.
+    [one] Delete “{ $name }” with its object? Undo brings it back.
+   *[other] Delete “{ $name }” with its { $objects } objects? Undo brings it back.
+}
 editor-tool-object = Object
 editor-library = Library
 editor-x = x
@@ -156,7 +160,7 @@ views-home = Home view of this floor
 import-button = Import …
 import-title = Import a Sweet Home 3D file
 import-empty = No .sh3 files here. Plug in a USB stick.
-import-report = Imported { $walls } walls, { $openings } doors and windows, { $rooms } rooms and { $objects } objects; { $skipped } items skipped. Save with Ctrl/Cmd+S.
+import-report = Imported. Walls: { $walls }, doors and windows: { $openings }, rooms: { $rooms }, objects: { $objects }, skipped: { $skipped }. Save with Ctrl/Cmd+S.
 touch-pin-wait = Too many wrong PINs. Try again in a minute.
 devices-button = Devices …
 devices-title = Paired devices
@@ -167,9 +171,18 @@ devices-revoke-confirm = Really revoke
 devices-new-code = New pairing code for:
 devices-code-valid = For a device with the role { $role }; valid for { $min } min. Enter it on the new device.
 devices-just-now = just now
-devices-min-ago = { $n } min ago
-devices-h-ago = { $n } h ago
-devices-days-ago = { $n } days ago
+devices-min-ago = { $n ->
+    [one] 1 minute ago
+   *[other] { $n } min ago
+}
+devices-h-ago = { $n ->
+    [one] 1 hour ago
+   *[other] { $n } h ago
+}
+devices-days-ago = { $n ->
+    [one] yesterday
+   *[other] { $n } days ago
+}
 role-viewer = Viewer
 role-controller = Controller
 role-admin = Admin
@@ -362,3 +375,10 @@ settings-keyring-hint = Keep the Home Assistant token in the system keychain
 # on-screen keyboard (P6.3.1)
 osk-space = space
 osk-close = Close the keyboard
+
+# messages without a key of their own (P6.4.1)
+error-detail = Something went wrong: { $detail }
+touch-pin-unsupported = This device has no touch editor.
+demo-cannot-save = The demo cannot save. Connect to a hub.
+dash-threshold-warn = warning from { $v }
+dash-threshold-crit = critical from { $v }

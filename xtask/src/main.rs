@@ -5,6 +5,7 @@ mod budget;
 mod capture;
 mod docker;
 mod gen_house;
+mod i18n;
 mod web;
 
 use std::process::ExitCode;
@@ -61,6 +62,7 @@ fn main() -> ExitCode {
         Some("budget-check") => report(budget_check(args)),
         Some("size-check") => report(size_check(args)),
         Some("web-build") => report(web::web_build(&repo_root(), args)),
+        Some("i18n-check") => report(i18n::run(&repo_root())),
         Some("web-size-check") => report(web::web_size_check(&repo_root())),
         Some("mock-ha") => report(mock_ha(args)),
         Some(other) => {

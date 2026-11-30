@@ -265,26 +265,102 @@ async fn pair_form(
     }
 }
 
+/// The pairing page's texts (P6.4.1): German or English, by the browser's
+/// `Accept-Language`, never both at once.
+struct PairTexts {
+    lang: &'static str,
+    title: &'static str,
+    h1: &'static str,
+    hint: &'static str,
+    code: &'static str,
+    name: &'static str,
+    name_value: &'static str,
+    button: &'static str,
+    wrong: &'static str,
+    locked: &'static str,
+    unavailable: &'static str,
+}
+
+const PAIR_EN: PairTexts = PairTexts {
+    lang: "en",
+    title: "floorlight – pair this browser",
+    h1: "Pair this browser",
+    hint: "Create a code on the hub (Settings → Devices) or with",
+    code: "Code",
+    name: "Name of this device",
+    name_value: "Browser",
+    button: "Pair",
+    wrong: "Wrong or expired code.",
+    locked: "Too many wrong codes; wait a minute.",
+    unavailable: "The hub cannot pair right now.",
+};
+
+const PAIR_DE: PairTexts = PairTexts {
+    lang: "de",
+    title: "floorlight – Browser koppeln",
+    h1: "Browser koppeln",
+    hint: "Erzeuge einen Code am Hub (Einstellungen → Geräte) oder mit",
+    code: "Code",
+    name: "Name dieses Geräts",
+    name_value: "Browser",
+    button: "Koppeln",
+    wrong: "Falscher oder abgelaufener Code.",
+    locked: "Zu viele falsche Codes; warte eine Minute.",
+    unavailable: "Der Hub kann gerade nicht koppeln.",
+};
+
+/// German if the browser's first language with a quality above 0 is German.
+fn pair_texts(headers: &axum::http::HeaderMap) -> &'static PairTexts {
+    let first = headers
+        .get(header::ACCEPT_LANGUAGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| {
+            v.split(',')
+                .map(|t| {
+                    t.split(';')
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .to_ascii_lowercase()
+                })
+                .find(|t| !t.is_empty() && t != "*")
+        });
+    match first.as_deref() {
+        Some(t) if t == "de" || t.starts_with("de-") => &PAIR_DE,
+        _ => &PAIR_EN,
+    }
+}
+
 /// `GET /pair`: the pairing page. Only known error codes are shown, nothing from the
 /// request is echoed into the page.
-pub async fn pair_page(State(st): State<AppState>, uri: Uri) -> Response {
+pub async fn pair_page(
+    State(st): State<AppState>,
+    uri: Uri,
+    headers: axum::http::HeaderMap,
+) -> Response {
     if !st.web.is_on() {
         return StatusCode::NOT_FOUND.into_response();
     }
+    let t = pair_texts(&headers);
     let msg = match uri.query().and_then(|q| form_value(q, "error")).as_deref() {
-        Some("wrong") => "Wrong or expired code. · Falscher oder abgelaufener Code.",
-        Some("locked") => {
-            "Too many wrong codes; wait a minute. · Zu viele falsche Codes; bitte eine Minute warten."
-        }
-        Some("unavailable") => {
-            "The hub cannot pair right now. · Der Hub kann gerade nicht koppeln."
-        }
+        Some("wrong") => t.wrong,
+        Some("locked") => t.locked,
+        Some("unavailable") => t.unavailable,
         _ => "",
     };
+    let filled = PAIR_PAGE
+        .replace("{{lang}}", t.lang)
+        .replace("{{title}}", t.title)
+        .replace("{{h1}}", t.h1)
+        .replace("{{hint}}", t.hint)
+        .replace("{{code}}", t.code)
+        .replace("{{name}}", t.name)
+        .replace("{{name_value}}", t.name_value)
+        .replace("{{button}}", t.button);
     // the form posts back with the client's options (kept_query lets only safe
     // characters through; `&` is escaped for the attribute)
     let action = format!("/pair{}", kept_query(uri.query())).replace('&', "&amp;");
-    let page = PAIR_PAGE.replace("action=\"/pair\"", &format!("action=\"{action}\""));
+    let page = filled.replace("action=\"/pair\"", &format!("action=\"{action}\""));
     let page = if msg.is_empty() {
         page
     } else {

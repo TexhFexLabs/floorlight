@@ -207,6 +207,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sysfs backlight or overlay dimming, `docs/guide/kiosk.md`, a cage systemd unit and a udev
   rule (P6.3.2).
 
+- Phase 6, localisation (WP6.4): `cargo xtask i18n-check` in CI (key parity, unknown keys,
+  untranslated egui strings, plural selectors for counts); every remaining hard-coded text
+  and raw error goes through Fluent; count messages use plural selectors; the browser
+  pairing page speaks the browser's language (P6.4.1).
+
 ### Fixed
 
 - The F3 HUD, the heatmap legend and the floor switcher no longer overlap: screen chrome

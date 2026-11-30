@@ -90,7 +90,8 @@ impl MockCore {
             ClientMsg::SaveHouse { base_revision, .. } => vec![ServerMsg::SaveResult {
                 base_revision,
                 outcome: SaveOutcome::Failed {
-                    message: "the demo cannot save; connect to a hub".into(),
+                    // a Fluent key: the UI translates it (P6.4.1)
+                    message: "demo-cannot-save".into(),
                 },
             }],
             ClientMsg::ListEntities { req } => vec![ServerMsg::EntityList {

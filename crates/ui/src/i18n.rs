@@ -62,6 +62,25 @@ impl I18n {
         self.lang
     }
 
+    /// Whether a language has `key`.
+    pub fn has(&self, key: &str) -> bool {
+        std::iter::once(&self.primary)
+            .chain(self.fallback.as_ref())
+            .any(|b| b.has_message(key))
+    }
+
+    /// A message that is either a Fluent key or a technical error text (P6.4.1): keys are
+    /// translated, other texts are shown inside the localised "error" frame.
+    pub fn message(&self, msg: &str) -> String {
+        if self.has(msg) {
+            self.t(msg).into_owned()
+        } else {
+            let mut args = FluentArgs::new();
+            args.set("detail", msg.to_owned());
+            self.t_args("error-detail", Some(&args)).into_owned()
+        }
+    }
+
     /// The message for `key`; the key itself when no language has it.
     pub fn t<'a>(&'a self, key: &'a str) -> Cow<'a, str> {
         self.t_args(key, None)
@@ -104,6 +123,30 @@ pub fn english_keys() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Phase 6 plan, Task 6.4.1: keys are translated, error texts get a localised frame.
+    #[test]
+    fn messages_are_keys_or_framed_errors() {
+        let de = I18n::new("de");
+        assert_eq!(de.message("room-not-closed"), de.t("room-not-closed"));
+        assert!(
+            de.message("disk full")
+                .starts_with("Etwas ist schiefgegangen")
+        );
+        assert!(de.has("settings-title") && !de.has("no-such-key"));
+    }
+
+    #[test]
+    fn plural_messages_choose_by_count() {
+        let en = I18n::new("en");
+        let n = |v: i64| {
+            let mut a = FluentArgs::new();
+            a.set("n", v);
+            en.t_args("devices-days-ago", Some(&a)).into_owned()
+        };
+        assert_eq!(n(1), "yesterday");
+        assert_eq!(n(3), "3 days ago");
+    }
 
     #[test]
     fn de_and_en_have_same_keys() {

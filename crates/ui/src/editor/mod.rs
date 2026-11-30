@@ -366,7 +366,7 @@ impl Editor {
                         ui.horizontal(|ui| {
                             let r = ui.add(
                                 egui::TextEdit::singleline(&mut contact)
-                                    .hint_text("binary_sensor.…"),
+                                    .hint_text("binary_sensor.…"), // i18n-ok: an example value
                             );
                             commit |= r.lost_focus();
                             choose_contact = ui.button(i18n.t("picker-choose")).clicked();

@@ -68,7 +68,10 @@ pub fn pin_pad(ctx: &egui::Context, i18n: &I18n, entry: &mut String) -> Option<T
                 if ui.add(egui::Button::new("0").min_size(size)).clicked() {
                     push_digit(entry, '0');
                 }
-                if ui.add(egui::Button::new("OK").min_size(size)).clicked() {
+                if ui
+                    .add(egui::Button::new(i18n.t("editor-ok")).min_size(size))
+                    .clicked()
+                {
                     req = Some(TouchRequest::Submit(entry.clone()));
                 }
                 ui.end_row();
