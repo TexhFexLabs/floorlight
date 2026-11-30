@@ -110,3 +110,103 @@ fn live_updates_while_off_draw_nothing() {
     assert!(host.redraws > before);
     assert_eq!(shell.ui.dim_alpha, 0.0);
 }
+
+/// Touches through the host's real routing (`input::kiosk_gate` before egui, then
+/// `input::window_event`), as the native host does (phase 6 review C1).
+#[cfg(feature = "winit")]
+mod routed {
+    use super::*;
+    use floorlight_ui::app::input;
+    use winit::dpi::PhysicalPosition;
+    use winit::event::{Force, Touch, TouchPhase, WindowEvent};
+
+    fn touch(phase: TouchPhase, x: f64, y: f64) -> WindowEvent {
+        WindowEvent::Touch(Touch {
+            device_id: winit::event::DeviceId::dummy(),
+            phase,
+            location: PhysicalPosition::new(x, y),
+            force: None::<Force>,
+            id: 7,
+        })
+    }
+
+    /// Returns whether the host must drop the event (egui never sees it).
+    fn route(
+        shell: &mut floorlight_ui::app::shell::Shell,
+        host: &mut FakeHost,
+        ev: &WindowEvent,
+        now: u64,
+    ) -> bool {
+        if input::kiosk_gate(shell, ev, now, host) {
+            return true;
+        }
+        input::window_event(shell, ev, false, now, host);
+        false
+    }
+
+    #[test]
+    fn touches_on_a_panel_keep_the_kiosk_awake() {
+        let (mut shell, _s, mut host) = kiosk_shell();
+        shell.ui.settings.open = true;
+        settle(&mut shell, &mut host);
+        // a touch on the open settings window every minute for 6 minutes
+        let p = area_rect(&shell, "settings-window").map_or((400.0, 240.0), |r| {
+            (f64::from(r.center().x), f64::from(r.center().y))
+        });
+        for m in 1..=6u64 {
+            let t = m * 60_000;
+            assert!(!route(
+                &mut shell,
+                &mut host,
+                &touch(TouchPhase::Started, p.0, p.1),
+                t
+            ));
+            assert!(!route(
+                &mut shell,
+                &mut host,
+                &touch(TouchPhase::Ended, p.0, p.1),
+                t + 50
+            ));
+            shell.timer(t + 100, &mut host);
+        }
+        assert!(shell.ui.settings.open, "the panel stays open while in use");
+        assert_eq!(shell.ui.dim_alpha, 0.0, "no dim while in use");
+        assert!(shell.ui.last_touch);
+    }
+
+    #[test]
+    fn wake_touch_on_a_panel_never_reaches_egui() {
+        let (mut shell, _s, mut host) = kiosk_shell();
+        shell.timer(120_000, &mut host);
+        shell.timer(300_000, &mut host);
+        assert!(shell.ui.dim_alpha > 0.0);
+        shell.ui.settings.open = true;
+        // the whole wake gesture (press, move, release) is dropped
+        assert!(route(
+            &mut shell,
+            &mut host,
+            &touch(TouchPhase::Started, 400.0, 240.0),
+            400_000
+        ));
+        assert!(route(
+            &mut shell,
+            &mut host,
+            &touch(TouchPhase::Moved, 402.0, 240.0),
+            400_020
+        ));
+        assert!(route(
+            &mut shell,
+            &mut host,
+            &touch(TouchPhase::Ended, 402.0, 240.0),
+            400_050
+        ));
+        assert_eq!(shell.ui.dim_alpha, 0.0, "awake");
+        // the next touch is normal input again
+        assert!(!route(
+            &mut shell,
+            &mut host,
+            &touch(TouchPhase::Started, 400.0, 240.0),
+            401_000
+        ));
+    }
+}

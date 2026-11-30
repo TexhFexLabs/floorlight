@@ -548,6 +548,12 @@ impl ApplicationHandler<UserEvent> for Native {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        // kiosk: input resets the idle timers before egui sees it, and the touch that wakes
+        // the screen reaches no widget (phase 6 review C1)
+        let now_ms = self.now_ms();
+        if input::kiosk_gate(&mut self.shell, &event, now_ms, &mut self.host) {
+            return;
+        }
         let consumed = match (&mut self.host.egui, &self.host.window) {
             (Some(s), Some(w)) if !matches!(event, WindowEvent::RedrawRequested) => {
                 let r = s.on_window_event(w, &event);
@@ -566,7 +572,6 @@ impl ApplicationHandler<UserEvent> for Native {
             }
             self.cursor_hide_at = Some(Instant::now() + CURSOR_HIDE);
         }
-        let now_ms = self.now_ms();
         match input::window_event(&mut self.shell, &event, consumed, now_ms, &mut self.host) {
             WindowAction::Redraw => self.redraw(),
             WindowAction::Exit => event_loop.exit(),
