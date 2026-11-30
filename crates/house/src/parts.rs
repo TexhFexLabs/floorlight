@@ -237,6 +237,7 @@ mod tests {
             remote: None,
             station: None,
             server: None,
+            targets: Vec::new(),
         }
     }
 

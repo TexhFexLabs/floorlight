@@ -284,6 +284,8 @@ pub struct Shell {
     egui_repaint_at: Option<u64>,
     /// A visible fan spins: the next spin frame (P7.1.2, 30 FPS).
     spin_wake_at: Option<u64>,
+    /// Radar markers and occupied rooms (P7.3.1, P7.3.2).
+    presence: crate::presence::Presence,
     /// The open editor (desktop: `E`), if any.
     editor: Option<Editor>,
     /// Per-floor geometry; edits rebuild only the floors they touch.
@@ -363,6 +365,7 @@ impl Shell {
             ui,
             egui_repaint_at: None,
             spin_wake_at: None,
+            presence: crate::presence::Presence::default(),
             editor: None,
             geometry: GeometryCache::new(),
             modifiers: Modifiers::default(),
@@ -769,6 +772,7 @@ impl Shell {
                         prefs: &mut new_prefs,
                         artwork: &mut self.artwork,
                         heat_sources: self.heat.sources(),
+                        presence: show_overlays.then_some(&mut self.presence),
                     },
                     self.window_size,
                     host,
@@ -1104,6 +1108,7 @@ impl Shell {
                 prefs: &mut new_prefs,
                 artwork: &mut self.artwork,
                 heat_sources: self.heat.sources(),
+                presence: show_overlays.then_some(&mut self.presence),
             },
             info,
             host,
@@ -1292,6 +1297,8 @@ impl Shell {
             Some(&self.state.replica),
         );
         self.state.bind_overlays(&self.overlays);
+        self.presence = crate::presence::Presence::from_house(&self.scene.house);
+        self.state.bind_presence(&self.presence);
     }
 
     /// Whether a sensor object's value kind changed (its first state arrived, or HA
@@ -2398,6 +2405,8 @@ struct EguiFrame<'a> {
     artwork: &'a mut crate::overlay::artwork::ArtworkCache,
     /// Rooms that feed the heatmap's value (the legend explains an empty one).
     heat_sources: usize,
+    /// Presence markers and occupied rooms; `None` in the editor and on the dashboard.
+    presence: Option<&'a mut crate::presence::Presence>,
 }
 
 /// A gesture while the editor is open. Returns whether a frame is needed and the edit it
@@ -2583,11 +2592,25 @@ fn build_ui(
         prefs,
         artwork,
         heat_sources,
+        mut presence,
     } = frame;
     let mut raw = raw;
     ui.osk.inject(&mut raw);
     let mut full = ctx.run_ui(raw, |root| {
         ui.osk.begin_frame(root.ctx());
+        // presence under the overlays (P7.3.1, P7.3.2)
+        if let Some(p) = presence.as_deref_mut() {
+            let vp = root.ctx().content_rect().size();
+            let view_proj = app.camera.view_proj(Vec2::new(vp.x, vp.y));
+            let tokens = crate::style::tokens(root.ctx());
+            p.draw(
+                root.ctx(),
+                &app.replica,
+                view_proj,
+                &|f| app.floor_shown(f),
+                &tokens,
+            );
+        }
         // behind everything else (Order::Background), after the 3D pass
         if let Some(set) = overlays {
             let mut octx = OverlayCtx {

@@ -102,6 +102,13 @@ pub enum EditCommand {
         binding: Option<crate::model::StationBinding>,
     },
     /// Links (or unlinks) a server object to a dashboard server id (P4.4.4).
+    /// A presence radar's targets and field of view (P7.3.1).
+    SetPresence {
+        floor: FloorId,
+        id: ObjectId,
+        targets: Vec<(Entity, Entity)>,
+        fov: Option<crate::model::Fov>,
+    },
     SetObjectServer {
         floor: FloorId,
         id: ObjectId,
@@ -390,6 +397,7 @@ pub fn new_object(
             remote: None,
             station: None,
             server: None,
+            targets: Vec::new(),
         };
     };
     let ceiling = floor.height;
@@ -438,6 +446,7 @@ pub fn new_object(
         remote: None,
         station: None,
         server: None,
+        targets: Vec::new(),
     }
 }
 
@@ -493,7 +502,8 @@ impl EditCommand {
             | Self::SetEntity { floor, .. }
             | Self::SetOverlay { floor, .. }
             | Self::SetStation { floor, .. }
-            | Self::SetObjectServer { floor, .. } => {
+            | Self::SetObjectServer { floor, .. }
+            | Self::SetPresence { floor, .. } => {
                 if !out.contains(floor) {
                     out.push(floor.clone());
                 }
@@ -559,6 +569,7 @@ impl EditCommand {
                     name: name.clone(),
                     boundary: boundary.clone(),
                     climate: None,
+                    occupancy: None,
                 });
                 if *exterior {
                     let ext = exterior_walls(f);
@@ -662,6 +673,16 @@ impl EditCommand {
             }
             Self::SetStation { floor, id, binding } => {
                 object_mut(floor_mut(house, floor)?, id)?.station = binding.clone();
+            }
+            Self::SetPresence {
+                floor,
+                id,
+                targets,
+                fov,
+            } => {
+                let o = object_mut(floor_mut(house, floor)?, id)?;
+                o.targets.clone_from(targets);
+                o.fov = *fov;
             }
             Self::SetObjectServer { floor, id, server } => {
                 object_mut(floor_mut(house, floor)?, id)?.server = server.clone();

@@ -159,6 +159,9 @@ pub struct Room {
     pub boundary: Vec<NodeId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub climate: Option<RoomClimate>,
+    /// A `binary_sensor` that says someone is in the room (Aqara FP2 zones; P7.3.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occupancy: Option<Entity>,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, Default)]
@@ -292,6 +295,10 @@ pub struct Object {
     /// The dashboard server id linked to a server object (P4.4.4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<Box<str>>,
+    /// A presence radar's targets as (x, y) sensor pairs in millimetres, sensor frame:
+    /// +y straight ahead, +x to the right (LD2450 via ESPHome; P7.3.1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<(Entity, Entity)>,
 }
 
 /// A measurement point (reserved for the WiFi map).

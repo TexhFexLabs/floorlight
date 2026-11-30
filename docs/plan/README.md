@@ -218,7 +218,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P7.1.4 | scene / script / button | S |  |
 | ⏸ | P7.2.1 | Spike: real scans | M | 👤 |
 | ⏸ | P7.2.2 | RoomPlan importer | M |  |
-| ☐ | P7.3.1 | LD2450 targets | M |  |
+| ☑ | P7.3.1 | LD2450 targets | M |  |
 | ☐ | P7.3.2 | Aqara FP2 zones | S |  |
 | ⏸ | P7.4.1 | Measurement mode | M |  |
 | ⏸ | P7.4.2 | Simulation (optional) | M |  |

@@ -224,6 +224,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fans (`fan`): blades spin at `percentage` × 3 rev/s while on, paced at 30 FPS and only while visible; speed slider and preset modes. Thermostats (`climate`): tinted while heating or cooling, a tap opens the panel with current temperature, setpoint (−/+, slider) and HVAC modes. New presets `blind`, `garage_door`, `fan`, `lock`, `thermostat` (P7.1.2).
 - Locks (`lock`): a pin shows locked (green), unlocked (amber) or jammed (red); every tap asks first; the panel has Lock and Unlock (P7.1.3).
 - Scenes, scripts and buttons (`trigger` kind): a tap runs them (`turn_on` / `press`). The house's `triggers` list shows as a button bar at the top; the editor's Triggers window adds and removes them (P7.1.4).
+- Presence radars (LD2450 via ESPHome): a `Sensor(Presence)` object maps its target x/y sensors through its pose and field of view to person markers on the floor, drawn over the 3D view without a mesh rebuild and refreshed at up to 10 Hz; the editor fills the three targets from the entity prefix (P7.3.1).
 
 ### Fixed
 

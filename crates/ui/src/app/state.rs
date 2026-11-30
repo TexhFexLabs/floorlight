@@ -76,6 +76,8 @@ pub struct AppState {
     scene_vis_buf: Vec<floorlight_render::views::FloorVisual>,
     /// Every entity the 3D scene shows (objects, opening contacts) with its floor.
     scene_floors: Vec<(EntityRef, usize)>,
+    /// Every entity presence shows (radar targets, occupancy) with its floor (P7.3.1).
+    presence_floors: Vec<(EntityRef, usize)>,
     /// Bound entities whose view changed since the last frame.
     dirty: Vec<EntityKey>,
     scratch: Vec<EntityKey>,
@@ -356,6 +358,7 @@ impl AppState {
             sun_pending: false,
             theme_shown: None,
             scene_floors: Vec::new(),
+            presence_floors: Vec::new(),
             dirty: Vec::new(),
             scratch: Vec::new(),
             registry: DeviceRegistry::builtin(),
@@ -939,6 +942,7 @@ impl AppState {
     /// the exploded view shows every floor.
     fn refresh_scene_visibility(&mut self) {
         self.policy.clear_visible(Vis::SCENE);
+        self.policy.clear_visible(Vis::PRESENCE);
         if !self.dash_closed {
             // the dashboard page covers the scene; closing it refreshes the bits
             return;
@@ -950,7 +954,30 @@ impl AppState {
             let on = states.get(*f).is_none_or(|v| v.visible);
             self.policy.set_visible(e, Vis::SCENE, on);
         }
+        // presence is drawn on shown floors only, never in the exploded view
+        for (e, f) in &self.presence_floors {
+            let on = !self.exploded && states.get(*f).is_none_or(|v| v.visible);
+            self.policy.set_visible(e, Vis::PRESENCE, on);
+        }
         self.scene_vis_buf = states;
+    }
+
+    /// Binds the entities presence shows (P7.3.1, P7.3.2); call when it is rebuilt.
+    pub fn bind_presence(&mut self, presence: &crate::presence::Presence) {
+        self.policy.clear_bound(Vis::PRESENCE);
+        self.presence_floors.clear();
+        for (e, floor, fast) in presence.entities() {
+            let class = if fast { Class::Fast } else { Class::Discrete };
+            self.policy.bind(e, Vis::PRESENCE, class);
+            self.presence_floors.push((e.clone(), floor));
+        }
+        self.refresh_scene_visibility();
+    }
+
+    /// Whether floor `i` is drawn at its own height now (shown, not exploded): presence
+    /// draws only there.
+    pub fn floor_shown(&self, i: usize) -> bool {
+        !self.exploded && self.scene_vis_buf.get(i).is_none_or(|v| v.visible)
     }
 
     /// Binds the entities of every overlay (P4.1.2); call when the set is rebuilt.

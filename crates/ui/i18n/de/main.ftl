@@ -442,3 +442,6 @@ trigger-run = Ausführen
 triggers-title = Auslöser
 triggers-add = Hinzufügen
 triggers-hint = Szenen, Skripte und Taster für die Leiste oben.
+presence-targets = Radar-Ziele: { $count }
+presence-fill = Ziele eintragen
+presence-fill-hint = ESPHome LD2450: der Entitätsname vor _target_1_x, z. B. sensor.flur_radar

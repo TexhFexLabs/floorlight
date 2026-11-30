@@ -75,6 +75,8 @@ pub struct Editor {
     pub floors_open: bool,
     /// The trigger bar window (P7.1.4).
     pub triggers_open: bool,
+    /// The radar prefix field of the selected presence sensor (P7.3.1).
+    pub radar_prefix: Option<String>,
     /// Name, elevation and height being edited per floor.
     pub floor_forms: std::collections::HashMap<FloorId, (String, f32, f32)>,
     /// A floor waiting for the delete confirmation.
@@ -143,6 +145,7 @@ impl Editor {
             opening_form: None,
             floors_open: false,
             triggers_open: false,
+            radar_prefix: None,
             floor_forms: std::collections::HashMap::new(),
             confirm_delete: None,
             object_drag: None,

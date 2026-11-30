@@ -154,6 +154,7 @@ fn outdoor_station_is_placed_outside_the_walls() {
         remote: None,
         station: Some(binding(&["sensor.wind"])),
         server: None,
+        targets: vec![],
     });
     assert!(validate(&h).is_ok());
     let set = OverlaySet::from_house(&h, &DeviceRegistry::builtin());

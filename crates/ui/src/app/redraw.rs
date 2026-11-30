@@ -13,6 +13,8 @@ use floorlight_protocol::{EntityRef, EntityState};
 
 /// Numeric values shown in the scene, on overlays or panels refresh at most this often.
 pub const NUMERIC_REFRESH_MS: u64 = 1_000;
+/// Fast numbers (presence targets) refresh at most this often (10 Hz).
+pub const FAST_REFRESH_MS: u64 = 100;
 /// Numeric values shown only on the dashboard page refresh at most this often.
 pub const DASHBOARD_REFRESH_MS: u64 = 5_000;
 
@@ -26,6 +28,8 @@ impl Vis {
     pub const DASHBOARD: u8 = 8;
     /// The heatmap's room values (P4.1.4).
     pub const HEAT: u8 = 16;
+    /// Presence markers and occupied rooms (P7.3.1, P7.3.2).
+    pub const PRESENCE: u8 = 32;
 }
 
 /// How a binding shows its entity. When an entity is visible through both, discrete wins.
@@ -35,6 +39,9 @@ pub enum Class {
     Discrete,
     /// A number: refreshed at the numeric cadence.
     Numeric,
+    /// A number that moves (radar target coordinates, P7.3.1): at most every
+    /// [`FAST_REFRESH_MS`].
+    Fast,
 }
 
 /// What a change asks for.
@@ -52,13 +59,14 @@ pub enum Redraw {
 struct Binding {
     discrete: u8,
     numeric: u8,
+    fast: u8,
     visible: u8,
     last_state: Option<Arc<str>>,
 }
 
 impl Binding {
     fn bound(&self) -> u8 {
-        self.discrete | self.numeric
+        self.discrete | self.numeric | self.fast
     }
 }
 
@@ -89,6 +97,7 @@ impl RedrawPolicy {
         match class {
             Class::Discrete => b.discrete |= bit,
             Class::Numeric => b.numeric |= bit,
+            Class::Fast => b.fast |= bit,
         }
     }
 
@@ -97,6 +106,7 @@ impl RedrawPolicy {
         for b in self.map.values_mut() {
             b.discrete &= !bit;
             b.numeric &= !bit;
+            b.fast &= !bit;
             b.visible &= !bit;
         }
     }
@@ -151,7 +161,9 @@ impl RedrawPolicy {
         if !numeric {
             return Redraw::Now;
         }
-        let cadence = if vis == Vis::DASHBOARD {
+        let cadence = if vis & b.fast != 0 {
+            FAST_REFRESH_MS
+        } else if vis == Vis::DASHBOARD {
             DASHBOARD_REFRESH_MS
         } else {
             NUMERIC_REFRESH_MS
@@ -202,6 +214,29 @@ mod tests {
             last_changed: 0.0,
             last_updated: 0.0,
         }
+    }
+
+    #[test]
+    fn fast_class_coalesces_to_10_hz() {
+        let id = EntityRef::new(SourceId(0), "sensor.ld_t1_x");
+        let mut p = RedrawPolicy::new();
+        p.bind(&id, Vis::SCENE, Class::Fast);
+        p.set_visible(&id, Vis::SCENE, true);
+        p.on_change(&id, Some(&st("100")), 0);
+        p.frame_drawn(1_000);
+        assert_eq!(
+            p.on_change(&id, Some(&st("120")), 1_020),
+            Redraw::At(1_000 + FAST_REFRESH_MS)
+        );
+        assert_eq!(p.on_change(&id, Some(&st("140")), 1_200), Redraw::Now);
+        // a numeric binding of the same entity does not slow it down
+        p.bind(&id, Vis::OVERLAY, Class::Numeric);
+        p.set_visible(&id, Vis::OVERLAY, true);
+        p.frame_drawn(2_000);
+        assert_eq!(
+            p.on_change(&id, Some(&st("160")), 2_010),
+            Redraw::At(2_000 + FAST_REFRESH_MS)
+        );
     }
 
     #[test]

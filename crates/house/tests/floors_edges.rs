@@ -49,6 +49,7 @@ fn l_floor() -> Floor {
             name: "L".into(),
             boundary: ids.iter().map(|i| NodeId::from(*i)).collect(),
             climate: None,
+            occupancy: None,
         }],
         objects: vec![],
         measurements: vec![],

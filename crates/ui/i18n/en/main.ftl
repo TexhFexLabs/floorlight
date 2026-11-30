@@ -442,3 +442,6 @@ trigger-run = Run
 triggers-title = Triggers
 triggers-add = Add
 triggers-hint = Scenes, scripts and buttons for the bar at the top.
+presence-targets = Radar targets: { $count }
+presence-fill = Fill targets
+presence-fill-hint = ESPHome LD2450: the entity name before _target_1_x, e.g. sensor.hall_radar

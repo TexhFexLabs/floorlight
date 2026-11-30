@@ -294,6 +294,7 @@ impl Builder {
             name,
             boundary,
             climate: None,
+            occupancy: None,
         });
     }
 
@@ -333,6 +334,7 @@ impl Builder {
             remote: None,
             station: None,
             server: None,
+            targets: Vec::new(),
         });
     }
 

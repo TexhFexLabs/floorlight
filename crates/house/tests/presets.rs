@@ -42,6 +42,7 @@ fn obj(kind: ObjectKind) -> Object {
         remote: None,
         station: None,
         server: None,
+        targets: Vec::new(),
     }
 }
 

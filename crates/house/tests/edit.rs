@@ -257,3 +257,34 @@ fn set_triggers_is_undoable() {
         "an empty list is not written"
     );
 }
+
+#[test]
+fn set_presence_targets_and_fov() {
+    let mut house = minimal();
+    let floor = house.floors[0].id.clone();
+    let id = house.floors[0].objects[0].id.clone();
+    let mut stack = EditStack::new(10);
+    let t = vec![(
+        Entity("sensor.r_target_1_x".into()),
+        Entity("sensor.r_target_1_y".into()),
+    )];
+    let fov = Some(Fov {
+        h_deg: 120.0,
+        range_m: 6.0,
+    });
+    stack
+        .apply(
+            &mut house,
+            EditCommand::SetPresence {
+                floor,
+                id,
+                targets: t.clone(),
+                fov,
+            },
+        )
+        .unwrap();
+    assert_eq!(house.floors[0].objects[0].targets, t);
+    assert_eq!(house.floors[0].objects[0].fov, fov);
+    stack.undo(&mut house);
+    assert!(house.floors[0].objects[0].targets.is_empty());
+}
