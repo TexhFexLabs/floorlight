@@ -12,6 +12,9 @@ pub enum PopoverPlace {
     /// To the right of the anchor, bottom-aligned with the anchor (for items at the bottom
     /// of the navigation rail).
     RightBottom,
+    /// To the left of the anchor, bottom-aligned or top-aligned inside the screen (for the
+    /// right-edge 3D tool column).
+    LeftTop,
 }
 
 pub struct Popover {
@@ -75,6 +78,18 @@ impl Popover {
                     .min(screen.max.y - 12.0)
                     .max(screen.min.y + 40.0);
                 (egui::pos2(x, y), Align2::LEFT_BOTTOM)
+            }
+            PopoverPlace::LeftTop => {
+                let x = (self.anchor.min.x - 8.0)
+                    .max(screen.min.x + self.width + 8.0)
+                    .min(screen.max.x - 8.0);
+                let y = self
+                    .anchor
+                    .min
+                    .y
+                    .min(screen.max.y - 260.0)
+                    .max(screen.min.y + 8.0);
+                (egui::pos2(x, y), Align2::RIGHT_TOP)
             }
         };
         let r = egui::Area::new(self.id)

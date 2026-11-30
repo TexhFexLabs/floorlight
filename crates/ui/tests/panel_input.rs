@@ -113,11 +113,9 @@ fn chrome_stays_clear_of_the_detail_panel() {
             "the panel is not in the free rect: {free:?}"
         );
         for id in [
-            "views-menu",
-            "viewer-import",
-            "wall-toggle",
-            "view-menus",
-            "floor-switcher",
+            "scene-title",
+            "scene-tools",
+            "scene-bottom-bar",
             "heat-legend",
         ] {
             let r = area_rect(&shell, id).unwrap_or_else(|| panic!("{id}"));

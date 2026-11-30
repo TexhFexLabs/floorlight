@@ -260,11 +260,10 @@ impl<'a> IconButton<'a> {
             } else {
                 t.radius.button
             };
-            let p = ui.painter();
             if self.glass {
-                p.rect_filled(rect, radius, t.glass);
-                p.rect_stroke(rect, radius, Stroke::new(1.0, t.line2), StrokeKind::Inside);
+                crate::ds::surfaces::paint_glass(ui, rect, radius, false);
             }
+            let p = ui.painter();
             let fill = if self.selected {
                 t.card
             } else {

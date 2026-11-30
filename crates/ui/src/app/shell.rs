@@ -32,8 +32,8 @@ use crate::editor::floors::floor_switcher;
 use crate::editor::tools::Tool;
 use crate::editor::{Editor, EditorScope, EditorView};
 use crate::overlay::{
-    MarkerDensity, OVERLAY_MAX_DIST_M, OverlayCtx, OverlayId, OverlayMemory, OverlaySet,
-    OverlayView, draw_overlays,
+    OVERLAY_MAX_DIST_M, OverlayCtx, OverlayId, OverlayMemory, OverlaySet, OverlayView,
+    draw_overlays,
 };
 use crate::{
     DebugHud, Gesture, GestureRecognizer, I18n, PanelLayout, PanelOutput, PanelTarget,
@@ -149,6 +149,10 @@ pub struct UiState {
     pub gallery: Option<crate::ds::gallery::Gallery>,
     /// Places the screen furniture (phase 6 plan, Task 5.F.1).
     pub chrome: crate::chrome::Chrome,
+    /// 3D view chrome state (title block, tool column, layers popover, bottom bar; P8.3.2).
+    pub scene_chrome: crate::scene_chrome::SceneChromeState,
+    /// Camera action requested by the 3D tool column this frame (P8.3.2).
+    pub camera_action: Option<crate::scene_chrome::CameraAction>,
     /// The settings window (P6.1.1).
     pub settings: crate::panels::settings::SettingsPanel,
     /// What the settings window asked for this frame.
@@ -236,6 +240,8 @@ impl UiState {
             hud: DebugHud::default(),
             gallery: None,
             chrome: crate::chrome::Chrome::default(),
+            scene_chrome: crate::scene_chrome::SceneChromeState::default(),
+            camera_action: None,
             objects: crate::lists::ObjectList::default(),
             dim_alpha: 0.0,
             osk: Default::default(),
@@ -1278,6 +1284,26 @@ impl Shell {
             }
         }
         self.sync_dashboard();
+        if let Some(cam) = self.ui.camera_action.take() {
+            use crate::scene_chrome::CameraAction;
+            match cam {
+                CameraAction::ZoomIn => self.state.camera.zoom_step(1),
+                CameraAction::ZoomOut => self.state.camera.zoom_step(-1),
+                CameraAction::North => self.state.camera.face_north(),
+                CameraAction::Home => {
+                    let floor = self.state.active_floor().unwrap_or(0);
+                    let pose =
+                        super::state::home_pose(&self.scene.house, floor).unwrap_or_else(|| {
+                            floorlight_render::OrbitCamera::framing(
+                                super::state::bounds_or_default(&self.scene.house),
+                            )
+                            .pose()
+                        });
+                    self.state.camera.animate_to(pose);
+                }
+            }
+            self.request_redraw();
+        }
         if let Some(i) = self.ui.view_choice.take()
             && let Some(v) = self.scene.house.views.get(i)
         {
@@ -2557,81 +2583,6 @@ impl Shell {
     }
 }
 
-/// The cutaway toggle at the top right: auto, all high, all low.
-fn wall_toggle(
-    ctx: &egui::Context,
-    chrome: &mut crate::chrome::Chrome,
-    i18n: &I18n,
-    mode: &mut floorlight_render::views::WallMode,
-    exploded: &mut bool,
-    prefs: &mut DevicePrefs,
-) {
-    use floorlight_render::views::WallMode;
-    chrome.show(ctx, crate::chrome::Slot::TopRight, "wall-toggle", |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for (m, key) in [
-                    (WallMode::Auto, "walls-auto"),
-                    (WallMode::AllHigh, "walls-high"),
-                    (WallMode::AllLow, "walls-low"),
-                ] {
-                    let b = egui::Button::selectable(*mode == m, i18n.t(key))
-                        .min_size(egui::vec2(40.0, 32.0));
-                    if ui.add(b).clicked() {
-                        *mode = m;
-                    }
-                }
-                ui.separator();
-                let b = egui::Button::selectable(*exploded, i18n.t("view-exploded"))
-                    .min_size(egui::vec2(40.0, 32.0));
-                if ui.add(b).clicked() {
-                    *exploded = !*exploded;
-                }
-            });
-        });
-    });
-    // overlay markers and the heatmap in a second row: one row does not fit a phone
-    chrome.show(ctx, crate::chrome::Slot::TopRight, "view-menus", |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.menu_button(i18n.t("markers-title"), |ui| {
-                    for (d, key) in [
-                        (MarkerDensity::None, "markers-none"),
-                        (MarkerDensity::Important, "markers-important"),
-                        (MarkerDensity::All, "markers-all"),
-                    ] {
-                        if ui.radio(prefs.marker_density == d, i18n.t(key)).clicked() {
-                            prefs.marker_density = d;
-                            ui.close();
-                        }
-                    }
-                });
-                if let Some(v) = crate::heat::heat_menu(ui, i18n, prefs.heatmap) {
-                    prefs.heatmap = v;
-                }
-                // roofs show only with every wall high (P7.6.1)
-                ui.toggle_value(&mut prefs.roof, i18n.t("view-roof"))
-                    .on_hover_text(i18n.t("view-roof-hint"));
-                ui.menu_button(i18n.t("settings-quality"), |ui| {
-                    use floorlight_render::Quality;
-                    for (q, key) in [
-                        (Quality::Auto, "settings-quality-auto"),
-                        (Quality::Low, "settings-quality-low"),
-                        (Quality::Medium, "settings-quality-medium"),
-                        (Quality::High, "settings-quality-high"),
-                    ] {
-                        if ui.radio(prefs.quality == q, i18n.t(key)).clicked() {
-                            prefs.quality = q;
-                            ui.close();
-                        }
-                    }
-                });
-            });
-        });
-    });
-}
-
-/// The saved views of the house, top left; returns the one picked.
 /// The house's scenes, scripts and buttons as a row at the top (P7.1.4). Returns the one
 /// clicked this frame.
 fn trigger_bar(
@@ -2663,41 +2614,6 @@ fn trigger_bar(
         });
     });
     clicked
-}
-
-fn views_menu(
-    ctx: &egui::Context,
-    chrome: &mut crate::chrome::Chrome,
-    i18n: &I18n,
-    house: &House,
-) -> Option<usize> {
-    if house.views.is_empty() {
-        return None;
-    }
-    let mut choice = None;
-    chrome.show(ctx, crate::chrome::Slot::TopLeft, "views-menu", |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.menu_button(i18n.t("views-title"), |ui| {
-                for (i, v) in house.views.iter().enumerate() {
-                    let r = if v.home {
-                        crate::ds::icon::labeled(
-                            ui,
-                            crate::ds::icon::Icon::House,
-                            &v.name,
-                            egui::Vec2::ZERO,
-                        )
-                    } else {
-                        ui.button(&v.name)
-                    };
-                    if r.clicked() {
-                        choice = Some(i);
-                        ui.close();
-                    }
-                }
-            });
-        });
-    });
-    choice
 }
 
 /// Whether the current house must be saved before another one replaces it (an import):
@@ -3622,42 +3538,46 @@ fn build_ui(
                     ui.page = Page::Settings(ui.settings.tab);
                 }
                 Page::Scene3d | Page::Editor => {
-                    if let Some(choice) = floor_switcher(
+                    let free = ui.chrome.free();
+                    let chrome_out = crate::scene_chrome::show(
                         root.ctx(),
-                        &mut ui.chrome,
-                        &ui.i18n,
-                        house,
-                        app.active_floor(),
-                        true,
-                    ) {
-                        ui.floor_request = Some(choice);
-                    }
-                    wall_toggle(
-                        root.ctx(),
-                        &mut ui.chrome,
-                        &ui.i18n,
+                        &mut ui.scene_chrome,
+                        crate::scene_chrome::SceneChromeCtx {
+                            free,
+                            house,
+                            replica: &app.replica,
+                            i18n: &ui.i18n,
+                            active_floor: app.active_floor(),
+                            connection,
+                            sun: app.replica.sun(),
+                            allow_import: viewer_import_allowed(ui.touch_editor),
+                        },
                         &mut ui.wall_mode,
                         &mut ui.exploded,
                         prefs,
                     );
+                    if let Some(cam) = chrome_out.camera {
+                        ui.camera_action = Some(cam);
+                    }
+                    if let Some(choice) = chrome_out.floor {
+                        ui.floor_request = Some(choice);
+                    }
+                    ui.view_choice = chrome_out.view;
+                    if chrome_out.import {
+                        ui.import_request = true;
+                    }
+                    // Reserve the bottom segmented bar band so HUD, heat legend and touch
+                    // edit button stack above it instead of overlapping it.
+                    let mut slot_rect = free;
+                    if let Some(bar) = ui.scene_chrome.bar_rect {
+                        slot_rect.max.y = bar.min.y.min(slot_rect.max.y);
+                    }
+                    ui.chrome.begin(slot_rect);
                     if let Some(v) = prefs.heatmap {
                         crate::heat::legend(root.ctx(), &mut ui.chrome, &ui.i18n, v, heat_sources);
                     }
-                    ui.view_choice = views_menu(root.ctx(), &mut ui.chrome, &ui.i18n, house);
                     if let Some(t) = trigger_bar(root.ctx(), &mut ui.chrome, app, house) {
                         ui.trigger_request = Some(t);
-                    }
-                    if viewer_import_allowed(ui.touch_editor) {
-                        ui.chrome.show(
-                            root.ctx(),
-                            crate::chrome::Slot::TopLeft,
-                            "viewer-import",
-                            |area| {
-                                if area.button(ui.i18n.t("import-button")).clicked() {
-                                    ui.import_request = true;
-                                }
-                            },
-                        );
                     }
                     if ui.touch_editor && ui.pin_entry.is_none() {
                         ui.touch_request =

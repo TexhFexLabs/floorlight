@@ -74,6 +74,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   house picker breadcrumb, search bar, HA status chip, bell, version-mismatch pill and
   device identity; page router (`ui::app::page::Page`) with unsaved-editor-changes guard;
   old 3D/Dashboard pill and floating settings/list buttons removed (P8.3.1).
+- 3D view chrome: non-interactive title block (floor & room count eyebrow, house name, live
+  dot and active lamp count), six-button glass tool column (`+`, `-`, north, home, walls
+  cycle, layers), anchored layers popover (markers density, roof, exploded view, quality,
+  saved views, import), bottom glass segmented bar (floors, heatmap, walls) with horizontal
+  scroll on narrow screens, and desktop-only mono status text (sun azimuth/altitude and
+  interaction hint); `OrbitCamera::zoom_step` and `face_north` animated helpers; old
+  `wall_toggle`, `views_menu`, viewer `floor_switcher` and `viewer-import` areas replaced
+  (P8.3.2).
 
 ### Added
 

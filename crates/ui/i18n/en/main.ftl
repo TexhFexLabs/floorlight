@@ -488,3 +488,24 @@ editor-leave-title = Unsaved changes
 editor-leave-body = Save your changes before leaving the editor?
 editor-leave-save = Save and leave
 editor-leave-discard = Discard
+
+## Phase 8 3D view chrome
+chrome-floor-head = Floor
+chrome-walls-head = Walls
+chrome-walls-auto = Auto
+chrome-all-floors = All floors
+chrome-rooms-count = { $count ->
+    [1] 1 room
+   *[other] { $count } rooms
+}
+chrome-live = Live
+chrome-offline = Offline
+chrome-lamps-on = { $on } of { $total } lamps on
+chrome-tool-zoom-in = Zoom in
+chrome-tool-zoom-out = Zoom out
+chrome-tool-north = North
+chrome-tool-home = Home view
+chrome-tool-walls = Walls
+chrome-tool-layers = Layers
+chrome-sun-status = Sun · Azimuth { $az }° · Altitude { $alt }°
+chrome-hint = Tap toggles · long press opens details

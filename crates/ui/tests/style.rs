@@ -67,8 +67,26 @@ fn chrome_buttons_are_tall_enough() {
             .unwrap_or_else(|| panic!("{target:?}"));
         assert!(r.height() >= 32.0, "{target:?}: {r:?}");
     }
-    for id in ["wall-toggle", "view-menus", "views-menu"] {
-        let r = area_rect(&shell, id).unwrap_or_else(|| panic!("{id}"));
-        assert!(r.height() >= 32.0, "{id}: {r:?}");
+    use floorlight_ui::scene_chrome::SceneTool;
+    for tool in [
+        SceneTool::ZoomIn,
+        SceneTool::ZoomOut,
+        SceneTool::North,
+        SceneTool::Home,
+        SceneTool::Walls,
+        SceneTool::Layers,
+    ] {
+        let r = shell
+            .ui
+            .scene_chrome
+            .tool_rect(tool)
+            .unwrap_or_else(|| panic!("{tool:?}"));
+        assert!(r.height() >= 32.0, "{tool:?}: {r:?}");
     }
+    let bar = shell
+        .ui
+        .scene_chrome
+        .bar_rect
+        .expect("scene bottom bar rect");
+    assert!(bar.height() >= 32.0, "bar: {bar:?}");
 }

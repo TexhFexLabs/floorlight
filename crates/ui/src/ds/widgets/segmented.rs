@@ -1,7 +1,7 @@
 //! Segmented controls with a sliding pill: one group ([`Segmented`]) or the 3D view's bottom
 //! bar with eyebrow heads and separators ([`SegmentedBar`]).
 
-use egui::{Id, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Id, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 
 use super::{fade, galley};
 use crate::ds::motion::{Anim, anim};
@@ -246,10 +246,9 @@ impl<'a> SegmentedBar<'a> {
         }
         w += INSET;
         let (outer, _) = ui.allocate_exact_size(vec2(w, h + INSET * 2.0), Sense::hover());
-        let p = ui.painter().clone();
         let r = t.radius.button + INSET;
-        p.rect_filled(outer, r, t.glass);
-        p.rect_stroke(outer, r, Stroke::new(1.0, t.line2), StrokeKind::Inside);
+        crate::ds::surfaces::paint_glass(ui, outer, r, false);
+        let p = ui.painter().clone();
         let mut x = outer.min.x + INSET;
         let y = outer.min.y + INSET;
         let mut clicked = None;

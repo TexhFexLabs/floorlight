@@ -183,6 +183,33 @@ impl OrbitCamera {
         };
     }
 
+    /// The destination pose if flying, otherwise the current pose.
+    fn target_pose(&self) -> CameraPose {
+        match self.motion {
+            Motion::Flying { to, .. } => to,
+            _ => self.pose(),
+        }
+    }
+
+    /// Animated zoom step for the 3D tool column (`dir > 0` zooms in by 0.8× distance,
+    /// `dir < 0` zooms out by 1.25× distance; P8.3.2).
+    pub fn zoom_step(&mut self, dir: i8) {
+        if dir == 0 {
+            return;
+        }
+        let factor = if dir > 0 { 0.8 } else { 1.25 };
+        let mut to = self.target_pose();
+        to.distance = (to.distance * factor).clamp(self.min_distance(), self.max_distance());
+        self.animate_to(to);
+    }
+
+    /// Animates the camera's yaw back to 0° (north; P8.3.2).
+    pub fn face_north(&mut self) {
+        let mut to = self.target_pose();
+        to.yaw_deg = 0.0;
+        self.animate_to(to);
+    }
+
     /// A pointer is down on the scene: stop coasting.
     pub fn grab(&mut self) {
         self.motion = Motion::Dragging;
@@ -614,5 +641,35 @@ mod tests {
         let right = c.ray(Vec2::new(799.0, 300.0), VP);
         let screen_right = mid.dir.cross(Vec3::Z).normalize();
         assert!(right.dir.dot(screen_right) > 0.0);
+    }
+
+    #[test]
+    fn zoom_step_animates_distance() {
+        let mut c = cam();
+        let d0 = c.distance;
+        c.zoom_step(1);
+        while c.update(16.0) {}
+        assert!(
+            (c.distance - d0 * 0.8).abs() < 1e-3,
+            "{} vs {}",
+            c.distance,
+            d0 * 0.8
+        );
+        c.zoom_step(-1);
+        while c.update(16.0) {}
+        assert!((c.distance - d0).abs() < 1e-3, "{} vs {}", c.distance, d0);
+    }
+
+    #[test]
+    fn face_north_animates_yaw_to_zero() {
+        let mut c = cam();
+        c.yaw_deg = 120.0;
+        c.face_north();
+        while c.update(16.0) {}
+        assert!(
+            c.yaw_deg.abs() < 1e-3 || (c.yaw_deg - 360.0).abs() < 1e-3,
+            "yaw={}",
+            c.yaw_deg
+        );
     }
 }
