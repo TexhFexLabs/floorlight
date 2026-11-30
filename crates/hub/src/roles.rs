@@ -30,7 +30,8 @@ pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
         | ClientMsg::RestoreBackup { .. }
         | ClientMsg::HaLogin { .. }
         | ClientMsg::HaLoginMfa { .. }
-        | ClientMsg::HaLoginCancel => role == Role::Admin,
+        | ClientMsg::HaLoginCancel
+        | ClientMsg::SelectHouse { .. } => role == Role::Admin,
     }
 }
 
@@ -59,6 +60,7 @@ pub fn request_name(msg: &ClientMsg) -> &'static str {
         ClientMsg::HaLogin { .. } => "ha-login",
         ClientMsg::HaLoginMfa { .. } => "ha-login-mfa",
         ClientMsg::HaLoginCancel => "ha-login-cancel",
+        ClientMsg::SelectHouse { .. } => "select-house",
     }
 }
 
@@ -126,6 +128,18 @@ mod tests {
                 [&hello, &cmd, &save, &list, &devices, &revoke, &issue].map(|m| allowed(role, m));
             assert_eq!(got, want, "{role:?}");
         }
+    }
+
+    /// P7.6.3: only an admin switches the served house.
+    #[test]
+    fn select_house_is_admin_only() {
+        let m = ClientMsg::SelectHouse {
+            stem: "flat".into(),
+        };
+        assert!(!allowed(Role::Viewer, &m));
+        assert!(!allowed(Role::Controller, &m));
+        assert!(allowed(Role::Admin, &m));
+        assert_eq!(request_name(&m), "select-house");
     }
 
     #[test]

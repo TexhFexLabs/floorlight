@@ -130,6 +130,8 @@ pub struct AppState {
     bundle_result: Option<(bool, Vec<floorlight_protocol::Notice>)>,
     /// A refused backup restore (phase 6 review I5).
     restore_error: Option<floorlight_protocol::Notice>,
+    /// A refused house switch (P7.6.3); cleared by the next hub settings.
+    house_error: Option<floorlight_protocol::Notice>,
     /// The hub's paired devices and the last pairing code (admin, P3.1.2).
     devices: Option<Vec<floorlight_protocol::DeviceInfo>>,
     pair_code: Option<crate::panels::devices::ShownCode>,
@@ -391,6 +393,7 @@ impl AppState {
             bundle_preview: None,
             bundle_result: None,
             restore_error: None,
+            house_error: None,
             devices: None,
             pair_code: None,
             hub_settings: None,
@@ -580,6 +583,11 @@ impl AppState {
     pub fn clear_ha_login(&mut self) {
         self.ha_login = None;
         self.ha_login_wrong_code = false;
+    }
+
+    /// The last refused house switch.
+    pub fn house_error(&self) -> Option<&floorlight_protocol::Notice> {
+        self.house_error.as_ref()
     }
 
     /// The last refused backup restore.
@@ -1133,6 +1141,7 @@ impl AppState {
                 }
                 ServerMsg::HubSettings(s) => {
                     self.hub_settings = Some(s);
+                    self.house_error = None;
                     changed = true;
                     continue;
                 }
@@ -1178,6 +1187,11 @@ impl AppState {
                 }
                 ServerMsg::RestoreFailed(n) => {
                     self.restore_error = Some(n);
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::HouseRefused(n) => {
+                    self.house_error = Some(n);
                     changed = true;
                     continue;
                 }

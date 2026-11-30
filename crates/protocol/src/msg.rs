@@ -123,6 +123,13 @@ pub struct HubSettings {
     /// Read-only: this connection may send `SetHaCredentials` (TLS, or the hub machine
     /// itself). Plain HTTP from elsewhere may not; the UI shows a hint (ADR 0009).
     pub credentials_allowed: bool,
+    /// Read-only: the file stem of the house the hub serves, if it lies in the houses
+    /// folder (P7.6.3). `SetHubSettings` ignores it; `ClientMsg::SelectHouse` switches.
+    #[serde(default)]
+    pub house: Option<Box<str>>,
+    /// Read-only: the file stems of every house in the houses folder, sorted.
+    #[serde(default)]
+    pub houses: Vec<Box<str>>,
 }
 
 /// A paired device on the hub.
@@ -361,6 +368,9 @@ pub enum ServerMsg {
     /// A backup restore (`ClientMsg::RestoreBackup`) was refused (phase 6 review I5), to
     /// the asking session.
     RestoreFailed(Notice),
+    /// A house switch (`ClientMsg::SelectHouse`) was refused (P7.6.3), to the asking
+    /// session; the served house is unchanged.
+    HouseRefused(Notice),
 }
 
 /// Where the sun stands (P5.2.1): azimuth clockwise from geographic north, elevation above
@@ -483,6 +493,11 @@ pub enum ClientMsg {
         code: Secret,
     },
     HaLoginCancel,
+    /// Serve another house of the houses folder, by file stem (P7.6.3, admin). Every
+    /// session gets the new house as a new revision; `hub.toml` remembers it.
+    SelectHouse {
+        stem: Box<str>,
+    },
 }
 
 /// One series of the 24 h history (P4.4.2): 1-minute buckets as `[min, avg, max]`, oldest
@@ -705,7 +720,10 @@ mod tests {
                 web: true,
                 has_token: true,
                 credentials_allowed: false,
+                house: Some("home".into()),
+                houses: vec!["flat".into(), "home".into()],
             }),
+            ServerMsg::HouseRefused(Notice::new("house-unknown").arg("name", "attic")),
             ServerMsg::CredentialsResult {
                 ok: false,
                 error: Some("insecure-transport".into()),
@@ -750,7 +768,12 @@ mod tests {
                 web: false,
                 has_token: false,
                 credentials_allowed: true,
+                house: None,
+                houses: vec![],
             }),
+            ClientMsg::SelectHouse {
+                stem: "flat".into(),
+            },
             ClientMsg::SetHaCredentials {
                 url: "wss://ha/api/websocket".into(),
                 token: Secret("t".into()),

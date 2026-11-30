@@ -324,6 +324,8 @@ fn login_form_walks_through_mfa() {
             web: true,
             has_token: false,
             credentials_allowed: true,
+            house: None,
+            houses: Vec::new(),
         }))
         .unwrap();
     shell.wake(190, &mut host);
@@ -467,4 +469,67 @@ fn mfa_prompt_can_be_cancelled() {
         "cancel sent"
     );
     assert!(shell.state.ha_login().is_none());
+}
+
+fn hub_settings_with_houses() -> floorlight_protocol::HubSettings {
+    floorlight_protocol::HubSettings {
+        ha_url: None,
+        theme: None,
+        theme_dark: None,
+        theme_light: None,
+        port: 7420,
+        web: true,
+        has_token: true,
+        credentials_allowed: false,
+        house: Some("home".into()),
+        houses: vec!["flat".into(), "home".into()],
+    }
+}
+
+/// P7.6.3: the Hub tab shows the active house and switching sends `SelectHouse`; a
+/// refusal is shown translated.
+#[test]
+fn hub_tab_lists_the_houses() {
+    let (mut shell, server, mut host) = open_settings((1920, 1080), Role::Admin, "de");
+    server
+        .send(ServerMsg::HubSettings(hub_settings_with_houses()))
+        .unwrap();
+    shell.wake(190, &mut host);
+    shell.ui.settings.tab = Tab::Hub;
+    let out = shell.ui_pass_for_test(200, &mut host);
+    let t = texts(&out);
+    assert!(t.iter().any(|t| t == "Aktives Haus"), "{t:?}");
+    assert!(t.iter().any(|t| t == "home"), "the active house: {t:?}");
+    assert!(
+        !t.iter().any(|t| t == "flat"),
+        "the others only in the open list"
+    );
+    // open the combo: every house is listed
+    let combo = text_pos(&out, "home").expect("the combo");
+    click(&mut shell, &mut host, combo, 216);
+    let out = shell.ui_pass_for_test(232, &mut host);
+    let flat = text_pos(&out, "flat").expect("flat in the list");
+    drain(&server);
+    click(&mut shell, &mut host, flat, 248);
+    shell.ui_pass_for_test(264, &mut host);
+    assert!(
+        drain(&server)
+            .iter()
+            .any(|m| matches!(m, ClientMsg::SelectHouse { stem } if &**stem == "flat")),
+        "switching sends the request"
+    );
+    server
+        .send(ServerMsg::HouseRefused(
+            floorlight_protocol::Notice::new("house-unknown").arg("name", "flat"),
+        ))
+        .unwrap();
+    shell.wake(270, &mut host);
+    let out = shell.ui_pass_for_test(280, &mut host);
+    assert!(
+        texts(&out)
+            .iter()
+            .any(|t| t.contains("kein Haus") && t.contains("flat")),
+        "{:?}",
+        texts(&out)
+    );
 }

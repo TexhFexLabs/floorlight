@@ -107,6 +107,22 @@ impl HouseHost {
         &self.path
     }
 
+    /// Where this house's backups go.
+    pub fn backups_dir(&self) -> &Path {
+        &self.backups
+    }
+
+    /// The house is on disk (not a fresh starter house or an unsaved import).
+    pub fn on_disk(&self) -> bool {
+        self.path.exists()
+    }
+
+    /// Lifts the revision above `rev`, so a house that replaces another one (P7.6.3) is
+    /// always a new revision for every client, whatever the old one counted to.
+    pub fn bump_above(&mut self, rev: u64) {
+        self.rev = self.rev.max(rev.saturating_add(1));
+    }
+
     /// The house's backups, newest first (P6.1.3).
     pub fn backups(&self) -> Vec<floorlight_protocol::BackupEntry> {
         use floorlight_house::io::BackupKind as K;
@@ -175,6 +191,34 @@ impl HouseHost {
     }
 }
 
+/// The file stems of the house files (`*.ron`) in `dir`, sorted (P7.6.3). A missing
+/// folder has none.
+pub fn house_stems(dir: &Path) -> Vec<Box<str>> {
+    let mut v: Vec<Box<str>> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "ron"))
+        .filter_map(|p| p.file_stem().and_then(|s| s.to_str()).map(Into::into))
+        .collect();
+    v.sort();
+    v
+}
+
+/// `path`'s file stem if it is a house file directly in `dir`.
+pub fn stem_in(path: &Path, dir: &Path) -> Option<Box<str>> {
+    let parent = path.parent()?;
+    let same = parent == dir
+        || matches!(
+            (parent.canonicalize(), dir.canonicalize()),
+            (Ok(a), Ok(b)) if a == b
+        );
+    (same && path.extension().is_some_and(|e| e == "ron"))
+        .then(|| path.file_stem()?.to_str().map(Into::into))
+        .flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,6 +281,25 @@ mod tests {
         assert_eq!(new_rev, before + 1);
         assert_eq!(h.house().name, "Minimal");
         assert!(h.restore("../etc/passwd").is_err());
+    }
+
+    /// P7.6.3: the picker lists `*.ron` files by stem and knows which one is served.
+    #[test]
+    fn house_stems_lists_ron_files_sorted() {
+        let d = dir("stems");
+        for f in ["home.ron", "flat.ron", "notes.txt"] {
+            std::fs::write(d.join(f), "").unwrap();
+        }
+        std::fs::create_dir_all(d.join("sub.ron")).unwrap();
+        assert_eq!(
+            house_stems(&d),
+            vec!["flat".into(), "home".into()] as Vec<Box<str>>
+        );
+        assert!(house_stems(&d.join("missing")).is_empty());
+        assert_eq!(stem_in(&d.join("flat.ron"), &d).as_deref(), Some("flat"));
+        assert_eq!(stem_in(&d.join("x").join("flat.ron"), &d), None);
+        assert_eq!(stem_in(&d.join("notes.txt"), &d), None);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

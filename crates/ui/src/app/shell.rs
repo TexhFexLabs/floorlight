@@ -1012,6 +1012,9 @@ impl Shell {
                     url: url.into(),
                     token: floorlight_protocol::Secret(token.into()),
                 },
+                HubSettingsAction::SelectHouse(stem) => {
+                    ClientMsg::SelectHouse { stem: stem.into() }
+                }
             };
             if let Err(e) = self.client.send(msg) {
                 tracing::warn!(error = %e, "settings request could not be queued");
@@ -2929,6 +2932,7 @@ fn build_ui(
                 bundle_preview: app.bundle_preview(),
                 bundle_result: app.bundle_result(),
                 restore_error: app.restore_error(),
+                house_error: app.house_error(),
                 secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),
                 views: &views,
                 unix_ms,

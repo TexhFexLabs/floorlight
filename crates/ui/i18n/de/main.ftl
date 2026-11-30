@@ -205,6 +205,9 @@ hub-settings-theme-builtin = Eingebaut
 hub-settings-port = Port
 hub-settings-web = Web-Client
 hub-settings-port-hint = Ein neuer Port gilt nach einem Neustart des Hubs.
+hub-settings-house = Aktives Haus
+hub-settings-house-other = (eine Datei außerhalb des Häuser-Ordners)
+hub-settings-house-hint = Alle Geräte zeigen das gewählte Haus sofort.
 hub-settings-save = Speichern
 hub-settings-bad-port = Der Port muss eine Zahl von 1 bis 65535 sein.
 hub-settings-new-token = Neues Zugriffstoken
@@ -416,6 +419,8 @@ theme-error-builtin = „{ $name }“ ist der Name eines eingebauten Themes.
 theme-error-write = Das Theme konnte nicht gespeichert werden (siehe Log des Hubs).
 theme-error-no-config = Dieser Hub hat keinen Konfigurationsordner.
 backup-restore-failed = Diese Sicherung konnte nicht wiederhergestellt werden (siehe Log des Hubs).
+house-unknown = Im Häuser-Ordner gibt es kein Haus „{ $name }“.
+house-switch-failed = Das Haus „{ $name }“ konnte nicht geöffnet werden (siehe Log des Hubs).
 error-unknown = Etwas ist schiefgelaufen.
 
 ## Phase 7 device kinds

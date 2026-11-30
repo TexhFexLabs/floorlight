@@ -179,6 +179,9 @@ impl HubConfig {
             web: self.web.unwrap_or(true),
             has_token,
             credentials_allowed,
+            // filled in by the core host, which knows the served house (P7.6.3)
+            house: None,
+            houses: Vec::new(),
         }
     }
 

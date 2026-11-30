@@ -240,6 +240,7 @@ impl Core {
             | ClientMsg::ImportBundle { .. }
             | ClientMsg::ListBackups
             | ClientMsg::RestoreBackup { .. }
+            | ClientMsg::SelectHouse { .. }
             | ClientMsg::HaLogin { .. }
             | ClientMsg::HaLoginMfa { .. }
             | ClientMsg::HaLoginCancel => {

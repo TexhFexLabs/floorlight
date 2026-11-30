@@ -735,6 +735,78 @@ impl Io {
         self.fanout.send_to(s, ServerMsg::Backups(list), &self.core);
     }
 
+    /// The houses folder of this core host: `houses_dir` in `hub.toml`, else
+    /// `<config>/houses` (like `main.rs` and the bundles).
+    fn houses_dir(&self) -> Option<PathBuf> {
+        let f = self.settings.as_ref()?;
+        Some(
+            f.hub
+                .houses_dir
+                .clone()
+                .unwrap_or_else(|| f.hub_toml.parent().unwrap_or(&f.hub_toml).join("houses")),
+        )
+    }
+
+    /// Serves the house `stem` of the houses folder (P7.6.3): it is opened like at start
+    /// (migration with a backup), becomes a new revision for every session and is stored
+    /// in `hub.toml`. An unknown stem or a broken file leaves the served house as it is.
+    fn select_house(&mut self, s: SessionId, stem: &str) {
+        let refuse = |this: &mut Self, key: &str| {
+            let n = Notice::new(key).arg("name", stem);
+            this.fanout
+                .send_to(s, ServerMsg::HouseRefused(n), &this.core);
+        };
+        let Some(dir) = self.houses_dir() else {
+            return refuse(self, "house-unknown");
+        };
+        // only a listed stem: never a path, so nothing outside the folder is opened
+        if !crate::house_host::house_stems(&dir)
+            .iter()
+            .any(|h| &**h == stem)
+        {
+            tracing::warn!(stem, "house switch refused: no such house");
+            return refuse(self, "house-unknown");
+        }
+        let Some(old) = self.house.as_mut() else {
+            return refuse(self, "house-switch-failed");
+        };
+        let path = dir.join(format!("{stem}.ron"));
+        if old.path() == path {
+            return self.hub_settings(s, None);
+        }
+        // a starter house or an import lives only in memory until its first save: write
+        // it first, so switching away loses nothing
+        if !old.on_disk() {
+            let doc = old.doc().to_owned();
+            if let SaveOutcome::Failed { message } | SaveOutcome::Invalid { message } =
+                old.save(old.rev(), &doc)
+            {
+                tracing::error!(%message, "cannot store the current house before a switch");
+                return refuse(self, "house-switch-failed");
+            }
+        }
+        let mut new = match HouseHost::open(&path, old.backups_dir()) {
+            Ok(h) => h,
+            Err(e) => {
+                tracing::warn!(error = %e, "house switch refused");
+                return refuse(self, "house-switch-failed");
+            }
+        };
+        new.bump_above(old.rev());
+        let (rev, doc) = (new.rev(), new.doc().to_owned());
+        tracing::info!(path = %path.display(), rev, "serving another house");
+        self.house = Some(new);
+        self.fanout.house_replaced(rev, &doc, &self.core);
+        self.rebind_history();
+        if let Some(f) = self.settings.as_mut() {
+            f.hub.house = Some(path);
+            if let Err(e) = f.hub.save(&f.hub_toml) {
+                tracing::error!(error = %e, "cannot save hub.toml");
+            }
+        }
+        self.hub_settings(s, None);
+    }
+
     /// The files a bundle reads and writes on this core host (P6.1.2).
     fn bundle_paths(&self) -> Option<(PathBuf, PathBuf, PathBuf, PathBuf, PathBuf)> {
         let f = self.settings.as_ref()?;
@@ -1253,7 +1325,14 @@ impl Io {
                 Err(e) => tracing::warn!(error = %e, "hub settings refused"),
             }
         }
-        let reply = cfg.settings(has_token, allowed);
+        let mut reply = cfg.settings(has_token, allowed);
+        if let Some(dir) = self.houses_dir() {
+            reply.house = self
+                .house
+                .as_ref()
+                .and_then(|h| crate::house_host::stem_in(h.path(), &dir));
+            reply.houses = crate::house_host::house_stems(&dir);
+        }
         if changed {
             // theme mode or picks may have changed: user theme files are read again too
             self.load_themes();
@@ -1369,6 +1448,7 @@ impl Io {
                 return;
             }
             AdminRequest::RestoreBackup(name) => return self.restore_backup(s, &name),
+            AdminRequest::SelectHouse(stem) => return self.select_house(s, &stem),
             AdminRequest::ExportBundle { with_secrets } => {
                 return self.export_bundle(s, with_secrets);
             }
