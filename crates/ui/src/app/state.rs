@@ -20,6 +20,8 @@ pub struct FrameNeeds {
     pub leaves_moved: bool,
     /// A visible fan spins: draw again at the spin frame rate (30 FPS, P7.1.2).
     pub spinning: bool,
+    /// Something in the 3D scene changed this frame (scene cache, P8.2.1).
+    pub scene: bool,
 }
 
 /// What a gesture did.
@@ -1548,6 +1550,7 @@ impl AppState {
         dt_ms: f32,
         changes: &mut Vec<(u32, BlockInstance)>,
     ) -> FrameNeeds {
+        let changes_before = changes.len();
         self.replica.tick(now_ms);
         self.collect_dirty(now_ms);
         self.policy.frame_drawn(now_ms);
@@ -1669,10 +1672,13 @@ impl AppState {
         }
         self.dirty.clear();
         changes.sort_unstable_by_key(|(slot, _)| *slot);
+        let cam_moved = self.camera.update(dt_ms);
+        let scene = cam_moved || animating || leaves_moved || changes.len() > changes_before;
         FrameNeeds {
-            keep_animating: self.camera.update(dt_ms) | animating,
+            keep_animating: cam_moved | animating,
             leaves_moved,
             spinning,
+            scene,
         }
     }
 }

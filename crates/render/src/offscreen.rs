@@ -41,7 +41,7 @@ pub fn render_offscreen(
         view_formats: &[],
     });
     let view = target.create_view(&Default::default());
-    let frame = renderer.render(gpu, &view, camera);
+    let frame = renderer.render(gpu, camera);
     let row = size.0 * 4;
     let padded =
         row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -52,6 +52,7 @@ pub fn render_offscreen(
         mapped_at_creation: false,
     });
     let mut enc = gpu.device.create_command_encoder(&Default::default());
+    renderer.present(&mut enc, &view);
     enc.copy_texture_to_buffer(
         wgpu::TexelCopyTextureInfo {
             texture: &target,

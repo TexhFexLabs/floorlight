@@ -55,8 +55,10 @@ fn bench_house_draw_calls_at_most_8() {
         Vec3::new(14.0, 12.0, 0.0),
         size,
     );
-    let cmd = r.render(&gpu, &view, &cam);
-    gpu.queue.submit([cmd]);
+    let cmd = r.render(&gpu, &cam);
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    r.present(&mut enc, &view);
+    gpu.queue.submit([cmd, enc.finish()]);
     let calls = r.draw_calls_last_frame();
     eprintln!("draw calls: {calls}, gpu bytes: {}", gpu.mem.total());
     assert!((3..=8).contains(&calls), "{calls}");
@@ -312,8 +314,10 @@ fn draw_calls(gpu: &GpuContext, r: &mut Renderer, size: (u32, u32)) -> u32 {
     let tex = target(gpu, size);
     let view = tex.create_view(&Default::default());
     let cam = camera(Vec3::new(-6.0, -6.0, 10.0), Vec3::new(3.0, 2.0, 0.0), size);
-    let cmd = r.render(gpu, &view, &cam);
-    gpu.queue.submit([cmd]);
+    let cmd = r.render(gpu, &cam);
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    r.present(&mut enc, &view);
+    gpu.queue.submit([cmd, enc.finish()]);
     r.draw_calls_last_frame()
 }
 
@@ -626,4 +630,90 @@ fn msaa_falls_back_when_unsupported() {
         floorlight_render::gpu::supported_msaa(&gpu.adapter, OFFSCREEN_FORMAT, 4)
     );
     assert_eq!(r.render_size(), (64, 64));
+}
+
+fn readback_rgba(gpu: &GpuContext, tex: &wgpu::Texture, size: (u32, u32)) -> Vec<u8> {
+    let row = size.0 * 4;
+    let padded =
+        row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("readback"),
+        size: u64::from(padded) * u64::from(size.1),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buf,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded),
+                rows_per_image: Some(size.1),
+            },
+        },
+        wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
+    );
+    gpu.queue.submit([enc.finish()]);
+    let slice = buf.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |r| r.unwrap());
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let data = slice.get_mapped_range().unwrap();
+    let mut out = Vec::with_capacity((row * size.1) as usize);
+    for y in 0..size.1 as usize {
+        let start = y * padded as usize;
+        out.extend_from_slice(&data[start..start + row as usize]);
+    }
+    drop(data);
+    buf.unmap();
+    out
+}
+
+/// P8.2.1: blitting the cached scene texture onto the target matches the scene texture
+/// directly within 1 LSB per channel, and increments `scene_renders` only on `render`.
+#[test]
+fn present_matches_direct_render() {
+    let gpu = common::gpu();
+    let h = house("minimal");
+    let geo = build_geometry(&h).unwrap();
+    let palette = Palette::blueprint_dark_placeholder();
+    let size = (160, 120);
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
+    r.set_house(&gpu, &geo, &object_instances(&h, &palette));
+    let cam = camera(Vec3::new(-6.0, -6.0, 10.0), Vec3::new(3.0, 2.0, 0.0), size);
+    assert_eq!(r.scene_renders(), 0);
+    let cmd = r.render(&gpu, &cam);
+    assert_eq!(r.scene_renders(), 1);
+    let tex = target(&gpu, size);
+    let view = tex.create_view(&Default::default());
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    r.present(&mut enc, &view);
+    gpu.queue.submit([cmd, enc.finish()]);
+    assert_eq!(r.scene_renders(), 1, "present does not re-render the scene");
+
+    let direct = readback_rgba(&gpu, r.scene_texture(), size);
+    let blitted = readback_rgba(&gpu, &tex, size);
+    assert_eq!(direct.len(), blitted.len());
+    let max_diff = direct
+        .iter()
+        .zip(&blitted)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap_or(0);
+    assert!(
+        max_diff <= 1,
+        "present differed from direct render by {max_diff}"
+    );
 }

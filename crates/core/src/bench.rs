@@ -43,6 +43,9 @@ pub struct BenchReport {
     /// The quality level the run used (P5.3.2).
     #[serde(default)]
     pub quality: Option<String>,
+    /// How often the 3D scene was rendered during the measured window (`ui-anim`, P8.2.1).
+    #[serde(default)]
+    pub scene_renders: Option<u64>,
 }
 
 #[cfg(test)]

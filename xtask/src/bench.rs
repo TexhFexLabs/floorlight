@@ -97,7 +97,8 @@ pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchA
     }
     if !SCENARIOS.contains(&a.scenario.as_str()) {
         return Err(
-            "--scenario must be idle, idle-live, orbit, orbit-lit, toggle or startup".into(),
+            "--scenario must be idle, idle-live, orbit, orbit-lit, toggle, startup or ui-anim"
+                .into(),
         );
     }
     if a.venue.is_empty() {
@@ -107,13 +108,14 @@ pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchA
 }
 
 /// The scenarios `--scenario` accepts.
-pub const SCENARIOS: [&str; 6] = [
+pub const SCENARIOS: [&str; 7] = [
     "idle",
     "idle-live",
     "orbit",
     "orbit-lit",
     "toggle",
     "startup",
+    "ui-anim",
 ];
 
 /// [`mock_entities`] for `scenario`: `orbit-lit` turns every light on at full brightness

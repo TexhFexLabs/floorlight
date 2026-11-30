@@ -135,8 +135,10 @@ impl Offscreen {
         self.renderer.update_instances(&self.gpu, &self.changes);
         self.renderer.set_slot_states(&self.gpu, &self.slot_changes);
         let camera = state.camera.uniform(self.size);
-        let cmd = self.renderer.render(&self.gpu, &self.view, &camera);
-        self.gpu.queue.submit([cmd]);
+        let cmd = self.renderer.render(&self.gpu, &camera);
+        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+        self.renderer.present(&mut enc, &self.view);
+        self.gpu.queue.submit([cmd, enc.finish()]);
         let _ = self.gpu.device.poll(wgpu::PollType::wait_indefinitely());
         (
             t0.elapsed().as_secs_f32() * 1000.0,
@@ -441,6 +443,153 @@ pub fn run_bench(
             report.ws_to_present_p95_ms = p95(&probe.ws_to_present);
             report.tap_to_confirmed_p95_ms = probe.confirmed_p95();
         }
+        BenchScenario::UiAnim => {
+            // P8.2.1 (D24): static scene rendered once; pointer sweeps the tool column at
+            // 60 Hz and the detail panel opens/closes every 1 s; every frame is blit + egui.
+            let egui_ctx = egui::Context::default();
+            floorlight_ui::style::apply(
+                &egui_ctx,
+                &floorlight_ui::style::Tokens::fallback(),
+                egui::Visuals::dark(),
+            );
+            let mut egui_renderer = egui_wgpu::Renderer::new(
+                &off.gpu.device,
+                OFFSCREEN_FORMAT,
+                egui_wgpu::RendererOptions::default(),
+            );
+            let i18n = floorlight_ui::I18n::new("en");
+            let first_obj = house
+                .floors
+                .iter()
+                .flat_map(|f| f.objects.iter())
+                .find(|o| o.entity.is_some());
+            let mut panel = first_obj.map(|o| floorlight_ui::DetailPanel::new(o.id.clone()));
+            let camera = state.camera.uniform(size);
+
+            let scene_before = off.renderer.scene_renders();
+            let cmd = off.renderer.render(&off.gpu, &camera);
+            off.gpu.queue.submit([cmd]);
+            let _ = off.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+
+            frames.reset();
+            let t0 = Instant::now();
+            while t0.elapsed() < timing.orbit {
+                let elapsed = t0.elapsed();
+                let t_s = elapsed.as_secs_f32();
+                let phase = (t_s * std::f32::consts::TAU * 1.0).sin() * 0.5 + 0.5;
+                let px = (size.0 as f32 - 36.0).max(8.0);
+                let py = 72.0 + phase * 240.0;
+                let show_panel = (elapsed.as_millis() / 1_000).is_multiple_of(2);
+
+                let frame_t0 = Instant::now();
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(size.0 as f32, size.1 as f32),
+                    )),
+                    time: Some(elapsed.as_secs_f64()),
+                    events: vec![egui::Event::PointerMoved(egui::pos2(px, py))],
+                    ..Default::default()
+                };
+                let mut full = egui_ctx.run_ui(raw, |ui| {
+                    use floorlight_ui::ds::icon::Icon;
+                    egui::Area::new(egui::Id::unique("bench-tools"))
+                        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-16.0, 64.0))
+                        .show(ui.ctx(), |ui| {
+                            ui.vertical(|ui| {
+                                for icon in [
+                                    Icon::Plus,
+                                    Icon::Minus,
+                                    Icon::Compass,
+                                    Icon::House,
+                                    Icon::PanelsTopLeft,
+                                    Icon::Layers,
+                                ] {
+                                    let _ = floorlight_ui::ds::widgets::IconButton::new(icon)
+                                        .glass()
+                                        .show(ui);
+                                }
+                            });
+                        });
+                    if show_panel && let Some(p) = panel.as_mut() {
+                        let target = state.panel_target(&p.object).map(|(id, st, kind)| {
+                            floorlight_ui::PanelTarget {
+                                id,
+                                state: st,
+                                kind,
+                                artwork: None,
+                                replica: Some(&state.replica),
+                                object_remote: None,
+                            }
+                        });
+                        let _ = p.show(
+                            ui,
+                            floorlight_ui::PanelLayout::Side,
+                            target,
+                            &i18n,
+                            now_ms(),
+                            true,
+                        );
+                    }
+                });
+                let prims = egui_ctx.tessellate(full.shapes, full.pixels_per_point);
+                let screen = egui_wgpu::ScreenDescriptor {
+                    size_in_pixels: [size.0, size.1],
+                    pixels_per_point: full.pixels_per_point,
+                };
+                for (id, deltas) in &full.textures_delta.set {
+                    for d in deltas {
+                        egui_renderer.update_texture(&off.gpu.device, &off.gpu.queue, *id, d);
+                    }
+                }
+                let mut enc = off.gpu.device.create_command_encoder(&Default::default());
+                let mut cmds = egui_renderer.update_buffers(
+                    &off.gpu.device,
+                    &off.gpu.queue,
+                    &mut enc,
+                    &prims,
+                    &screen,
+                );
+                off.renderer.present(&mut enc, &off.view);
+                {
+                    let mut pass = enc
+                        .begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("ui-anim egui"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: &off.view,
+                                depth_slice: None,
+                                resolve_target: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Load,
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        })
+                        .forget_lifetime();
+                    egui_renderer.render(&mut pass, &prims, &screen);
+                }
+                for id in &full.textures_delta.free {
+                    egui_renderer.free_texture(id);
+                }
+                full.textures_delta.clear();
+                cmds.push(enc.finish());
+                off.gpu.queue.submit(cmds);
+                let _ = off.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+                frames.record_ms(frame_t0.elapsed().as_secs_f32() * 1000.0);
+                frame_count += 1;
+            }
+            let rendered = off.renderer.scene_renders() - scene_before;
+            if rendered != 1 {
+                return Err(format!(
+                    "ui-anim rendered the 3D scene {rendered} times, expected 1"
+                ));
+            }
+            report.scene_renders = Some(rendered);
+        }
     }
 
     report.frames = frame_count;
@@ -485,6 +634,7 @@ pub fn scenario_name(s: BenchScenario) -> &'static str {
         BenchScenario::OrbitLit => "orbit-lit",
         BenchScenario::Toggle => "toggle",
         BenchScenario::Startup => "startup",
+        BenchScenario::UiAnim => "ui-anim",
     }
 }
 

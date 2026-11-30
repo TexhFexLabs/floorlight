@@ -280,9 +280,11 @@ fn steady_orbit_render_path_zero_alloc() {
             renderer.invalidate_shadow();
         }
         renderer.flush_uploads(&gpu);
-        let cmd = renderer.render(&gpu, &view, &camera);
+        let cmd = renderer.render(&gpu, &camera);
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        renderer.present(&mut enc, &view);
         shadow_frames += u32::from(measure && renderer.last_frame_rendered_shadow());
-        gpu.queue.submit([cmd]);
+        gpu.queue.submit([cmd, enc.finish()]);
         let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
         let b2 = blocks();
         if measure {

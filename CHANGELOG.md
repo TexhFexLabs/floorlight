@@ -51,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   breakpoint frames and the icon set (P8.1.9).
 - Preview 1 feedback: type scale and control sizes about 7 % smaller, cleaner spacing in
   the segmented bar, which no longer overflows (P8.1.10).
+- Scene cache (ADR 0042): `Renderer::render` draws into a persistent render-scale texture
+  and `Renderer::present` blits it onto the surface; UI-only frames (hover, panels) skip
+  the 3D pass. Added `ui-anim` bench scenario and `ui_frame_p95_ms` budgets (Mac 1080p:
+  p50 0.12 ms, p95 0.38 ms, 1 scene render) (P8.2.1).
 
 ### Added
 

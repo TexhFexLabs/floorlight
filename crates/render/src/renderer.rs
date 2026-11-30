@@ -168,8 +168,10 @@ pub struct Renderer {
     /// The window size; the scene is drawn at `render_size()`.
     window: (u32, u32),
     blit: Blit,
-    scaled: Option<Scaled>,
+    /// The cached 3D scene colour texture (render-scale aware) and its blit bind group (P8.2.1).
+    scene: SceneTarget,
     targets: Targets,
+    scene_renders: u64,
     draw_calls: u32,
 }
 
@@ -1128,11 +1130,59 @@ impl Blit {
     }
 }
 
-/// The scene drawn at a lower resolution (render scale < 1) and its blit bind group.
-struct Scaled {
-    _texture: TrackedTexture,
+/// The cached 3D scene colour texture (at `render_size()`) and its blit bind group (P8.2.1).
+struct SceneTarget {
+    texture: TrackedTexture,
     view: wgpu::TextureView,
     bind_group: wgpu::BindGroup,
+}
+
+fn make_scene_target(
+    gpu: &GpuContext,
+    blit: &Blit,
+    format: wgpu::TextureFormat,
+    size: (u32, u32),
+) -> SceneTarget {
+    let texture = TrackedTexture::new(
+        &gpu.device,
+        &wgpu::TextureDescriptor {
+            label: Some("scene"),
+            size: wgpu::Extent3d {
+                width: size.0.max(1),
+                height: size.1.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        },
+        &gpu.mem,
+    );
+    let view = texture.texture.create_view(&Default::default());
+    let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("blit"),
+        layout: &blit.bgl,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(&blit.sampler),
+            },
+        ],
+    });
+    SceneTarget {
+        texture,
+        view,
+        bind_group,
+    }
 }
 
 /// The size the scene is drawn at: the window scaled, at least 1 × 1.
@@ -1264,6 +1314,8 @@ impl Renderer {
         let glow = GlowPass::new(gpu, &layout, color_format, msaa);
         let cube = ShapeMesh::new(gpu, "cube", unit_cube());
         let cylinder = ShapeMesh::new(gpu, "cylinder", unit_cylinder(CYLINDER_SEGMENTS));
+        let blit = Blit::new(gpu, color_format);
+        let scene = make_scene_target(gpu, &blit, color_format, size);
         Self {
             color_format,
             msaa,
@@ -1298,9 +1350,10 @@ impl Renderer {
                 ..crate::quality::QualitySettings::of(crate::quality::Quality::High)
             },
             window: size,
-            blit: Blit::new(gpu, color_format),
-            scaled: None,
+            blit,
+            scene,
             targets: make_targets(gpu, color_format, msaa, size),
+            scene_renders: 0,
             draw_calls: 0,
         }
     }
@@ -1353,47 +1406,7 @@ impl Renderer {
     fn remake_targets(&mut self, gpu: &GpuContext) {
         let size = self.render_size();
         self.targets = make_targets(gpu, self.color_format, self.msaa, size);
-        self.scaled = (size != self.window).then(|| {
-            let texture = TrackedTexture::new(
-                &gpu.device,
-                &wgpu::TextureDescriptor {
-                    label: Some("scaled scene"),
-                    size: wgpu::Extent3d {
-                        width: size.0,
-                        height: size.1,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: self.color_format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                },
-                &gpu.mem,
-            );
-            let view = texture.texture.create_view(&Default::default());
-            let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("blit"),
-                layout: &self.blit.bgl,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.blit.sampler),
-                    },
-                ],
-            });
-            Scaled {
-                _texture: texture,
-                view,
-                bind_group,
-            }
-        });
+        self.scene = make_scene_target(gpu, &self.blit, self.color_format, size);
     }
 
     pub fn msaa(&self) -> u32 {
@@ -1690,14 +1703,9 @@ impl Renderer {
         }
     }
 
-    /// Records one frame into `target` (which must have this renderer's colour format and
-    /// size).
-    pub fn render(
-        &mut self,
-        gpu: &GpuContext,
-        target: &wgpu::TextureView,
-        camera: &CameraUniform,
-    ) -> wgpu::CommandBuffer {
+    /// Records one 3D scene pass into the cached scene texture (P8.2.1). Follow with
+    /// [`Renderer::present`] to blit onto the surface (UI-only frames call `present` alone).
+    pub fn render(&mut self, gpu: &GpuContext, camera: &CameraUniform) -> wgpu::CommandBuffer {
         gpu.queue
             .write_buffer(&self.globals.buffer, 0, bytemuck::bytes_of(camera));
         let mut encoder = gpu
@@ -1712,8 +1720,7 @@ impl Renderer {
             self.shadow.renders += 1;
         }
         let [r, g, b, a] = self.palette.background.map(f64::from);
-        // at a render scale below 1 the scene goes into the scaled texture first
-        let scene_target = self.scaled.as_ref().map_or(target, |s| &s.view);
+        let scene_target = &self.scene.view;
         let (view, resolve) = match &self.targets.msaa_color {
             Some((_, msaa_view)) => (msaa_view, Some(scene_target)),
             None => (scene_target, None),
@@ -1774,29 +1781,47 @@ impl Renderer {
             }
             calls += self.glow.draw(&mut pass);
         }
-        if let Some(scaled) = &self.scaled {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("blit"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&self.blit.pipeline);
-            pass.set_bind_group(0, &scaled.bind_group, &[]);
-            pass.draw(0..3, 0..1);
-        }
         self.draw_calls = calls;
+        self.scene_renders += 1;
         encoder.finish()
+    }
+
+    /// Blits the cached 3D scene onto `target` with a full-screen triangle (P8.2.1).
+    pub fn present(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("blit"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.blit.pipeline);
+        pass.set_bind_group(0, &self.scene.bind_group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    /// How often the 3D scene was rendered into the scene cache (P8.2.1).
+    pub fn scene_renders(&self) -> u64 {
+        self.scene_renders
+    }
+
+    /// The cached scene colour view (input for the backdrop blur chain, P8.2.2).
+    pub fn scene_view(&self) -> &wgpu::TextureView {
+        &self.scene.view
+    }
+
+    /// The cached scene texture (tests and readback).
+    pub fn scene_texture(&self) -> &wgpu::Texture {
+        &self.scene.texture.texture
     }
 
     /// The depth-only pass from the sun: walls, floors, ceiling slabs and blocks.

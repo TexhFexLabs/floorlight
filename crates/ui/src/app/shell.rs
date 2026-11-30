@@ -333,6 +333,16 @@ pub struct Shell {
     artwork: crate::overlay::artwork::ArtworkCache,
     /// `replica.dashboards_rev()` when `overlays` were last built (P4.4.4).
     overlays_dash_rev: u32,
+    /// The cached 3D scene texture needs a fresh render (P8.2.1).
+    scene_dirty: bool,
+    /// The camera uniform last rendered into the scene cache (P8.2.1).
+    last_camera: Option<floorlight_render::CameraUniform>,
+    /// The desaturation value last rendered into the scene cache (P8.2.1).
+    last_desaturation: f32,
+    /// Scene render counter when running without a GPU (tests, P8.2.1).
+    scene_renders_no_gfx: u64,
+    /// Whether the most recent frame rendered the 3D scene (tests, P8.2.1).
+    last_frame_rendered_scene: bool,
 }
 
 impl Shell {
@@ -393,6 +403,11 @@ impl Shell {
             heat_stale: true,
             artwork: Default::default(),
             overlays_dash_rev: 0,
+            scene_dirty: true,
+            last_camera: None,
+            last_desaturation: -1.0,
+            scene_renders_no_gfx: 0,
+            last_frame_rendered_scene: false,
         };
         shell.bind_scene();
         if let Err(e) = shell.client.send(ClientMsg::Hello {
@@ -416,6 +431,18 @@ impl Shell {
     /// The editor, if it is open.
     pub fn editor(&self) -> Option<&Editor> {
         self.editor.as_ref()
+    }
+
+    /// How often the 3D scene was rendered (P8.2.1).
+    pub fn scene_renders(&self) -> u64 {
+        self.gfx
+            .as_ref()
+            .map_or(self.scene_renders_no_gfx, |g| g.renderer.scene_renders())
+    }
+
+    /// Whether the last frame rendered the 3D scene (rather than reusing the scene cache).
+    pub fn last_frame_rendered_scene(&self) -> bool {
+        self.last_frame_rendered_scene
     }
 
     /// Sets up the surface and the renderers once the host has a window and a device.
@@ -484,6 +511,9 @@ impl Shell {
         });
         // a new renderer starts at its defaults: apply the quality preference again
         self.quality_pref = None;
+        self.scene_dirty = true;
+        self.last_camera = None;
+        self.last_desaturation = -1.0;
         self.request_redraw();
         if std::mem::take(&mut self.ui.start_in_editor) {
             let mut e = Editor::new(&self.scene.house, self.viewport());
@@ -625,6 +655,7 @@ impl Shell {
                 g.config.height = h;
                 g.surface.configure(&g.gpu.device, &g.config);
                 g.renderer.resize(&g.gpu, (w, h));
+                self.scene_dirty = true;
                 self.redraw = true;
             }
         }
@@ -683,9 +714,13 @@ impl Shell {
         self.last_frame_ms = Some(now_ms);
         let FramePrep {
             needs,
-            viewport,
             show_overlays,
             prefs,
+            camera,
+            grey,
+            heat_upload,
+            sun,
+            ..
         } = self.prepare_frame(now_ms, dt_ms, host);
         let mut new_prefs = prefs;
         crate::style::set_motion(
@@ -713,11 +748,11 @@ impl Shell {
                 .set_quality(&g.gpu, floorlight_render::QualitySettings::of(level));
             self.ui.hud.quality = level.as_str();
         }
-        if self.heat.take_upload() {
+        if heat_upload {
             g.renderer.set_heat_field(&g.gpu, self.heat.field_mut());
         }
         // the sun (P5.2.2): shading, and the shadow map follows moving leaves
-        if let Some(sun) = self.state.take_sun() {
+        if let Some(sun) = sun {
             apply_sun(&mut g.renderer, &g.gpu, &self.scene.house, sun);
         }
         if needs.leaves_moved {
@@ -726,11 +761,6 @@ impl Shell {
         g.renderer.update_instances(&g.gpu, &self.changes);
         g.renderer.set_slot_states(&g.gpu, &self.slot_changes);
         // greyed out while disconnected (P2.1.6); a no-op unless the state changed
-        let grey = if self.state.controls_enabled() {
-            0.0
-        } else {
-            1.0
-        };
         g.renderer.set_desaturation(&g.gpu, grey);
         let (status, texture) = match g.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) => (AcquireStatus::Success, Some(t)),
@@ -750,17 +780,16 @@ impl Shell {
                     format: Some(g.gpu.color_format),
                     ..Default::default()
                 });
-                let size = (g.config.width, g.config.height);
-                let camera = match &self.editor {
-                    Some(e) if e.view == EditorView::Plan => {
-                        let f = self.scene.house.floors.get(e.floor);
-                        let (elev, top) =
-                            f.map_or((0.0, 3.0), |f| (f.elevation, f.elevation + f.height));
-                        e.plan.uniform(viewport, size, elev, top)
-                    }
-                    _ => self.state.camera.uniform(size),
+                let scene = if needs.scene {
+                    let cmd = g.renderer.render(&g.gpu, &camera);
+                    self.scene_dirty = false;
+                    self.last_camera = Some(camera);
+                    self.last_desaturation = grey;
+                    Some(cmd)
+                } else {
+                    None
                 };
-                let scene = g.renderer.render(&g.gpu, &view, &camera);
+                self.last_frame_rendered_scene = needs.scene;
                 let (egui_cmds, repaint, panel) = draw_egui(
                     g,
                     &self.egui_ctx,
@@ -785,7 +814,7 @@ impl Shell {
                     host,
                 );
                 panel_out = panel;
-                g.gpu.queue.submit(std::iter::once(scene).chain(egui_cmds));
+                g.gpu.queue.submit(scene.into_iter().chain(egui_cmds));
                 self.egui_repaint_at =
                     repaint.map(|d| now_ms + u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
                 host.pre_present();
@@ -800,11 +829,13 @@ impl Shell {
                 }
             }
             (AcquireAction::Reconfigure, _) => {
+                self.scene_dirty |= needs.scene;
                 self.surface_retries += 1;
                 g.surface.configure(&g.gpu.device, &g.config);
                 self.redraw = true;
             }
             (AcquireAction::Recreate, _) => {
+                self.scene_dirty |= needs.scene;
                 self.surface_retries += 1;
                 match host.recreate_surface(&g.gpu.instance) {
                     Some(s) => {
@@ -816,6 +847,7 @@ impl Shell {
                 }
             }
             (action, _) => {
+                self.scene_dirty |= needs.scene;
                 tracing::debug!(?status, ?action, "frame skipped");
             }
         }
@@ -861,11 +893,16 @@ impl Shell {
             );
         }
         // a theme switch (P5.3.1): new themes, a new mode or a day/night flip under Auto
-        if let Some(theme) = self.state.take_theme() {
+        let theme_changed = if let Some(theme) = self.state.take_theme() {
             self.apply_theme(&theme);
-        }
+            true
+        } else {
+            false
+        };
+        let heat_upload = self.heat.take_upload();
+        let sun = self.state.take_sun();
         self.changes.clear();
-        let needs = self.state.frame(now_ms, dt_ms, &mut self.changes);
+        let mut needs = self.state.frame(now_ms, dt_ms, &mut self.changes);
         self.slot_changes.clear();
         // the editor's plan view shows every wall at full height
         let plan = self
@@ -889,6 +926,35 @@ impl Shell {
         self.spin_wake_at = needs.spinning.then_some(now_ms + SPIN_FRAME_MS);
 
         let viewport = self.viewport();
+        let size = self.gfx.as_ref().map_or(
+            (self.window_size.0.max(1), self.window_size.1.max(1)),
+            |g| (g.config.width, g.config.height),
+        );
+        let camera = match &self.editor {
+            Some(e) if e.view == EditorView::Plan => {
+                let f = self.scene.house.floors.get(e.floor);
+                let (elev, top) = f.map_or((0.0, 3.0), |f| (f.elevation, f.elevation + f.height));
+                e.plan.uniform(viewport, size, elev, top)
+            }
+            _ => self.state.camera.uniform(size),
+        };
+        let grey = if self.state.controls_enabled() {
+            0.0
+        } else {
+            1.0
+        };
+        let quality_changed =
+            self.quality_pref != Some(prefs.quality) || self.quality_step.is_some();
+        needs.scene |= self.scene_dirty
+            || theme_changed
+            || heat_upload
+            || sun.is_some()
+            || !self.slot_changes.is_empty()
+            || walls
+            || self.last_camera.as_ref() != Some(&camera)
+            || (grey - self.last_desaturation).abs() > f32::EPSILON
+            || quality_changed;
+
         let show_overlays = self.editor.is_none() && !self.ui.dashboard.is_open();
         // presence is drawn with the overlays only (review M2)
         self.state.set_presence_drawn(show_overlays);
@@ -922,9 +988,13 @@ impl Shell {
         }
         FramePrep {
             needs,
-            viewport,
+            _viewport: viewport,
             show_overlays,
             prefs,
+            camera,
+            grey,
+            heat_upload,
+            sun,
         }
     }
 
@@ -1105,10 +1175,22 @@ impl Shell {
         let dt_ms = 1000.0 / 60.0;
         self.last_frame_ms = Some(now_ms);
         let FramePrep {
+            needs,
             show_overlays,
             prefs,
+            camera,
+            grey,
             ..
         } = self.prepare_frame(now_ms, dt_ms, host);
+        self.quality_pref = Some(prefs.quality);
+        self.quality_step = None;
+        if needs.scene {
+            self.scene_dirty = false;
+            self.last_camera = Some(camera);
+            self.last_desaturation = grey;
+            self.scene_renders_no_gfx += 1;
+        }
+        self.last_frame_rendered_scene = needs.scene;
         let mut new_prefs = prefs;
         let mut overlay_open = None;
         let mut overlay_dashboard = None;
@@ -1932,6 +2014,7 @@ impl Shell {
             let sun = self.state.replica.sun();
             apply_sun(&mut g.renderer, &g.gpu, &self.scene.house, sun);
         }
+        self.scene_dirty = true;
         self.request_redraw();
     }
 
@@ -1957,6 +2040,7 @@ impl Shell {
             let sun = self.state.replica.sun();
             apply_sun(&mut g.renderer, &g.gpu, &self.scene.house, sun);
         }
+        self.scene_dirty = true;
     }
 
     /// Binds the house's objects, walls and floors to the state (no GPU needed: the
@@ -2417,9 +2501,13 @@ pub fn editor_key_action(open: bool, touch_editor: bool, kiosk: bool) -> EditorK
 /// The result of [`Shell::prepare_frame`].
 struct FramePrep {
     needs: super::state::FrameNeeds,
-    viewport: Vec2,
+    _viewport: Vec2,
     show_overlays: bool,
     prefs: DevicePrefs,
+    camera: floorlight_render::CameraUniform,
+    grey: f32,
+    heat_upload: bool,
+    sun: Option<Option<floorlight_protocol::SunState>>,
 }
 
 /// Host and GPU facts the 2D layer shows.
@@ -3167,6 +3255,8 @@ fn draw_egui(
         &primitives,
         &screen,
     );
+    // blit the cached 3D scene onto the surface before egui paints over it (P8.2.1)
+    g.renderer.present(&mut encoder, view);
     {
         let mut pass = encoder
             .begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -3502,5 +3592,77 @@ mod tests {
             !viewer_import_allowed(true),
             "touch editor: only through the PIN"
         );
+    }
+
+    fn minimal_shell() -> (floorlight_core::ServerEnd, Shell, FakeHost) {
+        let (server, client) = in_proc_pair(Arc::new(NoWake), Arc::new(NoWake), 16);
+        let house =
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let geometry = floorlight_house::build_geometry(&house).unwrap();
+        let state = AppState::new(floorlight_render::OrbitCamera::framing(
+            house_bounds(&house).unwrap(),
+        ));
+        let mut shell = Shell::new(
+            state,
+            client,
+            Scene {
+                house,
+                geometry,
+                rev: 1,
+            },
+            UiState::new(I18n::new("en")),
+        );
+        let mut host = FakeHost::default();
+        shell.set_window((1280, 720), 1.0);
+        // Settle the initial frame and any initial wall cutaway animation.
+        for i in 0..30 {
+            shell.ui_pass_for_test(i * 33, &mut host);
+        }
+        (server, shell, host)
+    }
+
+    /// P8.2.1: moving the pointer over the UI without dragging does not re-render the 3D scene.
+    #[test]
+    fn hover_does_not_render_scene() {
+        let (_server, mut shell, mut host) = minimal_shell();
+        let before = shell.scene_renders();
+        assert!(before >= 1);
+        shell.cursor_moved(Vec2::new(1240.0, 120.0), 2_000, &mut host);
+        shell.ui_pass_for_test(2_016, &mut host);
+        assert!(
+            !shell.last_frame_rendered_scene(),
+            "hover must reuse the scene cache"
+        );
+        assert_eq!(shell.scene_renders(), before);
+    }
+
+    /// P8.2.1: opening the detail panel when the stage is static does not re-render the scene.
+    #[test]
+    fn panel_open_does_not_render_scene_when_stage_static() {
+        let (_server, mut shell, mut host) = minimal_shell();
+        let lamp_id = shell.scene.house.floors[0].objects[0].id.clone();
+        let before = shell.scene_renders();
+        shell.ui.panel = Some(crate::DetailPanel::new(lamp_id));
+        shell.ui_pass_for_test(2_000, &mut host);
+        assert!(
+            !shell.last_frame_rendered_scene(),
+            "panel open must reuse the scene cache"
+        );
+        assert_eq!(shell.scene_renders(), before);
+    }
+
+    /// P8.2.1: orbiting the camera triggers a fresh 3D scene render.
+    #[test]
+    fn camera_move_renders_scene() {
+        let (_server, mut shell, mut host) = minimal_shell();
+        let before = shell.scene_renders();
+        shell.state.camera.orbit(40.0, 0.0);
+        shell.ui_pass_for_test(2_000, &mut host);
+        assert!(
+            shell.last_frame_rendered_scene(),
+            "camera move must render the scene"
+        );
+        assert_eq!(shell.scene_renders(), before + 1);
     }
 }

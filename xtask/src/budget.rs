@@ -30,6 +30,8 @@ pub struct VenueBudget {
     pub tap_to_present_p95_ms: Option<f32>,
     pub ws_to_present_p95_ms: Option<f32>,
     pub orbit_frame_p95_ms: Option<f32>,
+    /// `ui-anim` (P8.2.1, ADR 0042): UI-only blit + egui frame time.
+    pub ui_frame_p95_ms: Option<f32>,
     pub idle_frames: Option<u64>,
     pub idle_cpu_percent: Option<f32>,
     /// `idle-live` (P4.1.2): frames per second and CPU with live traffic.
@@ -117,6 +119,12 @@ fn metrics(r: &BenchReport, b: &VenueBudget) -> Vec<(&'static str, Option<f32>, 
             m.push(("cpu_percent", r.cpu_percent, b.idle_live_cpu_percent));
         }
         "startup" => m.push(("startup_ms", r.startup_ms, b.startup_ms)),
+        "ui-anim" => {
+            m.push(("frame_p95_ms", Some(r.frame_p95_ms), b.ui_frame_p95_ms));
+            if r.scene_renders.is_some() {
+                m.push(("scene_renders", r.scene_renders.map(|n| n as f32), None));
+            }
+        }
         _ => {}
     }
     m.push(("rss_mb", Some(r.rss_mb), b.rss_mb));
@@ -136,10 +144,11 @@ fn noise_floor(metric: &str) -> f32 {
 }
 
 /// Metrics that are measured and shown but never gated.
-const REPORT_ONLY: [&str; 3] = [
+const REPORT_ONLY: [&str; 4] = [
     "tap_to_confirmed_p95_ms",
     "shadow_frame_p95_ms",
     "shadow_renders",
+    "scene_renders",
 ];
 
 pub fn check(
@@ -258,6 +267,9 @@ fn budgeted_scenarios(b: &VenueBudget) -> Vec<&'static str> {
     if b.startup_ms.is_some() {
         s.push("startup");
     }
+    if b.ui_frame_p95_ms.is_some() {
+        s.push("ui-anim");
+    }
     s
 }
 
@@ -339,6 +351,9 @@ mod tests {
         let b =
             load_budgets(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../budgets.toml")).unwrap();
         assert_eq!(b.venue["zimaboard"].orbit_frame_p95_ms, Some(16.7));
+        assert_eq!(b.venue["zimaboard"].ui_frame_p95_ms, Some(8.3));
+        assert_eq!(b.venue["pi5"].ui_frame_p95_ms, Some(16.7));
+        assert_eq!(b.venue["pi4"].ui_frame_p95_ms, Some(16.7));
         assert_eq!(b.venue["lavapipe"].mode().unwrap(), Mode::ReportOnly);
         assert_eq!(b.venue["mac"].mode().unwrap(), Mode::ReportOnly);
         assert_eq!(b.global.binary_mb, 40.0);

@@ -12,6 +12,8 @@ pub enum BenchScenario {
     OrbitLit,
     Toggle,
     Startup,
+    /// Static 3D scene with egui hover sweeps and panel open/close (P8.2.1).
+    UiAnim,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -169,7 +171,7 @@ pub fn validate_ha_url(url: &str) -> Result<(), String> {
 }
 
 pub const USAGE: &str = "usage: floorlight [--house <file.ron>] [--ha-url <ws(s)://host:port/api/websocket>] \
-[--role standalone|hub|hub+app|client] [--port <n>] [--connect <host[:port]>] [--bench idle|idle-live|orbit|orbit-lit|toggle|startup] [--quality low|medium|high|auto] [--remote] [--size <W>x<H>] [--ca-file <ca.pem>] \
+[--role standalone|hub|hub+app|client] [--port <n>] [--connect <host[:port]>] [--bench idle|idle-live|orbit|orbit-lit|toggle|startup|ui-anim] [--quality low|medium|high|auto] [--remote] [--size <W>x<H>] [--ca-file <ca.pem>] \
 [--touch-editor] [--import <file.sh3>] [--kiosk] [--demo] [--gallery]
        floorlight hub pair --role viewer|controller|admin [--port <n>]
        floorlight import <file.ron|file.sh3|bundle.floorlight> [--with-secrets]
@@ -283,6 +285,7 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
                     "orbit-lit" => BenchScenario::OrbitLit,
                     "toggle" => BenchScenario::Toggle,
                     "startup" => BenchScenario::Startup,
+                    "ui-anim" => BenchScenario::UiAnim,
                     other => return Err(format!("unknown bench scenario `{other}`")),
                 })
             }
