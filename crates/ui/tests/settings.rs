@@ -374,8 +374,21 @@ fn login_form_walks_through_mfa() {
             },
         ))
         .unwrap();
+    // HA keeps the flow and asks again (phase 6 review I2)
+    server
+        .send(ServerMsg::HaLoginState(
+            floorlight_protocol::HaLoginState::NeedMfa {
+                module: "Authenticator app".into(),
+            },
+        ))
+        .unwrap();
     shell.wake(250, &mut host);
     let out = shell.ui_pass_for_test(264, &mut host);
+    assert!(
+        texts(&out).iter().any(|t| t == "123456"),
+        "the code form stays: {:?}",
+        texts(&out)
+    );
     assert!(
         texts(&out).iter().any(|t| t == "Wrong code."),
         "{:?}",
@@ -430,4 +443,28 @@ fn oversized_bundle_is_refused_and_notes_are_translated() {
         "{:?}",
         texts(&out)
     );
+}
+
+/// Phase 6 review I2: the code prompt can be left; the hub hears about it.
+#[test]
+fn mfa_prompt_can_be_cancelled() {
+    let (mut shell, server, mut host) = open_settings((1920, 1080), Role::Admin, "en");
+    drain(&server);
+    server
+        .send(ServerMsg::HaLoginState(
+            floorlight_protocol::HaLoginState::NeedMfa {
+                module: "Authenticator app".into(),
+            },
+        ))
+        .unwrap();
+    shell.wake(200, &mut host);
+    shell.ui.settings_action = Some(SettingsAction::HaLoginCancel);
+    shell.ui_pass_for_test(216, &mut host);
+    assert!(
+        drain(&server)
+            .iter()
+            .any(|m| matches!(m, ClientMsg::HaLoginCancel)),
+        "cancel sent"
+    );
+    assert!(shell.state.ha_login().is_none());
 }

@@ -119,6 +119,7 @@ pub struct AppState {
     backups: Option<Vec<floorlight_protocol::BackupEntry>>,
     /// The HA login's state (P6.2.1).
     ha_login: Option<floorlight_protocol::HaLoginState>,
+    ha_login_wrong_code: bool,
     bundle_preview: Option<floorlight_protocol::BundleDiff>,
     bundle_result: Option<(bool, Vec<floorlight_protocol::Notice>)>,
     /// A refused backup restore (phase 6 review I5).
@@ -308,6 +309,7 @@ impl AppState {
             bundle_download: None,
             backups: None,
             ha_login: None,
+            ha_login_wrong_code: false,
             bundle_preview: None,
             bundle_result: None,
             restore_error: None,
@@ -463,9 +465,15 @@ impl AppState {
         self.ha_login.as_ref()
     }
 
+    /// HA refused the last MFA code and asks again (review I2).
+    pub fn ha_login_wrong_code(&self) -> bool {
+        self.ha_login_wrong_code
+    }
+
     /// A new login starts: forget the old answer.
     pub fn clear_ha_login(&mut self) {
         self.ha_login = None;
+        self.ha_login_wrong_code = false;
     }
 
     /// The last refused backup restore.
@@ -999,7 +1007,19 @@ impl AppState {
                     continue;
                 }
                 ServerMsg::HaLoginState(st) => {
-                    self.ha_login = Some(st);
+                    use floorlight_protocol::HaLoginState as L;
+                    // a wrong MFA code keeps the code form; HA asks again (review I2)
+                    let wrong_code = matches!(&st, L::Failed { code } if &**code == "invalid-code")
+                        && matches!(self.ha_login, Some(L::NeedMfa { .. }));
+                    if wrong_code {
+                        self.ha_login_wrong_code = true;
+                    } else {
+                        // HA asking again keeps the "wrong code" line
+                        if !matches!(st, L::NeedMfa { .. }) {
+                            self.ha_login_wrong_code = false;
+                        }
+                        self.ha_login = Some(st);
+                    }
                     changed = true;
                     continue;
                 }

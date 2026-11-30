@@ -326,3 +326,65 @@ fn applied_bundle_settings_and_credentials_take_effect() {
         second.token()
     );
 }
+
+/// Phase 6 review I2: an MFA step abandoned by closing the tab does not block later
+/// logins, only the starting session may continue it, and a wrong code can be retried.
+#[test]
+fn abandoned_mfa_frees_the_login_and_wrong_codes_retry() {
+    use floorlight_protocol::HaLoginState;
+    let first = mock();
+    let ha = mock_with_user(Some("123456"), 1800);
+    let hub = start(&first, false);
+    {
+        let mut gone = admin_with(&hub, &[]);
+        gone.send(&login(&ha, "pw-placeholder")).unwrap();
+        assert!(matches!(
+            login_state(&mut gone),
+            HaLoginState::NeedMfa { .. }
+        ));
+        // the tab closes at the code prompt
+    }
+    let mut admin = admin_with(&hub, &[]);
+    let mut other = admin_with(&hub, &[]);
+    let mut state = HaLoginState::Done;
+    wait_for("the closed session's login to end", || {
+        admin.send(&login(&ha, "pw-placeholder")).unwrap();
+        state = login_state(&mut admin);
+        !matches!(&state, HaLoginState::Failed { code } if &**code == "busy")
+    });
+    assert!(matches!(state, HaLoginState::NeedMfa { .. }), "{state:?}");
+    // another admin cannot answer this login's code prompt
+    other
+        .send(&ClientMsg::HaLoginMfa {
+            code: Secret("123456".into()),
+        })
+        .unwrap();
+    assert_eq!(
+        login_state(&mut other),
+        HaLoginState::Failed {
+            code: "no-login".into()
+        }
+    );
+    // a wrong code, then the right one
+    admin
+        .send(&ClientMsg::HaLoginMfa {
+            code: Secret("000000".into()),
+        })
+        .unwrap();
+    assert_eq!(
+        login_state(&mut admin),
+        HaLoginState::Failed {
+            code: "invalid-code".into()
+        }
+    );
+    assert!(matches!(
+        login_state(&mut admin),
+        HaLoginState::NeedMfa { .. }
+    ));
+    admin
+        .send(&ClientMsg::HaLoginMfa {
+            code: Secret("123456".into()),
+        })
+        .unwrap();
+    assert_eq!(login_state(&mut admin), HaLoginState::Done);
+}

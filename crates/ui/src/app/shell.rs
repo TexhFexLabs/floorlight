@@ -1175,6 +1175,11 @@ impl Shell {
             Some(SettingsAction::HaLoginMfa(code)) => self.send(ClientMsg::HaLoginMfa {
                 code: floorlight_protocol::Secret(code.into()),
             }),
+            Some(SettingsAction::HaLoginCancel) => {
+                self.state.clear_ha_login();
+                self.send(ClientMsg::HaLoginCancel);
+                self.request_redraw();
+            }
             Some(SettingsAction::RefreshBackups) => self.send(ClientMsg::ListBackups),
             Some(SettingsAction::RestoreBackup(name)) => {
                 // an open editor with unsaved edits keeps them; the restore arrives as a
@@ -2790,6 +2795,7 @@ fn build_ui(
                 theme_result: app.theme_imported(),
                 backups: app.backups(),
                 ha_login: app.ha_login(),
+                ha_login_wrong_code: app.ha_login_wrong_code(),
                 bundle_preview: app.bundle_preview(),
                 bundle_result: app.bundle_result(),
                 restore_error: app.restore_error(),

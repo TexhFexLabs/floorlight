@@ -69,6 +69,8 @@ pub enum SettingsAction {
         password: String,
     },
     HaLoginMfa(String),
+    /// Abandon the running sign-in (phase 6 review I2).
+    HaLoginCancel,
     /// Ask the core host for the backup list.
     RefreshBackups,
     /// Restore this backup (confirmed).
@@ -102,6 +104,8 @@ pub struct SettingsView<'a> {
     pub theme_result: Option<&'a Result<(), floorlight_protocol::Notice>>,
     pub backups: Option<&'a [floorlight_protocol::BackupEntry]>,
     pub ha_login: Option<&'a floorlight_protocol::HaLoginState>,
+    /// HA refused the last MFA code and asks again.
+    pub ha_login_wrong_code: bool,
     pub bundle_preview: Option<&'a floorlight_protocol::BundleDiff>,
     pub bundle_result: Option<&'a (bool, Vec<floorlight_protocol::Notice>)>,
     pub restore_error: Option<&'a floorlight_protocol::Notice>,
@@ -524,18 +528,27 @@ impl SettingsPanel {
                 let mut args = crate::FluentArgs::new();
                 args.set("module", module.to_string());
                 ui.label(i18n.t_args("ha-login-mfa", Some(&args)));
-                ui.add(egui::TextEdit::singleline(&mut self.login_code).hint_text("123456"));
-                if ui
-                    .add_enabled(
-                        !self.login_code.trim().is_empty(),
-                        egui::Button::new(i18n.t("ha-login-confirm")),
-                    )
-                    .clicked()
-                {
-                    action = Some(SettingsAction::HaLoginMfa(std::mem::take(
-                        &mut self.login_code,
-                    )));
+                if v.ha_login_wrong_code {
+                    crate::style::error_label(ui, i18n.t("ha-login-failed-invalid-code"));
                 }
+                ui.add(egui::TextEdit::singleline(&mut self.login_code).hint_text("123456"));
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            !self.login_code.trim().is_empty(),
+                            egui::Button::new(i18n.t("ha-login-confirm")),
+                        )
+                        .clicked()
+                    {
+                        action = Some(SettingsAction::HaLoginMfa(std::mem::take(
+                            &mut self.login_code,
+                        )));
+                    }
+                    if ui.button(i18n.t("editor-cancel")).clicked() {
+                        self.login_code.clear();
+                        action = Some(SettingsAction::HaLoginCancel);
+                    }
+                });
             }
             state => {
                 egui::Grid::new("ha-login").num_columns(2).show(ui, |ui| {
