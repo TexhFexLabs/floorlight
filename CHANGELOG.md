@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a spring with under 5 % overshoot; Reduced: linear, at most 120 ms, automatic at
   quality Low) and asks for repaints only while moving. New device setting `motion`
   (`[viewer] motion = "subtle" | "expressive" | "reduced"`) (P8.1.5).
+- Layout: Desktop / Compact / Phone breakpoints (800 × 480 is Compact), Mouse / Touch
+  density, `ds::layout::columns` for auto-fit grids and the wrapping settings row (P8.1.6).
 
 ### Added
 

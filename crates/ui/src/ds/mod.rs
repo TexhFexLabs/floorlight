@@ -6,6 +6,7 @@ pub mod color;
 pub mod icon;
 #[rustfmt::skip]
 pub mod icons_gen;
+pub mod layout;
 pub mod motion;
 pub mod text;
 pub mod tokens;
