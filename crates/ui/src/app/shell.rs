@@ -887,10 +887,16 @@ impl Shell {
         }
         self.state
             .panel_shown(self.ui.panel.as_ref().map(|p| &p.object));
-        if let Some(crate::lists::ListAction::Focus(id)) = self.ui.list_action.take() {
-            self.state.focus_object(&self.scene.house, &id);
-            self.ui.panel = Some(crate::DetailPanel::new(id));
-            self.request_redraw();
+        match self.ui.list_action.take() {
+            Some(crate::lists::ListAction::Focus(id)) => {
+                self.state.focus_object(&self.scene.house, &id);
+                self.ui.panel = Some(crate::DetailPanel::new(id));
+                self.request_redraw();
+            }
+            Some(crate::lists::ListAction::RequestEntities) => {
+                self.state.request_entities(&self.client);
+            }
+            None => {}
         }
         self.request_panel_history();
         let pending: Vec<_> = self
@@ -2558,7 +2564,14 @@ fn build_ui(
         // the object list (viewer only; P5.F.5)
         if editor.is_none()
             && !ui.dashboard.is_open()
-            && let Some(a) = ui.objects.show(root, &ui.i18n, house, &app.replica)
+            && let Some(a) = ui.objects.show(
+                root,
+                &ui.i18n,
+                house,
+                &app.replica,
+                app.entities().map(|(_, l)| l),
+                app.entities_refused(),
+            )
         {
             ui.list_action = Some(a);
         }

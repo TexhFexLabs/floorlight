@@ -382,3 +382,5 @@ touch-pin-unsupported = Dieses Gerät hat keinen Touch-Editor.
 demo-cannot-save = Die Demo kann nicht speichern. Verbinde dich mit einem Hub.
 dash-threshold-warn = Warnung ab { $v }
 dash-threshold-crit = kritisch ab { $v }
+list-devices = Geräte
+list-device-unplaced = Noch nicht im Haus platziert: platziere es im Editor (E).

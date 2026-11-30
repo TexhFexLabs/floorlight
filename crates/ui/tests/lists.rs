@@ -181,3 +181,71 @@ fn device_combo_falls_back_to_entities() {
     let zima = g.values().find(|(n, _)| n == "zima").expect("zima group");
     assert_eq!(zima.1.len(), 2);
 }
+
+fn info(id: &str, name: &str, device: Option<&str>) -> floorlight_protocol::EntityInfo {
+    floorlight_protocol::EntityInfo {
+        id: eref(id),
+        name: name.into(),
+        device: device.map(Into::into),
+        device_id: device.map(|d| format!("dev-{d}").into()),
+    }
+}
+
+/// Phase 6 plan, Task 6.6.2: devices group their entities, unplaced ones first.
+#[test]
+fn devices_group_and_mark_placed() {
+    use floorlight_ui::lists::device_rows;
+    let list = vec![
+        info("light.demo", "Floor lamp", Some("Hue lamp")),
+        info("sensor.t", "Temperature", Some("Climate box")),
+        info("sensor.h", "Humidity", Some("Climate box")),
+        info("switch.fan", "Fan", None),
+    ];
+    let house = minimal_house();
+    let rows = device_rows(&list, &house, "");
+    assert_eq!(
+        rows.len(),
+        3,
+        "{:?}",
+        rows.iter().map(|r| r.title.clone()).collect::<Vec<_>>()
+    );
+    assert!(!rows[0].placed && !rows[1].placed, "unplaced first");
+    let hue = rows.iter().find(|r| r.title == "Hue lamp").unwrap();
+    assert!(hue.placed);
+    assert_eq!(hue.object.as_deref(), Some("lamp1"));
+    let climate = rows.iter().find(|r| r.title == "Climate box").unwrap();
+    assert_eq!(climate.entities.len(), 2);
+    assert_eq!(
+        device_rows(&list, &house, "humid").len(),
+        1,
+        "filter matches an entity name"
+    );
+    assert_eq!(
+        device_rows(&list, &house, "switch.fan").len(),
+        1,
+        "or an id"
+    );
+}
+
+#[test]
+fn devices_tab_asks_for_the_entity_list_once() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1920, 1080), vec![], "en");
+    server
+        .send(ServerMsg::Welcome {
+            role: floorlight_protocol::Role::Admin,
+            house_rev: 1,
+        })
+        .unwrap();
+    shell.wake(5, &mut host);
+    shell.ui.objects.open = true;
+    settle(&mut shell, &mut host);
+    drain(&server);
+    shell.ui.objects.tab = floorlight_ui::lists::ListTab::Devices;
+    shell.ui_pass_for_test(100, &mut host);
+    shell.ui_pass_for_test(116, &mut host);
+    let asks = drain(&server)
+        .into_iter()
+        .filter(|m| matches!(m, floorlight_protocol::ClientMsg::ListEntities { .. }))
+        .count();
+    assert_eq!(asks, 1);
+}
