@@ -143,6 +143,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   this device until a new episode. The 3D title line shows "2 Hinweise, 1 Warnung". A
   service of a `Services` tile that is down is a critical alert, as on the dashboard
   (P8.5.2).
+- Command palette (⌘K / Ctrl+K, or the header's search field): one search over rooms,
+  objects, entities, server dashboards, pages, the settings tabs and the home view, with
+  umlauts folded ("kuche" finds "Küche") and prefix and word-start matches first. Arrow
+  keys select, Enter runs: a room flies there, a light or switch toggles, another object
+  flies there and opens its panel, a page opens; Escape or a click outside closes it. The
+  index is rebuilt only when the house, the entities, the dashboards or the language
+  change (P8.5.3).
 
 ### Added
 

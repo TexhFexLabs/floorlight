@@ -186,6 +186,10 @@ pub struct UiState {
     pub bell_rect: Option<egui::Rect>,
     /// A clicked alert, handled after the frame.
     pub alert_action: Option<crate::alerts_ui::AlertAction>,
+    /// The command palette (P8.5.3), its index and the result the user ran.
+    pub palette: crate::ds::nav::palette::PaletteState,
+    pub search: crate::search::SearchIndex,
+    pub palette_pick: Option<crate::search::Target>,
     /// The root UI's rect left free by panels in the last frame (the 3D view's part).
     pub egui_free_rect: Option<egui::Rect>,
     pub stats: FrameStats,
@@ -272,6 +276,9 @@ impl UiState {
             alerts: Default::default(),
             bell_rect: None,
             alert_action: None,
+            palette: Default::default(),
+            search: Default::default(),
+            palette_pick: None,
             egui_free_rect: None,
             stats: FrameStats::new(),
             stats_window: None,
@@ -953,6 +960,7 @@ impl Shell {
                     EguiFrame {
                         app: &self.state,
                         house: &self.scene.house,
+                        house_rev: self.scene.rev,
                         editor: self.editor.as_mut(),
                         now_ms,
                         overlays: show_overlays.then_some(&self.overlays),
@@ -1189,6 +1197,9 @@ impl Shell {
         }
         self.state
             .panel_shown(self.ui.panel.as_ref().map(|p| &p.object));
+        if let Some(target) = self.ui.palette_pick.take() {
+            self.run_palette(target, now_ms, host);
+        }
         match self.ui.alert_action.take() {
             Some(crate::alerts_ui::AlertAction::Dashboard(server)) => {
                 self.open_dashboard(&server, host);
@@ -1441,6 +1452,7 @@ impl Shell {
             EguiFrame {
                 app: &self.state,
                 house: &self.scene.house,
+                house_rev: self.scene.rev,
                 editor: self.editor.as_mut(),
                 now_ms,
                 overlays: show_overlays.then_some(&self.overlays),
@@ -1813,8 +1825,16 @@ impl Shell {
         if self.kiosk_activity(Activity::Key, now_ms, host) {
             return true;
         }
+        let command = self.modifiers.ctrl || self.modifiers.logo;
         let used = if key == Key::F3 && !repeat {
             self.ui.hud.visible = !self.ui.hud.visible;
+            true
+        } else if matches!(key, Key::Char(c) if c.eq_ignore_ascii_case("k")) && command {
+            // ⌘K / Ctrl+K: the command palette (P8.5.3)
+            self.ui.palette.toggle();
+            true
+        } else if key == Key::Escape && self.ui.palette.open {
+            self.ui.palette.close();
             true
         } else if key == Key::Escape
             && (self.ui.panel.take().is_some() || self.ui.info_card.take().is_some())
@@ -2234,6 +2254,60 @@ impl Shell {
     }
 
     /// Opens the dashboard page on the given server id (P4.4.4).
+    /// Runs a command palette result (P8.5.3): rooms fly, switchable objects and entities
+    /// toggle, other objects fly and open their panel, pages navigate.
+    fn run_palette(&mut self, target: crate::search::Target, now_ms: u64, host: &mut dyn Host) {
+        use crate::search::Target;
+        let to_scene = |shell: &mut Self, host: &mut dyn Host| {
+            if shell.ui.page != Page::Scene3d {
+                shell.navigate_to(Page::Scene3d, now_ms, host);
+            }
+        };
+        match target {
+            Target::Room { floor, room } => {
+                to_scene(self, host);
+                self.state.focus_room(&self.scene.house, floor, room);
+            }
+            Target::Object(id) => {
+                let entity = self
+                    .scene
+                    .house
+                    .floors
+                    .iter()
+                    .flat_map(|f| &f.objects)
+                    .find(|o| o.id == id)
+                    .and_then(|o| o.entity.as_ref())
+                    .map(floorlight_house::Entity::to_ref);
+                match entity.filter(crate::search::switchable) {
+                    Some(e) => self.palette_toggle(&e, now_ms),
+                    None => {
+                        to_scene(self, host);
+                        self.state.focus_object(&self.scene.house, &id);
+                        self.ui.panel = Some(crate::DetailPanel::new(id));
+                    }
+                }
+            }
+            Target::Entity(e) => {
+                if crate::search::switchable(&e) {
+                    self.palette_toggle(&e, now_ms);
+                }
+            }
+            Target::Page(p) => self.navigate_to(p, now_ms, host),
+            Target::Dashboard(id) => self.open_dashboard(&id, host),
+            Target::HomeView => {
+                to_scene(self, host);
+                self.ui.camera_action = Some(crate::scene_chrome::CameraAction::Home);
+            }
+        }
+        self.request_redraw();
+    }
+
+    fn palette_toggle(&mut self, e: &floorlight_protocol::EntityRef, now_ms: u64) {
+        if let Some(cmd) = floorlight_core::toggle(&self.state.replica, e) {
+            self.state.send_command(cmd, &self.client, now_ms);
+        }
+    }
+
     pub fn open_dashboard(&mut self, server_id: &str, host: &mut dyn Host) {
         if self
             .ui
@@ -2812,6 +2886,8 @@ struct UiInfo {
 struct EguiFrame<'a> {
     app: &'a AppState,
     house: &'a House,
+    /// The served house revision (the palette's index key, P8.5.3).
+    house_rev: u64,
     editor: Option<&'a mut Editor>,
     now_ms: u64,
     /// `None` in the editor.
@@ -3013,6 +3089,7 @@ fn build_ui(
     let EguiFrame {
         app,
         house,
+        house_rev,
         mut editor,
         now_ms,
         overlays,
@@ -3276,6 +3353,19 @@ fn build_ui(
                 }
                 .show(area, r);
             });
+        // the command palette (P8.5.3): the header's search field opens it too
+        if header_out.search && !ui.palette.open {
+            ui.palette.open();
+        }
+        if ui.palette.open {
+            ui.search
+                .ensure(house_rev, house, &app.replica, &ui.i18n, admin);
+            if let Some(i) =
+                crate::ds::nav::palette::show(root.ctx(), &mut ui.palette, &ui.search, &ui.i18n)
+            {
+                ui.palette_pick = ui.search.item(i).map(|it| it.target.clone());
+            }
+        }
         // the bell and its list (P8.5.2)
         ui.alerts.prune(app.replica.alerts());
         ui.bell_rect =

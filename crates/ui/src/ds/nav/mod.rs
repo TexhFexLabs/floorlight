@@ -3,6 +3,7 @@
 //! item that was clicked.
 
 mod header;
+pub mod palette;
 mod rail;
 mod sidenav;
 mod tabbar;

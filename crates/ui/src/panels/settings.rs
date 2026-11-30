@@ -26,6 +26,26 @@ pub enum Tab {
 }
 
 impl Tab {
+    /// Every tab, in the side navigation's order.
+    pub const ALL: [Tab; 6] = [
+        Tab::Device,
+        Tab::HomeAssistant,
+        Tab::Hub,
+        Tab::Devices,
+        Tab::Backups,
+        Tab::Bundle,
+    ];
+
+    /// Only admins see this tab.
+    pub fn admin_only(self) -> bool {
+        self != Tab::Device
+    }
+
+    /// The Fluent key of the tab's name.
+    pub fn label_key(self) -> &'static str {
+        self.key()
+    }
+
     fn key(self) -> &'static str {
         match self {
             Self::Device => "settings-tab-device",

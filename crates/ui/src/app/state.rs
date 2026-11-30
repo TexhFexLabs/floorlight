@@ -680,6 +680,44 @@ impl AppState {
         true
     }
 
+    /// Flies to room `room` of floor `floor` (the command palette, P8.5.3), framed like a
+    /// double tap on it. `false` when it does not exist.
+    pub fn focus_room(
+        &mut self,
+        house: &floorlight_house::House,
+        floor: usize,
+        room: usize,
+    ) -> bool {
+        let Some(f) = house.floors.get(floor) else {
+            return false;
+        };
+        let Some(r) = f.rooms.get(room) else {
+            return false;
+        };
+        let pts: Vec<Vec2> = r
+            .boundary
+            .iter()
+            .filter_map(|n| f.nodes.get(n))
+            .map(|p| Vec2::new(p.0, p.1))
+            .collect();
+        if pts.is_empty() {
+            return false;
+        }
+        let lo = pts.iter().fold(Vec2::splat(f32::MAX), |a, p| a.min(*p));
+        let hi = pts.iter().fold(Vec2::splat(f32::MIN), |a, p| a.max(*p));
+        let size = (hi - lo).max_element().max(1.0);
+        if self.focus_return.is_none() {
+            self.focus_return = Some(self.camera.pose());
+        }
+        self.camera.animate_to(floorlight_render::CameraPose {
+            target: ((lo + hi) / 2.0).extend(f.elevation),
+            yaw_deg: self.camera.yaw_deg,
+            pitch_deg: 60.0,
+            distance: size * 1.6,
+        });
+        true
+    }
+
     /// Flies to the door or window opening `id` (an alert, P8.5.2) and returns its
     /// contact entity; `None` when no opening with a contact has that id.
     pub fn focus_opening(

@@ -23,6 +23,7 @@ pub mod presence;
 pub mod profiles;
 pub mod qr;
 pub mod scene_chrome;
+pub mod search;
 pub mod style;
 
 pub use devices::{DeviceKind, DeviceRegistry, PanelCtx};
