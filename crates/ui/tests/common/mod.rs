@@ -43,6 +43,13 @@ pub struct FakeHost {
     pub events: Vec<egui::Event>,
     pub prefs: DevicePrefs,
     pub time: f64,
+    pub device: floorlight_ui::app::settings::DeviceSettings,
+    pub process: floorlight_ui::app::settings::ProcessInfo,
+    /// How often settings were stored.
+    pub stores: u32,
+    pub picks: Vec<floorlight_ui::app::host::FilePurpose>,
+    pub picked: Option<floorlight_ui::app::host::PickedFile>,
+    pub saved_files: Vec<(String, Vec<u8>)>,
 }
 
 impl Host for FakeHost {
@@ -73,6 +80,33 @@ impl Host for FakeHost {
     }
     fn set_prefs(&mut self, prefs: &DevicePrefs) {
         self.prefs = *prefs;
+    }
+    fn process_info(&self) -> floorlight_ui::app::settings::ProcessInfo {
+        self.process.clone()
+    }
+    fn device_settings(&mut self) -> floorlight_ui::app::settings::DeviceSettings {
+        let mut d = self.device.clone();
+        d.prefs = self.prefs;
+        d
+    }
+    fn set_device_settings(
+        &mut self,
+        s: &floorlight_ui::app::settings::DeviceSettings,
+    ) -> Result<(), String> {
+        self.stores += 1;
+        self.device = s.clone();
+        self.prefs = s.prefs;
+        Ok(())
+    }
+    fn pick_file(&mut self, purpose: floorlight_ui::app::host::FilePurpose) {
+        self.picks.push(purpose);
+    }
+    fn take_file(&mut self) -> Option<floorlight_ui::app::host::PickedFile> {
+        self.picked.take()
+    }
+    fn save_file(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), String> {
+        self.saved_files.push((name.to_owned(), bytes));
+        Ok(())
     }
 }
 

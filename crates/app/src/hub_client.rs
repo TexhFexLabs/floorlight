@@ -344,6 +344,13 @@ impl Link {
 
     /// A link-local message for the UI (connection states, offline answers); a full queue
     /// drops it.
+    /// The link's own state: the UI's connection banner and, for the settings, `HubLink`
+    /// (P6.1.1).
+    fn link_state(&self, state: ConnectionState) {
+        self.to_ui(ServerMsg::HubLink(state));
+        self.to_ui(ServerMsg::ConnectionState(state));
+    }
+
     fn to_ui(&self, msg: ServerMsg) {
         let _ = self.deliver(msg);
     }
@@ -384,7 +391,7 @@ impl Link {
     }
 
     async fn run(mut self) {
-        self.to_ui(ServerMsg::ConnectionState(ConnectionState::Connecting));
+        self.link_state(ConnectionState::Connecting);
         while !self.wake.stopping() {
             if self.fatal {
                 // nothing to do but wait for the window to close
@@ -403,6 +410,7 @@ impl Link {
                     self.backoff.reset();
                     self.attempt = 0;
                     tracing::info!(hub = %self.cfg.target.address(), "connected to the hub");
+                    self.to_ui(ServerMsg::HubLink(ConnectionState::Connected));
                     self.session(ws).await;
                     if self.fatal || self.wake.stopping() {
                         continue;
@@ -411,7 +419,7 @@ impl Link {
                 Err(ConnectError::Refused(msg)) => {
                     tracing::error!(%msg, "the hub refused this device");
                     self.fatal = true;
-                    self.to_ui(ServerMsg::ConnectionState(ConnectionState::AuthFailed));
+                    self.link_state(ConnectionState::AuthFailed);
                     continue;
                 }
                 Err(ConnectError::CertificateChanged) => {
@@ -419,9 +427,7 @@ impl Link {
                         "the hub's certificate changed; pair this device again (ADR 0037)"
                     );
                     self.fatal = true;
-                    self.to_ui(ServerMsg::ConnectionState(
-                        ConnectionState::CertificateChanged,
-                    ));
+                    self.link_state(ConnectionState::CertificateChanged);
                     continue;
                 }
                 Err(ConnectError::Other(e)) => {
@@ -430,10 +436,10 @@ impl Link {
             }
             self.attempt += 1;
             let delay = self.backoff.next_delay_ms();
-            self.to_ui(ServerMsg::ConnectionState(ConnectionState::Reconnecting {
+            self.link_state(ConnectionState::Reconnecting {
                 attempt: self.attempt,
                 retry_in_ms: u32::try_from(delay).unwrap_or(u32::MAX),
-            }));
+            });
             let until = tokio::time::Instant::now() + Duration::from_millis(delay);
             loop {
                 tokio::select! {
@@ -480,7 +486,7 @@ impl Link {
                             tracing::error!(error = %e, "the hub speaks another protocol version");
                             self.fatal = true;
                             self.to_ui(ServerMsg::Hello { version: PROTOCOL_VERSION, error: Some(e) });
-                            self.to_ui(ServerMsg::ConnectionState(ConnectionState::Disconnected));
+                            self.link_state(ConnectionState::Disconnected);
                             return;
                         }
                         Ok(msg) => {

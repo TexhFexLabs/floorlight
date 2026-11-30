@@ -126,6 +126,39 @@ pub struct HubSettings {
 pub struct DeviceId(pub u32);
 
 /// A paired device as admins see it. Never carries its token.
+/// How a house backup came to be (P6.1.3).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum BackupKind {
+    Rolling,
+    Daily,
+    Migration,
+}
+
+/// One backup of the house (P6.1.3).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct BackupEntry {
+    pub name: Box<str>,
+    /// Unix milliseconds.
+    pub unix_ms: u64,
+    pub kind: BackupKind,
+    pub bytes: u64,
+}
+
+/// What importing a bundle would change (P6.1.2), shown before it is applied.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct BundleDiff {
+    /// House files the bundle adds (always as new files).
+    pub houses_new: Vec<Box<str>>,
+    pub themes_new: Vec<Box<str>>,
+    /// Themes that exist already and are kept.
+    pub themes_kept: Vec<Box<str>>,
+    /// Changed settings, one per key: `"theme: auto → dark"`.
+    pub config_changes: Vec<Box<str>>,
+    pub has_credentials: bool,
+    /// The app version that wrote the bundle.
+    pub app_version: Box<str>,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct DeviceInfo {
     pub id: DeviceId,
@@ -254,6 +287,33 @@ pub enum ServerMsg {
     Refused {
         what: Box<str>,
     },
+    /// The hub's app version (P6.1.1), after `Welcome`: a client shows a mismatch.
+    HubInfo {
+        version: Box<str>,
+    },
+    /// The client role's own link to the hub (P6.1.1, decision D4); the native client
+    /// sends it to its UI next to the `ConnectionState` it already sends, so settings can
+    /// tell "hub unreachable" from "HA down".
+    HubLink(ConnectionState),
+    /// The answer to `ClientMsg::ImportTheme` (P6.1.1), to the asking session.
+    ThemeImported {
+        ok: bool,
+        error: Option<Box<str>>,
+    },
+    /// An exported `.floorlight` bundle (P6.1.2), to the asking session.
+    Bundle {
+        name: Box<str>,
+        bytes: Vec<u8>,
+    },
+    /// What importing the sent bundle would change (P6.1.2).
+    BundlePreview(BundleDiff),
+    /// The bundle was applied (or refused): one note per step, or the error.
+    BundleApplied {
+        ok: bool,
+        notes: Vec<Box<str>>,
+    },
+    /// The house's backups, newest first (P6.1.3), to the asking session.
+    Backups(Vec<BackupEntry>),
 }
 
 /// Where the sun stands (P5.2.1): azimuth clockwise from geographic north, elevation above
@@ -340,6 +400,31 @@ pub enum ClientMsg {
     /// Admin: replaces the server dashboards (P4.4.3); written to `hub.toml` on the core
     /// host, then broadcast as `ServerMsg::Dashboards`.
     SetDashboards(crate::dash::Dashboards),
+    /// A user theme file to add (P6.1.1, admin): its file name and TOML text; the core
+    /// host validates it, writes `<config>/themes/<slug>.toml` and reloads the themes.
+    ImportTheme {
+        file_name: Box<str>,
+        text: Box<str>,
+    },
+    /// Export a bundle (P6.1.2, admin). Credentials only if asked for and the session's
+    /// transport may carry them.
+    ExportBundle {
+        with_secrets: bool,
+    },
+    /// A bundle to preview (`apply: false`) or apply (P6.1.2, admin). Browser uploads are
+    /// bounded by the hub's 16 MiB message limit.
+    ImportBundle {
+        bytes: Vec<u8>,
+        with_secrets: bool,
+        apply: bool,
+    },
+    /// List the house's backups (P6.1.3, admin).
+    ListBackups,
+    /// Restore a listed backup (P6.1.3, admin): the current house is backed up first and
+    /// every session gets the restored one.
+    RestoreBackup {
+        name: Box<str>,
+    },
 }
 
 /// One series of the 24 h history (P4.4.2): 1-minute buckets as `[min, avg, max]`, oldest

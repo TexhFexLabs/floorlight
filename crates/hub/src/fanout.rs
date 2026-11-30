@@ -93,6 +93,24 @@ pub enum AdminRequest {
     /// New server dashboards (P4.4.3): the host stores them, then calls
     /// [`Fanout::set_dashboards`].
     SetDashboards(floorlight_protocol::dash::Dashboards),
+    /// A user theme file (P6.1.1): the host validates, stores and reloads, then answers
+    /// `ThemeImported`.
+    ImportTheme {
+        file_name: Box<str>,
+        text: Box<str>,
+    },
+    /// Bundles (P6.1.2): the host builds, previews or applies them.
+    ExportBundle {
+        with_secrets: bool,
+    },
+    ImportBundle {
+        bytes: Vec<u8>,
+        with_secrets: bool,
+        apply: bool,
+    },
+    /// House backups (P6.1.3): the core host owns the house file.
+    ListBackups,
+    RestoreBackup(Box<str>),
 }
 
 /// How a session reached the hub, for the credential guard (P3.1.6).
@@ -340,10 +358,20 @@ impl Fanout {
     /// `saver` stored revision `rev`: every other greeted session gets `HouseRevision`
     /// and the new document (the saver already has it).
     pub fn house_saved(&mut self, saver: SessionId, rev: u64, doc: &str, core: &Core) {
+        self.house_to(Some(saver), rev, doc, core);
+    }
+
+    /// The house changed on the core host (a restored backup, P6.1.3): every greeted
+    /// session gets it.
+    pub fn house_replaced(&mut self, rev: u64, doc: &str, core: &Core) {
+        self.house_to(None, rev, doc, core);
+    }
+
+    fn house_to(&mut self, skip: Option<SessionId>, rev: u64, doc: &str, core: &Core) {
         self.set_house(rev, doc);
         for i in 0..self.sessions.len() {
             let s = &mut self.sessions[i];
-            if s.id == saver || !s.greeted {
+            if Some(s.id) == skip || !s.greeted {
                 continue;
             }
             let msgs = [
@@ -517,6 +545,24 @@ impl Fanout {
             ClientMsg::RevokeDevice { id } => Some(AdminRequest::RevokeDevice(*id)),
             ClientMsg::IssueCode { role } => Some(AdminRequest::IssueCode(*role)),
             ClientMsg::SetDashboards(d) => Some(AdminRequest::SetDashboards(d.clone())),
+            ClientMsg::ImportTheme { file_name, text } => Some(AdminRequest::ImportTheme {
+                file_name: file_name.clone(),
+                text: text.clone(),
+            }),
+            ClientMsg::ListBackups => Some(AdminRequest::ListBackups),
+            ClientMsg::RestoreBackup { name } => Some(AdminRequest::RestoreBackup(name.clone())),
+            ClientMsg::ExportBundle { with_secrets } => Some(AdminRequest::ExportBundle {
+                with_secrets: *with_secrets,
+            }),
+            ClientMsg::ImportBundle {
+                bytes,
+                with_secrets,
+                apply,
+            } => Some(AdminRequest::ImportBundle {
+                bytes: bytes.clone(),
+                with_secrets: *with_secrets,
+                apply: *apply,
+            }),
             _ => None,
         };
         if let Some(req) = admin {
@@ -591,6 +637,11 @@ impl Fanout {
                 };
                 if let Some(i) = self.index(s) {
                     self.reply(i, welcome, core);
+                }
+                // the client compares versions (P6.1.1)
+                if let Some(i) = self.index(s) {
+                    let version = env!("CARGO_PKG_VERSION").into();
+                    self.reply(i, ServerMsg::HubInfo { version }, core);
                 }
                 // every role needs the house to render it
                 if let (Some(m), Some(i)) = (self.house_msg(), self.index(s)) {

@@ -102,6 +102,21 @@ impl DevicePrefs {
     }
 }
 
+/// What a picked file is for (P6.1.1, P6.1.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilePurpose {
+    Theme,
+    Bundle,
+}
+
+/// A file the user picked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PickedFile {
+    pub purpose: FilePurpose,
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
 /// Why a new touch editor PIN was not stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SetPinError {
@@ -185,6 +200,41 @@ pub trait Host {
 
     /// Dialogs the host owns (the client role's pairing, the kiosk file browser), drawn
     /// in the shell's 2D pass.
+    /// The running process: role, hub, version (P6.1.1).
+    fn process_info(&self) -> super::settings::ProcessInfo {
+        super::settings::ProcessInfo::default()
+    }
+
+    /// Every per-device setting (P6.1.1); the default keeps only the viewer prefs.
+    fn device_settings(&mut self) -> super::settings::DeviceSettings {
+        super::settings::DeviceSettings {
+            prefs: self.prefs(),
+            ..Default::default()
+        }
+    }
+
+    /// Stores validated device settings atomically. `Err` leaves the old ones in place.
+    fn set_device_settings(&mut self, s: &super::settings::DeviceSettings) -> Result<(), String> {
+        self.set_prefs(&s.prefs);
+        Ok(())
+    }
+
+    /// Opens a file picker; the result arrives through [`Host::take_file`].
+    fn pick_file(&mut self, _purpose: FilePurpose) {}
+
+    /// The file picked since the last call.
+    fn take_file(&mut self) -> Option<PickedFile> {
+        None
+    }
+
+    /// Offers `bytes` as a download / save dialog named `name` (P6.1.2).
+    fn save_file(&mut self, _name: &str, _bytes: Vec<u8>) -> Result<(), String> {
+        Err("this platform cannot save files".into())
+    }
+
+    /// Restarts with the stored startup settings (native; only if `restart_supported`).
+    fn restart(&mut self) {}
+
     fn host_ui(&mut self, ctx: &egui::Context, i18n: &I18n) {
         let _ = (ctx, i18n);
     }

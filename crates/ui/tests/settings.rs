@@ -1,0 +1,306 @@
+//! The settings window (phase 6 plan, Task 6.1.1).
+
+mod common;
+
+use common::*;
+use floorlight_protocol::{ClientMsg, ConnectionState, Role, ServerMsg};
+use floorlight_ui::app::settings::{ProcessInfo, ProcessRole, SettingsError};
+use floorlight_ui::panels::settings::{SettingsAction, Tab};
+
+fn welcome(server: &floorlight_core::ServerEnd, role: Role) {
+    server
+        .send(ServerMsg::Welcome { role, house_rev: 1 })
+        .unwrap();
+}
+
+fn open_settings(
+    size: (u32, u32),
+    role: Role,
+    lang: &str,
+) -> (
+    floorlight_ui::app::shell::Shell,
+    floorlight_core::ServerEnd,
+    FakeHost,
+) {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), size, vec![], lang);
+    welcome(&server, role);
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    let gear = area_rect(&shell, "settings-button").expect("gear button");
+    click(&mut shell, &mut host, gear.center(), 64);
+    settle(&mut shell, &mut host);
+    (shell, server, host)
+}
+
+#[test]
+fn viewer_gear_opens_settings() {
+    for size in [(800, 480), (1920, 1080)] {
+        let (shell, _s, _h) = open_settings(size, Role::Admin, "en");
+        assert!(shell.ui.settings.open);
+        assert_eq!(shell.ui.settings.tab, Tab::Device);
+        let r = area_rect(&shell, "settings-window").expect("window");
+        assert!(
+            r.max.x <= size.0 as f32 && r.max.y <= size.1 as f32 + 1.0,
+            "{r:?} at {size:?}"
+        );
+    }
+}
+
+#[test]
+fn admin_gets_hub_settings_on_open() {
+    let (_shell, server, _h) = open_settings((1920, 1080), Role::Admin, "en");
+    let msgs = drain(&server);
+    assert!(
+        msgs.iter().any(|m| matches!(m, ClientMsg::GetHubSettings)),
+        "{msgs:?}"
+    );
+}
+
+#[test]
+fn non_admin_sees_only_this_device() {
+    assert_eq!(
+        floorlight_ui::panels::settings::SettingsPanel::tabs(false, true),
+        [Tab::Device]
+    );
+    assert_eq!(
+        floorlight_ui::panels::settings::SettingsPanel::tabs(true, true),
+        [
+            Tab::Device,
+            Tab::HomeAssistant,
+            Tab::Hub,
+            Tab::Devices,
+            Tab::Backups,
+            Tab::Bundle
+        ]
+    );
+    let (mut shell, server, mut host) = open_settings((1920, 1080), Role::Viewer, "en");
+    assert!(
+        !drain(&server)
+            .iter()
+            .any(|m| matches!(m, ClientMsg::GetHubSettings))
+    );
+    let out = shell.ui_pass_for_test(200, &mut host);
+    let t = texts(&out);
+    assert!(t.iter().any(|t| t == "This device"), "{t:?}");
+    assert!(!t.iter().any(|t| t == "Home Assistant"), "{t:?}");
+}
+
+#[test]
+fn client_shows_hub_status_and_version_mismatch() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1920, 1080), vec![], "en");
+    host.process = ProcessInfo {
+        role: ProcessRole::Client,
+        hub: Some("server212:7420".into()),
+        ..ProcessInfo::default()
+    };
+    welcome(&server, Role::Controller);
+    server
+        .send(ServerMsg::HubLink(ConnectionState::Connected))
+        .unwrap();
+    server
+        .send(ServerMsg::HubInfo {
+            version: "0.9.0".into(),
+        })
+        .unwrap();
+    shell.wake(5, &mut host);
+    shell.ui.settings_request = Some(Tab::Device);
+    settle(&mut shell, &mut host);
+    let out = shell.ui_pass_for_test(200, &mut host);
+    let t = texts(&out);
+    assert!(t.iter().any(|t| t == "server212:7420"), "{t:?}");
+    assert!(t.iter().any(|t| t == "connected"), "{t:?}");
+    assert!(
+        t.iter()
+            .any(|t| t.contains("0.9.0") && t.contains(env!("CARGO_PKG_VERSION"))),
+        "{t:?}"
+    );
+    // the link drops: shown as not reachable
+    server
+        .send(ServerMsg::HubLink(ConnectionState::Reconnecting {
+            attempt: 1,
+            retry_in_ms: 1000,
+        }))
+        .unwrap();
+    shell.wake(300, &mut host);
+    let out = shell.ui_pass_for_test(320, &mut host);
+    assert!(texts(&out).iter().any(|t| t == "not reachable"));
+}
+
+#[test]
+fn language_switch_applies_next_frame() {
+    let (mut shell, _s, mut host) = open_settings((1920, 1080), Role::Admin, "en");
+    let mut s = host.device.clone();
+    s.prefs = host.prefs;
+    s.language = Some("de".into());
+    shell.ui.settings_action = Some(SettingsAction::SaveDevice(s));
+    shell.ui_pass_for_test(200, &mut host);
+    assert_eq!(host.stores, 1);
+    let out = shell.ui_pass_for_test(216, &mut host);
+    assert!(
+        texts(&out).iter().any(|t| t == "Dieses Gerät"),
+        "{:?}",
+        texts(&out)
+    );
+}
+
+#[test]
+fn invalid_dim_shows_error_and_does_not_store() {
+    let (mut shell, _s, mut host) = open_settings((1920, 1080), Role::Admin, "en");
+    let mut s = host.device.clone();
+    s.kiosk.dim_s = 60;
+    shell.ui.settings_action = Some(SettingsAction::SaveDevice(s));
+    shell.ui_pass_for_test(200, &mut host);
+    assert_eq!(host.stores, 0);
+    assert_eq!(
+        shell.ui.settings.error(),
+        Some(SettingsError::DimBeforeHome)
+    );
+    let out = shell.ui_pass_for_test(216, &mut host);
+    assert!(
+        texts(&out)
+            .iter()
+            .any(|t| t.contains("Dimming must come after"))
+    );
+}
+
+#[test]
+fn theme_import_sends_the_file() {
+    let (mut shell, server, mut host) = open_settings((1920, 1080), Role::Admin, "en");
+    shell.ui.settings_action = Some(SettingsAction::ImportTheme);
+    shell.ui_pass_for_test(200, &mut host);
+    assert_eq!(host.picks, [floorlight_ui::app::host::FilePurpose::Theme]);
+    host.picked = Some(floorlight_ui::app::host::PickedFile {
+        purpose: floorlight_ui::app::host::FilePurpose::Theme,
+        name: "ocean.toml".into(),
+        bytes: b"name = \"Ocean\"\n".to_vec(),
+    });
+    drain(&server);
+    shell.ui_pass_for_test(216, &mut host);
+    let msgs = drain(&server);
+    assert!(
+        msgs.iter()
+            .any(|m| matches!(m, ClientMsg::ImportTheme { text, .. } if text.contains("Ocean"))),
+        "{msgs:?}"
+    );
+}
+
+#[test]
+fn startup_role_change_offers_restart() {
+    let (mut shell, _s, mut host) = open_settings((1920, 1080), Role::Admin, "en");
+    host.process.restart_supported = true;
+    let mut s = host.device.clone();
+    s.startup_role = Some(ProcessRole::HubApp);
+    shell.ui.settings_action = Some(SettingsAction::SaveDevice(s));
+    shell.ui_pass_for_test(200, &mut host);
+    assert!(shell.ui.settings.restart_needed);
+}
+
+/// Phase 6 plan, Task 6.1.2: export saves the hub's bytes; import previews, then applies
+/// the same bytes.
+#[test]
+fn bundle_export_and_import_flow() {
+    let (mut shell, server, mut host) = open_settings((1920, 1080), Role::Admin, "en");
+    drain(&server);
+    shell.ui.settings_action = Some(SettingsAction::ExportBundle {
+        with_secrets: false,
+    });
+    shell.ui_pass_for_test(200, &mut host);
+    assert!(drain(&server).iter().any(|m| matches!(
+        m,
+        ClientMsg::ExportBundle {
+            with_secrets: false
+        }
+    )));
+    server
+        .send(ServerMsg::Bundle {
+            name: "x.floorlight".into(),
+            bytes: vec![1, 2, 3],
+        })
+        .unwrap();
+    shell.wake(210, &mut host);
+    shell.ui_pass_for_test(216, &mut host);
+    assert_eq!(
+        host.saved_files,
+        [("x.floorlight".to_owned(), vec![1, 2, 3])]
+    );
+
+    shell.ui.settings_action = Some(SettingsAction::ImportBundle);
+    shell.ui_pass_for_test(232, &mut host);
+    assert_eq!(host.picks, [floorlight_ui::app::host::FilePurpose::Bundle]);
+    host.picked = Some(floorlight_ui::app::host::PickedFile {
+        purpose: floorlight_ui::app::host::FilePurpose::Bundle,
+        name: "y.floorlight".into(),
+        bytes: vec![9, 9],
+    });
+    shell.ui_pass_for_test(248, &mut host);
+    let sent = drain(&server);
+    assert!(
+        sent.iter().any(
+            |m| matches!(m, ClientMsg::ImportBundle { apply: false, bytes, .. } if bytes == &[9, 9])
+        ),
+        "{sent:?}"
+    );
+    server
+        .send(ServerMsg::BundlePreview(floorlight_protocol::BundleDiff {
+            houses_new: vec!["home.ron".into()],
+            app_version: "1.0.0".into(),
+            ..Default::default()
+        }))
+        .unwrap();
+    shell.wake(260, &mut host);
+    shell.ui.settings.tab = Tab::Bundle;
+    let out = shell.ui_pass_for_test(264, &mut host);
+    assert!(
+        texts(&out).iter().any(|t| t.contains("home.ron")),
+        "{:?}",
+        texts(&out)
+    );
+    shell.ui.settings_action = Some(SettingsAction::ApplyBundle {
+        with_secrets: false,
+    });
+    shell.ui_pass_for_test(280, &mut host);
+    let sent = drain(&server);
+    assert!(
+        sent.iter().any(
+            |m| matches!(m, ClientMsg::ImportBundle { apply: true, bytes, .. } if bytes == &[9, 9])
+        ),
+        "{sent:?}"
+    );
+}
+
+/// Phase 6 plan, Task 6.1.3: the backups tab lists and restores after a confirmation.
+#[test]
+fn backups_tab_lists_and_restores() {
+    let (mut shell, server, mut host) = open_settings((1920, 1080), Role::Admin, "en");
+    drain(&server);
+    shell.ui.settings_action = Some(SettingsAction::RefreshBackups);
+    shell.ui_pass_for_test(200, &mut host);
+    assert!(
+        drain(&server)
+            .iter()
+            .any(|m| matches!(m, ClientMsg::ListBackups))
+    );
+    server
+        .send(ServerMsg::Backups(vec![floorlight_protocol::BackupEntry {
+            name: "home.0001796040000000-000.ron".into(),
+            unix_ms: 1_796_040_000_000,
+            kind: floorlight_protocol::BackupKind::Rolling,
+            bytes: 2048,
+        }]))
+        .unwrap();
+    shell.wake(210, &mut host);
+    shell.ui.settings.tab = Tab::Backups;
+    let out = shell.ui_pass_for_test(216, &mut host);
+    let t = texts(&out);
+    assert!(t.iter().any(|t| t == "2026-11-30 12:00 UTC"), "{t:?}");
+    assert!(t.iter().any(|t| t == "before a save"), "{t:?}");
+    shell.ui.settings_action = Some(SettingsAction::RestoreBackup(
+        "home.0001796040000000-000.ron".into(),
+    ));
+    shell.ui_pass_for_test(232, &mut host);
+    assert!(
+        drain(&server)
+            .iter()
+            .any(|m| matches!(m, ClientMsg::RestoreBackup { name } if name.starts_with("home.")))
+    );
+}

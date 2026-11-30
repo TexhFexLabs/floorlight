@@ -3,6 +3,7 @@
 pub mod args;
 pub mod artwork;
 pub mod bench;
+pub mod bundle;
 pub mod config;
 pub mod credentials;
 pub mod file_browser;
@@ -14,6 +15,7 @@ pub mod import;
 pub mod io_thread;
 pub mod mem;
 pub mod paths;
+pub mod restart;
 pub mod shell;
 pub mod themes;
 pub mod touch_lock;

@@ -22,7 +22,12 @@ pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
         | ClientMsg::GetHubSettings
         | ClientMsg::SetHubSettings(_)
         | ClientMsg::SetHaCredentials { .. }
-        | ClientMsg::SetDashboards(_) => role == Role::Admin,
+        | ClientMsg::SetDashboards(_)
+        | ClientMsg::ImportTheme { .. }
+        | ClientMsg::ExportBundle { .. }
+        | ClientMsg::ImportBundle { .. }
+        | ClientMsg::ListBackups
+        | ClientMsg::RestoreBackup { .. } => role == Role::Admin,
     }
 }
 
@@ -43,6 +48,11 @@ pub fn request_name(msg: &ClientMsg) -> &'static str {
         ClientMsg::SetHubSettings(_) => "set-hub-settings",
         ClientMsg::SetHaCredentials { .. } => "set-ha-credentials",
         ClientMsg::SetDashboards(_) => "set-dashboards",
+        ClientMsg::ImportTheme { .. } => "import-theme",
+        ClientMsg::ExportBundle { .. } => "export-bundle",
+        ClientMsg::ImportBundle { .. } => "import-bundle",
+        ClientMsg::ListBackups => "list-backups",
+        ClientMsg::RestoreBackup { .. } => "restore-backup",
     }
 }
 

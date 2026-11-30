@@ -93,12 +93,7 @@ impl HubSettingsPanel {
         if !self.open {
             return None;
         }
-        if let Some(c) = current
-            && self.base.as_ref() != Some(c)
-        {
-            self.base = Some(c.clone());
-            self.draft = Some(Draft::of(c));
-        }
+        self.sync(current);
         let mut action = None;
         let mut open = true;
         egui::Window::new(i18n.t("hub-settings-title"))
@@ -107,104 +102,124 @@ impl HubSettingsPanel {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                let (Some(d), Some(base)) = (self.draft.as_mut(), self.base.as_ref()) else {
-                    ui.label(i18n.t("devices-loading"));
-                    return;
-                };
-                egui::Grid::new("hub-settings-grid").show(ui, |ui| {
-                    ui.label(i18n.t("hub-settings-ha-url"));
-                    ui.text_edit_singleline(&mut d.ha_url);
-                    ui.end_row();
-                    ui.label(i18n.t("hub-settings-token"));
-                    ui.label(i18n.t(if base.has_token {
-                        "hub-settings-token-stored"
-                    } else {
-                        "hub-settings-token-missing"
-                    }));
-                    ui.end_row();
-                    ui.label(i18n.t("hub-settings-theme-mode"));
-                    egui::ComboBox::from_id_salt("hub-theme-mode")
-                        .selected_text(i18n.t(mode_key(d.mode)))
-                        .show_ui(ui, |ui| {
-                            for m in [ThemeMode::Auto, ThemeMode::Dark, ThemeMode::Light] {
-                                ui.selectable_value(&mut d.mode, m, i18n.t(mode_key(m)));
-                            }
-                        });
-                    ui.end_row();
-                    for (key, pick, salt, dark) in [
-                        (
-                            "hub-settings-theme-dark",
-                            &mut d.theme_dark,
-                            "hub-theme-dark",
-                            true,
-                        ),
-                        (
-                            "hub-settings-theme-light",
-                            &mut d.theme_light,
-                            "hub-theme-light",
-                            false,
-                        ),
-                    ] {
-                        ui.label(i18n.t(key));
-                        theme_picker(ui, salt, pick, themes, dark, i18n);
-                        ui.end_row();
-                    }
-                    ui.label(i18n.t("hub-settings-port"));
-                    ui.text_edit_singleline(&mut d.port);
-                    ui.end_row();
-                    ui.label(i18n.t("hub-settings-web"));
-                    ui.checkbox(&mut d.web, "");
-                    ui.end_row();
-                });
-                ui.weak(i18n.t("hub-settings-port-hint"));
-                ui.separator();
-                if base.credentials_allowed {
-                    ui.horizontal(|ui| {
-                        ui.label(i18n.t("hub-settings-new-token"));
-                        ui.add(egui::TextEdit::singleline(&mut d.token).password(true));
-                        let ready = !d.token.trim().is_empty() && !d.ha_url.trim().is_empty();
-                        if ui
-                            .add_enabled(
-                                ready,
-                                egui::Button::new(i18n.t("hub-settings-store-token")),
-                            )
-                            .clicked()
-                        {
-                            action = Some(HubSettingsAction::SetCredentials {
-                                url: d.ha_url.trim().into(),
-                                token: std::mem::take(&mut d.token),
-                            });
-                        }
-                    });
-                } else {
-                    ui.colored_label(
-                        egui::Color32::from_rgb(255, 190, 90),
-                        i18n.t("hub-settings-insecure"),
-                    );
-                }
-                let settings = d.to_settings(base);
-                ui.horizontal(|ui| {
-                    let changed = settings.as_ref() != Some(base);
-                    if ui
-                        .add_enabled(
-                            settings.is_some() && changed,
-                            egui::Button::new(i18n.t("hub-settings-save")),
-                        )
-                        .clicked()
-                    {
-                        action = settings.clone().map(HubSettingsAction::Save);
-                    }
-                    if settings.is_none() {
-                        ui.colored_label(
-                            egui::Color32::from_rgb(255, 120, 100),
-                            i18n.t("hub-settings-bad-port"),
-                        );
-                    }
-                });
+                action = self.body(ui, i18n, themes);
             });
         if !open {
             self.open = false;
         }
+        action
+    }
+
+    /// Takes a new answer from the core host (a new base resets the draft).
+    pub fn sync(&mut self, current: Option<&HubSettings>) {
+        if let Some(c) = current
+            && self.base.as_ref() != Some(c)
+        {
+            self.base = Some(c.clone());
+            self.draft = Some(Draft::of(c));
+        }
+    }
+
+    /// The panel's content, embedded in the settings window (P6.1.1); call
+    /// [`HubSettingsPanel::sync`] first.
+    pub fn body(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        themes: &[ThemeEntry],
+    ) -> Option<HubSettingsAction> {
+        let mut action = None;
+        let (Some(d), Some(base)) = (self.draft.as_mut(), self.base.as_ref()) else {
+            ui.label(i18n.t("devices-loading"));
+            return None;
+        };
+        egui::Grid::new("hub-settings-grid").show(ui, |ui| {
+            ui.label(i18n.t("hub-settings-ha-url"));
+            ui.text_edit_singleline(&mut d.ha_url);
+            ui.end_row();
+            ui.label(i18n.t("hub-settings-token"));
+            ui.label(i18n.t(if base.has_token {
+                "hub-settings-token-stored"
+            } else {
+                "hub-settings-token-missing"
+            }));
+            ui.end_row();
+            ui.label(i18n.t("hub-settings-theme-mode"));
+            egui::ComboBox::from_id_salt("hub-theme-mode")
+                .selected_text(i18n.t(mode_key(d.mode)))
+                .show_ui(ui, |ui| {
+                    for m in [ThemeMode::Auto, ThemeMode::Dark, ThemeMode::Light] {
+                        ui.selectable_value(&mut d.mode, m, i18n.t(mode_key(m)));
+                    }
+                });
+            ui.end_row();
+            for (key, pick, salt, dark) in [
+                (
+                    "hub-settings-theme-dark",
+                    &mut d.theme_dark,
+                    "hub-theme-dark",
+                    true,
+                ),
+                (
+                    "hub-settings-theme-light",
+                    &mut d.theme_light,
+                    "hub-theme-light",
+                    false,
+                ),
+            ] {
+                ui.label(i18n.t(key));
+                theme_picker(ui, salt, pick, themes, dark, i18n);
+                ui.end_row();
+            }
+            ui.label(i18n.t("hub-settings-port"));
+            ui.text_edit_singleline(&mut d.port);
+            ui.end_row();
+            ui.label(i18n.t("hub-settings-web"));
+            ui.checkbox(&mut d.web, "");
+            ui.end_row();
+        });
+        ui.weak(i18n.t("hub-settings-port-hint"));
+        ui.separator();
+        if base.credentials_allowed {
+            ui.horizontal(|ui| {
+                ui.label(i18n.t("hub-settings-new-token"));
+                ui.add(egui::TextEdit::singleline(&mut d.token).password(true));
+                let ready = !d.token.trim().is_empty() && !d.ha_url.trim().is_empty();
+                if ui
+                    .add_enabled(ready, egui::Button::new(i18n.t("hub-settings-store-token")))
+                    .clicked()
+                {
+                    action = Some(HubSettingsAction::SetCredentials {
+                        url: d.ha_url.trim().into(),
+                        token: std::mem::take(&mut d.token),
+                    });
+                }
+            });
+        } else {
+            ui.colored_label(
+                egui::Color32::from_rgb(255, 190, 90),
+                i18n.t("hub-settings-insecure"),
+            );
+        }
+        let settings = d.to_settings(base);
+        ui.horizontal(|ui| {
+            let changed = settings.as_ref() != Some(base);
+            if ui
+                .add_enabled(
+                    settings.is_some() && changed,
+                    egui::Button::new(i18n.t("hub-settings-save")),
+                )
+                .clicked()
+            {
+                action = settings.clone().map(HubSettingsAction::Save);
+            }
+            if settings.is_none() {
+                ui.colored_label(
+                    egui::Color32::from_rgb(255, 120, 100),
+                    i18n.t("hub-settings-bad-port"),
+                );
+            }
+        });
         action
     }
 }

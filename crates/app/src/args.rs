@@ -57,6 +57,8 @@ pub struct Args {
     pub house: Option<PathBuf>,
     pub bench: Option<BenchScenario>,
     pub role: Role,
+    /// `--role` was given (the stored startup role applies only without it; P6.1.1).
+    pub role_set: bool,
     pub ha_url: Option<String>,
     /// Offscreen size for `--bench` (default 1920 × 1080).
     pub size: Option<(u32, u32)>,
@@ -77,6 +79,44 @@ pub struct Args {
     /// `--bench toggle --remote`: measure through a hub over loopback TLS (or the hub at
     /// `--connect`).
     pub remote: bool,
+}
+
+/// Applies the startup role and hub stored in the settings (P6.1.1, decision D3) unless
+/// the command line chose a role, a bench or a subcommand.
+pub fn apply_startup(args: &mut Args, s: &floorlight_ui::app::settings::DeviceSettings) {
+    use floorlight_ui::app::settings::ProcessRole;
+    if args.role_set || args.bench.is_some() || args.cli.is_some() {
+        return;
+    }
+    let Some(role) = s.startup_role else { return };
+    args.role = match role {
+        ProcessRole::Standalone | ProcessRole::Web => Role::Standalone,
+        ProcessRole::Hub => Role::Hub,
+        ProcessRole::HubApp => Role::HubApp,
+        ProcessRole::Client => match &s.startup_hub {
+            Some(h) => {
+                if args.connect.is_none() {
+                    args.connect = Some(h.clone());
+                }
+                Role::Client
+            }
+            None => {
+                tracing::warn!("stored role client has no hub; starting standalone");
+                Role::Standalone
+            }
+        },
+    };
+}
+
+/// The settings' name for a process role.
+pub fn process_role(r: Role) -> floorlight_ui::app::settings::ProcessRole {
+    use floorlight_ui::app::settings::ProcessRole;
+    match r {
+        Role::Standalone => ProcessRole::Standalone,
+        Role::Hub => ProcessRole::Hub,
+        Role::HubApp => ProcessRole::HubApp,
+        Role::Client => ProcessRole::Client,
+    }
 }
 
 /// `ws://` or `wss://`, the only schemes the HA WebSocket API uses.
@@ -184,6 +224,7 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
                 args.ha_url = Some(url);
             }
             "--role" => {
+                args.role_set = true;
                 args.role = match value("--role")?.as_str() {
                     "standalone" => Role::Standalone,
                     "hub" => Role::Hub,
@@ -291,6 +332,32 @@ fn parse_port(v: &str) -> Result<u16, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Phase 6 plan, Task 6.1.1 (D3): the stored role applies without `--role`.
+    #[test]
+    fn stored_startup_role_applies_without_cli_role() {
+        use floorlight_ui::app::settings::{DeviceSettings, ProcessRole};
+        let mut s = DeviceSettings {
+            startup_role: Some(ProcessRole::Client),
+            startup_hub: Some("server212:7420".into()),
+            ..Default::default()
+        };
+        let mut a = parse_args(std::iter::empty()).unwrap();
+        apply_startup(&mut a, &s);
+        assert_eq!(a.role, Role::Client);
+        assert_eq!(a.connect.as_deref(), Some("server212:7420"));
+        let mut a = parse_args(["--role".to_owned(), "hub".to_owned()].into_iter()).unwrap();
+        apply_startup(&mut a, &s);
+        assert_eq!(a.role, Role::Hub, "the command line wins");
+        s.startup_hub = None;
+        let mut a = parse_args(std::iter::empty()).unwrap();
+        apply_startup(&mut a, &s);
+        assert_eq!(
+            a.role,
+            Role::Standalone,
+            "a client without a hub cannot start"
+        );
+    }
 
     #[test]
     fn import_and_kiosk_flags() {

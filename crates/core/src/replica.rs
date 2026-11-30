@@ -45,6 +45,10 @@ pub struct Replica {
     scratch: Vec<EntityKey>,
     /// The role the core granted this session (`Welcome`); `None` before it arrives.
     role: Option<Role>,
+    /// The hub's app version (`HubInfo`, P6.1.1).
+    hub_version: Option<Box<str>>,
+    /// The client role's own link to the hub (`HubLink`, P6.1.1).
+    hub_link: Option<ConnectionState>,
     /// The latest house document and its revision.
     house: Option<(u64, Box<str>)>,
     house_changed: bool,
@@ -86,6 +90,8 @@ impl Replica {
             next_cmd: 1,
             scratch: Vec::new(),
             role: None,
+            hub_version: None,
+            hub_link: None,
             house: None,
             house_changed: false,
             saving: None,
@@ -112,7 +118,14 @@ impl Replica {
             | ServerMsg::CredentialsResult { .. }
             | ServerMsg::Heartbeat
             | ServerMsg::Artwork { .. }
-            | ServerMsg::Refused { .. } => {}
+            | ServerMsg::Refused { .. }
+            | ServerMsg::ThemeImported { .. }
+            | ServerMsg::Bundle { .. }
+            | ServerMsg::BundlePreview(_)
+            | ServerMsg::BundleApplied { .. }
+            | ServerMsg::Backups(_) => {}
+            ServerMsg::HubInfo { version } => self.hub_version = Some(version.clone()),
+            ServerMsg::HubLink(s) => self.hub_link = Some(*s),
             ServerMsg::HaEvent(e) => {
                 if self.events.len() == EVENT_RING {
                     self.events.pop_back();
@@ -391,6 +404,16 @@ impl Replica {
     /// The role granted by the core or hub, once its `Welcome` arrived.
     pub fn role(&self) -> Option<Role> {
         self.role
+    }
+
+    /// The hub's app version, once it said (P6.1.1).
+    pub fn hub_version(&self) -> Option<&str> {
+        self.hub_version.as_deref()
+    }
+
+    /// The native client's link to its hub (P6.1.1); `None` outside the client role.
+    pub fn hub_link(&self) -> Option<ConnectionState> {
+        self.hub_link
     }
 
     pub fn is_pending(&self, key: EntityKey) -> bool {

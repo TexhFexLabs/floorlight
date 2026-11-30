@@ -5,7 +5,9 @@
 use std::path::{Path, PathBuf};
 
 use floorlight_house::House;
-use floorlight_house::io::{BACKUP_KEEP, load_with_backup, save_with_backup};
+use floorlight_house::io::{
+    BACKUP_KEEP, list_backups, load_with_backup, restore_backup, save_with_backup,
+};
 use floorlight_house::model::{from_ron_str, to_ron_string};
 use floorlight_protocol::SaveOutcome;
 
@@ -73,6 +75,38 @@ impl HouseHost {
         &self.path
     }
 
+    /// The house's backups, newest first (P6.1.3).
+    pub fn backups(&self) -> Vec<floorlight_protocol::BackupEntry> {
+        use floorlight_house::io::BackupKind as K;
+        use floorlight_protocol::BackupKind;
+        list_backups(&self.path, &self.backups)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|b| floorlight_protocol::BackupEntry {
+                name: b.name.into(),
+                unix_ms: b.unix_ms,
+                kind: match b.kind {
+                    K::Rolling => BackupKind::Rolling,
+                    K::Daily => BackupKind::Daily,
+                    K::Migration => BackupKind::Migration,
+                },
+                bytes: b.bytes,
+            })
+            .collect()
+    }
+
+    /// Restores backup `name` (the current file is backed up first) as a new revision.
+    pub fn restore(&mut self, name: &str) -> Result<u64, String> {
+        let now_s = crate::hub_cli::unix_ms() / 1000;
+        let house =
+            restore_backup(&self.path, &self.backups, name, now_s).map_err(|e| e.to_string())?;
+        self.rev += 1;
+        self.doc = to_ron_string(&house);
+        self.house = house;
+        tracing::info!(backup = %name, rev = self.rev, "house restored");
+        Ok(self.rev)
+    }
+
     /// Saves `doc` if it is based on the current revision and is a valid house.
     pub fn save(&mut self, base: u64, doc: &str) -> SaveOutcome {
         if base != self.rev {
@@ -117,6 +151,28 @@ mod tests {
             "/../../examples/houses/minimal.ron"
         ))
         .unwrap()
+    }
+
+    /// Phase 6 plan, Task 6.1.3: a restore is a new revision with the backup's house.
+    #[test]
+    fn house_host_restore_bumps_rev() {
+        let d = dir("restore");
+        let path = d.join("home.ron");
+        std::fs::write(&path, minimal()).unwrap();
+        let mut h = HouseHost::open(&path, &d.join("backups")).unwrap();
+        let rev = h.rev();
+        let changed = minimal().replace("\"Minimal\"", "\"Changed\"");
+        assert!(matches!(h.save(rev, &changed), SaveOutcome::Saved { .. }));
+        let list = h.backups();
+        let rolling = list
+            .iter()
+            .find(|b| b.kind == floorlight_protocol::BackupKind::Rolling)
+            .expect("a rolling backup");
+        let before = h.rev();
+        let new_rev = h.restore(&rolling.name).unwrap();
+        assert_eq!(new_rev, before + 1);
+        assert_eq!(h.house().name, "Minimal");
+        assert!(h.restore("../etc/passwd").is_err());
     }
 
     #[test]

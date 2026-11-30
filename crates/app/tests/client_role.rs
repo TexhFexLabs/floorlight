@@ -497,9 +497,9 @@ fn a_full_ui_queue_reconnects_instead_of_dropping() {
     let mock = mock();
     let hub = start(&mock, false);
     let wake = IoWake::new();
-    // `Connecting`, then the hub's burst (`Hello`, `Welcome`, house, state, snapshot)
-    // overflows four slots
-    let (server, c) = in_proc_pair(wake.clone(), Arc::new(NoWake), 4);
+    // `HubLink(Connecting)`, `Connecting`, `HubLink(Connected)` (P6.1.1), then the hub's
+    // burst (`Hello`, `Welcome`, `HubInfo`, house, state, snapshot) overflows six slots
+    let (server, c) = in_proc_pair(wake.clone(), Arc::new(NoWake), 6);
     let _l = HubLink::spawn(
         LinkConfig {
             target: target(&hub),

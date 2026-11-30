@@ -403,6 +403,168 @@ impl Io {
     /// Loads the built-in and user themes (`<config>/themes/*.toml` next to `hub.toml`)
     /// and sends the spec for the current hub settings to every session (P5.3.1). A
     /// broken theme only logs a warning.
+    /// Restores a house backup (P6.1.3); every session gets the restored house.
+    fn restore_backup(&mut self, s: SessionId, name: &str) {
+        let Some(h) = self.house.as_mut() else {
+            return;
+        };
+        match h.restore(name) {
+            Ok(rev) => {
+                let doc = h.doc().to_owned();
+                self.fanout.house_replaced(rev, &doc, &self.core);
+                self.rebind_history();
+            }
+            Err(e) => tracing::warn!(error = %e, "restore refused"),
+        }
+        let list = self
+            .house
+            .as_ref()
+            .map(HouseHost::backups)
+            .unwrap_or_default();
+        self.fanout.send_to(s, ServerMsg::Backups(list), &self.core);
+    }
+
+    /// The files a bundle reads and writes on this core host (P6.1.2).
+    fn bundle_paths(&self) -> Option<(PathBuf, PathBuf, PathBuf, PathBuf, PathBuf)> {
+        let f = self.settings.as_ref()?;
+        let config = f.hub_toml.parent()?.to_path_buf();
+        let houses = f
+            .hub
+            .houses_dir
+            .clone()
+            .unwrap_or_else(|| config.join("houses"));
+        Some((
+            houses,
+            config.clone(),
+            config.join("hub"),
+            f.credentials.clone(),
+            f.hub_toml.clone(),
+        ))
+    }
+
+    /// Secrets go over this session only when its transport may carry them.
+    fn secrets_allowed(&self, s: SessionId) -> bool {
+        self.fanout
+            .transport(s)
+            .is_some_and(|t| t.credentials_allowed())
+    }
+
+    fn export_bundle(&mut self, s: SessionId, with_secrets: bool) {
+        let with_secrets = with_secrets && self.secrets_allowed(s);
+        let unix_s = unix_ms() / 1000;
+        let reply = match self.bundle_paths() {
+            Some((h, c, d, cr, ht)) => {
+                let to = crate::import::ImportTargets {
+                    houses_dir: &h,
+                    config_dir: &c,
+                    hub_dir: &d,
+                    credentials: &cr,
+                    hub_toml: &ht,
+                };
+                match crate::bundle::export(&to, with_secrets, unix_s) {
+                    Ok(bytes) => ServerMsg::Bundle {
+                        name: format!(
+                            "floorlight-{}.floorlight",
+                            &crate::bundle::rfc3339(unix_s)[..10]
+                        )
+                        .into(),
+                        bytes,
+                    },
+                    Err(e) => ServerMsg::BundleApplied {
+                        ok: false,
+                        notes: vec![e.into()],
+                    },
+                }
+            }
+            None => ServerMsg::BundleApplied {
+                ok: false,
+                notes: vec!["this core host has no config directory".into()],
+            },
+        };
+        self.fanout.send_to(s, reply, &self.core);
+    }
+
+    fn import_bundle(&mut self, s: SessionId, bytes: &[u8], with_secrets: bool, apply: bool) {
+        let secrets_ok = self.secrets_allowed(s);
+        let reply = match (crate::bundle::read(bytes), self.bundle_paths()) {
+            (Err(e), _) => ServerMsg::BundleApplied {
+                ok: false,
+                notes: vec![e.to_string().into()],
+            },
+            (Ok(_), None) => ServerMsg::BundleApplied {
+                ok: false,
+                notes: vec!["this core host has no config directory".into()],
+            },
+            (Ok(b), Some((h, c, d, cr, ht))) => {
+                let to = crate::import::ImportTargets {
+                    houses_dir: &h,
+                    config_dir: &c,
+                    hub_dir: &d,
+                    credentials: &cr,
+                    hub_toml: &ht,
+                };
+                if !apply {
+                    ServerMsg::BundlePreview(crate::bundle::diff(&b, &to))
+                } else {
+                    let mut notes: Vec<Box<str>> = Vec::new();
+                    if with_secrets && !secrets_ok {
+                        notes.push("credentials dropped: this connection is not secure".into());
+                    }
+                    match crate::bundle::apply(
+                        &b,
+                        with_secrets && secrets_ok,
+                        &to,
+                        unix_ms() / 1000,
+                    ) {
+                        Ok(n) => {
+                            notes.extend(n.into_iter().map(Into::into));
+                            notes.push("restart floorlight to use the imported settings".into());
+                            self.load_themes();
+                            ServerMsg::BundleApplied { ok: true, notes }
+                        }
+                        Err(e) => {
+                            notes.push(e.into());
+                            ServerMsg::BundleApplied { ok: false, notes }
+                        }
+                    }
+                }
+            }
+        };
+        self.fanout.send_to(s, reply, &self.core);
+    }
+
+    /// A theme file from the settings (P6.1.1): stored next to `hub.toml`, then every
+    /// session gets the new theme list.
+    fn import_theme(&mut self, s: SessionId, text: &str) {
+        let dir = self
+            .settings
+            .as_ref()
+            .and_then(|f| f.hub_toml.parent())
+            .map(|d| d.join("themes"));
+        let result = match dir {
+            Some(d) => crate::themes::import_theme(&d, text),
+            None => Err("this core host has no config directory".into()),
+        };
+        let reply = match result {
+            Ok(path) => {
+                tracing::info!(path = %path.display(), "theme imported");
+                self.load_themes();
+                ServerMsg::ThemeImported {
+                    ok: true,
+                    error: None,
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "theme import refused");
+                ServerMsg::ThemeImported {
+                    ok: false,
+                    error: Some(e.into()),
+                }
+            }
+        };
+        self.fanout.send_to(s, reply, &self.core);
+    }
+
     fn load_themes(&mut self) {
         let dir = self
             .settings
@@ -792,6 +954,25 @@ impl Io {
                 return self.set_credentials(s, &url, &token.0);
             }
             AdminRequest::SetDashboards(d) => return self.set_dashboards(d),
+            AdminRequest::ImportTheme { text, .. } => return self.import_theme(s, &text),
+            AdminRequest::ListBackups => {
+                let list = self
+                    .house
+                    .as_ref()
+                    .map(HouseHost::backups)
+                    .unwrap_or_default();
+                self.fanout.send_to(s, ServerMsg::Backups(list), &self.core);
+                return;
+            }
+            AdminRequest::RestoreBackup(name) => return self.restore_backup(s, &name),
+            AdminRequest::ExportBundle { with_secrets } => {
+                return self.export_bundle(s, with_secrets);
+            }
+            AdminRequest::ImportBundle {
+                bytes,
+                with_secrets,
+                apply,
+            } => return self.import_bundle(s, &bytes, with_secrets, apply),
             _ => {}
         }
         let (reply, revoked) = match self.registry.as_mut() {

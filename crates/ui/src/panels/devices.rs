@@ -118,66 +118,80 @@ impl DevicesPanel {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                match devices {
-                    None => {
-                        ui.label(i18n.t("devices-loading"));
-                    }
-                    Some([]) => {
-                        ui.label(i18n.t("devices-none"));
-                    }
-                    Some(list) => {
-                        egui::Grid::new("devices-grid")
-                            .striped(true)
-                            .show(ui, |ui| {
-                                for d in list {
-                                    ui.label(&*d.name);
-                                    ui.label(i18n.t(role_key(d.role)));
-                                    ui.weak(ago(i18n, now_ms, d.last_seen_ms));
-                                    if self.confirm == Some(d.id) {
-                                        if ui.button(i18n.t("devices-revoke-confirm")).clicked() {
-                                            action = self.confirm_revoke();
-                                        }
-                                        if ui.button(i18n.t("editor-cancel")).clicked() {
-                                            self.cancel_revoke();
-                                        }
-                                    } else if ui.button(i18n.t("devices-revoke")).clicked() {
-                                        self.ask_revoke(d.id);
-                                    }
-                                    ui.end_row();
-                                }
-                            });
-                    }
-                }
-                ui.separator();
-                ui.label(i18n.t("devices-new-code"));
-                ui.horizontal(|ui| {
-                    for role in [Role::Viewer, Role::Controller, Role::Admin] {
-                        if ui.button(i18n.t(role_key(role))).clicked() {
-                            action = Some(DevicesAction::IssueCode(role));
-                        }
-                    }
-                });
-                if let Some(c) = code.filter(|c| c.expires_ms > now_ms) {
-                    ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new(group_code(&c.code))
-                            .size(40.0)
-                            .monospace()
-                            .strong(),
-                    );
-                    let mut args = FluentArgs::new();
-                    args.set("role", i18n.t(role_key(c.role)).into_owned());
-                    args.set("min", c.expires_ms.saturating_sub(now_ms).div_ceil(60_000));
-                    ui.label(i18n.t_args("devices-code-valid", Some(&args)));
-                    if let Some(fp) = &c.fingerprint {
-                        ui.label(i18n.t("devices-fingerprint"));
-                        ui.monospace(fingerprint_lines(fp));
-                    }
-                }
+                action = self.body(ui, i18n, devices, code, now_ms);
             });
         if !open {
             self.open = false;
             self.confirm = None;
+        }
+        action
+    }
+
+    /// The panel's content, embedded in the settings window (P6.1.1).
+    pub fn body(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        devices: Option<&[DeviceInfo]>,
+        code: Option<&ShownCode>,
+        now_ms: u64,
+    ) -> Option<DevicesAction> {
+        let mut action = None;
+        match devices {
+            None => {
+                ui.label(i18n.t("devices-loading"));
+            }
+            Some([]) => {
+                ui.label(i18n.t("devices-none"));
+            }
+            Some(list) => {
+                egui::Grid::new("devices-grid")
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for d in list {
+                            ui.label(&*d.name);
+                            ui.label(i18n.t(role_key(d.role)));
+                            ui.weak(ago(i18n, now_ms, d.last_seen_ms));
+                            if self.confirm == Some(d.id) {
+                                if ui.button(i18n.t("devices-revoke-confirm")).clicked() {
+                                    action = self.confirm_revoke();
+                                }
+                                if ui.button(i18n.t("editor-cancel")).clicked() {
+                                    self.cancel_revoke();
+                                }
+                            } else if ui.button(i18n.t("devices-revoke")).clicked() {
+                                self.ask_revoke(d.id);
+                            }
+                            ui.end_row();
+                        }
+                    });
+            }
+        }
+        ui.separator();
+        ui.label(i18n.t("devices-new-code"));
+        ui.horizontal(|ui| {
+            for role in [Role::Viewer, Role::Controller, Role::Admin] {
+                if ui.button(i18n.t(role_key(role))).clicked() {
+                    action = Some(DevicesAction::IssueCode(role));
+                }
+            }
+        });
+        if let Some(c) = code.filter(|c| c.expires_ms > now_ms) {
+            ui.add_space(8.0);
+            ui.label(
+                egui::RichText::new(group_code(&c.code))
+                    .size(40.0)
+                    .monospace()
+                    .strong(),
+            );
+            let mut args = FluentArgs::new();
+            args.set("role", i18n.t(role_key(c.role)).into_owned());
+            args.set("min", c.expires_ms.saturating_sub(now_ms).div_ceil(60_000));
+            ui.label(i18n.t_args("devices-code-valid", Some(&args)));
+            if let Some(fp) = &c.fingerprint {
+                ui.label(i18n.t("devices-fingerprint"));
+                ui.monospace(fingerprint_lines(fp));
+            }
         }
         action
     }
