@@ -195,11 +195,8 @@ pub fn draw_detail_chart(
     let height = 220.0;
     let (full, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let painter = ui.painter_at(full);
-    painter.rect_filled(
-        full,
-        6.0,
-        egui::Color32::from_rgba_unmultiplied(14, 22, 32, 230),
-    );
+    let tk = crate::style::tokens(ui.ctx());
+    painter.rect_filled(full, tk.radius_small, tk.card);
     let pad_l = 48.0;
     let pad_r = 12.0;
     let pad_t = 12.0;
@@ -217,7 +214,7 @@ pub fn draw_detail_chart(
             egui::Align2::CENTER_CENTER,
             empty_label,
             egui::FontId::proportional(14.0),
-            egui::Color32::from_gray(160),
+            tk.text_dim,
         );
         return;
     };
@@ -237,7 +234,7 @@ pub fn draw_detail_chart(
             egui::Align2::CENTER_CENTER,
             empty_label,
             egui::FontId::proportional(14.0),
-            egui::Color32::from_gray(160),
+            tk.text_dim,
         );
         return;
     }
@@ -255,8 +252,8 @@ pub fn draw_detail_chart(
     };
 
     // subtle horizontal grid + axis labels
-    let grid_col = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 22);
-    let text_col = egui::Color32::from_gray(175);
+    let grid_col = tk.stroke;
+    let text_col = tk.text_dim;
     let font = egui::FontId::proportional(11.0);
     for step in 0..=2 {
         let f = step as f32 / 2.0;
@@ -277,14 +274,8 @@ pub fn draw_detail_chart(
 
     // threshold lines if within the visible range
     for (thresh, col) in [
-        (
-            warn,
-            egui::Color32::from_rgba_unmultiplied(245, 175, 50, 150),
-        ),
-        (
-            crit,
-            egui::Color32::from_rgba_unmultiplied(235, 85, 75, 170),
-        ),
+        (warn, tk.warn.gamma_multiply(0.6)),
+        (crit, tk.alert.gamma_multiply(0.67)),
     ] {
         if let Some(t) = thresh
             && t >= lo

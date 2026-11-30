@@ -6,9 +6,9 @@ use common::*;
 use floorlight_protocol::{Role, ServerMsg};
 use floorlight_ui::panels::settings::Tab;
 
-/// The settings' night field (a text field) tapped at 1280×800.
+/// The settings' night field (a text field) tapped at 1920×1200 (the whole form fits).
 fn tap_night_field(kiosk: bool) -> (floorlight_ui::app::shell::Shell, FakeHost) {
-    let (mut shell, server, mut host) = shell_with(minimal_house(), (1280, 800), vec![], "en");
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1920, 1200), vec![], "en");
     shell.ui.kiosk = kiosk;
     server
         .send(ServerMsg::Welcome {
@@ -19,9 +19,31 @@ fn tap_night_field(kiosk: bool) -> (floorlight_ui::app::shell::Shell, FakeHost) 
     shell.wake(5, &mut host);
     shell.ui.settings_request = Some(Tab::Device);
     settle(&mut shell, &mut host);
-    let out = shell.ui_pass_for_test(60, &mut host);
+    // scroll the settings form down to its kiosk part
+    let window = area_rect(&shell, "settings-window").expect("the settings window");
+    for t in 0..4 {
+        host.events.push(egui::Event::PointerMoved(window.center()));
+        host.events.push(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -400.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Default::default(),
+        });
+        shell.ui_pass_for_test(40 + t * 16, &mut host);
+    }
+    // the window settles its size first
+    for t in 0..4 {
+        shell.ui_pass_for_test(100 + t * 4, &mut host);
+    }
+    let out = shell.ui_pass_for_test(120, &mut host);
     let pos = text_pos(&out, "22:00-06:00").expect("the night field's hint");
-    tap(&mut shell, &mut host, pos, 80);
+    let window = area_rect(&shell, "settings-window").expect("the settings window");
+    assert!(
+        window.contains(pos),
+        "the field is visible: {pos:?} in {window:?}"
+    );
+    tap(&mut shell, &mut host, pos, 140);
     settle(&mut shell, &mut host);
     (shell, host)
 }
@@ -33,7 +55,7 @@ fn kiosk_opens_the_keyboard_and_types() {
     assert!(shell.ui.osk.open);
     let r = shell.ui.osk.rect();
     assert!(
-        r.height() <= 800.0 * floorlight_ui::osk::MAX_HEIGHT_SHARE + 24.0,
+        r.height() <= 1200.0 * floorlight_ui::osk::MAX_HEIGHT_SHARE + 24.0,
         "{r:?}"
     );
     let out = shell.ui_pass_for_test(200, &mut host);

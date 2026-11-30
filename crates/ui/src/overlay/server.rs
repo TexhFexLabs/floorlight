@@ -32,12 +32,12 @@ pub enum ServerStatus {
 }
 
 impl ServerStatus {
-    pub fn dot_color(self) -> egui::Color32 {
+    pub fn dot_color(self, t: &crate::style::Tokens) -> egui::Color32 {
         match self {
-            Self::Offline => egui::Color32::from_gray(140),
-            Self::Ok => egui::Color32::from_rgb(80, 200, 120),
-            Self::Warn => egui::Color32::from_rgb(245, 175, 50),
-            Self::Crit => egui::Color32::from_rgb(235, 85, 75),
+            Self::Offline => t.text_dim,
+            Self::Ok => t.ok,
+            Self::Warn => t.warn,
+            Self::Crit => t.alert,
         }
     }
 
@@ -144,7 +144,8 @@ fn draw_bar(
     fill: egui::Color32,
     alpha: f32,
 ) {
-    let text_col = egui::Color32::from_gray(190).linear_multiply(alpha);
+    let tk = crate::style::tokens(painter.ctx());
+    let text_col = tk.text_dim.linear_multiply(alpha);
     painter.text(
         egui::pos2(rect.left(), rect.center().y),
         egui::Align2::LEFT_CENTER,
@@ -156,11 +157,7 @@ fn draw_bar(
         egui::pos2(rect.left() + 26.0, rect.center().y - 3.5),
         egui::pos2(rect.right(), rect.center().y + 3.5),
     );
-    painter.rect_filled(
-        track,
-        2.0,
-        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 28).linear_multiply(alpha),
-    );
+    painter.rect_filled(track, 2.0, tk.stroke.linear_multiply(alpha));
     if let Some(f) = frac {
         let w = (track.width() * f.clamp(0.0, 1.0)).max(if f > 0.0 { 2.0 } else { 0.0 });
         let bar = egui::Rect::from_min_size(track.min, egui::vec2(w, track.height()));
@@ -222,14 +219,15 @@ impl OverlayWidget for ServerMini {
         };
         let sum = summarize(srv, ctx.replica);
         let alpha = ctx.alpha;
+        let tk = crate::style::tokens(ui.ctx());
         let (rect, resp) = ui.allocate_exact_size(SERVER_MINI_SIZE, egui::Sense::click());
         let painter = ui.painter_at(rect);
 
-        let bg = egui::Color32::from_rgba_unmultiplied(18, 28, 42, 225).linear_multiply(alpha);
+        let bg = tk.card.linear_multiply(alpha);
         let border_col = if sum.status.is_alert() {
-            sum.status.dot_color()
+            sum.status.dot_color(&tk)
         } else {
-            egui::Color32::from_rgba_unmultiplied(120, 165, 200, 150)
+            tk.stroke
         }
         .linear_multiply(alpha);
         painter.rect(
@@ -242,7 +240,7 @@ impl OverlayWidget for ServerMini {
 
         // Status dot (left) + alert marker "!" when warn/crit
         let dot_pos = egui::pos2(rect.left() + 10.0, rect.top() + 11.0);
-        let dot_col = sum.status.dot_color().linear_multiply(alpha);
+        let dot_col = sum.status.dot_color(&tk).linear_multiply(alpha);
         painter.circle_filled(dot_pos, 4.5, dot_col);
         if sum.status.is_alert() {
             painter.text(
@@ -256,9 +254,9 @@ impl OverlayWidget for ServerMini {
 
         // CPU & RAM bars
         let bar_col = if sum.status.is_alert() {
-            sum.status.dot_color()
+            sum.status.dot_color(&tk)
         } else {
-            egui::Color32::from_rgb(96, 178, 224)
+            tk.info
         };
         let cpu_rect = egui::Rect::from_min_max(
             egui::pos2(rect.left() + 20.0, rect.top() + 5.0),

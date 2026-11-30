@@ -196,10 +196,7 @@ impl HubSettingsPanel {
                 }
             });
         } else {
-            ui.colored_label(
-                egui::Color32::from_rgb(255, 190, 90),
-                i18n.t("hub-settings-insecure"),
-            );
+            crate::style::warn_label(ui, i18n.t("hub-settings-insecure"));
         }
         let settings = d.to_settings(base);
         ui.horizontal(|ui| {
@@ -214,10 +211,7 @@ impl HubSettingsPanel {
                 action = settings.clone().map(HubSettingsAction::Save);
             }
             if settings.is_none() {
-                ui.colored_label(
-                    egui::Color32::from_rgb(255, 120, 100),
-                    i18n.t("hub-settings-bad-port"),
-                );
+                crate::style::error_label(ui, i18n.t("hub-settings-bad-port"));
             }
         });
         action

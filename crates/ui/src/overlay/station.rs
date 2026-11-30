@@ -65,11 +65,11 @@ pub fn station_lines(replica: &Replica, b: &StationBinding, lang: &str) -> Vec<S
 
 fn severity_colour(s: Severity) -> egui::Color32 {
     match s {
-        Severity::None => egui::Color32::from_gray(140),
-        Severity::Info => egui::Color32::from_rgb(70, 140, 230),
-        Severity::Warning => egui::Color32::from_rgb(230, 180, 40),
-        Severity::High => egui::Color32::from_rgb(240, 120, 30),
-        Severity::Critical => egui::Color32::from_rgb(220, 40, 40),
+        Severity::None => egui::Color32::from_gray(140), // style-ok: the incident severity scale
+        Severity::Info => egui::Color32::from_rgb(70, 140, 230), // style-ok: the incident severity scale
+        Severity::Warning => egui::Color32::from_rgb(230, 180, 40), // style-ok: the incident severity scale
+        Severity::High => egui::Color32::from_rgb(240, 120, 30), // style-ok: the incident severity scale
+        Severity::Critical => egui::Color32::from_rgb(220, 40, 40), // style-ok: the incident severity scale
     }
 }
 

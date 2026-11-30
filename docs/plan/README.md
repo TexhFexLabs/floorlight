@@ -54,6 +54,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P6.3.1 | WP6.3 PR | On-screen keyboard with the mouse: `cargo run -p floorlight-app -- --kiosk`, ⚙ → a text field (kiosk night, hub address): keys, shift, ?123, ⌫, ⏎, ✕; size at 800×480; later on touch hardware | 2026-11-30 |
 | P6.3.2 | WP6.3 PR | Kiosk on the ZimaBoard with a monitor under cage (`docs/guide/kiosk.md`): home after 2 min, dim after 5 min, night off, touch/mouse wakes without switching; cursor hides after 3 s; which dimming the log reports | 2026-11-30 |
 | P6.4.1 | WP6.4 PR | Proofread the German: `FLOORLIGHT_LANG=de` (or Settings → Language: Deutsch), every window and the browser pairing page; all texts are in `crates/ui/i18n/de/main.ftl`; comment with corrections | 2026-11-30 |
+| P6.6.1 | WP6.6 PR | Design tokens in both themes (Mac + iPhone): settings, detail panel, dashboard page, server mini overlay, editor plan colours in dark and light; the redesign replaces the values in `crates/ui/src/style.rs` | 2026-11-30 |
 
 ## Owner checkpoints (when you are needed)
 
@@ -194,7 +195,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P6.3.1 | On-screen keyboard | M | 👤 |
 | ☑ | P6.3.2 | Kiosk mode and power behaviour | M | 👤 🧪 |
 | ☑ | P6.4.1 | Complete German and English | M | 👤 |
-| ☐ | P6.6.1 | Design system and panels | M | 👤 |
+| ☑ | P6.6.1 | Design system and panels | M | 👤 |
 | ☐ | P6.6.2 | Object and device lists | M | 👤 |
 | ☐ | P6.6.3 | Pairing by QR code | S | 👤 |
 | ☐ | P6.5.1 | V1 budget verification | M | 👤 🧪 |

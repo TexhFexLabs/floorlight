@@ -21,20 +21,20 @@ pub enum TileLevel {
 
 impl TileLevel {
     /// Accent / border colour for this level.
-    pub fn color(self) -> egui::Color32 {
+    pub fn color(self, t: &crate::style::Tokens) -> egui::Color32 {
         match self {
-            Self::Normal => egui::Color32::from_rgb(96, 178, 224),
-            Self::Warn => egui::Color32::from_rgb(245, 175, 50),
-            Self::Crit => egui::Color32::from_rgb(235, 85, 75),
+            Self::Normal => t.info,
+            Self::Warn => t.warn,
+            Self::Crit => t.alert,
         }
     }
 
     /// Subtle tile fill tint for warn/crit.
-    pub fn fill(self) -> egui::Color32 {
+    pub fn fill(self, t: &crate::style::Tokens) -> egui::Color32 {
         match self {
-            Self::Normal => egui::Color32::from_rgba_unmultiplied(24, 34, 48, 235),
-            Self::Warn => egui::Color32::from_rgba_unmultiplied(64, 48, 20, 235),
-            Self::Crit => egui::Color32::from_rgba_unmultiplied(72, 26, 26, 235),
+            Self::Normal => t.card,
+            Self::Warn => crate::style::mix(t.card, t.warn, 0.18),
+            Self::Crit => crate::style::mix(t.card, t.alert, 0.2),
         }
     }
 }
