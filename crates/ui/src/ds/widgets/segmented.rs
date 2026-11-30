@@ -226,11 +226,10 @@ impl<'a> SegmentedBar<'a> {
         resp
     }
 
-    /// Paints the bar; returns its response and the (group, index) clicked.
-    fn paint(&mut self, ui: &mut Ui) -> (Response, Option<(usize, usize)>) {
+    /// The bar's width in logical px: exactly what [`SegmentedBar::show`] paints.
+    pub fn width(&self, ui: &Ui) -> f32 {
         let t = crate::ds::tokens(ui.ctx());
         let h = t.touch(ITEM_H);
-        // measure exactly what is painted below
         let mut w = INSET;
         for (gi, g) in self.groups.iter().enumerate() {
             if gi > 0 {
@@ -244,7 +243,14 @@ impl<'a> SegmentedBar<'a> {
             }
             w -= GAP;
         }
-        w += INSET;
+        w + INSET
+    }
+
+    /// Paints the bar; returns its response and the (group, index) clicked.
+    fn paint(&mut self, ui: &mut Ui) -> (Response, Option<(usize, usize)>) {
+        let t = crate::ds::tokens(ui.ctx());
+        let h = t.touch(ITEM_H);
+        let w = self.width(ui);
         let (outer, _) = ui.allocate_exact_size(vec2(w, h + INSET * 2.0), Sense::hover());
         let r = t.radius.button + INSET;
         crate::ds::surfaces::paint_glass(ui, outer, r, false);

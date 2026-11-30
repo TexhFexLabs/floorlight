@@ -352,7 +352,7 @@ pub fn show(
         }
     }
 
-    // 4. Bottom segmented bar (floors | heatmap | walls)
+    // 4. Bottom segmented bar (floors | heatmap | walls); wraps on narrow stages
     let floor_head = i18n.t("chrome-floor-head");
     let all_lbl = i18n.t("floors-all");
     let floor_names: Vec<String> = ctx.house.floors.iter().map(short_floor_label).collect();
@@ -404,24 +404,50 @@ pub fn show(
         .fixed_pos(bar_pos)
         .fade_in(false)
         .show(egui_ctx, |ui| {
-            let mut paint_bar = |ui: &mut egui::Ui| {
-                let mut bar = SegmentedBar::new("scene-bottom-seg");
-                if ctx.house.floors.len() >= 2 {
-                    bar = bar.group(floor_head.as_ref(), &mut floor_idx, &floor_labels);
-                }
-                bar = bar
-                    .group(heat_head.as_ref(), &mut heat_idx, &heat_labels)
-                    .group(walls_head.as_ref(), &mut wall_idx, &wall_labels);
-                bar.show(ui);
-            };
-            if bp != Breakpoint::Desktop || free.width() < 780.0 {
+            let mut groups: Vec<Option<(&str, &mut usize, &[&str])>> = Vec::with_capacity(3);
+            if ctx.house.floors.len() >= 2 {
+                groups.push(Some((floor_head.as_ref(), &mut floor_idx, &floor_labels)));
+            }
+            groups.push(Some((heat_head.as_ref(), &mut heat_idx, &heat_labels)));
+            groups.push(Some((walls_head.as_ref(), &mut wall_idx, &wall_labels)));
+            if bp == Breakpoint::Phone {
+                // Phone: one horizontally scrolling row
                 egui::ScrollArea::horizontal()
                     .max_width(max_bar_w)
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                    .show(ui, paint_bar);
-            } else {
-                paint_bar(ui);
+                    .show(ui, |ui| {
+                        let mut bar = SegmentedBar::new("scene-bottom-seg");
+                        for (head, idx, labels) in groups.iter_mut().flatten() {
+                            bar = bar.group(head, idx, labels);
+                        }
+                        bar.show(ui);
+                    });
+                return;
             }
+            // Desktop/Compact: as many groups per row as fit, rows centred (spec §5.2)
+            let widths: Vec<f32> = groups
+                .iter()
+                .flatten()
+                .map(|(head, idx, labels)| {
+                    let mut tmp = **idx;
+                    SegmentedBar::new("measure")
+                        .group(head, &mut tmp, labels)
+                        .width(ui)
+                })
+                .collect();
+            let rows = pack_rows(&widths, BAR_SEP_W, max_bar_w);
+            ui.vertical_centered(|ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                for (ri, row) in rows.iter().enumerate() {
+                    let mut bar = SegmentedBar::new(("scene-bottom-seg", ri));
+                    for &gi in row {
+                        if let Some((head, idx, labels)) = groups[gi].take() {
+                            bar = bar.group(head, idx, labels);
+                        }
+                    }
+                    bar.show(ui);
+                }
+            });
         });
     state.bar_rect = Some(bar_resp.response.rect);
 
@@ -484,4 +510,28 @@ pub fn show(
     }
 
     out
+}
+
+/// What joining two single-group bars adds: the separator (hairline plus 2 × 10 px
+/// margins) minus the two 3-px insets the bars no longer need.
+const BAR_SEP_W: f32 = 15.0;
+
+/// Packs groups of `widths` greedily, in order, into rows no wider than `max` (a group
+/// wider than `max` gets a row of its own).
+pub fn pack_rows(widths: &[f32], sep: f32, max: f32) -> Vec<Vec<usize>> {
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let mut w = 0.0;
+    for (i, &gw) in widths.iter().enumerate() {
+        match rows.last_mut() {
+            Some(row) if w + sep + gw <= max => {
+                row.push(i);
+                w += sep + gw;
+            }
+            _ => {
+                rows.push(vec![i]);
+                w = gw;
+            }
+        }
+    }
+    rows
 }

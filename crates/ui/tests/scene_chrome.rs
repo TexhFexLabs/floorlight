@@ -168,3 +168,18 @@ fn walls_button_cycles_auto_high_low() {
     tap(&mut shell, &mut host, walls.center(), 144);
     assert_eq!(shell.ui.wall_mode, WallMode::Auto);
 }
+
+/// Spec §5.2: on Compact the bottom bar wraps into rows instead of running off the stage.
+#[test]
+fn bottom_bar_wraps_on_compact() {
+    let (mut shell, _s, mut host) = shell_with(two_floor_house(), (820, 1000), vec![], "en");
+    settle(&mut shell, &mut host);
+    let out = shell.ui_pass_for_test(48, &mut host);
+    let bar = shell.ui.scene_chrome.bar_rect.expect("bottom bar");
+    assert!(bar.max.x <= 820.0 && bar.min.x >= 0.0, "{bar:?}");
+    for label in ["All", "Temperature", "CO₂", "Auto", "Low"] {
+        let p = text_pos(&out, label).unwrap_or_else(|| panic!("{label} painted"));
+        assert!(bar.contains(p), "{label} at {p:?} inside {bar:?}");
+    }
+    assert!(bar.height() > 50.0, "two rows: {bar:?}");
+}

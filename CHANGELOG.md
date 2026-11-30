@@ -92,6 +92,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with a status dot, the text and a dim note ("Controls paused", "in 4 s") or an action
   ("Open settings" opens Settings → Home Assistant for an admin; "Pair again" opens
   Settings → This device). The F3 debug HUD is mono and faint on glass (P8.3.4).
+- The 3D bottom bar wraps its groups into centred rows when the stage is too narrow
+  (Compact, e.g. 820 px); only Phone scrolls it horizontally (P8.3.2 follow-up).
+- `--size WxH` now sets the native window's size (also a windowed kiosk), as the preview
+  guide expects; before it reached only the bench.
 
 ### Added
 
