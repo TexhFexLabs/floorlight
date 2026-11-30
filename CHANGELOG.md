@@ -220,6 +220,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fills the code in (P6.6.3).
 - V1 performance report `docs/perf/v1.md`: every SPEC §7 budget on the ZimaBoard, the Mac and lavapipe; all ZimaBoard budgets met (P6.5.1).
 - User guides (install, first house, Home Assistant, hub and web, backups), `docs/architecture.md`, `docs/dev/extending.md` with four compiling examples (`DeviceKind`, `OverlayWidget`, `DataSource`, `Importer`) and `cargo xtask doc-links` with a test that every relative docs link resolves (P6.5.2).
+- Covers (`cover`): blinds and garage doors whose slab follows `current_position` (300 ms tween), open/stop/close and a position slider; garage doors and gates ask before a tap acts, with a new confirmation prompt for every kind that asks (P7.1.1).
+- Fans (`fan`): blades spin at `percentage` × 3 rev/s while on, paced at 30 FPS and only while visible; speed slider and preset modes. Thermostats (`climate`): tinted while heating or cooling, a tap opens the panel with current temperature, setpoint (−/+, slider) and HVAC modes. New presets `blind`, `garage_door`, `fan`, `lock`, `thermostat` (P7.1.2).
 
 ### Fixed
 

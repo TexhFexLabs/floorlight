@@ -48,6 +48,13 @@ pub struct PanelMemory {
     /// Media volume (P4.2.1).
     pub volume: Throttle<f64>,
     pub local_volume: Option<f64>,
+    /// Cover position, climate setpoint, fan speed (P7.1.1, P7.1.2).
+    pub position: Throttle<f64>,
+    pub local_position: Option<f64>,
+    pub setpoint: Throttle<f64>,
+    pub local_setpoint: Option<f64>,
+    pub speed: Throttle<f64>,
+    pub local_speed: Option<f64>,
 }
 
 impl Default for PanelMemory {
@@ -61,6 +68,12 @@ impl Default for PanelMemory {
             local_hs: None,
             volume: Throttle::new(SLIDER_MIN_INTERVAL_MS),
             local_volume: None,
+            position: Throttle::new(SLIDER_MIN_INTERVAL_MS),
+            local_position: None,
+            setpoint: Throttle::new(SLIDER_MIN_INTERVAL_MS),
+            local_setpoint: None,
+            speed: Throttle::new(SLIDER_MIN_INTERVAL_MS),
+            local_speed: None,
         }
     }
 }

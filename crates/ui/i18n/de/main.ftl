@@ -417,3 +417,22 @@ theme-error-write = Das Theme konnte nicht gespeichert werden (siehe Log des Hub
 theme-error-no-config = Dieser Hub hat keinen Konfigurationsordner.
 backup-restore-failed = Diese Sicherung konnte nicht wiederhergestellt werden (siehe Log des Hubs).
 error-unknown = Etwas ist schiefgelaufen.
+
+## Phase 7 device kinds
+cover-open = Öffnen
+cover-close = Schließen
+cover-stop = Stopp
+cover-position = Position
+tap-confirm = { $name }: { $action }?
+fan-speed = Geschwindigkeit
+fan-preset = Voreinstellung
+climate-current = Aktuell { $value }
+climate-target = Solltemperatur
+climate-mode = Modus
+climate-mode-off = Aus
+climate-mode-heat = Heizen
+climate-mode-cool = Kühlen
+climate-mode-heat-cool = Heizen und Kühlen
+climate-mode-auto = Automatisch
+climate-mode-dry = Entfeuchten
+climate-mode-fan-only = Nur Lüfter

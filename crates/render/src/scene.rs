@@ -125,6 +125,20 @@ pub struct SceneObjects {
     pub leaves: Vec<SceneLeaf>,
     /// The glow of every lamp emitter (P5.1.1).
     pub glows: Vec<crate::glow::GlowSource>,
+    /// Every `PartRole::Moving` part (blind slabs, fan blades; P7.1.1, P7.1.2).
+    pub movers: Vec<SceneMover>,
+}
+
+/// A part that its device moves. The instance model is `pre * motion * local`, where
+/// `motion` acts in object unit space (x, y −0.5…0.5, z 0…1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneMover {
+    pub object: ObjectId,
+    pub slot: u32,
+    /// Object unit space → world.
+    pub pre: Mat4,
+    /// Unit cube → object unit space.
+    pub local: Mat4,
 }
 
 /// A door leaf or window sash that a contact sensor animates.
@@ -207,7 +221,9 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
                     picks.push((o.id.clone(), m));
                     pick_floors.push(fi);
                 }
-                all.push((ids.len(), p.role, p.shape, inst));
+                let mover = (p.role == PartRole::Moving && p.space == PartSpace::Unit)
+                    .then_some((model * base, p.local));
+                all.push((ids.len(), p.role, p.shape, inst, mover));
             }
             ids.push(o.id.clone());
         }
@@ -224,10 +240,18 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
             push_leaves(house, palette, &mut out);
             out.cylinder_start = out.instances.len() as u32;
         }
-        for (obj, role, _, inst) in all.iter().filter(|p| p.2 == shape) {
+        for (obj, role, _, inst, mover) in all.iter().filter(|p| p.2 == shape) {
             let slot = out.instances.len() as u32;
             out.instances.push(*inst);
             out.objects[*obj].1.push((slot, *role));
+            if let Some((pre, local)) = mover {
+                out.movers.push(SceneMover {
+                    object: out.objects[*obj].0.clone(),
+                    slot,
+                    pre: *pre,
+                    local: *local,
+                });
+            }
         }
     }
     let mut glows = Vec::new();
@@ -506,6 +530,30 @@ mod tests {
 
     /// Phase 2 review M5: a leaf uses its wall's slot (so it drops with the cutaway), with
     /// the cap flag set.
+    #[test]
+    fn moving_parts_are_listed_with_their_transforms() {
+        let mut house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let mut o = house.floors[0].objects[0].clone();
+        o.id = "blind".into();
+        o.kind = floorlight_house::ObjectKind::Preset("blind".into());
+        house.floors[0].objects.push(o);
+        let scene = object_instances(&house, &Palette::blueprint_dark_placeholder());
+        let movers: Vec<_> = scene
+            .movers
+            .iter()
+            .filter(|m| m.object.as_str() == "blind")
+            .collect();
+        assert_eq!(movers.len(), 1);
+        let m = movers[0];
+        let inst = Mat4::from_cols_array_2d(&scene.instances[m.slot as usize].model);
+        assert!(
+            (m.pre * m.local).abs_diff_eq(inst, 1e-5),
+            "pre * local is the uploaded model"
+        );
+    }
+
     #[test]
     fn leaves_follow_their_wall_slot() {
         let house = from_ron_str(include_str!("../../../examples/houses/devices.ron")).unwrap();

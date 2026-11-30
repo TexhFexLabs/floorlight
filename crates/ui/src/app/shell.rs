@@ -63,6 +63,10 @@ pub struct UiState {
     pub panel: Option<crate::DetailPanel>,
     /// "Disconnected" hint at this logical position, until this time (ms).
     pub blocked_hint: Option<(Vec2, u64)>,
+    /// A tap that asks first (locks, garage doors; P7.1.1, P7.1.3): the prompt is open.
+    pub confirm: Option<floorlight_house::ObjectId>,
+    /// The prompt was confirmed this frame.
+    pub confirm_done: Option<floorlight_house::ObjectId>,
     /// A floor chosen in the switcher this frame (`Some(None)` = all floors).
     pub floor_request: Option<Option<usize>>,
     /// Offer the PIN-protected touch editor (`--touch-editor`; native only).
@@ -143,6 +147,8 @@ impl UiState {
             i18n,
             panel: None,
             blocked_hint: None,
+            confirm: None,
+            confirm_done: None,
             floor_request: None,
             touch_editor: false,
             pin_entry: None,
@@ -235,6 +241,9 @@ pub struct Modifiers {
 
 /// How long the "disconnected" hint stays after a blocked tap.
 const BLOCKED_HINT_MS: u64 = 2_000;
+/// One frame of a spinning fan: 30 FPS keeps the blades smooth at half the cost of 60
+/// (P7.1.2, phase 7 plan D2).
+pub const SPIN_FRAME_MS: u64 = 33;
 /// egui never repaints by itself more often than this while idle (a tooltip fade, say).
 const MAX_EGUI_REPAINT_DELAY: Duration = Duration::from_secs(5);
 
@@ -270,6 +279,8 @@ pub struct Shell {
     pub ui: UiState,
     /// egui asked for a repaint at this time (ms; animations, tooltips).
     egui_repaint_at: Option<u64>,
+    /// A visible fan spins: the next spin frame (P7.1.2, 30 FPS).
+    spin_wake_at: Option<u64>,
     /// The open editor (desktop: `E`), if any.
     editor: Option<Editor>,
     /// Per-floor geometry; edits rebuild only the floors they touch.
@@ -348,6 +359,7 @@ impl Shell {
             slot_changes: Vec::with_capacity(256),
             ui,
             egui_repaint_at: None,
+            spin_wake_at: None,
             editor: None,
             geometry: GeometryCache::new(),
             modifiers: Modifiers::default(),
@@ -858,6 +870,7 @@ impl Shell {
         }
         let walls = self.state.views(now_ms, &mut self.slot_changes);
         self.animating = needs.keep_animating || walls;
+        self.spin_wake_at = needs.spinning.then_some(now_ms + SPIN_FRAME_MS);
 
         let viewport = self.viewport();
         let show_overlays = self.editor.is_none() && !self.ui.dashboard.is_open();
@@ -910,6 +923,11 @@ impl Shell {
     ) {
         if let Some(out) = panel_out {
             self.apply_panel(out, now_ms);
+        }
+        if let Some(object) = self.ui.confirm_done.take()
+            && self.state.confirm_tap(&object, &self.client, now_ms)
+        {
+            self.request_redraw();
         }
         self.apply_overlays(overlay_open, overlay_dashboard, new_prefs, now_ms, host);
         for entity in self.artwork.take_wanted() {
@@ -2034,6 +2052,10 @@ impl Shell {
                 self.ui.panel = Some(crate::DetailPanel::new(object));
                 redraw = true;
             }
+            if let Some(object) = out.confirm {
+                self.ui.confirm = Some(object);
+                redraw = true;
+            }
             if let Some(server_id) = out.open_dashboard
                 && self
                     .ui
@@ -2075,6 +2097,10 @@ impl Shell {
             self.egui_repaint_at = None;
             self.request_redraw();
         }
+        if self.spin_wake_at.is_some_and(|t| t <= now_ms) {
+            self.spin_wake_at = None;
+            self.request_redraw();
+        }
         // Revert timed-out commands now, even if no frame can be drawn (minimised):
         // a deadline left overdue would make the host's loop spin (review I1).
         let deadline_due = self
@@ -2103,6 +2129,7 @@ impl Shell {
             self.gestures.next_poll_ms(),
             self.state.replica.next_deadline_ms(),
             self.egui_repaint_at,
+            self.spin_wake_at,
             self.state.next_wake_ms(),
             self.idle
                 .as_ref()
@@ -2849,6 +2876,46 @@ fn build_ui(
                     .request_repaint_after(Duration::from_millis(until - now_ms));
             } else {
                 ui.blocked_hint = None;
+            }
+        }
+        if let Some(object) = ui.confirm.clone() {
+            match app.panel_target(&object) {
+                Some((id, state, kind)) => {
+                    let mut args = crate::FluentArgs::new();
+                    args.set("name", crate::panel::display_name(id, state).to_owned());
+                    let action = kind
+                        .tap_label(state)
+                        .map_or_else(|| ui.i18n.t("ha-login-confirm"), |k| ui.i18n.t(k));
+                    args.set("action", action.to_string());
+                    let text = ui.i18n.t_args("tap-confirm", Some(&args));
+                    let (mut ok, mut cancel) = (false, false);
+                    egui::Window::new(egui::RichText::new(text.as_ref()).strong())
+                        .id(egui::Id::unique("tap-confirm"))
+                        .collapsible(false)
+                        .resizable(false)
+                        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                        .show(root.ctx(), |w| {
+                            w.horizontal(|w| {
+                                let size = egui::vec2(120.0, 44.0);
+                                ok = w
+                                    .add(egui::Button::new(ui.i18n.t("editor-ok")).min_size(size))
+                                    .clicked();
+                                cancel = w
+                                    .add(
+                                        egui::Button::new(ui.i18n.t("editor-cancel"))
+                                            .min_size(size),
+                                    )
+                                    .clicked();
+                            });
+                        });
+                    if ok {
+                        ui.confirm_done = ui.confirm.take();
+                    } else if cancel {
+                        ui.confirm = None;
+                    }
+                }
+                // the object or its entity is gone
+                None => ui.confirm = None,
             }
         }
         let mut chrome = std::mem::take(&mut ui.chrome);

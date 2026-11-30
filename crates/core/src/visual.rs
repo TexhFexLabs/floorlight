@@ -14,6 +14,8 @@ pub struct VisualState {
     pub emissive: [f32; 4],
     /// Opening animation target: 0.0 closed … 1.0 open.
     pub open: f32,
+    /// Revolutions per second of the object's moving parts (fans, P7.1.2); 0 = still.
+    pub spin: f32,
 }
 
 /// Warm white for lamps without a colour, linear RGB.
@@ -134,11 +136,127 @@ pub fn light_visual(state: &EntityState, off: [f32; 4]) -> VisualState {
     }
 }
 
+fn num(state: &EntityState, key: &str) -> Option<f64> {
+    match attr(&state.attributes, key) {
+        Some(AttrValue::Num(v)) if v.is_finite() => Some(*v),
+        _ => None,
+    }
+}
+
+/// A cover (P7.1.1): `open` is `current_position / 100` when HA reports it, else 1 for
+/// `open`/`opening`/`closing` and 0 otherwise.
+pub fn cover_visual(state: &EntityState) -> VisualState {
+    let open = match num(state, "current_position") {
+        Some(p) => (p / 100.0).clamp(0.0, 1.0) as f32,
+        None => match &*state.state {
+            "open" | "opening" | "closing" => 1.0,
+            _ => 0.0,
+        },
+    };
+    VisualState {
+        open,
+        ..VisualState::default()
+    }
+}
+
+/// Revolutions per second of a fan at 100 % (P7.1.2).
+pub const FAN_MAX_RPS: f32 = 3.0;
+
+/// A fan (P7.1.2): spins at `percentage / 100 × FAN_MAX_RPS` while `on` (full speed when
+/// HA reports no percentage).
+pub fn fan_visual(state: &EntityState) -> VisualState {
+    if !is_on(state) {
+        return VisualState::default();
+    }
+    let pct = num(state, "percentage").unwrap_or(100.0).clamp(0.0, 100.0) as f32;
+    VisualState {
+        spin: pct / 100.0 * FAN_MAX_RPS,
+        ..VisualState::default()
+    }
+}
+
+/// Lock pin colours (linear RGB): locked green, open amber, jammed or unknown red.
+pub const LOCK_LOCKED: [f32; 3] = [0.1, 0.8, 0.25];
+pub const LOCK_UNLOCKED: [f32; 3] = [1.0, 0.55, 0.05];
+pub const LOCK_PROBLEM: [f32; 3] = [0.95, 0.1, 0.1];
+
+/// A lock (P7.1.3): the pin shows the state.
+pub fn lock_visual(state: &EntityState) -> VisualState {
+    let c = match &*state.state {
+        "locked" | "locking" => LOCK_LOCKED,
+        "unlocked" | "unlocking" | "open" | "opening" => LOCK_UNLOCKED,
+        _ => LOCK_PROBLEM,
+    };
+    VisualState {
+        emissive: [c[0], c[1], c[2], 1.0],
+        ..VisualState::default()
+    }
+}
+
+/// Heating and cooling tints (linear RGB).
+pub const CLIMATE_HEAT: [f32; 3] = [1.0, 0.35, 0.05];
+pub const CLIMATE_COOL: [f32; 3] = [0.1, 0.45, 1.0];
+
+/// A climate entity (P7.1.2): tinted while HA reports it heating or cooling.
+pub fn climate_visual(state: &EntityState) -> VisualState {
+    let c = match attr(&state.attributes, "hvac_action") {
+        Some(AttrValue::Str(a)) if &**a == "heating" => CLIMATE_HEAT,
+        Some(AttrValue::Str(a)) if &**a == "cooling" => CLIMATE_COOL,
+        _ => return VisualState::default(),
+    };
+    VisualState {
+        emissive: [c[0], c[1], c[2], 1.0],
+        ..VisualState::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use floorlight_protocol::AttrValue;
 
     use super::*;
+
+    fn with(state: &str, attrs: &[(&str, AttrValue)]) -> EntityState {
+        let mut s = st(state);
+        s.attributes = attrs
+            .iter()
+            .map(|(k, v)| ((*k).into(), v.clone()))
+            .collect();
+        s.attributes.sort_by(|a, b| a.0.cmp(&b.0));
+        s
+    }
+
+    #[test]
+    fn cover_visual_open_follows_position() {
+        let v = cover_visual(&with("open", &[("current_position", AttrValue::Num(30.0))]));
+        assert!((v.open - 0.3).abs() < 1e-6);
+        assert_eq!(cover_visual(&st("open")).open, 1.0);
+        assert_eq!(cover_visual(&st("closed")).open, 0.0);
+        assert_eq!(cover_visual(&st("unavailable")).open, 0.0);
+    }
+
+    #[test]
+    fn fan_spin_follows_percentage() {
+        let v = fan_visual(&with("on", &[("percentage", AttrValue::Num(50.0))]));
+        assert!((v.spin - FAN_MAX_RPS / 2.0).abs() < 1e-6);
+        assert_eq!(fan_visual(&st("on")).spin, FAN_MAX_RPS);
+        assert_eq!(fan_visual(&st("off")).spin, 0.0);
+    }
+
+    #[test]
+    fn lock_colours_by_state() {
+        assert_eq!(&lock_visual(&st("locked")).emissive[..3], &LOCK_LOCKED);
+        assert_eq!(&lock_visual(&st("unlocked")).emissive[..3], &LOCK_UNLOCKED);
+        assert_eq!(&lock_visual(&st("jammed")).emissive[..3], &LOCK_PROBLEM);
+    }
+
+    #[test]
+    fn heating_tints_orange() {
+        let heat = with("heat", &[("hvac_action", AttrValue::Str("heating".into()))]);
+        assert_eq!(&climate_visual(&heat).emissive[..3], &CLIMATE_HEAT);
+        let idle = with("heat", &[("hvac_action", AttrValue::Str("idle".into()))]);
+        assert_eq!(climate_visual(&idle), VisualState::default());
+    }
 
     fn st(state: &str) -> EntityState {
         EntityState {

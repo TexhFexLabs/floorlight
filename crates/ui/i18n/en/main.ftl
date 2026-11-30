@@ -417,3 +417,22 @@ theme-error-write = The theme could not be saved (see the hub's log).
 theme-error-no-config = This hub has no configuration folder.
 backup-restore-failed = This backup could not be restored (see the hub's log).
 error-unknown = Something went wrong.
+
+## Phase 7 device kinds
+cover-open = Open
+cover-close = Close
+cover-stop = Stop
+cover-position = Position
+tap-confirm = { $name }: { $action }?
+fan-speed = Speed
+fan-preset = Preset
+climate-current = Now { $value }
+climate-target = Target temperature
+climate-mode = Mode
+climate-mode-off = Off
+climate-mode-heat = Heat
+climate-mode-cool = Cool
+climate-mode-heat-cool = Heat and cool
+climate-mode-auto = Auto
+climate-mode-dry = Dry
+climate-mode-fan-only = Fan only

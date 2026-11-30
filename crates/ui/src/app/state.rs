@@ -18,6 +18,8 @@ pub struct FrameNeeds {
     pub keep_animating: bool,
     /// A door leaf or window sash moved this frame: the shadow map is stale (P5.2.2).
     pub leaves_moved: bool,
+    /// A visible fan spins: draw again at the spin frame rate (30 FPS, P7.1.2).
+    pub spinning: bool,
 }
 
 /// What a gesture did.
@@ -83,6 +85,8 @@ pub struct AppState {
     binding_of: HashMap<ObjectId, usize>,
     /// Door leaves and window sashes driven by contact sensors.
     leaves: Vec<LeafBinding>,
+    /// Covers and fans (P7.1.1, P7.1.2).
+    motions: Vec<MotionBinding>,
     /// Every pick box with its floor, to rebuild the pick set when the floor changes.
     all_picks: Vec<(ObjectId, glam::Mat4, usize)>,
     /// The floor taps reach; `None` = all floors.
@@ -166,6 +170,76 @@ struct ObjectBinding {
 enum Target {
     Object(usize),
     Leaf(usize),
+    Motion(usize),
+}
+
+/// How long a cover takes to follow a position change (ease-out, as doors).
+pub const COVER_MS: u32 = 300;
+
+/// The thinnest a fully open blind's slab gets (a rolled-up blind stays visible).
+const COVER_MIN_SCALE: f32 = 0.03;
+
+/// The moving parts of one object (P7.1.1, P7.1.2): cover slabs scale from their top,
+/// fan blades spin around the object's +Z.
+#[derive(Debug)]
+struct MotionBinding {
+    /// The object binding (for the device kind and the entity).
+    binding: usize,
+    /// Slot, object unit space → world, unit cube → object unit space, the part's top z.
+    slots: Vec<(u32, glam::Mat4, glam::Mat4, f32)>,
+    open: f32,
+    tween: Option<Tween>,
+    placed: bool,
+    /// Revolutions per second; 0 = still.
+    spin: f32,
+    /// Radians.
+    angle: f32,
+    /// A new target arrived this frame: draw the models once.
+    pending: bool,
+}
+
+impl MotionBinding {
+    fn push_models(
+        &self,
+        open: f32,
+        changes: &mut Vec<(u32, BlockInstance)>,
+        base: &[BlockInstance],
+    ) {
+        let rot = glam::Mat4::from_rotation_z(self.angle);
+        let k = (1.0 - open).clamp(COVER_MIN_SCALE, 1.0);
+        for &(slot, pre, local, top) in &self.slots {
+            let scale = glam::Mat4::from_translation(glam::Vec3::new(0.0, 0.0, top))
+                * glam::Mat4::from_scale(glam::Vec3::new(1.0, 1.0, k))
+                * glam::Mat4::from_translation(glam::Vec3::new(0.0, 0.0, -top));
+            if let Some(b) = base.get(slot as usize) {
+                changes.push((
+                    slot,
+                    BlockInstance {
+                        model: (pre * rot * scale * local).to_cols_array_2d(),
+                        ..*b
+                    },
+                ));
+            }
+        }
+    }
+
+    /// Heads for `open`: placed at once the first time, animated afterwards.
+    fn set_open(&mut self, open: f32, now_ms: u64) -> bool {
+        if !self.placed {
+            self.placed = true;
+            self.open = open;
+            return true;
+        }
+        match &mut self.tween {
+            Some(t) if t.to != open => t.retarget(open, now_ms),
+            Some(_) => {}
+            None if self.open != open => {
+                self.tween = Some(Tween::new(self.open, open, now_ms, COVER_MS));
+            }
+            None => return false,
+        }
+        true
+    }
 }
 
 /// A room's outline and its x/y bounds (min, max).
@@ -288,6 +362,7 @@ impl AppState {
             bindings: Vec::new(),
             binding_of: HashMap::new(),
             leaves: Vec::new(),
+            motions: Vec::new(),
             all_picks: Vec::new(),
             active_floor: None,
             wall_mode: floorlight_render::views::WallMode::Auto,
@@ -331,6 +406,7 @@ impl AppState {
         self.bindings.clear();
         self.binding_of.clear();
         self.leaves.clear();
+        self.motions.clear();
         self.slots_of.clear();
         let object_of: HashMap<&ObjectId, &floorlight_house::Object> = house
             .floors
@@ -365,6 +441,33 @@ impl AppState {
                 explicit,
                 object: o.kind.clone(),
                 server: o.server.clone(),
+            });
+        }
+        for m in &scene.movers {
+            let Some(&bi) = self.binding_of.get(&m.object) else {
+                continue;
+            };
+            let top = m.local.transform_point3(glam::Vec3::new(0.0, 0.0, 0.5)).z;
+            let part = (m.slot, m.pre, m.local, top);
+            if let Some(mb) = self.motions.iter_mut().find(|mb| mb.binding == bi) {
+                mb.slots.push(part);
+                continue;
+            }
+            if let Some(e) = &self.bindings[bi].entity {
+                self.slots_of
+                    .entry(e.clone())
+                    .or_default()
+                    .push(Target::Motion(self.motions.len()));
+            }
+            self.motions.push(MotionBinding {
+                binding: bi,
+                slots: vec![part],
+                open: 0.0,
+                tween: None,
+                placed: false,
+                spin: 0.0,
+                angle: 0.0,
+                pending: false,
             });
         }
         for leaf in &scene.leaves {
@@ -1271,6 +1374,14 @@ impl AppState {
         let (Some(kind), Some(entity)) = (self.kind_of(binding), binding.entity.as_ref()) else {
             return GestureOutcome::default();
         };
+        // a thermostat has no single action: a tap shows its controls (P7.1.2)
+        if kind.tap_opens_panel() {
+            return GestureOutcome {
+                redraw: true,
+                open_panel: Some(binding.id.clone()),
+                ..GestureOutcome::default()
+            };
+        }
         if self
             .replica
             .view(entity)
@@ -1376,6 +1487,21 @@ impl AppState {
             for &target in bindings {
                 let bi = match target {
                     Target::Object(bi) => bi,
+                    Target::Motion(mi) => {
+                        let b = &self.bindings[self.motions[mi].binding];
+                        let visual = view
+                            .map(|v| {
+                                self.registry
+                                    .resolve(b.explicit, id.domain(), v, &b.object)
+                                    .visual(v)
+                            })
+                            .unwrap_or_default();
+                        let m = &mut self.motions[mi];
+                        m.spin = visual.spin;
+                        // drawn once below, after the tween and spin advanced
+                        m.pending |= m.set_open(visual.open, now_ms);
+                        continue;
+                    }
                     Target::Leaf(li) => {
                         // an opening contact is a contact whatever its device class
                         let open = match (view, self.registry.by_id("contact")) {
@@ -1431,11 +1557,41 @@ impl AppState {
                 animating = true;
             }
         }
+        let mut spinning = false;
+        for m in &mut self.motions {
+            let entity = self.bindings[m.binding].entity.as_ref();
+            let spins = m.spin > 0.0 && entity.is_some_and(|e| self.policy.is_visible(e));
+            if m.tween.is_none() && !spins && !m.pending {
+                continue;
+            }
+            m.pending = false;
+            if spins {
+                spinning = true;
+                // dt is capped, so a long pause does not jump the blades
+                let dt = dt_ms.clamp(0.0, 100.0) / 1000.0;
+                m.angle = (m.angle + m.spin * std::f32::consts::TAU * dt) % std::f32::consts::TAU;
+            }
+            let open = match m.tween {
+                Some(t) if t.done(now_ms) => {
+                    m.open = t.to;
+                    m.tween = None;
+                    m.open
+                }
+                Some(t) => {
+                    animating = true;
+                    t.value(now_ms)
+                }
+                None => m.open,
+            };
+            leaves_moved = true;
+            m.push_models(open, changes, &self.base);
+        }
         self.dirty.clear();
         changes.sort_unstable_by_key(|(slot, _)| *slot);
         FrameNeeds {
             keep_animating: self.camera.update(dt_ms) | animating,
             leaves_moved,
+            spinning,
         }
     }
 }
@@ -2030,6 +2186,136 @@ mod tests {
         let idle = app.frame(1316, 16.0, &mut changes);
         assert!(!idle.keep_animating && !idle.leaves_moved);
         assert!(changes.is_empty(), "idle after the swing");
+    }
+
+    /// `minimal.ron` plus a blind (`cover.blind`) and a fan (`fan.ceiling`).
+    fn motion_scene(
+        entities: Vec<(EntityRef, EntityState)>,
+    ) -> (
+        AppState,
+        ServerEnd,
+        ClientEnd,
+        floorlight_render::SceneObjects,
+    ) {
+        let (mut app, s, c) = setup();
+        let mut house =
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let base = house.floors[0].objects[0].clone();
+        for (id, preset, entity) in [
+            ("blind", "blind", "cover.blind"),
+            ("fan", "fan", "fan.ceiling"),
+        ] {
+            let mut o = base.clone();
+            o.id = id.into();
+            o.kind = floorlight_house::ObjectKind::Preset(preset.into());
+            o.entity = Some(floorlight_house::Entity(entity.into()));
+            house.floors[0].objects.push(o);
+        }
+        let objects = floorlight_render::object_instances(
+            &house,
+            &floorlight_render::Palette::blueprint_dark_placeholder(),
+        );
+        app.set_scene(&house, &objects);
+        app.set_floors(&house);
+        s.send(ServerMsg::ConnectionState(ConnectionState::Connected))
+            .unwrap();
+        s.send(ServerMsg::Snapshot { entities }).unwrap();
+        app.on_server_msgs(&c, 0);
+        (app, s, c, objects)
+    }
+
+    fn mover_slots(objects: &floorlight_render::SceneObjects, object: &str) -> Vec<u32> {
+        objects
+            .movers
+            .iter()
+            .filter(|m| m.object.as_str() == object)
+            .map(|m| m.slot)
+            .collect()
+    }
+
+    #[test]
+    fn cover_position_change_animates_then_stops() {
+        let closed = state("cover.blind", "closed");
+        let (mut app, s, c, objects) = motion_scene(vec![closed]);
+        let slab = mover_slots(&objects, "blind")[0];
+        let mut changes = Vec::new();
+        app.frame(0, 16.0, &mut changes);
+        assert!(
+            changes.iter().any(|(sl, _)| *sl == slab),
+            "placed in the first frame"
+        );
+        changes.clear();
+        assert!(!app.frame(16, 16.0, &mut changes).keep_animating);
+        s.send(change("cover.blind", "open")).unwrap();
+        assert!(app.on_server_msgs(&c, 1000), "a cover change needs a frame");
+        let mut running = Vec::new();
+        for t in [1000, 1100, 1200, 1300] {
+            changes.clear();
+            let needs = app.frame(t, 16.0, &mut changes);
+            running.push(needs.keep_animating);
+            assert!(
+                changes.iter().any(|(sl, _)| *sl == slab),
+                "the slab moves at {t}"
+            );
+        }
+        assert_eq!(running, [true, true, true, false]);
+        // fully open: the slab is a thin strip at the top
+        let m = glam::Mat4::from_cols_array_2d(
+            &changes.iter().find(|(sl, _)| *sl == slab).unwrap().1.model,
+        );
+        let base = glam::Mat4::from_cols_array_2d(&objects.instances[slab as usize].model);
+        let h = |m: glam::Mat4| m.transform_vector3(glam::Vec3::Z).length();
+        assert!(h(m) < h(base) * 0.05, "open slab {} of {}", h(m), h(base));
+        changes.clear();
+        let idle = app.frame(1316, 16.0, &mut changes);
+        assert!(!idle.keep_animating && !idle.spinning && changes.is_empty());
+    }
+
+    #[test]
+    fn spinning_fan_keeps_drawing_until_off() {
+        let mut fan = state("fan.ceiling", "on");
+        fan.1.attributes = vec![(
+            "percentage".into(),
+            floorlight_protocol::AttrValue::Num(50.0),
+        )];
+        let (mut app, s, c, objects) = motion_scene(vec![fan]);
+        let blades = mover_slots(&objects, "fan");
+        assert_eq!(blades.len(), 2);
+        let mut changes = Vec::new();
+        let needs = app.frame(0, 16.0, &mut changes);
+        assert!(needs.spinning, "a visible fan that is on spins");
+        assert!(
+            !needs.keep_animating,
+            "spinning is paced by the shell, not continuous"
+        );
+        changes.clear();
+        let needs = app.frame(33, 33.0, &mut changes);
+        assert!(needs.spinning);
+        assert!(
+            blades.iter().all(|b| changes.iter().any(|(sl, _)| sl == b)),
+            "the blades turn"
+        );
+        s.send(change("fan.ceiling", "off")).unwrap();
+        app.on_server_msgs(&c, 100);
+        changes.clear();
+        assert!(!app.frame(100, 16.0, &mut changes).spinning, "off: still");
+        changes.clear();
+        let idle = app.frame(200, 16.0, &mut changes);
+        assert!(
+            !idle.spinning && !idle.keep_animating && changes.is_empty(),
+            "idle"
+        );
+    }
+
+    #[test]
+    fn hidden_floor_fan_does_not_spin() {
+        let fan = state("fan.ceiling", "on");
+        let (mut app, _s, _c, _objects) = motion_scene(vec![fan]);
+        let fan_id = EntityRef::new(SourceId(0), "fan.ceiling");
+        app.policy.set_visible(&fan_id, Vis::SCENE, false);
+        let mut changes = Vec::new();
+        assert!(!app.frame(0, 16.0, &mut changes).spinning);
     }
 
     #[test]

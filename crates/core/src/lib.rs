@@ -21,5 +21,6 @@ pub use replica::{COMMAND_TIMEOUT_MS, Replica, toggle};
 pub use throttle::{SLIDER_MIN_INTERVAL_MS, Throttle};
 pub use transport::{ClientEnd, IN_PROC_CAPACITY, SendError, ServerEnd, Waker, in_proc_pair};
 pub use visual::{
-    VisualState, WARM_WHITE, hs_to_linear_rgb, kelvin_to_linear_rgb, light_visual, onoff_visual,
+    FAN_MAX_RPS, VisualState, WARM_WHITE, climate_visual, cover_visual, fan_visual,
+    hs_to_linear_rgb, kelvin_to_linear_rgb, light_visual, lock_visual, onoff_visual,
 };
