@@ -685,6 +685,10 @@ impl Shell {
             prefs,
         } = self.prepare_frame(now_ms, dt_ms, host);
         let mut new_prefs = prefs;
+        crate::style::set_motion(
+            &self.egui_ctx,
+            crate::ds::motion::effective(prefs.motion, prefs.quality),
+        );
         let mut overlay_open = None;
         let mut overlay_dashboard = None;
         let Some(g) = &mut self.gfx else { return false };

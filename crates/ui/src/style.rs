@@ -105,6 +105,16 @@ pub fn apply(ctx: &egui::Context, t: &Tokens, visuals: egui::Visuals) {
     ctx.data_mut(|d| d.insert_temp(store_id(), *t));
 }
 
+/// Changes the motion mode of the stored tokens (the device setting and the quality can
+/// change without a theme change; P8.1.5).
+pub fn set_motion(ctx: &egui::Context, motion: MotionMode) {
+    let mut t = tokens(ctx);
+    if t.motion != motion {
+        t.motion = motion;
+        ctx.data_mut(|d| d.insert_temp(store_id(), t));
+    }
+}
+
 /// The tokens [`apply`] set last, or the fallback.
 pub fn tokens(ctx: &egui::Context) -> Tokens {
     ctx.data(|d| d.get_temp(store_id()))

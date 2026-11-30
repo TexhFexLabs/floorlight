@@ -251,7 +251,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.1.2 | Tokens v2 | S |  |
 | ☑ | P8.1.3 | Fonts | M |  |
 | ☑ | P8.1.4 | Icons | M |  |
-| ☐ | P8.1.5 | Motion | S |  |
+| ☑ | P8.1.5 | Motion | S |  |
 | ☐ | P8.1.6 | Layout and density | S |  |
 | ☐ | P8.1.7 | Input components | L |  |
 | ☐ | P8.1.8 | Surface and data components | L |  |

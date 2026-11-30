@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   0.05 units) and stroked by `ds::icon`. Every emoji and symbol glyph in the UI is gone;
   a test allows only typographic characters. Selected buttons use the theme's
   `on_accent` text colour (P8.1.4).
+- Motion: `ds::motion::anim` eases values (Subtle: ease-out cubic 120–220 ms; Expressive:
+  a spring with under 5 % overshoot; Reduced: linear, at most 120 ms, automatic at
+  quality Low) and asks for repaints only while moving. New device setting `motion`
+  (`[viewer] motion = "subtle" | "expressive" | "reduced"`) (P8.1.5).
 
 ### Added
 

@@ -319,6 +319,10 @@ impl DeviceConfig {
                 toml::Value::String(p.quality.as_str().into()),
             );
             t.insert("roof".into(), toml::Value::Boolean(p.roof));
+            t.insert(
+                "motion".into(),
+                toml::Value::String(p.motion.as_str().into()),
+            );
         }
     }
 
@@ -586,6 +590,7 @@ mod tests {
             heatmap: Some(floorlight_render::heat::HeatValue::Humidity),
             quality: floorlight_render::Quality::Low,
             roof: false,
+            motion: floorlight_ui::ds::MotionMode::Reduced,
         };
         c.set_touch_pin(Some("sha256$00$11"));
         c.set_prefs(&p);

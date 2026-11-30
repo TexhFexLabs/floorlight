@@ -25,6 +25,8 @@ pub struct DevicePrefs {
     pub quality: floorlight_render::Quality,
     /// Show roofs when every wall is high (P7.6.1).
     pub roof: bool,
+    /// How much the UI moves (P8.1.5); quality Low always moves Reduced.
+    pub motion: crate::ds::MotionMode,
 }
 
 impl Default for DevicePrefs {
@@ -35,6 +37,7 @@ impl Default for DevicePrefs {
             heatmap: None,
             quality: floorlight_render::Quality::Auto,
             roof: true,
+            motion: crate::ds::MotionMode::Subtle,
         }
     }
 }
@@ -53,12 +56,13 @@ impl DevicePrefs {
     /// The inverse of [`DevicePrefs::parse_pairs`].
     pub fn to_pairs(&self) -> String {
         format!(
-            "marker_density={};room_label_distance_m={};heatmap={};quality={};roof={}",
+            "marker_density={};room_label_distance_m={};heatmap={};quality={};roof={};motion={}",
             self.marker_density.as_str(),
             self.room_label_dist_m,
             self.heatmap.map_or("none", |h| h.as_str()),
             self.quality.as_str(),
-            self.roof
+            self.roof,
+            self.motion.as_str()
         )
     }
 
@@ -84,6 +88,13 @@ impl DevicePrefs {
             "quality" => match floorlight_render::Quality::parse(value) {
                 Some(q) => {
                     self.quality = q;
+                    true
+                }
+                None => false,
+            },
+            "motion" => match crate::ds::MotionMode::parse(value) {
+                Some(m) => {
+                    self.motion = m;
                     true
                 }
                 None => false,
@@ -274,6 +285,7 @@ mod tests {
             heatmap: Some(floorlight_render::heat::HeatValue::Co2),
             quality: floorlight_render::Quality::Medium,
             roof: false,
+            motion: crate::ds::MotionMode::Expressive,
         };
         assert_eq!(DevicePrefs::parse_pairs(&p.to_pairs()), p);
         // P7.6.1: roofs default to on; a bad value keeps it
