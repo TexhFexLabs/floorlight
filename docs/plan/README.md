@@ -60,6 +60,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P6.6.2 | WP6.6 PR | ☰ Objects → tabs Objects and Devices: search, devices grouped and unplaced first, a click focuses the object; does it help to find and place devices? | 2026-11-30 |
 | P6.6.3 | WP6.6 PR | Settings → Devices → issue a code: scan the QR with the iPhone; Safari opens the hub's pairing page with the code filled in; pair and land in the web client | 2026-11-30 |
 | P6.5.1 | Block 1 PR | Look at `docs/perf/v1.md`; the phone row needs your P3.3.4 numbers (orbit p95 with `?stats=1`) | 2026-11-30 |
+| P7.7.1 | Block 2 PR | Install the `.deb` from the draft release on the ZimaBoard (`sudo useradd -r floorlight`, `sudo apt install ./floorlight_*.deb`, `sudo systemctl enable --now floorlight-hub`); runs only after the release tag (block 3) | 2026-11-30 |
 | P6.5.2 | Block 1 PR | Read the guides in `docs/guide/` as a new user would; screenshots follow after the redesign | 2026-11-30 |
 
 ## Owner checkpoints (when you are needed)
@@ -229,8 +230,8 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☐ | P7.6.2 | Wall view / elevation editing | M | |
 | ☐ | P7.6.3 | Active house picker (from P6.1.1) | S | |
 | ☐ | P7.6.4 | Assign from the device list (from P6.6.2) | S | |
-| ☐ | P7.7.1 | .deb + tarballs amd64/arm64 + systemd units | M | |
-| ☐ | P7.7.2 | macOS .app (no Homebrew tap, owner 2026-11-30) | M | |
+| ☑ | P7.7.1 | .deb + tarballs amd64/arm64 + systemd units | M | |
+| ☑ | P7.7.2 | macOS .app (no Homebrew tap, owner 2026-11-30) | M | |
 | ⏸ | P7.8.1 | Upgrade to wgpu 31, winit 0.31 and the matching egui release, as soon as egui supports them | M | |
 | ☐ | P7.8.2 | Multiple HA instances (`SourceId` already exists) | M | |
 | ⏸ | P7.8.3 | Native mobile apps (iOS/Android via wgpu and winit), evaluated against the PWA | L | |

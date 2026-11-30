@@ -87,7 +87,7 @@ apple-native-keyring-store = { workspace = true, optional = true, features = ["k
 # `floorlight` user is created by the admin (docs/guide/kiosk.md, docs/guide/install.md).
 [package.metadata.deb]
 name = "floorlight"
-maintainer = "TexhFexLabs <noreply@github.com>"
+maintainer = "TexhFexLabs <contact@hydronode.tech>"
 copyright = "floorlight contributors, MIT OR Apache-2.0"
 license-file = ["../../LICENSE-MIT", "0"]
 extended-description = """\

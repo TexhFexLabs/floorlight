@@ -225,6 +225,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Locks (`lock`): a pin shows locked (green), unlocked (amber) or jammed (red); every tap asks first; the panel has Lock and Unlock (P7.1.3).
 - Scenes, scripts and buttons (`trigger` kind): a tap runs them (`turn_on` / `press`). The house's `triggers` list shows as a button bar at the top; the editor's Triggers window adds and removes them (P7.1.4).
 - Presence radars (LD2450 via ESPHome): a `Sensor(Presence)` object maps its target x/y sensors through its pose and field of view to person markers on the floor, drawn over the 3D view without a mesh rebuild and refreshed at up to 10 Hz; the editor fills the three targets from the entity prefix (P7.3.1).
+- Packaging: `cargo xtask dist` tarballs, `.deb` metadata for cargo-deb (maintainer `contact@hydronode.tech`), a hardened `floorlight-hub.service`, and `.github/workflows/release.yml` that builds Linux x86_64/aarch64 and macOS into a draft release on `v*` tags with the web client required (P7.7.1).
+- macOS: `cargo xtask macos-app` builds an unsigned `floorlight.app` and zip; install notes in the guide (P7.7.2).
+- Data sources: sans-io parsers for Prometheus (instant and range queries), Glances v4 (cpu, memory, file systems, containers) and Uptime Kuma status pages, turning responses into entities under their own source (P7.5.1–P7.5.3, wiring follows with P7.8.2).
 
 ### Fixed
 
