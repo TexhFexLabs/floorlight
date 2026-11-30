@@ -213,3 +213,72 @@ fn touch_density_buttons_are_44() {
     r.frame(|ui| b = Button::new("OK").size(ButtonSize::S).show(ui).rect);
     assert_eq!(b.height(), 30.0);
 }
+
+/// P8.1.8: the dotted area fill is built once per data revision and size.
+#[test]
+fn area_chart_dot_mesh_is_cached_per_rev() {
+    use floorlight_ui::ds::data::{AreaChart, DOT_MESH_BUILDS, Series};
+    use std::sync::atomic::Ordering;
+    let mut r = Rig::new(Density::Mouse);
+    let mean: Vec<f32> = (0..96)
+        .map(|i| 40.0 + (i as f32 * 0.2).sin() * 10.0)
+        .collect();
+    let min: Vec<f32> = mean.iter().map(|v| v - 5.0).collect();
+    let max: Vec<f32> = mean.iter().map(|v| v + 5.0).collect();
+    let mut rev = 1;
+    let draw = |ui: &mut egui::Ui, rev: u64| {
+        let s = Series {
+            mean: &mean,
+            min: &min,
+            max: &max,
+            rev,
+        };
+        AreaChart::new("cpu-test", s)
+            .y_range(0.0, 100.0)
+            .threshold(Some(80.0))
+            .show(ui);
+    };
+    r.frame(|ui| draw(ui, rev));
+    let built = DOT_MESH_BUILDS.load(Ordering::Relaxed);
+    r.frame(|ui| draw(ui, rev));
+    r.frame(|ui| draw(ui, rev));
+    assert_eq!(
+        DOT_MESH_BUILDS.load(Ordering::Relaxed),
+        built,
+        "same rev: from the cache"
+    );
+    rev += 1;
+    r.frame(|ui| draw(ui, rev));
+    assert_eq!(
+        DOT_MESH_BUILDS.load(Ordering::Relaxed),
+        built + 1,
+        "a new rev rebuilds once"
+    );
+}
+
+#[test]
+fn dirty_bar_returns_actions() {
+    use floorlight_ui::ds::surfaces::{DirtyAction, DirtyBar};
+    let mut r = Rig::new(Density::Mouse);
+    let mut out = DirtyAction::None;
+    let mut bar_rect = Rect::NOTHING;
+    r.frame(|ui| {
+        let resp = ui.scope(|ui| {
+            DirtyBar::new(true, "Ungespeicherte Änderungen", "Verwerfen", "Speichern").show(ui)
+        });
+        bar_rect = resp.response.rect;
+    });
+    assert!(bar_rect.is_positive());
+    // the save button is the rightmost thing in the bar
+    let save = egui::pos2(bar_rect.max.x - 40.0, bar_rect.center().y);
+    r.click(save, |ui| {
+        let a = DirtyBar::new(true, "Ungespeicherte Änderungen", "Verwerfen", "Speichern").show(ui);
+        if a != DirtyAction::None {
+            out = a;
+        }
+    });
+    assert_eq!(out, DirtyAction::Save);
+    let mut clean = DirtyAction::Save;
+    r.frame(|ui| clean = DirtyBar::new(false, "x", "y", "z").show(ui));
+    assert_eq!(clean, DirtyAction::None, "nothing while clean");
+}

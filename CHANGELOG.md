@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   icon buttons (plain, glass), segmented control and bar with a sliding pill, switch,
   sliders (thin, brightness bar, gradient), stepper, text field, six-digit code input,
   checkbox and swatch row; hover, pressed, disabled and focus looks, 44 px at Touch (P8.1.7).
+- Surface, data and navigation components: card, section, key/value grid, glass panel
+  (blurred backdrop when available), floating bar, popover, bottom sheet with half/full
+  snapping, banner, toast, unsaved-changes bar, chip, status pill and dot, avatar, empty
+  state, skeleton; sparkline, area chart (band, mean, cached dotted fill, dashed
+  threshold), disk cell bar, table, KPI tile; navigation rail, phone tab bar, header and
+  settings side navigation (P8.1.8).
 
 ### Added
 
