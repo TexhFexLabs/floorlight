@@ -151,7 +151,7 @@ impl Editor {
                 painter.rect_stroke(
                     resp.rect,
                     0.0,
-                    egui::Stroke::new(1.0, tokens.stroke),
+                    egui::Stroke::new(1.0, tokens.line2),
                     egui::StrokeKind::Inside,
                 );
                 let rect_px = |r: Rect| {

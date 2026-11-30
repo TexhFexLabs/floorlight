@@ -576,7 +576,7 @@ impl Editor {
         let [r, g, b, _] = background;
         let gap = egui::Color32::from(egui::Rgba::from_rgb(r, g, b));
         let tk = crate::style::tokens(painter.ctx());
-        let line = egui::Stroke::new(1.5, crate::style::mix(tk.text_main, tk.info, 0.35));
+        let line = egui::Stroke::new(1.5, crate::style::mix(tk.text, tk.info, 0.35));
         let mut symbols = Vec::new();
         symbols::opening_symbols(f, &mut symbols);
         for s in &symbols {
@@ -681,7 +681,7 @@ impl Editor {
             let c = if selected {
                 accent
             } else {
-                crate::style::mix(tk.text_main, tk.info, 0.35)
+                crate::style::mix(tk.text, tk.info, 0.35)
             };
             painter.circle_filled(to_pos(Vec2::from(p)), r, c);
         }
@@ -707,7 +707,7 @@ impl Editor {
                     egui::Align2::LEFT_BOTTOM,
                     label,
                     egui::FontId::proportional(14.0),
-                    tk.text_main,
+                    tk.text,
                 );
             } else {
                 let s = floorlight_house::snap::snap(f, cursor, None, self.snap_opts());

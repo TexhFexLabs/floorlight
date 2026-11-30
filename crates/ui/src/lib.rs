@@ -5,6 +5,7 @@ pub mod chrome;
 pub mod climate;
 pub mod dashboard;
 pub mod devices;
+pub mod ds;
 pub mod editor;
 pub mod gesture;
 pub mod heat;

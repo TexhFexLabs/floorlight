@@ -4,7 +4,8 @@ mod common;
 
 use common::*;
 
-/// No colour literal outside `style.rs`, except lines marked `// style-ok: <reason>`.
+/// No colour literal outside `style.rs` and the design system (`src/ds/`), except lines
+/// marked `// style-ok: <reason>`.
 #[test]
 fn no_colour_literals_outside_style() {
     fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -30,7 +31,11 @@ fn no_colour_literals_outside_style() {
         "Color32::from_black_alpha",
     ];
     let mut bad = Vec::new();
-    for f in files.iter().filter(|f| !f.ends_with("style.rs")) {
+    let in_ds = |f: &std::path::Path| f.components().any(|c| c.as_os_str() == "ds");
+    for f in files
+        .iter()
+        .filter(|f| !f.ends_with("style.rs") && !in_ds(f))
+    {
         let text = std::fs::read_to_string(f).unwrap();
         let code = text.split("#[cfg(test)]").next().unwrap_or("");
         for (n, l) in code.lines().enumerate() {

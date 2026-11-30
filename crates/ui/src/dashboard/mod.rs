@@ -244,7 +244,7 @@ impl DashboardPage {
                         ui.label(
                             egui::RichText::new(i18n.t("dash-empty"))
                                 .size(16.0)
-                                .color(tk.text_dim),
+                                .color(tk.dim),
                         );
                     });
                     return;
@@ -317,11 +317,11 @@ impl DashboardPage {
                                     egui::Align2::LEFT_TOP,
                                     label.as_ref(),
                                     egui::FontId::proportional(13.0),
-                                    tk.text_dim,
+                                    tk.dim,
                                 );
                                 // Current value (prominent)
                                 let val_col = match level {
-                                    TileLevel::Normal => tk.text_main,
+                                    TileLevel::Normal => tk.text,
                                     TileLevel::Warn | TileLevel::Crit => level.color(&tk),
                                 };
                                 painter.text(

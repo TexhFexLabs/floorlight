@@ -209,7 +209,7 @@ impl Presence {
                     s,
                     MARKER_RADIUS_PX,
                     marker.gamma_multiply(0.85),
-                    egui::Stroke::new(2.0, tokens.text_main),
+                    egui::Stroke::new(2.0, tokens.text),
                 );
             }
         }

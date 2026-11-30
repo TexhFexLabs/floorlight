@@ -34,7 +34,7 @@ pub enum ServerStatus {
 impl ServerStatus {
     pub fn dot_color(self, t: &crate::style::Tokens) -> egui::Color32 {
         match self {
-            Self::Offline => t.text_dim,
+            Self::Offline => t.dim,
             Self::Ok => t.ok,
             Self::Warn => t.warn,
             Self::Crit => t.alert,
@@ -145,7 +145,7 @@ fn draw_bar(
     alpha: f32,
 ) {
     let tk = crate::style::tokens(painter.ctx());
-    let text_col = tk.text_dim.linear_multiply(alpha);
+    let text_col = tk.dim.linear_multiply(alpha);
     painter.text(
         egui::pos2(rect.left(), rect.center().y),
         egui::Align2::LEFT_CENTER,
@@ -157,7 +157,7 @@ fn draw_bar(
         egui::pos2(rect.left() + 26.0, rect.center().y - 3.5),
         egui::pos2(rect.right(), rect.center().y + 3.5),
     );
-    painter.rect_filled(track, 2.0, tk.stroke.linear_multiply(alpha));
+    painter.rect_filled(track, 2.0, tk.line2.linear_multiply(alpha));
     if let Some(f) = frac {
         let w = (track.width() * f.clamp(0.0, 1.0)).max(if f > 0.0 { 2.0 } else { 0.0 });
         let bar = egui::Rect::from_min_size(track.min, egui::vec2(w, track.height()));
@@ -227,7 +227,7 @@ impl OverlayWidget for ServerMini {
         let border_col = if sum.status.is_alert() {
             sum.status.dot_color(&tk)
         } else {
-            tk.stroke
+            tk.line2
         }
         .linear_multiply(alpha);
         painter.rect(

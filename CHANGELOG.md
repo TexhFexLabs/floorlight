@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   old settings migrate. Theme files gain optional `surface`, `card`, `dim`, `faint`,
   `on_accent`, `ok`, `alert`, `info`, `glow` and `font = "mono"`, derived in OKLab when
   missing, with dim/faint text nudged to their contrast minimum (P8.1.1).
+- Design system module `ui::ds` with tokens v2: surfaces, text, status, hairline, glass and
+  shade colours, the mockups' type scale, radii and spacing, density and motion mode; OKLab
+  colour mixing; every built-in theme is contrast-tested (P8.1.2).
 
 ### Added
 

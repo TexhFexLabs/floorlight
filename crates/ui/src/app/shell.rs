@@ -1936,7 +1936,11 @@ impl Shell {
         // design tokens from the palette (P6.6.1)
         crate::style::apply(
             &self.egui_ctx,
-            &crate::style::Tokens::from_palette(theme),
+            &crate::style::Tokens::from_palette(
+                theme,
+                crate::ds::Density::Mouse,
+                crate::ds::MotionMode::Subtle,
+            ),
             super::theme::visuals(theme),
         );
         let objects = self.bind_scene();
