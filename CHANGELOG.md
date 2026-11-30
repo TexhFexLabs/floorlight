@@ -229,6 +229,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - macOS: `cargo xtask macos-app` builds an unsigned `floorlight.app` and zip; install notes in the guide (P7.7.2).
 - Data sources: sans-io parsers for Prometheus (instant and range queries), Glances v4 (cpu, memory, file systems, containers) and Uptime Kuma status pages, turning responses into entities under their own source (P7.5.1–P7.5.3, wiring follows with P7.8.2).
 - Room occupancy (Aqara FP2 zones or any `binary_sensor`): a room's `occupancy` sensor tints the room's floor while it reports `on`; bound from the room form in the editor (P7.3.2).
+- The object and device list opens in the full editor too (☰ in the editor bar); with an object selected, its Devices tab offers the entities the picker would and a click assigns one (P7.6.4).
 
 ### Fixed
 

@@ -78,7 +78,8 @@ pub struct ObjectDrag {
 }
 
 impl Editor {
-    fn selected_object<'a>(&self, house: &'a House) -> Option<&'a Object> {
+    /// The object selected on the current floor, if any.
+    pub fn selected_object<'a>(&self, house: &'a House) -> Option<&'a Object> {
         let Some(Hit::Object(id)) = &self.selection else {
             return None;
         };

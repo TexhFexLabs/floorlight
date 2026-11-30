@@ -959,6 +959,20 @@ impl Shell {
             Some(crate::lists::ListAction::RequestEntities) => {
                 self.state.request_entities(&self.client);
             }
+            Some(crate::lists::ListAction::Assign(entity)) => {
+                let house = &self.scene.house;
+                if let Some(e) = self.editor.as_mut()
+                    && let Some(o) = e.selected_object(house)
+                {
+                    let cmd = floorlight_house::edit::EditCommand::SetEntity {
+                        floor: house.floors[e.floor].id.clone(),
+                        target: floorlight_house::edit::EntityTarget::Object(o.id.clone()),
+                        entity: Some(floorlight_house::Entity(entity.id.0.clone())),
+                    };
+                    e.pending.push(cmd);
+                    self.request_redraw();
+                }
+            }
             None => {}
         }
         self.request_panel_history();
@@ -2482,6 +2496,8 @@ struct BarClicks {
     devices: bool,
     settings: bool,
     dashboards: bool,
+    /// ☰ Objects / Devices (P7.6.4).
+    list: bool,
 }
 
 /// The editor's top bar: tools, mode, the wall thickness and the last error.
@@ -2508,6 +2524,7 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor, hub: bool, pin: 
             ui.selectable_value(&mut e.tool, Tool::Object, i18n.t("editor-tool-object"));
             ui.toggle_value(&mut e.floors_open, i18n.t("floors-title"));
             ui.toggle_value(&mut e.triggers_open, i18n.t("triggers-title"));
+            clicks.list = ui.button(i18n.t("list-button")).clicked();
             clicks.touch_pin = pin && ui.button(i18n.t("editor-touch-pin")).clicked();
             clicks.import = ui.button(i18n.t("import-button")).clicked();
             clicks.devices = hub && ui.button(i18n.t("devices-button")).clicked();
@@ -2703,16 +2720,28 @@ fn build_ui(
             ui.osk.target().is_some(),
         );
         ui.osk.show(root, &ui.i18n, want_osk);
-        // the object list (viewer only; P5.F.5)
-        if editor.is_none()
+        // the object list (P5.F.5); in the full editor its devices tab assigns to the
+        // selected object (P7.6.4)
+        let full_editor = editor
+            .as_ref()
+            .is_some_and(|e| e.scope == EditorScope::Full);
+        let assign_to = editor
+            .as_ref()
+            .filter(|_| full_editor)
+            .and_then(|e| e.selected_object(house))
+            .map(|o| (o.id.as_str(), &o.kind));
+        if (editor.is_none() || full_editor)
             && !ui.dashboard.is_open()
             && let Some(a) = ui.objects.show(
                 root,
                 &ui.i18n,
                 house,
                 &app.replica,
-                app.entities().map(|(_, l)| l),
-                app.entities_refused(),
+                crate::lists::DeviceSource {
+                    entities: app.entities().map(|(_, l)| l),
+                    refused: app.entities_refused(),
+                    assign_to,
+                },
             )
         {
             ui.list_action = Some(a);
@@ -2737,6 +2766,9 @@ fn build_ui(
             }
             if clicks.touch_pin {
                 ui.pin_setup = Some(String::new());
+            }
+            if clicks.list {
+                ui.objects.open = !ui.objects.open;
             }
             if clicks.save_view {
                 ui.view_save = Some((String::new(), false));

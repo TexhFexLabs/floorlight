@@ -446,3 +446,4 @@ presence-targets = Radar-Ziele: { $count }
 presence-fill = Ziele eintragen
 presence-fill-hint = ESPHome LD2450: der Entitätsname vor _target_1_x, z. B. sensor.flur_radar
 editor-occupancy = Belegung
+list-assign-hint = Klicke ein Gerät an, um es { $object } zuzuweisen.
