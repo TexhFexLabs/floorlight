@@ -494,14 +494,17 @@ fn open_house(
             let path = floorlight_app::import::new_house_path(&houses_dir, src);
             Ok(HouseHost::with_house(&path, &paths.backups_dir, imp.house))
         }
-        None => {
-            let path = args
-                .house
-                .clone()
-                .or_else(|| hub.house.clone())
-                .unwrap_or_else(|| houses_dir.join("home.ron"));
-            HouseHost::open(&path, &paths.backups_dir)
-        }
+        // an explicit `--house` must exist (a typo must not start an empty house)
+        None => match &args.house {
+            Some(path) => HouseHost::open(path, &paths.backups_dir),
+            None => {
+                let path = hub
+                    .house
+                    .clone()
+                    .unwrap_or_else(|| houses_dir.join("home.ron"));
+                HouseHost::open_or_new(&path, &paths.backups_dir)
+            }
+        },
     }
 }
 
