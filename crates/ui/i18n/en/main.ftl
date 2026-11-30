@@ -438,3 +438,7 @@ climate-mode-dry = Dry
 climate-mode-fan-only = Fan only
 lock-lock = Lock
 lock-unlock = Unlock
+trigger-run = Run
+triggers-title = Triggers
+triggers-add = Add
+triggers-hint = Scenes, scripts and buttons for the bar at the top.

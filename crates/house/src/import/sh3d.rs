@@ -475,6 +475,7 @@ fn from_home_xml_limited(text: &str, max_elements: usize) -> Result<Import, Impo
         units: Units::Metric,
         floors: b.floors,
         views: Vec::new(),
+        triggers: Vec::new(),
     };
     validate(&house).map_err(ImportError::Invalid)?;
     let mut report = b.report;

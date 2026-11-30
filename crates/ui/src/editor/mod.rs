@@ -1,6 +1,8 @@
 //! The house editor (P2.2): plan view, selection, undoable edits.
 
 pub mod floors;
+mod triggers;
+pub use triggers::trigger_candidates;
 pub mod gizmo;
 pub mod picker;
 pub mod room_form;
@@ -71,6 +73,8 @@ pub struct Editor {
     pub opening_form: Option<(floorlight_house::WallId, floorlight_house::Opening)>,
     /// The floors window is open.
     pub floors_open: bool,
+    /// The trigger bar window (P7.1.4).
+    pub triggers_open: bool,
     /// Name, elevation and height being edited per floor.
     pub floor_forms: std::collections::HashMap<FloorId, (String, f32, f32)>,
     /// A floor waiting for the delete confirmation.
@@ -138,6 +142,7 @@ impl Editor {
             drag: None,
             opening_form: None,
             floors_open: false,
+            triggers_open: false,
             floor_forms: std::collections::HashMap::new(),
             confirm_delete: None,
             object_drag: None,

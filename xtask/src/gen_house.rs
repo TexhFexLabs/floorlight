@@ -322,6 +322,7 @@ pub fn bench_house(seed: u64) -> House {
         units: Units::Metric,
         floors: vec![eg, og],
         views,
+        triggers: Vec::new(),
     }
 }
 

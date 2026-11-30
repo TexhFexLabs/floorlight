@@ -67,6 +67,8 @@ pub struct UiState {
     pub confirm: Option<floorlight_house::ObjectId>,
     /// The prompt was confirmed this frame.
     pub confirm_done: Option<floorlight_house::ObjectId>,
+    /// A trigger bar button was clicked this frame (P7.1.4).
+    pub trigger_request: Option<floorlight_protocol::EntityRef>,
     /// A floor chosen in the switcher this frame (`Some(None)` = all floors).
     pub floor_request: Option<Option<usize>>,
     /// Offer the PIN-protected touch editor (`--touch-editor`; native only).
@@ -149,6 +151,7 @@ impl UiState {
             blocked_hint: None,
             confirm: None,
             confirm_done: None,
+            trigger_request: None,
             floor_request: None,
             touch_editor: false,
             pin_entry: None,
@@ -923,6 +926,12 @@ impl Shell {
     ) {
         if let Some(out) = panel_out {
             self.apply_panel(out, now_ms);
+        }
+        if let Some(id) = self.ui.trigger_request.take()
+            && let Some(cmd) = crate::devices::trigger_command(&id)
+            && self.state.send_command(cmd, &self.client, now_ms)
+        {
+            self.request_redraw();
         }
         if let Some(object) = self.ui.confirm_done.take()
             && self.state.confirm_tap(&object, &self.client, now_ms)
@@ -2210,6 +2219,39 @@ fn wall_toggle(
 }
 
 /// The saved views of the house, top left; returns the one picked.
+/// The house's scenes, scripts and buttons as a row at the top (P7.1.4). Returns the one
+/// clicked this frame.
+fn trigger_bar(
+    ctx: &egui::Context,
+    chrome: &mut crate::chrome::Chrome,
+    app: &AppState,
+    house: &House,
+) -> Option<floorlight_protocol::EntityRef> {
+    if house.triggers.is_empty() {
+        return None;
+    }
+    let enabled = app.controls_enabled();
+    let mut clicked = None;
+    chrome.show(ctx, crate::chrome::Slot::TopCenter, "trigger-bar", |ui| {
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for e in &house.triggers {
+                    let id = e.to_ref();
+                    let name = app.replica.view(&id).map_or_else(
+                        || id.id.0.to_string(),
+                        |s| crate::panel::display_name(&id, s).to_owned(),
+                    );
+                    let b = egui::Button::new(name).min_size(egui::vec2(0.0, 40.0));
+                    if ui.add_enabled(enabled, b).clicked() {
+                        clicked = Some(id);
+                    }
+                }
+            });
+        });
+    });
+    clicked
+}
+
 fn views_menu(
     ctx: &egui::Context,
     chrome: &mut crate::chrome::Chrome,
@@ -2456,6 +2498,7 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor, hub: bool, pin: 
             ui.selectable_value(&mut e.tool, Tool::Window, i18n.t("editor-tool-window"));
             ui.selectable_value(&mut e.tool, Tool::Object, i18n.t("editor-tool-object"));
             ui.toggle_value(&mut e.floors_open, i18n.t("floors-title"));
+            ui.toggle_value(&mut e.triggers_open, i18n.t("triggers-title"));
             clicks.touch_pin = pin && ui.button(i18n.t("editor-touch-pin")).clicked();
             clicks.import = ui.button(i18n.t("import-button")).clicked();
             clicks.devices = hub && ui.button(i18n.t("devices-button")).clicked();
@@ -2702,6 +2745,7 @@ fn build_ui(
             e.show_station_form(root.ctx(), &ui.i18n, app.entities());
             e.show_opening_form(root.ctx(), &ui.i18n, house);
             e.show_floors(root.ctx(), &ui.i18n, house);
+            e.show_triggers(root.ctx(), &ui.i18n, house, app.entities().map(|(_, l)| l));
             e.show_library(root.ctx(), &ui.i18n);
             e.show_object_form(root.ctx(), &ui.i18n, house, app.replica.dashboards());
             e.show_picker(root.ctx(), &ui.i18n, app.entities(), app.entities_refused());
@@ -2719,7 +2763,8 @@ fn build_ui(
                 e.draw_plan(root, house, Vec2::new(vp.x, vp.y), background);
             }
         } else {
-            ui.dashboard.show_tab_bar(root.ctx(), &ui.i18n);
+            ui.dashboard
+                .show_tab_bar_in(root.ctx(), &mut ui.chrome, &ui.i18n);
             if ui.dashboard.is_open() {
                 ui.egui_free_rect = None;
                 let now_unix_s = (unix_ms > 0).then_some((unix_ms / 1_000) as i64);
@@ -2774,6 +2819,9 @@ fn build_ui(
                     );
                 }
                 ui.view_choice = views_menu(root.ctx(), &mut ui.chrome, &ui.i18n, house);
+                if let Some(t) = trigger_bar(root.ctx(), &mut ui.chrome, app, house) {
+                    ui.trigger_request = Some(t);
+                }
                 if viewer_import_allowed(ui.touch_editor) {
                     ui.chrome.show(
                         root.ctx(),

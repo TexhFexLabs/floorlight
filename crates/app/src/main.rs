@@ -284,6 +284,7 @@ fn run_client(
         units: Default::default(),
         floors: Vec::new(),
         views: Vec::new(),
+        triggers: Vec::new(),
     };
     let geometry = floorlight_house::build_geometry(&house)
         .map_err(|e| format!("cannot build house geometry: {e}"))?;

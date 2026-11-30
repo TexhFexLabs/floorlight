@@ -53,6 +53,7 @@ fn main() {
         units: Units::Metric,
         floors: Vec::new(),
         views: Vec::new(),
+        triggers: Vec::new(),
     };
     let note = Note {
         anchor: Vec3::new(1.0, 1.0, 1.2),

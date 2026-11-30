@@ -438,3 +438,7 @@ climate-mode-dry = Entfeuchten
 climate-mode-fan-only = Nur Lüfter
 lock-lock = Abschließen
 lock-unlock = Aufschließen
+trigger-run = Ausführen
+triggers-title = Auslöser
+triggers-add = Hinzufügen
+triggers-hint = Szenen, Skripte und Taster für die Leiste oben.

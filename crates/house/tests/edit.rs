@@ -232,3 +232,28 @@ fn views_save_delete_and_one_home_per_floor() {
     bad.views.push(View { home: true, ..v });
     assert!(matches!(validate(&bad), Err(HouseError::Invalid { .. })));
 }
+
+#[test]
+fn set_triggers_is_undoable() {
+    let mut house =
+        floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+            .unwrap();
+    assert!(house.triggers.is_empty(), "an old file has no triggers");
+    let mut stack = floorlight_house::edit::EditStack::new(10);
+    let t = vec![floorlight_house::Entity("scene.movie".into())];
+    stack
+        .apply(
+            &mut house,
+            floorlight_house::edit::EditCommand::SetTriggers {
+                triggers: t.clone(),
+            },
+        )
+        .unwrap();
+    assert_eq!(house.triggers, t);
+    stack.undo(&mut house);
+    assert!(house.triggers.is_empty());
+    assert!(
+        !floorlight_house::to_ron_string(&house).contains("triggers"),
+        "an empty list is not written"
+    );
+}

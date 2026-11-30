@@ -154,6 +154,10 @@ pub enum EditCommand {
         elevation: f32,
         height: f32,
     },
+    /// Replaces the trigger bar's entities (P7.1.4).
+    SetTriggers {
+        triggers: Vec<Entity>,
+    },
     /// Several edits as one undo step.
     Batch(Vec<EditCommand>),
 }
@@ -457,7 +461,8 @@ impl EditCommand {
             | Self::SetFloorLevels { .. }
             | Self::SaveView { .. }
             | Self::DeleteView { .. }
-            | Self::SetHomeView { .. } => true,
+            | Self::SetHomeView { .. }
+            | Self::SetTriggers { .. } => true,
             Self::Batch(cmds) => cmds.iter().any(Self::house_scope),
             _ => false,
         }
@@ -504,7 +509,8 @@ impl EditCommand {
             Self::AddFloor { .. }
             | Self::SaveView { .. }
             | Self::DeleteView { .. }
-            | Self::SetHomeView { .. } => {}
+            | Self::SetHomeView { .. }
+            | Self::SetTriggers { .. } => {}
             Self::Batch(cmds) => cmds.iter().for_each(|c| c.collect_floors(out)),
         }
     }
@@ -710,6 +716,7 @@ impl EditCommand {
                     }
                 }
             }
+            Self::SetTriggers { triggers } => house.triggers.clone_from(triggers),
             Self::SaveView { view } => match house.views.iter_mut().find(|v| v.name == view.name) {
                 Some(v) => {
                     *v = crate::model::View {
@@ -1067,6 +1074,7 @@ enum Snap {
     House {
         floors: Vec<Floor>,
         views: Vec<crate::model::View>,
+        triggers: Vec<Entity>,
     },
 }
 
@@ -1076,6 +1084,7 @@ impl Snap {
             Self::House {
                 floors: house.floors.clone(),
                 views: house.views.clone(),
+                triggers: house.triggers.clone(),
             }
         } else {
             Self::Floors(snapshot(house, ids)?)
@@ -1085,9 +1094,14 @@ impl Snap {
     fn restore(&self, house: &mut House) {
         match self {
             Self::Floors(f) => restore(house, f),
-            Self::House { floors, views } => {
+            Self::House {
+                floors,
+                views,
+                triggers,
+            } => {
                 house.floors.clone_from(floors);
                 house.views.clone_from(views);
+                house.triggers.clone_from(triggers);
             }
         }
     }

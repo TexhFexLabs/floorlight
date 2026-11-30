@@ -17,6 +17,7 @@ mod light;
 mod lock;
 pub mod media;
 mod switch;
+mod trigger;
 
 pub use climate::{Climate, climate_mode_command, climate_temperature_command};
 pub use contact::{Contact, OPENING_CLASSES};
@@ -26,6 +27,7 @@ pub use generic::{Generic, OnOff};
 pub use light::{Light, LightChange, LightControls, light_command, light_controls};
 pub use lock::{Lock, lock_command};
 pub use switch::Switch;
+pub use trigger::{TRIGGER_DOMAINS, Trigger, trigger_command};
 
 /// What a detail panel gets to draw.
 pub struct PanelCtx<'a> {
@@ -99,6 +101,7 @@ impl DeviceRegistry {
         reg.register(Box::new(Climate));
         reg.register(Box::new(Fan));
         reg.register(Box::new(Lock));
+        reg.register(Box::new(Trigger));
         reg.register(Box::new(OnOff));
         reg
     }

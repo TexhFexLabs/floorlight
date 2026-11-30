@@ -76,6 +76,9 @@ pub struct House {
     pub floors: Vec<Floor>,
     #[serde(default)]
     pub views: Vec<View>,
+    /// Scenes, scripts and buttons shown in the trigger bar (P7.1.4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<Entity>,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]

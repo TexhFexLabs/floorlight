@@ -160,3 +160,27 @@ fn lock_asks_and_toggles() {
     let rep = replica_with("lock.front", st("unavailable", &[]));
     assert!(lock.on_tap(&rep, &r("lock.front")).is_none());
 }
+
+#[test]
+fn trigger_services_by_domain() {
+    let reg = DeviceRegistry::builtin();
+    for (id, domain, svc) in [
+        ("scene.movie", "scene", "turn_on"),
+        ("script.goodnight", "script", "turn_on"),
+        ("button.doorbell_test", "button", "press"),
+        ("input_button.reset", "input_button", "press"),
+    ] {
+        let s = st("2026-11-30T10:00:00+00:00", &[]);
+        assert_eq!(kind_of(id, &s), "trigger", "{id}");
+        let rep = replica_with(id, s.clone());
+        let t = reg.by_id("trigger").unwrap();
+        assert!(!t.requires_confirmation(&s));
+        let c = t.on_tap(&rep, &r(id)).unwrap();
+        assert_eq!(service(&c), (domain, svc), "{id}");
+        assert_eq!(
+            optimistic_state(&c),
+            None,
+            "a trigger has no state to predict"
+        );
+    }
+}

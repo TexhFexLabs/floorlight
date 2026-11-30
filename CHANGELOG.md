@@ -223,6 +223,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Covers (`cover`): blinds and garage doors whose slab follows `current_position` (300 ms tween), open/stop/close and a position slider; garage doors and gates ask before a tap acts, with a new confirmation prompt for every kind that asks (P7.1.1).
 - Fans (`fan`): blades spin at `percentage` × 3 rev/s while on, paced at 30 FPS and only while visible; speed slider and preset modes. Thermostats (`climate`): tinted while heating or cooling, a tap opens the panel with current temperature, setpoint (−/+, slider) and HVAC modes. New presets `blind`, `garage_door`, `fan`, `lock`, `thermostat` (P7.1.2).
 - Locks (`lock`): a pin shows locked (green), unlocked (amber) or jammed (red); every tap asks first; the panel has Lock and Unlock (P7.1.3).
+- Scenes, scripts and buttons (`trigger` kind): a tap runs them (`turn_on` / `press`). The house's `triggers` list shows as a button bar at the top; the editor's Triggers window adds and removes them (P7.1.4).
 
 ### Fixed
 
@@ -321,6 +322,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Symbols (▶, ⚙, ☰, ⚠, …) render instead of empty boxes: egui's symbol fonts are enabled
   (`monochrome_emoji_fonts`), symbols no shipped font has are replaced, and a test checks
   every character the UI draws.
+- The "3D | Dashboard" tabs are placed through the chrome's top centre slot, so elements below them (the trigger bar) are no longer covered by an invisible tab area (P7.1.4).
 
 ### Changed
 
