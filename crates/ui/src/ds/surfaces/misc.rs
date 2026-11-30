@@ -46,7 +46,7 @@ impl<'a> Chip<'a> {
         );
         let g = ui.painter().layout_no_wrap(self.text.to_owned(), f, t.dim);
         let dot_w = if self.dot.is_some() { 14.0 } else { 0.0 };
-        let size = vec2(g.size().x + 20.0 + dot_w, 28.0);
+        let size = vec2(g.size().x + 20.0 + dot_w, 24.0);
         let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
         let p = ui.painter();
         p.rect_stroke(rect, 999.0, Stroke::new(1.0, t.line), StrokeKind::Inside);
@@ -76,8 +76,8 @@ impl<'a> Pill<'a> {
         let c = t.pill(self.color);
         let g =
             ui.painter()
-                .layout_no_wrap(self.text.to_owned(), font(Weight::Medium, 11.5), c.text);
-        let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 18.0, 22.0), Sense::hover());
+                .layout_no_wrap(self.text.to_owned(), font(Weight::Medium, 11.0), c.text);
+        let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 16.0, 20.0), Sense::hover());
         let p = ui.painter();
         p.rect_filled(rect, 999.0, c.fill);
         p.rect_stroke(rect, 999.0, Stroke::new(1.0, c.stroke), StrokeKind::Inside);

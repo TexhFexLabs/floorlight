@@ -136,13 +136,14 @@ impl Tokens {
             glow: c(p.glow),
             space: [4.0, 8.0, 12.0, 16.0, 20.0, 24.0, 28.0],
             size: TypeScale {
-                eyebrow: 11.0,
-                small: 12.0,
-                body: 13.5,
-                title: 15.0,
-                section: 22.0,
-                display_s: 28.0,
-                display_l: 36.0,
+                // owner, preview 1: about 7 % under the mockup's CSS sizes
+                eyebrow: 10.5,
+                small: 11.5,
+                body: 12.5,
+                title: 14.0,
+                section: 20.0,
+                display_s: 26.0,
+                display_l: 33.0,
             },
             radius: Radii {
                 chip: 6.0,

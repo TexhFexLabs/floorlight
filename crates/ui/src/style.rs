@@ -191,7 +191,7 @@ mod tests {
         apply(&ctx, &t, egui::Visuals::dark());
         let s = ctx.style_of(egui::Theme::Dark);
         assert_eq!(s.spacing.item_spacing, egui::vec2(8.0, 8.0));
-        assert_eq!(s.text_styles[&egui::TextStyle::Heading].size, 22.0);
+        assert_eq!(s.text_styles[&egui::TextStyle::Heading].size, 20.0);
         assert_eq!(tokens(&ctx), t);
     }
 }

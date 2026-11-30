@@ -211,7 +211,7 @@ fn touch_density_buttons_are_44() {
     assert!(i.width() >= 44.0 && i.height() >= 44.0, "{i:?}");
     let mut r = Rig::new(Density::Mouse);
     r.frame(|ui| b = Button::new("OK").size(ButtonSize::S).show(ui).rect);
-    assert_eq!(b.height(), 30.0);
+    assert_eq!(b.height(), 28.0);
 }
 
 /// P8.1.8: the dotted area fill is built once per data revision and size.
@@ -281,4 +281,36 @@ fn dirty_bar_returns_actions() {
     let mut clean = DirtyAction::Save;
     r.frame(|ui| clean = DirtyBar::new(false, "x", "y", "z").show(ui));
     assert_eq!(clean, DirtyAction::None, "nothing while clean");
+}
+
+/// Owner, preview 1: the last item of a segmented bar ran past the bar's edge (the heads
+/// were measured without their letter spacing).
+#[test]
+fn segmented_bar_fits_its_items() {
+    use floorlight_ui::ds::widgets::SegmentedBar;
+    let mut r = Rig::new(Density::Mouse);
+    let (mut items, mut bar) = (Rect::NOTHING, Rect::NOTHING);
+    let (mut a, mut b, mut c) = (0usize, 0usize, 0usize);
+    r.frame(|ui| {
+        let start = ui.next_widget_position();
+        items = SegmentedBar::new("fit")
+            .group(
+                "Theme",
+                &mut a,
+                &["Obsidian", "Papier", "Graphit Lime", "Terminal"],
+            )
+            .group("Motion", &mut b, &["Subtle", "Expressive", "Reduced"])
+            .group("Density", &mut c, &["Mouse", "Touch"])
+            .show(ui)
+            .rect;
+        bar = Rect::from_min_max(start, ui.min_rect().max);
+    });
+    assert!(
+        items.max.x <= bar.max.x - 2.0,
+        "items {items:?} inside bar {bar:?}"
+    );
+    assert!(
+        items.max.x >= bar.max.x - 6.0,
+        "no big empty tail: {items:?} {bar:?}"
+    );
 }

@@ -76,7 +76,7 @@ impl<'a> KpiTile<'a> {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.label(
                 egui::RichText::new(self.value)
-                    .font(font(Weight::Light, 30.0))
+                    .font(font(Weight::Light, 26.0))
                     .color(self.status.unwrap_or(t.text)),
             );
             ui.label(text::small(self.unit, t));

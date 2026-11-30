@@ -35,17 +35,17 @@ pub enum ButtonSize {
 impl ButtonSize {
     fn height(self) -> f32 {
         match self {
-            Self::S => 30.0,
-            Self::M => 36.0,
-            Self::L => 40.0,
+            Self::S => 28.0,
+            Self::M => 32.0,
+            Self::L => 36.0,
         }
     }
 
     fn pad(self) -> f32 {
         match self {
             Self::S => 10.0,
-            Self::M => 14.0,
-            Self::L => 18.0,
+            Self::M => 13.0,
+            Self::L => 16.0,
         }
     }
 }
@@ -102,7 +102,7 @@ impl<'a> Button<'a> {
         let t = crate::ds::tokens(ui.ctx());
         let enabled = ui.is_enabled();
         let text_size = if self.size == ButtonSize::S {
-            12.5
+            t.size.small
         } else {
             t.size.body
         };
@@ -225,7 +225,7 @@ impl<'a> IconButton<'a> {
 
     pub fn glass(mut self) -> Self {
         self.glass = true;
-        self.size = 40.0;
+        self.size = 36.0;
         self
     }
 
@@ -255,7 +255,7 @@ impl<'a> IconButton<'a> {
         });
         if ui.is_rect_visible(rect) {
             let hover = anim_bool(ui.ctx(), resp.id.with("hover"), resp.hovered(), Anim::Fast);
-            let radius = if self.size >= 40.0 {
+            let radius = if self.size >= 36.0 {
                 t.radius.input
             } else {
                 t.radius.button

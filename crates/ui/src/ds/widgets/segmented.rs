@@ -7,10 +7,48 @@ use super::{fade, galley};
 use crate::ds::motion::{Anim, anim};
 use crate::ds::text::{Weight, font};
 
-const ITEM_H: f32 = 30.0;
-const ITEM_PAD: f32 = 12.0;
-const GAP: f32 = 4.0;
-const INSET: f32 = 4.0;
+const ITEM_H: f32 = 28.0;
+const ITEM_PAD: f32 = 11.0;
+const GAP: f32 = 2.0;
+const INSET: f32 = 3.0;
+/// Item label size.
+const ITEM_TEXT: f32 = 12.0;
+/// The separator between groups: margin, hairline, margin.
+const SEP_MARGIN: f32 = 10.0;
+/// Space before and after a group's eyebrow head.
+const HEAD_LEAD: f32 = 8.0;
+const HEAD_GAP: f32 = 10.0;
+const HEAD_TEXT: f32 = 10.0;
+
+/// The eyebrow head, laid out once for measuring and painting alike (owner preview 1:
+/// the bar used to measure it without its letter spacing and overflowed).
+fn head_galley(ui: &Ui, head: &str, color: egui::Color32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        &head.to_uppercase(),
+        0.0,
+        egui::TextFormat {
+            font_id: font(Weight::Medium, HEAD_TEXT),
+            color,
+            extra_letter_spacing: 0.12 * HEAD_TEXT,
+            ..Default::default()
+        },
+    );
+    ui.fonts_mut(|f| f.layout_job(job))
+}
+
+/// The width of one item.
+fn item_w(ui: &Ui, label: &str, h: f32) -> f32 {
+    (galley(
+        ui,
+        label,
+        font(Weight::Regular, ITEM_TEXT),
+        egui::Color32::PLACEHOLDER,
+    )
+    .size()
+    .x + ITEM_PAD * 2.0)
+        .max(h)
+}
 
 /// Draws one group's items from `x`, returns (new selection index if clicked, end x,
 /// pill rect of the selection).
@@ -25,13 +63,13 @@ fn items(
 ) -> (Option<usize>, f32, Option<Rect>, Response) {
     let t = crate::ds::tokens(ui.ctx());
     let enabled = ui.is_enabled();
-    let f = font(Weight::Regular, 12.5);
+    let f = font(Weight::Regular, ITEM_TEXT);
     let mut clicked = None;
     let mut pill = None;
     let mut group: Option<Response> = None;
     for (i, label) in labels.iter().enumerate() {
         let g = galley(ui, label, f.clone(), t.text);
-        let w = (g.size().x + ITEM_PAD * 2.0).max(h);
+        let w = item_w(ui, label, h);
         let rect = Rect::from_min_size(pos2(x, y), vec2(w, h));
         let r = ui.interact(rect, id.with(i), Sense::click());
         r.widget_info(|| {
@@ -192,68 +230,47 @@ impl<'a> SegmentedBar<'a> {
     fn paint(&mut self, ui: &mut Ui) -> (Response, Option<(usize, usize)>) {
         let t = crate::ds::tokens(ui.ctx());
         let h = t.touch(ITEM_H);
-        let eyebrow = font(Weight::Medium, 10.5);
-        // measure
+        // measure exactly what is painted below
         let mut w = INSET;
         for (gi, g) in self.groups.iter().enumerate() {
             if gi > 0 {
-                w += 13.0;
+                w += SEP_MARGIN * 2.0 + 1.0;
             }
             if let Some(head) = g.head {
-                w += galley(ui, &head.to_uppercase(), eyebrow.clone(), t.faint)
-                    .size()
-                    .x
-                    + 10.0;
+                w += HEAD_LEAD + head_galley(ui, head, t.faint).size().x + HEAD_GAP;
             }
             for l in &g.labels {
-                w += (galley(ui, l, font(Weight::Regular, 12.5), t.text).size().x + ITEM_PAD * 2.0)
-                    .max(h)
-                    + GAP;
+                w += item_w(ui, l, h) + GAP;
             }
             w -= GAP;
         }
         w += INSET;
         let (outer, _) = ui.allocate_exact_size(vec2(w, h + INSET * 2.0), Sense::hover());
         let p = ui.painter().clone();
-        p.rect_filled(outer, 12.0, t.glass);
-        p.rect_stroke(outer, 12.0, Stroke::new(1.0, t.line2), StrokeKind::Inside);
+        let r = t.radius.button + INSET;
+        p.rect_filled(outer, r, t.glass);
+        p.rect_stroke(outer, r, Stroke::new(1.0, t.line2), StrokeKind::Inside);
         let mut x = outer.min.x + INSET;
         let y = outer.min.y + INSET;
         let mut clicked = None;
         let mut resp: Option<Response> = None;
         for (gi, g) in self.groups.iter().enumerate() {
             if gi > 0 {
+                let sx = x + SEP_MARGIN + 0.5;
                 p.line_segment(
-                    [
-                        pos2(x + 6.0, y + h / 2.0 - 10.0),
-                        pos2(x + 6.0, y + h / 2.0 + 10.0),
-                    ],
+                    [pos2(sx, y + h / 2.0 - 8.0), pos2(sx, y + h / 2.0 + 8.0)],
                     Stroke::new(1.0, t.line2),
                 );
-                x += 13.0;
+                x += SEP_MARGIN * 2.0 + 1.0;
             }
             if let Some(head) = g.head {
-                let job = {
-                    let mut job = egui::text::LayoutJob::default();
-                    job.append(
-                        &head.to_uppercase(),
-                        0.0,
-                        egui::TextFormat {
-                            font_id: eyebrow.clone(),
-                            color: t.faint,
-                            extra_letter_spacing: 0.12 * 10.5,
-                            ..Default::default()
-                        },
-                    );
-                    job
-                };
-                let gal = ui.fonts_mut(|f| f.layout_job(job));
+                let gal = head_galley(ui, head, t.faint);
                 p.galley(
-                    pos2(x + 4.0, y + h / 2.0 - gal.size().y / 2.0),
+                    pos2(x + HEAD_LEAD, y + h / 2.0 - gal.size().y / 2.0),
                     gal.clone(),
                     t.faint,
                 );
-                x += gal.size().x + 10.0;
+                x += HEAD_LEAD + gal.size().x + HEAD_GAP;
             }
             let pill_slot = p.add(egui::Shape::Noop);
             let gid = self.id.with(gi);
@@ -263,9 +280,7 @@ impl<'a> SegmentedBar<'a> {
                 let mut xx = x;
                 let mut out = None;
                 for (k, l) in g.labels.iter().enumerate() {
-                    let ww = (galley(ui, l, font(Weight::Regular, 12.5), t.text).size().x
-                        + ITEM_PAD * 2.0)
-                        .max(h);
+                    let ww = item_w(ui, l, h);
                     if k == i {
                         out = Some(Rect::from_min_size(pos2(xx, y), vec2(ww, h)));
                     }

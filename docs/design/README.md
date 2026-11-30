@@ -92,7 +92,7 @@ Colour mixing uses **OKLab** (`ds::color::mix_oklab`). It matches the mockup's `
 
 | Token | Value |
 |---|---|
-| Type scale (logical px) | eyebrow 11 (uppercase, +0.16 em tracking) · small 12 · body 13.5 · title 15 · section 22 · display 28 / 36 (Light 300) |
+| Type scale (logical px) | eyebrow 10.5 (uppercase, +0.16 em tracking) · small 11.5 · body 12.5 · title 14 · section 20 · display 26 / 33 (Light 300). About 7 % under the mockup's CSS sizes (owner, preview 1) |
 | Radii | 6 (chips), 8 (buttons), 10 (inputs, tool buttons), 14 (sections, cards), 16 (panels), 18 (large cards), 999 (pills) |
 | Spacing | 4 · 8 · 12 · 16 · 20 · 24 · 28 |
 | Hairline | 1 px `line`; card border 1 px `line`; floating surfaces 1 px `line2` |
@@ -330,3 +330,4 @@ Each 👁 preview appends the date, what was shown, the owner's answers and the 
 
 | Preview | Date | Owner feedback | Changes |
 |---|---|---|---|
+| 1 – foundation (P8.1.10) | 2026-11-30 | Gallery (`--gallery`, `?gallery=1`), demo and the real house via the ZimaBoard hub. **Overall:** looks good, but boxes and text a bit smaller and cleaner spacing, "not so squeezed", e.g. the segmented bar (its last item ran past the edge). **Icons:** keep Lucide at 1.6–1.8. **Accent:** white pill with dark text as in the mockup. **Web:** asked for a pairing code (given); the browser pairing page must be redesigned too (planned in P8.6.5). | Segmented bar measures exactly what it paints (heads with letter spacing), more room around separators and heads, test `segmented_bar_fits_its_items`. Type scale ~7 % smaller (body 12.5, small 11.5, title 14, section 20, display 26/33); buttons 28/32/36, glass tool buttons 36, switch 40×22, fields 34, stepper 30, code boxes 40×48, chips 24, pills 20, KPI value 26. Touch density still ≥ 44. Deploy doc: stop the hub before copying its binary. |

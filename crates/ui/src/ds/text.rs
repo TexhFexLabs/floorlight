@@ -211,6 +211,6 @@ mod tests {
         let t = Tokens::fallback();
         let job = eyebrow("Erdgeschoss · 5 Räume", &t);
         assert_eq!(job.text, "ERDGESCHOSS · 5 RÄUME");
-        assert!((job.sections[0].format.extra_letter_spacing - 0.16 * 11.0).abs() < 1e-4);
+        assert!((job.sections[0].format.extra_letter_spacing - 0.16 * t.size.eyebrow).abs() < 1e-4);
     }
 }

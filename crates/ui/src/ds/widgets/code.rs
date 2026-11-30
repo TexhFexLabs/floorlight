@@ -22,7 +22,7 @@ impl<'a> CodeInput<'a> {
 
     pub fn show(self, ui: &mut Ui) -> Response {
         let t = crate::ds::tokens(ui.ctx());
-        let (bw, bh, gap) = (44.0, t.touch(52.0), 8.0);
+        let (bw, bh, gap) = (40.0, t.touch(48.0), 8.0);
         let total = vec2(DIGITS as f32 * bw + (DIGITS as f32 - 1.0) * gap, bh);
         let (rect, _) = ui.allocate_exact_size(total, egui::Sense::hover());
         let before = self.code.clone();
@@ -60,7 +60,7 @@ impl<'a> CodeInput<'a> {
                 StrokeKind::Inside,
             );
             if let Some(c) = self.code.chars().nth(i) {
-                let g = galley(ui, &c.to_string(), font(Weight::Mono, 22.0), t.text);
+                let g = galley(ui, &c.to_string(), font(Weight::Mono, 20.0), t.text);
                 p.galley(r.center() - g.size() / 2.0, g, t.text);
             }
         }

@@ -55,9 +55,9 @@ impl<'a> TextField<'a> {
     pub fn show(self, ui: &mut Ui) -> Response {
         let t = crate::ds::tokens(ui.ctx());
         let w = self.width.unwrap_or_else(|| ui.available_width());
-        // one text row inside, padded to 38 px (44 at Touch)
+        // one text row inside, padded to 34 px (44 at Touch)
         let row = (t.size.body * 1.4).round();
-        let pad = egui::Margin::symmetric(12, ((t.touch(38.0) - row) / 2.0).max(2.0) as i8);
+        let pad = egui::Margin::symmetric(11, ((t.touch(34.0) - row) / 2.0).max(2.0) as i8);
         let focused = self.id.is_some_and(|id| ui.memory(|m| m.has_focus(id)));
         let border = if focused { t.accent } else { t.line2 };
         let weight = if self.mono {

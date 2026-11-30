@@ -18,7 +18,7 @@ impl<'a> Switch<'a> {
     pub fn show(self, ui: &mut Ui) -> Response {
         let t = crate::ds::tokens(ui.ctx());
         let enabled = ui.is_enabled();
-        let hit = vec2(44.0, t.touch(24.0));
+        let hit = vec2(40.0, t.touch(22.0));
         let (rect, mut resp) = ui.allocate_exact_size(hit, Sense::click());
         if resp.clicked() {
             *self.on = !*self.on;
@@ -28,14 +28,14 @@ impl<'a> Switch<'a> {
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, on, ""));
         if ui.is_rect_visible(rect) {
             let k = anim_bool(ui.ctx(), resp.id.with("knob"), on, Anim::Std);
-            let track = egui::Rect::from_center_size(rect.center(), vec2(44.0, 24.0));
+            let track = egui::Rect::from_center_size(rect.center(), vec2(40.0, 22.0));
             let bg = mix_oklab(t.line2, t.accent, k);
             let knob = mix_oklab(t.dim, t.on_accent, k);
             let p = ui.painter();
-            p.rect_filled(track, 12.0, fade(bg, enabled));
-            let x = track.min.x + 12.0 + 20.0 * k;
-            p.circle_filled(pos2(x, track.center().y), 10.0, fade(knob, enabled));
-            focus_ring(ui, &resp, track, 12.0, &t);
+            p.rect_filled(track, 11.0, fade(bg, enabled));
+            let x = track.min.x + 11.0 + 18.0 * k;
+            p.circle_filled(pos2(x, track.center().y), 9.0, fade(knob, enabled));
+            focus_ring(ui, &resp, track, 11.0, &t);
         }
         resp
     }

@@ -33,8 +33,8 @@ impl<'a> Stepper<'a> {
     pub fn show(self, ui: &mut Ui) -> Response {
         let t = crate::ds::tokens(ui.ctx());
         let enabled = ui.is_enabled();
-        let h = t.touch(34.0);
-        let bw = t.touch(36.0);
+        let h = t.touch(30.0);
+        let bw = t.touch(32.0);
         let text = (self.fmt)(*self.value);
         let g = galley(ui, &text, font(Weight::Mono, t.size.body), t.text);
         let mid = g.size().x.max(48.0) + 16.0;

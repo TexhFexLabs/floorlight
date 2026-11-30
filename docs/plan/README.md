@@ -256,7 +256,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.1.7 | Input components | L |  |
 | ☑ | P8.1.8 | Surface and data components | L |  |
 | ☑ | P8.1.9 | Component gallery | S |  |
-| ☐ | P8.1.10 | Preview 1: foundation | S | 👁 |
+| ☑ | P8.1.10 | Preview 1: foundation | S | 👁 |
 | ☐ | P8.2.1 | Scene cache | M | 🧪 |
 | ☐ | P8.2.2 | Backdrop blur | M | 🧪 |
 | ☐ | P8.2.3 | Scene look v2 | M |  |

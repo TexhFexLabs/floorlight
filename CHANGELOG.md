@@ -49,6 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Component gallery: `floorlight --gallery` (runs on the demo) and `?gallery=1` in the web
   client show every component, the six themes, motion and density switches, the three
   breakpoint frames and the icon set (P8.1.9).
+- Preview 1 feedback: type scale and control sizes about 7 % smaller, cleaner spacing in
+  the segmented bar, which no longer overflows (P8.1.10).
 
 ### Added
 
