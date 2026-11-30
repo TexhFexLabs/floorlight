@@ -219,6 +219,17 @@ pub trait Host {
         Ok(())
     }
 
+    /// Sets the screen's power in kiosk mode (P6.3.2). `true`: the host did it (a
+    /// backlight); `false`: the shell dims with a black overlay instead.
+    fn set_power(&mut self, _power: crate::kiosk::Power, _dim_level: f32) -> bool {
+        false
+    }
+
+    /// Milliseconds after local midnight (the kiosk's night window). Default: UTC.
+    fn local_day_ms(&self) -> u64 {
+        self.unix_ms() % 86_400_000
+    }
+
     /// Opens a file picker; the result arrives through [`Host::take_file`].
     fn pick_file(&mut self, _purpose: FilePurpose) {}
 

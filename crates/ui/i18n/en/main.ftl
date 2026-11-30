@@ -359,3 +359,6 @@ ha-login-failed-expired = Signed out of Home Assistant. Sign in again.
 ha-login-failed-no-login = No sign-in is waiting for a code.
 settings-keyring = Secrets
 settings-keyring-hint = Keep the Home Assistant token in the system keychain
+# on-screen keyboard (P6.3.1)
+osk-space = space
+osk-close = Close the keyboard

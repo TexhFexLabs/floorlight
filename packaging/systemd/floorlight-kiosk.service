@@ -1,0 +1,25 @@
+# floorlight as a wall kiosk under cage (a Wayland kiosk compositor), see
+# docs/guide/kiosk.md. Install to /etc/systemd/system/, then:
+#   sudo systemctl enable --now floorlight-kiosk.service
+[Unit]
+Description=floorlight kiosk
+After=systemd-user-sessions.service network-online.target
+Wants=network-online.target
+Conflicts=getty@tty1.service
+
+[Service]
+User=floorlight
+PAMName=login
+TTYPath=/dev/tty1
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+Environment=XDG_SESSION_TYPE=wayland
+ExecStart=/usr/bin/cage -s -- /usr/local/bin/floorlight --kiosk
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical.target

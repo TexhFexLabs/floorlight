@@ -115,6 +115,14 @@ pub struct UiState {
     pub settings_request: Option<crate::panels::settings::Tab>,
     /// What the host said about this process (first frame on).
     pub process: crate::app::settings::ProcessInfo,
+    /// The kiosk's software dimming (P6.3.2): a black overlay of this opacity; 0: none.
+    pub dim_alpha: f32,
+    /// The on-screen keyboard (P6.3.1).
+    pub osk: crate::osk::Osk,
+    /// This device's keyboard preference (from its settings).
+    pub osk_mode: crate::app::settings::OskMode,
+    /// The last pointer input was a touch (D9).
+    pub last_touch: bool,
     /// The object list on the left (P5.F.5).
     pub objects: crate::lists::ObjectList,
     /// What the object list asked for this frame.
@@ -161,6 +169,10 @@ impl UiState {
             hud: DebugHud::default(),
             chrome: crate::chrome::Chrome::default(),
             objects: crate::lists::ObjectList::default(),
+            dim_alpha: 0.0,
+            osk: Default::default(),
+            osk_mode: Default::default(),
+            last_touch: false,
             settings: Default::default(),
             settings_action: None,
             settings_request: None,
@@ -274,6 +286,15 @@ pub struct Shell {
         floorlight_protocol::EntityRef,
         Option<crate::overlay::format::ValueKind>,
     )>,
+    /// Kiosk idle and night timers (P6.3.2); created on the first input or timer.
+    idle: Option<crate::kiosk::IdleMachine>,
+    idle_effects: Vec<crate::kiosk::KioskEffect>,
+    /// The rest of a press that only woke the screen is dropped.
+    swallow_press: bool,
+    /// The power changed: one frame must show it even while the screen is off.
+    power_frame: bool,
+    /// The device's start view (its settings), for the kiosk's return home.
+    default_view: Option<String>,
     /// A picked bundle waiting for "Apply" (P6.1.2).
     pending_bundle: Option<Vec<u8>>,
     /// The object whose panel asked for history last (P5.F.2).
@@ -332,6 +353,11 @@ impl Shell {
             route: PointerRoute::default(),
             history_panel: None,
             pending_bundle: None,
+            idle: None,
+            idle_effects: Vec::new(),
+            swallow_press: false,
+            power_frame: false,
+            default_view: None,
             climate_kinds: Vec::new(),
             palette: Palette::blueprint_dark_placeholder(),
             overlays: OverlaySet::default(),
@@ -453,8 +479,76 @@ impl Shell {
 
     /// Asks the host for a frame if one is wanted and can be drawn.
     fn flush(&mut self, host: &mut dyn Host) {
+        // a dark kiosk screen draws nothing for live updates; the wake draws the current
+        // state in its first frame (P6.3.2)
+        let off = self
+            .idle
+            .as_ref()
+            .is_some_and(|m| m.power() == crate::kiosk::Power::Off);
+        if off && !std::mem::take(&mut self.power_frame) {
+            return;
+        }
         if std::mem::take(&mut self.redraw) && !self.suspended {
             host.request_redraw();
+        }
+    }
+
+    /// The kiosk's idle machine, created with this device's settings on first use.
+    fn idle_machine(
+        &mut self,
+        now_ms: u64,
+        host: &mut dyn Host,
+    ) -> Option<&mut crate::kiosk::IdleMachine> {
+        if !self.ui.kiosk {
+            return None;
+        }
+        if self.idle.is_none() {
+            let d = host.device_settings();
+            self.default_view = d.default_view.clone();
+            self.idle = Some(crate::kiosk::IdleMachine::new(
+                d.kiosk,
+                now_ms,
+                host.local_day_ms(),
+            ));
+        }
+        self.idle.as_mut()
+    }
+
+    /// Carries out the kiosk's effects: home view, power.
+    fn apply_idle_effects(&mut self, host: &mut dyn Host) {
+        use crate::kiosk::{KioskEffect, Power};
+        let level = self.idle.as_ref().map_or(0.2, |m| m.settings().dim_level);
+        for e in std::mem::take(&mut self.idle_effects) {
+            match e {
+                KioskEffect::GoHome => {
+                    self.ui.panel = None;
+                    self.ui.settings.open = false;
+                    self.ui.objects.open = false;
+                    let house = &self.scene.house;
+                    let pose = self
+                        .default_view
+                        .as_deref()
+                        .and_then(|n| house.views.iter().find(|v| v.name == n))
+                        .map(super::state::view_pose)
+                        .or_else(|| {
+                            super::state::home_pose(house, self.state.active_floor().unwrap_or(0))
+                        });
+                    if let Some(p) = pose {
+                        self.state.camera.animate_to(p);
+                    }
+                    self.request_redraw();
+                }
+                KioskEffect::SetPower(p) => {
+                    let by_host = host.set_power(p, level);
+                    self.ui.dim_alpha = match (by_host, p) {
+                        (true, _) | (false, Power::Active) => 0.0,
+                        (false, Power::Dim) => 1.0 - level,
+                        (false, Power::Off) => 1.0,
+                    };
+                    self.power_frame = true;
+                    self.request_redraw();
+                }
+            }
         }
     }
 
@@ -677,6 +771,10 @@ impl Shell {
     /// The CPU half of a frame before the GPU and egui run: heatmap, theme, state, views
     /// and overlay layout.
     fn prepare_frame(&mut self, now_ms: u64, dt_ms: f32, host: &mut dyn Host) -> FramePrep {
+        if self.prefs.is_none() {
+            // the first frame: this device's keyboard preference too (P6.3.1)
+            self.ui.osk_mode = host.device_settings().osk;
+        }
         let prefs = *self.prefs.get_or_insert_with(|| host.prefs());
         // the heatmap follows the preference; its rooms follow their sensors (never per
         // frame: only when a bound value changed)
@@ -981,6 +1079,7 @@ impl Shell {
                                 self.ui.i18n = crate::I18n::new(&lang);
                             }
                             self.prefs = Some(s.prefs);
+                            self.ui.osk_mode = s.osk;
                             self.ui.settings.saved(s);
                         }
                         Err(e) => {
@@ -1222,6 +1321,17 @@ impl Shell {
         now_ms: u64,
         host: &mut dyn Host,
     ) -> bool {
+        let day = host.local_day_ms();
+        let mut fx = std::mem::take(&mut self.idle_effects);
+        let woke = self
+            .idle_machine(now_ms, host)
+            .is_some_and(|m| m.on_input(now_ms, day, &mut fx));
+        self.idle_effects = fx;
+        if woke {
+            self.apply_idle_effects(host);
+            self.flush(host);
+            return true;
+        }
         let used = if key == Key::F3 && !repeat {
             self.ui.hud.visible = !self.ui.hud.visible;
             true
@@ -1773,6 +1883,28 @@ impl Shell {
 
     /// A pointer event (mouse, touch, wheel) in logical pixels.
     pub fn pointer(&mut self, ev: PointerEvent, now_ms: u64, host: &mut dyn Host) {
+        if let PointerEvent::Down { button, .. } = ev {
+            self.ui.last_touch = button == crate::PointerButton::Touch;
+        }
+        // kiosk: input resets the idle timers; the press that wakes the screen is dropped
+        let day = host.local_day_ms();
+        let mut fx = std::mem::take(&mut self.idle_effects);
+        let woke = self
+            .idle_machine(now_ms, host)
+            .is_some_and(|m| m.on_input(now_ms, day, &mut fx));
+        self.idle_effects = fx;
+        if woke {
+            self.apply_idle_effects(host);
+            self.swallow_press = matches!(ev, PointerEvent::Down { .. });
+            self.flush(host);
+            return;
+        }
+        if self.swallow_press {
+            if matches!(ev, PointerEvent::Up { .. } | PointerEvent::Cancel { .. }) {
+                self.swallow_press = false;
+            }
+            return;
+        }
         self.check_touch_lock(now_ms);
         self.touch_lock.on_input(now_ms);
         self.gesture_buf.clear();
@@ -1870,6 +2002,15 @@ impl Shell {
     /// The time from [`Shell::next_wake_ms`] was reached: long-press polls, the touch
     /// lock, egui's repaint and command timeouts.
     pub fn timer(&mut self, now_ms: u64, host: &mut dyn Host) {
+        let day = host.local_day_ms();
+        let mut fx = std::mem::take(&mut self.idle_effects);
+        if let Some(m) = self.idle_machine(now_ms, host)
+            && m.next_deadline_ms().is_some_and(|d| d <= now_ms)
+        {
+            m.tick(now_ms, day, &mut fx);
+        }
+        self.idle_effects = fx;
+        self.apply_idle_effects(host);
         // the touch editor locks itself after 2 minutes without input
         self.check_touch_lock(now_ms);
         self.gesture_buf.clear();
@@ -1908,6 +2049,9 @@ impl Shell {
             self.state.replica.next_deadline_ms(),
             self.egui_repaint_at,
             self.state.next_wake_ms(),
+            self.idle
+                .as_ref()
+                .and_then(crate::kiosk::IdleMachine::next_deadline_ms),
         ])
     }
 }
@@ -2310,7 +2454,10 @@ fn build_ui(
         artwork,
         heat_sources,
     } = frame;
+    let mut raw = raw;
+    ui.osk.inject(&mut raw);
     let mut full = ctx.run_ui(raw, |root| {
+        ui.osk.begin_frame(root.ctx());
         // behind everything else (Order::Background), after the 3D pass
         if let Some(set) = overlays {
             let mut octx = OverlayCtx {
@@ -2394,6 +2541,15 @@ fn build_ui(
                 connection == ConnectionState::Connected,
             ));
         }
+        // the on-screen keyboard is a panel too (P6.3.1)
+        let want_osk = crate::osk::Osk::wanted(
+            ui.osk_mode,
+            ui.kiosk,
+            ui.touch_editor,
+            ui.last_touch,
+            ui.osk.target().is_some(),
+        );
+        ui.osk.show(root, &ui.i18n, want_osk);
         // the object list (viewer only; P5.F.5)
         if editor.is_none()
             && !ui.dashboard.is_open()
@@ -2636,6 +2792,20 @@ fn build_ui(
             gpu_bytes,
         );
         ui.chrome = chrome;
+        ui.osk.end_frame(root.ctx());
+        // kiosk software dimming (P6.3.2)
+        if ui.dim_alpha > 0.0 {
+            let rect = root.ctx().content_rect();
+            egui::Area::new(egui::Id::unique("kiosk-dim"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(rect.min)
+                .interactable(false)
+                .show(root.ctx(), |area| {
+                    let a = (ui.dim_alpha.clamp(0.0, 1.0) * 255.0) as u8;
+                    area.painter()
+                        .rect_filled(rect, 0.0, egui::Color32::from_black_alpha(a));
+                });
+        }
     });
     host.egui_output(std::mem::take(&mut full.platform_output));
     (full, panel_out)

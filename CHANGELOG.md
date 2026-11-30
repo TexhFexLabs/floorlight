@@ -201,6 +201,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the access token renews itself; a revoked login asks to sign in again (P6.2.1).
   Optional `keyring` feature: the HA secrets in the macOS Keychain, falling back to the file
   (P6.2.2).
+- Phase 6, kiosk (WP6.3): an on-screen keyboard (QWERTZ/QWERTY, symbols for URLs) for
+  kiosk and touch (P6.3.1); `--kiosk` fullscreen with cursor hiding, return home after
+  2 min, dim after 5 min, screen off in the night window, wake by touch without switching,
+  sysfs backlight or overlay dimming, `docs/guide/kiosk.md`, a cage systemd unit and a udev
+  rule (P6.3.2).
 
 ### Fixed
 

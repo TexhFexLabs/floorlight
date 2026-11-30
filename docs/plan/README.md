@@ -51,6 +51,8 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P5.2.2 | WP5.2 PR | Sun and shadow optics on the Mac with your real house and HA location: sun patch strength behind windows (it is faint on the dark floor), night ambient (flat 0.45), look at three times of day; snapshots in the PR | 2026-11-29 |
 | P5.1.1 | WP5.1 PR | Lamp glow optics on the Mac against the real HA (lamps on, Blueprint dark): billboard size/strength, floor decal radius, spot cone visibility, LED line glow; snapshots in the PR. `orbit-lit` ZimaBoard number from the bench job | 2026-11-29 |
 | P6.1.1 | WP6.1 PR | Settings window (⚙ top right, editor bar buttons): usability on the Mac and the iPhone; role and hub status as a client (`--role client --connect server212:7420`), version line, language switch (live), theme import, startup role + restart; what is missing or confusing? | 2026-11-29 |
+| P6.3.1 | WP6.3 PR | On-screen keyboard with the mouse: `cargo run -p floorlight-app -- --kiosk`, ⚙ → a text field (kiosk night, hub address): keys, shift, ?123, ⌫, ⏎, ✕; size at 800×480; later on touch hardware | 2026-11-30 |
+| P6.3.2 | WP6.3 PR | Kiosk on the ZimaBoard with a monitor under cage (`docs/guide/kiosk.md`): home after 2 min, dim after 5 min, night off, touch/mouse wakes without switching; cursor hides after 3 s; which dimming the log reports | 2026-11-30 |
 
 ## Owner checkpoints (when you are needed)
 
@@ -188,8 +190,8 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P6.1.3 | Backup rotation and restore | S |  |
 | ☑ | P6.2.1 | HA login flow | M |  |
 | ☑ | P6.2.2 | Optional keyring | S |  |
-| ☐ | P6.3.1 | On-screen keyboard | M | 👤 |
-| ☐ | P6.3.2 | Kiosk mode and power behaviour | M | 👤 🧪 |
+| ☑ | P6.3.1 | On-screen keyboard | M | 👤 |
+| ☑ | P6.3.2 | Kiosk mode and power behaviour | M | 👤 🧪 |
 | ☐ | P6.4.1 | Complete German and English | M | 👤 |
 | ☐ | P6.6.1 | Design system and panels | M | 👤 |
 | ☐ | P6.6.2 | Object and device lists | M | 👤 |
