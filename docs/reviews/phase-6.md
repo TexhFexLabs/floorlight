@@ -147,6 +147,6 @@ Fixed on `wp/6.R-review-fixes` (2026-11-30), each with a test written first.
 | M4 | open | harmless; the 30 s retry stays |
 | M5 | fixed | `restart_args` keeps `--role`/`--connect` when no role is stored |
 | M6 | fixed | bundle themes go through `themes::check_theme` before any write |
-| M7 | decided | owner accepted (2026-11-30): ADR 0039 supersedes the keyring clauses of SPEC §12/§14 |
+| M7 | decided | owner accepted (2026-11-30): ADR 0039 supersedes the keyring clauses of SPEC §10/§14 |
 | M8 | fixed | doc comments of `HaLoginState` and `DeviceInfo` |
 | M9 | fixed | `bb33a34`: the picker closure is handed to JS (`into_js_value`) |

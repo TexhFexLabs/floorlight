@@ -44,4 +44,4 @@ Markers: **[U]** Owner · **[C]** Claude (lead dev, open to objection) · **[P]*
 | 0036 | [Scope of the per-frame allocation rule](0036-allocation-rule-scope.md) | Claude | Accepted under delegation; refines SPEC §8.3 |
 | 0037 | [Certificate pinning at pairing](0037-certificate-pinning-at-pairing.md) | Owner (option A); Claude (mechanism) | Accepted; supersedes the pinning sentence of 0009 and 0033 |
 | 0038 | [History cap](0038-history-cap.md) | Owner (option A); Claude (numbers) | Accepted; supersedes the ~3 MB cap of 0023 and SPEC §11 |
-| 0039 | [System keyring scope](0039-system-keyring-scope.md) | Owner (option a); Claude (mechanism) | Accepted; supersedes the keyring clauses of SPEC §12 and §14 |
+| 0039 | [System keyring scope](0039-system-keyring-scope.md) | Owner (option a); Claude (mechanism) | Accepted; supersedes the keyring clauses of SPEC §10 and §14 |
