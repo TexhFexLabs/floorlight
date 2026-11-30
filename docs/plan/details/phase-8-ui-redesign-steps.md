@@ -64,6 +64,7 @@
 | D22 | Device name | `DeviceSettings.device_name: Option<String>`. `None` means the hostname: the app reads `/etc/hostname` on Linux and `scutil --get ComputerName` on macOS at startup, falling back to "floorlight"; the web client uses its pairing name. Clients show the hub's `DeviceInfo.name` from `Welcome` | No new crate |
 | D23 | Phone safe area | The web host reads `env(safe-area-inset-*)` through a CSS variable on `<body>` (`getComputedStyle`) on resize and passes `Insets` to `Shell::set_insets` | Notch-safe on the iPhone |
 | D24 | `ui-anim` bench | 10 s: the pointer sweeps across the tool column at 60 Hz and the detail panel opens and closes every 1 s; records frame times and asserts `scene_renders == 1` | The budget of ADR 0042 |
+| D25 | Overlay fade distance (preview 2) | `OVERLAY_MAX_DIST_M` 30 → 50 m (fade 30–50 m); the demo's home views move to pitch 55°, 25 m | The owner asked for the mockup's whole-house view; at 25 m the old fade dimmed most callouts. Fully zoomed out (≈ 49 m) they mostly fade out |
 
 ## Tasks
 

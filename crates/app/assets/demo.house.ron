@@ -188,7 +188,7 @@ House(
         ),
     ],
     views: [
-        View(name: "Übersicht", floor: "eg", target: (6.0, 4.5, 0.0), yaw: 135.0, pitch: 42.0, dist: 19.0, home: true),
-        View(name: "Obergeschoss", floor: "og", target: (6.0, 4.5, 2.8), yaw: 135.0, pitch: 42.0, dist: 19.0, home: true),
+        View(name: "Übersicht", floor: "eg", target: (6.0, 4.5, 0.0), yaw: 135.0, pitch: 55.0, dist: 25.0, home: true),
+        View(name: "Obergeschoss", floor: "og", target: (6.0, 4.5, 2.8), yaw: 135.0, pitch: 55.0, dist: 25.0, home: true),
     ],
 )

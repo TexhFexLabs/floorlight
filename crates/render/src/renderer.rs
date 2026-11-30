@@ -17,8 +17,31 @@ use crate::shadow::{
 };
 use crate::slots::{self, SlotState};
 
-/// Premix factor for vertical wall faces (`mix(background, wall, WALL_SIDE_MIX)`, D16).
+/// Premix factor for vertical wall faces (`mix(background, wall, WALL_SIDE_MIX)` in sRGB,
+/// as the mockup's fill opacity; D16, preview 2).
 pub const WALL_SIDE_MIX: f32 = 0.18;
+
+fn to_srgb(l: f32) -> f32 {
+    if l <= 0.003_130_8 {
+        l * 12.92
+    } else {
+        1.055 * l.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn to_linear(s: f32) -> f32 {
+    if s <= 0.040_45 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// `mix(a, b, t)` of two linear colours, done in sRGB and returned linear.
+fn mix_srgb(a: f32, b: f32, t: f32) -> f32 {
+    let (a, b) = (to_srgb(a), to_srgb(b));
+    to_linear(a + (b - a) * t)
+}
 
 /// Colours used by the shaders (second uniform).
 #[repr(C)]
@@ -36,7 +59,7 @@ struct ColorsUniform {
     heat: [f32; 4],
     /// The floor slot of each heat layer (8 floors).
     heat_slots: [[u32; 4]; 2],
-    /// Premixed vertical wall face colour: `mix(background, wall, 0.18)` (P8.2.3, D16).
+    /// Premixed vertical wall face colour: `mix(background, wall, 0.18)` in sRGB (D16).
     wall_side: [f32; 4],
     /// Theme lamp glow colour (P8.2.3).
     glow: [f32; 4],
@@ -45,9 +68,9 @@ struct ColorsUniform {
 impl From<&Palette> for ColorsUniform {
     fn from(p: &Palette) -> Self {
         let wall_side = [
-            p.background[0] + (p.wall[0] - p.background[0]) * WALL_SIDE_MIX,
-            p.background[1] + (p.wall[1] - p.background[1]) * WALL_SIDE_MIX,
-            p.background[2] + (p.wall[2] - p.background[2]) * WALL_SIDE_MIX,
+            mix_srgb(p.background[0], p.wall[0], WALL_SIDE_MIX),
+            mix_srgb(p.background[1], p.wall[1], WALL_SIDE_MIX),
+            mix_srgb(p.background[2], p.wall[2], WALL_SIDE_MIX),
             1.0,
         ];
         Self {
@@ -2008,18 +2031,32 @@ mod tests {
         }
     }
 
-    /// P8.2.3 (D16): vertical wall faces are premixed as `mix(background, wall, 0.18)`.
+    /// P8.2.3 (D16), preview 2: vertical wall faces are premixed as the mockup's
+    /// `fill-opacity` does, in sRGB: `srgb(side) = mix(srgb(bg), srgb(wall), 0.18)`. A
+    /// linear-space mix looked about 44 % bright instead of 18 %.
     #[test]
     fn wall_side_is_premixed() {
+        fn srgb(l: f32) -> f32 {
+            if l <= 0.003_130_8 {
+                l * 12.92
+            } else {
+                1.055 * l.powf(1.0 / 2.4) - 0.055
+            }
+        }
         let p = Palette {
             background: [0.0, 0.0, 0.0, 1.0],
             wall: [1.0, 0.5, 0.25, 1.0],
             ..Palette::blueprint_dark_placeholder()
         };
         let u = ColorsUniform::from(&p);
-        assert!((u.wall_side[0] - 0.18).abs() < 1e-6);
-        assert!((u.wall_side[1] - 0.09).abs() < 1e-6);
-        assert!((u.wall_side[2] - 0.045).abs() < 1e-6);
+        for c in 0..3 {
+            let want = 0.18 * srgb(p.wall[c]);
+            assert!(
+                (srgb(u.wall_side[c]) - want).abs() < 1e-4,
+                "{c}: {:?}",
+                u.wall_side
+            );
+        }
         assert_eq!(u.wall_side[3], 1.0);
         assert_eq!(u.glow, p.glow);
     }

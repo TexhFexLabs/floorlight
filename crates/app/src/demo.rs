@@ -54,6 +54,54 @@ pub fn source(now_unix_ms: u64) -> floorlight_sources::demo::DemoSource {
 mod tests {
     use super::*;
 
+    /// Preview 2: the home view shows the whole ground floor inside the 3D stage at
+    /// 1440 × 900 (right of the 64-px rail, below the 56-px header, above the bottom bar),
+    /// like `docs/design/ref/3d.png`.
+    #[test]
+    fn home_view_frames_the_whole_ground_floor() {
+        let h = house().unwrap();
+        let pose = floorlight_ui::app::state::home_pose(&h, 0).expect("a home view");
+        let bounds = floorlight_ui::app::state::house_bounds(&h).unwrap();
+        let mut cam = floorlight_render::OrbitCamera::framing(bounds);
+        cam.set_pose(pose);
+        let vp = glam::Vec2::new(1440.0, 900.0);
+        let vpm = cam.view_proj(vp);
+        let eg = &h.floors[0];
+        let top = eg.elevation + eg.height;
+        for &(x, y) in eg.nodes.values() {
+            for z in [eg.elevation, top] {
+                let p = floorlight_ui::app::state::project(vpm, glam::Vec3::new(x, y, z), vp)
+                    .expect("in front of the camera");
+                assert!(
+                    p.x > 64.0 && p.x < 1440.0 && p.y > 56.0 && p.y < 830.0,
+                    "node ({x}, {y}, {z}) at {p:?}"
+                );
+            }
+        }
+        // and nothing on the ground floor is faded by distance there (preview 2)
+        let replica = floorlight_core::Replica::new();
+        let mut set = floorlight_ui::overlay::OverlaySet::from_house(
+            &h,
+            &floorlight_ui::DeviceRegistry::builtin(),
+        );
+        let shown = set.update(
+            &cam,
+            vp,
+            floorlight_ui::overlay::OverlayView {
+                replica: &replica,
+                density: floorlight_ui::overlay::MarkerDensity::All,
+                active_floor: Some(0),
+                exploded: false,
+                max_dist: floorlight_ui::overlay::OVERLAY_MAX_DIST_M,
+                label_dist: 50.0,
+            },
+        );
+        assert!(!shown.is_empty());
+        for p in shown {
+            assert_eq!(p.alpha, 1.0, "{p:?}");
+        }
+    }
+
     #[test]
     fn demo_house_loads_and_validates() {
         let h = house().expect("valid");

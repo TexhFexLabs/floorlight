@@ -35,8 +35,9 @@ pub use layout::{Candidate, HYSTERESIS_PX, OverlayLayout, Placement};
 
 use crate::{DeviceRegistry, I18n};
 
-/// Overlays farther than this from the camera are hidden (plan D5).
-pub const OVERLAY_MAX_DIST_M: f32 = 30.0;
+/// Overlays farther than this from the camera are hidden (phase 4 plan D5; raised from 30
+/// to 50 m in phase 8, D25: the design's whole-house home view sits about 25 m away).
+pub const OVERLAY_MAX_DIST_M: f32 = 50.0;
 
 /// Room labels float this far above their floor.
 pub const ROOM_LABEL_LIFT_M: f32 = 0.05;

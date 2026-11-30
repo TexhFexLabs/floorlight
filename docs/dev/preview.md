@@ -25,12 +25,14 @@ The hub build needs `--features web`, or the hub answers the browser with "this 
 
 Then replace the hub binary and restart it. Stop the hub **first**: a running binary cannot be overwritten ("Text file busy"), and a second hub refuses to start while the first holds `hub/lock`.
 
+Run these as **separate** ssh calls: if one command line contains both `pkill -f "[f]loorlight --role hub"` and the later `floorlight --role hub` start, the pattern matches the ssh shell itself, and `pkill` kills it before the copy and the start (happened at preview 2).
+
 ```sh
 ssh server212 'cp ~/.local/bin/floorlight ~/.local/bin/floorlight.before-preview'
-ssh server212 'pkill -f "[f]loorlight --role hub"; while pgrep -f "[f]loorlight --role hub" >/dev/null; do sleep 0.5; done; \
-  cp ~/floorlight-src/target/release/floorlight ~/.local/bin/floorlight && \
-  (setsid nohup ~/.local/bin/floorlight --role hub > ~/fl-hub.log 2>&1 < /dev/null & disown)'
-ssh server212 'sleep 3; tail -5 ~/fl-hub.log'    # expect "hub listening" and no error
+ssh server212 'pkill -f "[f]loorlight --role hub"; while pgrep -f "[f]loorlight --role hub" >/dev/null; do sleep 0.5; done'
+ssh server212 'cp ~/floorlight-src/target/release/floorlight ~/.local/bin/floorlight'
+ssh server212 '(setsid nohup ~/.local/bin/floorlight --role hub > ~/fl-hub.log 2>&1 < /dev/null & disown)'
+ssh server212 'sleep 3; pgrep -fa "[f]loorlight --role"; tail -5 ~/fl-hub.log'    # expect "hub listening" and no error
 ```
 
 Rollback: copy `floorlight.before-preview` back, then restart the same way.

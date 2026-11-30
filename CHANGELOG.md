@@ -96,6 +96,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (Compact, e.g. 820 px); only Phone scrolls it horizontally (P8.3.2 follow-up).
 - `--size WxH` now sets the native window's size (also a windowed kiosk), as the preview
   guide expects; before it reached only the bench.
+- Preview 2 feedback: wall side faces are premixed in sRGB like the mockup (darker sides,
+  bright tops), wall edges at 0.5 alpha; the demo's home views frame the whole house at
+  55° from 25 m; overlays fade from 30 to 50 m (was 18 to 30 m) (P8.3.5).
 
 ### Added
 
