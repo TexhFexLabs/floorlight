@@ -276,7 +276,14 @@ impl SettingsPanel {
                         Tab::Devices => {
                             action = self
                                 .devices
-                                .body(ui, i18n, v.devices, v.pair_code, v.unix_ms)
+                                .body(
+                                    ui,
+                                    i18n,
+                                    v.devices,
+                                    v.pair_code,
+                                    v.unix_ms,
+                                    v.info.pair_base.as_deref(),
+                                )
                                 .map(SettingsAction::Devices);
                         }
                     });

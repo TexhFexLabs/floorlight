@@ -30,6 +30,8 @@ pub struct DevicesPanel {
     pub open: bool,
     /// A revoke waiting for its confirmation.
     confirm: Option<DeviceId>,
+    /// The QR of the shown code's pairing URL (P6.6.3).
+    pub qr: crate::qr::QrCache,
 }
 
 /// The role's label key.
@@ -118,7 +120,7 @@ impl DevicesPanel {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                action = self.body(ui, i18n, devices, code, now_ms);
+                action = self.body(ui, i18n, devices, code, now_ms, None);
             });
         if !open {
             self.open = false;
@@ -127,7 +129,8 @@ impl DevicesPanel {
         action
     }
 
-    /// The panel's content, embedded in the settings window (P6.1.1).
+    /// The panel's content, embedded in the settings window (P6.1.1). With `pair_base`
+    /// a fresh code is also shown as a QR code of the pairing page (P6.6.3).
     pub fn body(
         &mut self,
         ui: &mut egui::Ui,
@@ -135,6 +138,7 @@ impl DevicesPanel {
         devices: Option<&[DeviceInfo]>,
         code: Option<&ShownCode>,
         now_ms: u64,
+        pair_base: Option<&str>,
     ) -> Option<DevicesAction> {
         let mut action = None;
         match devices {
@@ -188,6 +192,13 @@ impl DevicesPanel {
             args.set("role", i18n.t(role_key(c.role)).into_owned());
             args.set("min", c.expires_ms.saturating_sub(now_ms).div_ceil(60_000));
             ui.label(i18n.t_args("devices-code-valid", Some(&args)));
+            if let Some(base) = pair_base
+                && let Some(img) = self.qr.get(&crate::qr::pair_url(base, &c.code))
+            {
+                ui.add_space(8.0);
+                ui.label(i18n.t("devices-qr"));
+                crate::qr::paint(ui, img, 240.0);
+            }
             if let Some(fp) = &c.fingerprint {
                 ui.label(i18n.t("devices-fingerprint"));
                 ui.monospace(fingerprint_lines(fp));

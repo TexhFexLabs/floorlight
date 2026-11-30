@@ -384,3 +384,4 @@ dash-threshold-warn = Warnung ab { $v }
 dash-threshold-crit = kritisch ab { $v }
 list-devices = Geräte
 list-device-unplaced = Noch nicht im Haus platziert: platziere es im Editor (E).
+devices-qr = Oder scanne das mit dem Handy, um es zu koppeln:

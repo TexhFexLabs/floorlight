@@ -331,6 +331,15 @@ fn pair_texts(headers: &axum::http::HeaderMap) -> &'static PairTexts {
     }
 }
 
+/// The `code` query value if it is exactly six ASCII digits.
+fn prefill_code(query: Option<&str>) -> String {
+    query
+        .and_then(|q| form_value(q, "code"))
+        .filter(|c| c.len() == 6 && c.bytes().all(|b| b.is_ascii_digit()))
+        .map(|c| c.to_string())
+        .unwrap_or_default()
+}
+
 /// `GET /pair`: the pairing page. Only known error codes are shown, nothing from the
 /// request is echoed into the page.
 pub async fn pair_page(
@@ -356,7 +365,9 @@ pub async fn pair_page(
         .replace("{{code}}", t.code)
         .replace("{{name}}", t.name)
         .replace("{{name_value}}", t.name_value)
-        .replace("{{button}}", t.button);
+        .replace("{{button}}", t.button)
+        // the QR code's URL fills the code in (P6.6.3): exactly six digits, else nothing
+        .replace("{{code_value}}", &prefill_code(uri.query()));
     // the form posts back with the client's options (kept_query lets only safe
     // characters through; `&` is escaped for the attribute)
     let action = format!("/pair{}", kept_query(uri.query())).replace('&', "&amp;");

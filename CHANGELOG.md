@@ -212,6 +212,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and raw error goes through Fluent; count messages use plural selectors; the browser
   pairing page speaks the browser's language (P6.4.1).
 
+- Phase 6, design pass (WP6.6): design tokens from the theme palette for both themes
+  (spacing, type scale, radii, panel/card/text/status colours) and shared widgets; the
+  dashboard, server overlay, charts, banners and editor colours follow the theme (P6.6.1).
+  The left list gets a Devices tab (grouped, unplaced first, focus on click) (P6.6.2).
+  Pairing by QR code: the issued code is shown as a QR of the hub's pairing page, which
+  fills the code in (P6.6.3).
+
 ### Fixed
 
 - The F3 HUD, the heatmap legend and the floor switcher no longer overlap: screen chrome
