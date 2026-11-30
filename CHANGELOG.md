@@ -59,6 +59,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   frames only at quality High (+2.6 MiB GPU at 1080p; Mac High `orbit` p95 0.38 ms) and
   feeds `ds::GlassPanel` / `ds::FloatingBar` via an egui native texture; Low and Medium
   fall back to opaque glass (P8.2.2).
+- Scene look v2: 1 m ground grid on the active floor elevation with `smoothstep` AA and
+  radial fade, premixed vertical wall faces (`mix(bg, wall, 0.18)`) with bright top caps,
+  alpha-blended crisp edges (0.6 alpha), and theme-tinted `glow` for neutral/warm lamps
+  while saturated RGB lights preserve their hue (P8.2.3).
 
 ### Added
 

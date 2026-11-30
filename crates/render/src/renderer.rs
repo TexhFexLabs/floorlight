@@ -17,6 +17,9 @@ use crate::shadow::{
 };
 use crate::slots::{self, SlotState};
 
+/// Premix factor for vertical wall faces (`mix(background, wall, WALL_SIDE_MIX)`, D16).
+pub const WALL_SIDE_MIX: f32 = 0.18;
+
 /// Colours used by the shaders (second uniform).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -33,10 +36,20 @@ struct ColorsUniform {
     heat: [f32; 4],
     /// The floor slot of each heat layer (8 floors).
     heat_slots: [[u32; 4]; 2],
+    /// Premixed vertical wall face colour: `mix(background, wall, 0.18)` (P8.2.3, D16).
+    wall_side: [f32; 4],
+    /// Theme lamp glow colour (P8.2.3).
+    glow: [f32; 4],
 }
 
 impl From<&Palette> for ColorsUniform {
     fn from(p: &Palette) -> Self {
+        let wall_side = [
+            p.background[0] + (p.wall[0] - p.background[0]) * WALL_SIDE_MIX,
+            p.background[1] + (p.wall[1] - p.background[1]) * WALL_SIDE_MIX,
+            p.background[2] + (p.wall[2] - p.background[2]) * WALL_SIDE_MIX,
+            1.0,
+        ];
         Self {
             wall: p.wall,
             floor: p.floor,
@@ -45,6 +58,8 @@ impl From<&Palette> for ColorsUniform {
             background: p.background,
             heat: [0.0; 4],
             heat_slots: [[u32::MAX; 4]; 2],
+            wall_side,
+            glow: p.glow,
         }
     }
 }
@@ -161,6 +176,7 @@ pub struct Renderer {
     chunks: Vec<MeshChunk>,
     edges: Option<(TrackedBuffer, u32)>,
     glow: GlowPass,
+    grid: crate::grid::GridPass,
     shadow: ShadowPass,
     /// The shared pipeline layout (pipelines are rebuilt on an MSAA change).
     layout: wgpu::PipelineLayout,
@@ -894,6 +910,8 @@ struct PipelineSpec<'a> {
     body: &'a str,
     buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
     cull: Option<wgpu::Face>,
+    blend: Option<wgpu::BlendState>,
+    depth_write: bool,
 }
 
 fn pipeline(
@@ -920,7 +938,7 @@ fn pipeline(
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
+                depth_write_enabled: Some(spec.depth_write),
                 depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: Default::default(),
                 bias: Default::default(),
@@ -935,7 +953,7 @@ fn pipeline(
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: None,
+                    blend: spec.blend,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
@@ -1020,6 +1038,8 @@ fn scene_pipelines(
             body: include_str!("shaders/walls.wgsl"),
             buffers: &[Some(mesh_layout)],
             cull: Some(wgpu::Face::Back),
+            blend: None,
+            depth_write: true,
         },
     );
     let block_pipeline = pipeline(
@@ -1032,6 +1052,8 @@ fn scene_pipelines(
             body: include_str!("shaders/blocks.wgsl"),
             buffers: &[Some(cube_layout), Some(instance_layout)],
             cull: Some(wgpu::Face::Back),
+            blend: None,
+            depth_write: true,
         },
     );
     let edge_pipeline = pipeline(
@@ -1044,6 +1066,8 @@ fn scene_pipelines(
             body: include_str!("shaders/edges.wgsl"),
             buffers: &[Some(edge_layout)],
             cull: None,
+            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+            depth_write: false,
         },
     );
     (wall_pipeline, block_pipeline, edge_pipeline)
@@ -1317,6 +1341,7 @@ impl Renderer {
         let (wall_pipeline, block_pipeline, edge_pipeline) =
             scene_pipelines(gpu, &layout, color_format, msaa);
         let glow = GlowPass::new(gpu, &layout, color_format, msaa);
+        let grid = crate::grid::GridPass::new(gpu, &bgl, color_format, msaa, &palette);
         let cube = ShapeMesh::new(gpu, "cube", unit_cube());
         let cylinder = ShapeMesh::new(gpu, "cylinder", unit_cylinder(CYLINDER_SEGMENTS));
         let blit = Blit::new(gpu, color_format);
@@ -1358,6 +1383,7 @@ impl Renderer {
             chunks: Vec::new(),
             edges: None,
             glow,
+            grid,
             shadow,
             layout,
             quality,
@@ -1407,6 +1433,7 @@ impl Renderer {
                 scene_pipelines(gpu, &self.layout, self.color_format, msaa);
             self.glow
                 .rebuild(gpu, &self.layout, self.color_format, msaa);
+            self.grid.rebuild(gpu, self.color_format, msaa);
         }
         if q.shadow != self.shadow.size {
             self.shadow.size = q.shadow;
@@ -1468,6 +1495,17 @@ impl Renderer {
             std::mem::offset_of!(ColorsUniform, background) as u64,
             bytemuck::bytes_of(&c.background),
         );
+        gpu.queue.write_buffer(
+            &self.colors.buffer,
+            std::mem::offset_of!(ColorsUniform, wall_side) as u64,
+            bytemuck::cast_slice(&[c.wall_side, c.glow]),
+        );
+        self.grid.set_palette(gpu, &palette);
+    }
+
+    /// Moves the ground grid to the active floor's elevation (P8.2.3, D15).
+    pub fn set_grid_elevation(&mut self, gpu: &GpuContext, elevation: f32) {
+        self.grid.set_elevation(gpu, elevation, &self.palette);
     }
 
     /// Recreates the render targets. A 0 × 0 size (minimised window) is ignored and the
@@ -1494,6 +1532,13 @@ impl Renderer {
         };
         self.shadow.dirty = true;
         self.shadow.write_light(gpu);
+        let grid_elev = geo
+            .floors
+            .first()
+            .and_then(|f| f.meshes.floor.positions.first().map(|p| p[2]))
+            .unwrap_or(0.0);
+        self.grid
+            .set_scene(gpu, self.shadow.bounds, grid_elev, &self.palette);
         self.slot_layout = crate::slots::SlotLayout::of(geo);
         self.slots = SlotTexture::new(gpu, self.slot_layout.len());
         self.rebind(gpu);
@@ -1786,6 +1831,8 @@ impl Renderer {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.bind_group, &[]);
+            self.grid.draw(&mut pass);
+            calls += 1;
             pass.set_pipeline(&self.wall_pipeline);
             for c in &self.chunks {
                 pass.set_vertex_buffer(0, c.vertices.buffer.slice(..));
@@ -1959,5 +2006,21 @@ mod tests {
             let p = Vec3::from_slice(&vert[..3]);
             assert!(p.truncate().length() <= 0.5 + 1e-5 && p.z.abs() <= 0.5 + 1e-6);
         }
+    }
+
+    /// P8.2.3 (D16): vertical wall faces are premixed as `mix(background, wall, 0.18)`.
+    #[test]
+    fn wall_side_is_premixed() {
+        let p = Palette {
+            background: [0.0, 0.0, 0.0, 1.0],
+            wall: [1.0, 0.5, 0.25, 1.0],
+            ..Palette::blueprint_dark_placeholder()
+        };
+        let u = ColorsUniform::from(&p);
+        assert!((u.wall_side[0] - 0.18).abs() < 1e-6);
+        assert!((u.wall_side[1] - 0.09).abs() < 1e-6);
+        assert!((u.wall_side[2] - 0.045).abs() < 1e-6);
+        assert_eq!(u.wall_side[3], 1.0);
+        assert_eq!(u.glow, p.glow);
     }
 }

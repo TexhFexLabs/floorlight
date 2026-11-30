@@ -59,5 +59,7 @@ fn vs_main(v: VsIn) -> VsOut {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    return finish(mix(colors.background.rgb, colors.edge.rgb, in.dim));
+    // D16 (P8.2.3): crisp edges at 0.6 alpha (faded on dimmed floors)
+    let c = finish(colors.edge.rgb);
+    return vec4<f32>(c.rgb, 0.6 * in.dim);
 }

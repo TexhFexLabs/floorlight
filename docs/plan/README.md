@@ -259,7 +259,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.1.10 | Preview 1: foundation | S | 👁 |
 | ☑ | P8.2.1 | Scene cache | M | 🧪 |
 | ☑ | P8.2.2 | Backdrop blur | M | 🧪 |
-| ☐ | P8.2.3 | Scene look v2 | M |  |
+| ☑ | P8.2.3 | Scene look v2 | M |  |
 | ☐ | P8.2.4 | 3D overlays v2 | M |  |
 | ☐ | P8.3.1 | Navigation and pages | L |  |
 | ☐ | P8.3.2 | 3D view chrome | M |  |

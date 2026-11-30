@@ -17,6 +17,10 @@ struct Colors {
     heat: vec4<f32>,
     // the floor slot of each heat layer
     heat_slots: array<vec4<u32>, 2>,
+    // premixed vertical wall face colour: mix(background, wall, 0.18) (P8.2.3, D16)
+    wall_side: vec4<f32>,
+    // theme lamp glow colour (linear RGBA, P8.2.3)
+    glow: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;

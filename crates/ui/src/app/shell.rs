@@ -797,6 +797,13 @@ impl Shell {
         }
         g.renderer.update_instances(&g.gpu, &self.changes);
         g.renderer.set_slot_states(&g.gpu, &self.slot_changes);
+        let grid_elev = self
+            .state
+            .active_floor()
+            .and_then(|i| self.scene.house.floors.get(i))
+            .or_else(|| self.scene.house.floors.first())
+            .map_or(0.0, |f| f.elevation);
+        g.renderer.set_grid_elevation(&g.gpu, grid_elev);
         // greyed out while disconnected (P2.1.6); a no-op unless the state changed
         g.renderer.set_desaturation(&g.gpu, grey);
         let (status, texture) = match g.surface.get_current_texture() {

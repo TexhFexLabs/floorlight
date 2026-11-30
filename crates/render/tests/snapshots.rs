@@ -635,6 +635,7 @@ fn theme_palette(toml: &str) -> Palette {
         block: get("block"),
         edge: get("edge"),
         emissive_off: [0.0; 4],
+        glow: get("glow"),
     }
 }
 

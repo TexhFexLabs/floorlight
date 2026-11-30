@@ -5,6 +5,7 @@ pub mod blur;
 pub mod camera;
 pub mod glow;
 pub mod gpu;
+pub mod grid;
 pub mod heat;
 pub mod limits;
 pub mod mem;

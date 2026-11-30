@@ -36,7 +36,8 @@ fn vs_main(v: VsIn) -> VsOut {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    var base = colors.wall.rgb;
+    // D16 (P8.2.3): premixed side faces with bright top caps
+    var base = select(colors.wall_side.rgb, colors.wall.rgb, abs(in.normal.z) > 0.5);
     if (in.material == 1u) {
         base = colors.floor.rgb;
         // only the top faces of the floor slabs

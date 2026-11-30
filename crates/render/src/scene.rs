@@ -31,6 +31,8 @@ pub struct Palette {
     pub block: [f32; 4],
     pub edge: [f32; 4],
     pub emissive_off: [f32; 4],
+    /// Theme lamp glow colour (linear RGBA, ADR 0041 / P8.2.3).
+    pub glow: [f32; 4],
 }
 
 impl Palette {
@@ -42,6 +44,7 @@ impl Palette {
             block: [0.20, 0.30, 0.45, 1.0],
             edge: [0.70, 0.85, 1.00, 1.0],
             emissive_off: [0.0; 4],
+            glow: [1.0, 0.665, 0.323, 1.0],
         }
     }
 }
@@ -56,6 +59,7 @@ impl From<&floorlight_protocol::theme::ThemePalette> for Palette {
             block: p.block,
             edge: p.edge,
             emissive_off: [0.0; 4],
+            glow: p.glow,
         }
     }
 }
