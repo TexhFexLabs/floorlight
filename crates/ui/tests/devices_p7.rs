@@ -139,3 +139,24 @@ fn climate_setpoint_and_mode_commands() {
     assert_eq!(service(&c), ("climate", "set_hvac_mode"));
     assert_eq!(optimistic_state(&c), Some("cool"));
 }
+
+#[test]
+fn lock_asks_and_toggles() {
+    assert_eq!(kind_of("lock.front", &st("locked", &[])), "lock");
+    let reg = DeviceRegistry::builtin();
+    let lock = reg.by_id("lock").unwrap();
+    for s in ["locked", "unlocked", "jammed"] {
+        assert!(lock.requires_confirmation(&st(s, &[])), "{s}");
+    }
+    let rep = replica_with("lock.front", st("locked", &[]));
+    let c = lock.on_tap(&rep, &r("lock.front")).unwrap();
+    assert_eq!(service(&c), ("lock", "unlock"));
+    assert_eq!(optimistic_state(&c), Some("unlocking"));
+    assert_eq!(lock.tap_label(&st("locked", &[])), Some("lock-unlock"));
+    let rep = replica_with("lock.front", st("unlocked", &[]));
+    let c = lock.on_tap(&rep, &r("lock.front")).unwrap();
+    assert_eq!(service(&c), ("lock", "lock"));
+    assert_eq!(lock.tap_label(&st("unlocked", &[])), Some("lock-lock"));
+    let rep = replica_with("lock.front", st("unavailable", &[]));
+    assert!(lock.on_tap(&rep, &r("lock.front")).is_none());
+}

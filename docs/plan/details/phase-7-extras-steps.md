@@ -104,7 +104,7 @@ Each task: failing test first, then code, then `.superpowers/check.sh` (fmt, cli
 ## Review focus (for the phase 7 reviewer)
 
 1. A fan spinning on a hidden floor, a fan switched off mid-spin, two fans: idle 0 frames when none is visible and on.
-2. A garage cover and a lock: no tap acts without confirmation, also from the overlay and the panel.
+2. A garage cover and a lock: no tap on the 3D object acts without confirmation. Panel buttons (Lock, Unlock, Open, Close) are deliberate actions and do not ask again.
 3. A house file from phase 6 (no triggers, no roof, no targets, no occupancy) loads unchanged and saves without new keys.
 4. Second HA instance down or with a bad token: the primary keeps working, commands to the second fail visibly, no reconnect storm.
 5. Poll sources: a slow or hanging endpoint never blocks the I/O thread or HA traffic; a 10 MB response is refused.

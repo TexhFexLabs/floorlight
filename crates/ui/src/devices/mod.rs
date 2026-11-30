@@ -14,6 +14,7 @@ mod cover;
 mod fan;
 mod generic;
 mod light;
+mod lock;
 pub mod media;
 mod switch;
 
@@ -23,6 +24,7 @@ pub use cover::{Cover, cover_command, cover_position_command};
 pub use fan::{Fan, fan_percentage_command};
 pub use generic::{Generic, OnOff};
 pub use light::{Light, LightChange, LightControls, light_command, light_controls};
+pub use lock::{Lock, lock_command};
 pub use switch::Switch;
 
 /// What a detail panel gets to draw.
@@ -96,6 +98,7 @@ impl DeviceRegistry {
         reg.register(Box::new(Cover));
         reg.register(Box::new(Climate));
         reg.register(Box::new(Fan));
+        reg.register(Box::new(Lock));
         reg.register(Box::new(OnOff));
         reg
     }

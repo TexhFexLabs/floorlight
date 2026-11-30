@@ -436,3 +436,5 @@ climate-mode-heat-cool = Heizen und Kühlen
 climate-mode-auto = Automatisch
 climate-mode-dry = Entfeuchten
 climate-mode-fan-only = Nur Lüfter
+lock-lock = Abschließen
+lock-unlock = Aufschließen

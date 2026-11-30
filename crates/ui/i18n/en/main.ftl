@@ -436,3 +436,5 @@ climate-mode-heat-cool = Heat and cool
 climate-mode-auto = Auto
 climate-mode-dry = Dry
 climate-mode-fan-only = Fan only
+lock-lock = Lock
+lock-unlock = Unlock
