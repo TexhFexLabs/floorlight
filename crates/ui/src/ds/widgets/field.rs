@@ -79,7 +79,7 @@ impl<'a> TextField<'a> {
             edit = edit.hint_text(egui::RichText::new(ph).color(t.faint));
         }
         let enabled = ui.is_enabled();
-        egui::Frame::new()
+        let resp = egui::Frame::new()
             .fill(super::fade(t.card, enabled))
             .stroke(Stroke::new(1.0, border))
             .corner_radius(t.radius.input)
@@ -88,6 +88,12 @@ impl<'a> TextField<'a> {
                 ui.spacing_mut().interact_size.y = row;
                 ui.add(edit)
             })
-            .inner
+            .inner;
+        // a focused field stays in view, also when the on-screen keyboard takes the
+        // bottom of the screen after it got the focus
+        if resp.has_focus() && !ui.clip_rect().contains_rect(resp.rect) {
+            resp.scroll_to_me(None);
+        }
+        resp
     }
 }

@@ -162,6 +162,10 @@ pub struct SettingsPanel {
     login_user: String,
     login_password: String,
     login_code: String,
+    /// The default view's menu is open (P8.6.3).
+    view_menu: bool,
+    /// "Restart now" was pressed.
+    restart_request: bool,
 }
 
 impl SettingsPanel {
@@ -209,35 +213,244 @@ impl SettingsPanel {
         t
     }
 
-    /// Draws the settings as a full page body inside `root` (P8.3.1, D10; restyled in P8.6.3).
+    /// The device form differs from what is stored (the unsaved-changes bar, the leave
+    /// prompt).
+    pub fn is_dirty(&self) -> bool {
+        let Some(d) = self.draft.as_ref() else {
+            return false;
+        };
+        let mut candidate = d.clone();
+        if let Ok(n) = parse_night(&self.night_text) {
+            candidate.kiosk.night = n;
+        } else {
+            return true;
+        }
+        self.stored.as_ref() != Some(&candidate)
+    }
+
+    /// Drops the device form's changes.
+    pub fn discard(&mut self) {
+        if let Some(s) = self.stored.clone() {
+            self.night_text = format_night(s.kiosk.night);
+            self.draft = Some(s);
+        }
+        self.error = None;
+    }
+
+    /// The device form as settings to store, or the validation error (shown on the form).
+    fn save_candidate(&mut self) -> Option<SettingsAction> {
+        let mut candidate = self.draft.clone()?;
+        match parse_night(&self.night_text).and_then(|n| {
+            candidate.kiosk.night = n;
+            candidate.validate()
+        }) {
+            Ok(()) => Some(SettingsAction::SaveDevice(candidate)),
+            Err(e) => {
+                self.error = Some(e);
+                None
+            }
+        }
+    }
+
+    /// Draws the settings as a full page (P8.3.1, D10; the design's layout in P8.6.3): the
+    /// side navigation, the tab's title and hint, its sections, and the unsaved-changes bar.
     pub fn show_page(
         &mut self,
         root: &mut egui::Ui,
         i18n: &I18n,
         v: SettingsView<'_>,
     ) -> Option<SettingsAction> {
+        use crate::ds::icon::Icon;
+        use crate::ds::nav::{SideGroup, SideItem, SideNav};
         let tabs = Self::tabs(v.admin, v.hub);
         if !tabs.contains(&self.tab) {
             self.tab = Tab::Device;
         }
         self.hub.sync(v.hub_settings);
-        let tk = crate::ds::tokens(root.ctx());
+        let t = crate::ds::tokens(root.ctx());
         let mut action = None;
+        let devices_badge = v.devices.map(|d| d.len().to_string());
+        let backups_badge = v.backups.map(|b| b.len().to_string());
+        let label = |tab: Tab| i18n.t(tab.key()).into_owned();
+        let labels: Vec<(Tab, String)> = Tab::ALL.iter().map(|&x| (x, label(x))).collect();
+        let name_of = |tab: Tab| {
+            labels
+                .iter()
+                .find(|(x, _)| *x == tab)
+                .map_or("", |(_, l)| l.as_str())
+        };
+        let local = [SideItem {
+            id: Tab::Device,
+            icon: Icon::Monitor,
+            label: name_of(Tab::Device),
+            badge: None,
+        }];
+        let hub_items: Vec<SideItem<'_, Tab>> = tabs
+            .iter()
+            .filter(|x| **x != Tab::Device)
+            .map(|&x| SideItem {
+                id: x,
+                icon: match x {
+                    Tab::HomeAssistant => Icon::House,
+                    Tab::Hub => Icon::Server,
+                    Tab::Devices => Icon::Smartphone,
+                    Tab::Backups => Icon::History,
+                    _ => Icon::FileArchive,
+                },
+                label: name_of(x),
+                badge: match x {
+                    Tab::Devices => devices_badge.as_deref(),
+                    Tab::Backups => backups_badge.as_deref(),
+                    _ => None,
+                },
+            })
+            .collect();
+        let g_local = i18n.t("settings-group-local");
+        let g_hub = i18n.t("settings-group-hub");
+        let mut groups = vec![SideGroup {
+            title: &g_local,
+            items: &local,
+        }];
+        if !hub_items.is_empty() {
+            groups.push(SideGroup {
+                title: &g_hub,
+                items: &hub_items,
+            });
+        }
+        let title = self
+            .stored
+            .as_ref()
+            .and_then(|s| s.device_name.clone())
+            .unwrap_or_else(|| v.info.hostname.clone());
+        let eyebrow = i18n.t("settings-title");
+        let mut pick = None;
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(tk.bg).inner_margin(egui::Margin {
-                left: 20,
-                right: 20,
-                top: 16,
+            .frame(egui::Frame::NONE.fill(t.bg).inner_margin(egui::Margin {
+                left: 28,
+                right: 28,
+                top: 22,
                 bottom: 16,
             }))
             .show(root, |ui| {
                 ui.scope_builder(
                     egui::UiBuilder::new().scope_id(egui::Id::unique("settings-page-body")),
                     |ui| {
-                        action = self.show_body(ui, i18n, &v, &tabs, None);
+                        let wide = ui.available_width() >= 900.0;
+                        let content =
+                            |ui: &mut egui::Ui,
+                             this: &mut Self,
+                             action: &mut Option<SettingsAction>| {
+                                egui::ScrollArea::vertical()
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        ui.set_max_width(ui.available_width().min(880.0));
+                                        ui.label(
+                                            egui::RichText::new(name_of(this.tab))
+                                                .font(crate::ds::text::font(
+                                                    crate::ds::text::Weight::Regular,
+                                                    t.size.section,
+                                                ))
+                                                .color(t.text),
+                                        );
+                                        let hint_key = format!("{}-hint", this.tab.key());
+                                        let hint = i18n.t(&hint_key);
+                                        if !hint.ends_with("-hint") {
+                                            ui.label(
+                                                crate::ds::text::small(hint.as_ref(), &t)
+                                                    .color(t.dim),
+                                            );
+                                        }
+                                        ui.add_space(t.space[4]);
+                                        if let Some(a) = this.tab_body(ui, i18n, &v) {
+                                            *action = Some(a);
+                                        }
+                                        // room for the unsaved-changes bar
+                                        ui.add_space(72.0);
+                                    });
+                            };
+                        if wide {
+                            ui.horizontal_top(|ui| {
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(240.0, ui.available_height()),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        ui.set_width(240.0);
+                                        pick =
+                                            SideNav::new(&eyebrow, &title, &groups, Some(self.tab))
+                                                .show(ui);
+                                    },
+                                );
+                                ui.add_space(40.0);
+                                ui.vertical(|ui| content(ui, self, &mut action));
+                            });
+                        } else {
+                            let opts: Vec<(Tab, &str)> =
+                                tabs.iter().map(|&x| (x, name_of(x))).collect();
+                            let mut tab = self.tab;
+                            ui.horizontal_wrapped(|ui| {
+                                if crate::ds::widgets::Segmented::new(
+                                    "settings-tabs",
+                                    &mut tab,
+                                    &opts,
+                                )
+                                .show(ui)
+                                .changed()
+                                {
+                                    pick = Some(tab);
+                                }
+                            });
+                            ui.add_space(t.space[3]);
+                            content(ui, self, &mut action);
+                        }
                     },
                 );
             });
+        if let Some(tab) = pick
+            && tab != self.tab
+        {
+            self.tab = tab;
+            if tab == Tab::Backups {
+                action = Some(SettingsAction::RefreshBackups);
+            }
+        }
+        // the unsaved-changes bar, floating at the bottom of the page
+        if self.tab == Tab::Device {
+            let dirty = self.is_dirty();
+            let screen = root.ctx().content_rect();
+            let w = 560.0_f32.min(screen.width() - 32.0);
+            let mut bar = crate::ds::surfaces::DirtyAction::None;
+            if dirty {
+                egui::Area::new(egui::Id::unique("settings-dirty-bar"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(egui::pos2(
+                        screen.center().x - w / 2.0 + 32.0,
+                        screen.max.y - 72.0,
+                    ))
+                    .fade_in(false)
+                    .show(root.ctx(), |ui| {
+                        ui.set_width(w);
+                        bar = crate::ds::surfaces::DirtyBar::new(
+                            true,
+                            &i18n.t("settings-dirty"),
+                            &i18n.t("settings-discard"),
+                            &i18n.t("settings-save"),
+                        )
+                        .show(ui);
+                    });
+            }
+            match bar {
+                crate::ds::surfaces::DirtyAction::Save => {
+                    if let Some(a) = self.save_candidate() {
+                        action = Some(a);
+                    }
+                }
+                crate::ds::surfaces::DirtyAction::Discard => self.discard(),
+                crate::ds::surfaces::DirtyAction::None => {}
+            }
+        }
+        if std::mem::take(&mut self.restart_request) {
+            action = Some(SettingsAction::Restart);
+        }
         action
     }
 
@@ -315,7 +528,23 @@ impl SettingsPanel {
                 (h - 140.0).max(120.0)
             });
         }
-        scroll.show(ui, |ui| match self.tab {
+        scroll.show(ui, |ui| {
+            if let Some(a) = self.tab_body(ui, i18n, v) {
+                action = Some(a);
+            }
+        });
+        action
+    }
+
+    /// The content of the current tab.
+    fn tab_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        v: &SettingsView<'_>,
+    ) -> Option<SettingsAction> {
+        let mut action = None;
+        match self.tab {
             Tab::Device => self.device_tab(ui, i18n, v),
             Tab::HomeAssistant | Tab::Hub => {
                 if self.tab == Tab::HomeAssistant
@@ -369,209 +598,363 @@ impl SettingsPanel {
                     )
                     .map(SettingsAction::Devices);
             }
-        });
+        }
         action
     }
 
     fn device_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n, v: &SettingsView<'_>) {
-        // role and hub status (owner feedback 2026-11-29)
-        egui::Grid::new("settings-role")
-            .num_columns(2)
-            .show(ui, |ui| {
-                ui.label(i18n.t("settings-role"));
-                ui.label(i18n.t(v.info.role.key()));
-                ui.end_row();
-                if let Some(h) = &v.info.hub {
-                    ui.label(i18n.t("settings-hub"));
-                    ui.label(h.as_str());
-                    ui.end_row();
-                }
-                if v.hub_status != HubStatus::NotAClient {
-                    ui.label(i18n.t("settings-hub-status"));
-                    let (key, color) = match &v.hub_status {
-                        HubStatus::Reachable { .. } => {
-                            ("settings-hub-reachable", ui.visuals().selection.bg_fill)
-                        }
-                        _ => ("settings-hub-unreachable", ui.visuals().error_fg_color),
-                    };
-                    ui.colored_label(color, i18n.t(key));
-                    ui.end_row();
-                }
-                ui.label(i18n.t("settings-version"));
-                let mut args = crate::FluentArgs::new();
-                args.set("app", v.info.version);
-                match &v.hub_status {
-                    HubStatus::Reachable { version: Some(h) } if &**h != v.info.version => {
-                        args.set("hub", h.to_string());
-                        ui.colored_label(
-                            ui.visuals().warn_fg_color,
-                            i18n.t_args("settings-version-mismatch", Some(&args)),
-                        );
-                    }
-                    _ => {
-                        ui.label(i18n.t_args("settings-version-app", Some(&args)));
-                    }
-                }
-                ui.end_row();
-            });
-        ui.separator();
+        use crate::ds::layout::row;
+        use crate::ds::surfaces::{KeyValueGrid, Section};
+        use crate::ds::widgets::{Segmented, Slider, Stepper, Switch, TextField};
+        let t = crate::ds::tokens(ui.ctx());
+        // role, hub status, version, hub address (the mockup's info grid)
+        let role = i18n.t(v.info.role.key()).into_owned();
+        let mut args = crate::FluentArgs::new();
+        args.set("app", v.info.version);
+        let (version, mismatch) = match &v.hub_status {
+            HubStatus::Reachable { version: Some(h) } if &**h != v.info.version => {
+                args.set("hub", h.to_string());
+                (
+                    i18n.t_args("settings-version-mismatch", Some(&args))
+                        .into_owned(),
+                    true,
+                )
+            }
+            _ => (format!("floorlight {}", v.info.version), false),
+        };
+        let status = match &v.hub_status {
+            HubStatus::NotAClient => None,
+            HubStatus::Reachable { .. } => Some(i18n.t("settings-hub-reachable").into_owned()),
+            HubStatus::Unreachable(_) => Some(i18n.t("settings-hub-unreachable").into_owned()),
+        };
+        let l_role = i18n.t("settings-role");
+        let l_status = i18n.t("settings-hub-status");
+        let l_version = i18n.t("settings-version");
+        let l_hub = i18n.t("settings-hub");
+        let mut items: Vec<(&str, &str, bool)> = vec![(&l_role, &role, false)];
+        if let Some(st) = &status {
+            items.push((&l_status, st, false));
+        }
+        items.push((&l_version, &version, false));
+        if let Some(h) = &v.info.hub {
+            items.push((&l_hub, h.as_str(), true));
+        }
+        crate::ds::surfaces::Card::new().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            KeyValueGrid::new(&items).columns(4).show(ui);
+        });
+        if mismatch {
+            ui.label(text_warn(&i18n.t("settings-version-mismatch-hint"), &t));
+        }
+        // a refused save: at the top, where it is seen whatever scrolled
+        if let Some(e) = self.error {
+            ui.add_space(t.space[2]);
+            crate::ds::surfaces::Banner::new(
+                crate::ds::surfaces::BannerKind::Alert,
+                i18n.t(e.key()).as_ref(),
+            )
+            .show(ui);
+        }
+        ui.add_space(t.space[4]);
         let Some(d) = self.draft.as_mut() else {
             ui.label(i18n.t("devices-loading"));
             return;
         };
-        egui::Grid::new("settings-device")
-            .num_columns(2)
-            .show(ui, |ui| {
-                ui.label(i18n.t("settings-language"));
-                let system = i18n.t("settings-language-system").into_owned();
-                let name = |l: &str| match l {
-                    "de" => "Deutsch",
-                    _ => "English",
-                };
-                egui::ComboBox::from_id_salt("settings-language")
-                    .selected_text(
-                        d.language
-                            .as_deref()
-                            .map_or(system.clone(), |l| name(l).to_owned()),
-                    )
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut d.language, None, system.clone());
-                        for l in crate::i18n::LANGUAGES {
-                            ui.selectable_value(&mut d.language, Some(l.to_owned()), name(l));
+
+        // --- Display
+        Section::new(&i18n.t("settings-section-display")).show(ui, |ui| {
+            let system = i18n.t("settings-language-system");
+            let mut lang = match d.language.as_deref() {
+                Some("de") => 1usize,
+                Some(_) => 2,
+                None => 0,
+            };
+            row(
+                ui,
+                &i18n.t("settings-language"),
+                Some(&i18n.t("settings-language-hint")),
+                |ui| {
+                    let opts = [(0usize, system.as_ref()), (1, "Deutsch"), (2, "English")];
+                    if Segmented::new("set-lang", &mut lang, &opts)
+                        .show(ui)
+                        .changed()
+                    {
+                        d.language = match lang {
+                            1 => Some("de".into()),
+                            2 => Some("en".into()),
+                            _ => None,
+                        };
+                    }
+                },
+            );
+            Section::separator(ui);
+            row(
+                ui,
+                &i18n.t("settings-quality"),
+                Some(&i18n.t("settings-quality-hint")),
+                |ui| {
+                    use floorlight_render::Quality;
+                    let l = |q: Quality| {
+                        i18n.t(&format!("settings-quality-{}", q.as_str()))
+                            .into_owned()
+                    };
+                    let labels = [
+                        l(Quality::Auto),
+                        l(Quality::High),
+                        l(Quality::Medium),
+                        l(Quality::Low),
+                    ];
+                    let opts = [
+                        (Quality::Auto, labels[0].as_str()),
+                        (Quality::High, labels[1].as_str()),
+                        (Quality::Medium, labels[2].as_str()),
+                        (Quality::Low, labels[3].as_str()),
+                    ];
+                    Segmented::new("set-quality", &mut d.prefs.quality, &opts).show(ui);
+                },
+            );
+            Section::separator(ui);
+            row(
+                ui,
+                &i18n.t("settings-markers"),
+                Some(&i18n.t("settings-markers-hint")),
+                |ui| {
+                    let labels = [
+                        i18n.t(density_key(MarkerDensity::All)),
+                        i18n.t(density_key(MarkerDensity::Important)),
+                        i18n.t(density_key(MarkerDensity::None)),
+                    ];
+                    let opts = [
+                        (MarkerDensity::All, labels[0].as_ref()),
+                        (MarkerDensity::Important, labels[1].as_ref()),
+                        (MarkerDensity::None, labels[2].as_ref()),
+                    ];
+                    Segmented::new("set-markers", &mut d.prefs.marker_density, &opts).show(ui);
+                },
+            );
+            Section::separator(ui);
+            row(
+                ui,
+                &i18n.t("settings-label-distance"),
+                Some(&i18n.t("settings-label-distance-hint")),
+                |ui| {
+                    let (lo, hi) = crate::app::host::ROOM_LABEL_DIST_RANGE_M;
+                    Slider::new(&mut d.prefs.room_label_dist_m, lo..=hi)
+                        .suffix(" m")
+                        .width(220.0)
+                        .show(ui);
+                },
+            );
+            Section::separator(ui);
+            row(
+                ui,
+                &i18n.t("settings-motion"),
+                Some(&i18n.t("settings-motion-hint")),
+                |ui| {
+                    use crate::ds::MotionMode;
+                    let labels = [
+                        i18n.t("settings-motion-subtle"),
+                        i18n.t("settings-motion-expressive"),
+                        i18n.t("settings-motion-reduced"),
+                    ];
+                    let opts = [
+                        (MotionMode::Subtle, labels[0].as_ref()),
+                        (MotionMode::Expressive, labels[1].as_ref()),
+                        (MotionMode::Reduced, labels[2].as_ref()),
+                    ];
+                    Segmented::new("set-motion", &mut d.prefs.motion, &opts).show(ui);
+                },
+            );
+            Section::separator(ui);
+            row(
+                ui,
+                &i18n.t("settings-default-view"),
+                Some(&i18n.t("settings-default-view-hint")),
+                |ui| {
+                    let home = i18n.t("settings-default-view-home").into_owned();
+                    let current = d.default_view.clone().unwrap_or_else(|| home.clone());
+                    let mut names: Vec<String> = vec![home.clone()];
+                    names.extend(v.views.iter().cloned());
+                    if let Some(i) = select_menu(
+                        ui,
+                        "set-default-view",
+                        &current,
+                        &names,
+                        &mut self.view_menu,
+                    ) {
+                        d.default_view = (i > 0).then(|| names[i].clone());
+                    }
+                },
+            );
+        });
+        ui.add_space(t.space[4]);
+
+        // --- Input & security
+        Section::new(&i18n.t("settings-section-input")).show(ui, |ui| {
+            row(
+                ui,
+                &i18n.t("settings-osk"),
+                Some(&i18n.t("settings-osk-hint")),
+                |ui| {
+                    let labels = [
+                        i18n.t(osk_key(OskMode::Auto)),
+                        i18n.t(osk_key(OskMode::Always)),
+                        i18n.t(osk_key(OskMode::Never)),
+                    ];
+                    let opts = [
+                        (OskMode::Auto, labels[0].as_ref()),
+                        (OskMode::Always, labels[1].as_ref()),
+                        (OskMode::Never, labels[2].as_ref()),
+                    ];
+                    Segmented::new("set-osk", &mut d.osk, &opts).show(ui);
+                },
+            );
+            if v.info.keyring {
+                Section::separator(ui);
+                row(
+                    ui,
+                    &i18n.t("settings-keyring"),
+                    Some(&i18n.t("settings-keyring-hint")),
+                    |ui| {
+                        Switch::new(&mut d.keyring).show(ui);
+                    },
+                );
+            }
+        });
+        ui.add_space(t.space[4]);
+
+        // --- Start
+        Section::new(&i18n.t("settings-startup")).show(ui, |ui| {
+            if v.info.restart_supported {
+                row(
+                    ui,
+                    &i18n.t("settings-startup-role"),
+                    Some(&i18n.t("settings-restart-needed")),
+                    |ui| {
+                        let roles = [
+                            ProcessRole::Standalone,
+                            ProcessRole::HubApp,
+                            ProcessRole::Hub,
+                            ProcessRole::Client,
+                        ];
+                        let labels: Vec<String> =
+                            roles.iter().map(|r| i18n.t(r.key()).into_owned()).collect();
+                        let opts: Vec<(ProcessRole, &str)> = roles
+                            .iter()
+                            .copied()
+                            .zip(labels.iter().map(String::as_str))
+                            .collect();
+                        let mut role = d.startup_role.unwrap_or_default();
+                        if Segmented::new("set-role", &mut role, &opts)
+                            .show(ui)
+                            .changed()
+                        {
+                            d.startup_role = Some(role);
                         }
-                    });
-                ui.end_row();
-                ui.label(i18n.t("settings-quality"));
-                let qkey =
-                    |q: floorlight_render::Quality| format!("settings-quality-{}", q.as_str());
-                egui::ComboBox::from_id_salt("settings-quality")
-                    .selected_text(i18n.t(&qkey(d.prefs.quality)).into_owned())
-                    .show_ui(ui, |ui| {
-                        use floorlight_render::Quality;
-                        for q in [Quality::Auto, Quality::High, Quality::Medium, Quality::Low] {
-                            let label = i18n.t(&qkey(q)).into_owned();
-                            ui.selectable_value(&mut d.prefs.quality, q, label);
-                        }
-                    });
-                ui.end_row();
-                ui.label(i18n.t("settings-markers"));
-                egui::ComboBox::from_id_salt("settings-markers")
-                    .selected_text(i18n.t(density_key(d.prefs.marker_density)))
-                    .show_ui(ui, |ui| {
-                        for m in [
-                            MarkerDensity::All,
-                            MarkerDensity::Important,
-                            MarkerDensity::None,
-                        ] {
-                            ui.selectable_value(
-                                &mut d.prefs.marker_density,
-                                m,
-                                i18n.t(density_key(m)),
-                            );
-                        }
-                    });
-                ui.end_row();
-                ui.label(i18n.t("settings-label-distance"));
-                let (lo, hi) = crate::app::host::ROOM_LABEL_DIST_RANGE_M;
-                ui.add(egui::Slider::new(&mut d.prefs.room_label_dist_m, lo..=hi).suffix(" m"));
-                ui.end_row();
-                ui.label(i18n.t("settings-default-view"));
-                let home = i18n.t("settings-default-view-home").into_owned();
-                egui::ComboBox::from_id_salt("settings-default-view")
-                    .selected_text(d.default_view.clone().unwrap_or_else(|| home.clone()))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut d.default_view, None, home.clone());
-                        for name in v.views {
-                            ui.selectable_value(
-                                &mut d.default_view,
-                                Some(name.clone()),
-                                name.as_str(),
-                            );
-                        }
-                    });
-                ui.end_row();
-                if v.info.keyring {
-                    ui.label(i18n.t("settings-keyring"));
-                    ui.checkbox(&mut d.keyring, i18n.t("settings-keyring-hint"));
-                    ui.end_row();
-                }
-                ui.label(i18n.t("settings-osk"));
-                egui::ComboBox::from_id_salt("settings-osk")
-                    .selected_text(i18n.t(osk_key(d.osk)))
-                    .show_ui(ui, |ui| {
-                        for m in [OskMode::Auto, OskMode::Always, OskMode::Never] {
-                            ui.selectable_value(&mut d.osk, m, i18n.t(osk_key(m)));
-                        }
-                    });
-                ui.end_row();
-            });
-        if v.info.restart_supported {
-            ui.separator();
-            crate::style::section(ui, &i18n.t("settings-startup"));
-            egui::Grid::new("settings-startup")
-                .num_columns(2)
-                .show(ui, |ui| {
-                    ui.label(i18n.t("settings-startup-role"));
-                    let current = d.startup_role.unwrap_or_default();
-                    egui::ComboBox::from_id_salt("settings-startup-role")
-                        .selected_text(i18n.t(current.key()))
-                        .show_ui(ui, |ui| {
-                            for r in [
-                                ProcessRole::Standalone,
-                                ProcessRole::HubApp,
-                                ProcessRole::Hub,
-                                ProcessRole::Client,
-                            ] {
-                                ui.selectable_value(&mut d.startup_role, Some(r), i18n.t(r.key()));
-                            }
-                        });
-                    ui.end_row();
-                    if d.startup_role == Some(ProcessRole::Client) {
-                        ui.label(i18n.t("settings-startup-hub"));
+                    },
+                );
+                if d.startup_role == Some(ProcessRole::Client) {
+                    Section::separator(ui);
+                    row(ui, &i18n.t("settings-startup-hub"), None, |ui| {
                         let mut text = d.startup_hub.clone().unwrap_or_default();
-                        if ui
-                            .add(egui::TextEdit::singleline(&mut text).hint_text("server:7420")) // i18n-ok: an example value
+                        if TextField::new(&mut text)
+                            .mono()
+                            .placeholder("server:7420") // i18n-ok: an example value
+                            .width(220.0)
+                            .show(ui)
                             .changed()
                         {
                             d.startup_hub =
                                 (!text.trim().is_empty()).then(|| text.trim().to_owned());
                         }
-                        ui.end_row();
+                    });
+                }
+                Section::separator(ui);
+            }
+            row(
+                ui,
+                &i18n.t("settings-device-name"),
+                Some(&i18n.t("settings-device-name-hint")),
+                |ui| {
+                    let mut text = d.device_name.clone().unwrap_or_default();
+                    if TextField::new(&mut text)
+                        .placeholder(&v.info.hostname)
+                        .width(220.0)
+                        .show(ui)
+                        .changed()
+                    {
+                        d.device_name = (!text.trim().is_empty()).then(|| text.trim().to_owned());
                     }
-                });
-        }
-        ui.separator();
-        crate::style::section(ui, &i18n.t("settings-kiosk"));
-        egui::Grid::new("settings-kiosk")
-            .num_columns(2)
-            .show(ui, |ui| {
-                ui.label(i18n.t("settings-kiosk-home"));
-                ui.add(
-                    egui::DragValue::new(&mut d.kiosk.idle_home_s)
-                        .range(10..=3600)
-                        .suffix(" s"),
-                );
-                ui.end_row();
-                ui.label(i18n.t("settings-kiosk-dim"));
-                ui.add(
-                    egui::DragValue::new(&mut d.kiosk.dim_s)
-                        .range(20..=7200)
-                        .suffix(" s"),
-                );
-                ui.end_row();
-                ui.label(i18n.t("settings-kiosk-dim-level"));
-                let mut pct = (d.kiosk.dim_level * 100.0).round() as u32;
-                if ui
-                    .add(egui::Slider::new(&mut pct, 5..=100).suffix(" %"))
+                },
+            );
+        });
+        ui.add_space(t.space[4]);
+
+        // --- Kiosk
+        Section::new(&i18n.t("settings-kiosk")).show(ui, |ui| {
+            let secs = |v: f32| format!("{v:.0} s");
+            row(ui, &i18n.t("settings-kiosk-home"), None, |ui| {
+                let mut x = d.kiosk.idle_home_s as f32;
+                if Stepper::new(&mut x, 10.0, 10.0..=3600.0, &secs)
+                    .show(ui)
                     .changed()
                 {
-                    d.kiosk.dim_level = pct as f32 / 100.0;
+                    d.kiosk.idle_home_s = x.round() as u32;
                 }
-                ui.end_row();
-                ui.label(i18n.t("settings-kiosk-night"));
-                ui.add(egui::TextEdit::singleline(&mut self.night_text).hint_text("22:00-06:00"));
-                ui.end_row();
             });
+            Section::separator(ui);
+            row(ui, &i18n.t("settings-kiosk-dim"), None, |ui| {
+                let mut x = d.kiosk.dim_s as f32;
+                if Stepper::new(&mut x, 10.0, 20.0..=7200.0, &secs)
+                    .show(ui)
+                    .changed()
+                {
+                    d.kiosk.dim_s = x.round() as u32;
+                }
+            });
+            Section::separator(ui);
+            row(ui, &i18n.t("settings-kiosk-dim-level"), None, |ui| {
+                let mut pct = (d.kiosk.dim_level * 100.0).round();
+                if Slider::new(&mut pct, 5.0..=100.0)
+                    .suffix(" %")
+                    .width(220.0)
+                    .show(ui)
+                    .changed()
+                {
+                    d.kiosk.dim_level = pct / 100.0;
+                }
+            });
+            Section::separator(ui);
+            row(
+                ui,
+                &i18n.t("settings-kiosk-night"),
+                Some(&i18n.t("settings-kiosk-night-hint")),
+                |ui| {
+                    TextField::new(&mut self.night_text)
+                        .mono()
+                        .placeholder("22:00-06:00")
+                        .width(160.0)
+                        .show(ui);
+                },
+            );
+        });
+        if self.restart_needed && v.info.restart_supported {
+            ui.add_space(t.space[3]);
+            ui.horizontal(|ui| {
+                ui.label(crate::ds::text::small(
+                    i18n.t("settings-restart-needed").as_ref(),
+                    &t,
+                ));
+                if crate::ds::widgets::Button::new(&i18n.t("settings-restart"))
+                    .kind(crate::ds::widgets::ButtonKind::Secondary)
+                    .size(crate::ds::widgets::ButtonSize::S)
+                    .show(ui)
+                    .clicked()
+                {
+                    self.restart_request = true;
+                }
+            });
+        }
     }
 
     fn login_form(
@@ -869,4 +1252,44 @@ pub fn format_utc(unix_ms: u64) -> String {
         s % 86_400 / 3600,
         s % 3600 / 60
     )
+}
+
+/// A warning-coloured small text.
+fn text_warn(s: &str, t: &crate::ds::Tokens) -> egui::RichText {
+    crate::ds::text::small(s, t).color(t.warn)
+}
+
+/// A select field with a popover list of `names`; returns the picked index.
+fn select_menu(
+    ui: &mut egui::Ui,
+    id: &str,
+    current: &str,
+    names: &[String],
+    open: &mut bool,
+) -> Option<usize> {
+    use crate::ds::widgets::{MenuItem, Select};
+    let w = 240.0_f32.min(ui.available_width());
+    let r = ui
+        .allocate_ui(egui::vec2(w, 40.0), |ui| {
+            ui.set_width(w);
+            Select::new(current).open(*open).show(ui)
+        })
+        .inner;
+    if r.clicked() {
+        *open = !*open;
+    }
+    let mut pick = None;
+    crate::ds::surfaces::Popover::new(id, r.rect)
+        .width(w)
+        .show(ui.ctx(), open, |ui| {
+            for (i, n) in names.iter().enumerate() {
+                if MenuItem::new(n).selected(n == current).show(ui).clicked() {
+                    pick = Some(i);
+                }
+            }
+        });
+    if pick.is_some() {
+        *open = false;
+    }
+    pick
 }

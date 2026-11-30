@@ -21,7 +21,7 @@ pub enum HubSettingsAction {
 }
 
 /// The editable copy of the settings.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Draft {
     ha_url: String,
     /// The theme mode and the picked dark and light themes (P5.3.1; `None`: built-in).
@@ -32,6 +32,10 @@ struct Draft {
     web: bool,
     /// A new HA token being typed (never filled from the hub: it never sends it).
     token: String,
+    /// The alert thresholds (P8.6.3); `f32` for the steppers.
+    open_min: f32,
+    unavailable_min: f32,
+    battery_pct: f32,
 }
 
 impl Draft {
@@ -44,6 +48,9 @@ impl Draft {
             port: s.port.to_string(),
             web: s.web,
             token: String::new(),
+            open_min: s.alerts.open_min as f32,
+            unavailable_min: s.alerts.unavailable_min as f32,
+            battery_pct: s.alerts.battery_pct as f32,
         }
     }
 
@@ -68,6 +75,11 @@ impl Draft {
             // read-only: `ClientMsg::SelectHouse` switches the house (P7.6.3)
             house: base.house.clone(),
             houses: base.houses.clone(),
+            alerts: floorlight_protocol::AlertThresholds {
+                open_min: self.open_min.round() as u32,
+                unavailable_min: self.unavailable_min.round() as u32,
+                battery_pct: self.battery_pct.round() as u32,
+            },
         })
     }
 }
@@ -203,6 +215,26 @@ impl HubSettingsPanel {
         } else {
             crate::style::warn_label(ui, i18n.t("hub-settings-insecure"));
         }
+        // the alert thresholds (P8.6.3, ADR 0043); the hub tab is admin-only
+        ui.add_space(12.0);
+        crate::ds::surfaces::Section::new(&i18n.t("hub-settings-alerts")).show(ui, |ui| {
+            use crate::ds::layout::row;
+            use crate::ds::widgets::Stepper;
+            let mins = |v: f32| format!("{v:.0} min");
+            let pct = |v: f32| format!("{v:.0} %");
+            row(ui, &i18n.t("hub-settings-alert-open"), None, |ui| {
+                Stepper::new(&mut d.open_min, 1.0, 1.0..=1440.0, &mins).show(ui);
+            });
+            crate::ds::surfaces::Section::separator(ui);
+            row(ui, &i18n.t("hub-settings-alert-unavailable"), None, |ui| {
+                Stepper::new(&mut d.unavailable_min, 1.0, 1.0..=1440.0, &mins).show(ui);
+            });
+            crate::ds::surfaces::Section::separator(ui);
+            row(ui, &i18n.t("hub-settings-alert-battery"), None, |ui| {
+                Stepper::new(&mut d.battery_pct, 5.0, 5.0..=100.0, &pct).show(ui);
+            });
+        });
+        ui.add_space(8.0);
         let settings = d.to_settings(base);
         ui.horizontal(|ui| {
             let changed = settings.as_ref() != Some(base);
@@ -301,6 +333,7 @@ mod tests {
             credentials_allowed: false,
             house: None,
             houses: Vec::new(),
+            alerts: Default::default(),
         }
     }
 

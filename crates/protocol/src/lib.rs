@@ -10,9 +10,9 @@ pub use entity::{
     attr_map,
 };
 pub use msg::{
-    Alert, AlertRule, AlertSeverity, BackupEntry, BackupKind, BundleDiff, ClientMsg, Command,
-    CommandId, CommandOutcome, ConnectionState, DecodeError, DeviceId, DeviceInfo, EntityInfo,
-    HaLoginState, HubSettings, ListSource, MAX_UPLOAD_BYTES, Notice, OptimisticPatch,
-    PROTOCOL_VERSION, PairRequest, PairResponse, Role, SaveOutcome, Secret, SeriesHistory,
-    ServerMsg, SunState, artwork_key, decode, encode,
+    Alert, AlertRule, AlertSeverity, AlertThresholds, BackupEntry, BackupKind, BundleDiff,
+    ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, DecodeError, DeviceId,
+    DeviceInfo, EntityInfo, HaLoginState, HubSettings, ListSource, MAX_UPLOAD_BYTES, Notice,
+    OptimisticPatch, PROTOCOL_VERSION, PairRequest, PairResponse, Role, SaveOutcome, Secret,
+    SeriesHistory, ServerMsg, SunState, artwork_key, decode, encode,
 };

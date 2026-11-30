@@ -68,6 +68,8 @@ pub struct UiState {
     pub page_request: Option<Page>,
     /// Target page waiting for the user's answer on unsaved editor changes (P8.3.1).
     pub leave_editor_prompt: Option<Page>,
+    /// Target page waiting while the settings form has unsaved changes (P8.6.3).
+    pub leave_settings_prompt: Option<Page>,
     /// What the user chose in the leave-editor prompt this frame.
     pub leave_editor_action: Option<LeaveEditorAction>,
     /// Whether the rail's theme switcher popover is open.
@@ -214,6 +216,7 @@ impl UiState {
             page: Page::Scene3d,
             page_request: None,
             leave_editor_prompt: None,
+            leave_settings_prompt: None,
             leave_editor_action: None,
             theme_popover_open: false,
             theme_pick_request: None,
@@ -846,10 +849,6 @@ impl Shell {
             ..
         } = self.prepare_frame(now_ms, dt_ms, host);
         let mut new_prefs = prefs;
-        crate::style::set_motion(
-            &self.egui_ctx,
-            crate::ds::motion::effective(prefs.motion, prefs.quality),
-        );
         let mut overlay_open = None;
         let mut overlay_dashboard = None;
         let Some(g) = &mut self.gfx else { return false };
@@ -1036,6 +1035,11 @@ impl Shell {
             self.ui.process = host.process_info();
         }
         let prefs = *self.prefs.get_or_insert_with(|| host.prefs());
+        // the motion preference applies at once, in every frame path (P8.6.3)
+        crate::style::set_motion(
+            &self.egui_ctx,
+            crate::ds::motion::effective(prefs.motion, prefs.quality),
+        );
         // the heatmap follows the preference; its rooms follow their sensors (never per
         // frame: only when a bound value changed)
         if self.sensor_kinds_changed() {
@@ -2147,6 +2151,15 @@ impl Shell {
     /// state (P8.3.1, D9).
     fn navigate_to(&mut self, target: Page, now_ms: u64, host: &mut dyn Host) {
         if self.ui.page == target {
+            return;
+        }
+        // Leaving the settings with unsaved changes asks first (P8.6.3).
+        if matches!(self.ui.page, Page::Settings(_))
+            && !matches!(target, Page::Settings(_))
+            && self.ui.settings.is_dirty()
+        {
+            self.ui.leave_settings_prompt = Some(target);
+            self.request_redraw();
             return;
         }
         // Leaving a dirty editor asks first (P8.3.1, D9).
@@ -3893,6 +3906,47 @@ fn build_ui(
                             super::touch_ui::edit_button(root.ctx(), &mut ui.chrome, &ui.i18n);
                     }
                 }
+            }
+        }
+        // Unsaved settings prompt when navigating away from the settings (P8.6.3)
+        if let Some(target) = ui.leave_settings_prompt {
+            let mut close = false;
+            let title = ui.i18n.t("settings-leave-title");
+            let body = ui.i18n.t("settings-leave-body");
+            let leave = ui.i18n.t("settings-leave");
+            let stay = ui.i18n.t("settings-stay");
+            let screen = root.ctx().content_rect();
+            let w = 420.0_f32.min(screen.width() - 32.0);
+            crate::ds::surfaces::GlassPanel::new("settings-leave-prompt")
+                .rect(egui::Rect::from_center_size(
+                    screen.center(),
+                    egui::vec2(w, 170.0),
+                ))
+                .show(root.ctx(), |p| {
+                    p.label(crate::ds::text::title(title.as_ref(), &tk));
+                    p.label(crate::ds::text::small(body.as_ref(), &tk).color(tk.dim));
+                    p.add_space(tk.space[3]);
+                    p.horizontal(|p| {
+                        if crate::ds::widgets::Button::new(leave.as_ref())
+                            .kind(crate::ds::widgets::ButtonKind::Danger)
+                            .show(p)
+                            .clicked()
+                        {
+                            ui.settings.discard();
+                            ui.page_request = Some(target);
+                            close = true;
+                        }
+                        if crate::ds::widgets::Button::new(stay.as_ref())
+                            .kind(crate::ds::widgets::ButtonKind::Ghost)
+                            .show(p)
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                });
+            if close {
+                ui.leave_settings_prompt = None;
             }
         }
         // Unsaved editor changes prompt when navigating away from Page::Editor (P8.3.1, D9)

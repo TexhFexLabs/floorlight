@@ -223,6 +223,11 @@ impl HubConfig {
             // filled in by the core host, which knows the served house (P7.6.3)
             house: None,
             houses: Vec::new(),
+            alerts: floorlight_protocol::AlertThresholds {
+                open_min: self.alerts.open_min,
+                unavailable_min: self.alerts.unavailable_min,
+                battery_pct: self.alerts.battery_pct.round() as u32,
+            },
         }
     }
 
@@ -240,6 +245,14 @@ impl HubConfig {
         if s.port == 0 {
             return Err("the port must be 1–65535".into());
         }
+        if !s.alerts.is_valid() {
+            return Err("alert thresholds out of range".into());
+        }
+        self.alerts = AlertsConfig {
+            open_min: s.alerts.open_min,
+            unavailable_min: s.alerts.unavailable_min,
+            battery_pct: s.alerts.battery_pct as f32,
+        };
         self.theme = s.theme.as_deref().map(Into::into);
         self.theme_dark = s.theme_dark.as_deref().map(Into::into);
         self.theme_light = s.theme_light.as_deref().map(Into::into);

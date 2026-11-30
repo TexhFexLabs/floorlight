@@ -130,6 +130,39 @@ pub struct HubSettings {
     /// Read-only: the file stems of every house in the houses folder, sorted.
     #[serde(default)]
     pub houses: Vec<Box<str>>,
+    /// The alert thresholds (`hub.toml` `[alerts]`, P8.5.1/P8.6.3, ADR 0043).
+    #[serde(default)]
+    pub alerts: AlertThresholds,
+}
+
+/// When the core's alert rules fire (ADR 0043), editable by admins in Settings → Hub.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertThresholds {
+    /// Minutes a door, window or garage may stay open.
+    pub open_min: u32,
+    /// Minutes a bound entity may stay unavailable.
+    pub unavailable_min: u32,
+    /// Battery percentage below which a battery alerts.
+    pub battery_pct: u32,
+}
+
+impl Default for AlertThresholds {
+    fn default() -> Self {
+        Self {
+            open_min: 10,
+            unavailable_min: 2,
+            battery_pct: 15,
+        }
+    }
+}
+
+impl AlertThresholds {
+    /// Within the ranges Settings offers (1–1440 min, 1–100 %).
+    pub fn is_valid(&self) -> bool {
+        (1..=1440).contains(&self.open_min)
+            && (1..=1440).contains(&self.unavailable_min)
+            && (1..=100).contains(&self.battery_pct)
+    }
 }
 
 /// A paired device on the hub.
@@ -774,6 +807,7 @@ mod tests {
                 credentials_allowed: false,
                 house: Some("home".into()),
                 houses: vec!["flat".into(), "home".into()],
+                alerts: Default::default(),
             }),
             ServerMsg::HouseRefused(Notice::new("house-unknown").arg("name", "attic")),
             ServerMsg::CredentialsResult {
@@ -822,6 +856,7 @@ mod tests {
                 credentials_allowed: true,
                 house: None,
                 houses: vec![],
+                alerts: Default::default(),
             }),
             ClientMsg::SelectHouse {
                 stem: "flat".into(),

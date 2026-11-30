@@ -339,6 +339,7 @@ fn login_form_walks_through_mfa() {
             credentials_allowed: true,
             house: None,
             houses: Vec::new(),
+            alerts: Default::default(),
         }))
         .unwrap();
     shell.wake(190, &mut host);
@@ -496,6 +497,7 @@ fn hub_settings_with_houses() -> floorlight_protocol::HubSettings {
         credentials_allowed: false,
         house: Some("home".into()),
         houses: vec!["flat".into(), "home".into()],
+        alerts: Default::default(),
     }
 }
 

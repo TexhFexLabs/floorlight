@@ -381,6 +381,7 @@ mod tests {
             credentials_allowed: false,
             house: None,
             houses: Vec::new(),
+            alerts: Default::default(),
         }
     }
 

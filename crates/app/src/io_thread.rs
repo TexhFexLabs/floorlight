@@ -1492,6 +1492,8 @@ impl Io {
             match cfg.apply(&new) {
                 Ok(()) => {
                     self.web.set(cfg.web.unwrap_or(true));
+                    // new alert thresholds take effect at once (P8.6.3)
+                    self.alerts_stale = true;
                     if let Err(e) = cfg.save(path) {
                         tracing::error!(error = %e, "cannot save hub.toml");
                     }
