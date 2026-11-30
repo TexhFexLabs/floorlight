@@ -235,7 +235,7 @@ pub fn ramp(t: f32) -> egui::Color32 {
     let c: [u8; 3] = std::array::from_fn(|k| {
         ((STOPS[i][k] + (STOPS[i + 1][k] - STOPS[i][k]) * f) * 255.0).round() as u8
     });
-    egui::Color32::from_rgb(c[0], c[1], c[2])
+    egui::Color32::from_rgb(c[0], c[1], c[2]) // style-ok: the heatmap colour scale
 }
 
 #[cfg(test)]

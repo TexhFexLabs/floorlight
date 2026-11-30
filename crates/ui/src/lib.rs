@@ -17,6 +17,8 @@ pub mod overlay;
 pub mod panel;
 pub mod panels;
 pub mod profiles;
+pub mod qr;
+pub mod style;
 
 pub use devices::{DeviceKind, DeviceRegistry, PanelCtx};
 pub use fluent_bundle::FluentArgs;

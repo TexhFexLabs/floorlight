@@ -257,3 +257,14 @@ New in `Cargo.lock`: these two crates only. MIT OR Apache-2.0.
 Deviation from SPEC §14: not the `keyring` 4 umbrella crate. Its own docs tell applications to link `keyring-core` and the stores they need, and its `v1` feature pulls the Linux store `zbus-secret-service-keyring-store` 1.0.1, which depends on zbus 5 crates that RustSec marks unmaintained (RUSTSEC-2026-0370, -0371, -0372; merged into zbus 6) — `cargo deny` fails on them. Linux therefore keeps the 0600 `credentials.toml` (the documented fallback) until a Secret Service store on zbus 6 exists; then it is added here with its own addendum.
 
 Rejected: `dbus-secret-service-keyring-store` (vendored libdbus C build, harder cross builds for aarch64), `linux-keyutils-keyring-store` (kernel keyring, not persistent across reboots).
+
+## Addendum 17 (2026-11-30, P6.6.3) [C]
+Decided by Claude on the owner's delegation (phase 6 plan). The admin's "issue code" view shows a QR code of the hub's pairing page with the code filled in.
+
+| Crate | Used by | Why | Version and features |
+|---|---|---|---|
+| `qrcodegen` 1 (pinned `=1.8.0`) | `floorlight-ui` (`qr`) | QR encoding (version selection, Reed–Solomon, masking) by Project Nayuki; no dependencies, builds for `wasm32-unknown-unknown`; MIT | `default-features = false` (it has none) |
+
+New in `Cargo.lock`: `qrcodegen` only. The encoder runs once per issued code (cached), never per frame; the modules are painted as egui rectangles (no texture). The URL carries the 6-digit pairing code only, never a token; the hub's `/pair` page fills in exactly six digits and ignores anything else.
+
+Rejected: a hand-written encoder (hundreds of lines of Reed–Solomon and masking with no test oracle), `qrcode` (pulls `image` features for rendering we do not need).

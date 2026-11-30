@@ -159,7 +159,10 @@ fn invalid_dim_shows_error_and_does_not_store() {
     assert!(
         texts(&out)
             .iter()
-            .any(|t| t.contains("Dimming must come after"))
+            .any(|t| t.contains("Dimming must come after")),
+        "{:?} {:?}",
+        texts(&out),
+        area_rect(&shell, "settings-window")
     );
 }
 

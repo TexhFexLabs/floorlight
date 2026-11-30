@@ -509,7 +509,8 @@ impl Editor {
         let Some(f) = house.floors.get(self.floor) else {
             return;
         };
-        let fov_fill = egui::Color32::from_rgba_unmultiplied(120, 200, 255, 30);
+        let tk = crate::style::tokens(painter.ctx());
+        let fov_fill = tk.info.gamma_multiply(0.12);
         for o in &f.objects {
             let Some(fov) = o.fov else {
                 continue;
@@ -530,7 +531,7 @@ impl Editor {
         let Some(o) = self.selected_object(house) else {
             return;
         };
-        let accent = egui::Color32::from_rgb(255, 196, 64);
+        let accent = crate::style::tokens(painter.ctx()).warn;
         let t = self
             .object_drag
             .as_ref()

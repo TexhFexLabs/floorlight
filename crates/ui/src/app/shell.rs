@@ -321,7 +321,11 @@ impl Shell {
     /// greets the core host at once.
     pub fn new(state: AppState, client: ClientEnd, scene: Scene, ui: UiState) -> Self {
         let egui_ctx = egui::Context::default();
-        egui_ctx.set_visuals(egui::Visuals::dark());
+        crate::style::apply(
+            &egui_ctx,
+            &crate::style::Tokens::fallback(),
+            egui::Visuals::dark(),
+        );
         let mut shell = Self {
             state,
             client,
@@ -883,10 +887,16 @@ impl Shell {
         }
         self.state
             .panel_shown(self.ui.panel.as_ref().map(|p| &p.object));
-        if let Some(crate::lists::ListAction::Focus(id)) = self.ui.list_action.take() {
-            self.state.focus_object(&self.scene.house, &id);
-            self.ui.panel = Some(crate::DetailPanel::new(id));
-            self.request_redraw();
+        match self.ui.list_action.take() {
+            Some(crate::lists::ListAction::Focus(id)) => {
+                self.state.focus_object(&self.scene.house, &id);
+                self.ui.panel = Some(crate::DetailPanel::new(id));
+                self.request_redraw();
+            }
+            Some(crate::lists::ListAction::RequestEntities) => {
+                self.state.request_entities(&self.client);
+            }
+            None => {}
         }
         self.request_panel_history();
         let pending: Vec<_> = self
@@ -1821,7 +1831,12 @@ impl Shell {
     fn apply_theme(&mut self, theme: &floorlight_protocol::theme::ThemePalette) {
         tracing::info!(theme = %theme.name, "theme");
         self.palette = Palette::from(theme);
-        super::theme::apply(&self.egui_ctx, theme);
+        // design tokens from the palette (P6.6.1)
+        crate::style::apply(
+            &self.egui_ctx,
+            &crate::style::Tokens::from_palette(theme),
+            super::theme::visuals(theme),
+        );
         let objects = self.bind_scene();
         if let Some(g) = &mut self.gfx {
             g.renderer.set_palette(&g.gpu, self.palette);
@@ -2351,7 +2366,7 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor, hub: bool, pin: 
             ui.strong(i18n.t("editor-title"));
             if !full {
                 if let Some(msg) = &e.message {
-                    ui.colored_label(egui::Color32::from_rgb(255, 120, 100), msg);
+                    crate::style::error_label(ui, msg.as_str());
                 }
                 return;
             }
@@ -2392,7 +2407,7 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor, hub: bool, pin: 
             if let Some(msg) = &e.message {
                 // editor messages are Fluent keys or error texts (P6.4.1)
                 let text = i18n.message(msg);
-                ui.colored_label(egui::Color32::from_rgb(255, 120, 100), text);
+                crate::style::error_label(ui, text);
             }
         });
     });
@@ -2549,7 +2564,14 @@ fn build_ui(
         // the object list (viewer only; P5.F.5)
         if editor.is_none()
             && !ui.dashboard.is_open()
-            && let Some(a) = ui.objects.show(root, &ui.i18n, house, &app.replica)
+            && let Some(a) = ui.objects.show(
+                root,
+                &ui.i18n,
+                house,
+                &app.replica,
+                app.entities().map(|(_, l)| l),
+                app.entities_refused(),
+            )
         {
             ui.list_action = Some(a);
         }
@@ -2799,7 +2821,7 @@ fn build_ui(
                 .show(root.ctx(), |area| {
                     let a = (ui.dim_alpha.clamp(0.0, 1.0) * 255.0) as u8;
                     area.painter()
-                        .rect_filled(rect, 0.0, egui::Color32::from_black_alpha(a));
+                        .rect_filled(rect, 0.0, egui::Color32::from_black_alpha(a)); // style-ok: the dimming is black in every theme
                 });
         }
     });

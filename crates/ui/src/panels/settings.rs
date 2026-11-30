@@ -222,11 +222,21 @@ impl SettingsPanel {
                 });
                 ui.separator();
                 let footer = self.tab == Tab::Device;
+                // save and its error sit above the form: always visible, whatever scrolls
+                if footer {
+                    if let Some(a) = self.device_footer(ui, i18n, &v) {
+                        action = Some(a);
+                    }
+                    ui.separator();
+                }
                 egui::ScrollArea::vertical()
                     .max_height(if footer {
-                        (screen.height() - 200.0).max(120.0)
+                        // the tabs and the footer keep their room on small screens
+                        (screen.height() * 0.55)
+                            .min(screen.height() - 260.0)
+                            .max(100.0)
                     } else {
-                        f32::INFINITY
+                        (screen.height() - 140.0).max(120.0)
                     })
                     .show(ui, |ui| match self.tab {
                         Tab::Device => self.device_tab(ui, i18n, &v),
@@ -266,16 +276,17 @@ impl SettingsPanel {
                         Tab::Devices => {
                             action = self
                                 .devices
-                                .body(ui, i18n, v.devices, v.pair_code, v.unix_ms)
+                                .body(
+                                    ui,
+                                    i18n,
+                                    v.devices,
+                                    v.pair_code,
+                                    v.unix_ms,
+                                    v.info.pair_base.as_deref(),
+                                )
                                 .map(SettingsAction::Devices);
                         }
                     });
-                if footer {
-                    ui.separator();
-                    if let Some(a) = self.device_footer(ui, i18n, &v) {
-                        action = Some(a);
-                    }
-                }
             });
         if !open {
             self.open = false;
@@ -418,7 +429,7 @@ impl SettingsPanel {
             });
         if v.info.restart_supported {
             ui.separator();
-            ui.label(egui::RichText::new(i18n.t("settings-startup")).strong());
+            crate::style::section(ui, &i18n.t("settings-startup"));
             egui::Grid::new("settings-startup")
                 .num_columns(2)
                 .show(ui, |ui| {
@@ -452,7 +463,7 @@ impl SettingsPanel {
                 });
         }
         ui.separator();
-        ui.label(egui::RichText::new(i18n.t("settings-kiosk")).strong());
+        crate::style::section(ui, &i18n.t("settings-kiosk"));
         egui::Grid::new("settings-kiosk")
             .num_columns(2)
             .show(ui, |ui| {
@@ -493,7 +504,7 @@ impl SettingsPanel {
     ) -> Option<SettingsAction> {
         use floorlight_protocol::HaLoginState;
         let mut action = None;
-        ui.label(egui::RichText::new(i18n.t("ha-login-title")).strong());
+        crate::style::section(ui, &i18n.t("ha-login-title"));
         if !v.secure {
             ui.weak(i18n.t("ha-login-failed-insecure-transport"));
             ui.separator();
@@ -619,7 +630,7 @@ impl SettingsPanel {
         v: &SettingsView<'_>,
     ) -> Option<SettingsAction> {
         let mut action = None;
-        ui.label(egui::RichText::new(i18n.t("bundle-export")).strong());
+        crate::style::section(ui, &i18n.t("bundle-export"));
         ui.checkbox(
             &mut self.export_secrets,
             i18n.t("bundle-include-credentials"),
@@ -636,7 +647,7 @@ impl SettingsPanel {
             });
         }
         ui.separator();
-        ui.label(egui::RichText::new(i18n.t("bundle-import")).strong());
+        crate::style::section(ui, &i18n.t("bundle-import"));
         match v.bundle_preview {
             None => {
                 if ui.button(i18n.t("bundle-import-button")).clicked() {

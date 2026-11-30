@@ -246,6 +246,30 @@ async fn pair_page_follows_accept_language() {
     );
 }
 
+/// Phase 6 plan, Task 6.6.3: the QR code's URL fills the code in; anything but six digits
+/// is ignored (nothing from the request reaches the page unchecked).
+#[tokio::test]
+async fn pair_page_prefills_a_six_digit_code_only() {
+    let hub = hub().await;
+    let a = send(&mut plain(&hub).await, "GET", "/pair?code=123456", &[], b"").await;
+    let page = String::from_utf8_lossy(&a.body).into_owned();
+    assert!(page.contains("value=\"123456\""), "{page}");
+    for bad in [
+        "/pair?code=%3Cscript%3E",
+        "/pair?code=12345",
+        "/pair?code=1234567",
+        "/pair?code=12a456",
+    ] {
+        let b = send(&mut plain(&hub).await, "GET", bad, &[], b"").await;
+        let page = String::from_utf8_lossy(&b.body).into_owned();
+        assert!(
+            page.contains("name=\"code\"") && page.contains("value=\"\""),
+            "{bad}: {page}"
+        );
+        assert!(!page.contains("script"), "{bad}");
+    }
+}
+
 #[tokio::test]
 async fn pair_form_sets_a_strict_http_only_cookie() {
     let hub = hub().await;

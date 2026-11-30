@@ -214,24 +214,21 @@ impl DashboardPage {
             }
         }
 
+        let tk = crate::style::tokens(root.ctx());
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::NONE
-                    .fill(egui::Color32::from_rgb(13, 21, 32))
-                    .inner_margin(egui::Margin {
-                        left: 16,
-                        right: 16,
-                        top: 52,
-                        bottom: 16,
-                    }),
-            )
+            .frame(egui::Frame::NONE.fill(tk.bg).inner_margin(egui::Margin {
+                left: 16,
+                right: 16,
+                top: 52,
+                bottom: 16,
+            }))
             .show(root, |ui| {
                 let Some(dash) = dashboards.filter(|d| !d.servers.is_empty()) else {
                     ui.centered_and_justified(|ui| {
                         ui.label(
                             egui::RichText::new(i18n.t("dash-empty"))
                                 .size(16.0)
-                                .color(egui::Color32::from_gray(180)),
+                                .color(tk.text_dim),
                         );
                     });
                     return;
@@ -294,8 +291,8 @@ impl DashboardPage {
                                 painter.rect(
                                     rect,
                                     8.0,
-                                    level.fill(),
-                                    egui::Stroke::new(stroke_w, level.color()),
+                                    level.fill(&tk),
+                                    egui::Stroke::new(stroke_w, level.color(&tk)),
                                     egui::StrokeKind::Inside,
                                 );
                                 // Label (top-left)
@@ -304,12 +301,12 @@ impl DashboardPage {
                                     egui::Align2::LEFT_TOP,
                                     label.as_ref(),
                                     egui::FontId::proportional(13.0),
-                                    egui::Color32::from_gray(205),
+                                    tk.text_dim,
                                 );
                                 // Current value (prominent)
                                 let val_col = match level {
-                                    TileLevel::Normal => egui::Color32::WHITE,
-                                    TileLevel::Warn | TileLevel::Crit => level.color(),
+                                    TileLevel::Normal => tk.text_main,
+                                    TileLevel::Warn | TileLevel::Crit => level.color(&tk),
                                 };
                                 painter.text(
                                     egui::pos2(rect.left() + 12.0, rect.top() + 30.0),
@@ -332,7 +329,7 @@ impl DashboardPage {
                                         spark_rect,
                                         entity,
                                         replica.history(),
-                                        egui::Stroke::new(1.5, level.color()),
+                                        egui::Stroke::new(1.5, level.color(&tk)),
                                     );
                                 }
                                 if resp.clicked() {
@@ -393,7 +390,7 @@ impl DashboardPage {
                                         replica.history(),
                                         tile.warn,
                                         tile.crit,
-                                        level.color(),
+                                        level.color(&tk),
                                         lang,
                                         empty.as_ref(),
                                     );

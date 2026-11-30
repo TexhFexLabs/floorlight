@@ -33,16 +33,18 @@ pub fn connection_banner(ui: &mut egui::Ui, i18n: &I18n, state: ConnectionState)
         state,
         ConnectionState::AuthFailed | ConnectionState::CertificateChanged
     );
+    let tk = crate::style::tokens(ui.ctx());
     let fill = if error {
-        egui::Color32::from_rgb(140, 32, 32)
+        tk.alert
     } else {
-        egui::Color32::from_rgb(120, 86, 16)
+        crate::style::mix(tk.warn, tk.panel, 0.45)
     };
     egui::Panel::top("connection-banner")
         .frame(egui::Frame::new().fill(fill).inner_margin(6.0))
         .show(ui, |ui| {
             ui.vertical_centered(|ui| {
-                ui.label(egui::RichText::new(text).color(egui::Color32::WHITE));
+                // white on the alert and warning fills in both themes
+                ui.label(egui::RichText::new(text).color(egui::Color32::WHITE)); // style-ok: text on a status fill
             });
         });
 }

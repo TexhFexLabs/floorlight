@@ -559,7 +559,8 @@ impl Editor {
         let px = |m: f32| m / self.plan.m_per_px;
         let [r, g, b, _] = background;
         let gap = egui::Color32::from(egui::Rgba::from_rgb(r, g, b));
-        let line = egui::Stroke::new(1.5, egui::Color32::from_rgb(180, 210, 255));
+        let tk = crate::style::tokens(painter.ctx());
+        let line = egui::Stroke::new(1.5, crate::style::mix(tk.text_main, tk.info, 0.35));
         let mut symbols = Vec::new();
         symbols::opening_symbols(f, &mut symbols);
         for s in &symbols {
@@ -605,6 +606,7 @@ impl Editor {
     /// last error. `background` is the scene's clear colour (linear RGBA); openings are cut
     /// out of the walls with it.
     pub fn draw_plan(&self, ui: &egui::Ui, house: &House, viewport: Vec2, background: [f32; 4]) {
+        let tk = crate::style::tokens(ui.ctx());
         let painter = ui.ctx().layer_painter(egui::LayerId::background());
         let to_pos = |p: Vec2| {
             let s = self.plan.floor_to_screen(p, viewport);
@@ -618,14 +620,8 @@ impl Editor {
             let max = self
                 .plan
                 .screen_to_floor(Vec2::new(viewport.x, 0.0), viewport);
-            let thin = egui::Stroke::new(
-                1.0,
-                egui::Color32::from_rgba_unmultiplied(120, 160, 220, 25),
-            );
-            let thick = egui::Stroke::new(
-                1.0,
-                egui::Color32::from_rgba_unmultiplied(120, 160, 220, 60),
-            );
+            let thin = egui::Stroke::new(1.0, tk.info.gamma_multiply(0.1));
+            let thick = egui::Stroke::new(1.0, tk.info.gamma_multiply(0.24));
             let lines = |lo: f32, hi: f32| {
                 let first = (lo / self.grid_m).floor() as i64;
                 let last = (hi / self.grid_m).ceil() as i64;
@@ -652,14 +648,14 @@ impl Editor {
         let Some(f) = house.floors.get(self.floor) else {
             return;
         };
-        let accent = egui::Color32::from_rgb(255, 196, 64);
+        let accent = tk.warn;
         self.draw_openings(&painter, f, viewport, background);
         for g in &self.gaps {
             if let Some(&p) = f.nodes.get(g) {
                 painter.circle_stroke(
                     to_pos(Vec2::from(p)),
                     10.0,
-                    egui::Stroke::new(2.5, egui::Color32::from_rgb(255, 80, 64)),
+                    egui::Stroke::new(2.5, tk.alert),
                 );
             }
         }
@@ -669,7 +665,7 @@ impl Editor {
             let c = if selected {
                 accent
             } else {
-                egui::Color32::from_rgb(180, 210, 255)
+                crate::style::mix(tk.text_main, tk.info, 0.35)
             };
             painter.circle_filled(to_pos(Vec2::from(p)), r, c);
         }
@@ -695,7 +691,7 @@ impl Editor {
                     egui::Align2::LEFT_BOTTOM,
                     label,
                     egui::FontId::proportional(14.0),
-                    egui::Color32::WHITE,
+                    tk.text_main,
                 );
             } else {
                 let s = floorlight_house::snap::snap(f, cursor, None, self.snap_opts());

@@ -108,6 +108,40 @@ pub fn apply_startup(args: &mut Args, s: &floorlight_ui::app::settings::DeviceSe
     };
 }
 
+/// Where a phone reaches the hub's pairing page (P6.6.3): this machine's LAN address for
+/// the hub roles, the hub's address for a client. Plain HTTP: a phone has not pinned the
+/// hub's certificate yet, and the page works without it.
+pub fn pair_base(args: &Args) -> Option<String> {
+    let port = args.port.unwrap_or(floorlight_hub::server::HUB_PORT);
+    match args.role {
+        Role::Hub | Role::HubApp => {
+            lan_ip().map(|ip| format!("http://{}", host_port(&ip.to_string(), port)))
+        }
+        Role::Client => {
+            let (host, port) = parse_target(args.connect.as_deref()?).ok()?;
+            Some(format!("http://{}", host_port(&host, port)))
+        }
+        Role::Standalone => None,
+    }
+}
+
+fn host_port(host: &str, port: u16) -> String {
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+/// The address this machine uses toward the LAN: a UDP socket "connected" to a
+/// documentation address (no packet is sent) tells the routing table's choice.
+pub fn lan_ip() -> Option<std::net::IpAddr> {
+    let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("192.0.2.1:9").ok()?;
+    let ip = s.local_addr().ok()?.ip();
+    (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
+}
+
 /// The settings' name for a process role.
 pub fn process_role(r: Role) -> floorlight_ui::app::settings::ProcessRole {
     use floorlight_ui::app::settings::ProcessRole;
@@ -332,6 +366,21 @@ fn parse_port(v: &str) -> Result<u16, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Phase 6 plan, Task 6.6.3: the pairing URL base per role.
+    #[test]
+    fn pair_base_per_role() {
+        let a = |v: &[&str]| parse_args(v.iter().map(|s| (*s).to_owned())).unwrap();
+        assert_eq!(pair_base(&a(&[])), None);
+        assert_eq!(
+            pair_base(&a(&["--role", "client", "--connect", "server212"])).as_deref(),
+            Some("http://server212:7420")
+        );
+        assert_eq!(
+            pair_base(&a(&["--role", "client", "--connect", "[fe80::1]:9000"])).as_deref(),
+            Some("http://[fe80::1]:9000")
+        );
+    }
 
     /// Phase 6 plan, Task 6.1.1 (D3): the stored role applies without `--role`.
     #[test]

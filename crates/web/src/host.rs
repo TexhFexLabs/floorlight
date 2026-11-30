@@ -272,6 +272,7 @@ impl Host for WebHost {
             restart_supported: false,
             system_language: lang,
             keyring: false,
+            pair_base: web_sys::window().and_then(|w| w.location().origin().ok()),
         }
     }
 

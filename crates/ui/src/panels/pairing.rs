@@ -102,7 +102,7 @@ impl PairingPanel {
                     }
                 });
                 if let Some(e) = &self.error {
-                    ui.colored_label(egui::Color32::from_rgb(255, 120, 100), e);
+                    crate::style::error_label(ui, e.as_str());
                 }
             });
         action

@@ -28,12 +28,12 @@ pub fn severity(s: &str) -> Severity {
 /// The accent of an air quality band; unknown bands have none.
 pub fn band_colour(band: &str) -> Option<egui::Color32> {
     Some(match band {
-        "good" => egui::Color32::from_rgb(70, 190, 90),
-        "moderate" => egui::Color32::from_rgb(230, 210, 60),
-        "unhealthy_for_sensitive_groups" => egui::Color32::from_rgb(240, 140, 40),
-        "unhealthy" => egui::Color32::from_rgb(220, 50, 50),
-        "very_unhealthy" => egui::Color32::from_rgb(140, 60, 160),
-        "hazardous" => egui::Color32::from_rgb(120, 20, 35),
+        "good" => egui::Color32::from_rgb(70, 190, 90), // style-ok: the AQI category colours
+        "moderate" => egui::Color32::from_rgb(230, 210, 60), // style-ok: the AQI category colours
+        "unhealthy_for_sensitive_groups" => egui::Color32::from_rgb(240, 140, 40), // style-ok: the AQI category colours
+        "unhealthy" => egui::Color32::from_rgb(220, 50, 50), // style-ok: the AQI category colours
+        "very_unhealthy" => egui::Color32::from_rgb(140, 60, 160), // style-ok: the AQI category colours
+        "hazardous" => egui::Color32::from_rgb(120, 20, 35), // style-ok: the AQI category colours
         _ => return None,
     })
 }

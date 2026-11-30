@@ -636,6 +636,7 @@ fn process_info(args: &floorlight_app::args::Args) -> floorlight_ui::app::settin
         restart_supported: args.bench.is_none(),
         system_language: ui_language(),
         keyring: floorlight_app::secret_store::KEYRING_BUILT,
+        pair_base: floorlight_app::args::pair_base(args),
     }
 }
 

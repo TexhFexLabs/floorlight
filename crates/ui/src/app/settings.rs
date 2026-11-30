@@ -63,6 +63,8 @@ pub struct ProcessInfo {
     pub system_language: &'static str,
     /// The build can keep secrets in a system keyring (P6.2.2).
     pub keyring: bool,
+    /// Where a phone reaches the hub's pairing page (`http://host:port`, P6.6.3).
+    pub pair_base: Option<String>,
 }
 
 impl Default for ProcessInfo {
@@ -74,6 +76,7 @@ impl Default for ProcessInfo {
             restart_supported: false,
             system_language: "en",
             keyring: false,
+            pair_base: None,
         }
     }
 }

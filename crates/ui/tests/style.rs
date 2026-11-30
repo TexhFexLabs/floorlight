@@ -1,0 +1,63 @@
+//! The design system's rules (phase 6 plan, Task 6.6.1).
+
+mod common;
+
+use common::*;
+
+/// No colour literal outside `style.rs`, except lines marked `// style-ok: <reason>`.
+#[test]
+fn no_colour_literals_outside_style() {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(
+        std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
+        &mut files,
+    );
+    let pats = [
+        "Color32::from_rgb",
+        "Color32::from_gray",
+        "Color32::WHITE",
+        "Color32::BLACK",
+        "Color32::from_black_alpha",
+    ];
+    let mut bad = Vec::new();
+    for f in files.iter().filter(|f| !f.ends_with("style.rs")) {
+        let text = std::fs::read_to_string(f).unwrap();
+        let code = text.split("#[cfg(test)]").next().unwrap_or("");
+        for (n, l) in code.lines().enumerate() {
+            if pats.iter().any(|p| l.contains(p)) && !l.contains("style-ok") {
+                bad.push(format!("{}:{}", f.display(), n + 1));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "colour literals: {bad:#?}");
+}
+
+/// The viewer chrome's buttons are at least egui's interact height from the tokens
+/// (32 px) at 800×480.
+#[test]
+fn chrome_buttons_are_tall_enough() {
+    let (mut shell, _s, mut host) = shell_with(minimal_house(), (800, 480), vec![], "en");
+    shell.ui.settings_request = Some(floorlight_ui::panels::settings::Tab::Device);
+    settle(&mut shell, &mut host);
+    // the chrome buttons
+    for id in [
+        "settings-button",
+        "list-button",
+        "wall-toggle",
+        "view-menus",
+        "views-menu",
+    ] {
+        let r = area_rect(&shell, id).unwrap_or_else(|| panic!("{id}"));
+        assert!(r.height() >= 32.0, "{id}: {r:?}");
+    }
+}

@@ -93,6 +93,8 @@ flate2 = { version = "=1.1.11", default-features = false }
 rfd = { version = "=0.18.0", default-features = false }
 
 # i18n
+# QR codes for pairing (P6.6.3, ADR 0031 addendum 17).
+qrcodegen = { version = "=1.8.0", default-features = false }
 fluent-bundle = { version = "=0.16.0", default-features = false }
 unic-langid = { version = "0.9.6", default-features = false }
 
