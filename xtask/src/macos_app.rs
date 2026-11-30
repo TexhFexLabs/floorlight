@@ -137,6 +137,7 @@ mod tests {
 
     #[test]
     fn bundle_has_plist_and_executable_and_zips() {
+        use std::process::Command;
         let out = std::env::temp_dir().join(format!("floorlight-app-test-{}", std::process::id()));
         std::fs::create_dir_all(&out).unwrap();
         let bin = out.join("fake-bin");
@@ -155,9 +156,25 @@ mod tests {
                 0o755
             );
         }
-        let zip = zip_bundle(&out, "9.9.9").unwrap();
-        assert_eq!(zip, out.join("floorlight-9.9.9-macos.zip"));
-        assert!(std::fs::metadata(&zip).unwrap().len() > 0);
+        // the cross containers of CI have no `zip`; the release job (macOS) uses `ditto`
+        let tool = if cfg!(target_os = "macos") {
+            "ditto"
+        } else {
+            "zip"
+        };
+        let has_tool = Command::new(tool)
+            .arg("-h")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok();
+        if has_tool {
+            let zip = zip_bundle(&out, "9.9.9").unwrap();
+            assert_eq!(zip, out.join("floorlight-9.9.9-macos.zip"));
+            assert!(std::fs::metadata(&zip).unwrap().len() > 0);
+        } else {
+            eprintln!("`{tool}` not installed: the zip step is not tested here");
+        }
         std::fs::remove_dir_all(&out).unwrap();
     }
 }
