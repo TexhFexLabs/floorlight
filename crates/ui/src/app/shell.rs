@@ -3781,6 +3781,8 @@ fn build_ui(
                     secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),
                     views: &views,
                     unix_ms,
+                    ha_connection: app.replica.connection(),
+                    ha_info: app.replica.ha_info().map(|h| (&*h.version, h.entity_count)),
                 };
                 if let Some(a) = ui.settings.show(root.ctx(), &ui.i18n, view) {
                     ui.settings_action = Some(a);
@@ -3839,6 +3841,8 @@ fn build_ui(
                         secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),
                         views: &views,
                         unix_ms,
+                        ha_connection: app.replica.connection(),
+                        ha_info: app.replica.ha_info().map(|h| (&*h.version, h.entity_count)),
                     };
                     if let Some(a) = ui.settings.show_page(root, &ui.i18n, view) {
                         ui.settings_action = Some(a);

@@ -135,6 +135,9 @@ pub struct SettingsView<'a> {
     pub secure: bool,
     /// The saved views of the house (for the default view).
     pub views: &'a [String],
+    /// Home Assistant's connection, version and entity count (the status card, P8.6.3).
+    pub ha_connection: ConnectionState,
+    pub ha_info: Option<(&'a str, u32)>,
     pub unix_ms: u64,
 }
 
@@ -166,6 +169,8 @@ pub struct SettingsPanel {
     view_menu: bool,
     /// "Restart now" was pressed.
     restart_request: bool,
+    /// The house menu of the hub tab is open.
+    house_menu: bool,
 }
 
 impl SettingsPanel {
@@ -546,38 +551,66 @@ impl SettingsPanel {
         let mut action = None;
         match self.tab {
             Tab::Device => self.device_tab(ui, i18n, v),
-            Tab::HomeAssistant | Tab::Hub => {
-                if self.tab == Tab::HomeAssistant
-                    && let Some(a) = self.login_form(ui, i18n, v)
-                {
+            Tab::HomeAssistant => {
+                self.ha_status(ui, i18n, v);
+                if let Some(a) = self.login_form(ui, i18n, v) {
                     action = Some(a);
                 }
+                if v.hub_settings.is_some()
+                    && let Some(a) =
+                        self.hub
+                            .body_part(ui, i18n, v.themes, super::hub_settings::HubPart::Access)
+                {
+                    action = Some(SettingsAction::Hub(a));
+                }
+            }
+            Tab::Hub => {
                 if let Some(s) = v.hub_settings
-                    && self.tab == Tab::Hub
-                    && let Some(a) = super::hub_settings::house_picker(ui, i18n, s, v.house_error)
+                    && let Some(a) = super::hub_settings::house_picker(
+                        ui,
+                        i18n,
+                        s,
+                        v.house_error,
+                        &mut self.house_menu,
+                    )
                 {
                     action = Some(SettingsAction::Hub(a));
                 }
                 if v.hub_settings.is_none() {
                     ui.label(i18n.t("devices-loading"));
-                } else if let Some(a) = self.hub.body(ui, i18n, v.themes) {
+                } else if let Some(a) =
+                    self.hub
+                        .body_part(ui, i18n, v.themes, super::hub_settings::HubPart::Hub)
+                {
                     action = Some(SettingsAction::Hub(a));
                 }
-                if self.tab == Tab::Hub {
-                    ui.separator();
-                    if ui.button(i18n.t("settings-import-theme")).clicked() {
+                let t = crate::ds::tokens(ui.ctx());
+                ui.add_space(t.space[3]);
+                ui.horizontal(|ui| {
+                    if crate::ds::widgets::Button::new(&i18n.t("settings-import-theme"))
+                        .kind(crate::ds::widgets::ButtonKind::Secondary)
+                        .icon(crate::ds::icon::Icon::Upload)
+                        .show(ui)
+                        .clicked()
+                    {
                         action = Some(SettingsAction::ImportTheme);
                     }
                     match v.theme_result {
                         Some(Ok(())) => {
-                            ui.label(i18n.t("settings-theme-imported"));
+                            ui.label(
+                                crate::ds::text::small(
+                                    i18n.t("settings-theme-imported").as_ref(),
+                                    &t,
+                                )
+                                .color(t.ok),
+                            );
                         }
                         Some(Err(e)) => {
-                            ui.colored_label(ui.visuals().error_fg_color, i18n.notice(e));
+                            ui.label(crate::ds::text::small(i18n.notice(e), &t).color(t.alert));
                         }
                         None => {}
                     }
-                }
+                });
             }
             Tab::Bundle => action = self.bundle_tab(ui, i18n, v),
             Tab::Backups => {
@@ -957,18 +990,65 @@ impl SettingsPanel {
         }
     }
 
+    /// The Home Assistant status card: connection, URL, version and entity count.
+    fn ha_status(&mut self, ui: &mut egui::Ui, i18n: &I18n, v: &SettingsView<'_>) {
+        let t = crate::ds::tokens(ui.ctx());
+        let (key, color) = match v.ha_connection {
+            ConnectionState::Connected => ("settings-ha-connected", t.ok),
+            ConnectionState::AuthFailed => ("settings-ha-auth-failed", t.alert),
+            ConnectionState::Connecting | ConnectionState::Reconnecting { .. } => {
+                ("settings-ha-connecting", t.warn)
+            }
+            _ => ("settings-ha-offline", t.alert),
+        };
+        crate::ds::surfaces::Card::new().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                crate::ds::surfaces::StatusDot::new(color).show(ui);
+                ui.label(crate::ds::text::title(i18n.t(key).as_ref(), &t));
+            });
+            if let Some(url) = v.hub_settings.and_then(|h| h.ha_url.as_deref()) {
+                ui.label(crate::ds::text::mono(url, &t).color(t.dim));
+            }
+            if let Some((version, count)) = v.ha_info {
+                let mut args = crate::FluentArgs::new();
+                args.set("version", version.to_owned());
+                args.set("n", i64::from(count));
+                ui.label(
+                    crate::ds::text::small(
+                        i18n.t_args("settings-ha-info", Some(&args)).as_ref(),
+                        &t,
+                    )
+                    .color(t.dim),
+                );
+            }
+        });
+        ui.add_space(t.space[4]);
+    }
+
     fn login_form(
         &mut self,
         ui: &mut egui::Ui,
         i18n: &I18n,
         v: &SettingsView<'_>,
     ) -> Option<SettingsAction> {
+        use crate::ds::layout::row;
+        use crate::ds::surfaces::Section;
+        use crate::ds::widgets::{Button, ButtonKind, TextField};
         use floorlight_protocol::HaLoginState;
+        let t = crate::ds::tokens(ui.ctx());
         let mut action = None;
-        crate::style::section(ui, &i18n.t("ha-login-title"));
         if !v.secure {
-            ui.weak(i18n.t("ha-login-failed-insecure-transport"));
-            ui.separator();
+            Section::new(&i18n.t("ha-login-title")).show(ui, |ui| {
+                ui.label(
+                    crate::ds::text::small(
+                        i18n.t("ha-login-failed-insecure-transport").as_ref(),
+                        &t,
+                    )
+                    .color(t.warn),
+                );
+            });
+            ui.add_space(t.space[4]);
             return None;
         }
         if self.login_url.is_empty()
@@ -976,76 +1056,108 @@ impl SettingsPanel {
         {
             self.login_url = u.to_owned();
         }
-        match v.ha_login {
+        Section::new(&i18n.t("ha-login-title")).show(ui, |ui| match v.ha_login {
             Some(HaLoginState::NeedMfa { module }) => {
                 let mut args = crate::FluentArgs::new();
                 args.set("module", module.to_string());
-                ui.label(i18n.t_args("ha-login-mfa", Some(&args)));
+                ui.label(crate::ds::text::body(
+                    i18n.t_args("ha-login-mfa", Some(&args)).as_ref(),
+                    &t,
+                ));
                 if v.ha_login_wrong_code {
-                    crate::style::error_label(ui, i18n.t("ha-login-failed-invalid-code"));
+                    ui.label(
+                        crate::ds::text::small(i18n.t("ha-login-failed-invalid-code").as_ref(), &t)
+                            .color(t.alert),
+                    );
                 }
-                ui.add(egui::TextEdit::singleline(&mut self.login_code).hint_text("123456"));
+                TextField::new(&mut self.login_code)
+                    .mono()
+                    .placeholder("123456")
+                    .width(160.0)
+                    .show(ui);
                 ui.horizontal(|ui| {
+                    let ready = !self.login_code.trim().is_empty();
                     if ui
-                        .add_enabled(
-                            !self.login_code.trim().is_empty(),
-                            egui::Button::new(i18n.t("ha-login-confirm")),
-                        )
+                        .add_enabled_ui(ready, |ui| {
+                            Button::new(&i18n.t("ha-login-confirm"))
+                                .kind(ButtonKind::Primary)
+                                .show(ui)
+                        })
+                        .inner
                         .clicked()
                     {
                         action = Some(SettingsAction::HaLoginMfa(std::mem::take(
                             &mut self.login_code,
                         )));
                     }
-                    if ui.button(i18n.t("editor-cancel")).clicked() {
+                    if Button::new(&i18n.t("editor-cancel"))
+                        .kind(ButtonKind::Ghost)
+                        .show(ui)
+                        .clicked()
+                    {
                         self.login_code.clear();
                         action = Some(SettingsAction::HaLoginCancel);
                     }
                 });
             }
             state => {
-                egui::Grid::new("ha-login").num_columns(2).show(ui, |ui| {
-                    ui.label(i18n.t("hub-settings-ha-url"));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.login_url)
-                            .hint_text("ws://homeassistant.local:8123/api/websocket"), // i18n-ok: an example value
-                    );
-                    ui.end_row();
-                    ui.label(i18n.t("ha-login-user"));
-                    ui.text_edit_singleline(&mut self.login_user);
-                    ui.end_row();
-                    ui.label(i18n.t("ha-login-password"));
-                    ui.add(egui::TextEdit::singleline(&mut self.login_password).password(true));
-                    ui.end_row();
+                row(ui, &i18n.t("hub-settings-ha-url"), None, |ui| {
+                    TextField::new(&mut self.login_url)
+                        .mono()
+                        .placeholder("ws://homeassistant.local:8123/api/websocket") // i18n-ok: an example value
+                        .width(320.0)
+                        .show(ui);
+                });
+                crate::ds::surfaces::Section::separator(ui);
+                row(ui, &i18n.t("ha-login-user"), None, |ui| {
+                    TextField::new(&mut self.login_user).width(220.0).show(ui);
+                });
+                crate::ds::surfaces::Section::separator(ui);
+                row(ui, &i18n.t("ha-login-password"), None, |ui| {
+                    TextField::new(&mut self.login_password)
+                        .password()
+                        .width(220.0)
+                        .show(ui);
                 });
                 let ready = !self.login_url.trim().is_empty()
                     && !self.login_user.trim().is_empty()
                     && !self.login_password.is_empty();
-                if ui
-                    .add_enabled(ready, egui::Button::new(i18n.t("ha-login-sign-in")))
-                    .clicked()
-                {
-                    action = Some(SettingsAction::HaLogin {
-                        url: self.login_url.trim().to_owned(),
-                        username: self.login_user.trim().to_owned(),
-                        password: std::mem::take(&mut self.login_password),
-                    });
-                }
-                match state {
-                    Some(HaLoginState::Done) => {
-                        ui.label(i18n.t("ha-login-done"));
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled_ui(ready, |ui| {
+                            Button::new(&i18n.t("ha-login-sign-in"))
+                                .kind(ButtonKind::Primary)
+                                .show(ui)
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        action = Some(SettingsAction::HaLogin {
+                            url: self.login_url.trim().to_owned(),
+                            username: self.login_user.trim().to_owned(),
+                            password: std::mem::take(&mut self.login_password),
+                        });
                     }
-                    Some(HaLoginState::Failed { code }) => {
-                        let key = format!("ha-login-failed-{code}");
-                        let text = i18n.t(&key).into_owned();
-                        ui.colored_label(ui.visuals().error_fg_color, text);
+                    match state {
+                        Some(HaLoginState::Done) => {
+                            ui.label(
+                                crate::ds::text::small(i18n.t("ha-login-done").as_ref(), &t)
+                                    .color(t.ok),
+                            );
+                        }
+                        Some(HaLoginState::Failed { code }) => {
+                            let key = format!("ha-login-failed-{code}");
+                            ui.label(
+                                crate::ds::text::small(i18n.t(&key).as_ref(), &t).color(t.alert),
+                            );
+                        }
+                        _ => {}
                     }
-                    _ => {}
-                }
+                });
             }
-        }
-        ui.weak(i18n.t("ha-login-or-token"));
-        ui.separator();
+        });
+        ui.label(crate::ds::text::small(i18n.t("ha-login-or-token").as_ref(), &t).color(t.faint));
+        ui.add_space(t.space[4]);
         action
     }
 
@@ -1055,44 +1167,86 @@ impl SettingsPanel {
         i18n: &I18n,
         v: &SettingsView<'_>,
     ) -> Option<SettingsAction> {
+        use crate::ds::widgets::{Button, ButtonKind, ButtonSize};
+        let t = crate::ds::tokens(ui.ctx());
         let mut action = None;
-        ui.weak(i18n.t("backups-hint"));
         if let Some(e) = v.restore_error {
-            crate::style::error_label(ui, i18n.notice(e));
+            crate::ds::surfaces::Banner::new(
+                crate::ds::surfaces::BannerKind::Alert,
+                &i18n.notice(e),
+            )
+            .show(ui);
+            ui.add_space(t.space[2]);
         }
         let Some(list) = v.backups else {
-            ui.label(i18n.t("devices-loading"));
+            ui.label(crate::ds::text::small(i18n.t("devices-loading").as_ref(), &t).color(t.dim));
             return None;
         };
         if list.is_empty() {
-            ui.label(i18n.t("backups-none"));
+            crate::ds::surfaces::EmptyState::new(
+                crate::ds::icon::Icon::History,
+                i18n.t("backups-none").as_ref(),
+                i18n.t("backups-hint").as_ref(),
+            )
+            .show(ui);
             return None;
         }
-        egui::Grid::new("backups-grid")
-            .striped(true)
-            .show(ui, |ui| {
-                for b in list {
-                    ui.label(format_utc(b.unix_ms));
-                    ui.label(i18n.t(match b.kind {
-                        floorlight_protocol::BackupKind::Rolling => "backups-kind-rolling",
-                        floorlight_protocol::BackupKind::Daily => "backups-kind-daily",
-                        floorlight_protocol::BackupKind::Migration => "backups-kind-migration",
-                    }));
-                    ui.weak(format!("{} KiB", b.bytes.div_ceil(1024)));
-                    if self.confirm_restore.as_deref() == Some(&*b.name) {
-                        if ui.button(i18n.t("backups-restore-confirm")).clicked() {
-                            action = Some(SettingsAction::RestoreBackup(b.name.to_string()));
-                            self.confirm_restore = None;
-                        }
-                        if ui.button(i18n.t("editor-cancel")).clicked() {
-                            self.confirm_restore = None;
-                        }
-                    } else if ui.button(i18n.t("backups-restore")).clicked() {
-                        self.confirm_restore = Some(b.name.to_string());
-                    }
-                    ui.end_row();
+        crate::ds::surfaces::Card::new().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for (i, b) in list.iter().enumerate() {
+                if i > 0 {
+                    crate::ds::surfaces::Section::separator(ui);
                 }
-            });
+                ui.horizontal(|ui| {
+                    ui.set_min_height(t.touch(36.0));
+                    ui.label(crate::ds::text::mono(format_utc(b.unix_ms), &t));
+                    ui.add_space(t.space[2]);
+                    let (key, c) = match b.kind {
+                        floorlight_protocol::BackupKind::Rolling => ("backups-kind-rolling", t.dim),
+                        floorlight_protocol::BackupKind::Daily => ("backups-kind-daily", t.info),
+                        floorlight_protocol::BackupKind::Migration => {
+                            ("backups-kind-migration", t.warn)
+                        }
+                    };
+                    crate::ds::surfaces::Pill::new(&i18n.t(key), c).show(ui);
+                    ui.add_space(t.space[2]);
+                    ui.label(
+                        crate::ds::text::small(format!("{} KiB", b.bytes.div_ceil(1024)), &t)
+                            .color(t.dim),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if self.confirm_restore.as_deref() == Some(&*b.name) {
+                            if Button::new(&i18n.t("editor-cancel"))
+                                .kind(ButtonKind::Ghost)
+                                .size(ButtonSize::S)
+                                .show(ui)
+                                .clicked()
+                            {
+                                self.confirm_restore = None;
+                            }
+                            if Button::new(&i18n.t("backups-restore-confirm"))
+                                .kind(ButtonKind::Danger)
+                                .size(ButtonSize::S)
+                                .show(ui)
+                                .clicked()
+                            {
+                                action = Some(SettingsAction::RestoreBackup(b.name.to_string()));
+                                self.confirm_restore = None;
+                            }
+                        } else if Button::new(&i18n.t("backups-restore"))
+                            .kind(ButtonKind::Secondary)
+                            .size(ButtonSize::S)
+                            .show(ui)
+                            .clicked()
+                        {
+                            self.confirm_restore = Some(b.name.to_string());
+                        }
+                    });
+                });
+            }
+        });
+        ui.add_space(t.space[2]);
+        ui.label(crate::ds::text::small(i18n.t("backups-hint").as_ref(), &t).color(t.faint));
         action
     }
 
@@ -1102,40 +1256,63 @@ impl SettingsPanel {
         i18n: &I18n,
         v: &SettingsView<'_>,
     ) -> Option<SettingsAction> {
+        use crate::ds::surfaces::Section;
+        use crate::ds::widgets::{Button, ButtonKind, Checkbox};
+        let t = crate::ds::tokens(ui.ctx());
         let mut action = None;
-        crate::style::section(ui, &i18n.t("bundle-export"));
-        ui.checkbox(
-            &mut self.export_secrets,
-            i18n.t("bundle-include-credentials"),
-        );
-        if self.export_secrets {
-            ui.colored_label(ui.visuals().warn_fg_color, i18n.t("bundle-secrets-warning"));
-            if !v.secure {
-                ui.weak(i18n.t("bundle-secrets-insecure"));
+        Section::new(&i18n.t("bundle-export")).show(ui, |ui| {
+            Checkbox::new(
+                &mut self.export_secrets,
+                &i18n.t("bundle-include-credentials"),
+            )
+            .show(ui);
+            if self.export_secrets {
+                ui.label(
+                    crate::ds::text::small(i18n.t("bundle-secrets-warning").as_ref(), &t)
+                        .color(t.warn),
+                );
+                if !v.secure {
+                    ui.label(
+                        crate::ds::text::small(i18n.t("bundle-secrets-insecure").as_ref(), &t)
+                            .color(t.dim),
+                    );
+                }
             }
-        }
-        if ui.button(i18n.t("bundle-export-button")).clicked() {
-            action = Some(SettingsAction::ExportBundle {
-                with_secrets: self.export_secrets,
-            });
-        }
-        ui.separator();
-        crate::style::section(ui, &i18n.t("bundle-import"));
-        match v.bundle_preview {
+            if Button::new(&i18n.t("bundle-export-button"))
+                .kind(ButtonKind::Secondary)
+                .icon(crate::ds::icon::Icon::Download)
+                .show(ui)
+                .clicked()
+            {
+                action = Some(SettingsAction::ExportBundle {
+                    with_secrets: self.export_secrets,
+                });
+            }
+        });
+        ui.add_space(t.space[4]);
+        Section::new(&i18n.t("bundle-import")).show(ui, |ui| match v.bundle_preview {
             None => {
-                if ui.button(i18n.t("bundle-import-button")).clicked() {
+                if Button::new(&i18n.t("bundle-import-button"))
+                    .kind(ButtonKind::Secondary)
+                    .icon(crate::ds::icon::Icon::Upload)
+                    .show(ui)
+                    .clicked()
+                {
                     action = Some(SettingsAction::ImportBundle);
                 }
             }
             Some(d) => {
                 let mut args = crate::FluentArgs::new();
                 args.set("version", d.app_version.to_string());
-                ui.label(i18n.t_args("bundle-from-version", Some(&args)));
+                ui.label(crate::ds::text::body(
+                    i18n.t_args("bundle-from-version", Some(&args)).as_ref(),
+                    &t,
+                ));
                 let list = |ui: &mut egui::Ui, key: &str, items: &[Box<str>]| {
                     if !items.is_empty() {
-                        ui.label(i18n.t(key));
+                        ui.label(crate::ds::text::eyebrow(i18n.t(key).as_ref(), &t));
                         for it in items {
-                            ui.label(format!("  • {it}"));
+                            ui.label(crate::ds::text::mono(format!("· {it}"), &t));
                         }
                     }
                 };
@@ -1144,34 +1321,43 @@ impl SettingsPanel {
                 list(ui, "bundle-themes-kept", &d.themes_kept);
                 list(ui, "bundle-config-changes", &d.config_changes);
                 if d.has_credentials {
-                    ui.checkbox(
+                    Checkbox::new(
                         &mut self.import_secrets,
-                        i18n.t("bundle-include-credentials"),
-                    );
+                        &i18n.t("bundle-include-credentials"),
+                    )
+                    .show(ui);
                     if self.import_secrets && !v.secure {
-                        ui.weak(i18n.t("bundle-secrets-insecure"));
+                        ui.label(
+                            crate::ds::text::small(i18n.t("bundle-secrets-insecure").as_ref(), &t)
+                                .color(t.dim),
+                        );
                     }
                 }
                 ui.horizontal(|ui| {
-                    if ui.button(i18n.t("bundle-apply")).clicked() {
+                    if Button::new(&i18n.t("bundle-apply"))
+                        .kind(ButtonKind::Primary)
+                        .show(ui)
+                        .clicked()
+                    {
                         action = Some(SettingsAction::ApplyBundle {
                             with_secrets: d.has_credentials && self.import_secrets,
                         });
                     }
-                    if ui.button(i18n.t("editor-cancel")).clicked() {
+                    if Button::new(&i18n.t("editor-cancel"))
+                        .kind(ButtonKind::Ghost)
+                        .show(ui)
+                        .clicked()
+                    {
                         action = Some(SettingsAction::CancelBundle);
                     }
                 });
             }
-        }
+        });
         if let Some((ok, notes)) = v.bundle_result {
-            let color = if *ok {
-                ui.visuals().text_color()
-            } else {
-                ui.visuals().error_fg_color
-            };
+            ui.add_space(t.space[2]);
+            let color = if *ok { t.text } else { t.alert };
             for n in notes {
-                ui.colored_label(color, i18n.notice(n));
+                ui.label(crate::ds::text::small(i18n.notice(n), &t).color(color));
             }
         }
         action
@@ -1260,7 +1446,7 @@ fn text_warn(s: &str, t: &crate::ds::Tokens) -> egui::RichText {
 }
 
 /// A select field with a popover list of `names`; returns the picked index.
-fn select_menu(
+pub(crate) fn select_menu(
     ui: &mut egui::Ui,
     id: &str,
     current: &str,

@@ -84,12 +84,26 @@ impl Draft {
     }
 }
 
+/// Which part of the hub form a tab shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HubPart {
+    /// Everything (the legacy window).
+    All,
+    /// The HA URL and token (Settings → Home Assistant).
+    Access,
+    /// Themes, server, notifications (Settings → Hub).
+    Hub,
+}
+
 #[derive(Debug, Default)]
 pub struct HubSettingsPanel {
     pub open: bool,
     draft: Option<Draft>,
     /// The settings the draft was made from (a new answer resets the draft).
     base: Option<HubSettings>,
+    /// The theme menus are open (P8.6.3).
+    menu_dark: bool,
+    menu_light: bool,
 }
 
 impl HubSettingsPanel {
@@ -145,75 +159,158 @@ impl HubSettingsPanel {
         i18n: &I18n,
         themes: &[ThemeEntry],
     ) -> Option<HubSettingsAction> {
+        self.body_part(ui, i18n, themes, HubPart::All)
+    }
+
+    /// One part of the form: the HA tab shows the access, the hub tab the rest (P8.6.3).
+    pub fn body_part(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        themes: &[ThemeEntry],
+        part: HubPart,
+    ) -> Option<HubSettingsAction> {
+        let hub_part = part != HubPart::Access;
+        let access_part = part != HubPart::Hub;
         let mut action = None;
         let (Some(d), Some(base)) = (self.draft.as_mut(), self.base.as_ref()) else {
             ui.label(i18n.t("devices-loading"));
             return None;
         };
-        egui::Grid::new("hub-settings-grid").show(ui, |ui| {
-            ui.label(i18n.t("hub-settings-ha-url"));
-            ui.text_edit_singleline(&mut d.ha_url);
-            ui.end_row();
-            ui.label(i18n.t("hub-settings-token"));
-            ui.label(i18n.t(if base.has_token {
-                "hub-settings-token-stored"
-            } else {
-                "hub-settings-token-missing"
-            }));
-            ui.end_row();
-            ui.label(i18n.t("hub-settings-theme-mode"));
-            egui::ComboBox::from_id_salt("hub-theme-mode")
-                .selected_text(i18n.t(mode_key(d.mode)))
-                .show_ui(ui, |ui| {
-                    for m in [ThemeMode::Auto, ThemeMode::Dark, ThemeMode::Light] {
-                        ui.selectable_value(&mut d.mode, m, i18n.t(mode_key(m)));
-                    }
-                });
-            ui.end_row();
-            for (key, pick, salt, dark) in [
-                (
-                    "hub-settings-theme-dark",
-                    &mut d.theme_dark,
-                    "hub-theme-dark",
-                    true,
-                ),
-                (
-                    "hub-settings-theme-light",
-                    &mut d.theme_light,
-                    "hub-theme-light",
-                    false,
-                ),
-            ] {
-                ui.label(i18n.t(key));
-                theme_picker(ui, salt, pick, themes, dark, i18n);
-                ui.end_row();
-            }
-            ui.label(i18n.t("hub-settings-port"));
-            ui.text_edit_singleline(&mut d.port);
-            ui.end_row();
-            ui.label(i18n.t("hub-settings-web"));
-            ui.checkbox(&mut d.web, "");
-            ui.end_row();
-        });
-        ui.weak(i18n.t("hub-settings-port-hint"));
-        ui.separator();
-        if base.credentials_allowed {
-            ui.horizontal(|ui| {
-                ui.label(i18n.t("hub-settings-new-token"));
-                ui.add(egui::TextEdit::singleline(&mut d.token).password(true));
-                let ready = !d.token.trim().is_empty() && !d.ha_url.trim().is_empty();
-                if ui
-                    .add_enabled(ready, egui::Button::new(i18n.t("hub-settings-store-token")))
-                    .clicked()
-                {
-                    action = Some(HubSettingsAction::SetCredentials {
-                        url: d.ha_url.trim().into(),
-                        token: std::mem::take(&mut d.token),
+        use crate::ds::layout::row;
+        use crate::ds::surfaces::Section;
+        use crate::ds::widgets::{Button, ButtonKind, ButtonSize, Segmented, Switch, TextField};
+        let t = crate::ds::tokens(ui.ctx());
+        // --- appearance: theme mode and the dark and light themes
+        if hub_part {
+            Section::new(&i18n.t("hub-settings-section-themes")).show(ui, |ui| {
+                row(
+                    ui,
+                    &i18n.t("hub-settings-theme-mode"),
+                    Some(&i18n.t("hub-settings-theme-mode-hint")),
+                    |ui| {
+                        let labels = [
+                            i18n.t(mode_key(ThemeMode::Auto)),
+                            i18n.t(mode_key(ThemeMode::Dark)),
+                            i18n.t(mode_key(ThemeMode::Light)),
+                        ];
+                        let opts = [
+                            (ThemeMode::Auto, labels[0].as_ref()),
+                            (ThemeMode::Dark, labels[1].as_ref()),
+                            (ThemeMode::Light, labels[2].as_ref()),
+                        ];
+                        Segmented::new("hub-theme-mode", &mut d.mode, &opts).show(ui);
+                    },
+                );
+                for (key, dark) in [
+                    ("hub-settings-theme-dark", true),
+                    ("hub-settings-theme-light", false),
+                ] {
+                    Section::separator(ui);
+                    let builtin = i18n.t("hub-settings-theme-builtin").into_owned();
+                    let mut names = vec![builtin.clone()];
+                    names.extend(
+                        themes
+                            .iter()
+                            .filter(|x| x.dark == dark)
+                            .map(|x| x.name.to_string()),
+                    );
+                    let (pick, open) = if dark {
+                        (&mut d.theme_dark, &mut self.menu_dark)
+                    } else {
+                        (&mut d.theme_light, &mut self.menu_light)
+                    };
+                    let current = pick.clone().unwrap_or(builtin);
+                    row(ui, &i18n.t(key), None, |ui| {
+                        if let Some(i) =
+                            super::settings::select_menu(ui, key, &current, &names, open)
+                        {
+                            *pick = (i > 0).then(|| names[i].clone());
+                        }
                     });
                 }
             });
-        } else {
-            crate::style::warn_label(ui, i18n.t("hub-settings-insecure"));
+            ui.add_space(t.space[4]);
+            // --- the server: port and web client
+            Section::new(&i18n.t("hub-settings-section-server")).show(ui, |ui| {
+                row(
+                    ui,
+                    &i18n.t("hub-settings-port"),
+                    Some(&i18n.t("hub-settings-port-hint")),
+                    |ui| {
+                        TextField::new(&mut d.port).mono().width(110.0).show(ui);
+                    },
+                );
+                Section::separator(ui);
+                row(
+                    ui,
+                    &i18n.t("hub-settings-web"),
+                    Some(&i18n.t("hub-settings-web-hint")),
+                    |ui| {
+                        Switch::new(&mut d.web).show(ui);
+                    },
+                );
+            });
+            ui.add_space(t.space[4]);
+        }
+        // --- Home Assistant access: the URL and the stored token
+        if access_part {
+            Section::new(&i18n.t("hub-settings-section-access")).show(ui, |ui| {
+                row(ui, &i18n.t("hub-settings-ha-url"), None, |ui| {
+                    ui.label(crate::ds::text::mono(
+                        if d.ha_url.is_empty() {
+                            "–"
+                        } else {
+                            d.ha_url.as_str()
+                        },
+                        &t,
+                    ));
+                });
+                Section::separator(ui);
+                row(ui, &i18n.t("hub-settings-token"), None, |ui| {
+                    let (key, c) = if base.has_token {
+                        ("hub-settings-token-stored", t.ok)
+                    } else {
+                        ("hub-settings-token-missing", t.warn)
+                    };
+                    crate::ds::surfaces::Pill::new(&i18n.t(key), c).show(ui);
+                });
+                Section::separator(ui);
+                if base.credentials_allowed {
+                    row(ui, &i18n.t("hub-settings-new-token"), None, |ui| {
+                        let ready = !d.token.trim().is_empty() && !d.ha_url.trim().is_empty();
+                        let store = i18n.t("hub-settings-store-token");
+                        if ui
+                            .add_enabled_ui(ready, |ui| {
+                                Button::new(&store)
+                                    .kind(ButtonKind::Secondary)
+                                    .size(ButtonSize::S)
+                                    .show(ui)
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            action = Some(HubSettingsAction::SetCredentials {
+                                url: d.ha_url.trim().into(),
+                                token: std::mem::take(&mut d.token),
+                            });
+                        }
+                        TextField::new(&mut d.token)
+                            .password()
+                            .width(220.0)
+                            .show(ui);
+                    });
+                } else {
+                    crate::ds::surfaces::Banner::new(
+                        crate::ds::surfaces::BannerKind::Warn,
+                        &i18n.t("hub-settings-insecure"),
+                    )
+                    .show(ui);
+                }
+            });
+        }
+        if !hub_part {
+            return action;
         }
         // the alert thresholds (P8.6.3, ADR 0043); the hub tab is admin-only
         ui.add_space(12.0);
@@ -238,17 +335,23 @@ impl HubSettingsPanel {
         let settings = d.to_settings(base);
         ui.horizontal(|ui| {
             let changed = settings.as_ref() != Some(base);
+            let save = i18n.t("hub-settings-save");
             if ui
-                .add_enabled(
-                    settings.is_some() && changed,
-                    egui::Button::new(i18n.t("hub-settings-save")),
-                )
+                .add_enabled_ui(settings.is_some() && changed, |ui| {
+                    crate::ds::widgets::Button::new(&save)
+                        .kind(crate::ds::widgets::ButtonKind::Primary)
+                        .show(ui)
+                })
+                .inner
                 .clicked()
             {
                 action = settings.clone().map(HubSettingsAction::Save);
             }
             if settings.is_none() {
-                crate::style::error_label(ui, i18n.t("hub-settings-bad-port"));
+                ui.label(
+                    crate::ds::text::small(i18n.t("hub-settings-bad-port").as_ref(), &t)
+                        .color(t.alert),
+                );
             }
         });
         action
@@ -262,29 +365,33 @@ pub fn house_picker(
     i18n: &I18n,
     s: &HubSettings,
     error: Option<&floorlight_protocol::Notice>,
+    open: &mut bool,
 ) -> Option<HubSettingsAction> {
     let mut action = None;
-    ui.horizontal(|ui| {
-        ui.label(i18n.t("hub-settings-house"));
+    let t = crate::ds::tokens(ui.ctx());
+    crate::ds::surfaces::Section::new(&i18n.t("hub-settings-house")).show(ui, |ui| {
         let shown = s.house.as_deref().map_or_else(
             || i18n.t("hub-settings-house-other").to_string(),
             Into::into,
         );
-        egui::ComboBox::from_id_salt("hub-house")
-            .selected_text(shown)
-            .show_ui(ui, |ui| {
-                for h in &s.houses {
-                    let active = s.house.as_deref() == Some(&**h);
-                    if ui.selectable_label(active, &**h).clicked() && !active {
-                        action = Some(HubSettingsAction::SelectHouse(h.to_string()));
-                    }
+        let names: Vec<String> = s.houses.iter().map(|h| h.to_string()).collect();
+        crate::ds::layout::row(
+            ui,
+            &i18n.t("hub-settings-house"),
+            Some(&i18n.t("hub-settings-house-hint")),
+            |ui| {
+                if let Some(i) = super::settings::select_menu(ui, "hub-house", &shown, &names, open)
+                    && s.house.as_deref() != Some(names[i].as_str())
+                {
+                    action = Some(HubSettingsAction::SelectHouse(names[i].clone()));
                 }
-            });
+            },
+        );
+        if let Some(e) = error {
+            ui.label(crate::ds::text::small(i18n.notice(e), &t).color(t.alert));
+        }
     });
-    ui.weak(i18n.t("hub-settings-house-hint"));
-    if let Some(e) = error {
-        crate::style::error_label(ui, i18n.notice(e));
-    }
+    ui.add_space(t.space[4]);
     action
 }
 
@@ -294,27 +401,6 @@ fn mode_key(m: ThemeMode) -> &'static str {
         ThemeMode::Dark => "hub-settings-theme-dark-mode",
         ThemeMode::Light => "hub-settings-theme-light-mode",
     }
-}
-
-/// A combo of the available themes of one base (dark or light, review N5); the first
-/// entry is "built-in" (`None`).
-fn theme_picker(
-    ui: &mut egui::Ui,
-    salt: &str,
-    pick: &mut Option<String>,
-    themes: &[ThemeEntry],
-    dark: bool,
-    i18n: &I18n,
-) {
-    let builtin = i18n.t("hub-settings-theme-builtin").to_string();
-    egui::ComboBox::from_id_salt(salt)
-        .selected_text(pick.clone().unwrap_or_else(|| builtin.clone()))
-        .show_ui(ui, |ui| {
-            ui.selectable_value(pick, None, builtin.clone());
-            for t in themes.iter().filter(|t| t.dark == dark) {
-                ui.selectable_value(pick, Some(t.name.to_string()), t.name.to_string());
-            }
-        });
 }
 
 #[cfg(test)]

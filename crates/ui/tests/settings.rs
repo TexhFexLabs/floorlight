@@ -346,7 +346,10 @@ fn login_form_walks_through_mfa() {
     shell.ui.settings.tab = Tab::HomeAssistant;
     let out = shell.ui_pass_for_test(200, &mut host);
     assert!(
-        texts(&out).iter().any(|t| t == "Sign in to Home Assistant"),
+        // the section's eyebrow (P8.6.3)
+        texts(&out)
+            .iter()
+            .any(|t| t.eq_ignore_ascii_case("Sign in to Home Assistant")),
         "{:?}",
         texts(&out)
     );

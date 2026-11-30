@@ -140,70 +140,135 @@ impl DevicesPanel {
         now_ms: u64,
         pair_base: Option<&str>,
     ) -> Option<DevicesAction> {
+        use crate::ds::widgets::{Button, ButtonKind, ButtonSize};
+        let t = crate::ds::tokens(ui.ctx());
         let mut action = None;
         match devices {
             None => {
-                ui.label(i18n.t("devices-loading"));
+                ui.label(
+                    crate::ds::text::small(i18n.t("devices-loading").as_ref(), &t).color(t.dim),
+                );
             }
             Some([]) => {
-                ui.label(i18n.t("devices-none"));
+                crate::ds::surfaces::EmptyState::new(
+                    crate::ds::icon::Icon::Smartphone,
+                    i18n.t("devices-none").as_ref(),
+                    "",
+                )
+                .show(ui);
             }
             Some(list) => {
-                egui::Grid::new("devices-grid")
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for d in list {
-                            ui.label(&*d.name);
-                            ui.label(i18n.t(role_key(d.role)));
-                            ui.weak(ago(i18n, now_ms, d.last_seen_ms));
-                            if self.confirm == Some(d.id) {
-                                if ui.button(i18n.t("devices-revoke-confirm")).clicked() {
-                                    action = self.confirm_revoke();
-                                }
-                                if ui.button(i18n.t("editor-cancel")).clicked() {
-                                    self.cancel_revoke();
-                                }
-                            } else if ui.button(i18n.t("devices-revoke")).clicked() {
-                                self.ask_revoke(d.id);
-                            }
-                            ui.end_row();
+                crate::ds::surfaces::Card::new().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    for (i, d) in list.iter().enumerate() {
+                        if i > 0 {
+                            crate::ds::surfaces::Section::separator(ui);
                         }
-                    });
+                        ui.horizontal(|ui| {
+                            ui.set_min_height(t.touch(40.0));
+                            crate::ds::icon::show(
+                                ui,
+                                crate::ds::icon::Icon::Smartphone,
+                                16.0,
+                                t.dim,
+                            );
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 1.0;
+                                ui.label(crate::ds::text::body(&*d.name, &t));
+                                ui.label(
+                                    crate::ds::text::small(ago(i18n, now_ms, d.last_seen_ms), &t)
+                                        .color(t.dim),
+                                );
+                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if self.confirm == Some(d.id) {
+                                        if Button::new(&i18n.t("editor-cancel"))
+                                            .kind(ButtonKind::Ghost)
+                                            .size(ButtonSize::S)
+                                            .show(ui)
+                                            .clicked()
+                                        {
+                                            self.cancel_revoke();
+                                        }
+                                        if Button::new(&i18n.t("devices-revoke-confirm"))
+                                            .kind(ButtonKind::Danger)
+                                            .size(ButtonSize::S)
+                                            .show(ui)
+                                            .clicked()
+                                        {
+                                            action = self.confirm_revoke();
+                                        }
+                                    } else if Button::new(&i18n.t("devices-revoke"))
+                                        .kind(ButtonKind::Ghost)
+                                        .size(ButtonSize::S)
+                                        .show(ui)
+                                        .clicked()
+                                    {
+                                        self.ask_revoke(d.id);
+                                    }
+                                    let c = match d.role {
+                                        Role::Admin => t.accent,
+                                        Role::Controller => t.info,
+                                        Role::Viewer => t.dim,
+                                    };
+                                    crate::ds::surfaces::Pill::new(&i18n.t(role_key(d.role)), c)
+                                        .show(ui);
+                                },
+                            );
+                        });
+                    }
+                });
             }
         }
-        ui.separator();
-        ui.label(i18n.t("devices-new-code"));
-        ui.horizontal(|ui| {
-            for role in [Role::Viewer, Role::Controller, Role::Admin] {
-                if ui.button(i18n.t(role_key(role))).clicked() {
-                    action = Some(DevicesAction::IssueCode(role));
+        ui.add_space(t.space[4]);
+        crate::ds::surfaces::Section::new(&i18n.t("devices-new-code")).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for role in [Role::Viewer, Role::Controller, Role::Admin] {
+                    if Button::new(&i18n.t(role_key(role)))
+                        .kind(ButtonKind::Secondary)
+                        .size(ButtonSize::S)
+                        .show(ui)
+                        .clicked()
+                    {
+                        action = Some(DevicesAction::IssueCode(role));
+                    }
+                }
+            });
+            if let Some(c) = code.filter(|c| c.expires_ms > now_ms) {
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(group_code(&c.code))
+                        .font(crate::ds::text::font(crate::ds::text::Weight::Mono, 40.0))
+                        .color(t.text),
+                );
+                let mut args = FluentArgs::new();
+                args.set("role", i18n.t(role_key(c.role)).into_owned());
+                args.set("min", c.expires_ms.saturating_sub(now_ms).div_ceil(60_000));
+                ui.label(
+                    crate::ds::text::small(
+                        i18n.t_args("devices-code-valid", Some(&args)).as_ref(),
+                        &t,
+                    )
+                    .color(t.dim),
+                );
+                if let Some(base) = pair_base
+                    && let Some(img) = self.qr.get(&crate::qr::pair_url(base, &c.code))
+                {
+                    ui.add_space(8.0);
+                    ui.label(crate::ds::text::eyebrow(i18n.t("devices-qr").as_ref(), &t));
+                    crate::qr::paint(ui, img, 240.0);
+                }
+                if let Some(fp) = &c.fingerprint {
+                    ui.label(crate::ds::text::eyebrow(
+                        i18n.t("devices-fingerprint").as_ref(),
+                        &t,
+                    ));
+                    ui.label(crate::ds::text::mono(fingerprint_lines(fp), &t));
                 }
             }
         });
-        if let Some(c) = code.filter(|c| c.expires_ms > now_ms) {
-            ui.add_space(8.0);
-            ui.label(
-                egui::RichText::new(group_code(&c.code))
-                    .size(40.0)
-                    .monospace()
-                    .strong(),
-            );
-            let mut args = FluentArgs::new();
-            args.set("role", i18n.t(role_key(c.role)).into_owned());
-            args.set("min", c.expires_ms.saturating_sub(now_ms).div_ceil(60_000));
-            ui.label(i18n.t_args("devices-code-valid", Some(&args)));
-            if let Some(base) = pair_base
-                && let Some(img) = self.qr.get(&crate::qr::pair_url(base, &c.code))
-            {
-                ui.add_space(8.0);
-                ui.label(i18n.t("devices-qr"));
-                crate::qr::paint(ui, img, 240.0);
-            }
-            if let Some(fp) = &c.fingerprint {
-                ui.label(i18n.t("devices-fingerprint"));
-                ui.monospace(fingerprint_lines(fp));
-            }
-        }
         action
     }
 }

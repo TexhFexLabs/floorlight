@@ -164,6 +164,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   uptime); network in/out charts; other tiles in a column grid; and the footer "History
   in RAM · 1-minute resolution · Source: …". A tile opens its 24 h chart over the page
   (P8.6.2).
+- Settings page v2 (ref/settings.png): a side navigation (the device name, "Local" and
+  "Hub-wide · Admin" with badges), the tab's title and hint, and every tab in sections and
+  rows of the design components. This device: info grid, Display (language, quality,
+  markers, room names from, the new motion setting, default view), Input & security,
+  Start (start as, hub address, device name), Kiosk. Home Assistant: a status card
+  (connected, URL, "HA 2026.11 · 214 entities"), the sign-in form and the token access.
+  Hub: active house, theme mode and themes, port and web client, notification thresholds
+  (door/window minutes, unavailable minutes, battery %) and theme import. Devices, Backups
+  and Backup file: rows with pills and inline confirmations. The device form is a draft
+  with an "Unsaved changes – Discard / Save" bar, and leaving with unsaved changes asks
+  first (P8.6.3).
 
 ### Added
 
