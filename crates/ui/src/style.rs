@@ -79,27 +79,9 @@ impl Tokens {
             color(p.text),
             color(p.accent),
         );
-        let card = mix(panel, text_main, if p.dark { 0.06 } else { 0.04 });
-        let mut text_dim = mix(text_main, panel, 0.35);
-        // dimmed text stays readable (≥ 3:1 on the panel)
-        let mut t: f32 = 0.35;
-        while contrast(text_dim, panel) < 3.0 && t > 0.0 {
-            t -= 0.05;
-            text_dim = mix(text_main, panel, t.max(0.0));
-        }
-        let (ok, info, alert) = if p.dark {
-            (
-                Color32::from_rgb(80, 200, 120),
-                Color32::from_rgb(96, 178, 224),
-                Color32::from_rgb(235, 85, 75),
-            )
-        } else {
-            (
-                Color32::from_rgb(28, 128, 60),
-                Color32::from_rgb(20, 104, 170),
-                Color32::from_rgb(190, 40, 32),
-            )
-        };
+        // ADR 0041: the theme carries (or derives) card, dim text and the status colours
+        let (card, text_dim) = (color(p.card), color(p.dim));
+        let (ok, info, alert) = (color(p.ok), color(p.info), color(p.alert));
         Self {
             space: [4.0, 8.0, 12.0, 16.0, 24.0],
             text: [12.0, 14.0, 16.0, 20.0, 28.0],
@@ -121,21 +103,25 @@ impl Tokens {
         }
     }
 
-    /// Until the core host sent the themes: Blueprint dark's values.
+    /// Until the core host sent the themes: a dark palette close to Obsidian.
     pub fn fallback() -> Self {
-        Self::from_palette(&ThemePalette {
-            name: "fallback".into(),
-            dark: true,
-            background: [0.006, 0.012, 0.024, 1.0],
-            wall: [0.4; 4],
-            floor: [0.2; 4],
-            block: [0.3; 4],
-            edge: [0.6; 4],
-            accent: [0.12, 0.45, 0.85, 1.0],
-            text: [0.85, 0.88, 0.92, 1.0],
-            panel: [0.012, 0.02, 0.035, 1.0],
-            warn: [0.92, 0.55, 0.1, 1.0],
-        })
+        Self::from_palette(
+            &ThemePalette {
+                name: "fallback".into(),
+                dark: true,
+                background: [0.006, 0.012, 0.024, 1.0],
+                wall: [0.4; 4],
+                floor: [0.2; 4],
+                block: [0.3; 4],
+                edge: [0.6; 4],
+                accent: [0.12, 0.45, 0.85, 1.0],
+                text: [0.85, 0.88, 0.92, 1.0],
+                panel: [0.012, 0.02, 0.035, 1.0],
+                warn: [0.92, 0.55, 0.1, 1.0],
+                ..Default::default()
+            }
+            .derived(),
+        )
     }
 
     /// The colour of a value's status.
@@ -304,14 +290,16 @@ mod tests {
             text: hex("text"),
             panel: hex("panel"),
             warn: hex("warn"),
+            ..Default::default()
         }
+        .derived()
     }
 
     #[test]
     fn tokens_from_both_builtin_themes_are_readable() {
         for (text, dark) in [
-            (include_str!("../../app/themes/blueprint-dark.toml"), true),
-            (include_str!("../../app/themes/blueprint-light.toml"), false),
+            (include_str!("../../app/themes/obsidian.toml"), true),
+            (include_str!("../../app/themes/papier.toml"), false),
         ] {
             let t = Tokens::from_palette(&builtin(text, dark));
             assert!(

@@ -1,0 +1,25 @@
+# Papier (built-in, ADR 0041). Values from docs/design/mockups/theme.js; colours are
+# sRGB hex, floorlight converts them to linear. The first nine keys are the core set;
+# the rest are optional and derived when missing.
+name = "Papier"
+dark = false
+
+[colors]
+background = "#efefeb"
+wall = "#3a3d44"
+floor = "#e4e4de"
+block = "#b4b7be"
+edge = "#1b1d22"
+accent = "#141416"
+text = "#141416"
+panel = "#ffffff"
+warn = "#b86e00"
+surface = "#f8f8f5"
+card = "#f4f4f0"
+dim = "#5c5d65"
+faint = "#97989f"
+on_accent = "#ffffff"
+ok = "#18884a"
+alert = "#c8322a"
+info = "#1d63c7"
+glow = "#ffb54d"

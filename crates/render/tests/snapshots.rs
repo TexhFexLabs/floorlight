@@ -647,11 +647,11 @@ fn themes_dark_and_light() {
     for (name, palette) in [
         (
             "theme_dark_house",
-            theme_palette(include_str!("../../app/themes/blueprint-dark.toml")),
+            theme_palette(include_str!("../../app/themes/obsidian.toml")),
         ),
         (
             "theme_light_house",
-            theme_palette(include_str!("../../app/themes/blueprint-light.toml")),
+            theme_palette(include_str!("../../app/themes/papier.toml")),
         ),
     ] {
         let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);

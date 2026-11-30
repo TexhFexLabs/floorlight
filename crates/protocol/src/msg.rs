@@ -109,7 +109,7 @@ pub struct HubSettings {
     pub ha_url: Option<Box<str>>,
     /// The theme mode: `"auto"` (default), `"dark"` or `"light"` (P5.3.1).
     pub theme: Option<Box<str>>,
-    /// The dark and the light theme by name (`None`: Blueprint dark / light).
+    /// The dark and the light theme by name (`None`: Obsidian / Papier).
     #[serde(default)]
     pub theme_dark: Option<Box<str>>,
     #[serde(default)]
@@ -616,6 +616,7 @@ mod tests {
             text: [0.9; 4],
             panel: [0.0; 4],
             warn: [1.0; 4],
+            ..Default::default()
         }
     }
 

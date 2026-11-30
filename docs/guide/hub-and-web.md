@@ -46,6 +46,33 @@ Without HTTPS, browsers disable WebGPU and PWA install; the web client then uses
 |---|---|
 | HA connection, houses, dashboards, themes, thresholds | role and hub address, language, quality, marker density, kiosk settings, start view |
 
+### Themes
+
+The hub ships six themes: Obsidian (the default dark theme), Graphit Lime, Terminal, Ember, Blueprint Nacht and Papier (the default light theme). An admin picks the dark and the light theme and the mode (Auto, Dark, Light) in Settings → Hub. Settings that still name the old "Blueprint dark" or "Blueprint light" switch to Blueprint Nacht and Papier on the next start.
+
+Your own themes are TOML files in `themes/` next to `hub.toml` (or imported in the settings):
+
+```toml
+name = "My theme"
+dark = true
+font = "sans"            # or "mono": every text in the monospace font
+
+[colors]                 # sRGB hex
+background = "#050506"   # the nine core colours
+wall = "#d9dce3"
+floor = "#141518"
+block = "#8b8f99"
+edge = "#e9ecf2"
+accent = "#f4f4f5"
+text = "#ededef"
+panel = "#111113"
+warn = "#f5a524"
+# optional; derived from the core colours when missing:
+# surface, card, dim, faint, on_accent, ok, alert, info, glow
+```
+
+A missing core colour comes from the default theme of the same base. Dimmed and faint text are lightened or darkened as needed so they stay readable on the panel.
+
 ### Active house
 
 The hub serves one house file at a time. In ⚙ Settings → Hub, an admin picks it from the `.ron` files in the houses folder (`houses/` in the configuration folder, or `houses_dir` in `hub.toml`). The switch needs no restart: every connected device, native or browser, shows the chosen house at once, and `hub.toml` stores it as `house` for the next start (a `--house` on the command line still wins). Edits are saved on every change, so nothing is lost by switching; a house that was never saved (a fresh start or an import) is written to its file first. A name that is not in the folder is refused with a message, and the served house stays as it was.

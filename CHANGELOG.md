@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an upper floor with two rooms) and a deterministic demo source in place of Home Assistant
   (scripted lights, media, contacts, room climate, three server dashboards and 24 h of
   history at once). Its files live in their own directory below the cache dir (P8.0.2).
+- Themes v2 (ADR 0041): six built-in themes from the design (Obsidian and Papier as the
+  defaults, Graphit Lime, Terminal, Ember, Blueprint Nacht) replace Blueprint dark/light;
+  old settings migrate. Theme files gain optional `surface`, `card`, `dim`, `faint`,
+  `on_accent`, `ok`, `alert`, `info`, `glow` and `font = "mono"`, derived in OKLab when
+  missing, with dim/faint text nudged to their contrast minimum (P8.1.1).
 
 ### Added
 

@@ -68,6 +68,7 @@ pub(crate) mod tests {
             text: [0.9, 0.9, 0.9, 1.0],
             panel: [0.05, 0.05, 0.1, 1.0],
             warn: [1.0, 0.5, 0.0, 1.0],
+            ..Default::default()
         }
     }
 

@@ -41,7 +41,7 @@ pub struct HubConfig {
     /// The theme mode: `auto` (default), `dark` or `light` (P5.3.1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
-    /// The dark and the light theme by name (default: the built-in Blueprint themes).
+    /// The dark and the light theme by name (default: Obsidian and Papier, ADR 0041).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme_dark: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

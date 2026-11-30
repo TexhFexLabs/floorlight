@@ -696,6 +696,7 @@ fn theme(name: &str) -> floorlight_protocol::theme::ThemeSpec {
         text: [0.0; 4],
         panel: [0.0; 4],
         warn: [0.0; 4],
+        ..Default::default()
     };
     floorlight_protocol::theme::ThemeSpec {
         mode: floorlight_protocol::theme::ThemeMode::Auto,

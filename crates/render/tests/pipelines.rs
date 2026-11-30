@@ -557,6 +557,7 @@ fn set_palette_recolours_the_next_frame() {
         text: [0.0; 4],
         panel: [1.0; 4],
         warn: [0.0; 4],
+        ..Default::default()
     });
     assert_eq!(light.background, [0.9, 0.92, 0.95, 1.0]);
     assert_eq!(light.emissive_off, [0.0; 4]);

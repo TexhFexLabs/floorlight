@@ -1009,6 +1009,25 @@ impl Io {
             .as_ref()
             .and_then(|f| f.hub_toml.parent())
             .map(|d| d.join("themes"));
+        // ADR 0041: the removed Blueprint themes become Blueprint Nacht and Papier, saved
+        // once so the log line does not repeat
+        if let Some(files) = self.settings.as_mut() {
+            let mut changed = false;
+            for name in [&mut files.hub.theme_dark, &mut files.hub.theme_light]
+                .into_iter()
+                .flatten()
+            {
+                let new = crate::themes::migrate_theme_name(name);
+                if new != name.as_str() {
+                    tracing::info!(old = %name, new, "theme renamed in phase 8; setting migrated");
+                    *name = new.to_owned();
+                    changed = true;
+                }
+            }
+            if changed && let Err(e) = files.hub.save(&files.hub_toml) {
+                tracing::error!(error = %e, "cannot save hub.toml");
+            }
+        }
         let (lib, mut warnings) = crate::themes::ThemeLibrary::load(dir.as_deref());
         let settings = self
             .settings

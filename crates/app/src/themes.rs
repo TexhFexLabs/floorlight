@@ -1,4 +1,4 @@
-//! Theme files on the core host (P5.3.1, Q2: A): the built-in Blueprint dark and light
+//! Theme files on the core host (P5.3.1, Q2: A; themes v2: ADR 0041): the six built-in
 //! themes plus user themes in `<config>/themes/*.toml`, resolved into the palettes sent to
 //! every client in `ServerMsg::Theme`. A broken user theme never stops the hub.
 
@@ -6,31 +6,49 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use floorlight_protocol::HubSettings;
-use floorlight_protocol::theme::{ThemeMode, ThemePalette, ThemeSpec};
+use floorlight_protocol::theme::{ThemeMode, ThemePalette, ThemeSpec, srgb_to_linear};
 use serde::Deserialize;
 
 /// User theme files larger than this are skipped.
 pub const THEME_MAX_BYTES: u64 = 64 * 1024;
 
-const BUILTIN_DARK: &str = include_str!("../themes/blueprint-dark.toml");
-const BUILTIN_LIGHT: &str = include_str!("../themes/blueprint-light.toml");
+/// The built-in themes (ADR 0041), defaults first: Obsidian (dark), Papier (light).
+const BUILTINS: [&str; 6] = [
+    include_str!("../themes/obsidian.toml"),
+    include_str!("../themes/papier.toml"),
+    include_str!("../themes/graphit-lime.toml"),
+    include_str!("../themes/terminal.toml"),
+    include_str!("../themes/ember.toml"),
+    include_str!("../themes/blueprint-nacht.toml"),
+];
+
+/// The default dark and light theme.
+pub const DEFAULT_DARK: &str = "Obsidian";
+pub const DEFAULT_LIGHT: &str = "Papier";
+
+/// The themes before phase 8 and what they became (ADR 0041).
+const RENAMED: [(&str, &str); 2] = [
+    ("Blueprint dark", "Blueprint Nacht"),
+    ("Blueprint light", DEFAULT_LIGHT),
+];
+
+/// The current name of a theme a setting names: the removed Blueprint themes map to their
+/// successors, everything else stays.
+pub fn migrate_theme_name(name: &str) -> &str {
+    RENAMED
+        .iter()
+        .find(|(old, _)| *old == name)
+        .map_or(name, |(_, new)| new)
+}
 
 #[derive(Deserialize)]
 struct ThemeFile {
     name: Option<String>,
     dark: Option<bool>,
+    /// `"sans"` (default) or `"mono"`.
+    font: Option<String>,
     #[serde(default)]
     colors: BTreeMap<String, String>,
-}
-
-/// One sRGB channel (0–255) → linear.
-fn srgb_to_linear(c: u8) -> f32 {
-    let c = f32::from(c) / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
 }
 
 /// `#rrggbb` or `#rrggbbaa` (sRGB, alpha linear) → linear RGBA.
@@ -71,6 +89,15 @@ pub fn parse_theme(
     p.name = name.into();
     p.dark = dark;
     let mut warnings = Vec::new();
+    p.mono = match file.font.as_deref().map(str::trim) {
+        None | Some("sans") => false,
+        Some("mono") => true,
+        Some(other) => {
+            warnings.push(format!("font: `{other}` is not sans or mono"));
+            false
+        }
+    };
+    let mut given: Vec<&str> = Vec::new();
     for (key, value) in &file.colors {
         let slot = match key.as_str() {
             "background" => &mut p.background,
@@ -82,16 +109,30 @@ pub fn parse_theme(
             "text" => &mut p.text,
             "panel" => &mut p.panel,
             "warn" => &mut p.warn,
+            "surface" => &mut p.surface,
+            "card" => &mut p.card,
+            "dim" => &mut p.dim,
+            "faint" => &mut p.faint,
+            "on_accent" => &mut p.on_accent,
+            "ok" => &mut p.ok,
+            "alert" => &mut p.alert,
+            "info" => &mut p.info,
+            "glow" => &mut p.glow,
             other => {
                 warnings.push(format!("{other}: unknown colour key"));
                 continue;
             }
         };
         match parse_hex(value) {
-            Some(c) => *slot = c,
+            Some(c) => {
+                *slot = c;
+                given.push(key.as_str());
+            }
             None => warnings.push(format!("{key}: `{value}` is not #rrggbb")),
         }
     }
+    // the optional colours follow this file's core colours, not the fallback's
+    p.derive_missing(|k| given.contains(&k));
     Ok((p, warnings))
 }
 
@@ -108,19 +149,33 @@ fn empty(name: &str, dark: bool) -> ThemePalette {
         text: [1.0; 4],
         panel: [0.0, 0.0, 0.0, 1.0],
         warn: [1.0, 0.5, 0.0, 1.0],
+        ..ThemePalette::default()
     }
 }
 
-/// The built-in theme of a base.
+/// Every built-in theme, parsed (defaults first).
+fn builtins() -> Vec<ThemePalette> {
+    BUILTINS
+        .iter()
+        .map(|text| {
+            parse_theme(text, |d| empty("builtin", d))
+                .map(|(p, _)| p)
+                .expect("the built-in themes parse")
+        })
+        .collect()
+}
+
+/// The default built-in theme of a base (the fallback for missing keys).
 fn builtin(dark: bool) -> ThemePalette {
-    let (text, name) = if dark {
-        (BUILTIN_DARK, "Blueprint dark")
-    } else {
-        (BUILTIN_LIGHT, "Blueprint light")
-    };
-    parse_theme(text, |d| empty(name, d))
+    let text = if dark { BUILTINS[0] } else { BUILTINS[1] };
+    parse_theme(text, |d| empty("builtin", d))
         .map(|(p, _)| p)
         .expect("the built-in themes parse")
+}
+
+/// Whether `name` is (or was) a built-in theme's name.
+fn is_builtin_name(name: &str) -> bool {
+    RENAMED.iter().any(|(old, _)| *old == name) || builtins().iter().any(|t| &*t.name == name)
 }
 
 /// A file name for a theme name: lowercase ASCII letters and digits, `-` between words.
@@ -173,7 +228,7 @@ pub fn check_theme(text: &str) -> Result<(), ThemeImportError> {
     if let Some(w) = warnings.first() {
         return Err(ThemeImportError::Invalid(w.clone()));
     }
-    if ["Blueprint dark", "Blueprint light"].contains(&&*p.name) {
+    if is_builtin_name(&p.name) {
         return Err(ThemeImportError::BuiltinName(p.name.to_string()));
     }
     Ok(())
@@ -218,8 +273,8 @@ fn read_bounded(path: &Path) -> Result<String, String> {
     Ok(text)
 }
 
-/// Every theme the core host knows: the two built-ins first, then user themes by file
-/// name.
+/// Every theme the core host knows: the built-ins first (the two defaults leading), then
+/// user themes by file name.
 #[derive(Clone, Debug)]
 pub struct ThemeLibrary {
     themes: Vec<ThemePalette>,
@@ -229,7 +284,7 @@ impl ThemeLibrary {
     /// The built-ins plus the `*.toml` files in `dir` (if given). Returns the warnings to
     /// log; never fails.
     pub fn load(dir: Option<&Path>) -> (Self, Vec<String>) {
-        let mut themes = vec![builtin(true), builtin(false)];
+        let mut themes = builtins();
         let mut warnings = Vec::new();
         let entries = match dir.map(std::fs::read_dir) {
             None => None,
@@ -277,7 +332,7 @@ impl ThemeLibrary {
 
     fn by_name(&self, name: Option<&str>, dark: bool, warnings: &mut Vec<String>) -> ThemePalette {
         let fallback = &self.themes[if dark { 0 } else { 1 }];
-        match name {
+        match name.map(migrate_theme_name) {
             None => fallback.clone(),
             Some(n) => match self.themes.iter().find(|t| &*t.name == n) {
                 Some(t) => t.clone(),
@@ -314,15 +369,6 @@ impl ThemeLibrary {
 mod tests {
     use super::*;
 
-    /// The phase 1–4 placeholder palette (linear).
-    const PLACEHOLDER: [[f32; 3]; 5] = [
-        [0.008, 0.016, 0.035],
-        [0.30, 0.42, 0.60],
-        [0.05, 0.08, 0.14],
-        [0.20, 0.30, 0.45],
-        [0.70, 0.85, 1.00],
-    ];
-
     fn settings() -> HubSettings {
         HubSettings {
             ha_url: None,
@@ -338,20 +384,82 @@ mod tests {
         }
     }
 
+    fn hex(h: u32) -> [f32; 4] {
+        floorlight_protocol::theme::rgb(h)
+    }
+
     #[test]
-    fn builtin_dark_matches_the_placeholder() {
-        let p = builtin(true);
-        for (got, want) in [p.background, p.wall, p.floor, p.block, p.edge]
-            .iter()
-            .zip(PLACEHOLDER)
-        {
-            for c in 0..3 {
-                // ± 1/255 in sRGB is about this much in linear at these values
-                assert!((got[c] - want[c]).abs() < 0.006, "{got:?} vs {want:?}");
-            }
+    fn builtin_themes_parse_with_mockup_values() {
+        let all = builtins();
+        let names: Vec<&str> = all.iter().map(|t| &*t.name).collect();
+        assert_eq!(
+            names,
+            [
+                "Obsidian",
+                "Papier",
+                "Graphit Lime",
+                "Terminal",
+                "Ember",
+                "Blueprint Nacht"
+            ]
+        );
+        let o = &all[0];
+        assert!(o.dark && !all[1].dark);
+        assert_eq!(o.background, hex(0x050506));
+        assert_eq!(o.glow, hex(0xffd59a));
+        assert_eq!(o.on_accent, hex(0x0a0a0b));
+        assert_eq!(all[1].card, hex(0xf4f4f0));
+        assert!(all[2..].iter().all(|t| t.dark), "only Papier is light");
+    }
+
+    #[test]
+    fn defaults_are_obsidian_and_papier() {
+        let (lib, _) = ThemeLibrary::load(None);
+        let (spec, w) = lib.spec(&settings());
+        assert!(w.is_empty());
+        assert_eq!(&*spec.dark.name, DEFAULT_DARK);
+        assert_eq!(&*spec.light.name, DEFAULT_LIGHT);
+    }
+
+    #[test]
+    fn terminal_is_mono() {
+        let all = builtins();
+        for t in &all {
+            assert_eq!(t.mono, &*t.name == "Terminal", "{}", t.name);
         }
-        assert!(p.dark);
-        assert!(!builtin(false).dark);
+        let (_, w) = parse_theme("name = \"X\"\nfont = \"serif\"\n", builtin).unwrap();
+        assert!(w.iter().any(|w| w.contains("font")), "{w:?}");
+    }
+
+    /// A theme file from before phase 8 still loads; its new colours come from its own core
+    /// colours (ADR 0041).
+    #[test]
+    fn missing_optional_keys_are_derived() {
+        let old = "name = \"Old\"\ndark = true\n[colors]\nbackground = \"#162235\"\n\
+                   wall = \"#95adcb\"\nfloor = \"#3f5069\"\nblock = \"#7c95b3\"\n\
+                   edge = \"#daedff\"\naccent = \"#5cc8ff\"\ntext = \"#e6eef8\"\n\
+                   panel = \"#0b1424\"\nwarn = \"#ffb84d\"\n";
+        let (p, w) = parse_theme(old, builtin).unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        let card = floorlight_protocol::theme::mix_oklab(hex(0x0b1424), hex(0xe6eef8), 0.06);
+        assert_eq!(p.card, card);
+        assert_eq!(p.glow, hex(0xffd59a));
+        assert_ne!(p.card, builtin(true).card, "not Obsidian's card");
+    }
+
+    #[test]
+    fn old_blueprint_setting_migrates() {
+        assert_eq!(migrate_theme_name("Blueprint dark"), "Blueprint Nacht");
+        assert_eq!(migrate_theme_name("Blueprint light"), "Papier");
+        assert_eq!(migrate_theme_name("Ember"), "Ember");
+        let (lib, _) = ThemeLibrary::load(None);
+        let mut s = settings();
+        s.theme_dark = Some("Blueprint dark".into());
+        s.theme_light = Some("Blueprint light".into());
+        let (spec, w) = lib.spec(&s);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(&*spec.dark.name, "Blueprint Nacht");
+        assert_eq!(&*spec.light.name, "Papier");
     }
 
     #[test]
@@ -394,7 +502,7 @@ mod tests {
             w.iter()
                 .any(|w| w.contains("big.toml") && w.contains("64 KiB"))
         );
-        assert_eq!(lib.themes.len(), 2);
+        assert_eq!(lib.themes.len(), 6);
     }
 
     /// Review M4: a symlink to something that is not a regular file is refused.
@@ -405,7 +513,7 @@ mod tests {
         std::os::unix::fs::symlink("/dev/zero", dir.join("zero.toml")).unwrap();
         std::fs::create_dir(dir.join("adir.toml")).unwrap();
         let (lib, w) = ThemeLibrary::load(Some(&dir));
-        assert_eq!(lib.themes.len(), 2);
+        assert_eq!(lib.themes.len(), 6);
         assert!(
             w.iter()
                 .any(|w| w.contains("zero.toml") && w.contains("regular")),
@@ -448,13 +556,13 @@ mod tests {
         let dir = tempdir();
         std::fs::write(
             dir.join("fake.toml"),
-            "name = \"Blueprint dark\"\n[colors]\nwall = \"#ff0000\"\n",
+            "name = \"Obsidian\"\n[colors]\nwall = \"#ff0000\"\n",
         )
         .unwrap();
         let (lib, w) = ThemeLibrary::load(Some(&dir));
         assert!(w.iter().any(|w| w.contains("exists already")), "{w:?}");
         assert_eq!(lib.themes[0].wall, builtin(true).wall);
-        assert_eq!(lib.themes.len(), 2);
+        assert_eq!(lib.themes.len(), 6);
     }
 
     #[test]
@@ -463,14 +571,14 @@ mod tests {
         let file = dir.join("not-a-dir");
         std::fs::write(&file, "x").unwrap();
         let (lib, w) = ThemeLibrary::load(Some(&file));
-        assert_eq!(lib.themes.len(), 2);
+        assert_eq!(lib.themes.len(), 6);
         assert_eq!(w.len(), 1, "{w:?}");
         let (lib, w) = ThemeLibrary::load(Some(&dir.join("missing")));
-        assert_eq!((lib.themes.len(), w.len()), (2, 0), "a missing dir is fine");
+        assert_eq!((lib.themes.len(), w.len()), (6, 0), "a missing dir is fine");
         // broken TOML is reported, the hub carries on
         std::fs::write(dir.join("broken.toml"), "name = ").unwrap();
         let (lib, w) = ThemeLibrary::load(Some(&dir));
-        assert_eq!(lib.themes.len(), 2);
+        assert_eq!(lib.themes.len(), 6);
         assert!(w.iter().any(|w| w.contains("broken.toml")));
     }
 
@@ -481,7 +589,7 @@ mod tests {
         let (spec, w) = lib.spec(&s);
         assert_eq!(spec.mode, ThemeMode::Auto);
         assert!(w.is_empty());
-        assert_eq!(spec.available.len(), 2);
+        assert_eq!(spec.available.len(), 6);
         assert!(
             spec.available[0].dark && !spec.available[1].dark,
             "review N5"
@@ -490,8 +598,8 @@ mod tests {
         s.theme_dark = Some("nope".into());
         let (spec, w) = lib.spec(&s);
         assert_eq!(spec.mode, ThemeMode::Light);
-        assert_eq!(&*spec.dark.name, "Blueprint dark");
-        assert_eq!(&*spec.light.name, "Blueprint light");
+        assert_eq!(&*spec.dark.name, "Obsidian");
+        assert_eq!(&*spec.light.name, "Papier");
         assert!(w.iter().any(|w| w.contains("nope")), "{w:?}");
     }
 

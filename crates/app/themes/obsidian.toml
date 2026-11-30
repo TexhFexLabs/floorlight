@@ -1,0 +1,25 @@
+# Obsidian (built-in, ADR 0041). Values from docs/design/mockups/theme.js; colours are
+# sRGB hex, floorlight converts them to linear. The first nine keys are the core set;
+# the rest are optional and derived when missing.
+name = "Obsidian"
+dark = true
+
+[colors]
+background = "#050506"
+wall = "#d9dce3"
+floor = "#141518"
+block = "#8b8f99"
+edge = "#e9ecf2"
+accent = "#f4f4f5"
+text = "#ededef"
+panel = "#111113"
+warn = "#f5a524"
+surface = "#09090b"
+card = "#18181b"
+dim = "#9b9ba3"
+faint = "#5f5f68"
+on_accent = "#0a0a0b"
+ok = "#4ade80"
+alert = "#f04438"
+info = "#7cb7ff"
+glow = "#ffd59a"
