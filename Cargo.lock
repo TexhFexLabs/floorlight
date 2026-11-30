@@ -1132,6 +1132,7 @@ version = "0.1.0"
 dependencies = [
  "floorlight-core",
  "floorlight-protocol",
+ "serde_json",
  "tracing",
 ]
 

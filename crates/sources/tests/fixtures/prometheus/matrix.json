@@ -1,0 +1,18 @@
+{
+  "status": "success",
+  "data": {
+    "resultType": "matrix",
+    "result": [
+      {
+        "metric": {"instance": "server212:9100", "job": "node"},
+        "values": [
+          [1764493200, "0.31"],
+          [1764493260, "0.35"],
+          [1764493320, "NaN"],
+          [1764493380, "+Inf"],
+          [1764493440, "0.52"]
+        ]
+      }
+    ]
+  }
+}

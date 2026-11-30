@@ -1,0 +1,11 @@
+{
+  "status": "success",
+  "data": {
+    "resultType": "vector",
+    "result": [
+      {"metric": {"__name__": "node_filesystem_avail_bytes", "instance": "nas:9100", "mountpoint": "/srv/data"}, "value": [1764496800.5, "1.2e+12"]},
+      {"metric": {"__name__": "node_filesystem_avail_bytes", "instance": "nas:9100", "mountpoint": "/"}, "value": [1764496800.5, "5.5e+10"]},
+      {"metric": {"__name__": "node_filesystem_avail_bytes", "instance": "nas:9100", "mountpoint": "/boot"}, "value": [1764496800.5, "NaN"]}
+    ]
+  }
+}
