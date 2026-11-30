@@ -1,8 +1,8 @@
 name: Release
 
-# Release packages (P7.7.1, ADR 0030): on a version tag, build the tarballs and .debs for
-# amd64 and arm64 and upload them to a DRAFT GitHub release. A maintainer reviews and
-# publishes the draft by hand. Tags are pushed by maintainers only, so this never runs
+# Release packages (P7.7.1/P7.7.2, ADR 0030): on a version tag, build the tarballs and
+# .debs for amd64 and arm64, the macOS arm64 tarball and floorlight.app, and upload them
+# to a DRAFT GitHub release. A maintainer reviews and publishes the draft by hand. Tags are pushed by maintainers only, so this never runs
 # for a fork's pull request.
 on:
   push:
@@ -93,7 +93,9 @@ jobs:
       - run: cargo build --release --locked --target aarch64-apple-darwin -p floorlight-app --features web
       - run: cargo xtask size-check target/aarch64-apple-darwin/release/floorlight
       - run: cargo xtask dist --target aarch64-apple-darwin --bin target/aarch64-apple-darwin/release/floorlight
+      # unsigned floorlight.app and its zip (P7.7.2)
+      - run: cargo xtask macos-app --bin target/aarch64-apple-darwin/release/floorlight
       - name: Upload to the draft
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" target/dist/*.tar.gz --clobber
+        run: gh release upload "$GITHUB_REF_NAME" target/dist/*.tar.gz target/dist/*.zip --clobber

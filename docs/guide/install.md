@@ -18,6 +18,18 @@ Without `cargo xtask web-build`, the binary still works but the hub has no web c
 
 Linux needs a Vulkan or GLES driver (Mesa) and either Wayland or X11. macOS uses Metal.
 
+## macOS app
+
+Each release has `floorlight-<version>-macos.zip` (Apple Silicon) with `floorlight.app`. Unzip it and move the app to `/Applications`. macOS is for running and trying floorlight, not for a wall display.
+
+The app is not signed, so Gatekeeper blocks the first start. Either right-click the app → **Open** → **Open**, or remove the quarantine flag once:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/floorlight.app
+```
+
+The app starts in the stored role (standalone by default). For flags such as `--role hub`, run the binary inside it: `/Applications/floorlight.app/Contents/MacOS/floorlight --role hub`.
+
 ## Roles
 
 | Role | Start with | What it does |

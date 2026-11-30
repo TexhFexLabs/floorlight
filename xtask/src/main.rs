@@ -8,6 +8,7 @@ mod doc_links;
 mod docker;
 mod gen_house;
 mod i18n;
+mod macos_app;
 mod web;
 
 use std::process::ExitCode;
@@ -26,6 +27,7 @@ fn main() -> ExitCode {
                  web-build        [--dev]: the browser client in dist/\n  \
                  doc-links        relative links in README.md and docs/ resolve\n  \
                  dist             --target <triple> --bin <path>: release tarball in target/dist/\n  \
+                 macos-app        --bin <path>: unsigned target/dist/floorlight.app and its zip\n  \
                  web-size-check   dist/size.json against the 5 MiB first-load budget\n  \
                  mock-ha          [--house <ron>]: a mock Home Assistant for manual tests (prints URL and token)\n  \
                  capture-ha       --out <file> [--entities <glob,…>] [--events <type,…>] [--minutes <n>]: redacted HA fixture (FLOORLIGHT_HA_URL)\n  \
@@ -67,6 +69,7 @@ fn main() -> ExitCode {
         Some("size-check") => report(size_check(args)),
         Some("web-build") => report(web::web_build(&repo_root(), args)),
         Some("dist") => report(dist::dist(&repo_root(), args)),
+        Some("macos-app") => report(macos_app::macos_app(&repo_root(), args)),
         Some("doc-links") => report(doc_links::run(&repo_root())),
         Some("i18n-check") => report(i18n::run(&repo_root())),
         Some("web-size-check") => report(web::web_size_check(&repo_root())),
