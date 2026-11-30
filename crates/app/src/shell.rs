@@ -77,6 +77,8 @@ pub struct NativeOptions {
     pub config_path: std::path::PathBuf,
     /// Kiosk mode: imports use the confined in-app file browser.
     pub kiosk: bool,
+    /// `--size WxH`: the window's logical size (also a windowed kiosk for previews).
+    pub window_size: Option<(u32, u32)>,
     /// The client role's first-run pairing, if it is still needed.
     pub pairing: Option<PairingFlow>,
     /// Role, hub, version and language of this process (P6.1.1).
@@ -418,16 +420,26 @@ pub fn run(
     }
 }
 
+/// The window's logical size and whether it is fullscreen: `--size` wins over the default
+/// 1280 × 800 and keeps a kiosk windowed (previews at 800 × 480).
+fn window_layout(size: Option<(u32, u32)>, kiosk: bool) -> (LogicalSize<f64>, bool) {
+    match size {
+        Some((w, h)) => (LogicalSize::new(f64::from(w), f64::from(h)), false),
+        None => (LogicalSize::new(1280.0, 800.0), kiosk),
+    }
+}
+
 impl Native {
     fn now_ms(&self) -> u64 {
         u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
     fn init_gfx(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+        let (size, fullscreen) = window_layout(self.host.opts.window_size, self.host.opts.kiosk);
         let mut attrs = Window::default_attributes()
             .with_title("floorlight")
-            .with_inner_size(LogicalSize::new(1280.0, 800.0));
-        if self.host.opts.kiosk {
+            .with_inner_size(size);
+        if fullscreen {
             // kiosk (P6.3.2): fullscreen without decorations
             attrs = attrs
                 .with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)))
@@ -654,6 +666,20 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn size_arg_sets_the_window_and_keeps_a_kiosk_windowed() {
+        assert_eq!(
+            window_layout(None, false),
+            (LogicalSize::new(1280.0, 800.0), false)
+        );
+        assert!(window_layout(None, true).1, "a kiosk is fullscreen");
+        assert_eq!(
+            window_layout(Some((800, 480)), true),
+            (LogicalSize::new(800.0, 480.0), false)
+        );
+    }
+
     use super::*;
 
     /// Phase 2 review M13: kiosk mode uses the confined browser, the desktop the native
