@@ -1,6 +1,7 @@
 //! wgpu renderer: instancing, edges, picking.
 
 pub mod anim;
+pub mod blur;
 pub mod camera;
 pub mod glow;
 pub mod gpu;
@@ -19,6 +20,7 @@ pub mod slots;
 pub mod views;
 
 pub use anim::{Tween, ease_out_cubic};
+pub use blur::BlurChain;
 pub use camera::{Aabb, CameraPose, FLY_MS, OrbitCamera, Ray};
 pub use glow::{GLOW_GAIN, GlowInstance, GlowKind, GlowSource, cone_mesh, glow_sources};
 pub use gpu::{DEPTH_FORMAT, GpuContext, GpuError, GpuOptions, OFFSCREEN_FORMAT};

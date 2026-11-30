@@ -55,6 +55,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `Renderer::present` blits it onto the surface; UI-only frames (hover, panels) skip
   the 3D pass. Added `ui-anim` bench scenario and `ui_frame_p95_ms` budgets (Mac 1080p:
   p50 0.12 ms, p95 0.38 ms, 1 scene render) (P8.2.1).
+- Backdrop blur (ADR 0042): dual-Kawase blur chain (`½ → ¼ → ⅛ → ¼`) runs after scene
+  frames only at quality High (+2.6 MiB GPU at 1080p; Mac High `orbit` p95 0.38 ms) and
+  feeds `ds::GlassPanel` / `ds::FloatingBar` via an egui native texture; Low and Medium
+  fall back to opaque glass (P8.2.2).
 
 ### Added
 

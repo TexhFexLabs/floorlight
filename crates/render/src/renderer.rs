@@ -167,9 +167,14 @@ pub struct Renderer {
     quality: crate::quality::QualitySettings,
     /// The window size; the scene is drawn at `render_size()`.
     window: (u32, u32),
+    max_dim: u32,
     blit: Blit,
     /// The cached 3D scene colour texture (render-scale aware) and its blit bind group (P8.2.1).
     scene: SceneTarget,
+    /// Optional dual-Kawase backdrop blur chain (High quality only, P8.2.2).
+    blur: Option<crate::blur::BlurChain>,
+    blur_runs: u64,
+    backdrop_rev: u64,
     targets: Targets,
     scene_renders: u64,
     draw_calls: u32,
@@ -1315,7 +1320,17 @@ impl Renderer {
         let cube = ShapeMesh::new(gpu, "cube", unit_cube());
         let cylinder = ShapeMesh::new(gpu, "cylinder", unit_cylinder(CYLINDER_SEGMENTS));
         let blit = Blit::new(gpu, color_format);
-        let scene = make_scene_target(gpu, &blit, color_format, size);
+        let max_dim = gpu.device.limits().max_texture_dimension_2d;
+        let quality = crate::quality::QualitySettings {
+            msaa,
+            ..crate::quality::QualitySettings::of(crate::quality::Quality::High)
+        };
+        let render_sz = scaled_size(crate::limits::fit_surface(size, max_dim), quality.scale);
+        let scene = make_scene_target(gpu, &blit, color_format, render_sz);
+        let blur = quality
+            .backdrop_blur
+            .then(|| crate::blur::BlurChain::new(gpu, color_format, render_sz, &scene.view));
+        let backdrop_rev = u64::from(blur.is_some());
         Self {
             color_format,
             msaa,
@@ -1345,14 +1360,15 @@ impl Renderer {
             glow,
             shadow,
             layout,
-            quality: crate::quality::QualitySettings {
-                msaa,
-                ..crate::quality::QualitySettings::of(crate::quality::Quality::High)
-            },
+            quality,
             window: size,
+            max_dim,
             blit,
             scene,
-            targets: make_targets(gpu, color_format, msaa, size),
+            blur,
+            blur_runs: 0,
+            backdrop_rev,
+            targets: make_targets(gpu, color_format, msaa, render_sz),
             scene_renders: 0,
             draw_calls: 0,
         }
@@ -1363,9 +1379,12 @@ impl Renderer {
         self.window
     }
 
-    /// The size the scene is drawn at (the window times the render scale, P5.3.2).
+    /// The size the scene is drawn at (capped to ADR 0035, then scaled; P5.3.2, P8.2.2).
     pub fn render_size(&self) -> (u32, u32) {
-        scaled_size(self.window, self.quality.scale)
+        scaled_size(
+            crate::limits::fit_surface(self.window, self.max_dim),
+            self.quality.scale,
+        )
     }
 
     /// The shadow map size of the current preset.
@@ -1407,6 +1426,22 @@ impl Renderer {
         let size = self.render_size();
         self.targets = make_targets(gpu, self.color_format, self.msaa, size);
         self.scene = make_scene_target(gpu, &self.blit, self.color_format, size);
+        if self.quality.backdrop_blur {
+            match &mut self.blur {
+                Some(b) => b.resize(gpu, size, &self.scene.view),
+                None => {
+                    self.blur = Some(crate::blur::BlurChain::new(
+                        gpu,
+                        self.color_format,
+                        size,
+                        &self.scene.view,
+                    ));
+                }
+            }
+            self.backdrop_rev += 1;
+        } else if self.blur.take().is_some() {
+            self.backdrop_rev += 1;
+        }
     }
 
     pub fn msaa(&self) -> u32 {
@@ -1781,6 +1816,10 @@ impl Renderer {
             }
             calls += self.glow.draw(&mut pass);
         }
+        if let Some(blur) = &mut self.blur {
+            blur.record(&mut encoder);
+            self.blur_runs += 1;
+        }
         self.draw_calls = calls;
         self.scene_renders += 1;
         encoder.finish()
@@ -1822,6 +1861,36 @@ impl Renderer {
     /// The cached scene texture (tests and readback).
     pub fn scene_texture(&self) -> &wgpu::Texture {
         &self.scene.texture.texture
+    }
+
+    /// The ¼-size blurred backdrop view when quality enables backdrop blur (P8.2.2).
+    pub fn backdrop_view(&self) -> Option<&wgpu::TextureView> {
+        self.blur.as_ref().map(crate::blur::BlurChain::view)
+    }
+
+    /// The ¼-size blurred backdrop texture (tests and snapshots, P8.2.2).
+    pub fn backdrop_texture(&self) -> Option<&wgpu::Texture> {
+        self.blur.as_ref().map(crate::blur::BlurChain::texture)
+    }
+
+    /// The ¼-size blurred backdrop dimensions, if enabled (P8.2.2).
+    pub fn backdrop_size(&self) -> Option<(u32, u32)> {
+        self.blur.as_ref().map(crate::blur::BlurChain::size)
+    }
+
+    /// The `(half, quarter, eighth)` blur pyramid sizes, if enabled (P8.2.2).
+    pub fn blur_level_sizes(&self) -> Option<[(u32, u32); 3]> {
+        self.blur.as_ref().map(crate::blur::BlurChain::level_sizes)
+    }
+
+    /// Bumps whenever the backdrop texture view is created, resized or removed (P8.2.2).
+    pub fn backdrop_revision(&self) -> u64 {
+        self.backdrop_rev
+    }
+
+    /// How often the dual-Kawase blur chain ran (only after scene frames, P8.2.2).
+    pub fn blur_runs(&self) -> u64 {
+        self.blur_runs
     }
 
     /// The depth-only pass from the sun: walls, floors, ceiling slabs and blocks.

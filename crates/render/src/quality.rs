@@ -22,6 +22,8 @@ pub struct QualitySettings {
     pub scale: f32,
     /// Draw spot cones.
     pub cones: bool,
+    /// Dual-Kawase backdrop blur behind glass panels (High only, ADR 0042, P8.2.2).
+    pub backdrop_blur: bool,
 }
 
 impl QualitySettings {
@@ -33,18 +35,21 @@ impl QualitySettings {
                 shadow: crate::shadow::SHADOW_SIZE_LOW,
                 scale: 0.75,
                 cones: false,
+                backdrop_blur: false,
             },
             Quality::Medium => Self {
                 msaa: 4,
                 shadow: crate::shadow::SHADOW_SIZE_LOW,
                 scale: 1.0,
                 cones: true,
+                backdrop_blur: false,
             },
             Quality::High | Quality::Auto => Self {
                 msaa: 4,
                 shadow: crate::shadow::SHADOW_SIZE_HIGH,
                 scale: 1.0,
                 cones: true,
+                backdrop_blur: true,
             },
         }
     }
@@ -95,15 +100,33 @@ mod tests {
 
     #[test]
     fn presets_match_the_table() {
-        let q = |msaa, shadow, scale, cones| QualitySettings {
+        let q = |msaa, shadow, scale, cones, backdrop_blur| QualitySettings {
             msaa,
             shadow,
             scale,
             cones,
+            backdrop_blur,
         };
-        assert_eq!(QualitySettings::of(Quality::Low), q(1, 1024, 0.75, false));
-        assert_eq!(QualitySettings::of(Quality::Medium), q(4, 1024, 1.0, true));
-        assert_eq!(QualitySettings::of(Quality::High), q(4, 2048, 1.0, true));
+        assert_eq!(
+            QualitySettings::of(Quality::Low),
+            q(1, 1024, 0.75, false, false)
+        );
+        assert_eq!(
+            QualitySettings::of(Quality::Medium),
+            q(4, 1024, 1.0, true, false)
+        );
+        assert_eq!(
+            QualitySettings::of(Quality::High),
+            q(4, 2048, 1.0, true, true)
+        );
+    }
+
+    /// P8.2.2: backdrop blur is enabled only at High quality.
+    #[test]
+    fn high_quality_enables_blur_medium_disables() {
+        assert!(QualitySettings::of(Quality::High).backdrop_blur);
+        assert!(!QualitySettings::of(Quality::Medium).backdrop_blur);
+        assert!(!QualitySettings::of(Quality::Low).backdrop_blur);
     }
 
     #[test]

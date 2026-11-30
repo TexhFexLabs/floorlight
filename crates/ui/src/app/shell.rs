@@ -54,6 +54,9 @@ struct Gfx {
     gpu: GpuContext,
     renderer: Renderer,
     egui: egui_wgpu::Renderer,
+    /// Registered egui texture for the blurred backdrop (`None` below quality High, P8.2.2).
+    backdrop: Option<egui::TextureId>,
+    backdrop_rev: u64,
 }
 
 /// What the 2D layer shows; owned by the shell, read by the egui pass.
@@ -508,6 +511,8 @@ impl Shell {
             gpu,
             renderer,
             egui,
+            backdrop: None,
+            backdrop_rev: 0,
         });
         // a new renderer starts at its defaults: apply the quality preference again
         self.quality_pref = None;
@@ -747,6 +752,38 @@ impl Shell {
             g.renderer
                 .set_quality(&g.gpu, floorlight_render::QualitySettings::of(level));
             self.ui.hud.quality = level.as_str();
+        }
+        // register, update or drop the blurred backdrop texture with egui (P8.2.2, D13)
+        let b_rev = g.renderer.backdrop_revision();
+        if b_rev != g.backdrop_rev {
+            g.backdrop_rev = b_rev;
+            match (g.backdrop, g.renderer.backdrop_view()) {
+                (Some(id), Some(view)) => {
+                    g.egui.update_egui_texture_from_wgpu_texture(
+                        &g.gpu.device,
+                        view,
+                        wgpu::FilterMode::Linear,
+                        id,
+                    );
+                }
+                (None, Some(view)) => {
+                    let id = g.egui.register_native_texture(
+                        &g.gpu.device,
+                        view,
+                        wgpu::FilterMode::Linear,
+                    );
+                    g.backdrop = Some(id);
+                }
+                (Some(id), None) => {
+                    g.egui.free_texture(&id);
+                    g.backdrop = None;
+                }
+                (None, None) => {}
+            }
+            crate::ds::surfaces::set_backdrop(
+                &self.egui_ctx,
+                crate::ds::surfaces::BackdropTex(g.backdrop),
+            );
         }
         if heat_upload {
             g.renderer.set_heat_field(&g.gpu, self.heat.field_mut());

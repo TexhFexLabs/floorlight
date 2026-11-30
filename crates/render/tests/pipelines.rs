@@ -717,3 +717,87 @@ fn present_matches_direct_render() {
         "present differed from direct render by {max_diff}"
     );
 }
+
+/// P8.2.2: the dual-Kawase blur chain runs once per scene render at High, never on
+/// UI-only `present` calls, and never when quality disables backdrop blur (Medium / Low).
+#[test]
+fn blur_chain_runs_only_after_scene_frames() {
+    let gpu = common::gpu();
+    let h = house("minimal");
+    let geo = build_geometry(&h).unwrap();
+    let palette = Palette::blueprint_dark_placeholder();
+    let size = (200, 120);
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
+    r.set_house(&gpu, &geo, &object_instances(&h, &palette));
+    r.set_quality(&gpu, QualitySettings::of(Quality::High));
+    assert!(r.backdrop_view().is_some());
+    assert_eq!(r.blur_runs(), 0);
+
+    let cam = camera(Vec3::new(-6.0, -6.0, 10.0), Vec3::new(3.0, 2.0, 0.0), size);
+    let cmd = r.render(&gpu, &cam);
+    let tex = target(&gpu, size);
+    let view = tex.create_view(&Default::default());
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    r.present(&mut enc, &view);
+    gpu.queue.submit([cmd, enc.finish()]);
+    assert_eq!(r.blur_runs(), 1, "one blur run after one scene frame");
+
+    // 5 UI-only present calls: blur must not re-run.
+    for _ in 0..5 {
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        r.present(&mut enc, &view);
+        gpu.queue.submit([enc.finish()]);
+    }
+    assert_eq!(r.blur_runs(), 1, "UI-only present must not re-run blur");
+
+    // Switching to Medium drops the blur chain and stops running it.
+    let rev_before = r.backdrop_revision();
+    r.set_quality(&gpu, QualitySettings::of(Quality::Medium));
+    assert!(r.backdrop_view().is_none());
+    assert!(r.backdrop_revision() > rev_before);
+    let cmd = r.render(&gpu, &cam);
+    gpu.queue.submit([cmd]);
+    assert_eq!(r.blur_runs(), 1, "Medium quality does not run blur");
+}
+
+/// Review focus 5 (P8.2.2): blur with a window larger than 4096 px or render scale < 1
+/// stays within ADR 0035 and matches the scaled scene dimensions.
+#[test]
+fn blur_chain_respects_texture_cap_and_scale() {
+    let gpu = common::gpu();
+    let max_dim = gpu.device.limits().max_texture_dimension_2d;
+    assert!(max_dim <= MAX_SURFACE_DIMENSION);
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, (5120, 2880), palette);
+    r.set_quality(&gpu, QualitySettings::of(Quality::High));
+    let (rw, rh) = r.render_size();
+    assert!(rw <= max_dim && rh <= max_dim, "render_size {rw}x{rh}");
+    let levels = r.blur_level_sizes().expect("blur enabled at High");
+    for (w, h) in levels {
+        assert!(
+            w >= 1 && h >= 1 && w <= max_dim && h <= max_dim,
+            "level {w}x{h} exceeds {max_dim}"
+        );
+    }
+    assert_eq!(levels[0], ((rw / 2).max(1), (rh / 2).max(1)));
+    assert_eq!(
+        levels[1],
+        ((levels[0].0 / 2).max(1), (levels[0].1 / 2).max(1))
+    );
+
+    // Render scale < 1 with blur on: pyramid follows the scaled scene size.
+    r.resize(&gpu, (800, 600));
+    r.set_quality(
+        &gpu,
+        QualitySettings {
+            scale: 0.75,
+            backdrop_blur: true,
+            ..QualitySettings::of(Quality::High)
+        },
+    );
+    assert_eq!(r.render_size(), (600, 450));
+    assert_eq!(
+        r.blur_level_sizes(),
+        Some([(300, 225), (150, 112), (75, 56)])
+    );
+}

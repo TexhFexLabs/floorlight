@@ -118,6 +118,7 @@ impl GlassPanel {
         egui::Area::new(self.id)
             .fixed_pos(rect.min)
             .order(egui::Order::Middle)
+            .fade_in(false)
             .show(ctx, |ui| {
                 ui.set_min_size(rect.size());
                 ui.set_max_size(rect.size());
@@ -163,5 +164,109 @@ impl FloatingBar {
         }
         ui.painter().set(where_, egui::Shape::Vec(glass));
         r.inner
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn collect_shapes<'a>(
+        shapes: &'a [egui::epaint::ClippedShape],
+        out: &mut Vec<&'a egui::Shape>,
+    ) {
+        fn walk<'a>(s: &'a egui::Shape, out: &mut Vec<&'a egui::Shape>) {
+            match s {
+                egui::Shape::Vec(v) => {
+                    for child in v {
+                        walk(child, out);
+                    }
+                }
+                other => out.push(other),
+            }
+        }
+        for cs in shapes {
+            walk(&cs.shape, out);
+        }
+    }
+
+    /// P8.2.2: without a backdrop texture `GlassPanel` paints the opaque `glass` tint and no
+    /// textured mesh; with a backdrop texture it paints the rounded backdrop mesh + `glass_blur`.
+    #[test]
+    fn glass_falls_back_to_opaque_without_texture() {
+        let ctx = egui::Context::default();
+        let tokens = crate::ds::Tokens::fallback();
+        crate::style::apply(&ctx, &tokens, egui::Visuals::dark());
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))),
+            ..Default::default()
+        };
+
+        set_backdrop(&ctx, BackdropTex(None));
+        let mut out_opaque = None;
+        for _ in 0..2 {
+            let mut o = ctx.run_ui(raw.clone(), |ui| {
+                GlassPanel::new("test")
+                    .rect(Rect::from_min_size(
+                        Pos2::new(20.0, 20.0),
+                        egui::vec2(200.0, 200.0),
+                    ))
+                    .show(ui.ctx(), |ui| {
+                        ui.label("hello");
+                    });
+            });
+            o.textures_delta.clear();
+            out_opaque = Some(o);
+        }
+        let out_opaque = out_opaque.unwrap();
+        let mut flat = Vec::new();
+        collect_shapes(&out_opaque.shapes, &mut flat);
+        assert!(
+            !flat.iter().any(|s| matches!(s, egui::Shape::Mesh(_))),
+            "no backdrop mesh when BackdropTex is None"
+        );
+        let fills: Vec<_> = flat
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Rect(r) => Some(r.fill),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            fills.contains(&tokens.glass),
+            "opaque glass fill {:?} not in {fills:?} (shapes: {})",
+            tokens.glass,
+            flat.len()
+        );
+
+        let tex = TextureId::User(42);
+        set_backdrop(&ctx, BackdropTex(Some(tex)));
+        let mut out_blur = ctx.run_ui(raw, |ui| {
+            GlassPanel::new("test")
+                .rect(Rect::from_min_size(
+                    Pos2::new(20.0, 20.0),
+                    egui::vec2(200.0, 200.0),
+                ))
+                .show(ui.ctx(), |ui| {
+                    ui.label("hello");
+                });
+        });
+        out_blur.textures_delta.clear();
+        flat.clear();
+        collect_shapes(&out_blur.shapes, &mut flat);
+        assert!(
+            flat.iter().any(|s| match s {
+                egui::Shape::Mesh(m) => m.texture_id == tex,
+                _ => false,
+            }),
+            "backdrop mesh samples the registered blur texture"
+        );
+        assert!(
+            flat.iter().any(|s| match s {
+                egui::Shape::Rect(r) => r.fill == tokens.glass_blur,
+                _ => false,
+            }),
+            "lighter glass_blur tint over blurred backdrop"
+        );
     }
 }

@@ -742,3 +742,124 @@ fn gable_roof() {
     let c = compare(&plain, &open);
     assert!(c.passes(), "{} of {} pixels differ", c.differing, c.total);
 }
+
+fn readback_tex(gpu: &GpuContext, tex: &wgpu::Texture, size: (u32, u32)) -> RgbaImage {
+    let row = size.0 * 4;
+    let padded =
+        row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("blur readback"),
+        size: u64::from(padded) * u64::from(size.1),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buf,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded),
+                rows_per_image: Some(size.1),
+            },
+        },
+        wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
+    );
+    gpu.queue.submit([enc.finish()]);
+    let slice = buf.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |r| r.unwrap());
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let data = slice.get_mapped_range().unwrap();
+    let mut pixels = Vec::with_capacity((row * size.1) as usize);
+    for y in 0..size.1 as usize {
+        let start = y * padded as usize;
+        pixels.extend_from_slice(&data[start..start + row as usize]);
+    }
+    drop(data);
+    buf.unmap();
+    RgbaImage::from_raw(size.0, size.1, pixels).unwrap()
+}
+
+/// P8.2.2: bench house with a blurred glass panel composited over its left third using the
+/// dual-Kawase ¼-size backdrop texture.
+#[test]
+fn glass_blur_bench_house() {
+    let house = from_ron_str(include_str!("../../../examples/houses/bench.ron")).unwrap();
+    let geo = build_geometry(&house).unwrap();
+    let gpu = common::gpu();
+    let palette = theme_palette(include_str!("../../app/themes/obsidian.toml"));
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    r.set_quality(&gpu, QualitySettings::of(Quality::High));
+    let mut objects = object_instances(&house, &palette);
+    light_lamps(&house, &mut objects, |_| WARM_WHITE);
+    r.set_house(&gpu, &geo, &objects);
+    let (min, max) = bounds(&geo);
+    let sharp = render_offscreen(&gpu, &mut r, &iso_camera(min, max, SIZE), SIZE);
+    assert_eq!(r.blur_runs(), 1);
+    let blur_size = r.backdrop_size().expect("backdrop enabled at High");
+    let blurred = readback_tex(&gpu, r.backdrop_texture().unwrap(), blur_size);
+
+    // Composite a simulated glass panel over the centre-left of the sharp bench house
+    // (mirroring `ds::surfaces::glass::paint_glass`: blurred backdrop + 55 % dark glass tint).
+    let mut img = sharp.clone();
+    let (px0, py0, px1, py1) = (180u32, 80u32, 460u32, 520u32);
+    let tint = [17.0f32, 17.0, 19.0];
+    let alpha = 0.55f32;
+    let mut sharp_grad = 0u64;
+    let mut blur_grad = 0u64;
+    for y in py0..py1 {
+        for x in px0..px1 {
+            let u = (x as f32 + 0.5) / SIZE.0 as f32 * blur_size.0 as f32 - 0.5;
+            let v = (y as f32 + 0.5) / SIZE.1 as f32 * blur_size.1 as f32 - 0.5;
+            let x0 = (u.floor().max(0.0) as u32).min(blur_size.0 - 1);
+            let y0 = (v.floor().max(0.0) as u32).min(blur_size.1 - 1);
+            let x1 = (x0 + 1).min(blur_size.0 - 1);
+            let y1 = (y0 + 1).min(blur_size.1 - 1);
+            let fx = (u - u.floor()).clamp(0.0, 1.0);
+            let fy = (v - v.floor()).clamp(0.0, 1.0);
+            let p00 = blurred.get_pixel(x0, y0).0;
+            let p10 = blurred.get_pixel(x1, y0).0;
+            let p01 = blurred.get_pixel(x0, y1).0;
+            let p11 = blurred.get_pixel(x1, y1).0;
+            let mut out = [0u8; 4];
+            for c in 0..3 {
+                let top = f32::from(p00[c]) * (1.0 - fx) + f32::from(p10[c]) * fx;
+                let bot = f32::from(p01[c]) * (1.0 - fx) + f32::from(p11[c]) * fx;
+                let b = top * (1.0 - fy) + bot * fy;
+                out[c] = (b * (1.0 - alpha) + tint[c] * alpha).round() as u8;
+            }
+            out[3] = 255;
+            if x == px0 || x + 1 == px1 || y == py0 || y + 1 == py1 {
+                out = [55, 55, 62, 255];
+            }
+            img.put_pixel(x, y, image::Rgba(out));
+            if x > px0 + 1 && x + 2 < px1 {
+                let s0 = sharp.get_pixel(x, y).0;
+                let s1 = sharp.get_pixel(x - 1, y).0;
+                let b0 = img.get_pixel(x, y).0;
+                let b1 = img.get_pixel(x - 1, y).0;
+                for c in 0..3 {
+                    sharp_grad += u64::from(s0[c].abs_diff(s1[c]));
+                    blur_grad += u64::from(b0[c].abs_diff(b1[c]));
+                }
+            }
+        }
+    }
+    assert!(
+        blur_grad * 3 < sharp_grad,
+        "glass panel must visibly blur edges ({blur_grad} vs {sharp_grad})"
+    );
+    check("glass_blur_bench_house", &gpu, &img);
+}
