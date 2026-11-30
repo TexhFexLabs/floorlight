@@ -21,14 +21,14 @@ ssh server212 'cd ~/floorlight-src && ~/.cargo/bin/cargo build --release -p floo
 
 The first build takes about 20 minutes. Later builds are incremental because `~/floorlight-src/target` stays. Run the build in the background, and use the wait to prepare the screenshots.
 
-Then replace the hub binary and restart it:
+Then replace the hub binary and restart it. Stop the hub **first**: a running binary cannot be overwritten ("Text file busy"), and a second hub refuses to start while the first holds `hub/lock`.
 
 ```sh
-ssh server212 'cp ~/.local/bin/floorlight ~/.local/bin/floorlight.before-preview \
-  && cp ~/floorlight-src/target/release/floorlight ~/.local/bin/floorlight \
-  && pkill -f "floorlight --role hub"; sleep 1; \
-  setsid nohup ~/.local/bin/floorlight --role hub > ~/fl-hub.log 2>&1 < /dev/null & disown'
-ssh server212 'sleep 3; tail -5 ~/fl-hub.log'    # expect "listening" and no error
+ssh server212 'cp ~/.local/bin/floorlight ~/.local/bin/floorlight.before-preview'
+ssh server212 'pkill -f "floorlight --role hub"; while pgrep -f "floorlight --role hub" >/dev/null; do sleep 0.5; done; \
+  cp ~/floorlight-src/target/release/floorlight ~/.local/bin/floorlight && \
+  (setsid nohup ~/.local/bin/floorlight --role hub > ~/fl-hub.log 2>&1 < /dev/null & disown)'
+ssh server212 'sleep 3; tail -5 ~/fl-hub.log'    # expect "hub listening" and no error
 ```
 
 Rollback: copy `floorlight.before-preview` back, then restart the same way.
