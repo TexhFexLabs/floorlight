@@ -19,7 +19,8 @@ floorlight-protocol.workspace = true
 floorlight-house.workspace = true
 floorlight-render.workspace = true
 glam = { workspace = true, features = ["std"] }
-egui = { workspace = true, features = ["default_fonts", "monochrome_emoji_fonts"] }
+# no default or emoji fonts: Geist is vendored (P8.1.3, ADR 0040)
+egui.workspace = true
 fluent-bundle.workspace = true
 unic-langid.workspace = true
 tracing = { workspace = true, features = ["std"] }

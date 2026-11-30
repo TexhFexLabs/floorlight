@@ -143,7 +143,7 @@ impl DeviceKind for Light {
         ui.add_enabled_ui(ctx.enabled, |ui| {
             // labels sit above the controls so a 280 px panel fits (800 × 480 screens)
             let full = ui.available_width();
-            ui.spacing_mut().slider_width = (full - 70.0).max(100.0);
+            ui.spacing_mut().slider_width = (full - 84.0).max(100.0);
             let label = if on {
                 "panel-turn-off"
             } else {
@@ -211,7 +211,7 @@ impl DeviceKind for Light {
             if controls.wheel {
                 ui.label(i18n.t("panel-color"));
                 // the 2D picker sizes itself from the slider width
-                ui.spacing_mut().slider_width = (full - 40.0).clamp(100.0, 360.0);
+                ui.spacing_mut().slider_width = (full - 56.0).clamp(100.0, 360.0);
                 let cur = match attr(&ctx.state.attributes, "hs_color") {
                     Some(AttrValue::List(c)) if c.len() == 2 => match (&c[0], &c[1]) {
                         (AttrValue::Num(h), AttrValue::Num(s)) => [*h, *s],
@@ -222,11 +222,17 @@ impl DeviceKind for Light {
                 let [h, s] = mem.local_hs.unwrap_or(cur);
                 let mut hsva =
                     egui::ecolor::Hsva::new((h / 360.0) as f32, (s / 100.0) as f32, 1.0, 1.0);
-                let changed = egui::widgets::color_picker::color_picker_hsva_2d(
-                    ui,
-                    &mut hsva,
-                    egui::widgets::color_picker::Alpha::Opaque,
-                );
+                // the picker's value fields in the small size, so it fits a 280 px panel
+                let changed = ui
+                    .scope(|ui| {
+                        ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
+                        egui::widgets::color_picker::color_picker_hsva_2d(
+                            ui,
+                            &mut hsva,
+                            egui::widgets::color_picker::Alpha::Opaque,
+                        )
+                    })
+                    .inner;
                 if changed {
                     let v = [f64::from(hsva.h) * 360.0, f64::from(hsva.s) * 100.0];
                     mem.local_hs = Some(v);

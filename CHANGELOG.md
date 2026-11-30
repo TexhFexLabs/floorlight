@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Design system module `ui::ds` with tokens v2: surfaces, text, status, hairline, glass and
   shade colours, the mockups' type scale, radii and spacing, density and motion mode; OKLab
   colour mixing; every built-in theme is contrast-tested (P8.1.2).
+- Geist and Geist Mono (OFL, release v1.9.2) as the only UI fonts, one egui family per
+  weight; the Terminal theme maps every family to Geist Mono. egui's default and emoji
+  fonts are gone: the web client's first load drops from 3.06 to 2.71 MiB gzip (P8.1.3).
 
 ### Added
 

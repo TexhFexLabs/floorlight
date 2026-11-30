@@ -3,6 +3,7 @@
 //! use `crate::ds::*` instead of their own sizes and colours.
 
 pub mod color;
+pub mod text;
 pub mod tokens;
 
 pub use tokens::{Density, MotionMode, PillColors, Radii, Tokens, TypeScale};

@@ -56,6 +56,7 @@ pub fn apply(ctx: &egui::Context, t: &Tokens, visuals: egui::Visuals) {
         egui::Theme::Light
     };
     ctx.set_theme(theme);
+    crate::ds::text::install_fonts(ctx, t.mono);
     ctx.style_mut_of(theme, |s| {
         use egui::{FontFamily, FontId, TextStyle};
         s.visuals = visuals.clone();

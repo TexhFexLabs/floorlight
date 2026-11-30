@@ -1,6 +1,7 @@
-//! Every character the UI draws must exist in the fonts egui ships with (owner report
-//! 2026-11-30: the media card's ▶ showed as an empty box). Scans the string literals in
-//! `crates/ui/src` and the Fluent files.
+//! Every character the UI draws must exist in the vendored Geist fonts (owner report
+//! 2026-11-30: the media card's play symbol showed as an empty box; P8.1.3), and the only
+//! non-ASCII characters are typographic ones: icons are vector paths (ADR 0040). Scans the
+//! string literals in `crates/ui/src` and the Fluent files.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -34,8 +35,8 @@ fn literal_chars(text: &str, out: &mut BTreeSet<char>) {
     }
 }
 
-#[test]
-fn every_drawn_character_has_a_glyph() {
+/// Every non-ASCII character in the UI strings and the Fluent files.
+fn ui_chars() -> BTreeSet<char> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut chars = BTreeSet::new();
     let mut files = Vec::new();
@@ -52,24 +53,49 @@ fn every_drawn_character_has_a_glyph() {
                 .filter(|c| !c.is_ascii()),
         );
     }
+    chars.retain(|c| !c.is_whitespace());
+    chars
+}
+
+/// The typographic characters Geist covers that UI text may use (design spec §4.3).
+const ALLOWED: &str = "·–—…°²₂→←äöüÄÖÜß€×„“”‚‘’−•";
+
+/// Symbol glyphs still used as icons until P8.1.4 replaces them with vector icons.
+/// P8.1.4 empties this list.
+const PENDING_ICONS: &str = "↩⏭⏮⏵⏶⏷⏸▶◀○☰⚙⚠⚫⛓✏✖➡⬅⬆🏠🗑";
+
+#[test]
+fn every_drawn_character_has_a_glyph() {
     let ctx = egui::Context::default();
+    floorlight_ui::ds::text::install_fonts(&ctx, false);
     let mut out = ctx.run_ui(egui::RawInput::default(), |_| {});
     out.textures_delta.clear();
     let font = egui::FontId::proportional(14.0);
     let missing: Vec<char> = ctx.fonts_mut(|f| {
-        chars
-            .iter()
-            .copied()
-            .filter(|&c| !c.is_whitespace() && !f.has_glyph(&font, c))
+        ui_chars()
+            .into_iter()
+            .filter(|&c| !PENDING_ICONS.contains(c) && !f.has_glyph(&font, c))
             .collect()
     });
     assert!(
         missing.is_empty(),
-        "no glyph in egui's fonts for: {}",
+        "no glyph in Geist for: {}",
         missing
             .iter()
             .map(|c| format!("{c} (U+{:04X})", *c as u32))
             .collect::<Vec<_>>()
             .join(", ")
+    );
+}
+
+#[test]
+fn ui_strings_use_only_covered_typographic_glyphs() {
+    let bad: Vec<char> = ui_chars()
+        .into_iter()
+        .filter(|&c| !ALLOWED.contains(c) && !PENDING_ICONS.contains(c))
+        .collect();
+    assert!(
+        bad.is_empty(),
+        "symbols in UI strings (use ds::icon): {bad:?}"
     );
 }
