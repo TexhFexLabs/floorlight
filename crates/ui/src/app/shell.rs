@@ -115,6 +115,12 @@ pub struct UiState {
     pub settings_request: Option<crate::panels::settings::Tab>,
     /// What the host said about this process (first frame on).
     pub process: crate::app::settings::ProcessInfo,
+    /// The on-screen keyboard (P6.3.1).
+    pub osk: crate::osk::Osk,
+    /// This device's keyboard preference (from its settings).
+    pub osk_mode: crate::app::settings::OskMode,
+    /// The last pointer input was a touch (D9).
+    pub last_touch: bool,
     /// The object list on the left (P5.F.5).
     pub objects: crate::lists::ObjectList,
     /// What the object list asked for this frame.
@@ -161,6 +167,9 @@ impl UiState {
             hud: DebugHud::default(),
             chrome: crate::chrome::Chrome::default(),
             objects: crate::lists::ObjectList::default(),
+            osk: Default::default(),
+            osk_mode: Default::default(),
+            last_touch: false,
             settings: Default::default(),
             settings_action: None,
             settings_request: None,
@@ -677,6 +686,10 @@ impl Shell {
     /// The CPU half of a frame before the GPU and egui run: heatmap, theme, state, views
     /// and overlay layout.
     fn prepare_frame(&mut self, now_ms: u64, dt_ms: f32, host: &mut dyn Host) -> FramePrep {
+        if self.prefs.is_none() {
+            // the first frame: this device's keyboard preference too (P6.3.1)
+            self.ui.osk_mode = host.device_settings().osk;
+        }
         let prefs = *self.prefs.get_or_insert_with(|| host.prefs());
         // the heatmap follows the preference; its rooms follow their sensors (never per
         // frame: only when a bound value changed)
@@ -981,6 +994,7 @@ impl Shell {
                                 self.ui.i18n = crate::I18n::new(&lang);
                             }
                             self.prefs = Some(s.prefs);
+                            self.ui.osk_mode = s.osk;
                             self.ui.settings.saved(s);
                         }
                         Err(e) => {
@@ -1773,6 +1787,9 @@ impl Shell {
 
     /// A pointer event (mouse, touch, wheel) in logical pixels.
     pub fn pointer(&mut self, ev: PointerEvent, now_ms: u64, host: &mut dyn Host) {
+        if let PointerEvent::Down { button, .. } = ev {
+            self.ui.last_touch = button == crate::PointerButton::Touch;
+        }
         self.check_touch_lock(now_ms);
         self.touch_lock.on_input(now_ms);
         self.gesture_buf.clear();
@@ -2310,7 +2327,10 @@ fn build_ui(
         artwork,
         heat_sources,
     } = frame;
+    let mut raw = raw;
+    ui.osk.inject(&mut raw);
     let mut full = ctx.run_ui(raw, |root| {
+        ui.osk.begin_frame(root.ctx());
         // behind everything else (Order::Background), after the 3D pass
         if let Some(set) = overlays {
             let mut octx = OverlayCtx {
@@ -2394,6 +2414,15 @@ fn build_ui(
                 connection == ConnectionState::Connected,
             ));
         }
+        // the on-screen keyboard is a panel too (P6.3.1)
+        let want_osk = crate::osk::Osk::wanted(
+            ui.osk_mode,
+            ui.kiosk,
+            ui.touch_editor,
+            ui.last_touch,
+            ui.osk.target().is_some(),
+        );
+        ui.osk.show(root, &ui.i18n, want_osk);
         // the object list (viewer only; P5.F.5)
         if editor.is_none()
             && !ui.dashboard.is_open()
@@ -2636,6 +2665,7 @@ fn build_ui(
             gpu_bytes,
         );
         ui.chrome = chrome;
+        ui.osk.end_frame(root.ctx());
     });
     host.egui_output(std::mem::take(&mut full.platform_output));
     (full, panel_out)

@@ -329,3 +329,28 @@ pub fn touch_drag(
     }
     shell.ui_pass_for_test(t, host);
 }
+
+/// Where the text `label` was painted in `out` (its centre).
+pub fn text_pos(out: &egui::FullOutput, label: &str) -> Option<egui::Pos2> {
+    fn walk(s: &egui::Shape, label: &str, found: &mut Option<egui::Pos2>) {
+        match s {
+            egui::Shape::Text(t) if t.galley.text() == label => {
+                *found = Some(t.visual_bounding_rect().center());
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, label, found)),
+            _ => {}
+        }
+    }
+    let mut found = None;
+    for c in &out.shapes {
+        walk(&c.shape, label, &mut found);
+    }
+    found
+}
+
+/// A tap the way a mouse does it: hover, press, release (one UI pass each).
+pub fn tap(shell: &mut Shell, host: &mut FakeHost, pos: egui::Pos2, now_ms: u64) {
+    host.events.push(egui::Event::PointerMoved(pos));
+    shell.ui_pass_for_test(now_ms, host);
+    click(shell, host, pos, now_ms + 16);
+}

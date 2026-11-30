@@ -359,3 +359,6 @@ ha-login-failed-expired = Von Home Assistant abgemeldet. Melde dich neu an.
 ha-login-failed-no-login = Keine Anmeldung wartet auf einen Code.
 settings-keyring = Geheimnisse
 settings-keyring-hint = Home-Assistant-Token im Schlüsselbund des Systems ablegen
+# on-screen keyboard (P6.3.1)
+osk-space = Leerzeichen
+osk-close = Tastatur schließen
