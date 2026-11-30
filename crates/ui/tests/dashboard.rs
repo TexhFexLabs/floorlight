@@ -205,6 +205,47 @@ fn auto_tiles_map_system_monitor() {
     assert_eq!(tiles[9].entities.len(), 2);
 }
 
+/// P8.6.1: the Glances source's entity names map to the same tiles.
+#[test]
+fn auto_tiles_map_glances() {
+    let entities = vec![
+        info("sensor.zima_cpu", "zima CPU"),
+        info("sensor.zima_load_1m", "zima load"),
+        info("sensor.zima_cpu_temp", "zima CPU temperature"),
+        info("sensor.zima_mem", "zima memory"),
+        info("sensor.zima_fs_root", "zima /"),
+        info("sensor.zima_fs_mnt_user", "zima /mnt/user"),
+        info("sensor.zima_network_in_enp2s0", "zima network in (enp2s0)"),
+        info(
+            "sensor.zima_network_out_enp2s0",
+            "zima network out (enp2s0)",
+        ),
+        info("sensor.zima_uptime", "zima uptime"),
+        info("sensor.zima_system", "zima system"),
+        info("binary_sensor.zima_homeassistant", "homeassistant"),
+    ];
+    let tiles = auto_tiles(&entities);
+    let metrics: Vec<Metric> = tiles.iter().map(|t| t.metric).collect();
+    assert_eq!(
+        metrics,
+        vec![
+            Metric::CpuPercent,
+            Metric::Load,
+            Metric::Temperature,
+            Metric::RamPercent,
+            Metric::Disk,
+            Metric::Disk,
+            Metric::NetRx,
+            Metric::NetTx,
+            Metric::Uptime,
+            Metric::Services,
+        ]
+    );
+    assert_eq!(tiles[0].entities, vec![eref("sensor.zima_cpu")]);
+    assert_eq!(tiles[4].label.as_deref(), Some("Disk /"));
+    assert_eq!(tiles[5].label.as_deref(), Some("Disk /mnt/user"));
+}
+
 #[test]
 fn thresholds_colour_tiles() {
     let tile = Tile::new(Metric::CpuPercent, vec![eref("sensor.cpu")]);

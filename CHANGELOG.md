@@ -150,6 +150,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   flies there and opens its panel, a page opens; Escape or a click outside closes it. The
   index is rebuilt only when the house, the entities, the dashboards or the language
   change (P8.5.3).
+- Glances source: the network rate of the busiest interface (Mbit/s in and out), the load,
+  the boot time from the uptime, the CPU temperature, the containers' uptime and a system
+  line ("Ubuntu 24.04 · 4 cores"); each extra endpoint is optional. The dashboard's
+  automatic tiles now also map Glances entities (CPU, RAM, disks per mount, network, load,
+  temperature, uptime, containers) (P8.6.1).
 
 ### Added
 

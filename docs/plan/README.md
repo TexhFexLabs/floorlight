@@ -273,7 +273,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.5.1 | Alerts | M |  |
 | ☑ | P8.5.2 | Notifications UI | S |  |
 | ☑ | P8.5.3 | Command palette | M |  |
-| ☐ | P8.6.1 | Glances extensions | S |  |
+| ☑ | P8.6.1 | Glances extensions | S |  |
 | ☐ | P8.6.2 | Dashboard page v2 | L |  |
 | ☐ | P8.6.3 | Settings page v2 | L |  |
 | ☐ | P8.6.4 | List page | M |  |
