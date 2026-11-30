@@ -9,23 +9,25 @@ A 👁 preview to-do runs these steps, then asks the owner in the chat and waits
 ```sh
 export PATH=$HOME/.cargo/bin:$PATH
 cargo xtask web-build                       # browser client into dist/ (embedded by the hub)
-cargo build --release -p floorlight-app     # target/release/floorlight
+cargo build --release -p floorlight-app     # target/release/floorlight (the Mac app needs no web feature)
 ```
 
 ## 2. Deploy to the ZimaBoard (hub + web client, the real house)
 
 ```sh
 rsync -a --delete --exclude target --exclude .git --exclude '*.zip' ./ server212:floorlight-src/
-ssh server212 'cd ~/floorlight-src && ~/.cargo/bin/cargo build --release -p floorlight-app'
+ssh server212 'cd ~/floorlight-src && ~/.cargo/bin/cargo build --release -p floorlight-app --features web'
 ```
 
 The first build takes about 20 minutes. Later builds are incremental because `~/floorlight-src/target` stays. Run the build in the background, and use the wait to prepare the screenshots.
+
+The hub build needs `--features web`, or the hub answers the browser with "this hub was built without the web client". The `[f]` in the patterns below keeps `pkill` from matching (and killing) the ssh command's own shell.
 
 Then replace the hub binary and restart it. Stop the hub **first**: a running binary cannot be overwritten ("Text file busy"), and a second hub refuses to start while the first holds `hub/lock`.
 
 ```sh
 ssh server212 'cp ~/.local/bin/floorlight ~/.local/bin/floorlight.before-preview'
-ssh server212 'pkill -f "floorlight --role hub"; while pgrep -f "floorlight --role hub" >/dev/null; do sleep 0.5; done; \
+ssh server212 'pkill -f "[f]loorlight --role hub"; while pgrep -f "[f]loorlight --role hub" >/dev/null; do sleep 0.5; done; \
   cp ~/floorlight-src/target/release/floorlight ~/.local/bin/floorlight && \
   (setsid nohup ~/.local/bin/floorlight --role hub > ~/fl-hub.log 2>&1 < /dev/null & disown)'
 ssh server212 'sleep 3; tail -5 ~/fl-hub.log'    # expect "hub listening" and no error
