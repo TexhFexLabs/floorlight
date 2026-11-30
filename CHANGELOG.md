@@ -155,6 +155,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   line ("Ubuntu 24.04 · 4 cores"); each extra endpoint is optional. The dashboard's
   automatic tiles now also map Glances entities (CPU, RAM, disks per mount, network, load,
   temperature, uptime, containers) (P8.6.1).
+- Dashboard page v2 in the design's layout: eyebrow "Server dashboards · 3 servers", the
+  server name in display type, a live line with the system ("Ubuntu 24.04 · 4 cores") and
+  the warnings, server tabs with status dots and a "Thresholds" button (admin, opens the
+  setup); a KPI row (CPU, RAM, temperature, load, uptime; tiles without data are hidden;
+  warn/crit tinted); the CPU 24 h area chart with min–max band and warning line; storage
+  per mount as cell bars; the services table (problems first, status pills, CPU, RAM,
+  uptime); network in/out charts; other tiles in a column grid; and the footer "History
+  in RAM · 1-minute resolution · Source: …". A tile opens its 24 h chart over the page
+  (P8.6.2).
 
 ### Added
 

@@ -332,6 +332,35 @@ pairing-pair = Koppeln
 protocol-mismatch = Der Hub spricht eine andere Protokollversion: { $error }. Aktualisiere floorlight auf diesem Gerät oder auf dem Hub.
 tab-3d = 3D
 tab-dashboard = Dashboard
+dash-eyebrow = { $n ->
+    [one] Server-Dashboard · 1 Server
+   *[other] Server-Dashboards · { $n } Server
+}
+dash-live = Live
+dash-warnings = { $n ->
+    [one] 1 Warnung · { $what }
+   *[other] { $n } Warnungen · { $what }
+}
+dash-thresholds = Schwellwerte
+dash-cpu-24h = CPU · 24 h
+dash-legend = Mittel · Min–Max
+dash-legend-warn = Mittel · Min–Max · Warnung { $v }
+dash-storage = Speicher pro Mount
+dash-warn-at = Warnung ab { $v }
+dash-services = Dienste
+dash-services-note = { $up } laufen · { $down } gestoppt
+dash-col-service = Dienst
+dash-col-status = Status
+dash-col-uptime = Laufzeit
+dash-svc-up = Läuft
+dash-svc-down = Gestoppt
+dash-svc-unknown = Unbekannt
+dash-network = Netz
+dash-received = Empfangen
+dash-sent = Gesendet
+dash-load-sub = 1 / 5 / 15 Min.
+dash-uptime-sub = seit letztem Neustart
+dash-footer = Verlauf im RAM · 1-Minuten-Auflösung · Quelle: { $source }
 dash-empty = Noch keine Server eingerichtet. Füge im Editor unter Dashboards einen hinzu.
 dash-no-tiles = Keine Kacheln für diesen Server eingerichtet.
 dash-no-history = Noch kein 24-h-Verlauf vorhanden.

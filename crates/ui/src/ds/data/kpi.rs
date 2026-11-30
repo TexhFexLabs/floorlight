@@ -15,6 +15,7 @@ pub struct KpiTile<'a> {
     sub: Option<&'a str>,
     spark: Option<&'a [f32]>,
     status: Option<Color32>,
+    min_height: f32,
 }
 
 impl<'a> KpiTile<'a> {
@@ -27,6 +28,7 @@ impl<'a> KpiTile<'a> {
             sub: None,
             spark: None,
             status: None,
+            min_height: 0.0,
         }
     }
 
@@ -37,6 +39,12 @@ impl<'a> KpiTile<'a> {
 
     pub fn spark(mut self, v: &'a [f32]) -> Self {
         self.spark = Some(v);
+        self
+    }
+
+    /// At least this tall (a row of tiles lines up).
+    pub fn min_height(mut self, h: f32) -> Self {
+        self.min_height = h;
         self
     }
 
@@ -61,6 +69,8 @@ impl<'a> KpiTile<'a> {
             .corner_radius(t.radius.section)
             .inner_margin(t.space[3])
             .show(ui, |ui| {
+                ui.set_min_height((self.min_height - 2.0 * t.space[3]).max(0.0));
+                ui.set_width(ui.available_width());
                 // a tile stacks its rows even inside a horizontal parent
                 ui.vertical(|ui| self.body(ui, &t));
             })

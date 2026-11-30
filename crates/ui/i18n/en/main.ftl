@@ -332,6 +332,35 @@ pairing-pair = Pair
 protocol-mismatch = The hub speaks another protocol version: { $error }. Update floorlight on this device or on the hub.
 tab-3d = 3D
 tab-dashboard = Dashboard
+dash-eyebrow = { $n ->
+    [one] Server dashboard · 1 server
+   *[other] Server dashboards · { $n } servers
+}
+dash-live = Live
+dash-warnings = { $n ->
+    [one] 1 warning · { $what }
+   *[other] { $n } warnings · { $what }
+}
+dash-thresholds = Thresholds
+dash-cpu-24h = CPU · 24 h
+dash-legend = Mean · min–max
+dash-legend-warn = Mean · min–max · warning { $v }
+dash-storage = Storage per mount
+dash-warn-at = Warning from { $v }
+dash-services = Services
+dash-services-note = { $up } running · { $down } stopped
+dash-col-service = Service
+dash-col-status = Status
+dash-col-uptime = Uptime
+dash-svc-up = Running
+dash-svc-down = Stopped
+dash-svc-unknown = Unknown
+dash-network = Network
+dash-received = Received
+dash-sent = Sent
+dash-load-sub = 1 / 5 / 15 min
+dash-uptime-sub = since the last restart
+dash-footer = History in RAM · 1-minute resolution · Source: { $source }
 dash-empty = No servers configured yet. Add one in the editor under Dashboards.
 dash-no-tiles = No tiles configured for this server.
 dash-no-history = No 24 h history available yet.

@@ -263,7 +263,7 @@ fn soak_10min_heap_growth_below_1mb() {
             chrome.begin(ui.available_rect_before_wrap());
             if dashboard.is_open() {
                 dashboard.show_tab_bar(ui.ctx(), &i18n);
-                dashboard.show_page(ui, &i18n, &app.replica, Some(1_700_000_000));
+                dashboard.show_page(ui, &i18n, &app.replica, Some(1_700_000_000), false);
             }
             hud.show(
                 ui.ctx(),

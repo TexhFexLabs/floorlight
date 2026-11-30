@@ -3779,7 +3779,12 @@ fn build_ui(
                     ui.egui_free_rect = None;
                     let now_unix_s = (unix_ms > 0).then_some((unix_ms / 1_000) as i64);
                     ui.dashboard
-                        .show_page(root, &ui.i18n, &app.replica, now_unix_s);
+                        .show_page(root, &ui.i18n, &app.replica, now_unix_s, admin);
+                    // "Thresholds" opens the dashboard setup (P8.6.2)
+                    if std::mem::take(&mut ui.dashboard.setup_request) {
+                        ui.settings_action =
+                            Some(crate::panels::settings::SettingsAction::Dashboards);
+                    }
                 }
                 Page::List => {
                     ui.egui_free_rect = None;
