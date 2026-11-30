@@ -88,6 +88,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   play/pause button (volume and artwork stay in the panel). Lamps get a dot with a dashed
   drop line, a `glow` halo while on and an accent ring when selected. Room labels are
   eyebrow caps with a soft halo and the room's values on one sub line (P8.2.4).
+- Connection banners in the mockup's look: a floating card at the top centre of the stage
+  with a status dot, the text and a dim note ("Controls paused", "in 4 s") or an action
+  ("Open settings" opens Settings → Home Assistant for an admin; "Pair again" opens
+  Settings → This device). The F3 debug HUD is mono and faint on glass (P8.3.4).
 
 ### Added
 

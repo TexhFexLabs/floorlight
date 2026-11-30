@@ -34,11 +34,12 @@ impl BannerKind {
     }
 }
 
-/// A banner: status icon, text and an optional action button. Returns whether the action
-/// was clicked.
+/// A banner as in the mockup: a status dot, the text, then a dim note ("in 4 s") or an
+/// action link. Returns whether the action was clicked.
 pub struct Banner<'a> {
     kind: BannerKind,
     text: &'a str,
+    note: Option<&'a str>,
     action: Option<&'a str>,
 }
 
@@ -47,8 +48,14 @@ impl<'a> Banner<'a> {
         Self {
             kind,
             text,
+            note: None,
             action: None,
         }
+    }
+
+    pub fn note(mut self, note: &'a str) -> Self {
+        self.note = Some(note);
+        self
     }
 
     pub fn action(mut self, label: &'a str) -> Self {
@@ -64,12 +71,18 @@ impl<'a> Banner<'a> {
         let r = egui::Frame::new()
             .fill(crate::ds::color::mix_oklab(t.panel, c, 0.1))
             .stroke(Stroke::new(1.0, pill.stroke))
-            .corner_radius(t.radius.input)
-            .inner_margin(egui::Margin::symmetric(14, 8))
+            .corner_radius(12.0)
+            .inner_margin(egui::Margin::symmetric(16, 9))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    icon::show(ui, self.kind.icon(), 16.0, c);
-                    ui.label(text::body(self.text, &t));
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    let (dot, _) =
+                        ui.allocate_exact_size(egui::vec2(7.0, 7.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 3.5, c);
+                    ui.add(egui::Label::new(text::body(self.text, &t)).wrap());
+                    if let Some(n) = self.note {
+                        ui.label(text::small(n, &t).color(t.dim));
+                    }
                     if let Some(a) = self.action {
                         clicked = Button::new(a)
                             .kind(ButtonKind::Ghost)

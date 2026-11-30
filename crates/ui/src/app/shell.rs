@@ -36,8 +36,7 @@ use crate::overlay::{
     draw_overlays,
 };
 use crate::{
-    DebugHud, Gesture, GestureRecognizer, I18n, PanelLayout, PanelOutput, PanelTarget,
-    PointerEvent, connection_banner,
+    DebugHud, Gesture, GestureRecognizer, I18n, PanelLayout, PanelOutput, PanelTarget, PointerEvent,
 };
 
 /// The house the shell shows, already turned into geometry.
@@ -3264,7 +3263,22 @@ fn build_ui(
             }
         }
 
-        connection_banner(root, &ui.i18n, connection);
+        // the stage: right of the rail, between the header and the phone tab bar
+        let mut stage = root.ctx().content_rect();
+        if let Some(r) = ui.rail_rect {
+            stage.min.x = stage.min.x.max(r.max.x);
+        }
+        if let Some(r) = ui.header_rect {
+            stage.min.y = stage.min.y.max(r.max.y);
+        }
+        if let Some(r) = ui.tab_bar_rect {
+            stage.max.y = stage.max.y.min(r.min.y);
+        }
+        if let Some(tab) =
+            crate::hud::connection_banner_in(root.ctx(), stage, &ui.i18n, connection, admin)
+        {
+            ui.page_request = Some(Page::Settings(tab));
+        }
         host.host_ui(root.ctx(), &ui.i18n);
         // panels first: the free rect (pointer routing, chrome) must exclude them, or a
         // drag on a panel's slider orbits the camera (P5.F.4)

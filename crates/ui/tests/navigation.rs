@@ -210,3 +210,35 @@ fn leaving_editor_with_changes_asks() {
         "prompt title missing: {t:?}"
     );
 }
+
+/// P8.3.4: the auth-failed banner sits at the top centre of the stage and its action opens
+/// Settings → Home Assistant.
+#[test]
+fn auth_failed_banner_links_settings_ha() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 900), vec![], "en");
+    welcome(&server, Role::Admin);
+    server
+        .send(ServerMsg::ConnectionState(
+            floorlight_protocol::ConnectionState::AuthFailed,
+        ))
+        .unwrap();
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    let out = shell.ui_pass_for_test(48, &mut host);
+    let banner = area_rect(&shell, "connection-banner").expect("banner area");
+    let rail = shell.ui.rail_rect.expect("rail");
+    let header = shell.ui.header_rect.expect("header");
+    assert!(
+        banner.min.x >= rail.max.x && banner.min.y >= header.max.y,
+        "{banner:?}"
+    );
+    let stage_mid = (rail.max.x + 1440.0) * 0.5;
+    assert!(
+        (banner.center().x - stage_mid).abs() < 2.0,
+        "centred on the stage"
+    );
+    let at = text_pos(&out, "Open settings").expect("banner action");
+    click(&mut shell, &mut host, at, 64);
+    shell.ui_pass_for_test(80, &mut host);
+    assert_eq!(shell.ui.page, Page::Settings(Tab::HomeAssistant));
+}

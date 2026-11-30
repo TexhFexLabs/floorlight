@@ -4,6 +4,10 @@ conn-reconnecting = Verbindung verloren. Neuer Versuch ({ $attempt }) …
 conn-cert-changed = Das Zertifikat des Hubs hat sich geändert. Bitte dieses Gerät neu koppeln (floorlight pair).
 conn-auth-failed = Home Assistant hat den Zugang abgelehnt. Melde dich unter Einstellungen → Home Assistant neu an.
 conn-disconnected = Keine Verbindung zu Home Assistant.
+conn-note-paused = Bedienung pausiert
+conn-retry-in = in { $s } s
+conn-open-settings = Einstellungen öffnen
+conn-repair = Neu koppeln
 
 # Debug-HUD (F3)
 hud-fps = FPS

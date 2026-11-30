@@ -1,4 +1,5 @@
-//! The connection banner and the F3 debug HUD.
+//! The connection banner (P8.3.4: the mockup's four looks, top centre of the stage) and
+//! the F3 debug HUD (mono, faint, on glass).
 
 use floorlight_core::FrameStats;
 use floorlight_protocol::ConnectionState;
@@ -23,30 +24,106 @@ pub fn banner_text(i18n: &I18n, state: ConnectionState) -> Option<String> {
     Some(s.into_owned())
 }
 
-/// Shows a banner at the top of the screen unless the connection is up. `ui` is the root
-/// UI of the frame (`Context::run_ui`).
-pub fn connection_banner(ui: &mut egui::Ui, i18n: &I18n, state: ConnectionState) {
-    let Some(text) = banner_text(i18n, state) else {
-        return;
+/// What the connection banner shows (P8.3.4, the four mockup banners).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BannerModel {
+    pub kind: crate::ds::surfaces::BannerKind,
+    pub text: String,
+    /// A dim note on the right ("Controls paused", "in 4 s").
+    pub note: Option<String>,
+    /// An action link and the settings tab it opens.
+    pub action: Option<(String, crate::panels::settings::Tab)>,
+}
+
+/// The banner for a connection state; `None` while connected. `admin`: only an admin can
+/// sign in to Home Assistant again, so only an admin gets that link.
+pub fn banner_model(i18n: &I18n, state: ConnectionState, admin: bool) -> Option<BannerModel> {
+    use crate::ds::surfaces::BannerKind;
+    use crate::panels::settings::Tab;
+    let text = banner_text(i18n, state)?;
+    let link = |key: &str, tab| Some((i18n.t(key).into_owned(), tab));
+    let (kind, note, action) = match state {
+        ConnectionState::Connected => return None,
+        ConnectionState::Connecting => (
+            BannerKind::Warn,
+            Some(i18n.t("conn-note-paused").into_owned()),
+            None,
+        ),
+        ConnectionState::Reconnecting { retry_in_ms, .. } => {
+            let mut args = FluentArgs::new();
+            args.set("s", retry_in_ms.div_ceil(1000));
+            (
+                BannerKind::Warn,
+                Some(i18n.t_args("conn-retry-in", Some(&args)).into_owned()),
+                None,
+            )
+        }
+        ConnectionState::Disconnected => (BannerKind::Warn, None, None),
+        ConnectionState::AuthFailed => (
+            BannerKind::Alert,
+            None,
+            if admin {
+                link("conn-open-settings", Tab::HomeAssistant)
+            } else {
+                None
+            },
+        ),
+        // the hub address and pairing live under Settings → This device
+        ConnectionState::CertificateChanged => {
+            (BannerKind::Alert, None, link("conn-repair", Tab::Device))
+        }
     };
-    let error = matches!(
-        state,
-        ConnectionState::AuthFailed | ConnectionState::CertificateChanged
-    );
-    let tk = crate::style::tokens(ui.ctx());
-    let fill = if error {
-        tk.alert
-    } else {
-        crate::style::mix(tk.warn, tk.panel, 0.45)
-    };
-    egui::Panel::top("connection-banner")
-        .frame(egui::Frame::new().fill(fill).inner_margin(6.0))
-        .show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                // white on the alert and warning fills in both themes
-                ui.label(egui::RichText::new(text).color(egui::Color32::WHITE)); // style-ok: text on a status fill
-            });
+    Some(BannerModel {
+        kind,
+        text,
+        note,
+        action,
+    })
+}
+
+/// The banner's widest size on the stage, logical px.
+pub const BANNER_MAX_W: f32 = 640.0;
+
+/// Shows the connection banner at the top centre of `stage` (the 3D stage: right of the
+/// rail, below the header) unless the connection is up. Returns the settings tab its
+/// action asks for.
+pub fn connection_banner_in(
+    ctx: &egui::Context,
+    stage: egui::Rect,
+    i18n: &I18n,
+    state: ConnectionState,
+    admin: bool,
+) -> Option<crate::panels::settings::Tab> {
+    let m = banner_model(i18n, state, admin)?;
+    let w = (stage.width() - 32.0).clamp(160.0, BANNER_MAX_W);
+    let mut open = None;
+    egui::Area::new(egui::Id::unique("connection-banner"))
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::CENTER_TOP)
+        .fixed_pos(egui::pos2(stage.center().x, stage.min.y + 16.0))
+        .show(ctx, |ui| {
+            ui.set_max_width(w);
+            let mut b = crate::ds::surfaces::Banner::new(m.kind, &m.text);
+            if let Some(n) = &m.note {
+                b = b.note(n);
+            }
+            if let Some((label, _)) = &m.action {
+                b = b.action(label);
+            }
+            if b.show(ui).1 {
+                open = m.action.as_ref().map(|a| a.1);
+            }
         });
+    open
+}
+
+/// [`connection_banner_in`] over the whole of `ui` (tools without the shell chrome).
+pub fn connection_banner(
+    ui: &mut egui::Ui,
+    i18n: &I18n,
+    state: ConnectionState,
+) -> Option<crate::panels::settings::Tab> {
+    connection_banner_in(ui.ctx(), ui.max_rect(), i18n, state, true)
 }
 
 /// Frames per second (from the median) and the p95 frame time in ms.
@@ -87,34 +164,48 @@ impl DebugHud {
             "floorlight-debug-hud",
             |a| a.interactable(false),
             |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    egui::Grid::new("debug-hud-grid").show(ui, |ui| {
-                        ui.label(i18n.t("hud-fps"));
-                        ui.monospace(format!("{fps:.0}"));
-                        ui.end_row();
-                        ui.label(i18n.t("hud-p95"));
-                        ui.monospace(format!("{p95:.2} ms"));
-                        ui.end_row();
-                        ui.label(i18n.t("hud-ram"));
-                        ui.monospace(
-                            rss.map_or_else(|| "–".to_owned(), |b| format!("{:.0} MiB", mib(b))),
-                        );
-                        ui.end_row();
-                        if !self.quality.is_empty() {
-                            ui.label(i18n.t("hud-quality"));
-                            ui.monospace(self.quality);
+                let t = crate::ds::tokens(ui.ctx());
+                ui.style_mut().override_font_id = Some(crate::ds::text::font(
+                    crate::ds::text::Weight::Mono,
+                    t.size.small,
+                ));
+                ui.visuals_mut().override_text_color = Some(t.faint);
+                egui::Frame::new()
+                    .fill(t.glass)
+                    .stroke(egui::Stroke::new(1.0, t.line2))
+                    .corner_radius(t.radius.input)
+                    .inner_margin(egui::Margin::symmetric(12, 8))
+                    .show(ui, |ui| {
+                        egui::Grid::new("debug-hud-grid").show(ui, |ui| {
+                            ui.label(i18n.t("hud-fps"));
+                            ui.monospace(format!("{fps:.0}"));
                             ui.end_row();
-                        }
-                        if !self.backend.is_empty() {
-                            ui.label(i18n.t("hud-backend"));
-                            ui.monospace(self.backend);
+                            ui.label(i18n.t("hud-p95"));
+                            ui.monospace(format!("{p95:.2} ms"));
                             ui.end_row();
-                        }
-                        ui.label(i18n.t("hud-gpu"));
-                        ui.monospace(format!("{:.1} MiB", mib(gpu_bytes)));
-                        ui.end_row();
+                            ui.label(i18n.t("hud-ram"));
+                            ui.monospace(
+                                rss.map_or_else(
+                                    || "–".to_owned(),
+                                    |b| format!("{:.0} MiB", mib(b)),
+                                ),
+                            );
+                            ui.end_row();
+                            if !self.quality.is_empty() {
+                                ui.label(i18n.t("hud-quality"));
+                                ui.monospace(self.quality);
+                                ui.end_row();
+                            }
+                            if !self.backend.is_empty() {
+                                ui.label(i18n.t("hud-backend"));
+                                ui.monospace(self.backend);
+                                ui.end_row();
+                            }
+                            ui.label(i18n.t("hud-gpu"));
+                            ui.monospace(format!("{:.1} MiB", mib(gpu_bytes)));
+                            ui.end_row();
+                        });
                     });
-                });
             },
         );
     }
@@ -153,6 +244,43 @@ mod tests {
                 .unwrap()
                 .contains("Einstellungen")
         );
+    }
+
+    /// P8.3.4: the four mockup banners: warn with a note, alert with an action.
+    #[test]
+    fn banner_models_follow_the_mockup() {
+        use crate::ds::surfaces::BannerKind;
+        use crate::panels::settings::Tab;
+        let i = I18n::new("de");
+        let m = banner_model(&i, ConnectionState::Connecting, true).unwrap();
+        assert_eq!(
+            (m.kind, m.note.as_deref()),
+            (BannerKind::Warn, Some("Bedienung pausiert"))
+        );
+        let m = banner_model(
+            &i,
+            ConnectionState::Reconnecting {
+                attempt: 2,
+                retry_in_ms: 3_500,
+            },
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            (m.kind, m.note.as_deref()),
+            (BannerKind::Warn, Some("in 4 s"))
+        );
+        let m = banner_model(&i, ConnectionState::AuthFailed, true).unwrap();
+        assert_eq!(m.kind, BannerKind::Alert);
+        assert_eq!(
+            m.action,
+            Some(("Einstellungen öffnen".into(), Tab::HomeAssistant))
+        );
+        let m = banner_model(&i, ConnectionState::AuthFailed, false).unwrap();
+        assert_eq!(m.action, None, "only an admin can sign in again");
+        let m = banner_model(&i, ConnectionState::CertificateChanged, false).unwrap();
+        assert_eq!(m.action, Some(("Neu koppeln".into(), Tab::Device)));
+        assert!(banner_model(&i, ConnectionState::Connected, true).is_none());
     }
 
     /// The HUD showed the 0.95th percentile (the fastest frame) as "p95".
