@@ -181,6 +181,8 @@ pub enum EntityTarget {
     RoomClimate(RoomId, ClimateSlot),
     /// A media player object's remote (P4.2.3).
     ObjectRemote(ObjectId),
+    /// A room's occupancy sensor (FP2 zones, P7.3.2).
+    RoomOccupancy(RoomId),
 }
 
 /// Which sensor of a room's climate binding.
@@ -710,6 +712,14 @@ impl EditCommand {
                     EntityTarget::ObjectRemote(id) => object_mut(f, id)?.remote = entity.clone(),
                     EntityTarget::OpeningContact(w, o) => {
                         opening_mut(wall_mut(f, w)?, o)?.contact = entity.clone();
+                    }
+                    EntityTarget::RoomOccupancy(room) => {
+                        f.rooms
+                            .iter_mut()
+                            .find(|r| &r.id == room)
+                            .ok_or_else(|| not_found(room))?
+                            .occupancy
+                            .clone_from(entity);
                     }
                     EntityTarget::RoomClimate(room, slot) => {
                         let r = f

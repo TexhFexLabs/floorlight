@@ -137,3 +137,65 @@ fn markers_do_not_rebuild_meshes() {
     );
     assert!(host.redraws > 0, "but it is drawn");
 }
+
+fn occupied_house() -> floorlight_house::House {
+    let mut h = minimal_house();
+    h.floors[0].rooms[0].occupancy = Some(floorlight_house::Entity("binary_sensor.fp2".into()));
+    h
+}
+
+#[test]
+fn occupied_room_is_filled_unoccupied_is_not() {
+    let p = Presence::from_house(&occupied_house());
+    assert_eq!(p.rooms.len(), 1);
+    assert!(!p.rooms[0].tris.is_empty());
+    for (state_s, filled) in [("on", true), ("off", false)] {
+        let (mut shell, _s, mut host) = shell_with(
+            occupied_house(),
+            (800, 480),
+            vec![(eref("binary_sensor.fp2"), state(state_s, &[]))],
+            "en",
+        );
+        settle(&mut shell, &mut host);
+        let out = shell.ui_pass_for_test(48, &mut host);
+        let meshes = out
+            .shapes
+            .iter()
+            .filter(|c| matches!(c.shape, egui::Shape::Mesh(_)))
+            .count();
+        assert_eq!(meshes > 0, filled, "{state_s}");
+    }
+}
+
+#[test]
+fn concave_room_triangulates() {
+    let mut h = occupied_house();
+    // an L-shaped outline on the ground floor's nodes
+    let f = &mut h.floors[0];
+    let pts = [
+        (0.0, 0.0),
+        (4.0, 0.0),
+        (4.0, 2.0),
+        (2.0, 2.0),
+        (2.0, 4.0),
+        (0.0, 4.0),
+    ];
+    let ids: Vec<floorlight_house::NodeId> = pts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let id = floorlight_house::NodeId::from(format!("l{i}").as_str());
+            f.nodes.insert(id.clone(), *p);
+            id
+        })
+        .collect();
+    f.rooms[0].boundary = ids;
+    let p = Presence::from_house(&h);
+    assert_eq!(p.rooms[0].tris.len(), 4, "an L hexagon is four triangles");
+    let area: f32 = p.rooms[0]
+        .tris
+        .iter()
+        .map(|t| ((t[1] - t[0]).cross(t[2] - t[0])).length() / 2.0)
+        .sum();
+    assert!((area - 12.0).abs() < 1e-3, "area {area}");
+}
