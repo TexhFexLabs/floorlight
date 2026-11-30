@@ -94,6 +94,10 @@ pub struct UiState {
     theme_popover_rects: Vec<(String, egui::Rect)>,
     /// The open detail panel, if any.
     pub panel: Option<crate::DetailPanel>,
+    /// Where the detail panel was drawn last frame (P8.4.1).
+    pub panel_rect: Option<egui::Rect>,
+    /// The panel's next button last frame (tests).
+    pub panel_next_rect: Option<egui::Rect>,
     /// "Disconnected" hint at this logical position, until this time (ms).
     pub blocked_hint: Option<(Vec2, u64)>,
     /// A tap that asks first (locks, garage doors; P7.1.1, P7.1.3): the prompt is open.
@@ -209,6 +213,8 @@ impl UiState {
             header_rect: None,
             theme_popover_rects: Vec::new(),
             panel: None,
+            panel_rect: None,
+            panel_next_rect: None,
             blocked_hint: None,
             confirm: None,
             confirm_done: None,
@@ -1696,6 +1702,15 @@ impl Shell {
         let mut redraw = out.close;
         if out.close {
             self.ui.panel = None;
+        }
+        // prev / next through the same kind (P8.4.1)
+        if let (Some(dir), Some(p)) = (out.step, self.ui.panel.as_ref())
+            && let Some(next) = self.state.kind_cycle(&self.scene.house, &p.object, dir)
+        {
+            let mut panel = crate::DetailPanel::new(next);
+            panel.sheet = p.sheet;
+            self.ui.panel = Some(panel);
+            redraw = true;
         }
         for cmd in out.commands {
             redraw |= self.state.send_command(cmd, &self.client, now_ms);
@@ -3283,6 +3298,8 @@ fn build_ui(
         // panels first: the free rect (pointer routing, chrome) must exclude them, or a
         // drag on a panel's slider orbits the camera (P5.F.4)
         // a station has no single entity: its own panel (P4.3.1)
+        ui.panel_rect = None;
+        ui.panel_next_rect = None;
         if ui.page == Page::Scene3d {
             let station = ui.panel.as_ref().and_then(|p| {
                 house
@@ -3336,14 +3353,20 @@ fn build_ui(
                             .map(|e| e.0.to_string())
                     })
                     .flatten();
-                panel_out = Some(panel.show(
+                let mut info = panel_info(app, house, &panel.object, &ui.i18n, unix_ms);
+                info.top = ui.scene_chrome.title_rect.map(|r| r.max.y + 20.0);
+                let out = panel.show(
                     root,
                     PanelLayout::for_size(size.x, size.y),
                     target,
+                    &info,
                     &ui.i18n,
                     now_ms,
                     connection == ConnectionState::Connected,
-                ));
+                );
+                ui.panel_rect = Some(out.rect);
+                ui.panel_next_rect = out.next_rect;
+                panel_out = Some(out);
             }
         }
         // the on-screen keyboard is a panel too (P6.3.1)
@@ -3381,8 +3404,16 @@ fn build_ui(
         {
             ui.list_action = Some(a);
         }
-        ui.egui_free_rect = Some(root.available_rect_before_wrap());
-        ui.chrome.begin(root.available_rect_before_wrap());
+        // a bottom sheet covers the stage's lower part: the chrome stays above it (P8.4.1)
+        let mut free_now = root.available_rect_before_wrap();
+        if let Some(r) = ui.panel_rect
+            && r.max.y >= free_now.max.y - 0.5
+            && r.width() >= free_now.width() - 0.5
+        {
+            free_now.max.y = free_now.max.y.min(r.min.y).max(free_now.min.y);
+        }
+        ui.egui_free_rect = Some(free_now);
+        ui.chrome.begin(free_now);
         let build_settings_view = || match (ui.process.role, app.replica.hub_link()) {
             (crate::app::settings::ProcessRole::Client, Some(ConnectionState::Connected))
             | (crate::app::settings::ProcessRole::Web, _) => {
@@ -3561,6 +3592,7 @@ fn build_ui(
                         &mut ui.scene_chrome,
                         crate::scene_chrome::SceneChromeCtx {
                             free,
+                            stage,
                             house,
                             replica: &app.replica,
                             i18n: &ui.i18n,
@@ -3891,6 +3923,142 @@ fn sensor_kinds(
         .filter(|e| e.domain() == "sensor")
         .map(|e| (e, None))
         .collect()
+}
+
+/// The detail panel's frame content for `object` (P8.4.1): kind icon and position, sub
+/// line, chips, the room's sensors and "changed … ago".
+fn panel_info(
+    app: &AppState,
+    house: &floorlight_house::House,
+    object: &floorlight_house::ObjectId,
+    i18n: &I18n,
+    unix_ms: u64,
+) -> crate::panel::PanelInfo {
+    use crate::ds::icon::Icon;
+    use crate::overlay::format::{ValueKind, format_value};
+    let mut info = crate::panel::PanelInfo::default();
+    let Some((id, st, kind)) = app.panel_target(object) else {
+        return info;
+    };
+    info.icon = Some(match kind.id() {
+        "light" => Icon::Lightbulb,
+        "switch" | "onoff" => Icon::Power,
+        "contact" => Icon::DoorOpen,
+        "cover" => Icon::Blinds,
+        "climate" => Icon::Thermometer,
+        "fan" => Icon::Fan,
+        "lock" => Icon::Lock,
+        "media" => Icon::Tv,
+        "trigger" => Icon::Play,
+        _ => Icon::Activity,
+    });
+    if let Some((n, total)) = app.kind_position(house, object) {
+        let key = format!("panel-kind-{}", kind.id());
+        let mut args = crate::FluentArgs::new();
+        args.set("kind", i18n.t(&key).into_owned());
+        args.set("n", n as i64);
+        args.set("total", total as i64);
+        info.position = Some(i18n.t_args("panel-position", Some(&args)).into_owned());
+    }
+    // the room the object stands in
+    let (floor, obj) = house
+        .floors
+        .iter()
+        .enumerate()
+        .find_map(|(fi, f)| f.objects.iter().find(|o| &o.id == object).map(|o| (fi, o)))
+        .unzip();
+    let room = floor.zip(obj).and_then(|(fi, o)| {
+        let f = &house.floors[fi];
+        floorlight_house::rooms::room_at(f, glam::Vec2::new(o.pos.0, o.pos.1)).and_then(|r| {
+            f.rooms
+                .iter()
+                .position(|x| x.id == r.id)
+                .map(|ri| (fi, ri, r))
+        })
+    });
+    // sub line: room · state (· brightness)
+    let mut sub: Vec<String> = Vec::new();
+    if let Some((_, _, r)) = room {
+        sub.push(r.name.clone());
+    }
+    let state_key = format!("panel-state-{}", st.state);
+    let state_word = i18n.t(&state_key);
+    sub.push(if state_word.starts_with("panel-state-") {
+        st.state.to_string()
+    } else {
+        state_word.into_owned()
+    });
+    if let Some(floorlight_protocol::AttrValue::Num(b)) =
+        floorlight_protocol::attr(&st.attributes, "brightness")
+        && &*st.state == "on"
+    {
+        sub.push(format!("{:.0} %", b / 2.55));
+    }
+    info.sub = sub.join(" · ");
+    // chips: the entity id, then light capabilities
+    info.chips.push(id.id.as_str().to_owned());
+    if kind.id() == "light" {
+        let c = crate::devices::light_controls(st);
+        if c.brightness {
+            info.chips.push(i18n.t("panel-cap-dimmable").into_owned());
+        }
+        if c.color_temp.is_some() {
+            info.chips.push(i18n.t("panel-cap-color-temp").into_owned());
+        }
+        if c.wheel {
+            info.chips.push(i18n.t("panel-cap-color").into_owned());
+        }
+    }
+    // the room's bound sensors (the effective room climate, P5.F.3)
+    if let Some((fi, ri, r)) = room {
+        let climate = crate::climate::effective_climate(house, &app.replica);
+        if let Some(c) = climate.iter().find(|c| c.floor == fi && c.room == ri) {
+            let mut rows = Vec::new();
+            let fixed = [
+                (&c.temperature, ValueKind::Temperature, "heat-temperature"),
+                (&c.humidity, ValueKind::Humidity, "heat-humidity"),
+                (&c.co2, ValueKind::Co2, "heat-co2"),
+            ];
+            let extra = c.values.iter().map(|e| (e, ValueKind::Generic));
+            let all = fixed
+                .iter()
+                .filter_map(|(e, k, key)| e.as_ref().map(|e| (e, *k, Some(*key))))
+                .chain(extra.map(|(e, k)| (e, k, None)));
+            for (e, k, key) in all {
+                let Some(s) = app.replica.view(e) else {
+                    continue;
+                };
+                let mut value = String::new();
+                format_value(&mut value, s, k, i18n.lang());
+                let name = crate::panel::display_name(e, s).to_owned();
+                let label = key.map_or_else(|| name.clone(), |k| i18n.t(k).into_owned());
+                let history = app.replica.history();
+                let spark = history
+                    .series(e)
+                    .map(|sid| {
+                        let (_, it) = history.buckets(sid);
+                        let v: Vec<f32> = it.map(|b| b.avg).filter(|v| v.is_finite()).collect();
+                        let from = v.len().saturating_sub(60);
+                        v[from..].to_vec()
+                    })
+                    .unwrap_or_default();
+                rows.push(crate::panel::RoomRow {
+                    label,
+                    sub: name,
+                    value,
+                    spark,
+                });
+            }
+            let mut args = crate::FluentArgs::new();
+            args.set("room", r.name.clone());
+            info.room = Some((i18n.t_args("panel-in-room", Some(&args)).into_owned(), rows));
+        }
+    }
+    info.changed = crate::panel::changed_ago(i18n, st.last_changed, unix_ms);
+    if matches!(kind.id(), "light" | "switch" | "onoff" | "media") {
+        info.hint = Some(i18n.t("panel-hint-tap").into_owned());
+    }
+    info
 }
 
 #[cfg(test)]

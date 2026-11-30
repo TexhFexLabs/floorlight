@@ -99,6 +99,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Preview 2 feedback: wall side faces are premixed in sRGB like the mockup (darker sides,
   bright tops), wall edges at 0.5 alpha; the demo's home views frame the whole house at
   55° from 25 m; overlays fade from 30 to 50 m (was 18 to 30 m) (P8.3.5).
+- Detail panel frame v2: a glass panel docked left on Desktop (330 px, the stage and its
+  chrome start right of it; the title block stays above it), a bottom sheet with half/full
+  snap on Compact and Phone (the chrome moves above it; the tool column becomes a row
+  when the stage is too short). Header with the kind icon, "Light 1 of 9" and prev/next
+  through the same kind on the visible floors, the title in display type, a "room ·
+  state" sub line, chips (entity id, light capabilities), "In the room" rows with the
+  room's sensors and sparklines, and a footer "Changed 3 min ago" (P8.4.1).
 
 ### Added
 

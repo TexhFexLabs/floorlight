@@ -63,6 +63,9 @@ impl SceneChromeState {
 /// Read-only inputs for drawing the 3D view chrome.
 pub struct SceneChromeCtx<'a> {
     pub free: Rect,
+    /// The whole stage (right of the rail, below the header): the title block stays at its
+    /// top left even while the docked panel narrows `free` (P8.4.1).
+    pub stage: Rect,
     pub house: &'a House,
     pub replica: &'a Replica,
     pub i18n: &'a I18n,
@@ -165,7 +168,7 @@ pub fn show(
     } else {
         (16.0, 12.0)
     };
-    let title_pos = pos2(free.min.x + pad_x, free.min.y + pad_y);
+    let title_pos = pos2(ctx.stage.min.x + pad_x, ctx.stage.min.y + pad_y);
     let title_resp = egui::Area::new(egui::Id::unique("scene-title"))
         .order(egui::Order::Middle)
         .fixed_pos(title_pos)
@@ -220,7 +223,11 @@ pub fn show(
         .fixed_pos(tools_pos)
         .fade_in(false)
         .show(egui_ctx, |ui| {
-            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+            // a row when the stage is too short for the column (a sheet on the kiosk)
+            let side = crate::ds::tokens(ui.ctx()).touch(36.0);
+            let column_h = 6.0 * side + 5.0 * 8.0;
+            let as_row = free.height() - 2.0 * pad_y < column_h;
             let specs = [
                 (SceneTool::ZoomIn, Icon::Plus, tip_in.as_ref(), false),
                 (SceneTool::ZoomOut, Icon::Minus, tip_out.as_ref(), false),
@@ -239,23 +246,30 @@ pub fn show(
                     state.layers_open,
                 ),
             ];
-            for (tool, icon, tip, sel) in specs {
-                let r = IconButton::new(icon)
-                    .glass()
-                    .tooltip(tip)
-                    .selected(sel)
-                    .show(ui);
-                state.tool_rects.push((tool, r.rect));
-                if r.clicked() {
-                    match tool {
-                        SceneTool::ZoomIn => out.camera = Some(CameraAction::ZoomIn),
-                        SceneTool::ZoomOut => out.camera = Some(CameraAction::ZoomOut),
-                        SceneTool::North => out.camera = Some(CameraAction::North),
-                        SceneTool::Home => out.camera = Some(CameraAction::Home),
-                        SceneTool::Walls => *wall_mode = next_wall_mode(*wall_mode),
-                        SceneTool::Layers => state.layers_open = !state.layers_open,
+            let mut buttons = |ui: &mut egui::Ui| {
+                for (tool, icon, tip, sel) in specs {
+                    let r = IconButton::new(icon)
+                        .glass()
+                        .tooltip(tip)
+                        .selected(sel)
+                        .show(ui);
+                    state.tool_rects.push((tool, r.rect));
+                    if r.clicked() {
+                        match tool {
+                            SceneTool::ZoomIn => out.camera = Some(CameraAction::ZoomIn),
+                            SceneTool::ZoomOut => out.camera = Some(CameraAction::ZoomOut),
+                            SceneTool::North => out.camera = Some(CameraAction::North),
+                            SceneTool::Home => out.camera = Some(CameraAction::Home),
+                            SceneTool::Walls => *wall_mode = next_wall_mode(*wall_mode),
+                            SceneTool::Layers => state.layers_open = !state.layers_open,
+                        }
                     }
                 }
+            };
+            if as_row {
+                ui.horizontal(|ui| buttons(ui));
+            } else {
+                buttons(ui);
             }
         });
 

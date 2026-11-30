@@ -266,7 +266,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.3.3 | Identity and HA info | S |  |
 | ☑ | P8.3.4 | Banners and HUD | S |  |
 | ☑ | P8.3.5 | Preview 2: shell and 3D | S | 👁 |
-| ☐ | P8.4.1 | Panel frame v2 | M |  |
+| ☑ | P8.4.1 | Panel frame v2 | M |  |
 | ☐ | P8.4.2 | Device panels | M |  |
 | ☐ | P8.4.3 | Media panel | M |  |
 | ☐ | P8.4.4 | Floating card, station, server | S |  |

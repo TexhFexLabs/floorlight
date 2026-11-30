@@ -526,6 +526,7 @@ pub fn run_bench(
                             ui,
                             floorlight_ui::PanelLayout::Side,
                             target,
+                            &Default::default(),
                             &i18n,
                             now_ms(),
                             true,

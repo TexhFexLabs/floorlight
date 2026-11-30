@@ -1514,6 +1514,65 @@ impl AppState {
         ))
     }
 
+    /// The objects with a panel of `current`'s device kind on the visible floors, in
+    /// reading order: floor, then room name, then display name (P8.4.1).
+    pub fn kind_list(&self, house: &floorlight_house::House, current: &ObjectId) -> Vec<ObjectId> {
+        let Some((_, _, kind)) = self.panel_target(current) else {
+            return Vec::new();
+        };
+        let want = kind.id();
+        let mut list: Vec<(usize, String, String, ObjectId)> = Vec::new();
+        for (fi, f) in house.floors.iter().enumerate() {
+            if self.active_floor.is_some_and(|a| a != fi) {
+                continue;
+            }
+            for o in &f.objects {
+                let Some((id, st, k)) = self.panel_target(&o.id) else {
+                    continue;
+                };
+                if k.id() != want {
+                    continue;
+                }
+                let room = floorlight_house::rooms::room_at(f, glam::Vec2::new(o.pos.0, o.pos.1))
+                    .map(|r| r.name.to_lowercase())
+                    .unwrap_or_default();
+                let name = crate::panel::display_name(id, st).to_lowercase();
+                list.push((fi, room, name, o.id.clone()));
+            }
+        }
+        list.sort();
+        list.into_iter().map(|(_, _, _, id)| id).collect()
+    }
+
+    /// The next (`dir` > 0) or previous object of `current`'s kind, wrapping around.
+    pub fn kind_cycle(
+        &self,
+        house: &floorlight_house::House,
+        current: &ObjectId,
+        dir: i8,
+    ) -> Option<ObjectId> {
+        let list = self.kind_list(house, current);
+        let i = list.iter().position(|o| o == current)?;
+        let n = list.len();
+        let j = if dir >= 0 {
+            (i + 1) % n
+        } else {
+            (i + n - 1) % n
+        };
+        (j != i).then(|| list[j].clone())
+    }
+
+    /// `current`'s 1-based position among its kind and the count ("Lamp 1 of 9").
+    pub fn kind_position(
+        &self,
+        house: &floorlight_house::House,
+        current: &ObjectId,
+    ) -> Option<(usize, usize)> {
+        let list = self.kind_list(house, current);
+        let i = list.iter().position(|o| o == current)?;
+        Some((i + 1, list.len()))
+    }
+
     /// Taps, panels and commands work only while connected (SPEC §9: no command queue).
     pub fn controls_enabled(&self) -> bool {
         self.replica.connection() == floorlight_protocol::ConnectionState::Connected

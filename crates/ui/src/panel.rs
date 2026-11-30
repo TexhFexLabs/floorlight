@@ -1,5 +1,7 @@
-//! The detail panel (ADR 0012, P2.1.5): a side panel in landscape, a bottom sheet in
-//! portrait, with the controls of the object's device kind.
+//! The detail panel (ADR 0012, P2.1.5; frame v2 in P8.4.1, design spec §5.2): a glass
+//! panel docked left on Desktop (the stage starts right of it), a bottom sheet on Compact
+//! and Phone. Header with the kind, "Lamp 1 of 9" and prev / next, the title, sub line and
+//! chips, the kind's controls, the room's sensors and "Changed 3 min ago".
 
 use floorlight_core::{SLIDER_MIN_INTERVAL_MS, Throttle};
 use floorlight_house::ObjectId;
@@ -11,28 +13,75 @@ use crate::devices::{DeviceKind, PanelCtx};
 /// Where the panel sits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelLayout {
-    /// Right edge (width ≥ height).
+    /// Docked left inside the stage (Desktop).
     Side,
-    /// Bottom edge (portrait).
+    /// A bottom sheet (Compact and Phone).
     BottomSheet,
 }
 
-impl PanelLayout {
-    pub fn for_size(w: f32, h: f32) -> Self {
-        if w >= h {
-            Self::Side
-        } else {
-            Self::BottomSheet
-        }
-    }
+/// The docked panel's width and its gap to the rail and the bottom (the mockup's 330 / 20).
+pub const PANEL_W: f32 = 330.0;
+pub const PANEL_GAP: f32 = 20.0;
 
-    /// The panel's width (side) or height (sheet) for a screen of `w × h` logical px.
-    pub fn extent(self, w: f32, h: f32) -> f32 {
-        match self {
-            Self::Side => (w * 0.32).clamp(280.0, 420.0).min(w),
-            Self::BottomSheet => (h * 0.45).clamp(240.0, 520.0).min(h),
+impl PanelLayout {
+    /// Desktop docks the panel, every other breakpoint uses a sheet.
+    pub fn for_size(w: f32, h: f32) -> Self {
+        match crate::ds::layout::Breakpoint::of(egui::vec2(w, h)) {
+            crate::ds::layout::Breakpoint::Desktop => Self::Side,
+            _ => Self::BottomSheet,
         }
     }
+}
+
+/// One sensor row of "In the room".
+#[derive(Clone, Debug, Default)]
+pub struct RoomRow {
+    pub label: String,
+    pub sub: String,
+    pub value: String,
+    /// The recent history (oldest first), empty without one.
+    pub spark: Vec<f32>,
+}
+
+/// What the frame around the kind's controls shows (built by the shell).
+#[derive(Clone, Debug, Default)]
+pub struct PanelInfo {
+    pub icon: Option<crate::ds::icon::Icon>,
+    /// "Lamp 1 of 9".
+    pub position: Option<String>,
+    /// "Living · On · 78 %".
+    pub sub: String,
+    /// The entity id (mono) first, then capabilities.
+    pub chips: Vec<String>,
+    /// "In the room · Living" and its rows.
+    pub room: Option<(String, Vec<RoomRow>)>,
+    /// "Changed 3 min ago".
+    pub changed: Option<String>,
+    pub hint: Option<String>,
+    /// Docked: the panel's top edge (under the title block).
+    pub top: Option<f32>,
+}
+
+/// "Changed 3 min ago" from an entity's `last_changed` (unix seconds); `None` when unknown.
+pub fn changed_ago(i18n: &I18n, last_changed_s: f64, now_unix_ms: u64) -> Option<String> {
+    if !last_changed_s.is_finite() || last_changed_s <= 0.0 {
+        return None;
+    }
+    let secs = (now_unix_ms as f64 / 1000.0 - last_changed_s).max(0.0);
+    let mut args = crate::FluentArgs::new();
+    let key = if secs < 60.0 {
+        "panel-changed-now"
+    } else if secs < 3_600.0 {
+        args.set("n", (secs / 60.0).floor() as i64);
+        "panel-changed-min"
+    } else if secs < 86_400.0 {
+        args.set("n", (secs / 3_600.0).floor() as i64);
+        "panel-changed-h"
+    } else {
+        args.set("n", (secs / 86_400.0).floor() as i64);
+        "panel-changed-d"
+    };
+    Some(i18n.t_args(key, Some(&args)).into_owned())
 }
 
 /// Per-panel interaction state the stateless device kinds keep between frames: slider
@@ -106,6 +155,10 @@ pub struct PanelOutput {
     pub close: bool,
     /// Where the panel was drawn (logical px).
     pub rect: egui::Rect,
+    /// Prev (−1) / next (+1) through the same kind.
+    pub step: Option<i8>,
+    /// The next button (tests).
+    pub next_rect: Option<egui::Rect>,
 }
 
 /// An open detail panel.
@@ -115,6 +168,8 @@ pub struct DetailPanel {
     pub memory: PanelMemory,
     /// The bound entity's id while HA does not know it (the panel names it, P5.F.5).
     pub missing: Option<String>,
+    /// The bottom sheet's snap state (Compact and Phone).
+    pub sheet: crate::ds::surfaces::SheetState,
 }
 
 /// The entity's display name: `friendly_name`, else the entity id.
@@ -131,16 +186,19 @@ impl DetailPanel {
             object,
             memory: PanelMemory::default(),
             missing: None,
+            sheet: crate::ds::surfaces::SheetState::default(),
         }
     }
 
     /// Draws the panel. `target` is `None` when the entity is gone; `enabled` is `false`
     /// while disconnected (controls stay visible but disabled).
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
         layout: PanelLayout,
         target: Option<PanelTarget<'_>>,
+        info: &PanelInfo,
         i18n: &I18n,
         now_ms: u64,
         enabled: bool,
@@ -149,71 +207,261 @@ impl DetailPanel {
             // disconnected: no command queue (SPEC §9), so a pending slider value is dropped
             self.memory.reset();
         }
-        let screen = ui.max_rect();
-        let extent = layout.extent(screen.width(), screen.height());
-        let panel = match layout {
-            PanelLayout::Side => egui::Panel::right("detail-panel"),
-            PanelLayout::BottomSheet => egui::Panel::bottom("detail-panel"),
-        }
-        .resizable(false)
-        .exact_size(extent);
         let mut out = PanelOutput {
             commands: Vec::new(),
             close: false,
             rect: egui::Rect::NOTHING,
+            step: None,
+            next_rect: None,
         };
+        let title = target
+            .as_ref()
+            .map(|t| display_name(t.id, t.state))
+            .or(self.missing.as_deref())
+            .unwrap_or("")
+            .to_owned();
         let memory = &mut self.memory;
-        let response = panel.show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let title = target
-                    .as_ref()
-                    .map(|t| display_name(t.id, t.state))
-                    .or(self.missing.as_deref())
-                    .unwrap_or("");
-                ui.heading(title);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let close = crate::ds::icon::button(
-                        ui,
-                        crate::ds::icon::Icon::X,
-                        egui::vec2(40.0, 40.0),
-                    )
-                    .on_hover_text(i18n.t("panel-close"));
-                    out.close |= close.clicked();
-                });
-            });
-            ui.separator();
-            egui::ScrollArea::vertical().show(ui, |ui| match &target {
-                Some(t) => {
-                    let mut ctx = PanelCtx {
-                        id: t.id,
-                        state: t.state,
-                        i18n,
-                        now_ms,
-                        enabled,
-                        memory,
-                        artwork: t.artwork,
-                        replica: t.replica,
-                        object_remote: t.object_remote,
-                    };
-                    out.commands = t.kind.panel(ui, &mut ctx);
+        let missing = self.missing.as_deref();
+        let t = crate::ds::tokens(ui.ctx());
+        match layout {
+            PanelLayout::Side => {
+                self.sheet = Default::default();
+                egui::Panel::left("detail-panel")
+                    .frame(egui::Frame::NONE)
+                    .show_separator_line(false)
+                    .resizable(false)
+                    .exact_size(PANEL_GAP + PANEL_W)
+                    .show(ui, |ui| {
+                        let col = ui.max_rect();
+                        let top = info
+                            .top
+                            .unwrap_or(col.min.y + 94.0)
+                            .clamp(col.min.y + 8.0, (col.max.y - 240.0).max(col.min.y + 8.0));
+                        let rect = egui::Rect::from_min_max(
+                            egui::pos2(col.min.x + PANEL_GAP, top),
+                            egui::pos2(col.max.x, col.max.y - PANEL_GAP),
+                        );
+                        crate::ds::surfaces::paint_glass(ui, rect, t.radius.panel, true);
+                        // the glass takes the pointer: no orbit through the panel
+                        ui.interact(
+                            rect,
+                            egui::Id::unique("detail-panel-body"),
+                            egui::Sense::click(),
+                        );
+                        let mut child = ui.new_child(
+                            egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(18.0, 16.0))),
+                        );
+                        body(
+                            &mut child, &title, missing, &target, info, memory, i18n, now_ms,
+                            enabled, &mut out,
+                        );
+                        out.rect = rect;
+                    });
+            }
+            PanelLayout::BottomSheet => {
+                self.sheet.open();
+                let screen = ui.ctx().content_rect();
+                let shown = crate::ds::surfaces::Sheet::new("detail-panel", &mut self.sheet).show(
+                    ui.ctx(),
+                    |ui| {
+                        let r = ui.max_rect();
+                        body(
+                            ui, &title, missing, &target, info, memory, i18n, now_ms, enabled,
+                            &mut out,
+                        );
+                        r
+                    },
+                );
+                match shown {
+                    Some(r) => {
+                        out.rect = egui::Rect::from_min_max(
+                            egui::pos2(screen.min.x, r.min.y - 28.0),
+                            screen.max,
+                        );
+                    }
+                    // dragged closed
+                    None if self.sheet.snap == crate::ds::surfaces::Snap::Closed
+                        && self.sheet.drag.is_none() =>
+                    {
+                        out.close = true;
+                    }
+                    None => {}
                 }
-                None => match &self.missing {
-                    Some(e) => {
-                        let mut args = crate::FluentArgs::new();
-                        args.set("entity", e.as_str());
-                        ui.label(i18n.t_args("panel-entity-missing", Some(&args)));
-                    }
-                    None => {
-                        ui.label(i18n.t("panel-gone"));
-                    }
-                },
-            });
-        });
-        out.rect = response.response.rect;
+            }
+        }
         if !enabled {
             // nothing goes out while disconnected, not even a final slider value
             out.commands.clear();
         }
         out
     }
+}
+
+/// The panel's content: header, title, chips, the kind's controls, room rows, footer.
+#[allow(clippy::too_many_arguments)]
+fn body(
+    ui: &mut egui::Ui,
+    title: &str,
+    missing: Option<&str>,
+    target: &Option<PanelTarget<'_>>,
+    info: &PanelInfo,
+    memory: &mut PanelMemory,
+    i18n: &I18n,
+    now_ms: u64,
+    enabled: bool,
+    out: &mut PanelOutput,
+) {
+    use crate::ds::icon::Icon;
+    use crate::ds::text;
+    let t = crate::ds::tokens(ui.ctx());
+    // header: kind icon, "Lamp 1 of 9", prev / next, close
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
+        ui.painter().rect(
+            r,
+            t.radius.button,
+            t.card,
+            egui::Stroke::new(1.0, t.line2),
+            egui::StrokeKind::Inside,
+        );
+        if let Some(icon) = info.icon {
+            crate::ds::icon::paint(ui.painter(), icon, r.shrink(7.0), t.text, 1.8);
+        }
+        if let Some(p) = &info.position {
+            ui.label(text::small(p, &t).color(t.dim));
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let close = crate::ds::widgets::IconButton::new(Icon::X)
+                .size(28.0)
+                .show(ui)
+                .on_hover_text(i18n.t("panel-close"));
+            out.close |= close.clicked();
+            if info.position.is_some() {
+                let next = crate::ds::widgets::IconButton::new(Icon::ChevronRight)
+                    .size(28.0)
+                    .show(ui)
+                    .on_hover_text(i18n.t("panel-next"));
+                out.next_rect = Some(next.rect);
+                if next.clicked() {
+                    out.step = Some(1);
+                }
+                let prev = crate::ds::widgets::IconButton::new(Icon::ChevronLeft)
+                    .size(28.0)
+                    .show(ui)
+                    .on_hover_text(i18n.t("panel-prev"));
+                if prev.clicked() {
+                    out.step = Some(-1);
+                }
+            }
+        });
+    });
+    ui.add_space(t.space[2]);
+    ui.add(egui::Label::new(text::display(title, &t, true)).truncate());
+    if !info.sub.is_empty() {
+        ui.label(text::body(&info.sub, &t).color(t.dim));
+    }
+    if !info.chips.is_empty() {
+        ui.add_space(t.space[1]);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+            for (i, c) in info.chips.iter().enumerate() {
+                let chip = crate::ds::surfaces::Chip::new(c);
+                if i == 0 { chip.mono() } else { chip }.show(ui);
+            }
+        });
+    }
+    ui.add_space(t.space[3]);
+    let footer_h = if info.changed.is_some() || info.hint.is_some() {
+        34.0
+    } else {
+        0.0
+    };
+    egui::ScrollArea::vertical()
+        .max_height((ui.available_height() - footer_h).max(60.0))
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            match target {
+                Some(tg) => {
+                    let mut ctx = PanelCtx {
+                        id: tg.id,
+                        state: tg.state,
+                        i18n,
+                        now_ms,
+                        enabled,
+                        memory,
+                        artwork: tg.artwork,
+                        replica: tg.replica,
+                        object_remote: tg.object_remote,
+                    };
+                    out.commands = tg.kind.panel(ui, &mut ctx);
+                }
+                None => match missing {
+                    Some(e) => {
+                        let mut args = crate::FluentArgs::new();
+                        args.set("entity", e);
+                        ui.label(i18n.t_args("panel-entity-missing", Some(&args)));
+                    }
+                    None => {
+                        ui.label(i18n.t("panel-gone"));
+                    }
+                },
+            }
+            if let Some((head, rows)) = &info.room
+                && !rows.is_empty()
+            {
+                ui.add_space(t.space[4]);
+                ui.label(text::small(head, &t).color(t.dim));
+                ui.add_space(t.space[1]);
+                for (i, row) in rows.iter().enumerate() {
+                    if i > 0 {
+                        let y = ui.cursor().min.y;
+                        let x = ui.max_rect().x_range();
+                        ui.painter().hline(x, y, egui::Stroke::new(1.0, t.line));
+                    }
+                    room_row(ui, row, &t);
+                }
+            }
+        });
+    if footer_h > 0.0 {
+        let r = ui.available_rect_before_wrap();
+        let y = r.max.y - footer_h + 4.0;
+        ui.painter()
+            .hline(r.x_range(), y, egui::Stroke::new(1.0, t.line));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(
+            egui::pos2(r.min.x, y + 8.0),
+            r.max,
+        )));
+        child.horizontal(|ui| {
+            if let Some(c) = &info.changed {
+                ui.label(text::small(c, &t).color(t.faint));
+            }
+            if let Some(h) = &info.hint {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(text::small(h, &t).color(t.faint)).truncate());
+                });
+            }
+        });
+    }
+}
+
+/// "Temperature / Climate sensor  ~~~  21.4 °C".
+fn room_row(ui: &mut egui::Ui, row: &RoomRow, t: &crate::ds::Tokens) {
+    use crate::ds::text;
+    ui.horizontal(|ui| {
+        ui.set_min_height(44.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.label(text::body(&row.label, t));
+            ui.label(text::small(&row.sub, t).color(t.dim));
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(text::mono(&row.value, t));
+            if row.spark.len() >= 2 {
+                crate::ds::data::Sparkline::new(&row.spark)
+                    .color(t.dim)
+                    .size(72.0, 18.0)
+                    .show(ui);
+            }
+        });
+    });
 }

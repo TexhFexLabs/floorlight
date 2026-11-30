@@ -23,14 +23,22 @@ fn light(modes: Option<&[&str]>, extra: Vec<(&str, AttrValue)>) -> EntityState {
     }
 }
 
+/// P8.4.1: docked on Desktop, a sheet on Compact (the kiosk's 800 × 480) and Phone.
 #[test]
 fn layout() {
-    assert_eq!(PanelLayout::for_size(800.0, 480.0), PanelLayout::Side);
+    assert_eq!(PanelLayout::for_size(1440.0, 900.0), PanelLayout::Side);
     assert_eq!(
-        PanelLayout::for_size(1080.0, 1920.0),
+        PanelLayout::for_size(800.0, 480.0),
         PanelLayout::BottomSheet
     );
-    assert_eq!(PanelLayout::for_size(500.0, 500.0), PanelLayout::Side);
+    assert_eq!(
+        PanelLayout::for_size(390.0, 844.0),
+        PanelLayout::BottomSheet
+    );
+    assert_eq!(
+        PanelLayout::for_size(1200.0, 500.0),
+        PanelLayout::BottomSheet
+    );
 }
 
 #[test]
@@ -130,6 +138,7 @@ fn panel_rect(w: f32, h: f32, modes: &[&str]) -> egui::Rect {
                     replica: None,
                     object_remote: None,
                 }),
+                &Default::default(),
                 &i18n,
                 0,
                 true,
@@ -196,6 +205,7 @@ fn disconnect_drops_the_pending_slider_value() {
                 replica: None,
                 object_remote: None,
             }),
+            &Default::default(),
             &i18n,
             20,
             false,
