@@ -9,6 +9,7 @@
 //! entities under the source's own [`SourceId`] (decision D9).
 
 pub mod backfill;
+pub mod demo;
 pub mod glances;
 mod poll;
 pub mod prometheus;

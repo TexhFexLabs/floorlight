@@ -79,13 +79,15 @@ pub struct Args {
     /// `--bench toggle --remote`: measure through a hub over loopback TLS (or the hub at
     /// `--connect`).
     pub remote: bool,
+    /// `--demo` (P8.0.2): the built-in demo house and source instead of Home Assistant.
+    pub demo: bool,
 }
 
 /// Applies the startup role and hub stored in the settings (P6.1.1, decision D3) unless
 /// the command line chose a role, a bench or a subcommand.
 pub fn apply_startup(args: &mut Args, s: &floorlight_ui::app::settings::DeviceSettings) {
     use floorlight_ui::app::settings::ProcessRole;
-    if args.role_set || args.bench.is_some() || args.cli.is_some() {
+    if args.role_set || args.demo || args.bench.is_some() || args.cli.is_some() {
         return;
     }
     let Some(role) = s.startup_role else { return };
@@ -166,7 +168,7 @@ pub fn validate_ha_url(url: &str) -> Result<(), String> {
 
 pub const USAGE: &str = "usage: floorlight [--house <file.ron>] [--ha-url <ws(s)://host:port/api/websocket>] \
 [--role standalone|hub|hub+app|client] [--port <n>] [--connect <host[:port]>] [--bench idle|idle-live|orbit|orbit-lit|toggle|startup] [--quality low|medium|high|auto] [--remote] [--size <W>x<H>] [--ca-file <ca.pem>] \
-[--touch-editor] [--import <file.sh3>] [--kiosk]
+[--touch-editor] [--import <file.sh3>] [--kiosk] [--demo]
        floorlight hub pair --role viewer|controller|admin [--port <n>]
        floorlight import <file.ron|file.sh3|bundle.floorlight> [--with-secrets]
        floorlight pair --connect <host[:port]> --code <123456> [--name <device>] [--fingerprint <AB12 CD34 …>]";
@@ -297,12 +299,21 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--port" => args.port = Some(parse_port(&value("--port")?)?),
             "--connect" => args.connect = Some(value("--connect")?),
             "--remote" => args.remote = true,
+            "--demo" => args.demo = true,
             "-h" | "--help" => return Err(USAGE.to_string()),
             other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
         }
     }
     if args.remote && args.bench != Some(BenchScenario::Toggle) {
         return Err("--remote works with --bench toggle only".into());
+    }
+    if args.demo && args.role == Role::Client {
+        return Err("--demo runs the core itself; it cannot be a client".into());
+    }
+    if args.demo && (args.house.is_some() || args.import.is_some() || args.ha_url.is_some()) {
+        return Err(
+            "--demo brings its own house and data; drop --house, --import and --ha-url".into(),
+        );
     }
     if args.role == Role::Client && args.connect.is_none() {
         return Err(format!(
@@ -380,6 +391,26 @@ mod tests {
             pair_base(&a(&["--role", "client", "--connect", "[fe80::1]:9000"])).as_deref(),
             Some("http://[fe80::1]:9000")
         );
+    }
+
+    /// P8.0.2: `--demo` needs no HA, house or stored role, works as hub, not as client.
+    #[test]
+    fn demo_flag_needs_no_config() {
+        use floorlight_ui::app::settings::{DeviceSettings, ProcessRole};
+        let a = |v: &[&str]| parse_args(v.iter().map(|s| (*s).to_owned()));
+        let mut d = a(&["--demo"]).unwrap();
+        assert!(d.demo && d.house.is_none() && d.ha_url.is_none());
+        // a stored client role must not turn the demo into a client
+        let s = DeviceSettings {
+            startup_role: Some(ProcessRole::Client),
+            startup_hub: Some("server212:7420".into()),
+            ..Default::default()
+        };
+        apply_startup(&mut d, &s);
+        assert_eq!(d.role, Role::Standalone);
+        assert_eq!(a(&["--role", "hub", "--demo"]).unwrap().role, Role::Hub);
+        assert!(a(&["--demo", "--role", "client", "--connect", "x"]).is_err());
+        assert!(a(&["--demo", "--house", "x.ron"]).is_err());
     }
 
     /// Phase 6 plan, Task 6.1.1 (D3): the stored role applies without `--role`.

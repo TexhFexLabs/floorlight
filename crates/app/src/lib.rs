@@ -7,6 +7,7 @@ pub mod bench;
 pub mod bundle;
 pub mod config;
 pub mod credentials;
+pub mod demo;
 pub mod file_browser;
 pub mod ha_auth;
 pub mod history_host;

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Redesign
+
+- `floorlight --demo` (also `--role hub|hub+app --demo`): the built-in demo house of the
+  design mockups (ground floor with five rooms, nine lamps, TV, front door, homelab server;
+  an upper floor with two rooms) and a deterministic demo source in place of Home Assistant
+  (scripted lights, media, contacts, room climate, three server dashboards and 24 h of
+  history at once). Its files live in their own directory below the cache dir (P8.0.2).
+
 ### Added
 
 - Cargo workspace with all `floorlight-*` crates and `xtask`, pinned dependencies,

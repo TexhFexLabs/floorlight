@@ -41,6 +41,7 @@ fn the_save_on_close_lands_while_ha_hangs() {
             hub: None,
             house: Some(house),
             settings: None,
+            demo: None,
         },
         wake,
     )

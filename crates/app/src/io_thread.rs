@@ -117,6 +117,8 @@ pub struct IoParts {
     pub house: Option<HouseHost>,
     /// The core host's settings files.
     pub settings: Option<HostFiles>,
+    /// `--demo` (P8.0.2): the demo source stands in for Home Assistant.
+    pub demo: Option<floorlight_sources::demo::DemoSource>,
 }
 
 /// `hub.toml` with its content, and `credentials.toml` (P3.1.5, P3.1.6).
@@ -238,8 +240,10 @@ impl IoThread {
                     hub,
                     house,
                     settings,
+                    demo,
                 } = parts;
                 let mut io = Io::new(cfg, tls, local, house, w);
+                io.demo = demo;
                 io.ca_pem = ca;
                 io.reset_artwork();
                 let dash = settings
@@ -337,6 +341,8 @@ struct Io {
     refresh: Option<RefreshState>,
     login: Option<LoginSlot>,
     login_seq: u64,
+    /// `--demo` (P8.0.2): answers in place of Home Assistant.
+    demo: Option<floorlight_sources::demo::DemoSource>,
 }
 
 impl Io {
@@ -390,6 +396,7 @@ impl Io {
             }),
             login: None,
             login_seq: 0,
+            demo: None,
             url: cfg.ha_url,
             tls,
             wake,
@@ -1028,6 +1035,11 @@ impl Io {
     /// Sends the next recorder batch, if one may go now (P4.4.2).
     fn request_history(&mut self, now_ms: u64) {
         if let Some((req, entities, start, end)) = self.history.next_request(now_ms) {
+            if let Some(demo) = &self.demo {
+                let rows = demo.backfill(&entities, start, end);
+                self.history.on_result(req, Ok(rows));
+                return;
+            }
             self.ha.handle(
                 Input::History {
                     req,
@@ -1084,10 +1096,13 @@ impl Io {
             });
         }
         self.start_sources();
+        self.start_demo();
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let now = self.now_ms();
-        if self.url.is_empty() {
+        if self.demo.is_some() {
+            tracing::info!("demo mode: the demo source stands in for Home Assistant");
+        } else if self.url.is_empty() {
             tracing::warn!("no Home Assistant URL; serving the house only");
         } else {
             self.ha.start(now, &mut self.out);
@@ -1122,6 +1137,7 @@ impl Io {
                 _ = tick.tick() => {
                     let now_ms = self.now_ms();
                     self.ha.handle(Input::Tick { now_ms }, &mut self.out);
+                    self.demo_tick();
                     self.request_history(now_ms);
                     self.fanout.resync(&self.core);
                     self.sun_tick(unix_ms());
@@ -1159,6 +1175,67 @@ impl Io {
         if let Some(s) = self.socket.take() {
             tokio_transport::close(s).await;
         }
+    }
+
+    /// `--demo` (P8.0.2): the demo's entities as a complete HA session, and its location
+    /// for the sun.
+    fn start_demo(&mut self) {
+        let Some(demo) = &self.demo else { return };
+        let snapshot = demo.snapshot();
+        let (latitude, longitude, elevation_m) = floorlight_sources::demo::LOCATION;
+        self.core.on_ha(
+            HaEvents {
+                diffs: &snapshot,
+                snapshot_complete: true,
+                results: &[],
+                state: Some(floorlight_protocol::ConnectionState::Connected),
+                events: &[],
+                location: Some(floorlight_core::sun::Location {
+                    latitude,
+                    longitude,
+                    elevation_m,
+                }),
+            },
+            &mut self.msgs,
+        );
+        let now = unix_ms();
+        self.core.tick(now, &mut self.msgs);
+        self.last_sun_ms = now;
+        self.history.on_ha(&snapshot, true, self.now_ms(), unix_s());
+    }
+
+    /// The demo's live values (P8.0.2).
+    fn demo_tick(&mut self) {
+        let Some(demo) = self.demo.as_mut() else {
+            return;
+        };
+        let diffs = demo.tick(unix_ms());
+        if !diffs.is_empty() {
+            self.demo_apply(&diffs, &[]);
+        }
+    }
+
+    /// Hands the demo's changes to the core and the history like HA's.
+    fn demo_apply(
+        &mut self,
+        diffs: &[floorlight_protocol::EntityDiff],
+        results: &[(
+            floorlight_protocol::CommandId,
+            floorlight_protocol::CommandOutcome,
+        )],
+    ) {
+        self.core.on_ha(
+            HaEvents {
+                diffs,
+                snapshot_complete: false,
+                results,
+                state: None,
+                events: &[],
+                location: None,
+            },
+            &mut self.msgs,
+        );
+        self.history.on_ha(diffs, false, self.now_ms(), unix_s());
     }
 
     /// (Re)starts the extra sources from `hub.toml` (P7.8.2); the old tasks end when their
@@ -1533,6 +1610,18 @@ impl Io {
                     };
                     self.core
                         .on_source(SourceId(0), &[], false, &[(id, outcome)], &mut self.msgs);
+                }
+            }
+            Some(Upstream::Command(id, cmd)) if self.demo.is_some() => {
+                if let Some(demo) = self.demo.as_mut() {
+                    let (outcome, diffs) = demo.command(&cmd, unix_ms() as f64 / 1000.0);
+                    self.demo_apply(&diffs, &[(id, outcome)]);
+                }
+            }
+            Some(Upstream::ListEntities(req)) if self.demo.is_some() => {
+                if let Some(demo) = &self.demo {
+                    self.core
+                        .on_entity_list(req, Ok(demo.entity_list()), &mut self.msgs);
                 }
             }
             Some(Upstream::Command(id, cmd)) => self.ha.handle(

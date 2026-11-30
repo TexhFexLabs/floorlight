@@ -1,0 +1,194 @@
+// The built-in demo house (P8.0.2, owner decision U19): the ground floor of the design
+// mockup `docs/design/mockups/Floorlight 3D.dc.html` plus an upper floor with two rooms.
+// The mockup draws with a left-handed projection, so its y axis is mirrored here
+// (y = 9 - y_mockup); the home view looks from the same corner as the mockup.
+// Every entity comes from the demo source (`floorlight-sources/src/demo.rs`).
+House(
+    schema: 1,
+    name: "Unser Zuhause",
+    north_deg: 0.0,
+    units: Metric,
+    floors: [
+        Floor(
+            id: "eg",
+            name: "Erdgeschoss",
+            elevation: 0.0,
+            height: 2.6,
+            nodes: {
+                "a": (0.0, 9.0),
+                "b": (7.0, 9.0),
+                "c": (12.0, 9.0),
+                "d": (12.0, 4.0),
+                "e": (8.0, 4.0),
+                "f": (7.0, 4.0),
+                "g": (5.0, 4.0),
+                "h": (0.0, 4.0),
+                "i": (0.0, 0.0),
+                "j": (5.0, 0.0),
+                "k": (8.0, 0.0),
+                "l": (12.0, 0.0),
+            },
+            walls: [
+                Wall(id: "w_ab", from: "a", to: "b", thickness: 0.2, openings: [
+                    Opening(id: "win_wohn", kind: Window, offset: 1.6, width: 2.8, sill: 0.9, height: 1.3),
+                ]),
+                Wall(id: "w_bc", from: "b", to: "c", thickness: 0.2, openings: [
+                    Opening(id: "win_kueche", kind: Window, offset: 1.4, width: 2.2, sill: 1.1, height: 1.1),
+                ]),
+                Wall(id: "w_cd", from: "c", to: "d", thickness: 0.2),
+                Wall(id: "w_dl", from: "d", to: "l", thickness: 0.2),
+                Wall(id: "w_lk", from: "l", to: "k", thickness: 0.2),
+                Wall(id: "w_kj", from: "k", to: "j", thickness: 0.2, openings: [
+                    Opening(id: "haustuer", kind: Door, offset: 1.4, width: 1.0, sill: 0.0, height: 2.1,
+                            contact: Some(Entity("binary_sensor.haustuer"))),
+                ]),
+                Wall(id: "w_ji", from: "j", to: "i", thickness: 0.2),
+                Wall(id: "w_ih", from: "i", to: "h", thickness: 0.2, openings: [
+                    Opening(id: "win_schlaf", kind: Window, offset: 1.0, width: 2.0, sill: 0.9, height: 1.3,
+                            contact: Some(Entity("binary_sensor.schlafzimmer_fenster"))),
+                ]),
+                Wall(id: "w_ha", from: "h", to: "a", thickness: 0.2),
+                Wall(id: "w_hg", from: "h", to: "g", thickness: 0.12, openings: [
+                    Opening(id: "tuer_schlaf", kind: Door, offset: 2.0, width: 0.9, sill: 0.0, height: 2.05),
+                ]),
+                Wall(id: "w_gf", from: "g", to: "f", thickness: 0.12, openings: [
+                    Opening(id: "tuer_bad", kind: Door, offset: 1.0, width: 0.8, sill: 0.0, height: 2.05, hinge: Right),
+                ]),
+                Wall(id: "w_fe", from: "f", to: "e", thickness: 0.12),
+                Wall(id: "w_ed", from: "e", to: "d", thickness: 0.12, openings: [
+                    Opening(id: "tuer_buero", kind: Door, offset: 1.0, width: 0.9, sill: 0.0, height: 2.05),
+                ]),
+                Wall(id: "w_bf", from: "b", to: "f", thickness: 0.12, openings: [
+                    Opening(id: "durchgang_kueche", kind: Door, offset: 1.5, width: 1.1, sill: 0.0, height: 2.1),
+                ]),
+                Wall(id: "w_gj", from: "g", to: "j", thickness: 0.12),
+                Wall(id: "w_ek", from: "e", to: "k", thickness: 0.12),
+            ],
+            rooms: [
+                Room(id: "wohnzimmer", name: "Wohnzimmer", boundary: ["a", "b", "f", "g", "h"],
+                     climate: Some(RoomClimate(
+                         temperature: Some(Entity("sensor.wohnzimmer_temperatur")),
+                         humidity: Some(Entity("sensor.wohnzimmer_luftfeuchte")),
+                         co2: Some(Entity("sensor.wohnzimmer_co2")),
+                     ))),
+                Room(id: "kueche", name: "Küche", boundary: ["b", "c", "d", "e", "f"],
+                     climate: Some(RoomClimate(
+                         temperature: Some(Entity("sensor.kueche_temperatur")),
+                         humidity: Some(Entity("sensor.kueche_luftfeuchte")),
+                         co2: Some(Entity("sensor.kueche_co2")),
+                     ))),
+                Room(id: "schlafzimmer", name: "Schlafzimmer", boundary: ["h", "g", "j", "i"],
+                     climate: Some(RoomClimate(
+                         temperature: Some(Entity("sensor.schlafzimmer_temperatur")),
+                         humidity: Some(Entity("sensor.schlafzimmer_luftfeuchte")),
+                         co2: Some(Entity("sensor.schlafzimmer_co2")),
+                     ))),
+                Room(id: "bad", name: "Bad", boundary: ["g", "f", "e", "k", "j"],
+                     climate: Some(RoomClimate(
+                         temperature: Some(Entity("sensor.bad_temperatur")),
+                         humidity: Some(Entity("sensor.bad_luftfeuchte")),
+                         co2: Some(Entity("sensor.bad_co2")),
+                     ))),
+                Room(id: "buero", name: "Büro", boundary: ["e", "d", "l", "k"],
+                     climate: Some(RoomClimate(
+                         temperature: Some(Entity("sensor.buero_temperatur")),
+                         humidity: Some(Entity("sensor.buero_luftfeuchte")),
+                         co2: Some(Entity("sensor.buero_co2")),
+                     ))),
+            ],
+            objects: [
+                // living room
+                Object(id: "sofa", kind: Preset("sofa"), pos: (2.2, 5.03, 0.0), yaw: 180.0, size: (3.2, 0.95, 0.8)),
+                Object(id: "couchtisch", kind: Box, pos: (2.3, 6.45, 0.0), yaw: 0.0, size: (1.4, 0.7, 0.4)),
+                Object(id: "tv_board", kind: Box, pos: (1.9, 8.48, 0.0), yaw: 0.0, size: (2.6, 0.45, 0.5)),
+                Object(id: "fernseher", kind: Preset("tv"), pos: (1.9, 8.56, 0.5), yaw: 180.0, size: (1.6, 0.08, 0.9),
+                       entity: Some(Entity("media_player.wohnzimmer"))),
+                Object(id: "l1", kind: Lamp(Ceiling), pos: (3.5, 6.5, 2.45), yaw: 0.0, size: (0.45, 0.45, 0.1),
+                       entity: Some(Entity("light.wohnzimmer_decke"))),
+                Object(id: "l2", kind: Lamp(FloorLamp), pos: (0.5, 4.4, 0.0), yaw: 0.0, size: (0.35, 0.35, 1.6),
+                       entity: Some(Entity("light.wohnzimmer_steh"))),
+                // kitchen
+                Object(id: "kuechenzeile", kind: Preset("kitchen"), pos: (9.5, 8.38, 0.0), yaw: 180.0, size: (4.4, 0.65, 0.9)),
+                Object(id: "kochinsel", kind: Preset("kitchen"), pos: (9.7, 6.1, 0.0), yaw: 0.0, size: (2.2, 1.0, 0.9)),
+                Object(id: "l3", kind: Lamp(Pendant), pos: (9.7, 6.1, 1.75), yaw: 0.0, size: (0.4, 0.4, 0.8),
+                       entity: Some(Entity("light.kueche_pendel"))),
+                Object(id: "l4", kind: Lamp(Spot), pos: (8.2, 8.1, 2.45), yaw: 0.0, size: (0.14, 0.14, 0.15),
+                       entity: Some(Entity("light.kueche_spots"))),
+                Object(id: "geschirrspueler", kind: Sensor(Generic), pos: (11.3, 8.4, 0.95), yaw: 0.0, size: (0.08, 0.08, 0.08),
+                       entity: Some(Entity("sensor.geschirrspueler_leistung"))),
+                // bedroom
+                Object(id: "bett", kind: Preset("bed"), pos: (1.6, 1.7, 0.0), yaw: 90.0, size: (2.4, 2.0, 0.9)),
+                Object(id: "nachttisch", kind: Box, pos: (2.9, 2.8, 0.0), yaw: 0.0, size: (0.45, 0.4, 0.5)),
+                Object(id: "schrank", kind: Preset("cabinet"), pos: (4.23, 2.6, 0.0), yaw: 90.0, size: (2.0, 0.65, 1.9)),
+                Object(id: "l5", kind: Lamp(TableLamp), pos: (2.9, 2.8, 0.5), yaw: 0.0, size: (0.3, 0.3, 0.45),
+                       entity: Some(Entity("light.nachttisch"))),
+                Object(id: "l8", kind: Lamp(LedStrip), pos: (0.0, 0.0, 0.15), yaw: 0.0, size: (0.03, 0.03, 0.02),
+                       points: [(0.6, 0.4), (2.6, 0.4), (2.6, 2.9)],
+                       entity: Some(Entity("light.bett_led"))),
+                Object(id: "l9", kind: Lamp(Ceiling), pos: (2.5, 1.6, 2.45), yaw: 0.0, size: (0.45, 0.45, 0.1),
+                       entity: Some(Entity("light.schlafzimmer_decke"))),
+                // bath
+                Object(id: "badewanne", kind: Box, pos: (6.1, 0.95, 0.0), yaw: 0.0, size: (1.6, 1.3, 0.55)),
+                Object(id: "waschtisch", kind: Box, pos: (7.5, 3.15, 0.0), yaw: 0.0, size: (0.6, 0.9, 0.85)),
+                Object(id: "l6", kind: Lamp(Ceiling), pos: (6.5, 2.0, 2.45), yaw: 0.0, size: (0.45, 0.45, 0.1),
+                       entity: Some(Entity("light.bad_decke"))),
+                // office
+                Object(id: "schreibtisch", kind: Preset("table"), pos: (9.5, 3.2, 0.0), yaw: 0.0, size: (2.2, 0.8, 0.75)),
+                Object(id: "l7", kind: Lamp(TableLamp), pos: (10.4, 3.3, 0.75), yaw: 0.0, size: (0.25, 0.25, 0.45),
+                       entity: Some(Entity("light.buero_desk"))),
+                Object(id: "homelab", kind: Server, pos: (11.35, 0.95, 0.0), yaw: 0.0, size: (0.7, 0.9, 1.8),
+                       entity: Some(Entity("sensor.homelab_cpu_temperature")), server: Some("homelab")),
+            ],
+        ),
+        Floor(
+            id: "og",
+            name: "Obergeschoss",
+            elevation: 2.8,
+            height: 2.5,
+            nodes: {
+                "a": (0.0, 9.0),
+                "b": (6.0, 9.0),
+                "c": (12.0, 9.0),
+                "d": (12.0, 0.0),
+                "e": (6.0, 0.0),
+                "f": (0.0, 0.0),
+            },
+            walls: [
+                Wall(id: "w_ab", from: "a", to: "b", thickness: 0.2, openings: [
+                    Opening(id: "win_kind", kind: Window, offset: 2.0, width: 1.6, sill: 0.9, height: 1.2),
+                ]),
+                Wall(id: "w_bc", from: "b", to: "c", thickness: 0.2, openings: [
+                    Opening(id: "win_gast", kind: Window, offset: 2.2, width: 1.6, sill: 0.9, height: 1.2),
+                ]),
+                Wall(id: "w_cd", from: "c", to: "d", thickness: 0.2),
+                Wall(id: "w_de", from: "d", to: "e", thickness: 0.2),
+                Wall(id: "w_ef", from: "e", to: "f", thickness: 0.2),
+                Wall(id: "w_fa", from: "f", to: "a", thickness: 0.2),
+                Wall(id: "w_be", from: "b", to: "e", thickness: 0.12, openings: [
+                    Opening(id: "tuer_og", kind: Door, offset: 6.0, width: 0.9, sill: 0.0, height: 2.05),
+                ]),
+            ],
+            rooms: [
+                Room(id: "kinderzimmer", name: "Kinderzimmer", boundary: ["a", "b", "e", "f"],
+                     climate: Some(RoomClimate(
+                         temperature: Some(Entity("sensor.kinderzimmer_temperatur")),
+                         humidity: Some(Entity("sensor.kinderzimmer_luftfeuchte")),
+                     ))),
+                Room(id: "gaestezimmer", name: "Gästezimmer", boundary: ["b", "c", "d", "e"],
+                     climate: Some(RoomClimate(
+                         temperature: Some(Entity("sensor.gaestezimmer_temperatur")),
+                         humidity: Some(Entity("sensor.gaestezimmer_luftfeuchte")),
+                     ))),
+            ],
+            objects: [
+                Object(id: "kinderbett", kind: Preset("bed"), pos: (1.2, 6.5, 0.0), yaw: 90.0, size: (1.0, 2.0, 0.9)),
+                Object(id: "gaestebett", kind: Preset("bed"), pos: (10.8, 4.5, 0.0), yaw: 270.0, size: (1.6, 2.1, 0.9)),
+            ],
+            roof: Some(Roof(kind: Gable(ridge_deg: 0.0, pitch_deg: 35.0), overhang: 0.4)),
+        ),
+    ],
+    views: [
+        View(name: "Übersicht", floor: "eg", target: (6.0, 4.5, 0.0), yaw: 135.0, pitch: 42.0, dist: 19.0, home: true),
+        View(name: "Obergeschoss", floor: "og", target: (6.0, 4.5, 2.8), yaw: 135.0, pitch: 42.0, dist: 19.0, home: true),
+    ],
+)

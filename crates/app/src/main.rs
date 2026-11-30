@@ -134,6 +134,15 @@ fn run(start: Instant) -> Result<(), String> {
     if args.role == Role::Client {
         return run_client(&args, &paths, language, start);
     }
+    // `--demo` (P8.0.2): its own house, hub.toml, devices and settings below the cache dir
+    let paths = if args.demo {
+        let demo = floorlight_app::demo::paths(&paths);
+        floorlight_app::demo::prepare(&demo)?;
+        tracing::info!(dir = %demo.config_dir.display(), "demo mode");
+        demo
+    } else {
+        paths
+    };
     // hub-wide settings live in hub.toml on the core host (P3.1.5)
     let unix_s = floorlight_app::hub_cli::unix_ms() / 1000;
     split_settings(&paths.config_file(), &paths.hub_config_file(), unix_s)
@@ -154,8 +163,9 @@ fn run(start: Instant) -> Result<(), String> {
     let geometry = floorlight_house::build_geometry(&house)
         .map_err(|e| format!("cannot build house geometry: {e}"))?;
     let bounds = floorlight_ui::app::state::bounds_or_default(&house);
-    let cfg = ha_config(&args, &paths, &hub_cfg)?;
+    let cfg = ha_or_demo(&args, &paths, &hub_cfg)?;
     let role = args.role;
+    let demo = args.demo;
     let start_io = |server, wake, house| -> Result<IoThread, String> {
         let hub = if role.serves() {
             // `_core_lock` above already holds hub/lock
@@ -168,6 +178,7 @@ fn run(start: Instant) -> Result<(), String> {
             hub,
             house: Some(house),
             settings: Some(host_files(&paths, hub_cfg.clone())),
+            demo: demo.then(|| floorlight_app::demo::source(floorlight_app::hub_cli::unix_ms())),
         };
         IoThread::spawn_with(cfg.clone(), parts, wake).map_err(|e| e.to_string())
     };
@@ -434,6 +445,7 @@ fn remote_bench_link(
             }),
             house: Some(house),
             settings: None,
+            demo: None,
         },
         IoWake::new(),
     )
@@ -507,6 +519,18 @@ fn open_house(
             }
         },
     }
+}
+
+/// No Home Assistant in the demo (P8.0.2), else [`ha_config`].
+fn ha_or_demo(
+    args: &floorlight_app::args::Args,
+    paths: &Paths,
+    hub: &HubConfig,
+) -> Result<IoConfig, String> {
+    if args.demo {
+        return Ok(IoConfig::without_ha());
+    }
+    ha_config(args, paths, hub)
 }
 
 /// The Home Assistant connection from `--ha-url` (or `FLOORLIGHT_HA_URL`) and
@@ -614,7 +638,7 @@ fn run_headless_hub(
     hub_cfg: HubConfig,
 ) -> Result<(), String> {
     let house = open_house(args, paths, &hub_cfg)?;
-    let cfg = ha_config(args, paths, &hub_cfg)?;
+    let cfg = ha_or_demo(args, paths, &hub_cfg)?;
     let parts = IoParts {
         local: None,
         hub: Some(bind_hub(
@@ -625,6 +649,9 @@ fn run_headless_hub(
         )?),
         house: Some(house),
         settings: Some(host_files(paths, hub_cfg)),
+        demo: args
+            .demo
+            .then(|| floorlight_app::demo::source(floorlight_app::hub_cli::unix_ms())),
     };
     let io = IoThread::spawn_with(cfg, parts, IoWake::new()).map_err(|e| e.to_string())?;
     io.join();

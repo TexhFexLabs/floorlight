@@ -246,7 +246,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ✓ | ID | To-do | Size | Flags |
 |---|---|---|---|---|
 | ☑ | P8.0.1 | Design references, ADRs and plan | S |  |
-| ☐ | P8.0.2 | Demo mode | M |  |
+| ☑ | P8.0.2 | Demo mode | M |  |
 | ☐ | P8.1.1 | Themes v2 | M |  |
 | ☐ | P8.1.2 | Tokens v2 | S |  |
 | ☐ | P8.1.3 | Fonts | M |  |
