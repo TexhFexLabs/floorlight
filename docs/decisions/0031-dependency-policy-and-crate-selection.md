@@ -268,3 +268,16 @@ Decided by Claude on the owner's delegation (phase 6 plan). The admin's "issue c
 New in `Cargo.lock`: `qrcodegen` only. The encoder runs once per issued code (cached), never per frame; the modules are painted as egui rectangles (no texture). The URL carries the 6-digit pairing code only, never a token; the hub's `/pair` page fills in exactly six digits and ignores anything else.
 
 Rejected: a hand-written encoder (hundreds of lines of Reed–Solomon and masking with no test oracle), `qrcode` (pulls `image` features for rendering we do not need).
+
+## Addendum 18 (2026-11-30, owner test after phase 6) [C]
+Decided by Claude on the owner's delegation. The owner could not paste into any text field of the native app (HA login, token, hub address): `egui-winit` was built without its `clipboard` feature, so Cmd/Ctrl+V and copy did nothing.
+
+| Crate | Used by | Why | Version and features |
+|---|---|---|---|
+| `egui-winit` feature `clipboard` (crate pinned `=0.37.0`) | `floorlight-app` | the system clipboard for egui text fields: paste and copy | adds `arboard` (macOS, X11) and `smithay-clipboard` (Wayland) |
+
+New in `Cargo.lock`: `smithay-clipboard` 0.7.3 with `smithay-client-toolkit` 0.20.0, `calloop` 0.14.5, `calloop-wayland-source` 0.4.1 and two `wayland-protocols-*` crates (all MIT); `arboard` 3.7.0 was already locked. Versions are pinned by `egui-winit =0.37.0` and `Cargo.lock`. `arboard`'s Windows-only `clipboard-win` and `error-code` are BSL-1.0 (OSI-approved, permissive); floorlight has no Windows build, so `deny.toml` allows BSL-1.0 for exactly these two crates.
+
+The web client is not changed here (whether paste works in the browser is checked separately). The clipboard is read only on a paste shortcut, never per frame.
+
+Rejected: an own clipboard bridge per platform (three native APIs for what egui-winit already wraps).
