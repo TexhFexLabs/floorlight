@@ -139,13 +139,18 @@ impl Header<'_> {
                 t.dim,
                 1.8,
             );
-            let g = p.layout_no_wrap(
+            let k = p.layout_no_wrap(self.shortcut.to_owned(), font(Weight::Mono, 11.0), t.dim);
+            // the hint is cut with an ellipsis before the shortcut
+            let mut job = egui::text::LayoutJob::simple_singleline(
                 self.search_hint.to_owned(),
                 font(Weight::Regular, t.size.small),
                 t.faint,
             );
+            job.wrap = egui::text::TextWrapping::truncate_at_width(
+                (r.width() - 34.0 - k.size().x - 30.0).max(0.0),
+            );
+            let g = p.layout_job(job);
             p.galley(pos2(r.min.x + 34.0, cy - g.size().y / 2.0), g, t.faint);
-            let k = p.layout_no_wrap(self.shortcut.to_owned(), font(Weight::Mono, 11.0), t.dim);
             let kr = Rect::from_min_size(
                 pos2(r.max.x - k.size().x - 18.0, cy - 10.0),
                 vec2(k.size().x + 10.0, 20.0),

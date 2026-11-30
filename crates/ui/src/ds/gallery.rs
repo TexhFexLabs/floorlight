@@ -454,7 +454,7 @@ impl Gallery {
         ];
         Segmented::new("gallery-frame", &mut self.frame, &opts).show(ui);
         let (w, h) = match self.frame {
-            Frame::Desktop => (1100.0_f32.min(ui.available_width()), 360.0),
+            Frame::Desktop => (1100.0_f32.min(ui.available_width()), 480.0),
             Frame::Compact => (800.0_f32.min(ui.available_width()), 480.0),
             Frame::Phone => (390.0, 520.0),
         };

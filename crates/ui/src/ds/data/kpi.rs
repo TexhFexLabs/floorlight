@@ -61,29 +61,34 @@ impl<'a> KpiTile<'a> {
             .corner_radius(t.radius.section)
             .inner_margin(t.space[3])
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    icon::show(ui, self.icon, 14.0, self.status.unwrap_or(t.dim));
-                    ui.label(text::eyebrow(self.label, &t));
-                });
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.label(
-                        egui::RichText::new(self.value)
-                            .font(font(Weight::Light, 30.0))
-                            .color(self.status.unwrap_or(t.text)),
-                    );
-                    ui.label(text::small(self.unit, &t));
-                });
-                if let Some(s) = self.sub {
-                    ui.label(text::small(s, &t));
-                }
-                if let Some(v) = self.spark {
-                    Sparkline::new(v)
-                        .color(self.status.unwrap_or(t.dim))
-                        .size(ui.available_width(), 24.0)
-                        .show(ui);
-                }
+                // a tile stacks its rows even inside a horizontal parent
+                ui.vertical(|ui| self.body(ui, &t));
             })
             .response
+    }
+
+    fn body(&self, ui: &mut Ui, t: &crate::ds::Tokens) {
+        ui.horizontal(|ui| {
+            icon::show(ui, self.icon, 14.0, self.status.unwrap_or(t.dim));
+            ui.label(text::eyebrow(self.label, t));
+        });
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(
+                egui::RichText::new(self.value)
+                    .font(font(Weight::Light, 30.0))
+                    .color(self.status.unwrap_or(t.text)),
+            );
+            ui.label(text::small(self.unit, t));
+        });
+        if let Some(s) = self.sub {
+            ui.label(text::small(s, t));
+        }
+        if let Some(v) = self.spark {
+            Sparkline::new(v)
+                .color(self.status.unwrap_or(t.dim))
+                .size(ui.available_width(), 24.0)
+                .show(ui);
+        }
     }
 }
