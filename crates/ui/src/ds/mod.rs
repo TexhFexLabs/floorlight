@@ -10,6 +10,7 @@ pub mod layout;
 pub mod motion;
 pub mod text;
 pub mod tokens;
+pub mod widgets;
 
 pub use tokens::{Density, MotionMode, PillColors, Radii, Tokens, TypeScale};
 

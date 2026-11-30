@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`[viewer] motion = "subtle" | "expressive" | "reduced"`) (P8.1.5).
 - Layout: Desktop / Compact / Phone breakpoints (800 × 480 is Compact), Mouse / Touch
   density, `ds::layout::columns` for auto-fit grids and the wrapping settings row (P8.1.6).
+- Input components in `ds::widgets`: buttons (primary, secondary, ghost, danger; S/M/L),
+  icon buttons (plain, glass), segmented control and bar with a sliding pill, switch,
+  sliders (thin, brightness bar, gradient), stepper, text field, six-digit code input,
+  checkbox and swatch row; hover, pressed, disabled and focus looks, 44 px at Touch (P8.1.7).
 
 ### Added
 
