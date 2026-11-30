@@ -3,6 +3,7 @@
 mod bench;
 mod budget;
 mod capture;
+mod doc_links;
 mod docker;
 mod gen_house;
 mod i18n;
@@ -63,6 +64,17 @@ fn main() -> ExitCode {
         Some("size-check") => report(size_check(args)),
         Some("web-build") => report(web::web_build(&repo_root(), args)),
         Some("i18n-check") => report(i18n::run(&repo_root())),
+        Some("doc-links") => report({
+            let broken = doc_links::broken_links(&repo_root());
+            for (f, t) in &broken {
+                println!("{}: broken link {t}", f.display());
+            }
+            if broken.is_empty() {
+                Ok(())
+            } else {
+                Err(format!("{} broken link(s)", broken.len()))
+            }
+        }),
         Some("web-size-check") => report(web::web_size_check(&repo_root())),
         Some("mock-ha") => report(mock_ha(args)),
         Some(other) => {

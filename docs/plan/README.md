@@ -201,7 +201,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P6.6.2 | Object and device lists | M | 👤 |
 | ☑ | P6.6.3 | Pairing by QR code | S | 👤 |
 | ☐ | P6.5.1 | V1 budget verification | M | 👤 🧪 |
-| ☐ | P6.5.2 | Documentation | M |  |
+| ☑ | P6.5.2 | Documentation | M |  |
 | ☐ | P6.5.3 | Release 1.0.0 and going public | S | 👤 |
 
 ### [Phase 7+ – Extras (after V1)](phase-7-extras.md)

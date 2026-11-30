@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/TexhFexLabs/floorlight/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TexhFexLabs/floorlight/actions/workflows/ci.yml)
 
-> ⚠️ **Early stage – not usable yet.** The specification and plan are done; implementation is starting.
+> **Release candidate.** Every V1 feature is in; the 1.0.0 release follows the budget verification.
 
 floorlight shows your home as an interactive **3D model** and controls it through **Home Assistant**.
 Orbit, pan and zoom the house with finger or mouse. Tap a lamp in the model and it switches – visible in the
@@ -16,13 +16,27 @@ everything house-specific lives in configuration and house files.
 
 ## Status
 
-| Area | State |
+V1 feature-complete; the 1.0.0 release is being verified (see [the plan](docs/plan/README.md)). Not yet verified on a Raspberry Pi or a touch display.
+
+| | |
 |---|---|
-| Specification | [docs/SPEC.md](docs/SPEC.md) |
-| Decisions (ADRs) | [docs/decisions/](docs/decisions/README.md) |
-| Plan and progress | [docs/plan/README.md](docs/plan/README.md) |
-| Remote access (browsers, phones) | [docs/guide/remote-access.md](docs/guide/remote-access.md) |
-| Code | phase 1 in progress |
+| Install and roles | [docs/guide/install.md](docs/guide/install.md) |
+| Your first house | [docs/guide/first-house.md](docs/guide/first-house.md) |
+| Home Assistant | [docs/guide/home-assistant.md](docs/guide/home-assistant.md) |
+| Hub, phones and browsers | [docs/guide/hub-and-web.md](docs/guide/hub-and-web.md), [remote access](docs/guide/remote-access.md) |
+| Wall kiosk | [docs/guide/kiosk.md](docs/guide/kiosk.md) |
+| Backups and moving | [docs/guide/backups.md](docs/guide/backups.md) |
+| Architecture, extending | [docs/architecture.md](docs/architecture.md), [docs/dev/extending.md](docs/dev/extending.md) |
+| Specification, decisions | [docs/SPEC.md](docs/SPEC.md), [docs/decisions/](docs/decisions/README.md) |
+
+## Quick start
+
+```sh
+cargo build --release -p floorlight-app
+./target/release/floorlight                       # standalone: Settings → Home Assistant → sign in
+./target/release/floorlight --role hub+app        # a hub with its own window; phones pair by QR code
+./target/release/floorlight --role client --connect hub.local:7420
+```
 
 Target platforms: Linux x86_64 and aarch64 (Raspberry Pi 5 target, Pi 4 minimum – not yet verified on hardware),
 macOS for development and testing, modern browsers via the hub.
