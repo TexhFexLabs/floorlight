@@ -185,7 +185,7 @@ impl super::Editor {
                 ui.label(i18n.t("station-order"));
                 for (i, e) in form.shown.iter().enumerate() {
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(i > 0, egui::Button::new("▲")).clicked() {
+                        if ui.add_enabled(i > 0, egui::Button::new("⏶")).clicked() {
                             up = Some(i);
                         }
                         ui.label(e.id.as_str());

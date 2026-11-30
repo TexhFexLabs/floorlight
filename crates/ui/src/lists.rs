@@ -198,7 +198,7 @@ impl ObjectList {
                     ui.heading(i18n.t("list-objects"));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .add(egui::Button::new("✕").min_size(egui::vec2(40.0, 40.0)))
+                            .add(egui::Button::new("✖").min_size(egui::vec2(40.0, 40.0)))
                             .on_hover_text(i18n.t("panel-close"))
                             .clicked()
                         {
@@ -241,7 +241,7 @@ impl ObjectList {
                     }
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         for r in &rows {
-                            let mark = if r.placed { "●" } else { "○" };
+                            let mark = if r.placed { "⚫" } else { "○" };
                             let names: Vec<&str> = r.entities.iter().map(|e| &*e.name).collect();
                             let resp = ui.add_sized(
                                 [ui.available_width(), 44.0],

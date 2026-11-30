@@ -282,7 +282,7 @@ fn changes(prefix: &str, old: Option<&[u8]>, new: &[u8], out: &mut Vec<Box<str>>
     keys.dedup();
     for k in keys {
         if old.get(k) != new.get(k) {
-            out.push(format!("{prefix}{k}: {} → {}", show(old.get(k)), show(new.get(k))).into());
+            out.push(format!("{prefix}{k}: {} ➡ {}", show(old.get(k)), show(new.get(k))).into());
         }
     }
 }

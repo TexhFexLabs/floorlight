@@ -281,3 +281,5 @@ New in `Cargo.lock`: `smithay-clipboard` 0.7.3 with `smithay-client-toolkit` 0.2
 The web client is not changed here (whether paste works in the browser is checked separately). The clipboard is read only on a paste shortcut, never per frame.
 
 Rejected: an own clipboard bridge per platform (three native APIs for what egui-winit already wraps).
+
+Same session, same cause class: the owner saw an empty box instead of ▶ on a media card. egui 0.37 ships the symbol fonts (NotoEmoji-Regular, emoji-icon-font, both already in `epaint_default_fonts`, addendum 4) only with its `monochrome_emoji_fonts` feature, which `floorlight-ui` now enables. No new crate. The web client's first load grows from 2.62 to 3.06 MiB gzip (budget 5 MiB), the native binary to 16.4 MiB (budget 40 MiB). Twelve symbols that even these fonts lack (→ ⇧ ⇪ ⌂ ⌫ ⏎ ⏯ ▲ ▼ ● ✎ ✕) were replaced by covered ones; `crates/ui/tests/glyphs.rs` checks every non-ASCII character in the UI's string literals and Fluent files against the fonts.

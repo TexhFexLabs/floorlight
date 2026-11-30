@@ -283,7 +283,7 @@ fn remote_pad(ui: &mut egui::Ui, remote: &EntityRef, out: &mut Vec<Command>) {
     };
     egui::Grid::new("remote-pad").show(ui, |ui| {
         ui.label("");
-        button(ui, "▲", "up");
+        button(ui, "⏶", "up");
         ui.label("");
         ui.end_row();
         button(ui, "◀", "left");
@@ -291,14 +291,14 @@ fn remote_pad(ui: &mut egui::Ui, remote: &EntityRef, out: &mut Vec<Command>) {
         button(ui, "▶", "right");
         ui.end_row();
         ui.label("");
-        button(ui, "▼", "down");
+        button(ui, "⏷", "down");
         ui.label("");
         ui.end_row();
     });
     ui.horizontal(|ui| {
         button(ui, "Menu", "menu");
-        button(ui, "⌂", "home");
-        button(ui, "⏯", "play_pause");
+        button(ui, "🏠", "home");
+        button(ui, "⏵⏸", "play_pause");
     });
 }
 

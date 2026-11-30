@@ -160,7 +160,7 @@ impl DetailPanel {
                 ui.heading(title);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let close = ui
-                        .add(egui::Button::new("✕").min_size(egui::vec2(40.0, 40.0)))
+                        .add(egui::Button::new("✖").min_size(egui::vec2(40.0, 40.0)))
                         .on_hover_text(i18n.t("panel-close"));
                     out.close |= close.clicked();
                 });

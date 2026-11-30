@@ -215,7 +215,7 @@ impl Osk {
                 for (r, row) in rows.iter().enumerate() {
                     ui.horizontal(|ui| {
                         if r == 2 && self.layout != Layout::Symbols {
-                            let label = if self.shift { "⇧" } else { "⇪" };
+                            let label = if self.shift { "⬆" } else { "⏶" };
                             if ui
                                 .add(egui::Button::new(label).min_size(size).selected(self.shift))
                                 .clicked()
@@ -233,7 +233,7 @@ impl Osk {
                                 acts.push(KeyAct::Char(c));
                             }
                         }
-                        if r == 2 && ui.add(egui::Button::new("⌫").min_size(size)).clicked() {
+                        if r == 2 && ui.add(egui::Button::new("⬅").min_size(size)).clicked() {
                             acts.push(KeyAct::Backspace);
                         }
                     });
@@ -257,11 +257,11 @@ impl Osk {
                     {
                         acts.push(KeyAct::Space);
                     }
-                    if ui.add(egui::Button::new("⏎").min_size(size)).clicked() {
+                    if ui.add(egui::Button::new("↩").min_size(size)).clicked() {
                         acts.push(KeyAct::Enter);
                     }
                     if ui
-                        .add(egui::Button::new("✕").min_size(size))
+                        .add(egui::Button::new("✖").min_size(size))
                         .on_hover_text(i18n.t("osk-close"))
                         .clicked()
                     {
@@ -419,7 +419,7 @@ mod tests {
     fn shift_is_one_shot_and_backspace_works() {
         let mut r = Rig::new();
         r.focus_field("en");
-        let p = r.key("⇪");
+        let p = r.key("⏶");
         r.click(p, "en");
         let p = r.key("A");
         r.click(p, "en");
@@ -427,7 +427,7 @@ mod tests {
         r.click(p, "en");
         r.frame("en");
         assert_eq!(r.text, "Ab");
-        let p = r.key("⌫");
+        let p = r.key("⬅");
         r.click(p, "en");
         r.frame("en");
         assert_eq!(r.text, "A");
@@ -476,7 +476,7 @@ mod tests {
     fn enter_closes_and_a_press_elsewhere_forgets_the_field() {
         let mut r = Rig::new();
         r.focus_field("en");
-        let p = r.key("⏎");
+        let p = r.key("↩");
         r.click(p, "en");
         r.frame("en");
         assert!(!r.osk.open);
