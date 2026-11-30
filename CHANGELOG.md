@@ -114,6 +114,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   type with a stepper and mode buttons; fans the card and a speed slider; contacts and
   plain entities their state in display type. The "State: …" line is gone (the sub line
   under the title shows it) (P8.4.2).
+- The media panel in the design's look: a now-playing card (artwork or the kind icon, a
+  state pill, title, artist, album or app), previous / a round play-pause disc / next,
+  the volume in percent over a thin slider, the source as a select field with a popover
+  list, Sonos group chips, and the Apple TV d-pad as a ring of icon buttons around an OK
+  disc. New `ds` pieces: `Select`, `MenuItem`, `IconButton::primary` and `Chip::toggle`;
+  popovers under an anchor near the bottom edge open above it; the panel reserves room for
+  its scroll bar. The demo TV gets a remote (P8.4.3).
 
 ### Added
 

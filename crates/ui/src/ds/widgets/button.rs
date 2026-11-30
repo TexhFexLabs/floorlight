@@ -203,10 +203,12 @@ impl<'a> Button<'a> {
     }
 }
 
-/// An icon-only button: plain (transparent, card on hover) or glass (the 3D tool column).
+/// An icon-only button: plain (transparent, card on hover), glass (the 3D tool column) or
+/// primary (a round accent disc, the media play button).
 pub struct IconButton<'a> {
     icon: Icon,
     glass: bool,
+    primary: bool,
     size: f32,
     tooltip: Option<&'a str>,
     selected: bool,
@@ -217,6 +219,7 @@ impl<'a> IconButton<'a> {
         Self {
             icon,
             glass: false,
+            primary: false,
             size: 28.0,
             tooltip: None,
             selected: false,
@@ -226,6 +229,12 @@ impl<'a> IconButton<'a> {
     pub fn glass(mut self) -> Self {
         self.glass = true;
         self.size = 36.0;
+        self
+    }
+
+    /// A round accent disc with the icon in `on_accent`.
+    pub fn primary(mut self) -> Self {
+        self.primary = true;
         self
     }
 
@@ -255,11 +264,31 @@ impl<'a> IconButton<'a> {
         });
         if ui.is_rect_visible(rect) {
             let hover = anim_bool(ui.ctx(), resp.id.with("hover"), resp.hovered(), Anim::Fast);
-            let radius = if self.size >= 36.0 {
+            let radius = if self.primary {
+                side / 2.0
+            } else if self.size >= 36.0 {
                 t.radius.input
             } else {
                 t.radius.button
             };
+            if self.primary {
+                let pressed = resp.is_pointer_button_down_on();
+                let fill = mix_oklab(
+                    t.accent,
+                    t.bg,
+                    0.12 * hover + if pressed { 0.12 } else { 0.0 },
+                );
+                let p = ui.painter();
+                p.circle_filled(rect.center(), side / 2.0, fade(fill, enabled));
+                let icon_side = (self.size * 0.4).clamp(14.0, 22.0);
+                let r = egui::Rect::from_center_size(rect.center(), Vec2::splat(icon_side));
+                icon::paint(p, self.icon, r, fade(t.on_accent, enabled), 2.0);
+                focus_ring(ui, &resp, rect, radius, &t);
+                if let Some(tip) = self.tooltip {
+                    resp = resp.on_hover_text(tip);
+                }
+                return resp;
+            }
             if self.glass {
                 crate::ds::surfaces::paint_glass(ui, rect, radius, false);
             }

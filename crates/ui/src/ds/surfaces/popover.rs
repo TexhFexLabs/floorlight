@@ -6,7 +6,8 @@ use egui::{Align2, Rect, Stroke, Ui};
 /// Where the popover opens relative to its anchor rect.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PopoverPlace {
-    /// Under the anchor, left-aligned (clamped inside the screen).
+    /// Under the anchor, left-aligned (clamped inside the screen); above it when it does
+    /// not fit below.
     #[default]
     Below,
     /// To the right of the anchor, bottom-aligned with the anchor (for items at the bottom
@@ -65,7 +66,16 @@ impl Popover {
                     .x
                     .min(screen.max.x - self.width - 8.0)
                     .max(screen.min.x + 8.0);
-                (egui::pos2(x, below), Align2::LEFT_TOP)
+                // flip above the anchor when last frame's height does not fit below
+                let h = ctx
+                    .memory(|m| m.area_rect(self.id))
+                    .map_or(0.0, |r| r.height());
+                let above = self.anchor.min.y - 8.0;
+                if below + h > screen.max.y - 8.0 && above - h >= screen.min.y + 8.0 {
+                    (egui::pos2(x, above), Align2::LEFT_BOTTOM)
+                } else {
+                    (egui::pos2(x, below), Align2::LEFT_TOP)
+                }
             }
             PopoverPlace::RightBottom => {
                 let x = (self.anchor.max.x + 8.0)

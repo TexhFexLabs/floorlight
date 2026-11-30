@@ -7,11 +7,13 @@ use crate::ds::icon::{self, Icon};
 use crate::ds::text::{self, Weight, font};
 use crate::ds::widgets;
 
-/// A neutral chip: hairline pill with dim text (entity ids in mono, capabilities).
+/// A neutral chip: hairline pill with dim text (entity ids in mono, capabilities). With
+/// [`Chip::toggle`] it is clickable and shows whether it is on (the media group chips).
 pub struct Chip<'a> {
     text: &'a str,
     mono: bool,
     dot: Option<Color32>,
+    toggle: Option<bool>,
 }
 
 impl<'a> Chip<'a> {
@@ -20,7 +22,14 @@ impl<'a> Chip<'a> {
             text,
             mono: false,
             dot: None,
+            toggle: None,
         }
+    }
+
+    /// Clickable; `on` draws a card fill, a `line2` border, full text and an accent dot.
+    pub fn toggle(mut self, on: bool) -> Self {
+        self.toggle = Some(on);
+        self
     }
 
     pub fn mono(mut self) -> Self {
@@ -44,18 +53,66 @@ impl<'a> Chip<'a> {
             },
             t.size.small,
         );
-        let g = ui.painter().layout_no_wrap(self.text.to_owned(), f, t.dim);
-        let dot_w = if self.dot.is_some() { 14.0 } else { 0.0 };
-        let size = vec2(g.size().x + 20.0 + dot_w, 24.0);
-        let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+        let on = self.toggle == Some(true);
+        let dot = if on { Some(t.accent) } else { self.dot };
+        let dot = dot.or(self.toggle.map(|_| t.faint));
+        let g = ui
+            .painter()
+            .layout_no_wrap(self.text.to_owned(), f, Color32::PLACEHOLDER);
+        let dot_w = if dot.is_some() { 14.0 } else { 0.0 };
+        let h = if self.toggle.is_some() {
+            t.touch(28.0)
+        } else {
+            24.0
+        };
+        let size = vec2(g.size().x + 20.0 + dot_w, h);
+        let sense = if self.toggle.is_some() {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let (rect, resp) = ui.allocate_exact_size(size, sense);
+        let hover = if self.toggle.is_some() {
+            crate::ds::motion::anim_bool(
+                ui.ctx(),
+                resp.id.with("hover"),
+                resp.hovered(),
+                crate::ds::motion::Anim::Fast,
+            )
+        } else {
+            0.0
+        };
+        if let Some(on) = self.toggle {
+            let enabled = ui.is_enabled();
+            resp.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, on, self.text)
+            });
+        }
         let p = ui.painter();
-        p.rect_stroke(rect, 999.0, Stroke::new(1.0, t.line), StrokeKind::Inside);
+        let fill = if on {
+            t.card
+        } else {
+            crate::ds::color::alpha(t.card, hover * 0.9)
+        };
+        p.rect_filled(rect, 999.0, fill);
+        let border = if on { t.line2 } else { t.line };
+        p.rect_stroke(rect, 999.0, Stroke::new(1.0, border), StrokeKind::Inside);
         let mut x = rect.min.x + 10.0;
-        if let Some(c) = self.dot {
+        if let Some(c) = dot {
             p.circle_filled(pos2(x + 3.5, rect.center().y), 3.5, c);
             x += dot_w;
         }
-        p.galley(pos2(x, rect.center().y - g.size().y / 2.0), g, t.dim);
+        let fg = if on {
+            t.text
+        } else {
+            crate::ds::color::mix_oklab(t.dim, t.text, hover)
+        };
+        let fg = if ui.is_enabled() {
+            fg
+        } else {
+            fg.gamma_multiply(crate::ds::widgets::DISABLED_ALPHA)
+        };
+        p.galley(pos2(x, rect.center().y - g.size().y / 2.0), g, fg);
         resp
     }
 }

@@ -314,3 +314,33 @@ fn segmented_bar_fits_its_items() {
         "no big empty tail: {items:?} {bar:?}"
     );
 }
+
+/// P8.4.3: a popover under an anchor near the bottom edge opens above it instead.
+#[test]
+fn popover_flips_above_when_no_room_below() {
+    use floorlight_ui::ds::surfaces::Popover;
+    let ctx = egui::Context::default();
+    let anchor = egui::Rect::from_min_max(egui::pos2(20.0, 400.0), egui::pos2(200.0, 434.0));
+    let mut open = true;
+    for i in 0..3 {
+        let raw = egui::RawInput {
+            time: Some(f64::from(i) * 0.033),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 480.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            Popover::new("flip", anchor).show(ui.ctx(), &mut open, |ui| {
+                ui.allocate_space(egui::vec2(100.0, 150.0));
+            });
+        });
+        out.textures_delta.clear();
+    }
+    let r = ctx
+        .memory(|m| m.area_rect(egui::Id::unique("ds-popover").with("flip")))
+        .expect("shown");
+    assert!(r.max.y <= anchor.min.y, "{r:?} over {anchor:?}");
+    assert!(r.min.y >= 0.0);
+}

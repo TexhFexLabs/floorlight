@@ -97,6 +97,8 @@ pub struct PanelMemory {
     /// Media volume (P4.2.1).
     pub volume: Throttle<f64>,
     pub local_volume: Option<f64>,
+    /// The media source menu is open (P8.4.3).
+    pub source_menu: bool,
     /// Cover position, climate setpoint, fan speed (P7.1.1, P7.1.2).
     pub position: Throttle<f64>,
     pub local_position: Option<f64>,
@@ -117,6 +119,7 @@ impl Default for PanelMemory {
             local_hs: None,
             volume: Throttle::new(SLIDER_MIN_INTERVAL_MS),
             local_volume: None,
+            source_menu: false,
             position: Throttle::new(SLIDER_MIN_INTERVAL_MS),
             local_position: None,
             setpoint: Throttle::new(SLIDER_MIN_INTERVAL_MS),
@@ -376,6 +379,8 @@ fn body(
     } else {
         0.0
     };
+    // room for the floating scroll bar, so it never covers right-aligned values
+    ui.spacing_mut().scroll.floating_allocated_width = 8.0;
     egui::ScrollArea::vertical()
         .max_height((ui.available_height() - footer_h).max(60.0))
         .auto_shrink([false, true])

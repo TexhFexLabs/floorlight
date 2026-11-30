@@ -388,3 +388,212 @@ fn object_remote_roundtrips_and_binds() {
     );
     assert_eq!(from_ron_str(&text).unwrap(), h);
 }
+
+// --- Panel v2 (P8.4.3)
+
+const ALL_FEATURES: f64 = (1 + 4 + 16 + 32 + 2048 + 16384) as f64;
+
+/// The TV playing, a Sonos-style group, its remote and a second player to group with.
+fn panel_replica() -> (EntityState, Replica) {
+    let tv_state = st(
+        "playing",
+        vec![
+            ("supported_features", AttrValue::Num(ALL_FEATURES)),
+            ("media_title", AttrValue::Str("Blue in Green".into())),
+            ("media_artist", AttrValue::Str("Miles Davis".into())),
+            ("volume_level", AttrValue::Num(0.45)),
+            ("source", AttrValue::Str("Spotify".into())),
+            (
+                "source_list",
+                AttrValue::List(vec![
+                    AttrValue::Str("Spotify".into()),
+                    AttrValue::Str("AirPlay".into()),
+                ]),
+            ),
+            (
+                "group_members",
+                AttrValue::List(vec![AttrValue::Str("media_player.tv".into())]),
+            ),
+        ],
+    );
+    let (kitchen, kitchen_state) = player("media_player.kitchen", "Kitchen", &[]);
+    let kitchen_state = {
+        let mut s = kitchen_state;
+        s.attributes
+            .push(("group_members".into(), AttrValue::List(Vec::new())));
+        s
+    };
+    let mut r = Replica::new();
+    r.apply(
+        &ServerMsg::Snapshot {
+            entities: vec![
+                (tv(), tv_state.clone()),
+                (kitchen, kitchen_state),
+                (
+                    EntityRef::new(SourceId(0), "remote.tv"),
+                    st("on", Vec::new()),
+                ),
+            ],
+        },
+        0,
+    );
+    (tv_state, r)
+}
+
+/// Runs the TV's docked panel; clicks each label in `clicks` (found in the previous frame's
+/// text) one after another. Returns the last frame's texts and every command.
+fn run_panel(clicks: &[&str]) -> (Vec<String>, Vec<Command>) {
+    use floorlight_ui::I18n;
+    use floorlight_ui::panel::{DetailPanel, PanelLayout, PanelTarget};
+    fn walk(s: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match s {
+            egui::Shape::Text(t) => out.push((
+                t.galley.text().to_owned(),
+                egui::Rect::from_min_size(t.pos, t.galley.size()),
+            )),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let (state, replica) = panel_replica();
+    let ctx = egui::Context::default();
+    let registry = DeviceRegistry::builtin();
+    let i18n = I18n::new("en");
+    let id = tv();
+    let mut panel = DetailPanel::new("tv".into());
+    let mut texts: Vec<(String, egui::Rect)> = Vec::new();
+    let mut commands = Vec::new();
+    let mut frame: u32 = 0;
+    let mut step = |events: Vec<egui::Event>,
+                    texts: &mut Vec<(String, egui::Rect)>,
+                    commands: &mut Vec<Command>| {
+        frame += 1;
+        let raw = egui::RawInput {
+            time: Some(f64::from(frame) * 0.033),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1440.0, 1600.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out_cmds = Vec::new();
+        let mut full = ctx.run_ui(raw, |ui| {
+            let out = panel.show(
+                ui,
+                PanelLayout::Side,
+                Some(PanelTarget {
+                    id: &id,
+                    state: &state,
+                    kind: registry.by_id("media").unwrap(),
+                    artwork: None,
+                    replica: Some(&replica),
+                    object_remote: None,
+                }),
+                &Default::default(),
+                &i18n,
+                u64::from(frame) * 33,
+                true,
+            );
+            out_cmds = out.commands;
+        });
+        full.textures_delta.clear();
+        commands.extend(out_cmds);
+        texts.clear();
+        for c in &full.shapes {
+            walk(&c.shape, texts);
+        }
+    };
+    for _ in 0..3 {
+        step(Vec::new(), &mut texts, &mut commands);
+    }
+    for label in clicks {
+        // the last match: a popover row is painted after the button that opened it
+        let at = texts
+            .iter()
+            .rev()
+            .find(|(t, _)| t == label)
+            .unwrap_or_else(|| panic!("{label} not shown: {texts:?}"))
+            .1
+            .center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        step(
+            vec![egui::Event::PointerMoved(at), press(true)],
+            &mut texts,
+            &mut commands,
+        );
+        step(vec![press(false)], &mut texts, &mut commands);
+        step(Vec::new(), &mut texts, &mut commands);
+    }
+    (texts.into_iter().map(|(t, _)| t).collect(), commands)
+}
+
+fn service(c: &Command) -> (&str, &str) {
+    let Command::CallService {
+        domain, service, ..
+    } = c;
+    (domain, service)
+}
+
+/// P8.4.3: the now-playing card, the state pill, the volume in percent, the source field,
+/// the remote ring and the group chips.
+#[test]
+fn panel_shows_now_playing_volume_source_remote_and_group() {
+    let (t, _) = run_panel(&[]);
+    for want in [
+        "Blue in Green",
+        "Miles Davis",
+        "Playing",
+        "45 %",
+        "Spotify",
+        "OK",
+        "Kitchen",
+    ] {
+        assert!(t.iter().any(|x| x == want), "{want}: {t:?}");
+    }
+}
+
+#[test]
+fn source_menu_selects_a_source() {
+    let (_, cmds) = run_panel(&["Spotify", "AirPlay"]);
+    let pick = cmds
+        .iter()
+        .find(|c| service(c) == ("media_player", "select_source"))
+        .unwrap_or_else(|| panic!("{cmds:?}"));
+    let Command::CallService { data, .. } = pick;
+    assert_eq!(
+        data,
+        &vec![("source".into(), AttrValue::Str("AirPlay".into()))]
+    );
+}
+
+#[test]
+fn group_chip_joins_the_player() {
+    use floorlight_ui::devices::media::join_command;
+    let (_, cmds) = run_panel(&["Kitchen"]);
+    assert_eq!(
+        cmds,
+        vec![join_command(
+            &tv(),
+            &[EntityRef::new(SourceId(0), "media_player.kitchen")]
+        )]
+    );
+}
+
+#[test]
+fn remote_ring_centre_sends_select() {
+    use floorlight_ui::devices::media::remote_command;
+    let (_, cmds) = run_panel(&["OK"]);
+    assert_eq!(
+        cmds,
+        vec![remote_command(
+            &EntityRef::new(SourceId(0), "remote.tv"),
+            "select"
+        )]
+    );
+}

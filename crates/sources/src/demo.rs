@@ -679,6 +679,7 @@ impl DemoSource {
                 "playing",
                 sorted(vec![
                     ("friendly_name", s("Fernseher")),
+                    ("device_class", s("tv")),
                     ("media_title", s("Tagesschau")),
                     ("media_artist", s("Das Erste")),
                     ("app_name", s("Das Erste")),
@@ -690,6 +691,15 @@ impl DemoSource {
                     ("volume_level", n(0.34)),
                     ("supported_features", n(MEDIA_FEATURES)),
                 ]),
+                t - 20.0,
+            ),
+        ));
+        // the Apple TV's remote (the panel's d-pad, P4.2.3)
+        states.push((
+            r("remote.wohnzimmer"),
+            state(
+                "on",
+                sorted(vec![("friendly_name", s("Fernseher"))]),
                 t - 20.0,
             ),
         ));
@@ -865,7 +875,8 @@ impl DemoSource {
             }
             ("media_player", "media_play") => st.state = "playing".into(),
             ("media_player", "media_pause") => st.state = "paused".into(),
-            ("media_player", "media_next_track" | "media_previous_track") => {}
+            ("media_player", "media_next_track" | "media_previous_track")
+            | ("remote", "send_command") => {}
             ("media_player", "turn_off") => st.state = "off".into(),
             ("media_player", "turn_on") => st.state = "idle".into(),
             ("media_player", "volume_set") => match num("volume_level") {
@@ -1147,6 +1158,25 @@ mod tests {
             attr(&state.attributes, "color_temp_kelvin"),
             Some(&n(5000.0))
         );
+    }
+
+    /// P8.4.3: the TV has a remote (the panel's d-pad ring) that accepts commands.
+    #[test]
+    fn demo_tv_has_a_remote() {
+        let mut d = DemoSource::new(1, NOW);
+        let tv = d.state(&r("media_player.wohnzimmer")).unwrap();
+        assert_eq!(attr(&tv.attributes, "device_class"), Some(&s("tv")));
+        assert!(d.state(&r("remote.wohnzimmer")).is_some());
+        let (out, _) = d.command(
+            &call(
+                "remote",
+                "send_command",
+                "remote.wohnzimmer",
+                sorted(vec![("command", s("up"))]),
+            ),
+            NOW,
+        );
+        assert_eq!(out, CommandOutcome::Ok);
     }
 
     #[test]

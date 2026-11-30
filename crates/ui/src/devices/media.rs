@@ -136,21 +136,24 @@ pub fn volume_input(
     }
 }
 
-/// The volume slider (shared by the panel and the card).
+/// The volume as "45 %" and the thin design slider under it.
 pub fn volume_slider(
     ui: &mut egui::Ui,
     mem: &mut PanelMemory,
     id: &EntityRef,
     state: &EntityState,
     now_ms: u64,
+    label: &str,
     out: &mut Vec<Command>,
 ) {
+    use super::widgets::{label_value, slider};
     let cur = match attr(&state.attributes, "volume_level") {
         Some(AttrValue::Num(v)) if v.is_finite() => *v,
         _ => 0.0,
     };
     let mut v = mem.local_volume.unwrap_or(cur).clamp(0.0, 1.0);
-    let r = ui.add(egui::Slider::new(&mut v, 0.0..=1.0).show_value(false));
+    label_value(ui, label, Some(&format!("{:.0} %", v * 100.0)));
+    let r = slider(ui, &mut v, 0.0..=1.0, crate::ds::widgets::SliderStyle::Thin);
     let ended = r.drag_stopped() || (r.changed() && !r.dragged());
     if r.changed() || ended {
         volume_input(mem, id, v, now_ms, ended, out);
@@ -271,38 +274,147 @@ pub fn sibling_remote(
     replica.view(&sibling).is_some().then_some(sibling)
 }
 
-/// The d-pad, select, menu, home and play/pause.
-fn remote_pad(ui: &mut egui::Ui, remote: &EntityRef, out: &mut Vec<Command>) {
-    use crate::ds::icon::{Icon, button as icon_button};
-    let size = egui::vec2(44.0, 40.0);
-    // an icon, or a text label (`None` icon)
-    let mut button = |ui: &mut egui::Ui, icon: Option<Icon>, label: &str, name: &str| {
-        let r = match icon {
-            Some(i) => icon_button(ui, i, size),
-            None => ui.add(egui::Button::new(label).min_size(size)),
-        };
-        if r.clicked() {
+/// The d-pad as a ring of icon buttons around the OK disc, then menu, home and
+/// play/pause in a row (design spec §5.2).
+fn remote_pad(ui: &mut egui::Ui, remote: &EntityRef, i18n: &crate::I18n, out: &mut Vec<Command>) {
+    use crate::ds::icon::Icon;
+    use crate::ds::widgets::{Button, ButtonKind, ButtonSize, IconButton};
+    let t = crate::ds::tokens(ui.ctx());
+    let button = t.touch(40.0);
+    let side = (button * 3.0 + 12.0).max(132.0);
+    let (ring, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), side), egui::Sense::hover());
+    let ring = egui::Rect::from_center_size(ring.center(), egui::Vec2::splat(side));
+    let p = ui.painter();
+    p.circle_filled(ring.center(), side / 2.0, t.card);
+    p.circle_stroke(
+        ring.center(),
+        side / 2.0 - 0.5,
+        egui::Stroke::new(1.0, t.line),
+    );
+    let enabled = ui.is_enabled();
+    let off = side / 2.0 - button / 2.0 - 4.0;
+    let dirs = [
+        (
+            Icon::ChevronUp,
+            egui::vec2(0.0, -off),
+            "up",
+            "panel-remote-up",
+        ),
+        (
+            Icon::ChevronDown,
+            egui::vec2(0.0, off),
+            "down",
+            "panel-remote-down",
+        ),
+        (
+            Icon::ChevronLeft,
+            egui::vec2(-off, 0.0),
+            "left",
+            "panel-remote-left",
+        ),
+        (
+            Icon::ChevronRight,
+            egui::vec2(off, 0.0),
+            "right",
+            "panel-remote-right",
+        ),
+    ];
+    for (icon, d, name, key) in dirs {
+        let r = egui::Rect::from_center_size(ring.center() + d, egui::Vec2::splat(button));
+        let tip = i18n.t(key);
+        // a child that does not move the parent's cursor (the ring already took its space)
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(r)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        if !enabled {
+            child.disable();
+        }
+        let clicked = IconButton::new(icon)
+            .size(40.0)
+            .tooltip(&tip)
+            .show(&mut child)
+            .clicked();
+        if clicked {
             out.push(remote_command(remote, name));
         }
-    };
-    egui::Grid::new("remote-pad").show(ui, |ui| {
-        ui.label("");
-        button(ui, Some(Icon::ChevronUp), "", "up");
-        ui.label("");
-        ui.end_row();
-        button(ui, Some(Icon::ChevronLeft), "", "left");
-        button(ui, None, "OK", "select");
-        button(ui, Some(Icon::ChevronRight), "", "right");
-        ui.end_row();
-        ui.label("");
-        button(ui, Some(Icon::ChevronDown), "", "down");
-        ui.label("");
-        ui.end_row();
-    });
+    }
+    // the OK disc in the middle
+    let ok_side = t.touch(48.0);
+    let ok = egui::Rect::from_center_size(ring.center(), egui::Vec2::splat(ok_side));
+    let resp = ui.interact(
+        ok,
+        egui::Id::unique("remote-ok").with(remote.id.as_str()),
+        egui::Sense::click(),
+    );
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "OK"));
+    let hover = crate::ds::motion::anim_bool(
+        ui.ctx(),
+        resp.id.with("hover"),
+        resp.hovered(),
+        crate::ds::motion::Anim::Fast,
+    );
+    let p = ui.painter();
+    p.circle_filled(
+        ok.center(),
+        ok_side / 2.0,
+        crate::ds::color::mix_oklab(t.panel, t.card, 0.5 + 0.5 * hover),
+    );
+    p.circle_stroke(
+        ok.center(),
+        ok_side / 2.0 - 0.5,
+        egui::Stroke::new(1.0, t.line2),
+    );
+    p.text(
+        ok.center(),
+        egui::Align2::CENTER_CENTER,
+        "OK",
+        crate::ds::text::font(crate::ds::text::Weight::Medium, t.size.small),
+        t.text,
+    );
+    if resp.clicked() && enabled {
+        out.push(remote_command(remote, "select"));
+    }
+    ui.add_space(t.space[2]);
+    let menu = i18n.t("panel-remote-menu");
+    // centred under the ring: the menu button (its label + padding), two icon buttons
+    let label_w = ui
+        .painter()
+        .layout_no_wrap(
+            menu.to_string(),
+            crate::ds::text::font(crate::ds::text::Weight::Regular, t.size.small),
+            t.text,
+        )
+        .size()
+        .x;
+    let icon = t.touch(28.0);
+    let row_w =
+        (label_w + 20.0).max(t.touch(28.0)) + 2.0 * icon + 2.0 * ui.spacing().item_spacing.x;
+    let pad = ((ui.available_width() - row_w) / 2.0).max(0.0);
     ui.horizontal(|ui| {
-        button(ui, None, "Menu", "menu");
-        button(ui, Some(Icon::House), "", "home");
-        button(ui, Some(Icon::Play), "", "play_pause");
+        ui.add_space(pad);
+        if Button::new(&menu)
+            .kind(ButtonKind::Secondary)
+            .size(ButtonSize::S)
+            .show(ui)
+            .clicked()
+        {
+            out.push(remote_command(remote, "menu"));
+        }
+        let home = i18n.t("panel-remote-home");
+        if IconButton::new(Icon::House)
+            .tooltip(&home)
+            .show(ui)
+            .clicked()
+        {
+            out.push(remote_command(remote, "home"));
+        }
+        let pp = i18n.t("panel-media-play-pause");
+        if IconButton::new(Icon::Play).tooltip(&pp).show(ui).clicked() {
+            out.push(remote_command(remote, "play_pause"));
+        }
     });
 }
 
@@ -342,97 +454,263 @@ impl DeviceKind for Media {
     }
 
     fn panel(&self, ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) -> Vec<Command> {
+        use super::widgets::{gap, label_value};
         let mut out = Vec::new();
         let (id, state, now, i18n) = (ctx.id, ctx.state, ctx.now_ms, ctx.i18n);
         let c = media_controls(state);
-        if let Some(tex) = ctx.artwork {
-            ui.add(egui::Image::new((tex, egui::vec2(128.0, 128.0))));
-        }
-        if let Some(t) = text(state, "media_title") {
-            ui.label(egui::RichText::new(t).strong());
-        }
-        if let Some(a) = text(state, "media_artist") {
-            ui.label(a);
-        }
+        now_playing(ui, state, ctx.artwork, i18n);
         let mem = &mut *ctx.memory;
         ui.add_enabled_ui(ctx.enabled, |ui| {
-            ui.horizontal(|ui| {
-                let button = |ui: &mut egui::Ui, icon| {
-                    crate::ds::icon::button(ui, icon, egui::vec2(48.0, 40.0)).clicked()
-                };
-                if c.previous && button(ui, crate::ds::icon::Icon::SkipBack) {
-                    out.push(call(id, "media_previous_track", Vec::new(), None));
-                }
-                if (c.play || c.pause) && button(ui, play_pause_icon(state)) {
-                    out.push(play_pause(id, state));
-                }
-                if c.next && button(ui, crate::ds::icon::Icon::SkipForward) {
-                    out.push(call(id, "media_next_track", Vec::new(), None));
-                }
-            });
-            if c.volume {
-                ui.label(i18n.t("panel-volume"));
-                volume_slider(ui, mem, id, state, now, &mut out);
+            if c.previous || c.next || c.play || c.pause {
+                gap(ui);
+                transport(ui, id, state, c, i18n, &mut out);
             }
-            if let Some(remote) = ctx
-                .replica
-                .and_then(|r| sibling_remote(r, id, ctx.object_remote))
+            if c.volume {
+                gap(ui);
+                volume_slider(ui, mem, id, state, now, &i18n.t("panel-volume"), &mut out);
+            }
+            if c.source
+                && let Some(AttrValue::List(sources)) = attr(&state.attributes, "source_list")
             {
-                ui.label(i18n.t("panel-remote"));
-                remote_pad(ui, &remote, &mut out);
+                gap(ui);
+                label_value(ui, &i18n.t("panel-source"), None);
+                source_select(ui, id, state, sources, mem, &mut out);
             }
             if let Some(replica) = ctx.replica
                 && attr(&state.attributes, "group_members").is_some()
             {
                 let candidates = group_candidates(replica, id);
                 if !candidates.is_empty() {
-                    ui.label(i18n.t("panel-group"));
-                    let members = group_of(state);
-                    let is_member = |e: &EntityRef| {
-                        members
-                            .iter()
-                            .any(|m| matches!(m, AttrValue::Str(s) if **s == *e.id.as_str()))
-                    };
-                    for (e, name) in candidates {
-                        let mut on = is_member(&e);
-                        if ui.checkbox(&mut on, name).changed() {
-                            out.push(if on {
-                                join_command(id, std::slice::from_ref(&e))
-                            } else {
-                                unjoin_command(&e)
-                            });
-                        }
-                    }
+                    gap(ui);
+                    label_value(ui, &i18n.t("panel-group"), None);
+                    group_chips(ui, id, state, &candidates, &mut out);
                 }
             }
-            if c.source
-                && let Some(AttrValue::List(sources)) = attr(&state.attributes, "source_list")
+            if let Some(remote) = ctx
+                .replica
+                .and_then(|r| sibling_remote(r, id, ctx.object_remote))
             {
-                let current = text(state, "source").unwrap_or("–");
-                ui.label(i18n.t("panel-source"));
-                egui::ComboBox::from_id_salt("media-source")
-                    .selected_text(current)
-                    .show_ui(ui, |ui| {
-                        for s in sources {
-                            let AttrValue::Str(s) = s else { continue };
-                            if ui.selectable_label(&**s == current, &**s).clicked() {
-                                out.push(call(
-                                    id,
-                                    "select_source",
-                                    vec![("source".into(), AttrValue::Str(s.clone()))],
-                                    Some(OptimisticPatch {
-                                        state: None,
-                                        set_attrs: vec![(
-                                            "source".into(),
-                                            AttrValue::Str(s.clone()),
-                                        )],
-                                    }),
-                                ));
-                            }
-                        }
-                    });
+                gap(ui);
+                label_value(ui, &i18n.t("panel-remote"), None);
+                remote_pad(ui, &remote, i18n, &mut out);
             }
         });
         out
     }
+}
+
+/// The state word of a player ("Playing") and its status colour.
+fn state_pill(
+    state: &EntityState,
+    i18n: &crate::I18n,
+    t: &crate::ds::Tokens,
+) -> (String, egui::Color32) {
+    let (key, color) = match &*state.state {
+        "playing" => ("overlay-media-playing", t.ok),
+        "paused" => ("overlay-media-paused", t.info),
+        "idle" | "standby" | "on" => ("overlay-media-idle", t.dim),
+        "off" => ("overlay-media-off", t.dim),
+        "unavailable" => ("panel-state-unavailable", t.alert),
+        other => return (other.to_owned(), t.dim),
+    };
+    (i18n.t(key).into_owned(), color)
+}
+
+/// The now-playing card: artwork (or the kind icon), the state pill, title, artist and the
+/// album or app.
+fn now_playing(
+    ui: &mut egui::Ui,
+    state: &EntityState,
+    artwork: Option<egui::TextureId>,
+    i18n: &crate::I18n,
+) {
+    use crate::ds::text;
+    let t = crate::ds::tokens(ui.ctx());
+    crate::ds::surfaces::Card::new().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let art = 72.0;
+            let (r, _) = ui.allocate_exact_size(egui::Vec2::splat(art), egui::Sense::hover());
+            let radius = t.radius.input;
+            if let Some(tex) = artwork {
+                egui::Image::new((tex, r.size()))
+                    .corner_radius(radius)
+                    .paint_at(ui, r);
+            } else {
+                ui.painter().rect_filled(
+                    r,
+                    radius,
+                    crate::ds::color::mix_oklab(t.card, t.text, 0.06),
+                );
+                let icon = if attr(&state.attributes, "device_class")
+                    .is_some_and(|v| matches!(v, AttrValue::Str(s) if &**s == "tv"))
+                {
+                    crate::ds::icon::Icon::Tv
+                } else {
+                    crate::ds::icon::Icon::Speaker
+                };
+                crate::ds::icon::paint(
+                    ui.painter(),
+                    icon,
+                    egui::Rect::from_center_size(r.center(), egui::Vec2::splat(28.0)),
+                    t.faint,
+                    1.6,
+                );
+            }
+            ui.add_space(t.space[2]);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                let (word, color) = state_pill(state, i18n, &t);
+                crate::ds::surfaces::Pill::new(&word, color).show(ui);
+                if let Some(title) = text(state, "media_title") {
+                    ui.add(egui::Label::new(text::title(title, &t)).truncate());
+                }
+                if let Some(artist) = text(state, "media_artist") {
+                    ui.add(egui::Label::new(text::small(artist, &t).color(t.dim)).truncate());
+                }
+                let artist = text(state, "media_artist");
+                if let Some(more) = text(state, "media_album_name")
+                    .or(text(state, "app_name"))
+                    .filter(|m| Some(*m) != artist)
+                {
+                    ui.add(egui::Label::new(text::small(more, &t).color(t.faint)).truncate());
+                }
+            });
+        });
+    });
+}
+
+/// Previous, the play/pause disc and next, centred.
+fn transport(
+    ui: &mut egui::Ui,
+    id: &EntityRef,
+    state: &EntityState,
+    c: MediaControls,
+    i18n: &crate::I18n,
+    out: &mut Vec<Command>,
+) {
+    use crate::ds::icon::Icon;
+    use crate::ds::widgets::IconButton;
+    let t = crate::ds::tokens(ui.ctx());
+    let side = t.touch(40.0);
+    let disc = t.touch(52.0);
+    let gap = t.space[3];
+    let w = side * 2.0 + disc + gap * 2.0;
+    let pad = ((ui.available_width() - w) / 2.0).max(0.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        ui.add_space(pad - gap);
+        let prev = i18n.t("panel-media-previous");
+        let r = ui.add_enabled_ui(c.previous, |ui| {
+            IconButton::new(Icon::SkipBack)
+                .size(40.0)
+                .tooltip(&prev)
+                .show(ui)
+        });
+        if r.inner.clicked() {
+            out.push(call(id, "media_previous_track", Vec::new(), None));
+        }
+        let pp = i18n.t("panel-media-play-pause");
+        let r = ui.add_enabled_ui(c.play || c.pause, |ui| {
+            IconButton::new(play_pause_icon(state))
+                .primary()
+                .size(52.0)
+                .tooltip(&pp)
+                .show(ui)
+        });
+        if r.inner.clicked() {
+            out.push(play_pause(id, state));
+        }
+        let next = i18n.t("panel-media-next");
+        let r = ui.add_enabled_ui(c.next, |ui| {
+            IconButton::new(Icon::SkipForward)
+                .size(40.0)
+                .tooltip(&next)
+                .show(ui)
+        });
+        if r.inner.clicked() {
+            out.push(call(id, "media_next_track", Vec::new(), None));
+        }
+    });
+}
+
+/// The current source as a select field; a click opens the list in a popover.
+fn source_select(
+    ui: &mut egui::Ui,
+    id: &EntityRef,
+    state: &EntityState,
+    sources: &[AttrValue],
+    mem: &mut PanelMemory,
+    out: &mut Vec<Command>,
+) {
+    use crate::ds::surfaces::Popover;
+    use crate::ds::widgets::{MenuItem, Select};
+    let current = text(state, "source").unwrap_or("–");
+    let r = Select::new(current).open(mem.source_menu).show(ui);
+    if r.clicked() {
+        mem.source_menu = !mem.source_menu;
+    }
+    let mut pick = None;
+    Popover::new(("media-source", id.id.as_str()), r.rect)
+        .width(r.rect.width())
+        .show(ui.ctx(), &mut mem.source_menu, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for s in sources {
+                let AttrValue::Str(s) = s else { continue };
+                if MenuItem::new(s)
+                    .selected(&**s == current)
+                    .show(ui)
+                    .clicked()
+                {
+                    pick = Some(s.clone());
+                }
+            }
+        });
+    if let Some(s) = pick {
+        mem.source_menu = false;
+        if *s != *current {
+            out.push(call(
+                id,
+                "select_source",
+                vec![("source".into(), AttrValue::Str(s.clone()))],
+                Some(OptimisticPatch {
+                    state: None,
+                    set_attrs: vec![("source".into(), AttrValue::Str(s))],
+                }),
+            ));
+        }
+    }
+}
+
+/// One chip per player that can join; a lit chip is in this player's group.
+fn group_chips(
+    ui: &mut egui::Ui,
+    id: &EntityRef,
+    state: &EntityState,
+    candidates: &[(EntityRef, String)],
+    out: &mut Vec<Command>,
+) {
+    let members = group_of(state);
+    let is_member = |e: &EntityRef| {
+        members
+            .iter()
+            .any(|m| matches!(m, AttrValue::Str(s) if **s == *e.id.as_str()))
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        for (e, name) in candidates {
+            let on = is_member(e);
+            if crate::ds::surfaces::Chip::new(name)
+                .toggle(on)
+                .show(ui)
+                .clicked()
+            {
+                out.push(if on {
+                    unjoin_command(e)
+                } else {
+                    join_command(id, std::slice::from_ref(e))
+                });
+            }
+        }
+    });
 }
