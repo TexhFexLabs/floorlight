@@ -62,6 +62,13 @@ pub enum SettingsAction {
         with_secrets: bool,
     },
     CancelBundle,
+    /// Sign in to HA with username and password (P6.2.1).
+    HaLogin {
+        url: String,
+        username: String,
+        password: String,
+    },
+    HaLoginMfa(String),
     /// Ask the core host for the backup list.
     RefreshBackups,
     /// Restore this backup (confirmed).
@@ -94,6 +101,7 @@ pub struct SettingsView<'a> {
     /// The last theme import's answer (`Ok` or the error text).
     pub theme_result: Option<&'a Result<(), String>>,
     pub backups: Option<&'a [floorlight_protocol::BackupEntry]>,
+    pub ha_login: Option<&'a floorlight_protocol::HaLoginState>,
     pub bundle_preview: Option<&'a floorlight_protocol::BundleDiff>,
     pub bundle_result: Option<&'a (bool, Vec<String>)>,
     /// The session's transport may carry credentials.
@@ -122,6 +130,11 @@ pub struct SettingsPanel {
     import_secrets: bool,
     /// The backup waiting for its restore confirmation.
     confirm_restore: Option<String>,
+    /// The HA login form (P6.2.1); the password is cleared once sent.
+    login_url: String,
+    login_user: String,
+    login_password: String,
+    login_code: String,
 }
 
 impl SettingsPanel {
@@ -218,6 +231,11 @@ impl SettingsPanel {
                     .show(ui, |ui| match self.tab {
                         Tab::Device => self.device_tab(ui, i18n, &v),
                         Tab::HomeAssistant | Tab::Hub => {
+                            if self.tab == Tab::HomeAssistant
+                                && let Some(a) = self.login_form(ui, i18n, &v)
+                            {
+                                action = Some(a);
+                            }
                             if v.hub_settings.is_none() {
                                 ui.label(i18n.t("devices-loading"));
                             } else {
@@ -383,6 +401,11 @@ impl SettingsPanel {
                         }
                     });
                 ui.end_row();
+                if v.info.keyring {
+                    ui.label(i18n.t("settings-keyring"));
+                    ui.checkbox(&mut d.keyring, i18n.t("settings-keyring-hint"));
+                    ui.end_row();
+                }
                 ui.label(i18n.t("settings-osk"));
                 egui::ComboBox::from_id_salt("settings-osk")
                     .selected_text(i18n.t(osk_key(d.osk)))
@@ -460,6 +483,89 @@ impl SettingsPanel {
                 ui.add(egui::TextEdit::singleline(&mut self.night_text).hint_text("22:00-06:00"));
                 ui.end_row();
             });
+    }
+
+    fn login_form(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        v: &SettingsView<'_>,
+    ) -> Option<SettingsAction> {
+        use floorlight_protocol::HaLoginState;
+        let mut action = None;
+        ui.label(egui::RichText::new(i18n.t("ha-login-title")).strong());
+        if !v.secure {
+            ui.weak(i18n.t("ha-login-failed-insecure-transport"));
+            ui.separator();
+            return None;
+        }
+        if self.login_url.is_empty()
+            && let Some(u) = v.hub_settings.and_then(|h| h.ha_url.as_deref())
+        {
+            self.login_url = u.to_owned();
+        }
+        match v.ha_login {
+            Some(HaLoginState::NeedMfa { module }) => {
+                let mut args = crate::FluentArgs::new();
+                args.set("module", module.to_string());
+                ui.label(i18n.t_args("ha-login-mfa", Some(&args)));
+                ui.add(egui::TextEdit::singleline(&mut self.login_code).hint_text("123456"));
+                if ui
+                    .add_enabled(
+                        !self.login_code.trim().is_empty(),
+                        egui::Button::new(i18n.t("ha-login-confirm")),
+                    )
+                    .clicked()
+                {
+                    action = Some(SettingsAction::HaLoginMfa(std::mem::take(
+                        &mut self.login_code,
+                    )));
+                }
+            }
+            state => {
+                egui::Grid::new("ha-login").num_columns(2).show(ui, |ui| {
+                    ui.label(i18n.t("hub-settings-ha-url"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.login_url)
+                            .hint_text("ws://homeassistant.local:8123/api/websocket"),
+                    );
+                    ui.end_row();
+                    ui.label(i18n.t("ha-login-user"));
+                    ui.text_edit_singleline(&mut self.login_user);
+                    ui.end_row();
+                    ui.label(i18n.t("ha-login-password"));
+                    ui.add(egui::TextEdit::singleline(&mut self.login_password).password(true));
+                    ui.end_row();
+                });
+                let ready = !self.login_url.trim().is_empty()
+                    && !self.login_user.trim().is_empty()
+                    && !self.login_password.is_empty();
+                if ui
+                    .add_enabled(ready, egui::Button::new(i18n.t("ha-login-sign-in")))
+                    .clicked()
+                {
+                    action = Some(SettingsAction::HaLogin {
+                        url: self.login_url.trim().to_owned(),
+                        username: self.login_user.trim().to_owned(),
+                        password: std::mem::take(&mut self.login_password),
+                    });
+                }
+                match state {
+                    Some(HaLoginState::Done) => {
+                        ui.label(i18n.t("ha-login-done"));
+                    }
+                    Some(HaLoginState::Failed { code }) => {
+                        let key = format!("ha-login-failed-{code}");
+                        let text = i18n.t(&key).into_owned();
+                        ui.colored_label(ui.visuals().error_fg_color, text);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        ui.weak(i18n.t("ha-login-or-token"));
+        ui.separator();
+        action
     }
 
     fn backups_tab(

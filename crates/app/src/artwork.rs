@@ -94,6 +94,12 @@ pub fn http_base(ws_url: &str) -> Option<String> {
 }
 
 fn agent(ca_pem: Option<&[u8]>) -> ureq::Agent {
+    http_agent(ca_pem, true)
+}
+
+/// A rustls agent for HA's origin: platform roots or `ca_pem`, never a redirect.
+/// `status_as_error: false` hands 4xx answers to the caller (the login flow, P6.2.1).
+pub(crate) fn http_agent(ca_pem: Option<&[u8]>, status_as_error: bool) -> ureq::Agent {
     use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
     let roots = match ca_pem {
         Some(pem) => {
@@ -115,7 +121,7 @@ fn agent(ca_pem: Option<&[u8]>) -> ureq::Agent {
     ureq::Agent::config_builder()
         .tls_config(tls)
         .timeout_global(Some(FETCH_TIMEOUT))
-        .http_status_as_error(true)
+        .http_status_as_error(status_as_error)
         // a redirect could leave the HA origin with the token: never follow one
         .max_redirects(0)
         .build()

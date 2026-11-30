@@ -243,3 +243,17 @@ New in `Cargo.lock`: `solar-positioning` only (no transitive dependencies with t
 The plan named `spa::time_dependent` and `spa::solar_position`; that module is private in 0.8.0, so `SolarPositions::new().at_from_julian(..)` is used, which runs the same SPA steps.
 
 Rejected: a hand-written SPA (hundreds of periodic-term coefficients, easy to get subtly wrong), the simpler Grena3 model of the same crate (no elevation input, valid 2010–2110 only).
+
+## Addendum 16 (2026-11-30, P6.2.2) [C]
+Decided by Claude on the owner's delegation (phase 6 plan, D8). SPEC §14 names `keyring` 4 for the optional system keyring.
+
+| Crate | Used by | Why | Version and features |
+|---|---|---|---|
+| `keyring-core` 1 (pinned `=1.1.0`) | `floorlight-app`, feature `keyring` | the keyring ecosystem's entry API (`Entry`, `set_default_store`) | `default-features = false` |
+| `apple-native-keyring-store` 1 (pinned `=1.0.3`) | `floorlight-app`, feature `keyring`, macOS only | the macOS Keychain store | `default-features = false`, `keychain` |
+
+New in `Cargo.lock`: these two crates only. MIT OR Apache-2.0.
+
+Deviation from SPEC §14: not the `keyring` 4 umbrella crate. Its own docs tell applications to link `keyring-core` and the stores they need, and its `v1` feature pulls the Linux store `zbus-secret-service-keyring-store` 1.0.1, which depends on zbus 5 crates that RustSec marks unmaintained (RUSTSEC-2026-0370, -0371, -0372; merged into zbus 6) — `cargo deny` fails on them. Linux therefore keeps the 0600 `credentials.toml` (the documented fallback) until a Secret Service store on zbus 6 exists; then it is added here with its own addendum.
+
+Rejected: `dbus-secret-service-keyring-store` (vendored libdbus C build, harder cross builds for aarch64), `linux-keyutils-keyring-store` (kernel keyring, not persistent across reboots).

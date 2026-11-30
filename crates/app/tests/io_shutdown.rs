@@ -34,6 +34,7 @@ fn the_save_on_close_lands_while_ha_hangs() {
             ha_url,
             token: Token::new("t"),
             ca_file: None,
+            refresh: None,
         },
         IoParts {
             local: Some(server),

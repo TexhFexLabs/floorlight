@@ -117,6 +117,8 @@ pub struct AppState {
     bundle_download: Option<(String, Vec<u8>)>,
     /// The house's backups (P6.1.3).
     backups: Option<Vec<floorlight_protocol::BackupEntry>>,
+    /// The HA login's state (P6.2.1).
+    ha_login: Option<floorlight_protocol::HaLoginState>,
     bundle_preview: Option<floorlight_protocol::BundleDiff>,
     bundle_result: Option<(bool, Vec<String>)>,
     /// The hub's paired devices and the last pairing code (admin, P3.1.2).
@@ -303,6 +305,7 @@ impl AppState {
             theme_imported: None,
             bundle_download: None,
             backups: None,
+            ha_login: None,
             bundle_preview: None,
             bundle_result: None,
             devices: None,
@@ -450,6 +453,16 @@ impl AppState {
         &[floorlight_protocol::EntityInfo],
     )> {
         self.entities.as_ref().map(|(s, l)| (*s, l.as_slice()))
+    }
+
+    /// The HA login's last state (P6.2.1).
+    pub fn ha_login(&self) -> Option<&floorlight_protocol::HaLoginState> {
+        self.ha_login.as_ref()
+    }
+
+    /// A new login starts: forget the old answer.
+    pub fn clear_ha_login(&mut self) {
+        self.ha_login = None;
     }
 
     /// The house's backups, once the core host listed them (P6.1.3).
@@ -963,6 +976,11 @@ impl AppState {
                 }
                 ServerMsg::HubSettings(s) => {
                     self.hub_settings = Some(s);
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::HaLoginState(st) => {
+                    self.ha_login = Some(st);
                     changed = true;
                     continue;
                 }

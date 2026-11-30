@@ -196,6 +196,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   credentials only on request over a secure connection; the CLI uses the same code
   (P6.1.2). Daily house backups for 14 days, a 50 MiB cap and restore from the app (P6.1.3).
 
+- Phase 6, authentication (WP6.2): sign in to Home Assistant with username, password and
+  MFA from the settings, no browser needed; access and refresh token are stored 0600 and
+  the access token renews itself; a revoked login asks to sign in again (P6.2.1).
+  Optional `keyring` feature: the HA secrets in the macOS Keychain, falling back to the file
+  (P6.2.2).
+
 ### Fixed
 
 - The F3 HUD, the heatmap legend and the floor switcher no longer overlap: screen chrome

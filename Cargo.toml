@@ -79,6 +79,11 @@ earcut = { version = "0.4.12", default-features = false }
 
 # Import (ADR 0031 addendum 7)
 zip = { version = "=9.9.0", default-features = false }
+# System keyring (P6.2.2, ADR 0031 addendum 16): the macOS Keychain store of the keyring
+# ecosystem (Linux keeps the 0600 file until a Secret Service store without unmaintained
+# zbus 5 crates exists).
+keyring-core = { version = "=1.1.0", default-features = false }
+apple-native-keyring-store = { version = "=1.0.3", default-features = false }
 roxmltree = { version = "=0.21.2", default-features = false }
 
 # Web asset compression (ADR 0031 addendum 12; already in the tree through zip)

@@ -31,3 +31,10 @@ The owner wants both a long-lived access token and a login (Round 2: "login (OAu
 ## Consequences
 - Credentials are stored in `credentials.toml` (0600) or the optional keyring (see 0026).
 - Markers: the wish for both methods is [U]; the native `/auth/login_flow` method and its phasing are [C], as in SPEC §9.
+
+## Addendum 1 (2026-11-30, P6.2.1) [C]
+Implemented as planned: `floorlight_ha::login` (sans-io) builds `/auth/login_flow` (handler `homeassistant`, username, password, the MFA step) and `/auth/token` (code exchange, refresh); `app::ha_auth` runs them over `ureq` on a blocking worker of the I/O thread.
+- Client id and redirect URI: `https://github.com/TexhFexLabs/floorlight` (HA shows it in the user's refresh token list).
+- `credentials.toml` `[home_assistant]` keeps `token` (a long-lived token, or the login's last access token) and `refresh_token` (login only); storing a long-lived token removes the refresh token.
+- The access token is renewed 120 s before it expires (at half its life for short-lived tokens); the WS session stays up, the new token is used for the next connect and for artwork. HA unreachable: retried every 30 s. A revoked refresh token is not retried; every session gets `HaLoginState::Failed { code: "expired" }` and the settings ask to sign in again.
+- Signing in is allowed for admin sessions over a secure transport only, like `SetHaCredentials` (ADR 0009).

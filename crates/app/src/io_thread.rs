@@ -39,6 +39,28 @@ const HA_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 /// hub and the UI meanwhile (review M1).
 type Connecting = tokio::task::JoinHandle<Result<HaSocket, TransportError>>;
 
+/// A failed token renewal (HA unreachable) is tried again after this long.
+const REFRESH_RETRY_MS: u64 = 30_000;
+
+/// Results of the blocking login and refresh calls (P6.2.1).
+enum AuthEvent {
+    Refreshed(Result<floorlight_ha::login::Tokens, floorlight_ha::login::LoginError>),
+    Login(Result<crate::ha_auth::LoginProgress, floorlight_ha::login::LoginError>),
+}
+
+/// The renewal of a login's access token.
+struct RefreshState {
+    refresh: Token,
+    /// When the current access token was issued (the loop's monotonic ms).
+    issued_ms: u64,
+    /// 0: unknown (renew at once).
+    expires_in_s: u64,
+    inflight: bool,
+    retry_at_ms: Option<u64>,
+    /// Revoked: wait for a new login.
+    dead: bool,
+}
+
 /// What the I/O thread connects to.
 #[derive(Debug, Clone)]
 pub struct IoConfig {
@@ -48,6 +70,9 @@ pub struct IoConfig {
     pub token: Token,
     /// Extra PEM CA certificates trusted for `wss://` (on top of the platform roots).
     pub ca_file: Option<PathBuf>,
+    /// A login's refresh token (P6.2.1): `token` is then a short-lived access token that
+    /// is renewed in the background.
+    pub refresh: Option<Token>,
 }
 
 impl IoConfig {
@@ -57,6 +82,7 @@ impl IoConfig {
             ha_url: String::new(),
             token: Token::new(""),
             ca_file: None,
+            refresh: None,
         }
     }
 }
@@ -284,6 +310,13 @@ struct Io {
     artwork: crate::artwork::Artwork,
     art_tx: tokio::sync::mpsc::UnboundedSender<(u64, Result<crate::artwork::Rgba256, String>)>,
     art_rx: tokio::sync::mpsc::UnboundedReceiver<(u64, Result<crate::artwork::Rgba256, String>)>,
+    /// The HA login flow and token refresh (P6.2.1): results of the blocking HTTP calls.
+    auth_tx: tokio::sync::mpsc::UnboundedSender<AuthEvent>,
+    auth_rx: tokio::sync::mpsc::UnboundedReceiver<AuthEvent>,
+    refresh: Option<RefreshState>,
+    /// A login in progress: the asking session, the HA URL and, while HA waits for the MFA
+    /// code, its flow.
+    login: Option<(SessionId, String, Option<crate::ha_auth::LoginSession>)>,
 }
 
 impl Io {
@@ -306,6 +339,7 @@ impl Io {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos() as u64);
         let (art_tx, art_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (auth_tx, auth_rx) = tokio::sync::mpsc::unbounded_channel();
         let artwork = crate::artwork::Artwork::new(
             &cfg.ha_url,
             cfg.token.clone(),
@@ -322,6 +356,18 @@ impl Io {
             artwork,
             art_tx,
             art_rx,
+            auth_tx,
+            auth_rx,
+            // due at once: the stored access token may have expired while we were off
+            refresh: cfg.refresh.clone().map(|r| RefreshState {
+                refresh: r,
+                issued_ms: 0,
+                expires_in_s: 0,
+                inflight: false,
+                retry_at_ms: None,
+                dead: false,
+            }),
+            login: None,
             url: cfg.ha_url,
             tls,
             wake,
@@ -403,6 +449,187 @@ impl Io {
     /// Loads the built-in and user themes (`<config>/themes/*.toml` next to `hub.toml`)
     /// and sends the spec for the current hub settings to every session (P5.3.1). A
     /// broken theme only logs a warning.
+    /// The access token is due: renew it off the loop (P6.2.1).
+    fn refresh_tick(&mut self, now_ms: u64) {
+        let Some(r) = self.refresh.as_mut() else {
+            return;
+        };
+        if r.inflight || r.dead || self.url.is_empty() {
+            return;
+        }
+        if r.retry_at_ms.is_some_and(|t| now_ms < t) {
+            return;
+        }
+        if r.retry_at_ms.is_none()
+            && r.expires_in_s > 0
+            && !floorlight_ha::login::refresh_due(r.issued_ms, r.expires_in_s, now_ms)
+        {
+            return;
+        }
+        let Some(base) = crate::artwork::http_base(&self.url) else {
+            return;
+        };
+        r.inflight = true;
+        let (token, tx, ca) = (r.refresh.clone(), self.auth_tx.clone(), self.ca_pem.clone());
+        tokio::task::spawn_blocking(move || {
+            let agent = crate::ha_auth::agent(ca.as_deref());
+            let _ = tx.send(AuthEvent::Refreshed(crate::ha_auth::refresh(
+                &agent, &base, &token,
+            )));
+        });
+    }
+
+    fn start_login(&mut self, s: SessionId, url: &str, user: &str, password: String) {
+        let fail = |io: &mut Self, code: &str| {
+            let msg = ServerMsg::HaLoginState(floorlight_protocol::HaLoginState::Failed {
+                code: code.into(),
+            });
+            io.fanout.send_to(s, msg, &io.core);
+        };
+        if !self.secrets_allowed(s) {
+            return fail(self, "insecure-transport");
+        }
+        if self.login.is_some() {
+            return fail(self, "busy");
+        }
+        let url = url.trim().to_owned();
+        let Some(base) = crate::args::validate_ha_url(&url)
+            .ok()
+            .and_then(|()| crate::artwork::http_base(&url))
+        else {
+            return fail(self, "invalid-url");
+        };
+        self.login = Some((s, url, None));
+        let (tx, ca, user) = (self.auth_tx.clone(), self.ca_pem.clone(), user.to_owned());
+        tokio::task::spawn_blocking(move || {
+            let agent = crate::ha_auth::agent(ca.as_deref());
+            let r = crate::ha_auth::login(&agent, &base, &user, &password);
+            let _ = tx.send(AuthEvent::Login(r));
+        });
+    }
+
+    fn login_mfa(&mut self, s: SessionId, code: String) {
+        let Some((owner, url, Some(flow))) = self.login.take() else {
+            let msg = ServerMsg::HaLoginState(floorlight_protocol::HaLoginState::Failed {
+                code: "no-login".into(),
+            });
+            return self.fanout.send_to(s, msg, &self.core);
+        };
+        self.login = Some((owner, url, None));
+        let (tx, ca) = (self.auth_tx.clone(), self.ca_pem.clone());
+        tokio::task::spawn_blocking(move || {
+            let agent = crate::ha_auth::agent(ca.as_deref());
+            let _ = tx.send(AuthEvent::Login(crate::ha_auth::mfa(&agent, flow, &code)));
+        });
+    }
+
+    fn on_auth(&mut self, ev: AuthEvent) {
+        use floorlight_ha::login::LoginError;
+        use floorlight_protocol::HaLoginState;
+        let now_ms = self.now_ms();
+        match ev {
+            AuthEvent::Refreshed(r) => {
+                let Some(st) = self.refresh.as_mut() else {
+                    return;
+                };
+                st.inflight = false;
+                match r {
+                    Ok(t) => {
+                        st.issued_ms = now_ms;
+                        st.expires_in_s = t.expires_in_s;
+                        st.retry_at_ms = None;
+                        tracing::info!(expires_in_s = t.expires_in_s, "HA access token renewed");
+                        self.token = t.access.clone();
+                        self.ha.set_token(t.access.clone());
+                        if let Some(f) = &self.settings
+                            && let Some(rt) = &self.refresh
+                            && let Err(e) = crate::credentials::save_ha_login(
+                                &f.credentials,
+                                t.access.expose(),
+                                rt.refresh.expose(),
+                            )
+                        {
+                            tracing::warn!(error = %e, "cannot store the renewed HA token");
+                        }
+                        self.reset_artwork();
+                        // a stale token was refused at start: connect with the new one
+                        if self.core.connection()
+                            == floorlight_protocol::ConnectionState::AuthFailed
+                        {
+                            let url = self.url.clone();
+                            self.restart_ha(url);
+                        }
+                    }
+                    Err(LoginError::InvalidAuth) => {
+                        st.dead = true;
+                        tracing::error!(
+                            "the HA refresh token was revoked; sign in again in the settings"
+                        );
+                        let msg = ServerMsg::HaLoginState(HaLoginState::Failed {
+                            code: "expired".into(),
+                        });
+                        self.fanout.broadcast(msg, &self.core);
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = ?e, "cannot renew the HA token; retrying");
+                        st.retry_at_ms = Some(now_ms + REFRESH_RETRY_MS);
+                    }
+                }
+            }
+            AuthEvent::Login(r) => {
+                let Some((s, url, _)) = self.login.take() else {
+                    return;
+                };
+                let reply = match r {
+                    Ok(crate::ha_auth::LoginProgress::NeedMfa { session, module }) => {
+                        self.login = Some((s, url, Some(session)));
+                        HaLoginState::NeedMfa {
+                            module: module.into(),
+                        }
+                    }
+                    Ok(crate::ha_auth::LoginProgress::Done(t)) => {
+                        match self.store_login(&url, &t) {
+                            Ok(()) => {
+                                self.token = t.access.clone();
+                                self.refresh = t.refresh.clone().map(|r| RefreshState {
+                                    refresh: r,
+                                    issued_ms: now_ms,
+                                    expires_in_s: t.expires_in_s,
+                                    inflight: false,
+                                    retry_at_ms: None,
+                                    dead: false,
+                                });
+                                self.restart_ha(url);
+                                HaLoginState::Done
+                            }
+                            Err(e) => {
+                                tracing::error!(error = %e, "cannot store the HA login");
+                                HaLoginState::Failed {
+                                    code: "write-failed".into(),
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => HaLoginState::Failed {
+                        code: e.code().into(),
+                    },
+                };
+                self.fanout
+                    .send_to(s, ServerMsg::HaLoginState(reply), &self.core);
+            }
+        }
+    }
+
+    /// Writes the login's tokens (0600) and the HA URL (`hub.toml`).
+    fn store_login(&mut self, url: &str, t: &floorlight_ha::login::Tokens) -> Result<(), String> {
+        let files = self.settings.as_mut().ok_or("no config directory")?;
+        let refresh = t.refresh.as_ref().ok_or("HA sent no refresh token")?;
+        crate::credentials::save_ha_login(&files.credentials, t.access.expose(), refresh.expose())
+            .map_err(|e| e.to_string())?;
+        files.hub.ha_url = Some(url.into());
+        files.hub.save(&files.hub_toml).map_err(|e| e.to_string())
+    }
+
     /// Restores a house backup (P6.1.3); every session gets the restored house.
     fn restore_backup(&mut self, s: SessionId, name: &str) {
         let Some(h) = self.house.as_mut() else {
@@ -693,6 +920,7 @@ impl Io {
                     self.request_history(now_ms);
                     self.fanout.resync(&self.core);
                     self.sun_tick(unix_ms());
+                    self.refresh_tick(now_ms);
                 }
                 () = sleep_until_opt(reconnect_due) => {
                     self.open_at_ms = None;
@@ -705,6 +933,7 @@ impl Io {
                     self.connecting = None;
                     self.on_connected(r);
                 }
+                Some(ev) = self.auth_rx.recv() => self.on_auth(ev),
                 Some((key, result)) = self.art_rx.recv() => {
                     let now_ms = self.now_ms();
                     for (s, msg) in self.artwork.on_fetched(key, result, now_ms) {
@@ -916,6 +1145,8 @@ impl Io {
         self.fanout.send_to(s, reply, &self.core);
         if ok {
             self.token = Token::new(token.trim());
+            // a long-lived token replaces a login (P6.2.1)
+            self.refresh = None;
             self.restart_ha(url.trim().to_string());
         }
     }
@@ -955,6 +1186,16 @@ impl Io {
             }
             AdminRequest::SetDashboards(d) => return self.set_dashboards(d),
             AdminRequest::ImportTheme { text, .. } => return self.import_theme(s, &text),
+            AdminRequest::HaLogin {
+                url,
+                username,
+                password,
+            } => return self.start_login(s, &url, &username, password.0.into()),
+            AdminRequest::HaLoginMfa(code) => return self.login_mfa(s, code.0.into()),
+            AdminRequest::HaLoginCancel => {
+                self.login = None;
+                return;
+            }
             AdminRequest::ListBackups => {
                 let list = self
                     .house

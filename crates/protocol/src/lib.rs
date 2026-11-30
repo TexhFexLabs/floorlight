@@ -11,7 +11,7 @@ pub use entity::{
 };
 pub use msg::{
     BackupEntry, BackupKind, BundleDiff, ClientMsg, Command, CommandId, CommandOutcome,
-    ConnectionState, DecodeError, DeviceId, DeviceInfo, EntityInfo, HubSettings, ListSource,
-    OptimisticPatch, PROTOCOL_VERSION, PairRequest, PairResponse, Role, SaveOutcome, Secret,
-    SeriesHistory, ServerMsg, SunState, artwork_key, decode, encode,
+    ConnectionState, DecodeError, DeviceId, DeviceInfo, EntityInfo, HaLoginState, HubSettings,
+    ListSource, OptimisticPatch, PROTOCOL_VERSION, PairRequest, PairResponse, Role, SaveOutcome,
+    Secret, SeriesHistory, ServerMsg, SunState, artwork_key, decode, encode,
 };

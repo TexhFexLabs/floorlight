@@ -259,6 +259,7 @@ fn fetch_does_not_block_the_loop() {
             ha_url: mock.url.clone(),
             token: Token::new("mock-token"),
             ca_file: None,
+            refresh: None,
         },
         server,
         wake,

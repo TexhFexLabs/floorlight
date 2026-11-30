@@ -189,7 +189,10 @@ impl Core {
             | ClientMsg::ExportBundle { .. }
             | ClientMsg::ImportBundle { .. }
             | ClientMsg::ListBackups
-            | ClientMsg::RestoreBackup { .. } => {
+            | ClientMsg::RestoreBackup { .. }
+            | ClientMsg::HaLogin { .. }
+            | ClientMsg::HaLoginMfa { .. }
+            | ClientMsg::HaLoginCancel => {
                 // device management is the hub's job (`floorlight_hub::fanout`)
                 tracing::debug!("device message reached the core; ignored");
                 None

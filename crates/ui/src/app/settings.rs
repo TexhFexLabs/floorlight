@@ -61,6 +61,8 @@ pub struct ProcessInfo {
     pub restart_supported: bool,
     /// The language the system locale picks (shown for "System").
     pub system_language: &'static str,
+    /// The build can keep secrets in a system keyring (P6.2.2).
+    pub keyring: bool,
 }
 
 impl Default for ProcessInfo {
@@ -71,6 +73,7 @@ impl Default for ProcessInfo {
             version: env!("CARGO_PKG_VERSION"),
             restart_supported: false,
             system_language: "en",
+            keyring: false,
         }
     }
 }
@@ -213,6 +216,8 @@ pub struct DeviceSettings {
     /// The hub to connect to as a client (native).
     pub startup_hub: Option<String>,
     pub osk: OskMode,
+    /// Keep HA secrets in the system keyring (P6.2.2).
+    pub keyring: bool,
 }
 
 impl DeviceSettings {

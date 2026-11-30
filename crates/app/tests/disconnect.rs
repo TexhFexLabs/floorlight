@@ -46,6 +46,7 @@ impl Rig {
                 ha_url: mock.url.clone(),
                 token: Token::new("mock-token"),
                 ca_file: None,
+                refresh: None,
             },
             server,
             wake,

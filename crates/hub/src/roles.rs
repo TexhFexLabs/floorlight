@@ -27,7 +27,10 @@ pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
         | ClientMsg::ExportBundle { .. }
         | ClientMsg::ImportBundle { .. }
         | ClientMsg::ListBackups
-        | ClientMsg::RestoreBackup { .. } => role == Role::Admin,
+        | ClientMsg::RestoreBackup { .. }
+        | ClientMsg::HaLogin { .. }
+        | ClientMsg::HaLoginMfa { .. }
+        | ClientMsg::HaLoginCancel => role == Role::Admin,
     }
 }
 
@@ -53,6 +56,9 @@ pub fn request_name(msg: &ClientMsg) -> &'static str {
         ClientMsg::ImportBundle { .. } => "import-bundle",
         ClientMsg::ListBackups => "list-backups",
         ClientMsg::RestoreBackup { .. } => "restore-backup",
+        ClientMsg::HaLogin { .. } => "ha-login",
+        ClientMsg::HaLoginMfa { .. } => "ha-login-mfa",
+        ClientMsg::HaLoginCancel => "ha-login-cancel",
     }
 }
 

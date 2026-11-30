@@ -1019,6 +1019,21 @@ impl Shell {
                 self.state.clear_bundle();
                 self.request_redraw();
             }
+            Some(SettingsAction::HaLogin {
+                url,
+                username,
+                password,
+            }) => {
+                self.state.clear_ha_login();
+                self.send(ClientMsg::HaLogin {
+                    url: url.into(),
+                    username: username.into(),
+                    password: floorlight_protocol::Secret(password.into()),
+                });
+            }
+            Some(SettingsAction::HaLoginMfa(code)) => self.send(ClientMsg::HaLoginMfa {
+                code: floorlight_protocol::Secret(code.into()),
+            }),
             Some(SettingsAction::RefreshBackups) => self.send(ClientMsg::ListBackups),
             Some(SettingsAction::RestoreBackup(name)) => {
                 // an open editor with unsaved edits keeps them; the restore arrives as a
@@ -2556,6 +2571,7 @@ fn build_ui(
                 pair_code: app.pair_code(),
                 theme_result: app.theme_imported(),
                 backups: app.backups(),
+                ha_login: app.ha_login(),
                 bundle_preview: app.bundle_preview(),
                 bundle_result: app.bundle_result(),
                 secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),

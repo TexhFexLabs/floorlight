@@ -157,6 +157,7 @@ fn spawn(
             ha_url,
             token: Token::new(ha_token),
             ca_file: None,
+            refresh: None,
         },
         IoParts {
             local: server,

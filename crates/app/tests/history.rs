@@ -96,6 +96,7 @@ fn rig(name: &str, faults: Faults) -> Rig {
             ha_url: mock.url.clone(),
             token: Token::new("mock-token"),
             ca_file: None,
+            refresh: None,
         },
         IoParts {
             local: Some(server),
