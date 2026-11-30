@@ -520,7 +520,7 @@ fn pick_file(
     input.set_type("file");
     let (accept, max) = match purpose {
         FilePurpose::Theme => (".toml", 64 * 1024),
-        FilePurpose::Bundle => (".floorlight", 256 << 20),
+        FilePurpose::Bundle => (".floorlight", floorlight_protocol::MAX_UPLOAD_BYTES),
     };
     input.set_accept(accept);
     let reader = input.clone();
@@ -528,11 +528,18 @@ fn pick_file(
         let Some(file) = reader.files().and_then(|l| l.get(0)) else {
             return;
         };
+        let name = file.name();
         if file.size() > max as f64 {
-            console_error("the picked file is too large");
+            // the shell shows why (phase 6 review I1)
+            *slot.borrow_mut() = Some(PickedFile {
+                purpose,
+                name,
+                bytes: Vec::new(),
+                too_large: true,
+            });
+            let _ = proxy.send_event(WebEvent::FilePicked);
             return;
         }
-        let name = file.name();
         let slot = slot.clone();
         let proxy = proxy.clone();
         wasm_bindgen_futures::spawn_local(async move {
@@ -543,6 +550,7 @@ fn pick_file(
                         purpose,
                         name,
                         bytes,
+                        too_large: false,
                     });
                     let _ = proxy.send_event(WebEvent::FilePicked);
                 }
@@ -550,9 +558,8 @@ fn pick_file(
             }
         });
     });
-    input.set_onchange(Some(on_change.as_ref().unchecked_ref()));
-    // the input lives as long as the page; one closure per pick is small
-    on_change.forget();
+    // the input lives as long as the page; the closure goes with it (review M9)
+    input.set_onchange(Some(&on_change.into_js_value().unchecked_into()));
     input.click();
     Ok(())
 }

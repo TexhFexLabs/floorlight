@@ -135,7 +135,9 @@ fn credentials_need_the_tick_on_import() {
     let notes = with(&dst, |t| bundle::apply(&b, false, t, 0)).unwrap();
     assert!(!dst.credentials().exists());
     assert!(
-        notes.iter().any(|n| n.contains("credentials skipped")),
+        notes
+            .iter()
+            .any(|n| &*n.key == "bundle-note-credentials-skipped"),
         "{notes:?}"
     );
 }
@@ -211,7 +213,9 @@ fn cli_import_matches_in_app_apply() {
     })
     .unwrap();
     assert!(
-        report.iter().any(|l| l.contains("house imported")),
+        report
+            .iter()
+            .any(|l| l.to_lowercase().contains("house imported")),
         "{report:?}"
     );
     assert_eq!(read(dst.houses().join("home.ron")), HOUSE.as_bytes());

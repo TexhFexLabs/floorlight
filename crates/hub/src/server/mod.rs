@@ -373,7 +373,12 @@ fn decode_frame(bytes: &[u8]) -> Option<ClientMsg> {
             return None;
         }
     };
-    if bytes.len() > MAX_FRAME_BYTES && !matches!(msg, ClientMsg::SaveHouse { .. }) {
+    // the house save and bundle uploads may use the whole message limit
+    let large_ok = matches!(
+        msg,
+        ClientMsg::SaveHouse { .. } | ClientMsg::ImportBundle { .. }
+    );
+    if bytes.len() > MAX_FRAME_BYTES && !large_ok {
         tracing::info!(
             bytes = bytes.len(),
             "oversized client frame; closing the session"
@@ -513,5 +518,25 @@ mod tests {
             Some(ClientMsg::SaveHouse { .. })
         ));
         assert_eq!(decode_frame(&[0xff, 0xff]), None);
+    }
+
+    #[test]
+    fn a_two_mib_bundle_import_keeps_the_session() {
+        let bundle = encode(&ClientMsg::ImportBundle {
+            bytes: vec![7u8; 2 << 20],
+            with_secrets: false,
+            apply: false,
+        });
+        assert!(matches!(
+            decode_frame(&bundle),
+            Some(ClientMsg::ImportBundle { .. })
+        ));
+        // the upload limit leaves room for the frame's own bytes
+        let max = encode(&ClientMsg::ImportBundle {
+            bytes: vec![7u8; floorlight_protocol::MAX_UPLOAD_BYTES],
+            with_secrets: true,
+            apply: true,
+        });
+        assert!(max.len() <= MAX_SAVE_BYTES);
     }
 }

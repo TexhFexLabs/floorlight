@@ -21,7 +21,7 @@ use floorlight_hub::registry::Registry;
 use crate::hub_cli::unix_ms;
 use floorlight_core::sun::SUN_TICK_MS;
 use floorlight_hub::server::{self, HubEvent, ServerConfig, WebSwitch};
-use floorlight_protocol::{HubSettings, Role, SaveOutcome, ServerMsg, SourceId};
+use floorlight_protocol::{HubSettings, Notice, Role, SaveOutcome, ServerMsg, SourceId};
 
 use crate::config::HubConfig;
 
@@ -641,7 +641,12 @@ impl Io {
                 self.fanout.house_replaced(rev, &doc, &self.core);
                 self.rebind_history();
             }
-            Err(e) => tracing::warn!(error = %e, "restore refused"),
+            Err(e) => {
+                tracing::warn!(error = %e, "restore refused");
+                let n = floorlight_protocol::Notice::new("backup-restore-failed");
+                self.fanout
+                    .send_to(s, ServerMsg::RestoreFailed(n), &self.core);
+            }
         }
         let list = self
             .house
@@ -697,15 +702,18 @@ impl Io {
                         .into(),
                         bytes,
                     },
-                    Err(e) => ServerMsg::BundleApplied {
-                        ok: false,
-                        notes: vec![e.into()],
-                    },
+                    Err(e) => {
+                        tracing::warn!(error = %e, "bundle export failed");
+                        ServerMsg::BundleApplied {
+                            ok: false,
+                            notes: vec![Notice::new("bundle-error-export")],
+                        }
+                    }
                 }
             }
             None => ServerMsg::BundleApplied {
                 ok: false,
-                notes: vec!["this core host has no config directory".into()],
+                notes: vec![Notice::new("bundle-error-no-config")],
             },
         };
         self.fanout.send_to(s, reply, &self.core);
@@ -714,13 +722,16 @@ impl Io {
     fn import_bundle(&mut self, s: SessionId, bytes: &[u8], with_secrets: bool, apply: bool) {
         let secrets_ok = self.secrets_allowed(s);
         let reply = match (crate::bundle::read(bytes), self.bundle_paths()) {
-            (Err(e), _) => ServerMsg::BundleApplied {
-                ok: false,
-                notes: vec![e.to_string().into()],
-            },
+            (Err(e), _) => {
+                tracing::info!(error = %e, "bundle refused");
+                ServerMsg::BundleApplied {
+                    ok: false,
+                    notes: vec![e.notice()],
+                }
+            }
             (Ok(_), None) => ServerMsg::BundleApplied {
                 ok: false,
-                notes: vec!["this core host has no config directory".into()],
+                notes: vec![Notice::new("bundle-error-no-config")],
             },
             (Ok(b), Some((h, c, d, cr, ht))) => {
                 let to = crate::import::ImportTargets {
@@ -733,9 +744,9 @@ impl Io {
                 if !apply {
                     ServerMsg::BundlePreview(crate::bundle::diff(&b, &to))
                 } else {
-                    let mut notes: Vec<Box<str>> = Vec::new();
+                    let mut notes = Vec::new();
                     if with_secrets && !secrets_ok {
-                        notes.push("credentials dropped: this connection is not secure".into());
+                        notes.push(Notice::new("bundle-note-credentials-insecure"));
                     }
                     match crate::bundle::apply(
                         &b,
@@ -744,13 +755,16 @@ impl Io {
                         unix_ms() / 1000,
                     ) {
                         Ok(n) => {
-                            notes.extend(n.into_iter().map(Into::into));
-                            notes.push("restart floorlight to use the imported settings".into());
+                            notes.extend(n);
                             self.load_themes();
+                            if self.reload_after_bundle() {
+                                notes.push(Notice::new("bundle-note-reloaded"));
+                            }
+                            notes.push(Notice::new("bundle-note-restart"));
                             ServerMsg::BundleApplied { ok: true, notes }
                         }
                         Err(e) => {
-                            notes.push(e.into());
+                            notes.push(e);
                             ServerMsg::BundleApplied { ok: false, notes }
                         }
                     }
@@ -758,6 +772,43 @@ impl Io {
             }
         };
         self.fanout.send_to(s, reply, &self.core);
+    }
+
+    /// After a bundle was applied (phase 6 review I3): the imported `hub.toml` and
+    /// credentials replace the ones in memory, and Home Assistant reconnects with them, so
+    /// a later settings save or token refresh cannot write the old ones back. Settings
+    /// read only at start (port, TLS, folders) still need the restart. Returns whether it
+    /// reloaded.
+    fn reload_after_bundle(&mut self) -> bool {
+        let Some(files) = self.settings.as_mut() else {
+            return false;
+        };
+        match crate::config::HubConfig::load(&files.hub_toml) {
+            Ok(hub) => files.hub = hub,
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot reload the imported hub.toml");
+                return false;
+            }
+        }
+        let url = files.hub.ha_url.clone().unwrap_or_default();
+        match crate::credentials::load_credentials(&files.credentials) {
+            Ok(c) => {
+                self.token = c.ha_token;
+                self.refresh = c.ha_refresh.map(|r| RefreshState {
+                    refresh: r,
+                    issued_ms: 0,
+                    expires_in_s: 0,
+                    inflight: false,
+                    retry_at_ms: None,
+                    dead: false,
+                });
+            }
+            Err(e) => tracing::info!(error = %e, "no credentials after the bundle import"),
+        }
+        // a running login belongs to the old setup
+        self.login = None;
+        self.restart_ha(url);
+        true
     }
 
     /// A theme file from the settings (P6.1.1): stored next to `hub.toml`, then every
@@ -770,7 +821,7 @@ impl Io {
             .map(|d| d.join("themes"));
         let result = match dir {
             Some(d) => crate::themes::import_theme(&d, text),
-            None => Err("this core host has no config directory".into()),
+            None => Err(crate::themes::ThemeImportError::NoConfig),
         };
         let reply = match result {
             Ok(path) => {
@@ -782,10 +833,10 @@ impl Io {
                 }
             }
             Err(e) => {
-                tracing::warn!(error = %e, "theme import refused");
+                tracing::warn!(error = ?e, "theme import refused");
                 ServerMsg::ThemeImported {
                     ok: false,
-                    error: Some(e.into()),
+                    error: Some(e.notice()),
                 }
             }
         };

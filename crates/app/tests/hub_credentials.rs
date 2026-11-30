@@ -267,3 +267,62 @@ fn expired_access_is_refreshed_and_revocation_reported() {
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(ha.token_requests().len(), n, "no retry after a revocation");
 }
+
+/// Phase 6 review I3: an applied bundle's hub settings and credentials are in use at
+/// once, so a later settings save or token refresh cannot write the old ones back.
+#[test]
+fn applied_bundle_settings_and_credentials_take_effect() {
+    let first = mock();
+    let second = mock();
+    let hub = start(&first, false);
+    // a setup that points to the second HA
+    let src = std::env::temp_dir().join(format!("fl-bundle-i3-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&src);
+    std::fs::create_dir_all(src.join("houses")).unwrap();
+    let mut cfg = HubConfig::load(&hub.dir.join("hub.toml")).unwrap();
+    cfg.ha_url = Some(second.url.clone());
+    cfg.save(&src.join("hub.toml")).unwrap();
+    floorlight_app::credentials::save_ha_token(&src.join("credentials.toml"), second.token())
+        .unwrap();
+    let to = floorlight_app::import::ImportTargets {
+        houses_dir: &src.join("houses"),
+        config_dir: &src,
+        hub_dir: &src.join("hub"),
+        credentials: &src.join("credentials.toml"),
+        hub_toml: &src.join("hub.toml"),
+    };
+    let bytes = floorlight_app::bundle::export(&to, true, 0).unwrap();
+
+    let mut admin = admin_with(&hub, &[]);
+    admin
+        .send(&ClientMsg::ImportBundle {
+            bytes,
+            with_secrets: true,
+            apply: true,
+        })
+        .unwrap();
+    match admin
+        .recv_until(|m| matches!(m, ServerMsg::BundleApplied { .. }))
+        .unwrap()
+    {
+        ServerMsg::BundleApplied { ok, notes } => assert!(ok, "{notes:?}"),
+        _ => unreachable!(),
+    }
+    wait_for("the core connects to the imported HA", || {
+        second.connection_count() >= 1
+    });
+    // a settings save afterwards keeps the imported HA URL
+    admin.send(&ClientMsg::GetHubSettings).unwrap();
+    let s = settings_of(&mut admin);
+    admin.send(&ClientMsg::SetHubSettings(s)).unwrap();
+    settings_of(&mut admin);
+    let saved = HubConfig::load(&hub.dir.join("hub.toml")).unwrap();
+    assert_eq!(saved.ha_url.as_deref(), Some(second.url.as_str()));
+    assert_eq!(
+        load_credentials(&hub.dir.join("credentials.toml"))
+            .unwrap()
+            .ha_token
+            .expose(),
+        second.token()
+    );
+}

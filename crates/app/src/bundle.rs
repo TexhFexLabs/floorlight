@@ -6,7 +6,7 @@
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
-use floorlight_protocol::BundleDiff;
+use floorlight_protocol::{BundleDiff, Notice};
 
 use crate::import::ImportTargets;
 
@@ -41,6 +41,22 @@ pub enum BundleError {
     PathEscape(String),
     TooLarge(String),
     Invalid(String),
+}
+
+impl BundleError {
+    /// The user's message (phase 6 review I5).
+    pub fn notice(&self) -> Notice {
+        match self {
+            Self::NotZip => Notice::new("bundle-error-not-bundle"),
+            Self::NoManifest => Notice::new("bundle-error-no-manifest"),
+            Self::NewerFormat(v) => Notice::new("bundle-error-newer-format")
+                .arg("format", v)
+                .arg("supported", BUNDLE_FORMAT),
+            Self::PathEscape(p) => Notice::new("bundle-error-unsafe-path").arg("file", p),
+            Self::TooLarge(p) => Notice::new("bundle-error-too-large").arg("file", p),
+            Self::Invalid(_) => Notice::new("bundle-error-invalid"),
+        }
+    }
 }
 
 impl std::fmt::Display for BundleError {
@@ -128,7 +144,10 @@ pub fn export(
         add(&format!("themes/{name}"), &read(&p)?)?;
     }
     if with_secrets && from.credentials.exists() {
-        add("credentials.toml", &read(from.credentials)?)?;
+        // the secrets themselves, also when they live in the keyring (review I4)
+        let creds = crate::credentials::portable_credentials(from.credentials)
+            .map_err(|e| e.to_string())?;
+        add("credentials.toml", &creds)?;
     }
     let cursor = w.finish().map_err(|e| e.to_string())?;
     Ok(cursor.into_inner())
@@ -304,15 +323,28 @@ fn replace_private(
     target: &Path,
     bytes: &[u8],
     unix_s: u64,
-    notes: &mut Vec<String>,
-) -> Result<(), String> {
+    notes: &mut Vec<Notice>,
+) -> Result<(), Notice> {
     if target.exists() {
         let name = target.file_name().unwrap_or_default().to_string_lossy();
         let bak = target.with_file_name(format!("{name}.bak-{unix_s}"));
-        std::fs::copy(target, &bak).map_err(|e| e.to_string())?;
-        notes.push(format!("previous {name} kept as {}", bak.display()));
+        std::fs::copy(target, &bak).map_err(|e| write_failed(&bak, &e))?;
+        tracing::info!(backup = %bak.display(), "bundle import: previous file kept");
+        notes.push(Notice::new("bundle-note-backup").arg("file", &*name));
     }
-    floorlight_hub::store::write_private(target, bytes).map_err(|e| e.to_string())
+    floorlight_hub::store::write_private(target, bytes).map_err(|e| write_failed(target, &e))
+}
+
+/// A write that failed: the path goes to the log, the user gets a generic message.
+fn write_failed(path: &Path, e: &dyn std::fmt::Display) -> Notice {
+    tracing::warn!(path = %path.display(), error = %e, "bundle import: write failed");
+    Notice::new("bundle-error-write")
+}
+
+/// The file name of `p` (never the server's directories).
+fn file_name(p: &Path) -> String {
+    p.file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
 }
 
 /// Writes the bundle into `to`: houses as new files, themes only if absent, both config
@@ -322,22 +354,24 @@ pub fn apply(
     with_secrets: bool,
     to: &ImportTargets<'_>,
     unix_s: u64,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<Notice>, Notice> {
     let mut notes = Vec::new();
     // every document is checked before the first write
     for (p, bytes) in &b.entries {
-        let bad = |what: &str| format!("{}: {what}", p.display());
+        let bad = |what: &dyn std::fmt::Display| {
+            tracing::warn!(file = %p.display(), error = %what, "bundle import: invalid file");
+            Notice::new("bundle-error-invalid-file").arg("file", p.display())
+        };
         match kind(p) {
             Kind::House(_) => {
-                let text = std::str::from_utf8(bytes).map_err(|_| bad("not UTF-8"))?;
-                floorlight_house::model::from_ron_str(text)
-                    .map_err(|e| bad(&format!("not a valid house: {e}")))?;
+                let text = std::str::from_utf8(bytes).map_err(|e| bad(&e))?;
+                floorlight_house::model::from_ron_str(text).map_err(|e| bad(&e))?;
             }
             Kind::Config | Kind::Hub | Kind::Credentials | Kind::Theme(_) => {
                 std::str::from_utf8(bytes)
                     .ok()
                     .and_then(|t| t.parse::<toml::Table>().ok())
-                    .ok_or_else(|| bad("not valid TOML"))?;
+                    .ok_or_else(|| bad(&"not valid TOML"))?;
             }
             Kind::Other => {}
         }
@@ -346,41 +380,39 @@ pub fn apply(
     for (p, bytes) in &b.entries {
         match kind(p) {
             Kind::House(f) => {
-                std::fs::create_dir_all(to.houses_dir).map_err(|e| e.to_string())?;
+                std::fs::create_dir_all(to.houses_dir)
+                    .map_err(|e| write_failed(to.houses_dir, &e))?;
                 let out = crate::import::new_house_path(to.houses_dir, Path::new(f));
-                std::fs::write(&out, bytes).map_err(|e| format!("{}: {e}", out.display()))?;
-                notes.push(format!("house imported to {}", out.display()));
+                std::fs::write(&out, bytes).map_err(|e| write_failed(&out, &e))?;
+                tracing::info!(path = %out.display(), "bundle import: house written");
+                notes.push(Notice::new("bundle-note-house").arg("file", file_name(&out)));
             }
             Kind::Theme(f) => {
                 let out = to.config_dir.join("themes").join(f);
                 if out.exists() {
-                    notes.push(format!("theme {f} exists; kept"));
+                    notes.push(Notice::new("bundle-note-theme-kept").arg("file", f));
                     continue;
                 }
-                std::fs::create_dir_all(to.config_dir.join("themes")).map_err(|e| e.to_string())?;
-                std::fs::write(&out, bytes).map_err(|e| e.to_string())?;
-                notes.push(format!("theme imported to {}", out.display()));
+                let dir = to.config_dir.join("themes");
+                std::fs::create_dir_all(&dir).map_err(|e| write_failed(&dir, &e))?;
+                std::fs::write(&out, bytes).map_err(|e| write_failed(&out, &e))?;
+                notes.push(Notice::new("bundle-note-theme").arg("file", f));
             }
             Kind::Config => config = Some(bytes),
             Kind::Hub => {
                 replace_private(to.hub_toml, bytes, unix_s, &mut notes)?;
-                notes.push("hub settings imported".into());
+                notes.push(Notice::new("bundle-note-hub"));
             }
             Kind::Credentials if with_secrets => {
                 replace_private(to.credentials, bytes, unix_s, &mut notes)?;
-                notes.push(format!(
-                    "credentials imported to {}",
-                    to.credentials.display()
-                ));
+                notes.push(Notice::new("bundle-note-credentials"));
             }
             Kind::Credentials => {
-                notes.push(
-                    "credentials skipped (tick \"include credentials\" to import them)".into(),
-                );
+                notes.push(Notice::new("bundle-note-credentials-skipped"));
             }
             Kind::Other => {
                 if p.as_os_str() != "manifest.toml" {
-                    notes.push(format!("ignored {}", p.display()));
+                    notes.push(Notice::new("bundle-note-ignored").arg("file", p.display()));
                 }
             }
         }
@@ -389,8 +421,9 @@ pub fn apply(
     if let Some(bytes) = config {
         let target = to.config_dir.join("config.toml");
         replace_private(&target, bytes, unix_s, &mut notes)?;
-        crate::config::split_settings(&target, to.hub_toml, unix_s).map_err(|e| e.to_string())?;
-        notes.push("settings imported".into());
+        crate::config::split_settings(&target, to.hub_toml, unix_s)
+            .map_err(|e| write_failed(to.hub_toml, &e))?;
+        notes.push(Notice::new("bundle-note-settings"));
     }
     Ok(notes)
 }

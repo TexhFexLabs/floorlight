@@ -1200,6 +1200,17 @@ impl Shell {
         if let Some(f) = picked
             .as_ref()
             .filter(|f| f.purpose == crate::app::host::FilePurpose::Bundle)
+            && (f.too_large || f.bytes.len() > floorlight_protocol::MAX_UPLOAD_BYTES)
+        {
+            // larger than one hub message: refused here, the session stays (review I1)
+            self.state.bundle_refused(
+                floorlight_protocol::Notice::new("bundle-error-upload-too-large")
+                    .arg("mib", floorlight_protocol::MAX_UPLOAD_BYTES >> 20),
+            );
+            self.request_redraw();
+        } else if let Some(f) = picked
+            .as_ref()
+            .filter(|f| f.purpose == crate::app::host::FilePurpose::Bundle)
         {
             self.pending_bundle = Some(f.bytes.clone());
             self.send(ClientMsg::ImportBundle {
@@ -1211,6 +1222,13 @@ impl Shell {
         if let Some(f) = picked
             && f.purpose == crate::app::host::FilePurpose::Theme
         {
+            if f.too_large {
+                self.state.theme_refused(
+                    floorlight_protocol::Notice::new("theme-error-too-large").arg("kib", 64),
+                );
+                self.request_redraw();
+                return;
+            }
             match String::from_utf8(f.bytes) {
                 Ok(text) => {
                     let msg = ClientMsg::ImportTheme {
@@ -2774,6 +2792,7 @@ fn build_ui(
                 ha_login: app.ha_login(),
                 bundle_preview: app.bundle_preview(),
                 bundle_result: app.bundle_result(),
+                restore_error: app.restore_error(),
                 secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),
                 views: &views,
                 unix_ms,

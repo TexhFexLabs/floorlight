@@ -119,7 +119,11 @@ pub fn import_cli(
             let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
             let b = crate::bundle::read(&bytes).map_err(|e| e.to_string())?;
             let unix_s = crate::hub_cli::unix_ms() / 1000;
+            // the command line speaks English
+            let en = floorlight_ui::i18n::I18n::new("en");
             crate::bundle::apply(&b, with_secrets, to, unix_s)
+                .map(|notes| notes.iter().map(|n| en.notice(n)).collect())
+                .map_err(|n| en.notice(&n))
         }
         _ => {
             let imp = import_file(file).map_err(|e| format!("{}: {e}", file.display()))?;

@@ -274,6 +274,7 @@ impl Host for NativeHost {
                             .file_name()
                             .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
                         bytes,
+                        too_large: false,
                     });
                 }
                 Err(e) => tracing::warn!(error = %e, "cannot read the picked file"),

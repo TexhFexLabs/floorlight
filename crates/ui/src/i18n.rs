@@ -81,6 +81,15 @@ impl I18n {
         }
     }
 
+    /// A server's message (phase 6 review I5): its key with its arguments.
+    pub fn notice(&self, n: &floorlight_protocol::Notice) -> String {
+        let mut args = FluentArgs::new();
+        for (k, v) in &n.args {
+            args.set(k.to_string(), v.to_string());
+        }
+        self.t_args(&n.key, Some(&args)).into_owned()
+    }
+
     /// The message for `key`; the key itself when no language has it.
     pub fn t<'a>(&'a self, key: &'a str) -> Cow<'a, str> {
         self.t_args(key, None)

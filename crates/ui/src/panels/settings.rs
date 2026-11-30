@@ -99,11 +99,12 @@ pub struct SettingsView<'a> {
     pub devices: Option<&'a [DeviceInfo]>,
     pub pair_code: Option<&'a ShownCode>,
     /// The last theme import's answer (`Ok` or the error text).
-    pub theme_result: Option<&'a Result<(), String>>,
+    pub theme_result: Option<&'a Result<(), floorlight_protocol::Notice>>,
     pub backups: Option<&'a [floorlight_protocol::BackupEntry]>,
     pub ha_login: Option<&'a floorlight_protocol::HaLoginState>,
     pub bundle_preview: Option<&'a floorlight_protocol::BundleDiff>,
-    pub bundle_result: Option<&'a (bool, Vec<String>)>,
+    pub bundle_result: Option<&'a (bool, Vec<floorlight_protocol::Notice>)>,
+    pub restore_error: Option<&'a floorlight_protocol::Notice>,
     /// The session's transport may carry credentials.
     pub secure: bool,
     /// The saved views of the house (for the default view).
@@ -261,7 +262,10 @@ impl SettingsPanel {
                                         ui.label(i18n.t("settings-theme-imported"));
                                     }
                                     Some(Err(e)) => {
-                                        ui.colored_label(ui.visuals().error_fg_color, e.as_str());
+                                        ui.colored_label(
+                                            ui.visuals().error_fg_color,
+                                            i18n.notice(e),
+                                        );
                                     }
                                     None => {}
                                 }
@@ -587,6 +591,9 @@ impl SettingsPanel {
     ) -> Option<SettingsAction> {
         let mut action = None;
         ui.weak(i18n.t("backups-hint"));
+        if let Some(e) = v.restore_error {
+            crate::style::error_label(ui, i18n.notice(e));
+        }
         let Some(list) = v.backups else {
             ui.label(i18n.t("devices-loading"));
             return None;
@@ -698,7 +705,7 @@ impl SettingsPanel {
                 ui.visuals().error_fg_color
             };
             for n in notes {
-                ui.colored_label(color, n.as_str());
+                ui.colored_label(color, i18n.notice(n));
             }
         }
         action

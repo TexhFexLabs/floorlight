@@ -124,7 +124,8 @@ impl Replica {
             | ServerMsg::BundlePreview(_)
             | ServerMsg::BundleApplied { .. }
             | ServerMsg::Backups(_)
-            | ServerMsg::HaLoginState(_) => {}
+            | ServerMsg::HaLoginState(_)
+            | ServerMsg::RestoreFailed(_) => {}
             ServerMsg::HubInfo { version } => self.hub_version = Some(version.clone()),
             ServerMsg::HubLink(s) => self.hub_link = Some(*s),
             ServerMsg::HaEvent(e) => {
