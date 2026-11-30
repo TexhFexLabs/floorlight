@@ -367,7 +367,12 @@ pub fn apply(
                 let text = std::str::from_utf8(bytes).map_err(|e| bad(&e))?;
                 floorlight_house::model::from_ron_str(text).map_err(|e| bad(&e))?;
             }
-            Kind::Config | Kind::Hub | Kind::Credentials | Kind::Theme(_) => {
+            // themes as strictly as the in-app import (review M6)
+            Kind::Theme(_) => {
+                let text = std::str::from_utf8(bytes).map_err(|e| bad(&e))?;
+                crate::themes::check_theme(text).map_err(|e| bad(&format!("{e:?}")))?;
+            }
+            Kind::Config | Kind::Hub | Kind::Credentials => {
                 std::str::from_utf8(bytes)
                     .ok()
                     .and_then(|t| t.parse::<toml::Table>().ok())

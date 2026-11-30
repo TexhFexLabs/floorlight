@@ -601,6 +601,15 @@ Root causes found while planning (the executor reproduces each in a test first a
 3. WP6.2 (stacked on WP6.1: the HA tab), WP6.3 (stacked on WP6.1: `KioskSettings`, `OskMode`), WP6.4 (after 6.1–6.3 so their strings are linted), WP6.6 (after 6.4: tokens touch every panel; 6.6.2 needs 5.F.5; 6.6.3 needs only 6.1.1's devices tab).
 4. Phase 6 review (mode B) before WP6.5; WP6.5 last.
 
+## Rulings after the phase 6 review (2026-11-30, owner delegation)
+
+The review (`docs/reviews/phase-6.md`, I7) found plan items marked ☑ without the work or a recorded ruling:
+- **Active house picker (P6.1.1):** moved to P7.6.3. Switching houses at run time touches the house host, the history binding and every client's scene; V1 ships with the house set in `hub.toml` (already an open owner question).
+- **`ListAction::Assign` and one list widget (P6.6.2):** moved to P7.6.4. The editor's entity picker stays separate until the redesign the owner announced, which replaces both widgets anyway.
+- **`--bench idle --kiosk` numbers (P6.3.2):** not measured. The kiosk adds one timer wake-up per transition (home, dim, night start and end); `idle_kiosk_draws_one_frame_per_transition` proves one frame each and none while dimmed. The CPU number comes with the Pi validation (WP7.9).
+- **Allocation test with the kiosk on:** done in the fix round: `alloc_orbit` runs the `IdleMachine` on every frame's input inside the zero-allocation part.
+- **Touch size (P6.6.1):** the plan's "every interactive rect ≥ 44 × 44 at 800×480" was replaced by a 32 px check on the screen-edge buttons. This is a looser acceptance check; it is reported to the owner as a question (keep 32 px until the redesign, or enforce 44 px now) instead of being accepted silently.
+
 ## Self-review notes
 
 - Spec coverage: SPEC §4 phase 6 bullets → 6.1.1 (settings), 6.1.2 (bundle), 6.1.3 (backups), 6.2.1 (login), 6.2.2 (keyring), 6.3.1 (OSK), 6.3.2 (kiosk: cage guide, home 2 min, dim 5 min, night, sysfs + software dim), 6.4.1 (i18n), 6.5.x (report, docs, release). SPEC §10.3 "last 20 plus one daily for 14 days, with a hard size cap" → 6.1.3. SPEC §8.6 per-device split → `DeviceSettings` holds exactly the per-device list (role/hub address, language, quality, markers, kiosk, default view). Owner feedback items → WP5.F, P6.1.1 additions (role/hub status, theme import), WP6.6.

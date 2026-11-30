@@ -623,6 +623,7 @@ impl Io {
                             code: "expired".into(),
                         });
                         self.fanout.broadcast(msg, &self.core);
+                        self.ha_auth_lost();
                     }
                     Err(e) => {
                         tracing::warn!(error = ?e, "cannot renew the HA token; retrying");
@@ -1276,6 +1277,16 @@ impl Io {
             self.refresh = None;
             self.restart_ha(url.trim().to_string());
         }
+    }
+
+    /// The login was revoked (phase 6 review I6): HA is dropped and the connection state
+    /// becomes `AuthFailed`, so every client, also one that connects later, shows the
+    /// "sign in again" banner. A new login or token reconnects.
+    fn ha_auth_lost(&mut self) {
+        let url = self.url.clone();
+        self.restart_ha(String::new());
+        self.url = url;
+        self.out.state = Some(floorlight_protocol::ConnectionState::AuthFailed);
     }
 
     /// Drops the HA connection and starts over with `url` (empty: no HA).

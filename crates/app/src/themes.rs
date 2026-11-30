@@ -164,10 +164,8 @@ impl ThemeImportError {
     }
 }
 
-/// Adds a user theme from the settings (P6.1.1): at most [`THEME_MAX_BYTES`], valid TOML
-/// with a name that is not a built-in one, every colour key and value valid. Written
-/// atomically to `<dir>/<slug>.toml` (an existing file of that name is replaced).
-pub fn import_theme(dir: &Path, text: &str) -> Result<std::path::PathBuf, ThemeImportError> {
+/// The checks of [`import_theme`] without writing: size, every key valid, no built-in name.
+pub fn check_theme(text: &str) -> Result<(), ThemeImportError> {
     if text.len() as u64 > THEME_MAX_BYTES {
         return Err(ThemeImportError::TooLarge);
     }
@@ -178,6 +176,15 @@ pub fn import_theme(dir: &Path, text: &str) -> Result<std::path::PathBuf, ThemeI
     if ["Blueprint dark", "Blueprint light"].contains(&&*p.name) {
         return Err(ThemeImportError::BuiltinName(p.name.to_string()));
     }
+    Ok(())
+}
+
+/// Adds a user theme from the settings (P6.1.1): at most [`THEME_MAX_BYTES`], valid TOML
+/// with a name that is not a built-in one, every colour key and value valid. Written
+/// atomically to `<dir>/<slug>.toml` (an existing file of that name is replaced).
+pub fn import_theme(dir: &Path, text: &str) -> Result<std::path::PathBuf, ThemeImportError> {
+    check_theme(text)?;
+    let (p, _) = parse_theme(text, builtin).map_err(ThemeImportError::Invalid)?;
     let io = |e: std::io::Error| ThemeImportError::Write(e.to_string());
     std::fs::create_dir_all(dir).map_err(io)?;
     let path = dir.join(format!("{}.toml", theme_slug(&p.name)));

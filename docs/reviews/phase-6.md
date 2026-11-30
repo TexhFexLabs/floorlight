@@ -129,14 +129,24 @@ Either build them or record a ruling in the plan or PR and flip the README boxes
 
 ## Fix status
 
+Fixed on `wp/6.R-review-fixes` (2026-11-30), each with a test written first.
+
 | Finding | Status | Commit / note |
 |---|---|---|
-| C1 | open | |
-| I1 | open | |
-| I2 | open | |
-| I3 | open | |
-| I4 | open | |
-| I5 | open | |
-| I6 | open | |
-| I7 | open | |
-| M1–M9 | open | |
+| C1 | fixed | `ccf03d5`: `input::kiosk_gate` runs before egui in the native host; tests drive the real routing (`tests/kiosk.rs`, `routed`) |
+| I1 | fixed | `bb33a34`: `ImportBundle` may use 16 MiB; `MAX_UPLOAD_BYTES`; clients refuse larger files with a message |
+| I2 | fixed | `90a84b4`: owner-only slot, freed on session close and after 5 min, sequence numbers, wrong code retries, Cancel button |
+| I3 | fixed | `bb33a34`: `reload_after_bundle` reloads `hub.toml` and credentials and reconnects HA |
+| I4 | fixed | `bb33a34`: `credentials::portable_credentials` inlines keyring secrets in the export |
+| I5 | fixed | `bb33a34`: `Notice { key, args }`, `ServerMsg::RestoreFailed`; rendered with Fluent |
+| I6 | fixed | this round: a revoked login sets `ConnectionState::AuthFailed` (banner on every client, also later ones) |
+| I7 | ruled | kiosk allocation test added; house picker → P7.6.3, list assign → P7.6.4, kiosk idle CPU → WP7.9; touch size → owner question (plan "Rulings after the phase 6 review") |
+| M1 | partly | pair page prefill test added; kiosk deadlines are covered by `kiosk::tests`; the other named tests stay open |
+| M2 | fixed | `ccf03d5`: the local time is read only on kiosks |
+| M3 | disputed | `egui::Id::unique(str)` is a deterministic hash in egui 0.37 (`Id::new` is its deprecated alias), so the id is the same every frame |
+| M4 | open | harmless; the 30 s retry stays |
+| M5 | fixed | `restart_args` keeps `--role`/`--connect` when no role is stored |
+| M6 | fixed | bundle themes go through `themes::check_theme` before any write |
+| M7 | owner | Linux keyring / SPEC §14: in the session summary as a question |
+| M8 | fixed | doc comments of `HaLoginState` and `DeviceInfo` |
+| M9 | fixed | `bb33a34`: the picker closure is handed to JS (`into_js_value`) |

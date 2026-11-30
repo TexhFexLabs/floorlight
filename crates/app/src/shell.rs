@@ -335,7 +335,8 @@ impl Host for NativeHost {
         if !self.opts.process.restart_supported {
             return;
         }
-        crate::restart::restart_now();
+        let stored_role = self.device_settings().startup_role.is_some();
+        crate::restart::restart_now(stored_role);
     }
 
     fn set_prefs(&mut self, prefs: &floorlight_ui::app::DevicePrefs) {

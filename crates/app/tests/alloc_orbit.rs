@@ -161,6 +161,13 @@ fn steady_orbit_render_path_zero_alloc() {
     let mut overlay_shown = 0usize;
     let start = Instant::now();
 
+    // the kiosk's idle machine runs on every input (phase 6 review I7): part of "ours"
+    let mut idle = floorlight_ui::kiosk::IdleMachine::new(
+        floorlight_ui::app::settings::KioskSettings::default(),
+        0,
+        12 * 3_600_000,
+    );
+    let mut idle_fx = Vec::with_capacity(4);
     let mut ours = 0u64;
     let mut frame_total = 0u64;
     let mut swings = 0;
@@ -187,6 +194,9 @@ fn steady_orbit_render_path_zero_alloc() {
             &client,
             now_ms,
         );
+        idle.on_input(now_ms, 12 * 3_600_000 + now_ms, &mut idle_fx);
+        idle.tick(now_ms, 12 * 3_600_000 + now_ms, &mut idle_fx);
+        idle_fx.clear();
         changes.clear();
         let needs = app.frame(now_ms, 16.0, &mut changes);
         swings += u32::from(needs.keep_animating && changes.len() > 1);

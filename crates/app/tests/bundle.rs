@@ -221,3 +221,25 @@ fn cli_import_matches_in_app_apply() {
     assert_eq!(read(dst.houses().join("home.ron")), HOUSE.as_bytes());
     assert_eq!(read(dst.hub_toml()), read(src.hub_toml()));
 }
+
+/// Phase 6 review M6: themes in a bundle are checked like an in-app import, before the
+/// first write.
+#[test]
+fn bundle_themes_are_validated_before_any_write() {
+    let manifest: &[u8] = b"format = 1\napp_version = \"1.0.0\"\ncreated = \"x\"\n";
+    for theme in [
+        &b"name = \"Blueprint dark\"\n"[..],
+        &b"name = \"Bad\"\n[colors]\nwall = \"#zz0000\"\n"[..],
+    ] {
+        let z = zip_of(&[
+            ("manifest.toml", manifest),
+            ("houses/home.ron", HOUSE.as_bytes()),
+            ("themes/bad.toml", theme),
+        ]);
+        let b = bundle::read(&z).unwrap();
+        let dst = Root::new("bad-theme");
+        let e = with(&dst, |t| bundle::apply(&b, false, t, 0)).unwrap_err();
+        assert_eq!(&*e.key, "bundle-error-invalid-file");
+        assert!(!dst.houses().join("home.ron").exists(), "nothing written");
+    }
+}

@@ -64,6 +64,8 @@ Legend: see [phase 1](phase-1-foundation.md).
 ## WP7.6 Editor comfort
 - **P7.6.1 Roof:** flat or gable, toggleable · M
 - **P7.6.2 Wall view:** elevation editing · M
+- **P7.6.3 Active house picker** (carried over from P6.1.1, phase 6 review I7): `HubSettings.house` and `houses`, a picker in the settings that switches the hub's house without a restart · S
+- **P7.6.4 Assign from the device list** (carried over from P6.6.2, phase 6 review I7): `ListAction::Assign` in the editor, the entity picker merged into the shared list widget · S
 
 ## WP7.7 Distribution
 - **P7.7.1 `.deb` and tarballs:** amd64 and arm64, built with `cargo-deb` and `cargo-dist`, released through GitHub Releases. Includes systemd units for the kiosk and the hub. The packaging builds run `cargo xtask web-build` and set `FLOORLIGHT_REQUIRE_WEB=1` (phase 3 review N2) · M

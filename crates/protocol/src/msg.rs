@@ -129,7 +129,6 @@ pub struct HubSettings {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct DeviceId(pub u32);
 
-/// A paired device as admins see it. Never carries its token.
 /// The HA login flow's state for the settings (P6.2.1).
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum HaLoginState {
@@ -200,6 +199,7 @@ pub struct BundleDiff {
     pub app_version: Box<str>,
 }
 
+/// A paired device as admins see it. Never carries its token.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct DeviceInfo {
     pub id: DeviceId,

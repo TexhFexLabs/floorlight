@@ -266,6 +266,15 @@ fn expired_access_is_refreshed_and_revocation_reported() {
     let n = ha.token_requests().len();
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(ha.token_requests().len(), n, "no retry after a revocation");
+    // review I6: a client that connects later sees the auth-failed banner state
+    let mut late = admin_with(&hub, &[]);
+    late.recv_until(|m| {
+        matches!(
+            m,
+            ServerMsg::ConnectionState(floorlight_protocol::ConnectionState::AuthFailed)
+        )
+    })
+    .expect("the late client hears AuthFailed");
 }
 
 /// Phase 6 review I3: an applied bundle's hub settings and credentials are in use at
