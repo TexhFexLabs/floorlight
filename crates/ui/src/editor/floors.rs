@@ -108,13 +108,13 @@ impl Editor {
                                 height: form.2,
                             });
                         }
-                        if ui.add_enabled(i > 0, egui::Button::new("▲")).clicked() {
+                        if ui.add_enabled(i > 0, egui::Button::new("⏶")).clicked() {
                             pending.push(EditCommand::MoveFloor {
                                 floor: f.id.clone(),
                                 to_index: i - 1,
                             });
                         }
-                        if ui.add_enabled(i + 1 < n, egui::Button::new("▼")).clicked() {
+                        if ui.add_enabled(i + 1 < n, egui::Button::new("⏷")).clicked() {
                             pending.push(EditCommand::MoveFloor {
                                 floor: f.id.clone(),
                                 to_index: i + 1,

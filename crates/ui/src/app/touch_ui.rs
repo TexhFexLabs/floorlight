@@ -31,7 +31,7 @@ pub fn edit_button(
 ) -> Option<TouchRequest> {
     let mut req = None;
     chrome.show(ctx, crate::chrome::Slot::BottomRight, "touch-edit", |ui| {
-        let b = egui::Button::new(format!("✎ {}", i18n.t("touch-edit")))
+        let b = egui::Button::new(format!("✏ {}", i18n.t("touch-edit")))
             .min_size(egui::vec2(96.0, 48.0));
         if ui.add(b).clicked() {
             req = Some(TouchRequest::OpenPad);
@@ -62,7 +62,7 @@ pub fn pin_pad(ctx: &egui::Context, i18n: &I18n, entry: &mut String) -> Option<T
                     }
                     ui.end_row();
                 }
-                if ui.add(egui::Button::new("⌫").min_size(size)).clicked() {
+                if ui.add(egui::Button::new("⬅").min_size(size)).clicked() {
                     entry.pop();
                 }
                 if ui.add(egui::Button::new("0").min_size(size)).clicked() {

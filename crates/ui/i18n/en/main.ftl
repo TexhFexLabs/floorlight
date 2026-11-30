@@ -1,7 +1,7 @@
 # Connection banner
 conn-connecting = Connecting to Home Assistant …
 conn-reconnecting = Connection lost. Reconnecting (attempt { $attempt }) …
-conn-auth-failed = Home Assistant rejected the access. Sign in again in Settings → Home Assistant.
+conn-auth-failed = Home Assistant rejected the access. Sign in again in Settings ➡ Home Assistant.
 conn-disconnected = Disconnected from Home Assistant.
 conn-cert-changed = The hub's certificate changed. Pair this device again (floorlight pair).
 

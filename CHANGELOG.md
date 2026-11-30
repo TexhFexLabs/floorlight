@@ -311,6 +311,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A fresh install starts: without `houses/home.ron` the core host serves a house with one
   empty floor and writes it (and the houses folder) on the first save. An explicit
   `--house` that does not exist is still an error.
+- The native app can paste into and copy from text fields (HA login, token, hub address):
+  `egui-winit` now has its `clipboard` feature (ADR 0031 addendum 18).
+- Symbols (▶, ⚙, ☰, ⚠, …) render instead of empty boxes: egui's symbol fonts are enabled
+  (`monochrome_emoji_fonts`), symbols no shipped font has are replaced, and a test checks
+  every character the UI draws.
 
 ### Changed
 

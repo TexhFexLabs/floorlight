@@ -121,7 +121,7 @@ pub fn panel_lines(replica: &Replica, b: &StationBinding) -> Vec<String> {
         let summary = attr_map(&e.data, "summary").and_then(text).unwrap_or("");
         let sev = attr_map(&e.data, "severity").and_then(text).unwrap_or("");
         out.push(
-            format!("● live {}: {sev} {summary}", e.event_type)
+            format!("⚫ live {}: {sev} {summary}", e.event_type)
                 .trim_end()
                 .to_owned(),
         );
@@ -139,7 +139,7 @@ pub fn panel_lines(replica: &Replica, b: &StationBinding) -> Vec<String> {
         out.extend(
             list_text(a("recommendations"))
                 .into_iter()
-                .map(|r| format!("→ {r}")),
+                .map(|r| format!("➡ {r}")),
         );
         if let Some(t) = a("generated_at").and_then(text) {
             out.push(format!("({t})"));

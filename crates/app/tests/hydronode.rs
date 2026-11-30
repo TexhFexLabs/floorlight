@@ -118,7 +118,7 @@ fn panel_lists_summary_findings_and_recommendations() {
         all.contains("• Soil moisture fell below 35 % overnight."),
         "{all}"
     );
-    assert!(all.contains("→ Water the bed this evening."), "{all}");
+    assert!(all.contains("➡ Water the bed this evening."), "{all}");
     assert!(all.contains("dry_soil") && all.contains("high"), "{all}");
 }
 
@@ -127,16 +127,24 @@ fn live_event_reaches_the_panel_in_the_next_frame() {
     let mut r = rig();
     let (ty, data) = r.events[0].clone();
     r._mock.fire_event(&ty, data);
+    // other messages may arrive first and ask for frames too: wait for the batch that
+    // carries the event, and check that this batch asks for a frame
     let deadline = Instant::now() + Duration::from_secs(3);
-    let mut redraw = false;
-    while !redraw && Instant::now() < deadline {
-        redraw = r.state.on_server_msgs(&r.client, 0);
+    let live = |r: &Rig| {
+        panel_lines(&r.state.replica, &r.binding)
+            .first()
+            .is_some_and(|l| l.starts_with("⚫ live"))
+    };
+    let mut redraw_with_event = false;
+    while !live(&r) && Instant::now() < deadline {
+        let redraw = r.state.on_server_msgs(&r.client, 0);
+        redraw_with_event = redraw && live(&r);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(redraw, "the event asks for a frame");
+    assert!(redraw_with_event, "the event asks for a frame");
     let lines = panel_lines(&r.state.replica, &r.binding);
     assert!(
-        lines[0].starts_with("● live hydronode_analysis"),
+        lines[0].starts_with("⚫ live hydronode_analysis"),
         "{lines:?}"
     );
     assert!(lines[0].contains("Soil is dry."), "{lines:?}");

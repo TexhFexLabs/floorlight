@@ -2198,7 +2198,7 @@ fn views_menu(
             ui.menu_button(i18n.t("views-title"), |ui| {
                 for (i, v) in house.views.iter().enumerate() {
                     let label = if v.home {
-                        format!("⌂ {}", v.name)
+                        format!("🏠 {}", v.name)
                     } else {
                         v.name.clone()
                     };

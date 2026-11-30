@@ -34,6 +34,17 @@ allow = ["CDLA-Permissive-2.0"]
 crate = "epaint_default_fonts"
 allow = ["OFL-1.1", "Ubuntu-font-1.0"]
 
+# Windows-only parts of arboard (the clipboard through egui-winit); floorlight has no
+# Windows build, so they are never compiled. BSL-1.0 is OSI-approved and permissive.
+# ADR 0031 addendum 18.
+[[licenses.exceptions]]
+crate = "clipboard-win"
+allow = ["BSL-1.0"]
+
+[[licenses.exceptions]]
+crate = "error-code"
+allow = ["BSL-1.0"]
+
 [licenses.private]
 ignore = true
 
