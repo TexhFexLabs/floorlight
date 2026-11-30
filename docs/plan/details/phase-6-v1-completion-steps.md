@@ -608,7 +608,8 @@ The review (`docs/reviews/phase-6.md`, I7) found plan items marked ☑ without t
 - **`ListAction::Assign` and one list widget (P6.6.2):** moved to P7.6.4. The editor's entity picker stays separate until the redesign the owner announced, which replaces both widgets anyway.
 - **`--bench idle --kiosk` numbers (P6.3.2):** not measured. The kiosk adds one timer wake-up per transition (home, dim, night start and end); `idle_kiosk_draws_one_frame_per_transition` proves one frame each and none while dimmed. The CPU number comes with the Pi validation (WP7.9).
 - **Allocation test with the kiosk on:** done in the fix round: `alloc_orbit` runs the `IdleMachine` on every frame's input inside the zero-allocation part.
-- **Touch size (P6.6.1):** the plan's "every interactive rect ≥ 44 × 44 at 800×480" was replaced by a 32 px check on the screen-edge buttons. This is a looser acceptance check; it is reported to the owner as a question (keep 32 px until the redesign, or enforce 44 px now) instead of being accepted silently.
+- **Touch size (P6.6.1):** the plan's "every interactive rect ≥ 44 × 44 at 800×480" was replaced by a 32 px check on the screen-edge buttons. This is a looser acceptance check; it was reported to the owner as a question. **Owner (2026-11-30): keep 32 px until the redesign**, which sets the touch sizes.
+- **Linux keyring (review M7):** owner accepted macOS-only keyring and the Linux 0600 file (ADR 0039).
 
 ## Self-review notes
 

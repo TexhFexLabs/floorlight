@@ -140,13 +140,13 @@ Fixed on `wp/6.R-review-fixes` (2026-11-30), each with a test written first.
 | I4 | fixed | `bb33a34`: `credentials::portable_credentials` inlines keyring secrets in the export |
 | I5 | fixed | `bb33a34`: `Notice { key, args }`, `ServerMsg::RestoreFailed`; rendered with Fluent |
 | I6 | fixed | this round: a revoked login sets `ConnectionState::AuthFailed` (banner on every client, also later ones) |
-| I7 | ruled | kiosk allocation test added; house picker → P7.6.3, list assign → P7.6.4, kiosk idle CPU → WP7.9; touch size → owner question (plan "Rulings after the phase 6 review") |
+| I7 | ruled | kiosk allocation test added; house picker → P7.6.3, list assign → P7.6.4, kiosk idle CPU → WP7.9; touch size: owner keeps 32 px until the redesign (plan "Rulings after the phase 6 review") |
 | M1 | partly | pair page prefill test added; kiosk deadlines are covered by `kiosk::tests`; the other named tests stay open |
 | M2 | fixed | `ccf03d5`: the local time is read only on kiosks |
 | M3 | disputed | `egui::Id::unique(str)` is a deterministic hash in egui 0.37 (`Id::new` is its deprecated alias), so the id is the same every frame |
 | M4 | open | harmless; the 30 s retry stays |
 | M5 | fixed | `restart_args` keeps `--role`/`--connect` when no role is stored |
 | M6 | fixed | bundle themes go through `themes::check_theme` before any write |
-| M7 | owner | Linux keyring / SPEC §14: in the session summary as a question |
+| M7 | decided | owner accepted (2026-11-30): ADR 0039 supersedes the keyring clauses of SPEC §12/§14 |
 | M8 | fixed | doc comments of `HaLoginState` and `DeviceInfo` |
 | M9 | fixed | `bb33a34`: the picker closure is handed to JS (`into_js_value`) |
