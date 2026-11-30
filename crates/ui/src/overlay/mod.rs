@@ -5,11 +5,16 @@
 //! candidates (visibility, marker density, floor, distance, zoom), projects them and hands
 //! them to the [`layout::OverlayLayout`] solver, which fades them with distance and hides
 //! the lower priority one of two overlapping overlays, with a hysteresis against flicker.
-//! [`draw_overlays`] then paints the placements with egui.
+//! [`draw_overlays`] then paints the lamp markers and the placements with egui.
+//!
+//! Device overlays are callouts (P8.2.4): a pill above the anchor on a leader line, placed
+//! to the right of the anchor or, when that is blocked, mirrored to its left.
 
 pub mod artwork;
+pub mod callout;
 pub mod climate;
 pub mod format;
+pub mod lamps;
 pub mod layout;
 pub mod media;
 pub mod room;
@@ -110,6 +115,12 @@ pub struct OverlayCtx<'a> {
     pub enabled: bool,
     /// From the distance fade.
     pub alpha: f32,
+    /// The projected anchor (a callout's leader starts here).
+    pub anchor: egui::Pos2,
+    /// The callout sits on the mirrored side of its anchor.
+    pub mirrored: bool,
+    /// The object of the open detail panel (its lamp gets the accent ring).
+    pub selected: Option<&'a ObjectId>,
     pub memory: &'a mut OverlayMemory,
     /// Commands the widget's controls produced this frame.
     pub commands: &'a mut Vec<Command>,
@@ -155,6 +166,11 @@ pub trait OverlayWidget: Send + Sync {
     fn has_content(&self, _replica: &Replica) -> bool {
         true
     }
+    /// A callout sits above its anchor on a leader line and may mirror to the other side
+    /// on collision; other overlays are centred on the anchor.
+    fn callout(&self) -> bool {
+        false
+    }
 }
 
 /// The view state the selection rules depend on.
@@ -177,6 +193,8 @@ pub struct OverlaySet {
     visuals: Vec<FloorVisual>,
     cands: Vec<Candidate>,
     layout: OverlayLayout,
+    lamps: Vec<lamps::LampMarker>,
+    lamps_shown: Vec<lamps::ShownLamp>,
 }
 
 impl OverlaySet {
@@ -322,7 +340,10 @@ impl OverlaySet {
     /// A set with the given widgets (tests and custom builds).
     pub fn with_widgets(house: &House, widgets: Vec<Box<dyn OverlayWidget>>) -> Self {
         let n = widgets.len();
+        let lamps = lamps::from_house(house);
         Self {
+            lamps_shown: Vec::with_capacity(lamps.len()),
+            lamps,
             widgets,
             floors: house
                 .floors
@@ -419,11 +440,19 @@ impl OverlaySet {
             if w.needs_zoom() && dist > view.label_dist {
                 continue;
             }
-            let Some(centre) = crate::app::state::project(view_proj, anchor, viewport) else {
+            let Some(at) = crate::app::state::project(view_proj, anchor, viewport) else {
                 continue;
             };
             let s = w.size_hint();
             let size = Vec2::new(s.x, s.y);
+            let (centre, alts) = if w.callout() {
+                (
+                    callout::centre(at, size, false),
+                    [Some(callout::centre(at, size, true))],
+                )
+            } else {
+                (at, [None])
+            };
             // entirely off screen
             let (min, max) = (centre - size * 0.5, centre + size * 0.5);
             if max.x < 0.0 || max.y < 0.0 || min.x > viewport.x || min.y > viewport.y {
@@ -431,13 +460,61 @@ impl OverlaySet {
             }
             self.cands.push(Candidate {
                 id: OverlayId(i as u32),
+                anchor: at,
                 centre,
+                alts,
                 size,
                 priority: w.priority(),
                 dist,
             });
         }
+        self.update_lamps(view_proj, eye, viewport, &view);
         self.layout.solve(&self.cands, view.max_dist)
+    }
+
+    /// Projects the lamp markers: none with density None, only lit ones with Important,
+    /// on the floors the overlays use.
+    fn update_lamps(
+        &mut self,
+        view_proj: glam::Mat4,
+        eye: Vec3,
+        viewport: Vec2,
+        view: &OverlayView<'_>,
+    ) {
+        self.lamps_shown.clear();
+        if view.density == MarkerDensity::None {
+            return;
+        }
+        for (index, l) in self.lamps.iter().enumerate() {
+            if !view.exploded && view.active_floor.is_some_and(|a| a != l.floor) {
+                continue;
+            }
+            if view.density == MarkerDensity::Important && lamps::lit(view.replica, l).is_none() {
+                continue;
+            }
+            let lift = Vec3::Z * self.visuals.get(l.floor).map_or(0.0, |v| v.z_offset);
+            let top = l.top + lift;
+            if top.distance(eye) >= view.max_dist {
+                continue;
+            }
+            let project = |p: Vec3| crate::app::state::project(view_proj, p, viewport);
+            let (Some(t), Some(f)) = (project(top), project(l.foot + lift)) else {
+                continue;
+            };
+            if t.x < 0.0 || t.y < 0.0 || t.x > viewport.x || t.y > viewport.y {
+                continue;
+            }
+            self.lamps_shown.push(lamps::ShownLamp {
+                index,
+                top: t,
+                foot: f,
+            });
+        }
+    }
+
+    /// The lamp markers of the last [`OverlaySet::update`].
+    pub fn lamps_shown(&self) -> &[lamps::ShownLamp] {
+        &self.lamps_shown
     }
 
     /// The placements of the last [`OverlaySet::update`].
@@ -453,10 +530,27 @@ pub fn area_id(id: OverlayId) -> egui::Id {
 
 /// Paints the shown overlays behind every panel and dialog (`Order::Background`).
 pub fn draw_overlays(ctx: &egui::Context, set: &OverlaySet, octx: &mut OverlayCtx<'_>) {
+    if !set.lamps_shown.is_empty() {
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Background,
+            egui::Id::unique("lamp-markers"),
+        ));
+        let t = crate::ds::tokens(ctx);
+        lamps::paint(
+            &painter,
+            &set.lamps,
+            &set.lamps_shown,
+            octx.replica,
+            octx.selected,
+            &t,
+        );
+    }
     for p in set.shown() {
         let w = set.widget(p.id);
         octx.id = p.id;
         octx.alpha = p.alpha;
+        octx.anchor = egui::pos2(p.anchor.x, p.anchor.y);
+        octx.mirrored = p.mirrored;
         let size = egui::vec2(p.max.x - p.min.x, p.max.y - p.min.y);
         egui::Area::new(area_id(p.id))
             .order(egui::Order::Background)
@@ -562,6 +656,9 @@ mod tests {
                     now_ms: 0,
                     enabled: true,
                     alpha: 1.0,
+                    anchor: egui::Pos2::ZERO,
+                    mirrored: false,
+                    selected: None,
                     memory: &mut memory,
                     commands: &mut commands,
                     open_panel: &mut open,

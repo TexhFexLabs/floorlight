@@ -154,9 +154,37 @@ fn room_badge_appears_from_a_sensor_object() {
     let out = shell.ui_pass_for_test(64, &mut host);
     // the room badge shows the room name with the value under it
     let t = texts(&out);
-    assert!(t.iter().any(|t| t == "Living"), "{t:?}");
+    assert!(t.iter().any(|t| t == "LIVING"), "eyebrow caps: {t:?}");
     assert!(
         t.iter().filter(|t| *t == "19.5 °C").count() >= 2,
         "badge + room badge: {t:?}"
     );
+}
+
+/// P8.2.4: the room label is the eyebrow name with the room's values on one sub line.
+#[test]
+fn room_label_shows_climate_sub_line() {
+    let house = house_with_objects(&format!(
+        "{}\n{}",
+        obj("t1", 2.0, 2.0, "sensor.a"),
+        obj("h1", 2.5, 2.0, "sensor.h")
+    ));
+    let humidity = (
+        eref("sensor.h"),
+        state(
+            "48",
+            &[("device_class", "humidity"), ("unit_of_measurement", "%")],
+        ),
+    );
+    let (mut shell, _server, mut host) = shell_with(
+        house,
+        (1920, 1080),
+        vec![temp("sensor.a", "21.4"), humidity],
+        "de",
+    );
+    settle(&mut shell, &mut host);
+    let out = shell.ui_pass_for_test(64, &mut host);
+    let t = texts(&out);
+    assert!(t.iter().any(|t| t == "LIVING"), "{t:?}");
+    assert!(t.iter().any(|t| t == "21,4 °C · 48 %"), "{t:?}");
 }

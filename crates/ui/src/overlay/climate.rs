@@ -1,5 +1,5 @@
-//! The room climate badge (P4.1.3): temperature, humidity, CO₂ and further numeric
-//! values of a room, one per line, under the room's name.
+//! The room climate badge (P4.1.3): the room's eyebrow name with its temperature,
+//! humidity, CO₂ and further numeric values on one sub line (P8.2.4), "21,4 °C · 48 %".
 
 use floorlight_core::Replica;
 use floorlight_protocol::EntityRef;
@@ -12,8 +12,6 @@ use crate::app::redraw::Class;
 pub const CLIMATE_BADGE_PRIORITY: u8 = 20;
 /// From this CO₂ level on the badge is important (shown with "Important" markers).
 pub const CO2_IMPORTANT_PPM: f64 = 1_400.0;
-
-const LINE_PX: f32 = 18.0;
 
 pub struct ClimateBadge {
     pub anchor: Vec3,
@@ -64,6 +62,26 @@ impl ClimateBadge {
     }
 }
 
+impl ClimateBadge {
+    /// The values joined by " · " into `out` (`value` is scratch space).
+    pub fn sub_line(&self, out: &mut String, value: &mut String, replica: &Replica, lang: &str) {
+        out.clear();
+        for (e, &kind) in self.entities.iter().zip(&self.kinds) {
+            match replica.view(e) {
+                Some(s) => format_value(value, s, kind, lang),
+                None => {
+                    value.clear();
+                    value.push('–');
+                }
+            }
+            if !out.is_empty() {
+                out.push_str(" · ");
+            }
+            out.push_str(value);
+        }
+    }
+}
+
 impl OverlayWidget for ClimateBadge {
     fn anchor(&self) -> Vec3 {
         self.anchor
@@ -84,35 +102,21 @@ impl OverlayWidget for ClimateBadge {
         }
     }
     fn size_hint(&self) -> egui::Vec2 {
-        // the room name, then one line per value
+        // a value is about 7 chars plus the " · " between them
+        let chars = self.entities.len() * 10;
         egui::vec2(
-            super::room::label_width(&self.room).max(110.0),
-            LINE_PX * (self.entities.len() + 1) as f32 + 10.0,
+            super::room::label_width(&self.room).max(super::room::sub_width(chars)),
+            34.0,
         )
     }
     fn ui(&self, ui: &mut egui::Ui, ctx: &mut OverlayCtx<'_>) {
         let important = self.importance(ctx.replica) == Importance::Important;
-        let mut text = String::new();
-        egui::Frame::popup(ui.style())
-            .inner_margin(egui::Margin::symmetric(8, 4))
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(egui::RichText::new(&self.room).small().strong());
-                for (e, &kind) in self.entities.iter().zip(&self.kinds) {
-                    match ctx.replica.view(e) {
-                        Some(s) => format_value(&mut text, s, kind, ctx.i18n.lang()),
-                        None => {
-                            text.clear();
-                            text.push('–');
-                        }
-                    }
-                    let mut line = egui::RichText::new(text.as_str());
-                    if important && kind == ValueKind::Co2 {
-                        line = line.color(ui.visuals().warn_fg_color).strong();
-                    }
-                    ui.label(line);
-                }
-            });
+        let mut line = String::new();
+        let mut value = String::new();
+        self.sub_line(&mut line, &mut value, ctx.replica, ctx.i18n.lang());
+        let t = crate::ds::tokens(ui.ctx());
+        let colour = if important { t.warn } else { t.dim };
+        super::room::paint_label(ui, &self.room, Some((&line, colour)));
     }
     fn floor(&self) -> usize {
         self.floor

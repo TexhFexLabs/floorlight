@@ -82,6 +82,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   interaction hint); `OrbitCamera::zoom_step` and `face_north` animated helpers; old
   `wall_toggle`, `views_menu`, viewer `floor_switcher` and `viewer-import` areas replaced
   (P8.3.2).
+- 3D overlays v2: device overlays (sensor, media, server, station) are glass callouts on a
+  leader line with a status-coloured icon disc, name and sub line; on collision a callout
+  first moves to the mirrored side of its anchor, then hides. The media disc is the
+  play/pause button (volume and artwork stay in the panel). Lamps get a dot with a dashed
+  drop line, a `glow` halo while on and an accent ring when selected. Room labels are
+  eyebrow caps with a soft halo and the room's values on one sub line (P8.2.4).
 
 ### Added
 

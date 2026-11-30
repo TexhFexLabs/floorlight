@@ -1,5 +1,6 @@
 //! The overlay layout solver (P4.1.1): distance fade and priority collision with
-//! hysteresis. Pure and allocation-free once its buffers have grown.
+//! hysteresis. A candidate may offer a mirrored position that is tried before it hides
+//! (P8.2.4, plan decision D17). Pure and allocation-free once its buffers have grown.
 
 use glam::Vec2;
 
@@ -16,8 +17,12 @@ pub const FADE_START: f32 = 0.6;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Candidate {
     pub id: OverlayId,
+    /// The projected anchor on screen, logical px (where a callout's leader line starts).
+    pub anchor: Vec2,
     /// Centre on screen, logical px.
     pub centre: Vec2,
+    /// The mirrored centre, tried when `centre` is blocked.
+    pub alts: [Option<Vec2>; 1],
     /// Size on screen, logical px (constant: overlays do not scale with distance).
     pub size: Vec2,
     /// Higher wins collisions.
@@ -30,9 +35,12 @@ pub struct Candidate {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Placement {
     pub id: OverlayId,
+    pub anchor: Vec2,
     pub min: Vec2,
     pub max: Vec2,
     pub alpha: f32,
+    /// Placed at the mirrored centre.
+    pub mirrored: bool,
 }
 
 /// The fade for an anchor `dist` metres away: `None` at or beyond `max_dist`.
@@ -55,8 +63,8 @@ fn overlaps(a_min: Vec2, a_max: Vec2, b_min: Vec2, b_max: Vec2) -> bool {
 /// The collision solver. Keeps last frame's shown set for the hysteresis.
 #[derive(Default)]
 pub struct OverlayLayout {
-    /// Ids shown last frame, sorted.
-    prev: Vec<OverlayId>,
+    /// Ids shown last frame with their side (`true` = mirrored), sorted.
+    prev: Vec<(OverlayId, bool)>,
     /// Candidate indices in placing order.
     order: Vec<usize>,
     placed: Vec<Placement>,
@@ -67,10 +75,11 @@ impl OverlayLayout {
         Self::default()
     }
 
-    /// Places `cands` greedily by (`priority` desc, `id` asc). A candidate shown last frame
-    /// is blocked only if its rect shrunk by [`HYSTERESIS_PX`] overlaps a placed one; a
-    /// hidden one needs its rect grown by [`HYSTERESIS_PX`] to be free. Equal input gives
-    /// equal output.
+    /// Places `cands` greedily by (`priority` desc, `id` asc). Each candidate tries its
+    /// side from last frame first, then the other one (if it has a mirrored centre), then
+    /// hides. A side shown last frame is blocked only if its rect shrunk by
+    /// [`HYSTERESIS_PX`] overlaps a placed one; any other side needs its rect grown by
+    /// [`HYSTERESIS_PX`] to be free. Equal input gives equal output.
     pub fn solve(&mut self, cands: &[Candidate], max_dist: f32) -> &[Placement] {
         self.order.clear();
         self.order.extend(0..cands.len());
@@ -85,30 +94,49 @@ impl OverlayLayout {
                 continue;
             };
             let half = c.size * 0.5;
-            let (min, max) = (c.centre - half, c.centre + half);
-            let was_shown = self.prev.binary_search(&c.id).is_ok();
-            let pad = if was_shown {
-                -HYSTERESIS_PX
-            } else {
-                HYSTERESIS_PX
-            };
-            let (tmin, tmax) = (min - Vec2::splat(pad), max + Vec2::splat(pad));
-            let blocked = self
-                .placed
-                .iter()
-                .any(|p| overlaps(tmin, tmax, p.min, p.max));
-            if !blocked {
-                self.placed.push(Placement {
-                    id: c.id,
-                    min,
-                    max,
-                    alpha,
-                });
+            let shown_side = self
+                .prev
+                .binary_search_by_key(&c.id, |p| p.0)
+                .ok()
+                .map(|k| self.prev[k].1);
+            let first = shown_side.unwrap_or(false);
+            for mirrored in [first, !first] {
+                let centre = if mirrored {
+                    match c.alts[0] {
+                        Some(a) => a,
+                        None => continue,
+                    }
+                } else {
+                    c.centre
+                };
+                let (min, max) = (centre - half, centre + half);
+                let pad = if shown_side == Some(mirrored) {
+                    -HYSTERESIS_PX
+                } else {
+                    HYSTERESIS_PX
+                };
+                let (tmin, tmax) = (min - Vec2::splat(pad), max + Vec2::splat(pad));
+                let blocked = self
+                    .placed
+                    .iter()
+                    .any(|p| overlaps(tmin, tmax, p.min, p.max));
+                if !blocked {
+                    self.placed.push(Placement {
+                        id: c.id,
+                        anchor: c.anchor,
+                        min,
+                        max,
+                        alpha,
+                        mirrored,
+                    });
+                    break;
+                }
             }
         }
         self.prev.clear();
-        self.prev.extend(self.placed.iter().map(|p| p.id));
-        self.prev.sort_unstable();
+        self.prev
+            .extend(self.placed.iter().map(|p| (p.id, p.mirrored)));
+        self.prev.sort_unstable_by_key(|p| p.0);
         &self.placed
     }
 

@@ -14,7 +14,6 @@ use crate::app::redraw::Class;
 use crate::profiles::{ProfileRegistry, Severity};
 
 pub const STATION_PRIORITY: u8 = 40;
-const LINE_PX: f32 = 18.0;
 
 fn name_of<'a>(id: &'a EntityRef, s: &'a EntityState) -> &'a str {
     match attr(&s.attributes, "friendly_name") {
@@ -115,43 +114,54 @@ impl OverlayWidget for StationWidget {
             .map_or(Importance::Normal, |p| p.importance(replica, &self.binding))
     }
     fn size_hint(&self) -> egui::Vec2 {
-        egui::vec2(180.0, LINE_PX * self.shown.len().max(1) as f32 + 12.0)
+        super::callout::size(self.shown.len().max(1))
+    }
+    fn callout(&self) -> bool {
+        true
     }
     fn ui(&self, ui: &mut egui::Ui, ctx: &mut OverlayCtx<'_>) {
         let profile = self.profiles.resolve(&self.binding);
         let accent = profile.and_then(|p| p.accent(ctx.replica, &self.binding));
         let badge = profile.and_then(|p| p.badge(ctx.replica, &self.binding));
-        let mut frame = egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(8, 4));
-        if let Some(a) = accent {
-            frame = frame.stroke(egui::Stroke::new(2.0, a));
-        }
-        let mut line = String::new();
-        let r = frame.show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            if let Some(b) = badge.filter(|b| b.count > 0) {
-                ui.horizontal(|ui| {
-                    let c = severity_colour(b.severity);
-                    crate::ds::icon::inline(ui, crate::ds::icon::Icon::TriangleAlert, c);
-                    ui.label(egui::RichText::new(b.count.to_string()).color(c).strong());
-                });
-            }
-            for id in &self.shown {
-                match ctx.replica.view(id) {
-                    Some(s) => station_line(&mut line, id, s, ctx.i18n.lang()),
-                    None => {
-                        line.clear();
-                        line.push_str(id.id.as_str());
-                        line.push_str(": –");
-                    }
+        let t = crate::ds::tokens(ui.ctx());
+        let mut lines: Vec<String> = Vec::with_capacity(self.shown.len());
+        for id in &self.shown {
+            let mut line = String::new();
+            match ctx.replica.view(id) {
+                Some(s) => station_line(&mut line, id, s, ctx.i18n.lang()),
+                None => {
+                    line.push_str(id.id.as_str());
+                    line.push_str(": –");
                 }
-                ui.label(line.as_str());
             }
-        });
-        let body = ui.interact(
-            r.response.rect,
-            egui::Id::unique(("station", ctx.id.0)),
-            egui::Sense::click(),
+            lines.push(line);
+        }
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let warn = badge.filter(|b| b.count > 0);
+        let mut name = ctx.i18n.t("station-panel-title").into_owned();
+        if let Some(b) = warn {
+            use std::fmt::Write;
+            let _ = write!(name, " · {}", b.count);
+        }
+        let tone = warn.map(|b| severity_colour(b.severity)).or(accent);
+        let r = super::callout::show(
+            ui,
+            ("station", ctx.id.0),
+            ctx.anchor,
+            ctx.mirrored,
+            &super::callout::Callout {
+                icon: if warn.is_some() {
+                    crate::ds::icon::Icon::TriangleAlert
+                } else {
+                    crate::ds::icon::Icon::Activity
+                },
+                tone: tone.unwrap_or(t.text),
+                border: tone.map(super::callout::status_border),
+                name: &name,
+                lines: &refs,
+            },
         );
+        let body = r.body.union(r.disc);
         if body.clicked() {
             *ctx.open_panel = Some(self.object.clone());
         }

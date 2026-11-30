@@ -13,7 +13,9 @@ const MAX: f32 = OVERLAY_MAX_DIST_M;
 fn cand(id: u32, x: f32, y: f32, w: f32, h: f32, priority: u8) -> Candidate {
     Candidate {
         id: OverlayId(id),
+        anchor: Vec2::new(x, y),
         centre: Vec2::new(x, y),
+        alts: [None],
         size: Vec2::new(w, h),
         priority,
         dist: 5.0,
@@ -45,6 +47,38 @@ fn lower_priority_is_hidden_on_overlap() {
     let a = cand(0, 100.0, 100.0, 100.0, 40.0, 20);
     let b = cand(1, 150.0, 100.0, 100.0, 40.0, 10);
     assert_eq!(ids(l.solve(&[b, a], MAX)), vec![0]);
+}
+
+#[test]
+fn mirrored_candidate_used_before_hiding() {
+    let mut l = OverlayLayout::new();
+    let a = cand(0, 100.0, 100.0, 100.0, 40.0, 20);
+    let mut b = cand(1, 150.0, 100.0, 100.0, 40.0, 10);
+    // the mirrored side is free: b moves there
+    b.alts = [Some(Vec2::new(300.0, 100.0))];
+    let placed = l.solve(&[a, b], MAX).to_vec();
+    let pb = placed
+        .iter()
+        .find(|p| p.id.0 == 1)
+        .expect("b on its mirrored side");
+    assert!(pb.mirrored);
+    assert_eq!(
+        (pb.min, pb.max),
+        (Vec2::new(250.0, 80.0), Vec2::new(350.0, 120.0))
+    );
+    assert!(!placed.iter().find(|p| p.id.0 == 0).unwrap().mirrored);
+    // it stays mirrored while that side is free, even when the primary clears
+    let moved = cand(0, 100.0, 300.0, 100.0, 40.0, 20);
+    let pb = *l
+        .solve(&[moved, b], MAX)
+        .iter()
+        .find(|p| p.id.0 == 1)
+        .unwrap();
+    assert!(pb.mirrored, "no flip back while the mirrored side is free");
+    // both sides blocked: hidden
+    let mut l = OverlayLayout::new();
+    b.alts = [Some(Vec2::new(60.0, 100.0))];
+    assert_eq!(ids(l.solve(&[a, b], MAX)), vec![0]);
 }
 
 #[test]

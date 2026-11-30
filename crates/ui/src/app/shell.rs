@@ -2975,6 +2975,9 @@ fn build_ui(
                 now_ms,
                 enabled: connection == ConnectionState::Connected,
                 alpha: 1.0,
+                anchor: egui::Pos2::ZERO,
+                mirrored: false,
+                selected: ui.panel.as_ref().map(|p| &p.object),
                 memory: overlay_memory,
                 commands: overlay_cmds,
                 open_panel: overlay_open,
@@ -4196,6 +4199,41 @@ mod tests {
             "panel open must reuse the scene cache"
         );
         assert_eq!(shell.scene_renders(), before);
+    }
+
+    /// Circles with an accent stroke of the selected lamp's ring width.
+    fn accent_rings(ctx: &egui::Context, out: &egui::FullOutput) -> usize {
+        fn walk(s: &egui::Shape, accent: egui::Color32, n: &mut usize) {
+            match s {
+                egui::Shape::Circle(c)
+                    if c.stroke.color == accent
+                        && (c.stroke.width - crate::overlay::lamps::SELECTED_RING_PX).abs()
+                            < 0.01 =>
+                {
+                    *n += 1
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, accent, n)),
+                _ => {}
+            }
+        }
+        let accent = crate::ds::tokens(ctx).accent;
+        let mut n = 0;
+        for c in &out.shapes {
+            walk(&c.shape, accent, &mut n);
+        }
+        n
+    }
+
+    /// P8.2.4: lamps are marked with a dot; the selected one gets the accent ring.
+    #[test]
+    fn selected_lamp_has_accent_ring() {
+        let (_server, mut shell, mut host) = minimal_shell();
+        let out = shell.ui_pass_for_test(2_000, &mut host);
+        assert_eq!(accent_rings(shell.egui_ctx(), &out), 0, "nothing selected");
+        let lamp_id = shell.scene.house.floors[0].objects[0].id.clone();
+        shell.ui.panel = Some(crate::DetailPanel::new(lamp_id));
+        let out = shell.ui_pass_for_test(2_033, &mut host);
+        assert_eq!(accent_rings(shell.egui_ctx(), &out), 1, "the lamp's ring");
     }
 
     /// P8.2.1: orbiting the camera triggers a fresh 3D scene render.

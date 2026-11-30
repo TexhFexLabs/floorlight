@@ -1,5 +1,6 @@
-//! The sensor value badge (phase 6 plan, Task 5.F.2): one line with the value, its unit
-//! and a status dot above a bound sensor object; a tap opens its detail panel.
+//! The sensor value badge (phase 6 plan, Task 5.F.2): a callout (P8.2.4) with the
+//! sensor's name and its value, the disc in the status colour; a tap opens its detail
+//! panel.
 
 use floorlight_core::Replica;
 use floorlight_house::ObjectId;
@@ -12,9 +13,6 @@ use crate::app::redraw::Class;
 
 /// Above climate badges (20), below media cards.
 pub const SENSOR_BADGE_PRIORITY: u8 = 25;
-
-const BADGE_SIZE: egui::Vec2 = egui::vec2(96.0, 26.0);
-const DOT_PX: f32 = 6.0;
 
 pub struct SensorBadge {
     pub anchor: Vec3,
@@ -50,6 +48,27 @@ pub fn status_color(visuals: &egui::Visuals, s: Status) -> egui::Color32 {
     }
 }
 
+/// A callout's disc colour and border for a status: neutral `text` when normal.
+pub fn status_tone(t: &crate::ds::Tokens, s: Status) -> (egui::Color32, Option<egui::Color32>) {
+    match s {
+        Status::Normal => (t.text, None),
+        Status::Warn => (t.warn, Some(super::callout::status_border(t.warn))),
+        Status::Alert => (t.alert, Some(super::callout::status_border(t.alert))),
+        Status::Unknown => (t.dim, None),
+    }
+}
+
+/// The icon of a value kind.
+pub fn kind_icon(kind: super::format::ValueKind) -> crate::ds::icon::Icon {
+    use super::format::ValueKind;
+    use crate::ds::icon::Icon;
+    match kind {
+        ValueKind::Temperature => Icon::Thermometer,
+        ValueKind::Humidity => Icon::Droplets,
+        _ => Icon::Activity,
+    }
+}
+
 impl OverlayWidget for SensorBadge {
     fn anchor(&self) -> Vec3 {
         self.anchor
@@ -65,32 +84,37 @@ impl OverlayWidget for SensorBadge {
         }
     }
     fn size_hint(&self) -> egui::Vec2 {
-        BADGE_SIZE
+        super::callout::size(1)
+    }
+    fn callout(&self) -> bool {
+        true
     }
     fn ui(&self, ui: &mut egui::Ui, ctx: &mut OverlayCtx<'_>) {
-        let state = ctx.replica.view(&self.entity[0]);
+        let id = &self.entity[0];
+        let state = ctx.replica.view(id);
         let mut text = String::new();
+        let kind = state.map(kind_of);
         match state {
             Some(s) => format_value(&mut text, s, kind_of(s), ctx.i18n.lang()),
             None => text.push('–'),
         }
-        let dot = status_color(ui.visuals(), self.status(ctx.replica));
-        let frame = egui::Frame::popup(ui.style())
-            .inner_margin(egui::Margin::symmetric(8, 3))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (r, _) =
-                        ui.allocate_exact_size(egui::vec2(DOT_PX, DOT_PX), egui::Sense::hover());
-                    ui.painter().circle_filled(r.center(), DOT_PX * 0.5, dot);
-                    ui.label(egui::RichText::new(text.as_str()).strong());
-                });
-            });
-        let body = ui.interact(
-            frame.response.rect,
-            egui::Id::unique(("sensor-badge", ctx.id.0)),
-            egui::Sense::click(),
+        let name = state.map_or(id.id.as_str(), |s| crate::panel::display_name(id, s));
+        let t = crate::ds::tokens(ui.ctx());
+        let (tone, border) = status_tone(&t, self.status(ctx.replica));
+        let r = super::callout::show(
+            ui,
+            ("sensor-badge", ctx.id.0),
+            ctx.anchor,
+            ctx.mirrored,
+            &super::callout::Callout {
+                icon: kind.map_or(crate::ds::icon::Icon::Activity, kind_icon),
+                tone,
+                border,
+                name,
+                lines: &[text.as_str()],
+            },
         );
-        if body.clicked() {
+        if r.body.clicked() || r.disc.clicked() {
             *ctx.open_panel = Some(self.object.clone());
         }
     }
