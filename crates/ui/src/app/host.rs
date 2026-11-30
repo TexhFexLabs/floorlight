@@ -115,6 +115,8 @@ pub struct PickedFile {
     pub purpose: FilePurpose,
     pub name: String,
     pub bytes: Vec<u8>,
+    /// The file was larger than the purpose allows; `bytes` is empty (phase 6 review I1).
+    pub too_large: bool,
 }
 
 /// Why a new touch editor PIN was not stored.

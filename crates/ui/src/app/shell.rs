@@ -518,6 +518,38 @@ impl Shell {
         self.idle.as_mut()
     }
 
+    /// Any input, before egui or the 3D view gets it: resets the kiosk's idle timers.
+    /// Returns `true` when the event must be dropped everywhere: it woke a dimmed or dark
+    /// screen, or it belongs to the gesture that did (phase 6 review C1: the host calls
+    /// this before egui sees the event, so a wake touch never reaches a widget).
+    pub fn kiosk_activity(&mut self, a: Activity, now_ms: u64, host: &mut dyn Host) -> bool {
+        if let Activity::Press { touch } = a {
+            self.ui.last_touch = touch;
+        }
+        if !self.ui.kiosk {
+            return false;
+        }
+        let day = host.local_day_ms();
+        let mut fx = std::mem::take(&mut self.idle_effects);
+        let woke = self
+            .idle_machine(now_ms, host)
+            .is_some_and(|m| m.on_input(now_ms, day, &mut fx));
+        self.idle_effects = fx;
+        if woke {
+            self.apply_idle_effects(host);
+            self.swallow_press = matches!(a, Activity::Press { .. });
+            self.flush(host);
+            return true;
+        }
+        if self.swallow_press {
+            if a == Activity::Release {
+                self.swallow_press = false;
+            }
+            return true;
+        }
+        false
+    }
+
     /// Carries out the kiosk's effects: home view, power.
     fn apply_idle_effects(&mut self, host: &mut dyn Host) {
         use crate::kiosk::{KioskEffect, Power};
@@ -1143,6 +1175,11 @@ impl Shell {
             Some(SettingsAction::HaLoginMfa(code)) => self.send(ClientMsg::HaLoginMfa {
                 code: floorlight_protocol::Secret(code.into()),
             }),
+            Some(SettingsAction::HaLoginCancel) => {
+                self.state.clear_ha_login();
+                self.send(ClientMsg::HaLoginCancel);
+                self.request_redraw();
+            }
             Some(SettingsAction::RefreshBackups) => self.send(ClientMsg::ListBackups),
             Some(SettingsAction::RestoreBackup(name)) => {
                 // an open editor with unsaved edits keeps them; the restore arrives as a
@@ -1168,6 +1205,17 @@ impl Shell {
         if let Some(f) = picked
             .as_ref()
             .filter(|f| f.purpose == crate::app::host::FilePurpose::Bundle)
+            && (f.too_large || f.bytes.len() > floorlight_protocol::MAX_UPLOAD_BYTES)
+        {
+            // larger than one hub message: refused here, the session stays (review I1)
+            self.state.bundle_refused(
+                floorlight_protocol::Notice::new("bundle-error-upload-too-large")
+                    .arg("mib", floorlight_protocol::MAX_UPLOAD_BYTES >> 20),
+            );
+            self.request_redraw();
+        } else if let Some(f) = picked
+            .as_ref()
+            .filter(|f| f.purpose == crate::app::host::FilePurpose::Bundle)
         {
             self.pending_bundle = Some(f.bytes.clone());
             self.send(ClientMsg::ImportBundle {
@@ -1179,6 +1227,13 @@ impl Shell {
         if let Some(f) = picked
             && f.purpose == crate::app::host::FilePurpose::Theme
         {
+            if f.too_large {
+                self.state.theme_refused(
+                    floorlight_protocol::Notice::new("theme-error-too-large").arg("kib", 64),
+                );
+                self.request_redraw();
+                return;
+            }
             match String::from_utf8(f.bytes) {
                 Ok(text) => {
                     let msg = ClientMsg::ImportTheme {
@@ -1331,15 +1386,7 @@ impl Shell {
         now_ms: u64,
         host: &mut dyn Host,
     ) -> bool {
-        let day = host.local_day_ms();
-        let mut fx = std::mem::take(&mut self.idle_effects);
-        let woke = self
-            .idle_machine(now_ms, host)
-            .is_some_and(|m| m.on_input(now_ms, day, &mut fx));
-        self.idle_effects = fx;
-        if woke {
-            self.apply_idle_effects(host);
-            self.flush(host);
+        if self.kiosk_activity(Activity::Key, now_ms, host) {
             return true;
         }
         let used = if key == Key::F3 && !repeat {
@@ -1898,26 +1945,14 @@ impl Shell {
 
     /// A pointer event (mouse, touch, wheel) in logical pixels.
     pub fn pointer(&mut self, ev: PointerEvent, now_ms: u64, host: &mut dyn Host) {
-        if let PointerEvent::Down { button, .. } = ev {
-            self.ui.last_touch = button == crate::PointerButton::Touch;
-        }
-        // kiosk: input resets the idle timers; the press that wakes the screen is dropped
-        let day = host.local_day_ms();
-        let mut fx = std::mem::take(&mut self.idle_effects);
-        let woke = self
-            .idle_machine(now_ms, host)
-            .is_some_and(|m| m.on_input(now_ms, day, &mut fx));
-        self.idle_effects = fx;
-        if woke {
-            self.apply_idle_effects(host);
-            self.swallow_press = matches!(ev, PointerEvent::Down { .. });
-            self.flush(host);
-            return;
-        }
-        if self.swallow_press {
-            if matches!(ev, PointerEvent::Up { .. } | PointerEvent::Cancel { .. }) {
-                self.swallow_press = false;
-            }
+        let activity = match ev {
+            PointerEvent::Down { button, .. } => Activity::Press {
+                touch: button == crate::PointerButton::Touch,
+            },
+            PointerEvent::Up { .. } | PointerEvent::Cancel { .. } => Activity::Release,
+            _ => Activity::Move,
+        };
+        if self.kiosk_activity(activity, now_ms, host) {
             return;
         }
         self.check_touch_lock(now_ms);
@@ -2017,8 +2052,13 @@ impl Shell {
     /// The time from [`Shell::next_wake_ms`] was reached: long-press polls, the touch
     /// lock, egui's repaint and command timeouts.
     pub fn timer(&mut self, now_ms: u64, host: &mut dyn Host) {
-        let day = host.local_day_ms();
         let mut fx = std::mem::take(&mut self.idle_effects);
+        // the local time only on kiosks (it may ask the OS for the offset)
+        let day = if self.ui.kiosk {
+            host.local_day_ms()
+        } else {
+            0
+        };
         if let Some(m) = self.idle_machine(now_ms, host)
             && m.next_deadline_ms().is_some_and(|d| d <= now_ms)
         {
@@ -2183,6 +2223,15 @@ pub fn save_before_replacing(editor: Option<&Editor>) -> bool {
 /// replacing the house must go through the PIN (review M12).
 pub fn viewer_import_allowed(touch_editor: bool) -> bool {
     !touch_editor
+}
+
+/// Input the kiosk counts as use (see [`Shell::kiosk_activity`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activity {
+    Press { touch: bool },
+    Move,
+    Release,
+    Key,
 }
 
 /// Where a pointer event happens in a press.
@@ -2746,8 +2795,10 @@ fn build_ui(
                 theme_result: app.theme_imported(),
                 backups: app.backups(),
                 ha_login: app.ha_login(),
+                ha_login_wrong_code: app.ha_login_wrong_code(),
                 bundle_preview: app.bundle_preview(),
                 bundle_result: app.bundle_result(),
+                restore_error: app.restore_error(),
                 secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),
                 views: &views,
                 unix_ms,

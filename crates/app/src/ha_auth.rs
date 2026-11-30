@@ -28,6 +28,7 @@ pub fn agent(ca_pem: Option<&[u8]>) -> ureq::Agent {
 }
 
 /// A flow in progress: started, credentials sent; `mfa` continues it.
+#[derive(Clone)]
 pub struct LoginSession {
     base: String,
     flow_id: String,

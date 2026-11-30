@@ -109,7 +109,11 @@ fn a_bundle_without_with_secrets_skips_credentials() {
     );
     let o = home.run(&["import", src.to_str().unwrap()]);
     assert!(o.status.success(), "{}", text(&o));
-    assert!(text(&o).contains("credentials skipped"), "{}", text(&o));
+    assert!(
+        text(&o).to_lowercase().contains("credentials skipped"),
+        "{}",
+        text(&o)
+    );
     let cfg = home.config();
     assert!(
         !cfg.join("credentials.toml").exists(),

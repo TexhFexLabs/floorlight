@@ -61,6 +61,37 @@ fn logical(p: PhysicalPosition<f64>, scale: f64) -> Vec2 {
     Vec2::new((p.x / scale) as f32, (p.y / scale) as f32)
 }
 
+/// The kiosk's gate (phase 6 review C1): the host calls it for every window event
+/// **before** egui sees the event. Any pointer, touch or key input resets the idle
+/// timers; `true` means the event woke the screen (or belongs to the waking gesture) and
+/// must reach neither egui nor [`window_event`].
+pub fn kiosk_gate(
+    shell: &mut Shell,
+    event: &WindowEvent,
+    now_ms: u64,
+    host: &mut dyn Host,
+) -> bool {
+    use crate::app::shell::Activity;
+    let a = match event {
+        WindowEvent::KeyboardInput { event: k, .. } if k.state == ElementState::Pressed => {
+            Activity::Key
+        }
+        WindowEvent::MouseInput {
+            state: ElementState::Pressed,
+            ..
+        } => Activity::Press { touch: false },
+        WindowEvent::MouseInput { .. } => Activity::Release,
+        WindowEvent::CursorMoved { .. } | WindowEvent::MouseWheel { .. } => Activity::Move,
+        WindowEvent::Touch(t) => match t.phase {
+            TouchPhase::Started => Activity::Press { touch: true },
+            TouchPhase::Moved => Activity::Move,
+            TouchPhase::Ended | TouchPhase::Cancelled => Activity::Release,
+        },
+        _ => return false,
+    };
+    shell.kiosk_activity(a, now_ms, host)
+}
+
 /// Routes one window event to the shell.
 pub fn window_event(
     shell: &mut Shell,
@@ -82,6 +113,9 @@ pub fn window_event(
         return WindowAction::Nothing;
     }
     let scale = shell.scale();
+    if kiosk_gate(shell, event, now_ms, host) {
+        return WindowAction::Nothing;
+    }
     // pointer input goes to egui or the 3D view by where the press happens, not by
     // egui's hover from the last frame (stale with render on demand and on touch, which
     // froze the web client after a tap on a button)

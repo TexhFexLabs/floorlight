@@ -274,6 +274,7 @@ impl Host for NativeHost {
                             .file_name()
                             .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
                         bytes,
+                        too_large: false,
                     });
                 }
                 Err(e) => tracing::warn!(error = %e, "cannot read the picked file"),
@@ -334,7 +335,8 @@ impl Host for NativeHost {
         if !self.opts.process.restart_supported {
             return;
         }
-        crate::restart::restart_now();
+        let stored_role = self.device_settings().startup_role.is_some();
+        crate::restart::restart_now(stored_role);
     }
 
     fn set_prefs(&mut self, prefs: &floorlight_ui::app::DevicePrefs) {
@@ -548,6 +550,12 @@ impl ApplicationHandler<UserEvent> for Native {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        // kiosk: input resets the idle timers before egui sees it, and the touch that wakes
+        // the screen reaches no widget (phase 6 review C1)
+        let now_ms = self.now_ms();
+        if input::kiosk_gate(&mut self.shell, &event, now_ms, &mut self.host) {
+            return;
+        }
         let consumed = match (&mut self.host.egui, &self.host.window) {
             (Some(s), Some(w)) if !matches!(event, WindowEvent::RedrawRequested) => {
                 let r = s.on_window_event(w, &event);
@@ -566,7 +574,6 @@ impl ApplicationHandler<UserEvent> for Native {
             }
             self.cursor_hide_at = Some(Instant::now() + CURSOR_HIDE);
         }
-        let now_ms = self.now_ms();
         match input::window_event(&mut self.shell, &event, consumed, now_ms, &mut self.host) {
             WindowAction::Redraw => self.redraw(),
             WindowAction::Exit => event_loop.exit(),

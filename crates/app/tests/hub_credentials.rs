@@ -266,4 +266,134 @@ fn expired_access_is_refreshed_and_revocation_reported() {
     let n = ha.token_requests().len();
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(ha.token_requests().len(), n, "no retry after a revocation");
+    // review I6: a client that connects later sees the auth-failed banner state
+    let mut late = admin_with(&hub, &[]);
+    late.recv_until(|m| {
+        matches!(
+            m,
+            ServerMsg::ConnectionState(floorlight_protocol::ConnectionState::AuthFailed)
+        )
+    })
+    .expect("the late client hears AuthFailed");
+}
+
+/// Phase 6 review I3: an applied bundle's hub settings and credentials are in use at
+/// once, so a later settings save or token refresh cannot write the old ones back.
+#[test]
+fn applied_bundle_settings_and_credentials_take_effect() {
+    let first = mock();
+    let second = mock();
+    let hub = start(&first, false);
+    // a setup that points to the second HA
+    let src = std::env::temp_dir().join(format!("fl-bundle-i3-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&src);
+    std::fs::create_dir_all(src.join("houses")).unwrap();
+    let mut cfg = HubConfig::load(&hub.dir.join("hub.toml")).unwrap();
+    cfg.ha_url = Some(second.url.clone());
+    cfg.save(&src.join("hub.toml")).unwrap();
+    floorlight_app::credentials::save_ha_token(&src.join("credentials.toml"), second.token())
+        .unwrap();
+    let to = floorlight_app::import::ImportTargets {
+        houses_dir: &src.join("houses"),
+        config_dir: &src,
+        hub_dir: &src.join("hub"),
+        credentials: &src.join("credentials.toml"),
+        hub_toml: &src.join("hub.toml"),
+    };
+    let bytes = floorlight_app::bundle::export(&to, true, 0).unwrap();
+
+    let mut admin = admin_with(&hub, &[]);
+    admin
+        .send(&ClientMsg::ImportBundle {
+            bytes,
+            with_secrets: true,
+            apply: true,
+        })
+        .unwrap();
+    match admin
+        .recv_until(|m| matches!(m, ServerMsg::BundleApplied { .. }))
+        .unwrap()
+    {
+        ServerMsg::BundleApplied { ok, notes } => assert!(ok, "{notes:?}"),
+        _ => unreachable!(),
+    }
+    wait_for("the core connects to the imported HA", || {
+        second.connection_count() >= 1
+    });
+    // a settings save afterwards keeps the imported HA URL
+    admin.send(&ClientMsg::GetHubSettings).unwrap();
+    let s = settings_of(&mut admin);
+    admin.send(&ClientMsg::SetHubSettings(s)).unwrap();
+    settings_of(&mut admin);
+    let saved = HubConfig::load(&hub.dir.join("hub.toml")).unwrap();
+    assert_eq!(saved.ha_url.as_deref(), Some(second.url.as_str()));
+    assert_eq!(
+        load_credentials(&hub.dir.join("credentials.toml"))
+            .unwrap()
+            .ha_token
+            .expose(),
+        second.token()
+    );
+}
+
+/// Phase 6 review I2: an MFA step abandoned by closing the tab does not block later
+/// logins, only the starting session may continue it, and a wrong code can be retried.
+#[test]
+fn abandoned_mfa_frees_the_login_and_wrong_codes_retry() {
+    use floorlight_protocol::HaLoginState;
+    let first = mock();
+    let ha = mock_with_user(Some("123456"), 1800);
+    let hub = start(&first, false);
+    {
+        let mut gone = admin_with(&hub, &[]);
+        gone.send(&login(&ha, "pw-placeholder")).unwrap();
+        assert!(matches!(
+            login_state(&mut gone),
+            HaLoginState::NeedMfa { .. }
+        ));
+        // the tab closes at the code prompt
+    }
+    let mut admin = admin_with(&hub, &[]);
+    let mut other = admin_with(&hub, &[]);
+    let mut state = HaLoginState::Done;
+    wait_for("the closed session's login to end", || {
+        admin.send(&login(&ha, "pw-placeholder")).unwrap();
+        state = login_state(&mut admin);
+        !matches!(&state, HaLoginState::Failed { code } if &**code == "busy")
+    });
+    assert!(matches!(state, HaLoginState::NeedMfa { .. }), "{state:?}");
+    // another admin cannot answer this login's code prompt
+    other
+        .send(&ClientMsg::HaLoginMfa {
+            code: Secret("123456".into()),
+        })
+        .unwrap();
+    assert_eq!(
+        login_state(&mut other),
+        HaLoginState::Failed {
+            code: "no-login".into()
+        }
+    );
+    // a wrong code, then the right one
+    admin
+        .send(&ClientMsg::HaLoginMfa {
+            code: Secret("000000".into()),
+        })
+        .unwrap();
+    assert_eq!(
+        login_state(&mut admin),
+        HaLoginState::Failed {
+            code: "invalid-code".into()
+        }
+    );
+    assert!(matches!(
+        login_state(&mut admin),
+        HaLoginState::NeedMfa { .. }
+    ));
+    admin
+        .send(&ClientMsg::HaLoginMfa {
+            code: Secret("123456".into()),
+        })
+        .unwrap();
+    assert_eq!(login_state(&mut admin), HaLoginState::Done);
 }

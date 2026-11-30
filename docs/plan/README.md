@@ -223,6 +223,8 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☐ | P7.5.3 | Uptime Kuma source | S | |
 | ☐ | P7.6.1 | Roof (flat or gable) | M | |
 | ☐ | P7.6.2 | Wall view / elevation editing | M | |
+| ☐ | P7.6.3 | Active house picker (from P6.1.1) | S | |
+| ☐ | P7.6.4 | Assign from the device list (from P6.6.2) | S | |
 | ☐ | P7.7.1 | .deb + tarballs amd64/arm64 + systemd units | M | |
 | ☐ | P7.7.2 | macOS .app via Homebrew tap | M | |
 | ☐ | P7.8.1 | Upgrade to wgpu 31, winit 0.31 and the matching egui release, as soon as egui supports them | M | |

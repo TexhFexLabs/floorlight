@@ -21,7 +21,7 @@ use floorlight_hub::registry::Registry;
 use crate::hub_cli::unix_ms;
 use floorlight_core::sun::SUN_TICK_MS;
 use floorlight_hub::server::{self, HubEvent, ServerConfig, WebSwitch};
-use floorlight_protocol::{HubSettings, Role, SaveOutcome, ServerMsg, SourceId};
+use floorlight_protocol::{HubSettings, Notice, Role, SaveOutcome, ServerMsg, SourceId};
 
 use crate::config::HubConfig;
 
@@ -45,8 +45,27 @@ const REFRESH_RETRY_MS: u64 = 30_000;
 /// Results of the blocking login and refresh calls (P6.2.1).
 enum AuthEvent {
     Refreshed(Result<floorlight_ha::login::Tokens, floorlight_ha::login::LoginError>),
-    Login(Result<crate::ha_auth::LoginProgress, floorlight_ha::login::LoginError>),
+    /// The login's sequence number and its step's result.
+    Login(
+        u64,
+        Result<crate::ha_auth::LoginProgress, floorlight_ha::login::LoginError>,
+    ),
 }
+
+/// A login in progress (phase 6 review I2): only its owner may continue or cancel it, it
+/// ends with the owner's session, and an abandoned one expires after [`LOGIN_TIMEOUT_MS`].
+struct LoginSlot {
+    owner: SessionId,
+    url: String,
+    /// Tags the worker's results, so a cancelled login's late answer is dropped.
+    seq: u64,
+    started_ms: u64,
+    /// While HA waits for the MFA code: the flow and the module's name.
+    flow: Option<(crate::ha_auth::LoginSession, String)>,
+}
+
+/// An abandoned login frees the slot after this long.
+const LOGIN_TIMEOUT_MS: u64 = 5 * 60_000;
 
 /// The renewal of a login's access token.
 struct RefreshState {
@@ -314,9 +333,8 @@ struct Io {
     auth_tx: tokio::sync::mpsc::UnboundedSender<AuthEvent>,
     auth_rx: tokio::sync::mpsc::UnboundedReceiver<AuthEvent>,
     refresh: Option<RefreshState>,
-    /// A login in progress: the asking session, the HA URL and, while HA waits for the MFA
-    /// code, its flow.
-    login: Option<(SessionId, String, Option<crate::ha_auth::LoginSession>)>,
+    login: Option<LoginSlot>,
+    login_seq: u64,
 }
 
 impl Io {
@@ -368,6 +386,7 @@ impl Io {
                 dead: false,
             }),
             login: None,
+            login_seq: 0,
             url: cfg.ha_url,
             tls,
             wake,
@@ -489,6 +508,15 @@ impl Io {
         if !self.secrets_allowed(s) {
             return fail(self, "insecure-transport");
         }
+        let now_ms = self.now_ms();
+        if self
+            .login
+            .as_ref()
+            .is_some_and(|l| now_ms.saturating_sub(l.started_ms) >= LOGIN_TIMEOUT_MS)
+        {
+            tracing::info!("an abandoned HA login expired");
+            self.login = None;
+        }
         if self.login.is_some() {
             return fail(self, "busy");
         }
@@ -499,28 +527,54 @@ impl Io {
         else {
             return fail(self, "invalid-url");
         };
-        self.login = Some((s, url, None));
+        self.login_seq += 1;
+        let seq = self.login_seq;
+        self.login = Some(LoginSlot {
+            owner: s,
+            url,
+            seq,
+            started_ms: now_ms,
+            flow: None,
+        });
         let (tx, ca, user) = (self.auth_tx.clone(), self.ca_pem.clone(), user.to_owned());
         tokio::task::spawn_blocking(move || {
             let agent = crate::ha_auth::agent(ca.as_deref());
             let r = crate::ha_auth::login(&agent, &base, &user, &password);
-            let _ = tx.send(AuthEvent::Login(r));
+            let _ = tx.send(AuthEvent::Login(seq, r));
         });
     }
 
     fn login_mfa(&mut self, s: SessionId, code: String) {
-        let Some((owner, url, Some(flow))) = self.login.take() else {
+        // only the session that started the login continues it (review I2)
+        let flow = self
+            .login
+            .as_ref()
+            .filter(|l| l.owner == s)
+            .and_then(|l| l.flow.clone());
+        let Some((flow, _)) = flow else {
             let msg = ServerMsg::HaLoginState(floorlight_protocol::HaLoginState::Failed {
                 code: "no-login".into(),
             });
             return self.fanout.send_to(s, msg, &self.core);
         };
-        self.login = Some((owner, url, None));
+        let Some(seq) = self.login.as_ref().map(|l| l.seq) else {
+            return;
+        };
         let (tx, ca) = (self.auth_tx.clone(), self.ca_pem.clone());
         tokio::task::spawn_blocking(move || {
             let agent = crate::ha_auth::agent(ca.as_deref());
-            let _ = tx.send(AuthEvent::Login(crate::ha_auth::mfa(&agent, flow, &code)));
+            let _ = tx.send(AuthEvent::Login(
+                seq,
+                crate::ha_auth::mfa(&agent, flow, &code),
+            ));
         });
+    }
+
+    /// Ends the login `s` started (a cancel, or its session closed).
+    fn end_login_of(&mut self, s: SessionId) {
+        if self.login.as_ref().is_some_and(|l| l.owner == s) {
+            self.login = None;
+        }
     }
 
     fn on_auth(&mut self, ev: AuthEvent) {
@@ -569,6 +623,7 @@ impl Io {
                             code: "expired".into(),
                         });
                         self.fanout.broadcast(msg, &self.core);
+                        self.ha_auth_lost();
                     }
                     Err(e) => {
                         tracing::warn!(error = ?e, "cannot renew the HA token; retrying");
@@ -576,13 +631,34 @@ impl Io {
                     }
                 }
             }
-            AuthEvent::Login(r) => {
-                let Some((s, url, _)) = self.login.take() else {
+            AuthEvent::Login(seq, r) => {
+                // a cancelled or replaced login's late answer
+                if self.login.as_ref().is_none_or(|l| l.seq != seq) {
+                    return;
+                }
+                let Some(mut slot) = self.login.take() else {
                     return;
                 };
+                let (s, url) = (slot.owner, slot.url.clone());
                 let reply = match r {
                     Ok(crate::ha_auth::LoginProgress::NeedMfa { session, module }) => {
-                        self.login = Some((s, url, Some(session)));
+                        slot.flow = Some((session, module.clone()));
+                        self.login = Some(slot);
+                        HaLoginState::NeedMfa {
+                            module: module.into(),
+                        }
+                    }
+                    // a wrong code: HA keeps the flow open for another try (review I2)
+                    Err(floorlight_ha::login::LoginError::InvalidCode) if slot.flow.is_some() => {
+                        let module = slot.flow.as_ref().map(|f| f.1.clone()).unwrap_or_default();
+                        self.login = Some(slot);
+                        self.fanout.send_to(
+                            s,
+                            ServerMsg::HaLoginState(HaLoginState::Failed {
+                                code: "invalid-code".into(),
+                            }),
+                            &self.core,
+                        );
                         HaLoginState::NeedMfa {
                             module: module.into(),
                         }
@@ -641,7 +717,12 @@ impl Io {
                 self.fanout.house_replaced(rev, &doc, &self.core);
                 self.rebind_history();
             }
-            Err(e) => tracing::warn!(error = %e, "restore refused"),
+            Err(e) => {
+                tracing::warn!(error = %e, "restore refused");
+                let n = floorlight_protocol::Notice::new("backup-restore-failed");
+                self.fanout
+                    .send_to(s, ServerMsg::RestoreFailed(n), &self.core);
+            }
         }
         let list = self
             .house
@@ -697,15 +778,18 @@ impl Io {
                         .into(),
                         bytes,
                     },
-                    Err(e) => ServerMsg::BundleApplied {
-                        ok: false,
-                        notes: vec![e.into()],
-                    },
+                    Err(e) => {
+                        tracing::warn!(error = %e, "bundle export failed");
+                        ServerMsg::BundleApplied {
+                            ok: false,
+                            notes: vec![Notice::new("bundle-error-export")],
+                        }
+                    }
                 }
             }
             None => ServerMsg::BundleApplied {
                 ok: false,
-                notes: vec!["this core host has no config directory".into()],
+                notes: vec![Notice::new("bundle-error-no-config")],
             },
         };
         self.fanout.send_to(s, reply, &self.core);
@@ -714,13 +798,16 @@ impl Io {
     fn import_bundle(&mut self, s: SessionId, bytes: &[u8], with_secrets: bool, apply: bool) {
         let secrets_ok = self.secrets_allowed(s);
         let reply = match (crate::bundle::read(bytes), self.bundle_paths()) {
-            (Err(e), _) => ServerMsg::BundleApplied {
-                ok: false,
-                notes: vec![e.to_string().into()],
-            },
+            (Err(e), _) => {
+                tracing::info!(error = %e, "bundle refused");
+                ServerMsg::BundleApplied {
+                    ok: false,
+                    notes: vec![e.notice()],
+                }
+            }
             (Ok(_), None) => ServerMsg::BundleApplied {
                 ok: false,
-                notes: vec!["this core host has no config directory".into()],
+                notes: vec![Notice::new("bundle-error-no-config")],
             },
             (Ok(b), Some((h, c, d, cr, ht))) => {
                 let to = crate::import::ImportTargets {
@@ -733,9 +820,9 @@ impl Io {
                 if !apply {
                     ServerMsg::BundlePreview(crate::bundle::diff(&b, &to))
                 } else {
-                    let mut notes: Vec<Box<str>> = Vec::new();
+                    let mut notes = Vec::new();
                     if with_secrets && !secrets_ok {
-                        notes.push("credentials dropped: this connection is not secure".into());
+                        notes.push(Notice::new("bundle-note-credentials-insecure"));
                     }
                     match crate::bundle::apply(
                         &b,
@@ -744,13 +831,16 @@ impl Io {
                         unix_ms() / 1000,
                     ) {
                         Ok(n) => {
-                            notes.extend(n.into_iter().map(Into::into));
-                            notes.push("restart floorlight to use the imported settings".into());
+                            notes.extend(n);
                             self.load_themes();
+                            if self.reload_after_bundle() {
+                                notes.push(Notice::new("bundle-note-reloaded"));
+                            }
+                            notes.push(Notice::new("bundle-note-restart"));
                             ServerMsg::BundleApplied { ok: true, notes }
                         }
                         Err(e) => {
-                            notes.push(e.into());
+                            notes.push(e);
                             ServerMsg::BundleApplied { ok: false, notes }
                         }
                     }
@@ -758,6 +848,43 @@ impl Io {
             }
         };
         self.fanout.send_to(s, reply, &self.core);
+    }
+
+    /// After a bundle was applied (phase 6 review I3): the imported `hub.toml` and
+    /// credentials replace the ones in memory, and Home Assistant reconnects with them, so
+    /// a later settings save or token refresh cannot write the old ones back. Settings
+    /// read only at start (port, TLS, folders) still need the restart. Returns whether it
+    /// reloaded.
+    fn reload_after_bundle(&mut self) -> bool {
+        let Some(files) = self.settings.as_mut() else {
+            return false;
+        };
+        match crate::config::HubConfig::load(&files.hub_toml) {
+            Ok(hub) => files.hub = hub,
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot reload the imported hub.toml");
+                return false;
+            }
+        }
+        let url = files.hub.ha_url.clone().unwrap_or_default();
+        match crate::credentials::load_credentials(&files.credentials) {
+            Ok(c) => {
+                self.token = c.ha_token;
+                self.refresh = c.ha_refresh.map(|r| RefreshState {
+                    refresh: r,
+                    issued_ms: 0,
+                    expires_in_s: 0,
+                    inflight: false,
+                    retry_at_ms: None,
+                    dead: false,
+                });
+            }
+            Err(e) => tracing::info!(error = %e, "no credentials after the bundle import"),
+        }
+        // a running login belongs to the old setup
+        self.login = None;
+        self.restart_ha(url);
+        true
     }
 
     /// A theme file from the settings (P6.1.1): stored next to `hub.toml`, then every
@@ -770,7 +897,7 @@ impl Io {
             .map(|d| d.join("themes"));
         let result = match dir {
             Some(d) => crate::themes::import_theme(&d, text),
-            None => Err("this core host has no config directory".into()),
+            None => Err(crate::themes::ThemeImportError::NoConfig),
         };
         let reply = match result {
             Ok(path) => {
@@ -782,10 +909,10 @@ impl Io {
                 }
             }
             Err(e) => {
-                tracing::warn!(error = %e, "theme import refused");
+                tracing::warn!(error = ?e, "theme import refused");
                 ServerMsg::ThemeImported {
                     ok: false,
-                    error: Some(e.into()),
+                    error: Some(e.notice()),
                 }
             }
         };
@@ -1034,6 +1161,7 @@ impl Io {
             }
             HubEvent::Closed { session } => {
                 tracing::info!(session = session.0, "hub client disconnected");
+                self.end_login_of(session);
                 self.fanout.close(session);
             }
         }
@@ -1151,6 +1279,16 @@ impl Io {
         }
     }
 
+    /// The login was revoked (phase 6 review I6): HA is dropped and the connection state
+    /// becomes `AuthFailed`, so every client, also one that connects later, shows the
+    /// "sign in again" banner. A new login or token reconnects.
+    fn ha_auth_lost(&mut self) {
+        let url = self.url.clone();
+        self.restart_ha(String::new());
+        self.url = url;
+        self.out.state = Some(floorlight_protocol::ConnectionState::AuthFailed);
+    }
+
     /// Drops the HA connection and starts over with `url` (empty: no HA).
     fn restart_ha(&mut self, url: String) {
         tracing::info!(%url, "Home Assistant URL changed; reconnecting");
@@ -1192,10 +1330,7 @@ impl Io {
                 password,
             } => return self.start_login(s, &url, &username, password.0.into()),
             AdminRequest::HaLoginMfa(code) => return self.login_mfa(s, code.0.into()),
-            AdminRequest::HaLoginCancel => {
-                self.login = None;
-                return;
-            }
+            AdminRequest::HaLoginCancel => return self.end_login_of(s),
             AdminRequest::ListBackups => {
                 let list = self
                     .house

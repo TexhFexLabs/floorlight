@@ -176,6 +176,7 @@ fn theme_import_sends_the_file() {
         purpose: floorlight_ui::app::host::FilePurpose::Theme,
         name: "ocean.toml".into(),
         bytes: b"name = \"Ocean\"\n".to_vec(),
+        too_large: false,
     });
     drain(&server);
     shell.ui_pass_for_test(216, &mut host);
@@ -234,6 +235,7 @@ fn bundle_export_and_import_flow() {
         purpose: floorlight_ui::app::host::FilePurpose::Bundle,
         name: "y.floorlight".into(),
         bytes: vec![9, 9],
+        too_large: false,
     });
     shell.ui_pass_for_test(248, &mut host);
     let sent = drain(&server);
@@ -372,11 +374,97 @@ fn login_form_walks_through_mfa() {
             },
         ))
         .unwrap();
+    // HA keeps the flow and asks again (phase 6 review I2)
+    server
+        .send(ServerMsg::HaLoginState(
+            floorlight_protocol::HaLoginState::NeedMfa {
+                module: "Authenticator app".into(),
+            },
+        ))
+        .unwrap();
     shell.wake(250, &mut host);
     let out = shell.ui_pass_for_test(264, &mut host);
+    assert!(
+        texts(&out).iter().any(|t| t == "123456"),
+        "the code form stays: {:?}",
+        texts(&out)
+    );
     assert!(
         texts(&out).iter().any(|t| t == "Wrong code."),
         "{:?}",
         texts(&out)
     );
+}
+
+/// Phase 6 review I1 and I5: a file over one hub message is refused on the client with a
+/// translated message, and the core host's notes are shown in the UI language.
+#[test]
+fn oversized_bundle_is_refused_and_notes_are_translated() {
+    let (mut shell, server, mut host) = open_settings((1920, 1080), Role::Admin, "de");
+    drain(&server);
+    shell.ui.settings.tab = Tab::Bundle;
+    host.picked = Some(floorlight_ui::app::host::PickedFile {
+        purpose: floorlight_ui::app::host::FilePurpose::Bundle,
+        name: "big.floorlight".into(),
+        bytes: Vec::new(),
+        too_large: true,
+    });
+    let out = shell.ui_pass_for_test(200, &mut host);
+    assert!(
+        !drain(&server)
+            .iter()
+            .any(|m| matches!(m, ClientMsg::ImportBundle { .. })),
+        "nothing sent"
+    );
+    let out = if texts(&out).iter().any(|t| t.contains("MiB")) {
+        out
+    } else {
+        shell.ui_pass_for_test(216, &mut host)
+    };
+    assert!(
+        texts(&out).iter().any(|t| t.contains("größer als 15 MiB")),
+        "{:?}",
+        texts(&out)
+    );
+    server
+        .send(ServerMsg::BundleApplied {
+            ok: true,
+            notes: vec![
+                floorlight_protocol::Notice::new("bundle-note-house").arg("file", "home-2.ron"),
+            ],
+        })
+        .unwrap();
+    shell.wake(230, &mut host);
+    let out = shell.ui_pass_for_test(232, &mut host);
+    assert!(
+        texts(&out)
+            .iter()
+            .any(|t| t == "Haus importiert als home-2.ron."),
+        "{:?}",
+        texts(&out)
+    );
+}
+
+/// Phase 6 review I2: the code prompt can be left; the hub hears about it.
+#[test]
+fn mfa_prompt_can_be_cancelled() {
+    let (mut shell, server, mut host) = open_settings((1920, 1080), Role::Admin, "en");
+    drain(&server);
+    server
+        .send(ServerMsg::HaLoginState(
+            floorlight_protocol::HaLoginState::NeedMfa {
+                module: "Authenticator app".into(),
+            },
+        ))
+        .unwrap();
+    shell.wake(200, &mut host);
+    shell.ui.settings_action = Some(SettingsAction::HaLoginCancel);
+    shell.ui_pass_for_test(216, &mut host);
+    assert!(
+        drain(&server)
+            .iter()
+            .any(|m| matches!(m, ClientMsg::HaLoginCancel)),
+        "cancel sent"
+    );
+    assert!(shell.state.ha_login().is_none());
 }

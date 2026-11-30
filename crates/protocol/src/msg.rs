@@ -9,6 +9,10 @@ use crate::entity::{Attributes, EntityDiff, EntityRef, EntityState};
 /// Bumped on every incompatible change to [`ServerMsg`] or [`ClientMsg`].
 pub const PROTOCOL_VERSION: u16 = 1;
 
+/// The largest file a client uploads in one message (`ClientMsg::ImportBundle`): the
+/// hub's 16 MiB message limit minus room for the frame itself (phase 6 review I1).
+pub const MAX_UPLOAD_BYTES: usize = (16 << 20) - (64 << 10);
+
 /// Client-chosen id that ties a [`ClientMsg::Command`] to its [`ServerMsg::CommandResult`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub struct CommandId(pub u32);
@@ -125,7 +129,6 @@ pub struct HubSettings {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct DeviceId(pub u32);
 
-/// A paired device as admins see it. Never carries its token.
 /// The HA login flow's state for the settings (P6.2.1).
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum HaLoginState {
@@ -158,6 +161,29 @@ pub struct BackupEntry {
     pub bytes: u64,
 }
 
+/// A message for the user as a Fluent key with its arguments (phase 6 review I5): the
+/// client translates it. Paths and other server details stay in the server's log.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Notice {
+    pub key: Box<str>,
+    pub args: Vec<(Box<str>, Box<str>)>,
+}
+
+impl Notice {
+    pub fn new(key: &str) -> Self {
+        Self {
+            key: key.into(),
+            args: Vec::new(),
+        }
+    }
+
+    /// Adds the argument `name` (`{ $name }` in the Fluent message).
+    pub fn arg(mut self, name: &str, value: impl std::fmt::Display) -> Self {
+        self.args.push((name.into(), value.to_string().into()));
+        self
+    }
+}
+
 /// What importing a bundle would change (P6.1.2), shown before it is applied.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct BundleDiff {
@@ -173,6 +199,7 @@ pub struct BundleDiff {
     pub app_version: Box<str>,
 }
 
+/// A paired device as admins see it. Never carries its token.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct DeviceInfo {
     pub id: DeviceId,
@@ -312,7 +339,7 @@ pub enum ServerMsg {
     /// The answer to `ClientMsg::ImportTheme` (P6.1.1), to the asking session.
     ThemeImported {
         ok: bool,
-        error: Option<Box<str>>,
+        error: Option<Notice>,
     },
     /// An exported `.floorlight` bundle (P6.1.2), to the asking session.
     Bundle {
@@ -324,13 +351,16 @@ pub enum ServerMsg {
     /// The bundle was applied (or refused): one note per step, or the error.
     BundleApplied {
         ok: bool,
-        notes: Vec<Box<str>>,
+        notes: Vec<Notice>,
     },
     /// The house's backups, newest first (P6.1.3), to the asking session.
     Backups(Vec<BackupEntry>),
     /// Where an HA login (`ClientMsg::HaLogin`) stands (P6.2.1); `Failed` is also sent to
     /// every session when a refresh token was revoked (code `expired`).
     HaLoginState(HaLoginState),
+    /// A backup restore (`ClientMsg::RestoreBackup`) was refused (phase 6 review I5), to
+    /// the asking session.
+    RestoreFailed(Notice),
 }
 
 /// Where the sun stands (P5.2.1): azimuth clockwise from geographic north, elevation above
@@ -428,8 +458,8 @@ pub enum ClientMsg {
     ExportBundle {
         with_secrets: bool,
     },
-    /// A bundle to preview (`apply: false`) or apply (P6.1.2, admin). Browser uploads are
-    /// bounded by the hub's 16 MiB message limit.
+    /// A bundle to preview (`apply: false`) or apply (P6.1.2, admin), at most
+    /// [`MAX_UPLOAD_BYTES`]; clients refuse larger files before they send.
     ImportBundle {
         bytes: Vec<u8>,
         with_secrets: bool,

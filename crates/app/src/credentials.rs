@@ -197,6 +197,41 @@ pub fn save_ha_to(
     floorlight_hub::store::write_private(path, text.as_bytes()).map_err(io)
 }
 
+/// `credentials.toml` with the secrets in the file, for a bundle (phase 6 review I4): a
+/// file that points to the keyring gets the token and refresh token from it and loses the
+/// `store` marker, so the bundle works on another machine.
+pub fn portable_credentials(path: &Path) -> Result<Vec<u8>, CredentialsError> {
+    portable_credentials_from(path, crate::secret_store::open_keyring)
+}
+
+/// [`portable_credentials`] with the keyring to read (tests pass a memory store).
+pub fn portable_credentials_from(
+    path: &Path,
+    keyring: impl FnOnce() -> Option<&'static dyn crate::secret_store::SecretStore>,
+) -> Result<Vec<u8>, CredentialsError> {
+    let c = load_credentials_from(path, keyring)?;
+    let text = std::fs::read_to_string(path).map_err(|e| CredentialsError::Io {
+        path: path.to_path_buf(),
+        msg: e.to_string(),
+    })?;
+    let mut table = text
+        .parse::<toml::Table>()
+        .map_err(|e| CredentialsError::Parse(e.to_string()))?;
+    if let Some(t) = table
+        .get_mut("home_assistant")
+        .and_then(toml::Value::as_table_mut)
+        && t.remove("store").is_some()
+    {
+        t.insert("token".into(), c.ha_token.expose().into());
+        if let Some(r) = &c.ha_refresh {
+            t.insert("refresh_token".into(), r.expose().into());
+        }
+    }
+    toml::to_string(&table)
+        .map(String::into_bytes)
+        .map_err(|e| CredentialsError::Parse(e.to_string()))
+}
+
 /// Moves the stored HA secrets into `keyring` (or back into the file with `None`), for the
 /// settings' keyring switch (P6.2.2).
 pub fn relocate_ha_secrets(
@@ -344,6 +379,30 @@ mod tests {
         );
         // the keyring went away: a clear error, not an empty token
         assert!(load_credentials_from(&p, || None).is_err());
+    }
+
+    /// Phase 6 review I4: a bundle carries the secrets, not the keyring marker.
+    #[test]
+    fn portable_credentials_inline_the_keyring_secrets() {
+        use crate::secret_store::{MemoryStore, SecretStore};
+        static MEM: std::sync::LazyLock<MemoryStore> =
+            std::sync::LazyLock::new(MemoryStore::default);
+        let dir = std::env::temp_dir().join(format!("fl-cred-port-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("credentials.toml");
+        save_ha_to(&p, "acc-placeholder", Some("ref-placeholder"), Some(&*MEM)).unwrap();
+        let out = portable_credentials_from(&p, || Some(&*MEM as &dyn SecretStore)).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(!text.contains("store"), "{text}");
+        let q = dir.join("copy.toml");
+        floorlight_hub::store::write_private(&q, text.as_bytes()).unwrap();
+        let c = load_credentials_from(&q, || None).unwrap();
+        assert_eq!(c.ha_token.expose(), "acc-placeholder");
+        assert_eq!(
+            c.ha_refresh.as_ref().map(Token::expose),
+            Some("ref-placeholder")
+        );
     }
 
     /// A failing keyring leaves the secret in the 0600 file.

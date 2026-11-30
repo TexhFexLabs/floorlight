@@ -137,28 +137,60 @@ pub fn theme_slug(name: &str) -> String {
     if out.is_empty() { "theme".into() } else { out }
 }
 
+/// Why a theme import was refused (phase 6 review I5: the client shows a translated
+/// message; the details stay in the log).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ThemeImportError {
+    TooLarge,
+    /// The parser's message (names the bad key).
+    Invalid(String),
+    BuiltinName(String),
+    Write(String),
+    NoConfig,
+}
+
+impl ThemeImportError {
+    pub fn notice(&self) -> floorlight_protocol::Notice {
+        use floorlight_protocol::Notice;
+        match self {
+            Self::TooLarge => {
+                Notice::new("theme-error-too-large").arg("kib", THEME_MAX_BYTES / 1024)
+            }
+            Self::Invalid(d) => Notice::new("theme-error-invalid").arg("detail", d),
+            Self::BuiltinName(n) => Notice::new("theme-error-builtin").arg("name", n),
+            Self::Write(_) => Notice::new("theme-error-write"),
+            Self::NoConfig => Notice::new("theme-error-no-config"),
+        }
+    }
+}
+
+/// The checks of [`import_theme`] without writing: size, every key valid, no built-in name.
+pub fn check_theme(text: &str) -> Result<(), ThemeImportError> {
+    if text.len() as u64 > THEME_MAX_BYTES {
+        return Err(ThemeImportError::TooLarge);
+    }
+    let (p, warnings) = parse_theme(text, builtin).map_err(ThemeImportError::Invalid)?;
+    if let Some(w) = warnings.first() {
+        return Err(ThemeImportError::Invalid(w.clone()));
+    }
+    if ["Blueprint dark", "Blueprint light"].contains(&&*p.name) {
+        return Err(ThemeImportError::BuiltinName(p.name.to_string()));
+    }
+    Ok(())
+}
+
 /// Adds a user theme from the settings (P6.1.1): at most [`THEME_MAX_BYTES`], valid TOML
 /// with a name that is not a built-in one, every colour key and value valid. Written
 /// atomically to `<dir>/<slug>.toml` (an existing file of that name is replaced).
-pub fn import_theme(dir: &Path, text: &str) -> Result<std::path::PathBuf, String> {
-    if text.len() as u64 > THEME_MAX_BYTES {
-        return Err(format!(
-            "the theme is larger than {} KiB",
-            THEME_MAX_BYTES / 1024
-        ));
-    }
-    let (p, warnings) = parse_theme(text, builtin)?;
-    if let Some(w) = warnings.first() {
-        return Err(w.clone());
-    }
-    if ["Blueprint dark", "Blueprint light"].contains(&&*p.name) {
-        return Err(format!("`{}` is a built-in theme name", p.name));
-    }
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+pub fn import_theme(dir: &Path, text: &str) -> Result<std::path::PathBuf, ThemeImportError> {
+    check_theme(text)?;
+    let (p, _) = parse_theme(text, builtin).map_err(ThemeImportError::Invalid)?;
+    let io = |e: std::io::Error| ThemeImportError::Write(e.to_string());
+    std::fs::create_dir_all(dir).map_err(io)?;
     let path = dir.join(format!("{}.toml", theme_slug(&p.name)));
     let tmp = dir.join(format!(".{}.tmp", theme_slug(&p.name)));
-    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, text).map_err(io)?;
+    std::fs::rename(&tmp, &path).map_err(io)?;
     Ok(path)
 }
 
@@ -393,10 +425,17 @@ mod tests {
         // bad colour: refused with the key named
         let bad = "name = \"Bad\"\n[colors]\nwall = \"#zz0000\"\n";
         let e = import_theme(&dir, bad).unwrap_err();
-        assert!(e.contains("wall"), "{e}");
+        assert!(
+            matches!(&e, ThemeImportError::Invalid(d) if d.contains("wall")),
+            "{e:?}"
+        );
+        assert_eq!(&*e.notice().key, "theme-error-invalid");
         assert!(!dir.join("bad.toml").exists());
         // a built-in name and an oversized file are refused
-        assert!(import_theme(&dir, "name = \"Blueprint dark\"\n").is_err());
+        assert_eq!(
+            import_theme(&dir, "name = \"Blueprint dark\"\n"),
+            Err(ThemeImportError::BuiltinName("Blueprint dark".into()))
+        );
         let big = format!("name = \"Big\"\n# {}\n", "x".repeat(70 * 1024));
         assert!(import_theme(&dir, &big).is_err());
         assert!(import_theme(&dir, "not toml = = =").is_err());

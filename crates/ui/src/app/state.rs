@@ -112,15 +112,18 @@ pub struct AppState {
     /// The hub refused the entity list (not an admin; P5.F.5).
     entities_refused: bool,
     /// The last theme import's answer (P6.1.1).
-    theme_imported: Option<Result<(), String>>,
+    theme_imported: Option<Result<(), floorlight_protocol::Notice>>,
     /// Bundles (P6.1.2): an export to save, a preview, the last apply's notes.
     bundle_download: Option<(String, Vec<u8>)>,
     /// The house's backups (P6.1.3).
     backups: Option<Vec<floorlight_protocol::BackupEntry>>,
     /// The HA login's state (P6.2.1).
     ha_login: Option<floorlight_protocol::HaLoginState>,
+    ha_login_wrong_code: bool,
     bundle_preview: Option<floorlight_protocol::BundleDiff>,
-    bundle_result: Option<(bool, Vec<String>)>,
+    bundle_result: Option<(bool, Vec<floorlight_protocol::Notice>)>,
+    /// A refused backup restore (phase 6 review I5).
+    restore_error: Option<floorlight_protocol::Notice>,
     /// The hub's paired devices and the last pairing code (admin, P3.1.2).
     devices: Option<Vec<floorlight_protocol::DeviceInfo>>,
     pair_code: Option<crate::panels::devices::ShownCode>,
@@ -306,8 +309,10 @@ impl AppState {
             bundle_download: None,
             backups: None,
             ha_login: None,
+            ha_login_wrong_code: false,
             bundle_preview: None,
             bundle_result: None,
+            restore_error: None,
             devices: None,
             pair_code: None,
             hub_settings: None,
@@ -460,9 +465,31 @@ impl AppState {
         self.ha_login.as_ref()
     }
 
+    /// HA refused the last MFA code and asks again (review I2).
+    pub fn ha_login_wrong_code(&self) -> bool {
+        self.ha_login_wrong_code
+    }
+
     /// A new login starts: forget the old answer.
     pub fn clear_ha_login(&mut self) {
         self.ha_login = None;
+        self.ha_login_wrong_code = false;
+    }
+
+    /// The last refused backup restore.
+    pub fn restore_error(&self) -> Option<&floorlight_protocol::Notice> {
+        self.restore_error.as_ref()
+    }
+
+    /// A theme file the client refused before sending it.
+    pub fn theme_refused(&mut self, n: floorlight_protocol::Notice) {
+        self.theme_imported = Some(Err(n));
+    }
+
+    /// A bundle the client refused before sending it (phase 6 review I1).
+    pub fn bundle_refused(&mut self, n: floorlight_protocol::Notice) {
+        self.bundle_preview = None;
+        self.bundle_result = Some((false, vec![n]));
     }
 
     /// The house's backups, once the core host listed them (P6.1.3).
@@ -481,7 +508,7 @@ impl AppState {
     }
 
     /// The last bundle apply: ok and its notes.
-    pub fn bundle_result(&self) -> Option<&(bool, Vec<String>)> {
+    pub fn bundle_result(&self) -> Option<&(bool, Vec<floorlight_protocol::Notice>)> {
         self.bundle_result.as_ref()
     }
 
@@ -492,7 +519,7 @@ impl AppState {
     }
 
     /// The last theme import's answer (P6.1.1).
-    pub fn theme_imported(&self) -> Option<&Result<(), String>> {
+    pub fn theme_imported(&self) -> Option<&Result<(), floorlight_protocol::Notice>> {
         self.theme_imported.as_ref()
     }
 
@@ -980,12 +1007,25 @@ impl AppState {
                     continue;
                 }
                 ServerMsg::HaLoginState(st) => {
-                    self.ha_login = Some(st);
+                    use floorlight_protocol::HaLoginState as L;
+                    // a wrong MFA code keeps the code form; HA asks again (review I2)
+                    let wrong_code = matches!(&st, L::Failed { code } if &**code == "invalid-code")
+                        && matches!(self.ha_login, Some(L::NeedMfa { .. }));
+                    if wrong_code {
+                        self.ha_login_wrong_code = true;
+                    } else {
+                        // HA asking again keeps the "wrong code" line
+                        if !matches!(st, L::NeedMfa { .. }) {
+                            self.ha_login_wrong_code = false;
+                        }
+                        self.ha_login = Some(st);
+                    }
                     changed = true;
                     continue;
                 }
                 ServerMsg::Backups(list) => {
                     self.backups = Some(list);
+                    self.restore_error = None;
                     changed = true;
                     continue;
                 }
@@ -1002,7 +1042,12 @@ impl AppState {
                 }
                 ServerMsg::BundleApplied { ok, notes } => {
                     self.bundle_preview = None;
-                    self.bundle_result = Some((ok, notes.into_iter().map(String::from).collect()));
+                    self.bundle_result = Some((ok, notes));
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::RestoreFailed(n) => {
+                    self.restore_error = Some(n);
                     changed = true;
                     continue;
                 }
@@ -1010,7 +1055,8 @@ impl AppState {
                     self.theme_imported = Some(if ok {
                         Ok(())
                     } else {
-                        Err(error.map_or_else(String::new, String::from))
+                        Err(error
+                            .unwrap_or_else(|| floorlight_protocol::Notice::new("error-unknown")))
                     });
                     changed = true;
                     continue;

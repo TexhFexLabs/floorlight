@@ -458,6 +458,24 @@ pub async fn asset(State(st): State<AppState>, uri: Uri, headers: HeaderMap) -> 
 mod tests {
     use super::*;
 
+    /// Phase 6 review M1: only six digits reach the page; everything else is dropped.
+    #[test]
+    fn pair_page_prefills_only_a_six_digit_code() {
+        assert_eq!(prefill_code(Some("code=123456")), "123456");
+        assert_eq!(prefill_code(Some("x=1&code=654321")), "654321");
+        for bad in [
+            "code=12345",
+            "code=1234567",
+            "code=12345a",
+            "code=%22%3E%3Cscript%3E",
+            "code=",
+            "name=123456",
+        ] {
+            assert_eq!(prefill_code(Some(bad)), "", "{bad}");
+        }
+        assert_eq!(prefill_code(None), "");
+    }
+
     #[test]
     fn form_values_are_decoded() {
         assert_eq!(
