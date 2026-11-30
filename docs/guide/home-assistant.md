@@ -29,4 +29,4 @@ If HA uses a certificate from your own CA, point `FLOORLIGHT_CA_FILE` at the CA'
 - the media proxy for album artwork;
 - the location of your HA instance for the sun position.
 
-Supported device kinds in V1: lights (on/off, brightness, colour temperature, colour), switches and `input_boolean`, door and window contacts, media players (Sonos groups, Apple TV remote), sensors (badges, sparklines, heatmap), weather stations and server dashboards. Anything else shows as a generic block with its state.
+Supported device kinds: lights (on/off, brightness, colour temperature, colour), switches and `input_boolean`, door and window contacts, covers (blinds, garage doors and gates, which ask before a tap acts), fans (spinning blades, speed), climate (setpoint and modes), locks (always ask first), scenes, scripts and buttons (also as a trigger bar), media players (Sonos groups, Apple TV remote), sensors (badges, sparklines, heatmap), presence radars and room occupancy, weather stations and server dashboards. Anything else shows as a generic block with its state. Entities from further Home Assistant instances and data sources: [sources.md](sources.md).

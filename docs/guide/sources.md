@@ -45,7 +45,7 @@ token = "a long-lived access token of the office HA"
 
 ## Use the entities
 
-In house files and dashboards, an entity of source `n` is written `"n:<entity id>"`, for example `Entity("2:light.office")` or `"4:sensor.zima_cpu"`. The editor's picker and device list do this for you.
+In house files, an entity of source `n` is written `"n:<entity id>"`, for example `Entity("2:light.office")`. You rarely type this: the editor's entity picker, the device list and the dashboard setup list every source's entities (with the source's `name` as the device) and write the right reference for you. In `hub.toml` dashboards a tile entity is stored as `{ source = 4, id = "sensor.zima_cpu" }`.
 
 - Lights and switches of another Home Assistant can be switched like your own; the command goes to the instance it belongs to.
 - Prometheus, Glances and Uptime Kuma are read-only.

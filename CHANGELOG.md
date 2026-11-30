@@ -227,7 +227,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Presence radars (LD2450 via ESPHome): a `Sensor(Presence)` object maps its target x/y sensors through its pose and field of view to person markers on the floor, drawn over the 3D view without a mesh rebuild and refreshed at up to 10 Hz; the editor fills the three targets from the entity prefix (P7.3.1).
 - Packaging: `cargo xtask dist` tarballs, `.deb` metadata for cargo-deb (maintainer `contact@hydronode.tech`), a hardened `floorlight-hub.service`, and `.github/workflows/release.yml` that builds Linux x86_64/aarch64 and macOS into a draft release on `v*` tags with the web client required (P7.7.1).
 - macOS: `cargo xtask macos-app` builds an unsigned `floorlight.app` and zip; install notes in the guide (P7.7.2).
-- Data sources: sans-io parsers for Prometheus (instant and range queries), Glances v4 (cpu, memory, file systems, containers) and Uptime Kuma status pages, turning responses into entities under their own source (P7.5.1–P7.5.3, wiring follows with P7.8.2).
+- Data sources: sans-io parsers for Prometheus (instant queries; range parsing ready for a later backfill), Glances v4 (cpu, memory, file systems, containers) and Uptime Kuma status pages, turning responses into entities under their own source (P7.5.1–P7.5.3, wiring follows with P7.8.2).
 - Room occupancy (Aqara FP2 zones or any `binary_sensor`): a room's `occupancy` sensor tints the room's floor while it reports `on`; bound from the room form in the editor (P7.3.2).
 - The object and device list opens in the full editor too (☰ in the editor bar); with an object selected, its Devices tab offers the entities the picker would and a click assigns one (P7.6.4).
 - More sources (`hub.toml` `[[sources]]`): further Home Assistant instances (token in `credentials.toml` `[sources.<id>]`) and polled Prometheus, Glances and Uptime Kuma, each on its own task. Their entities are written `"<id>:<entity>"`; commands route to their instance; a source's snapshot never drops the others' entities; a failed poll shows its entities as unavailable; the banner follows the primary HA only (P7.8.2, P7.5.1–P7.5.3). Guide: `docs/guide/sources.md`.
@@ -333,6 +333,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`monochrome_emoji_fonts`), symbols no shipped font has are replaced, and a test checks
   every character the UI draws.
 - The "3D | Dashboard" tabs are placed through the chrome's top centre slot, so elements below them (the trigger bar) are no longer covered by an invisible tab area (P7.1.4).
+- Phase 7 review fixes: extra sources' entities in every picker; a lost extra HA shows its entities unavailable; spinning fans no longer re-render the shadow map and spin only while the scene shows them; presence asks for no frames in the editor; poll sources refuse credentials in URLs and odd Kuma slugs, skip unreadable Glances container lists and restart after a bundle import; host-level tests for oversized and stalling endpoints; the allocation test covers fans, blinds and radars.
 
 ### Changed
 

@@ -72,7 +72,14 @@ jobs:
 
   aarch64:
     runs-on: ubuntu-latest
+    # debug info makes the cross-built test binaries large enough to fill the runner's
+    # disk (block 2: "No space left on device"); line tables are enough for backtraces
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
+      # the hosted image ships ~30 GB of SDKs this job never uses
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2

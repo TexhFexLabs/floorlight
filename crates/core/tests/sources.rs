@@ -112,3 +112,68 @@ fn source_ignores_diffs_of_other_sources() {
         "a source only writes its own entities"
     );
 }
+
+/// Review I1: the picker list carries the other sources' entities, named by their source.
+#[test]
+fn entity_list_includes_other_sources() {
+    let mut core = Core::new();
+    core.set_source_names(vec![(SourceId(4), "Glances".into())]);
+    let mut out = Vec::new();
+    core.on_source(
+        SourceId(4),
+        &[add(4, "sensor.zima_cpu", "12")],
+        true,
+        &[],
+        &mut out,
+    );
+    out.clear();
+    let registry = vec![floorlight_protocol::EntityInfo {
+        id: EntityRef::new(SourceId(0), "light.a"),
+        name: "A".into(),
+        device: None,
+        device_id: None,
+    }];
+    core.on_entity_list(1, Ok(registry), &mut out);
+    let ServerMsg::EntityList { entities, .. } = &out[0] else {
+        panic!("{out:?}")
+    };
+    assert_eq!(entities.len(), 2);
+    let cpu = entities
+        .iter()
+        .find(|e| e.id.source == SourceId(4))
+        .unwrap();
+    assert_eq!(cpu.device.as_deref(), Some("Glances"));
+}
+
+/// Review I2: a source that went away shows its entities as unavailable, not stale.
+#[test]
+fn lost_source_marks_its_entities_unavailable() {
+    let mut core = Core::new();
+    primary(&mut core, &[add(0, "light.a", "on")], true);
+    let mut out = Vec::new();
+    core.on_source(
+        SourceId(2),
+        &[add(2, "light.office", "on")],
+        true,
+        &[],
+        &mut out,
+    );
+    out.clear();
+    core.mark_unavailable(SourceId(2), &mut out);
+    let office = core
+        .entity(&EntityRef::new(SourceId(2), "light.office"))
+        .unwrap();
+    assert_eq!(&*office.state, "unavailable");
+    assert_eq!(
+        &*core
+            .entity(&EntityRef::new(SourceId(0), "light.a"))
+            .unwrap()
+            .state,
+        "on"
+    );
+    assert!(matches!(&out[0], ServerMsg::EntityDelta(d) if d.len() == 1));
+    // a second call changes nothing and sends nothing
+    out.clear();
+    core.mark_unavailable(SourceId(2), &mut out);
+    assert!(out.is_empty());
+}

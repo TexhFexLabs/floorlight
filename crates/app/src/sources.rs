@@ -121,6 +121,30 @@ pub fn validate(sources: &[SourceConfig]) -> Result<(), String> {
                 s.id
             ));
         }
+        // credentials in a URL would travel in bundles and logs (review M8)
+        let authority = url
+            .split_once("://")
+            .map_or("", |(_, r)| r)
+            .split('/')
+            .next()
+            .unwrap_or("");
+        if authority.contains('@') {
+            return Err(format!(
+                "sources: id {} has user:password in its URL; floorlight keeps no secrets in hub.toml",
+                s.id
+            ));
+        }
+        if let SourceKind::UptimeKuma { slug, .. } = &s.kind
+            && (slug.is_empty()
+                || !slug
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+        {
+            return Err(format!(
+                "sources: Uptime Kuma source {} needs a status page slug of letters, digits, - and _",
+                s.id
+            ));
+        }
     }
     Ok(())
 }
@@ -460,9 +484,15 @@ fn poll_once(
                 )
                 .map_err(e)?,
             );
-            // containers are optional in Glances (no Docker): not an error
+            // containers are optional in Glances (no Docker) and their shape changes between
+            // versions: a missing or unreadable list never fails the poll (review M5)
             if let Ok(body) = fetch(agent, &format!("{b}/api/4/containers")) {
-                all.extend(glances::parse_containers(source, server, &body, now).map_err(e)?);
+                match glances::parse_containers(source, server, &body, now) {
+                    Ok(c) => all.extend(c),
+                    Err(err) => {
+                        tracing::debug!(source = source.0, error = %err, "Glances containers skipped")
+                    }
+                }
             }
             Ok(all)
         }
@@ -617,6 +647,24 @@ mod tests {
             },
         };
         assert!(validate(&[prom]).is_err(), "no queries");
+        let kuma = |slug: &str, url: &str| SourceConfig {
+            id: 5,
+            name: String::new(),
+            kind: SourceKind::UptimeKuma {
+                url: url.into(),
+                slug: slug.into(),
+                period_s: None,
+            },
+        };
+        assert!(validate(&[kuma("home-1", "http://k:3001")]).is_ok());
+        assert!(
+            validate(&[kuma("a/b?x", "http://k:3001")]).is_err(),
+            "slug goes into the path (M7)"
+        );
+        assert!(
+            validate(&[kuma("home", "http://u:p@k:3001")]).is_err(),
+            "no credentials in URLs (M8)"
+        );
     }
 
     #[test]

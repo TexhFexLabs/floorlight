@@ -78,6 +78,8 @@ pub struct AppState {
     scene_floors: Vec<(EntityRef, usize)>,
     /// Every entity presence shows (radar targets, occupancy) with its floor (P7.3.1).
     presence_floors: Vec<(EntityRef, usize)>,
+    /// Presence is drawn this frame (not in the editor or on the dashboard page).
+    presence_drawn: bool,
     /// Bound entities whose view changed since the last frame.
     dirty: Vec<EntityKey>,
     scratch: Vec<EntityKey>,
@@ -364,6 +366,7 @@ impl AppState {
             theme_shown: None,
             scene_floors: Vec::new(),
             presence_floors: Vec::new(),
+            presence_drawn: true,
             dirty: Vec::new(),
             scratch: Vec::new(),
             registry: DeviceRegistry::builtin(),
@@ -986,7 +989,8 @@ impl AppState {
         }
         // presence is drawn on shown floors only, never in the exploded view
         for (e, f) in &self.presence_floors {
-            let on = !self.exploded && states.get(*f).is_none_or(|v| v.visible);
+            let on =
+                self.presence_drawn && !self.exploded && states.get(*f).is_none_or(|v| v.visible);
             self.policy.set_visible(e, Vis::PRESENCE, on);
         }
         self.scene_vis_buf = states;
@@ -1002,6 +1006,15 @@ impl AppState {
             self.presence_floors.push((e.clone(), floor));
         }
         self.refresh_scene_visibility();
+    }
+
+    /// Whether presence is drawn (review M2): while it is not, its entities ask for no
+    /// frames. Cheap when unchanged (called every frame).
+    pub fn set_presence_drawn(&mut self, drawn: bool) {
+        if drawn != self.presence_drawn {
+            self.presence_drawn = drawn;
+            self.refresh_scene_visibility();
+        }
     }
 
     /// Whether floor `i` is drawn at its own height now (shown, not exploded): presence
@@ -1623,7 +1636,8 @@ impl AppState {
         let mut spinning = false;
         for m in &mut self.motions {
             let entity = self.bindings[m.binding].entity.as_ref();
-            let spins = m.spin > 0.0 && entity.is_some_and(|e| self.policy.is_visible(e));
+            let spins =
+                m.spin > 0.0 && entity.is_some_and(|e| self.policy.is_visible_in(e, Vis::SCENE));
             if m.tween.is_none() && !spins && !m.pending {
                 continue;
             }
@@ -1646,7 +1660,11 @@ impl AppState {
                 }
                 None => m.open,
             };
-            leaves_moved = true;
+            // a cover's slab casts a visible shadow; fan blades do not at this scale, and a
+            // shadow re-render in every spin frame costs ~6 ms on the ZimaBoard (review I3)
+            if m.spin == 0.0 || m.tween.is_some() {
+                leaves_moved = true;
+            }
             m.push_models(open, changes, &self.base);
         }
         self.dirty.clear();
@@ -2348,6 +2366,12 @@ mod tests {
         let mut changes = Vec::new();
         let needs = app.frame(0, 16.0, &mut changes);
         assert!(needs.spinning, "a visible fan that is on spins");
+        changes.clear();
+        let spin = app.frame(16, 16.0, &mut changes);
+        assert!(
+            spin.spinning && !spin.leaves_moved,
+            "spinning blades never re-render the shadow map (phase 7 review I3)"
+        );
         assert!(
             !needs.keep_animating,
             "spinning is paced by the shell, not continuous"
@@ -2372,11 +2396,33 @@ mod tests {
     }
 
     #[test]
+    fn presence_asks_for_no_frames_while_not_drawn() {
+        let (mut app, _s, _c, _o) = motion_scene(vec![]);
+        let mut h =
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
+                .unwrap();
+        h.floors[0].rooms[0].occupancy = Some(floorlight_house::Entity("binary_sensor.fp2".into()));
+        app.bind_presence(&crate::presence::Presence::from_house(&h));
+        let id = EntityRef::new(SourceId(0), "binary_sensor.fp2");
+        assert!(app.policy.is_visible_in(&id, Vis::PRESENCE));
+        app.set_presence_drawn(false);
+        assert!(
+            !app.policy.is_visible_in(&id, Vis::PRESENCE),
+            "the editor is open"
+        );
+        app.set_presence_drawn(true);
+        assert!(app.policy.is_visible_in(&id, Vis::PRESENCE));
+    }
+
+    #[test]
     fn hidden_floor_fan_does_not_spin() {
         let fan = state("fan.ceiling", "on");
         let (mut app, _s, _c, _objects) = motion_scene(vec![fan]);
         let fan_id = EntityRef::new(SourceId(0), "fan.ceiling");
         app.policy.set_visible(&fan_id, Vis::SCENE, false);
+        // an overlay showing the fan's entity does not make the hidden blades spin (M1)
+        app.policy.bind(&fan_id, Vis::OVERLAY, Class::Discrete);
+        app.policy.set_visible(&fan_id, Vis::OVERLAY, true);
         let mut changes = Vec::new();
         assert!(!app.frame(0, 16.0, &mut changes).spinning);
     }

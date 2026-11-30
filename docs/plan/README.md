@@ -60,6 +60,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P6.6.2 | WP6.6 PR | ☰ Objects → tabs Objects and Devices: search, devices grouped and unplaced first, a click focuses the object; does it help to find and place devices? | 2026-11-30 |
 | P6.6.3 | WP6.6 PR | Settings → Devices → issue a code: scan the QR with the iPhone; Safari opens the hub's pairing page with the code filled in; pair and land in the web client | 2026-11-30 |
 | P6.5.1 | Block 1 PR | Look at `docs/perf/v1.md`; the phone row needs your P3.3.4 numbers (orbit p95 with `?stats=1`) | 2026-11-30 |
+| P7.x | Block 2 PR (#55) | Phase 7 by hand (owner: optional, "if Claude tested it, fine"): covers, fans, locks, triggers, roof, wall view, house switch | 2026-11-30 |
 | P7.7.1 | Block 2 PR | Install the `.deb` from the draft release on the ZimaBoard (`sudo useradd -r floorlight`, `sudo apt install ./floorlight_*.deb`, `sudo systemctl enable --now floorlight-hub`); runs only after the release tag (block 3) | 2026-11-30 |
 | P6.5.2 | Block 1 PR | Read the guides in `docs/guide/` as a new user would; screenshots follow after the redesign | 2026-11-30 |
 

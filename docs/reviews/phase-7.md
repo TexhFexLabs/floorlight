@@ -88,19 +88,19 @@ Fix: set `leaves_moved` only for cover tweens, not for spin (fan blades' shadows
 
 | Finding | Status | Commit / note |
 |---|---|---|
-| I1 | | |
-| I2 | | |
-| I3 | | |
-| M1 | | |
-| M2 | | |
-| M3 | | |
-| M4 | | |
-| M5 | | |
-| M6 | | |
-| M7 | | |
-| M8 | | |
-| M9 | | |
-| M10 | | |
-| M11 | | |
-| M12 | | |
-| M13 | | |
+| I1 | fixed | `Core::on_entity_list` appends every extra source's cached entities (device = the source's name; `set_source_names`); picker, device list, trigger window and dashboard setup offer them; `docs/guide/sources.md` corrected (dashboards store `{ source, id }` in `hub.toml`). Test `entity_list_includes_other_sources` |
+| I2 | fixed | a non-connected state of an extra HA marks its entities `unavailable` (`Core::mark_unavailable`), the next snapshot restores them. Tests `lost_source_marks_its_entities_unavailable`, app `second_ha_drop_marks_its_entities_unavailable`. Ruling: no separate settings row in V1; the unavailable entities are the indicator (D11 deviation, recorded here) |
+| I3 | fixed | spin frames no longer set `leaves_moved` (only cover tweens re-render the shadow map); test in `spinning_fan_keeps_drawing_until_off`. A fan bench scenario is not added: with no shadow re-render a spin frame is an ordinary frame (orbit p95 on the ZimaBoard 12.4 ms) at 30 FPS |
+| M1 | fixed | spin checks `is_visible_in(.., Vis::SCENE)`; test in `hidden_floor_fan_does_not_spin` |
+| M2 | fixed | `AppState::set_presence_drawn`; the shell clears presence visibility in the editor and on the dashboard page; test `presence_asks_for_no_frames_while_not_drawn` |
+| M3 | ruled | Prometheus range backfill stays unwired in V1: a Prometheus entity's history starts with the hub. `range_url`/`parse_range` remain for a later backfill; CHANGELOG wording corrected |
+| M4 | fixed | app test `oversized_or_stalling_poll_never_blocks_the_hub`: a 10 MB body and an 8 s stall mark the entity unavailable while primary commands answer within 1 s |
+| M5 | fixed | a Glances containers parse error is logged and skipped; cpu, mem and fs stay |
+| M6 | fixed | `reload_after_bundle` restarts the sources (`start_sources`) |
+| M7 | fixed | `validate` refuses a Kuma slug other than letters, digits, `-`, `_` |
+| M8 | fixed | `validate` refuses URLs with userinfo |
+| M9 | fixed | `gable_roof.lavapipe.png` generated in the CI container (`floorlight-ci`, lavapipe) |
+| M10 | fixed | `alloc_orbit` now runs a spinning fan, a moving blind and a radar target: 0 allocations |
+| M11 | ruled | a `workflow_dispatch` dry run of the release workflow into a throw-away draft is part of the release step (P6.5.3, after block 3) |
+| M12 | fixed | `docs/guide/home-assistant.md` lists the phase 7 kinds and links the sources guide |
+| M13 | fixed | neutral key `tap-confirm-run` |

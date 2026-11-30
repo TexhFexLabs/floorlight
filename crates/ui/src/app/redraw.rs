@@ -139,6 +139,14 @@ impl RedrawPolicy {
         self.map.get(id).is_some_and(|b| b.visible & b.bound() != 0)
     }
 
+    /// Whether `id` is bound and visible through `bit` (P7.1.2: a fan spins only while the
+    /// scene shows it, not because an overlay or dashboard shows its entity).
+    pub fn is_visible_in(&self, id: &EntityRef, bit: u8) -> bool {
+        self.map
+            .get(id)
+            .is_some_and(|b| b.visible & b.bound() & bit != 0)
+    }
+
     /// `id` changed to `view` (`None`: removed). Remembers the state for the next change
     /// and says whether a frame is needed.
     pub fn on_change(&mut self, id: &EntityRef, view: Option<&EntityState>, now_ms: u64) -> Redraw {

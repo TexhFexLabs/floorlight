@@ -199,3 +199,126 @@ fn second_ha_down_keeps_the_primary_working() {
         "the banner follows the primary only: {late:?}"
     );
 }
+
+/// Review I2: when the second HA drops, its entities turn unavailable (then recover).
+#[test]
+fn second_ha_drop_marks_its_entities_unavailable() {
+    let primary = mock();
+    let second = office();
+    let hub = HubConfig {
+        sources: vec![SourceConfig {
+            id: 2,
+            name: "Office".into(),
+            kind: SourceKind::HomeAssistant {
+                url: second.url.clone(),
+            },
+        }],
+        ..HubConfig::default()
+    };
+    let creds = format!("[sources.2]\ntoken = \"{}\"\n", second.token());
+    let h = start_with_config(&primary, hub, &creds);
+    let mut c = raw_client(&h, &h.viewer.token);
+    let office_light = EntityRef::new(SourceId(2), "light.office");
+    wait_for_entity(&mut c, &office_light);
+    second.kick_clients();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut seen = Vec::new();
+    let unavailable = |msgs: &[ServerMsg]| {
+        msgs.iter().any(|m| match m {
+            ServerMsg::EntityDelta(d) => d.iter().any(|x| matches!(x,
+                EntityDiff::Add { id, state } if id == &office_light && &*state.state == "unavailable")),
+            _ => false,
+        })
+    };
+    while Instant::now() < deadline && !unavailable(&seen) {
+        seen.extend(c.drain_for(Duration::from_millis(100)));
+    }
+    assert!(
+        unavailable(&seen),
+        "the office light turned unavailable: {seen:?}"
+    );
+}
+
+/// Review M4 (focus 5): a 10 MB answer and a stalling endpoint turn the poll source's
+/// entities unavailable and never hold up the primary HA.
+#[test]
+fn oversized_or_stalling_poll_never_blocks_the_hub() {
+    let primary = mock();
+    let ok = br#"{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1700000000,"42.5"]}]}}"#.to_vec();
+    primary.serve_http("/api/v1/query?query=up", "application/json", ok, 0);
+    let hub = HubConfig {
+        sources: vec![SourceConfig {
+            id: 3,
+            name: "Prometheus".into(),
+            kind: SourceKind::Prometheus {
+                url: primary.http_base(),
+                queries: vec![floorlight_app::sources::PromQueryConfig {
+                    name: "nas_cpu".into(),
+                    query: "up".into(),
+                    unit: None,
+                }],
+                period_s: Some(5),
+            },
+        }],
+        ..HubConfig::default()
+    };
+    let h = start_with_config(&primary, hub, "");
+    let mut c = raw_client(&h, &h.controller.token);
+    let cpu = EntityRef::new(SourceId(3), "sensor.nas_cpu");
+    wait_for_entity(&mut c, &cpu);
+    let unavailable = |msgs: &[ServerMsg]| {
+        msgs.iter().any(|m| match m {
+            ServerMsg::EntityDelta(d) => d.iter().any(|x| {
+                matches!(x,
+                EntityDiff::Add { id, state } if id == &cpu && &*state.state == "unavailable")
+            }),
+            _ => false,
+        })
+    };
+    for (body, delay) in [(vec![b' '; 10 * 1024 * 1024], 0), (b"{}".to_vec(), 8_000)] {
+        primary.serve_http("/api/v1/query?query=up", "application/json", body, delay);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut seen = Vec::new();
+        let mut answered = false;
+        while Instant::now() < deadline && !unavailable(&seen) {
+            // the primary keeps answering within a second meanwhile
+            let t = Instant::now();
+            c.send(&ClientMsg::Command {
+                id: CommandId(11),
+                cmd: toggle(EntityRef::new(SourceId(0), "light.demo")),
+            })
+            .unwrap();
+            let r = c.recv_until(|m| {
+                matches!(
+                    m,
+                    ServerMsg::CommandResult {
+                        id: CommandId(11),
+                        ..
+                    }
+                )
+            });
+            assert!(
+                r.is_ok() && t.elapsed() < Duration::from_secs(1),
+                "primary blocked"
+            );
+            answered = true;
+            seen.extend(c.drain_for(Duration::from_millis(500)));
+        }
+        assert!(answered);
+        assert!(unavailable(&seen), "delay {delay}: entity unavailable");
+        // back to good answers before the next case
+        primary.serve_http(
+            "/api/v1/query?query=up",
+            "application/json",
+            br#"{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1700000000,"42.5"]}]}}"#.to_vec(),
+            0,
+        );
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut back = Vec::new();
+        while Instant::now() < deadline
+            && !back.iter().any(|m: &ServerMsg| matches!(m, ServerMsg::EntityDelta(d) if d.iter().any(|x| matches!(x, EntityDiff::Add { id, state } if id == &cpu && &*state.state == "42.5"))))
+        {
+            back.extend(c.drain_for(Duration::from_millis(200)));
+        }
+    }
+}

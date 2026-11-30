@@ -465,3 +465,4 @@ list-assign-hint = Klicke ein Gerät an, um es { $object } zuzuweisen.
 elevation-open = Wandansicht
 elevation-title = Wandansicht
 elevation-hint = Tür oder Fenster ziehen zum Verschieben, die rechte Kante für die Breite, die obere Kante für die Höhe.
+tap-confirm-run = Ausführen

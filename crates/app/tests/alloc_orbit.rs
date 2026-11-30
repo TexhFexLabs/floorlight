@@ -61,6 +61,35 @@ fn steady_orbit_render_path_zero_alloc() {
         .find(|o| o.kind == floorlight_house::OpeningKind::Door)
         .expect("the bench house has a door");
     door.contact = Some(floorlight_house::Entity("binary_sensor.bench_door".into()));
+    // phase 7 per-frame paths (review M10): a spinning fan, a moving blind and a radar
+    let template = house.floors[0].objects[0].clone();
+    for (id, kind, entity) in [
+        (
+            "bench_fan",
+            floorlight_house::ObjectKind::Preset("fan".into()),
+            "fan.bench",
+        ),
+        (
+            "bench_blind",
+            floorlight_house::ObjectKind::Preset("blind".into()),
+            "cover.bench",
+        ),
+    ] {
+        let mut o = template.clone();
+        o.id = id.into();
+        o.kind = kind;
+        o.entity = Some(floorlight_house::Entity(entity.into()));
+        house.floors[0].objects.push(o);
+    }
+    let mut radar = template.clone();
+    radar.id = "bench_radar".into();
+    radar.kind = floorlight_house::ObjectKind::Sensor(floorlight_house::SensorKind::Presence);
+    radar.entity = None;
+    radar.targets = vec![(
+        floorlight_house::Entity("sensor.bench_t1_x".into()),
+        floorlight_house::Entity("sensor.bench_t1_y".into()),
+    )];
+    house.floors[0].objects.push(radar);
     let geo = build_geometry(&house).unwrap();
     let gpu = pollster::block_on(GpuContext::headless(GpuOptions::default())).unwrap();
     let mut renderer = Renderer::new(
@@ -141,7 +170,13 @@ fn steady_orbit_render_path_zero_alloc() {
             // every lamp is on (P5.1.1: their glows are staged with them); bench_0 toggles
             entities: (0..40)
                 .map(|i| entity(&format!("light.bench_{i}"), "on"))
-                .chain([entity("binary_sensor.bench_door", "off")])
+                .chain([
+                    entity("binary_sensor.bench_door", "off"),
+                    entity("fan.bench", "on"),
+                    entity("cover.bench", "closed"),
+                    entity("sensor.bench_t1_x", "100"),
+                    entity("sensor.bench_t1_y", "1500"),
+                ])
                 .collect(),
         })
         .unwrap();
@@ -157,6 +192,10 @@ fn steady_orbit_render_path_zero_alloc() {
     };
     let mut overlays = OverlaySet::with_widgets(&house, bench_overlays(&house));
     assert!(overlays.len() > 8, "the bench house has objects");
+    let mut presence = floorlight_ui::presence::Presence::from_house(&house);
+    app.bind_presence(&presence);
+    let mut spins = 0u32;
+    let mut markers = 0usize;
     let mut overlay_allocs = 0u64;
     let mut overlay_shown = 0usize;
     let start = Instant::now();
@@ -176,6 +215,14 @@ fn steady_orbit_render_path_zero_alloc() {
         // the server side (message construction) is not floorlight's frame path
         let lamp = if i % 2 == 0 { "on" } else { "off" };
         server.send(change("light.bench_0", lamp)).unwrap();
+        if i % 60 == 15 {
+            let blind = if (i / 60) % 2 == 0 { "open" } else { "closed" };
+            server.send(change("cover.bench", blind)).unwrap();
+        }
+        if i % 3 == 0 {
+            let y = if i % 2 == 0 { "1500" } else { "1600" };
+            server.send(change("sensor.bench_t1_y", y)).unwrap();
+        }
         if i % 60 == 30 {
             let door = if (i / 60) % 2 == 0 { "on" } else { "off" };
             server
@@ -200,6 +247,8 @@ fn steady_orbit_render_path_zero_alloc() {
         changes.clear();
         let needs = app.frame(now_ms, 16.0, &mut changes);
         swings += u32::from(needs.keep_animating && changes.len() > 1);
+        spins += u32::from(needs.spinning);
+        markers += presence.markers(&app.replica).len();
         slot_changes.clear();
         cutaway_frames += u32::from(app.views(now_ms, &mut slot_changes));
         // floorlight's half of the uploads: copy into the CPU mirrors (review M14)
@@ -247,6 +296,8 @@ fn steady_orbit_render_path_zero_alloc() {
         frame_total as f64 / 300.0
     );
     assert!(swings > 0, "the door swing ran");
+    assert!(spins > 200, "the fan spun: {spins}");
+    assert!(markers > 0, "radar markers were computed");
     assert!(
         shadow_frames >= 5,
         "shadow frames measured: {shadow_frames}"

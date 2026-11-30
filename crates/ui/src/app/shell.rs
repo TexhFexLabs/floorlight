@@ -883,6 +883,8 @@ impl Shell {
 
         let viewport = self.viewport();
         let show_overlays = self.editor.is_none() && !self.ui.dashboard.is_open();
+        // presence is drawn with the overlays only (review M2)
+        self.state.set_presence_drawn(show_overlays);
         if show_overlays {
             self.overlays.update(
                 &self.state.camera,
@@ -3010,7 +3012,7 @@ fn build_ui(
                     args.set("name", crate::panel::display_name(id, state).to_owned());
                     let action = kind
                         .tap_label(state)
-                        .map_or_else(|| ui.i18n.t("ha-login-confirm"), |k| ui.i18n.t(k));
+                        .map_or_else(|| ui.i18n.t("tap-confirm-run"), |k| ui.i18n.t(k));
                     args.set("action", action.to_string());
                     let text = ui.i18n.t_args("tap-confirm", Some(&args));
                     let (mut ok, mut cancel) = (false, false);

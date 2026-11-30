@@ -48,6 +48,8 @@ pub struct Core {
     )>,
     changed: Vec<EntityKey>,
     sun: crate::sun::SunTracker,
+    /// Display names of the extra sources (P7.8.2), for the picker list.
+    source_names: Vec<(floorlight_protocol::SourceId, Box<str>)>,
 }
 
 impl Default for Core {
@@ -64,6 +66,7 @@ impl Core {
             snapshot: Vec::new(),
             changed: Vec::new(),
             sun: crate::sun::SunTracker::new(),
+            source_names: Vec::new(),
         }
     }
 
@@ -74,6 +77,11 @@ impl Core {
         if let Some(s) = self.sun.update(unix_ms) {
             out.push(ServerMsg::Sun(s));
         }
+    }
+
+    /// Names the extra sources (P7.8.2) for the picker list.
+    pub fn set_source_names(&mut self, names: Vec<(floorlight_protocol::SourceId, Box<str>)>) {
+        self.source_names = names;
     }
 
     /// The sun the clients were last told about.
@@ -189,6 +197,30 @@ impl Core {
         }
     }
 
+    /// Marks every entity of `source` unavailable (an extra HA instance lost its
+    /// connection; review I2). Its next snapshot restores them. Sends only real changes.
+    pub fn mark_unavailable(
+        &mut self,
+        source: floorlight_protocol::SourceId,
+        out: &mut Vec<ServerMsg>,
+    ) {
+        let diffs: Vec<EntityDiff> = self
+            .cache
+            .iter()
+            .filter(|(_, id, s)| id.source == source && &*s.state != "unavailable")
+            .map(|(_, id, s)| EntityDiff::Add {
+                id: id.clone(),
+                state: floorlight_protocol::EntityState {
+                    state: "unavailable".into(),
+                    ..s.clone()
+                },
+            })
+            .collect();
+        if !diffs.is_empty() {
+            self.on_source(source, &diffs, false, &[], out);
+        }
+    }
+
     /// The current state of `id`, if the core knows it (P4.2.1: the core host reads a
     /// media player's `entity_picture`).
     pub fn entity(
@@ -260,7 +292,29 @@ impl Core {
         out: &mut Vec<ServerMsg>,
     ) {
         let (source, entities) = match result {
-            Ok(list) => (ListSource::Registry, list),
+            Ok(mut list) => {
+                // the other sources' entities, named by their source (review I1)
+                for (_, id, s) in self.cache.iter() {
+                    if id.source == floorlight_protocol::SourceId::default() {
+                        continue;
+                    }
+                    let device = self
+                        .source_names
+                        .iter()
+                        .find(|(sid, _)| *sid == id.source)
+                        .map(|(_, n)| n.clone());
+                    list.push(EntityInfo {
+                        id: id.clone(),
+                        name: match attr(&s.attributes, "friendly_name") {
+                            Some(AttrValue::Str(n)) => n.clone(),
+                            _ => id.id.as_str().into(),
+                        },
+                        device,
+                        device_id: None,
+                    });
+                }
+                (ListSource::Registry, list)
+            }
             Err(code) => {
                 tracing::info!(%code, "entity registry not available; using the state list");
                 let list = self

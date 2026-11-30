@@ -959,6 +959,8 @@ impl Io {
         // a running login belongs to the old setup
         self.login = None;
         self.restart_ha(url);
+        // imported [[sources]] take effect now (review M6)
+        self.start_sources();
         true
     }
 
@@ -1081,16 +1083,7 @@ impl Io {
                 }
             });
         }
-        if let Some(files) = &self.settings
-            && !files.hub.sources.is_empty()
-        {
-            self.sources = crate::sources::Sources::spawn(
-                &files.hub.sources,
-                Some(&files.credentials),
-                &self.tls,
-                self.ca_pem.as_deref(),
-            );
-        }
+        self.start_sources();
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let now = self.now_ms();
@@ -1168,8 +1161,45 @@ impl Io {
         }
     }
 
+    /// (Re)starts the extra sources from `hub.toml` (P7.8.2); the old tasks end when their
+    /// `Sources` is dropped.
+    fn start_sources(&mut self) {
+        self.sources = crate::sources::Sources::none();
+        if let Some(files) = &self.settings
+            && !files.hub.sources.is_empty()
+        {
+            self.core.set_source_names(
+                files
+                    .hub
+                    .sources
+                    .iter()
+                    .map(|c| {
+                        let name = if c.name.is_empty() {
+                            format!("#{}", c.id)
+                        } else {
+                            c.name.clone()
+                        };
+                        (SourceId(c.id), name.into())
+                    })
+                    .collect(),
+            );
+            self.sources = crate::sources::Sources::spawn(
+                &files.hub.sources,
+                Some(&files.credentials),
+                &self.tls,
+                self.ca_pem.as_deref(),
+            );
+        }
+    }
+
     /// An extra source reported (P7.8.2, P7.5).
     fn on_source(&mut self, ev: crate::sources::SourceEvent) {
+        // a lost connection must not leave stale values on screen (review I2)
+        if let Some(state) = ev.state
+            && state != floorlight_protocol::ConnectionState::Connected
+        {
+            self.core.mark_unavailable(ev.source, &mut self.msgs);
+        }
         self.core.on_source(
             ev.source,
             &ev.diffs,
