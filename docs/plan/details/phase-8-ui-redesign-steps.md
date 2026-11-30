@@ -65,6 +65,7 @@
 | D23 | Phone safe area | The web host reads `env(safe-area-inset-*)` through a CSS variable on `<body>` (`getComputedStyle`) on resize and passes `Insets` to `Shell::set_insets` | Notch-safe on the iPhone |
 | D24 | `ui-anim` bench | 10 s: the pointer sweeps across the tool column at 60 Hz and the detail panel opens and closes every 1 s; records frame times and asserts `scene_renders == 1` | The budget of ADR 0042 |
 | D25 | Overlay fade distance (preview 2) | `OVERLAY_MAX_DIST_M` 30 → 50 m (fade 30–50 m); the demo's home views move to pitch 55°, 25 m | The owner asked for the mockup's whole-house view; at 25 m the old fade dimmed most callouts. Fully zoomed out (≈ 49 m) they mostly fade out |
+| D26 | Pairing page fonts (P8.6.5) | The hub serves the vendored Geist **TTF** files at `/fonts/geist-{300,400,500}.ttf` and `/fonts/geist-mono-400.ttf` (`Cache-Control: public, max-age=31536000, immutable`) instead of WOFF2 | WOFF2 needs a Brotli encoder in `xtask web-build`, a new dependency (ADR 0031 addendum 19 says none); every supported browser reads TrueType. The four files add ~0.4 MB to the hub binary, not to the web bundle |
 
 ## Tasks
 

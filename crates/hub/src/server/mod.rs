@@ -236,6 +236,7 @@ fn router(state: AppState) -> Router {
         .route("/", get(http::root))
         .route("/auth", get(http::auth))
         .route("/pair", post(http::pair).get(http::pair_page))
+        .route("/fonts/{name}", get(http::font))
         .route("/local/code", post(http::local_code))
         .fallback(get(http::asset))
         .layer(axum::extract::DefaultBodyLimit::max(http::MAX_BODY))

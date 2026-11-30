@@ -413,6 +413,14 @@ list-eyebrow = { $n ->
     [one] Objekte · 1 Objekt
    *[other] Objekte · { $n } Objekte
 }
+first-run-title = Willkommen bei floorlight
+first-run-hint = Noch kein Haus und kein Home Assistant. Wähle, wie es losgeht.
+first-run-hub = Mit einem Hub verbinden
+first-run-hub-hint = Dieses Gerät zeigt das Haus eines floorlight-Hubs im Netz.
+first-run-ha = Home Assistant verbinden
+first-run-ha-hint = Mit Adresse und Anmeldung; die Geräte erscheinen danach im Editor.
+first-run-import = Haus importieren
+first-run-import-hint = Ein Sweet-Home-3D-Plan, eine .ron- oder .floorlight-Datei.
 list-title = Liste
 list-unplaced = Nicht platziert
 list-show-3d = In 3D zeigen

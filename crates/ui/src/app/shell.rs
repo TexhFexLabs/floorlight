@@ -3855,6 +3855,28 @@ fn build_ui(
                     ui.page = Page::Settings(ui.settings.tab);
                 }
                 Page::Scene3d | Page::Editor => {
+                    // no house and no Home Assistant: the welcome card (P8.6.5)
+                    if ui.page == Page::Scene3d
+                        && editor.is_none()
+                        && crate::first_run::is_first_run(house, &app.replica)
+                        && let Some(p) = crate::first_run::show(root.ctx(), stage, &ui.i18n)
+                    {
+                        use crate::first_run::FirstRunPick;
+                        match p {
+                            FirstRunPick::Hub => {
+                                ui.page_request =
+                                    Some(Page::Settings(crate::panels::settings::Tab::Device));
+                            }
+                            FirstRunPick::HomeAssistant => {
+                                ui.page_request = Some(Page::Settings(if admin {
+                                    crate::panels::settings::Tab::HomeAssistant
+                                } else {
+                                    crate::panels::settings::Tab::Device
+                                }));
+                            }
+                            FirstRunPick::Import => ui.import_request = true,
+                        }
+                    }
                     let free = ui.chrome.free();
                     let chrome_out = crate::scene_chrome::show(
                         root.ctx(),

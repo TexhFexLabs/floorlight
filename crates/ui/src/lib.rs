@@ -8,6 +8,7 @@ pub mod dashboard;
 pub mod devices;
 pub mod ds;
 pub mod editor;
+pub mod first_run;
 pub mod gesture;
 pub mod heat;
 pub mod hud;

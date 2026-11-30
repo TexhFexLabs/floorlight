@@ -50,11 +50,16 @@ pub struct FakeHost {
     pub picks: Vec<floorlight_ui::app::host::FilePurpose>,
     pub picked: Option<floorlight_ui::app::host::PickedFile>,
     pub saved_files: Vec<(String, Vec<u8>)>,
+    /// How often the house import picker was asked for (P8.6.5).
+    pub imports: u32,
 }
 
 impl Host for FakeHost {
     fn request_redraw(&mut self) {
         self.redraws += 1;
+    }
+    fn pick_import(&mut self) {
+        self.imports += 1;
     }
     fn egui_input(&mut self) -> egui::RawInput {
         self.time += 1.0 / 60.0;

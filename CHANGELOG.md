@@ -180,6 +180,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   entity id, state (status dot and word or value), an inline switch for lights, switches
   and fans, and "Show in 3D" (opens the 3D view, flies there and opens the panel); devices
   and unplaced devices as rows with a placed dot (P8.6.4).
+- Pairing and first run: the browser pairing page in the design (logo tile, light title,
+  the `floorlight hub pair` hint, six code boxes with auto-advance and a single field that
+  works without JavaScript, device name, Pair) with Geist served by the hub under
+  `/fonts/…` (cached for a year); the native pairing dialog as a glass card (fingerprint,
+  six-box code, name, Pair with a spinner); and a first-run card when there is no house
+  and no Home Assistant: connect to a hub, connect Home Assistant, import a house
+  (P8.6.5).
 
 ### Added
 

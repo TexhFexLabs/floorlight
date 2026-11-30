@@ -4,7 +4,7 @@
 
 use axum::Extension;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use floorlight_protocol::{PairRequest, decode, encode};
@@ -387,6 +387,51 @@ pub async fn pair_page(
         .into_response()
 }
 
+/// The Geist files the pairing page uses (P8.6.5): vendored TTFs of `floorlight-ui`.
+/// TrueType rather than WOFF2: converting would need a Brotli encoder, a new dependency
+/// (plan decision D26); every supported browser reads TrueType.
+const FONTS: [(&str, &[u8]); 4] = [
+    (
+        "geist-300.ttf",
+        include_bytes!("../../../ui/assets/fonts/Geist-Light.ttf"),
+    ),
+    (
+        "geist-400.ttf",
+        include_bytes!("../../../ui/assets/fonts/Geist-Regular.ttf"),
+    ),
+    (
+        "geist-500.ttf",
+        include_bytes!("../../../ui/assets/fonts/Geist-Medium.ttf"),
+    ),
+    (
+        "geist-mono-400.ttf",
+        include_bytes!("../../../ui/assets/fonts/GeistMono-Regular.ttf"),
+    ),
+];
+
+/// One font file with a year-long cache, or 404.
+fn font_response(name: &str) -> Response {
+    match FONTS.iter().find(|(n, _)| *n == name) {
+        Some((_, bytes)) => (
+            [
+                (header::CONTENT_TYPE, "font/ttf"),
+                (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            ],
+            *bytes,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// `GET /fonts/{name}`: the pairing page's fonts (P8.6.5).
+pub async fn font(State(st): State<AppState>, Path(name): Path<String>) -> Response {
+    if !st.web.is_on() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    font_response(&name)
+}
+
 /// The `fl_token` cookie's value.
 pub fn cookie_token(headers: &HeaderMap) -> Option<&str> {
     headers
@@ -457,6 +502,37 @@ pub async fn asset(State(st): State<AppState>, uri: Uri, headers: HeaderMap) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// P8.6.5: the pairing page's fonts are served from the hub with a year-long cache and
+    /// the TrueType type; unknown names are 404.
+    #[test]
+    fn hub_serves_fonts_with_cache_headers() {
+        let r = font_response("geist-400.ttf");
+        assert_eq!(r.status(), StatusCode::OK);
+        let h = |n| {
+            r.headers()
+                .get(n)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+        };
+        assert_eq!(h(header::CONTENT_TYPE), "font/ttf");
+        assert!(h(header::CACHE_CONTROL).contains("max-age=31536000"));
+        for name in ["geist-300.ttf", "geist-500.ttf", "geist-mono-400.ttf"] {
+            assert_eq!(font_response(name).status(), StatusCode::OK, "{name}");
+        }
+        assert_eq!(font_response("../secret").status(), StatusCode::NOT_FOUND);
+    }
+
+    /// P8.6.5: six code boxes for scripts, and the single code field that works without.
+    #[test]
+    fn pair_page_contains_six_boxes_and_fallback_input() {
+        assert_eq!(PAIR_PAGE.matches("class=\"box\"").count(), 6);
+        assert!(PAIR_PAGE.contains("name=\"code\""));
+        assert!(PAIR_PAGE.contains("<noscript>") || PAIR_PAGE.contains("class=\"fallback\""));
+        assert!(PAIR_PAGE.contains("/fonts/geist-400.ttf"));
+        // no emoji or symbol icons: the logo is an inline SVG
+        assert!(PAIR_PAGE.contains("<svg"));
+    }
 
     /// Phase 6 review M1: only six digits reach the page; everything else is dropped.
     #[test]
