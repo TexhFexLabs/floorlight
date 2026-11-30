@@ -89,11 +89,28 @@ editor-overlay-always = Always
 editor-overlay-when-active = When active
 editor-overlay-never = Never
 station-panel-title = Station
+station-incidents = { $n ->
+    [one] { $n } open incident
+   *[other] { $n } open incidents
+}
 overlay-media-playing = Playing
 overlay-media-paused = Paused
 overlay-media-idle = Idle
 overlay-media-off = Off
 overlay-server-offline = Offline
+card-status-ok = OK
+card-status-warn = Warning
+card-status-crit = Critical
+card-status-offline = Offline
+card-delta-hour = { $delta } in 1 h
+card-source-data = Data source
+card-kind-door = Door
+card-kind-window = Window
+card-open-for = Open for
+card-open-dashboard = Open dashboard
+card-details = Details
+card-hide = Hide
+overlay-open-for = Open for { $n } min
 station-title = Bind station
 station-bind = Bind station …
 station-device = Device

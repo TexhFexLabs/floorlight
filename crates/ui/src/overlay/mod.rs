@@ -13,6 +13,7 @@
 pub mod artwork;
 pub mod callout;
 pub mod climate;
+pub mod contact;
 pub mod format;
 pub mod lamps;
 pub mod layout;
@@ -129,6 +130,10 @@ pub struct OverlayCtx<'a> {
     pub open_panel: &'a mut Option<ObjectId>,
     /// Set to open a server's dashboard page (P4.4.4).
     pub open_dashboard: &'a mut Option<Box<str>>,
+    /// Set to open the floating info card (P8.4.4).
+    pub open_card: &'a mut Option<crate::info_card::InfoTarget>,
+    /// Wall-clock time (ms since the Unix epoch), for "open for 4 min".
+    pub unix_ms: u64,
     /// Media artwork textures (P4.2.1).
     pub artwork: &'a mut artwork::ArtworkCache,
 }
@@ -305,6 +310,26 @@ impl OverlaySet {
                         .as_ref()
                         .map_or_else(Default::default, |p| p.visibility),
                 )));
+            }
+        }
+        // door and window contacts, while open (P8.4.4)
+        for (fi, f) in house.floors.iter().enumerate() {
+            for w in &f.walls {
+                let (Some(a), Some(b)) = (f.nodes.get(&w.from), f.nodes.get(&w.to)) else {
+                    continue;
+                };
+                let (a, b) = (glam::Vec2::new(a.0, a.1), glam::Vec2::new(b.0, b.1));
+                let dir = (b - a).normalize_or_zero();
+                for o in &w.openings {
+                    let Some(c) = &o.contact else { continue };
+                    let p = a + dir * (o.offset + o.width * 0.5);
+                    widgets.push(Box::new(contact::ContactCallout::new(
+                        Vec3::new(p.x, p.y, f.elevation + o.sill + o.height),
+                        fi,
+                        o.kind == floorlight_house::OpeningKind::Door,
+                        c.to_ref(),
+                    )));
+                }
             }
         }
         // server object mini overlays (P4.4.4)
@@ -557,6 +582,9 @@ pub fn draw_overlays(ctx: &egui::Context, set: &OverlaySet, octx: &mut OverlayCt
             .order(egui::Order::Background)
             .fixed_pos(egui::pos2(p.min.x, p.min.y))
             .constrain(false)
+            // only callouts have controls; a label or badge on top must not swallow a
+            // click meant for a callout under it (P8.4.4)
+            .interactable(w.callout())
             // the distance fade is the only fade: egui's fade-in would cost frames each
             // time an overlay appears
             .fade_in(false)
@@ -636,6 +664,7 @@ mod tests {
         let mut commands = Vec::new();
         let mut open = None;
         let mut open_dash = None;
+        let mut open_card = None;
         let mut art = artwork::ArtworkCache::default();
         let before = DRAWN.load(Ordering::Relaxed);
         let raw = egui::RawInput {
@@ -664,6 +693,8 @@ mod tests {
                     commands: &mut commands,
                     open_panel: &mut open,
                     open_dashboard: &mut open_dash,
+                    open_card: &mut open_card,
+                    unix_ms: 0,
                     artwork: &mut art,
                 };
                 draw_overlays(root.ctx(), &set, &mut octx);
@@ -672,7 +703,13 @@ mod tests {
             out = Some(full);
         }
         assert_eq!(DRAWN.load(Ordering::Relaxed) - before, PASSES);
-        assert!(ctx.memory(|m| m.area_rect(area_id(OverlayId(0)))).is_some());
+        let rect = ctx.memory(|m| m.area_rect(area_id(OverlayId(0))));
+        assert!(rect.is_some());
+        // P8.4.4: a label without controls never takes the pointer from a callout under it
+        assert_ne!(
+            ctx.layer_id_at(rect.unwrap().center()).map(|l| l.id),
+            Some(area_id(OverlayId(0)))
+        );
         let delay = out.unwrap().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         assert!(
             delay > std::time::Duration::from_secs(1),

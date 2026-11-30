@@ -185,8 +185,31 @@ impl WidgetProfile for HydroNode {
         }
     }
     fn panel(&self, ui: &mut egui::Ui, ctx: &mut ProfileCtx<'_>) {
-        for line in panel_lines(ctx.replica, ctx.binding) {
-            ui.label(line);
+        let t = crate::ds::tokens(ui.ctx());
+        let lines = panel_lines(ctx.replica, ctx.binding);
+        if lines.is_empty() {
+            return;
+        }
+        ui.label(crate::ds::text::small("HydroNode", &t).color(t.dim));
+        ui.add_space(t.space[1]);
+        for line in lines {
+            // incidents start with "! " (see `panel_lines`)
+            match line.strip_prefix("! ") {
+                Some(rest) => {
+                    ui.horizontal(|ui| {
+                        crate::ds::icon::show(
+                            ui,
+                            crate::ds::icon::Icon::TriangleAlert,
+                            13.0,
+                            t.warn,
+                        );
+                        ui.label(crate::ds::text::small(rest, &t));
+                    });
+                }
+                None => {
+                    ui.label(crate::ds::text::small(line, &t).color(t.dim));
+                }
+            }
         }
     }
     fn events(&self) -> &'static [&'static str] {

@@ -1,6 +1,6 @@
 //! The media callout (P4.2.1, restyled in P8.2.4): the player's name and "Playing ·
 //! title" (or its group) on a pill; the disc is the play/pause button, a tap on the body
-//! opens the player's panel (artwork, transport, volume, source, group).
+//! opens the floating info card, whose "Details" opens the player's panel (P8.4.4).
 
 use floorlight_core::Replica;
 use floorlight_house::{ObjectId, OverlayVisibility};
@@ -107,7 +107,8 @@ impl OverlayWidget for MediaCard {
         if r.disc.clicked() && ctx.enabled && (c.play || c.pause) {
             ctx.commands.push(play_pause(id, state));
         } else if r.body.clicked() || r.disc.clicked() {
-            *ctx.open_panel = Some(self.object.clone());
+            // the floating info card; its "Details" opens the panel (P8.4.4)
+            *ctx.open_card = Some(crate::info_card::InfoTarget::Media(self.object.clone()));
         }
     }
     fn floor(&self) -> usize {

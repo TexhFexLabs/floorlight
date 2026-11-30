@@ -210,13 +210,6 @@ impl DetailPanel {
             // disconnected: no command queue (SPEC §9), so a pending slider value is dropped
             self.memory.reset();
         }
-        let mut out = PanelOutput {
-            commands: Vec::new(),
-            close: false,
-            rect: egui::Rect::NOTHING,
-            step: None,
-            next_rect: None,
-        };
         let title = target
             .as_ref()
             .map(|t| display_name(t.id, t.state))
@@ -225,94 +218,166 @@ impl DetailPanel {
             .to_owned();
         let memory = &mut self.memory;
         let missing = self.missing.as_deref();
-        let t = crate::ds::tokens(ui.ctx());
-        match layout {
-            PanelLayout::Side => {
-                self.sheet = Default::default();
-                egui::Panel::left("detail-panel")
-                    .frame(egui::Frame::NONE)
-                    .show_separator_line(false)
-                    .resizable(false)
-                    .exact_size(PANEL_GAP + PANEL_W)
-                    .show(ui, |ui| {
-                        let col = ui.max_rect();
-                        let top = info
-                            .top
-                            .unwrap_or(col.min.y + 94.0)
-                            .clamp(col.min.y + 8.0, (col.max.y - 240.0).max(col.min.y + 8.0));
-                        let rect = egui::Rect::from_min_max(
-                            egui::pos2(col.min.x + PANEL_GAP, top),
-                            egui::pos2(col.max.x, col.max.y - PANEL_GAP),
-                        );
-                        crate::ds::surfaces::paint_glass(ui, rect, t.radius.panel, true);
-                        // the glass takes the pointer: no orbit through the panel
-                        ui.interact(
-                            rect,
-                            egui::Id::unique("detail-panel-body"),
-                            egui::Sense::click(),
-                        );
-                        let mut child = ui.new_child(
-                            egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(18.0, 16.0))),
-                        );
-                        body(
-                            &mut child, &title, missing, &target, info, memory, i18n, now_ms,
-                            enabled, &mut out,
-                        );
-                        out.rect = rect;
-                    });
-            }
-            PanelLayout::BottomSheet => {
-                self.sheet.open();
-                let screen = ui.ctx().content_rect();
-                let shown = crate::ds::surfaces::Sheet::new("detail-panel", &mut self.sheet).show(
-                    ui.ctx(),
-                    |ui| {
-                        let r = ui.max_rect();
-                        body(
-                            ui, &title, missing, &target, info, memory, i18n, now_ms, enabled,
-                            &mut out,
-                        );
-                        r
-                    },
-                );
-                match shown {
-                    Some(r) => {
-                        out.rect = egui::Rect::from_min_max(
-                            egui::pos2(screen.min.x, r.min.y - 28.0),
-                            screen.max,
-                        );
-                    }
-                    // dragged closed
-                    None if self.sheet.snap == crate::ds::surfaces::Snap::Closed
-                        && self.sheet.drag.is_none() =>
-                    {
-                        out.close = true;
-                    }
-                    None => {}
-                }
-            }
-        }
+        let mut content = |ui: &mut egui::Ui, out: &mut PanelOutput| {
+            device_content(ui, &target, missing, memory, i18n, now_ms, enabled, out);
+        };
+        let mut out = frame(
+            &mut self.sheet,
+            ui,
+            layout,
+            &title,
+            info,
+            i18n,
+            &mut content,
+        );
         if !enabled {
             // nothing goes out while disconnected, not even a final slider value
             out.commands.clear();
         }
         out
     }
+
+    /// Draws the panel frame (header, title, chips, room rows, footer) around `content`
+    /// instead of a device kind's controls (the station, P8.4.4).
+    pub fn show_custom(
+        &mut self,
+        ui: &mut egui::Ui,
+        layout: PanelLayout,
+        title: &str,
+        info: &PanelInfo,
+        i18n: &I18n,
+        content: &mut dyn FnMut(&mut egui::Ui),
+    ) -> PanelOutput {
+        let mut content = |ui: &mut egui::Ui, _: &mut PanelOutput| content(ui);
+        frame(&mut self.sheet, ui, layout, title, info, i18n, &mut content)
+    }
 }
 
-/// The panel's content: header, title, chips, the kind's controls, room rows, footer.
-#[allow(clippy::too_many_arguments)]
-fn body(
+/// The docked panel or the bottom sheet around [`body`].
+fn frame(
+    sheet: &mut crate::ds::surfaces::SheetState,
     ui: &mut egui::Ui,
+    layout: PanelLayout,
     title: &str,
-    missing: Option<&str>,
-    target: &Option<PanelTarget<'_>>,
     info: &PanelInfo,
+    i18n: &I18n,
+    content: &mut dyn FnMut(&mut egui::Ui, &mut PanelOutput),
+) -> PanelOutput {
+    let mut out = PanelOutput {
+        commands: Vec::new(),
+        close: false,
+        rect: egui::Rect::NOTHING,
+        step: None,
+        next_rect: None,
+    };
+    let t = crate::ds::tokens(ui.ctx());
+    match layout {
+        PanelLayout::Side => {
+            *sheet = Default::default();
+            egui::Panel::left("detail-panel")
+                .frame(egui::Frame::NONE)
+                .show_separator_line(false)
+                .resizable(false)
+                .exact_size(PANEL_GAP + PANEL_W)
+                .show(ui, |ui| {
+                    let col = ui.max_rect();
+                    let top = info
+                        .top
+                        .unwrap_or(col.min.y + 94.0)
+                        .clamp(col.min.y + 8.0, (col.max.y - 240.0).max(col.min.y + 8.0));
+                    let rect = egui::Rect::from_min_max(
+                        egui::pos2(col.min.x + PANEL_GAP, top),
+                        egui::pos2(col.max.x, col.max.y - PANEL_GAP),
+                    );
+                    crate::ds::surfaces::paint_glass(ui, rect, t.radius.panel, true);
+                    // the glass takes the pointer: no orbit through the panel
+                    ui.interact(
+                        rect,
+                        egui::Id::unique("detail-panel-body"),
+                        egui::Sense::click(),
+                    );
+                    let mut child = ui.new_child(
+                        egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(18.0, 16.0))),
+                    );
+                    body(&mut child, title, info, i18n, &mut out, content);
+                    out.rect = rect;
+                });
+        }
+        PanelLayout::BottomSheet => {
+            sheet.open();
+            let screen = ui.ctx().content_rect();
+            let shown =
+                crate::ds::surfaces::Sheet::new("detail-panel", sheet).show(ui.ctx(), |ui| {
+                    let r = ui.max_rect();
+                    body(ui, title, info, i18n, &mut out, content);
+                    r
+                });
+            match shown {
+                Some(r) => {
+                    out.rect = egui::Rect::from_min_max(
+                        egui::pos2(screen.min.x, r.min.y - 28.0),
+                        screen.max,
+                    );
+                }
+                // dragged closed
+                None if sheet.snap == crate::ds::surfaces::Snap::Closed && sheet.drag.is_none() => {
+                    out.close = true;
+                }
+                None => {}
+            }
+        }
+    }
+    out
+}
+
+/// A device kind's controls, or the "entity is gone" line.
+#[allow(clippy::too_many_arguments)]
+fn device_content(
+    ui: &mut egui::Ui,
+    target: &Option<PanelTarget<'_>>,
+    missing: Option<&str>,
     memory: &mut PanelMemory,
     i18n: &I18n,
     now_ms: u64,
     enabled: bool,
     out: &mut PanelOutput,
+) {
+    match target {
+        Some(tg) => {
+            let mut ctx = PanelCtx {
+                id: tg.id,
+                state: tg.state,
+                i18n,
+                now_ms,
+                enabled,
+                memory,
+                artwork: tg.artwork,
+                replica: tg.replica,
+                object_remote: tg.object_remote,
+            };
+            out.commands = tg.kind.panel(ui, &mut ctx);
+        }
+        None => match missing {
+            Some(e) => {
+                let mut args = crate::FluentArgs::new();
+                args.set("entity", e);
+                ui.label(i18n.t_args("panel-entity-missing", Some(&args)));
+            }
+            None => {
+                ui.label(i18n.t("panel-gone"));
+            }
+        },
+    }
+}
+
+/// The panel's content: header, title, chips, the kind's controls, room rows, footer.
+fn body(
+    ui: &mut egui::Ui,
+    title: &str,
+    info: &PanelInfo,
+    i18n: &I18n,
+    out: &mut PanelOutput,
+    content: &mut dyn FnMut(&mut egui::Ui, &mut PanelOutput),
 ) {
     use crate::ds::icon::Icon;
     use crate::ds::text;
@@ -385,32 +450,7 @@ fn body(
         .max_height((ui.available_height() - footer_h).max(60.0))
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            match target {
-                Some(tg) => {
-                    let mut ctx = PanelCtx {
-                        id: tg.id,
-                        state: tg.state,
-                        i18n,
-                        now_ms,
-                        enabled,
-                        memory,
-                        artwork: tg.artwork,
-                        replica: tg.replica,
-                        object_remote: tg.object_remote,
-                    };
-                    out.commands = tg.kind.panel(ui, &mut ctx);
-                }
-                None => match missing {
-                    Some(e) => {
-                        let mut args = crate::FluentArgs::new();
-                        args.set("entity", e);
-                        ui.label(i18n.t_args("panel-entity-missing", Some(&args)));
-                    }
-                    None => {
-                        ui.label(i18n.t("panel-gone"));
-                    }
-                },
-            }
+            content(ui, out);
             if let Some((head, rows)) = &info.room
                 && !rows.is_empty()
             {

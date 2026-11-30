@@ -62,13 +62,13 @@ pub fn station_lines(replica: &Replica, b: &StationBinding, lang: &str) -> Vec<S
         .collect()
 }
 
-fn severity_colour(s: Severity) -> egui::Color32 {
+/// The status colour of an incident severity (theme tokens).
+pub fn severity_tone(s: Severity, t: &crate::ds::Tokens) -> egui::Color32 {
     match s {
-        Severity::None => egui::Color32::from_gray(140), // style-ok: the incident severity scale
-        Severity::Info => egui::Color32::from_rgb(70, 140, 230), // style-ok: the incident severity scale
-        Severity::Warning => egui::Color32::from_rgb(230, 180, 40), // style-ok: the incident severity scale
-        Severity::High => egui::Color32::from_rgb(240, 120, 30), // style-ok: the incident severity scale
-        Severity::Critical => egui::Color32::from_rgb(220, 40, 40), // style-ok: the incident severity scale
+        Severity::None => t.dim,
+        Severity::Info => t.info,
+        Severity::Warning => t.warn,
+        Severity::High | Severity::Critical => t.alert,
     }
 }
 
@@ -143,7 +143,7 @@ impl OverlayWidget for StationWidget {
             use std::fmt::Write;
             let _ = write!(name, " · {}", b.count);
         }
-        let tone = warn.map(|b| severity_colour(b.severity)).or(accent);
+        let tone = warn.map(|b| severity_tone(b.severity, &t)).or(accent);
         let r = super::callout::show(
             ui,
             ("station", ctx.id.0),
@@ -177,40 +177,96 @@ impl OverlayWidget for StationWidget {
     }
 }
 
-/// The station's panel: every bound entity with its value, then the profile's content.
-/// Returns `true` when the user closed it.
-pub fn station_panel(
-    ctx: &egui::Context,
+/// The icon of a station value, from its device class.
+fn value_icon(s: &EntityState) -> crate::ds::icon::Icon {
+    use crate::ds::icon::Icon;
+    match attr(&s.attributes, "device_class") {
+        Some(AttrValue::Str(c)) => match &**c {
+            "temperature" => Icon::Thermometer,
+            "humidity" | "moisture" | "precipitation" => Icon::Droplets,
+            "wind_speed"
+            | "carbon_dioxide"
+            | "pm25"
+            | "pm10"
+            | "aqi"
+            | "volatile_organic_compounds" => Icon::Wind,
+            "illuminance" | "irradiance" => Icon::Sun,
+            "battery" => Icon::BatteryLow,
+            _ => Icon::Activity,
+        },
+        _ => Icon::Activity,
+    }
+}
+
+/// The station's panel content (P8.4.4, inside the panel frame): the profile's incident
+/// pill, a KPI tile per bound value (two columns where they fit), then the profile's
+/// details.
+pub fn station_body(
+    ui: &mut egui::Ui,
     i18n: &crate::I18n,
     replica: &Replica,
     b: &StationBinding,
     profiles: &ProfileRegistry,
-) -> bool {
-    let mut close = false;
-    let all = StationBinding {
-        shown: b.entities.clone(),
-        ..b.clone()
+) {
+    let t = crate::ds::tokens(ui.ctx());
+    let profile = profiles.resolve(b);
+    if let Some(badge) = profile
+        .and_then(|p| p.badge(replica, b))
+        .filter(|x| x.count > 0)
+    {
+        let mut args = crate::FluentArgs::new();
+        args.set("n", i64::from(badge.count));
+        let word = i18n.t_args("station-incidents", Some(&args));
+        crate::ds::surfaces::Pill::new(&word, severity_tone(badge.severity, &t)).show(ui);
+        ui.add_space(t.space[2]);
+    }
+    let gap = t.space[2];
+    let (cols, w) = crate::ds::layout::columns(ui.available_width(), 120.0, gap);
+    let all: Vec<EntityRef> = if b.entities.is_empty() {
+        b.shown.iter().map(|e| e.to_ref()).collect()
+    } else {
+        b.entities.iter().map(|e| e.to_ref()).collect()
     };
-    egui::Window::new(i18n.t("station-panel-title"))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 48.0))
-        .show(ctx, |ui| {
-            for line in station_lines(replica, &all, i18n.lang()) {
-                ui.label(line);
-            }
-            if let Some(p) = profiles.resolve(b) {
-                ui.separator();
-                p.panel(
-                    ui,
-                    &mut crate::profiles::ProfileCtx {
-                        replica,
-                        binding: b,
-                        i18n,
+    for row in all.chunks(cols) {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for id in row {
+                let (label, value, unit, icon) = match replica.view(id) {
+                    Some(s) => {
+                        let mut line = String::new();
+                        station_line(&mut line, id, s, i18n.lang());
+                        let v = line.split_once(": ").map_or("–", |(_, v)| v).to_owned();
+                        let (n, u) = crate::info_card::split_unit(&v);
+                        (name_of(id, s).to_owned(), n, u, value_icon(s))
+                    }
+                    None => (
+                        id.id.as_str().to_owned(),
+                        "–".to_owned(),
+                        String::new(),
+                        crate::ds::icon::Icon::Activity,
+                    ),
+                };
+                ui.allocate_ui_with_layout(
+                    egui::vec2(w, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(w);
+                        crate::ds::data::KpiTile::new(&label, icon, &value, &unit).show(ui);
                     },
                 );
             }
-            close = ui.button(i18n.t("panel-close")).clicked();
         });
-    close
+        ui.add_space(gap);
+    }
+    if let Some(p) = profile {
+        ui.add_space(t.space[2]);
+        p.panel(
+            ui,
+            &mut crate::profiles::ProfileCtx {
+                replica,
+                binding: b,
+                i18n,
+            },
+        );
+    }
 }

@@ -1,7 +1,7 @@
 //! Mini overlay above server objects (P4.4.4): a callout (P8.2.4) with the server's name
 //! and "CPU x % · RAM y %", the disc in the status colour (neutral / amber / red / grey
-//! offline), shown at `Important` density on warning/critical, and tap-to-open the
-//! server's dashboard page.
+//! offline), shown at `Important` density on warning/critical; a click opens the floating
+//! info card (P8.4.4), whose action opens the server's dashboard page.
 
 use floorlight_core::Replica;
 use floorlight_house::OverlayVisibility;
@@ -241,7 +241,8 @@ impl OverlayWidget for ServerMini {
         );
         let resp = r.body.union(r.disc);
         if resp.clicked() {
-            *ctx.open_dashboard = Some(self.server.clone());
+            // the floating info card; its "Open dashboard" goes on (P8.4.4)
+            *ctx.open_card = Some(crate::info_card::InfoTarget::Server(self.server.clone()));
         }
     }
 }

@@ -94,6 +94,10 @@ pub struct UiState {
     theme_popover_rects: Vec<(String, egui::Rect)>,
     /// The open detail panel, if any.
     pub panel: Option<crate::DetailPanel>,
+    /// The floating info card at the top right of the 3D stage (P8.4.4).
+    pub info_card: Option<crate::info_card::InfoTarget>,
+    /// Where the info card was drawn last frame.
+    pub info_card_rect: Option<egui::Rect>,
     /// Where the detail panel was drawn last frame (P8.4.1).
     pub panel_rect: Option<egui::Rect>,
     /// The panel's next button last frame (tests).
@@ -213,6 +217,8 @@ impl UiState {
             header_rect: None,
             theme_popover_rects: Vec::new(),
             panel: None,
+            info_card: None,
+            info_card_rect: None,
             panel_rect: None,
             panel_next_rect: None,
             blocked_hint: None,
@@ -401,6 +407,8 @@ pub struct Shell {
     pending_bundle: Option<Vec<u8>>,
     /// The object whose panel asked for history last (P5.F.2).
     history_panel: Option<floorlight_house::ObjectId>,
+    /// The info card whose history was last requested (P8.4.4).
+    history_card: Option<crate::info_card::InfoTarget>,
     palette: Palette,
     /// The house's overlays (P4.1.1), rebuilt with the scene.
     overlays: OverlaySet,
@@ -470,6 +478,7 @@ impl Shell {
             redraw: false,
             route: PointerRoute::default(),
             history_panel: None,
+            history_card: None,
             pending_bundle: None,
             idle: None,
             idle_effects: Vec::new(),
@@ -704,6 +713,7 @@ impl Shell {
             match e {
                 KioskEffect::GoHome => {
                     self.ui.panel = None;
+                    self.ui.info_card = None;
                     self.ui.settings.open = false;
                     self.ui.objects.open = false;
                     self.ui.page = Page::Scene3d;
@@ -1199,6 +1209,7 @@ impl Shell {
             None => {}
         }
         self.request_panel_history();
+        self.request_card_history();
         let pending: Vec<_> = self
             .editor
             .as_mut()
@@ -1629,6 +1640,37 @@ impl Shell {
         changed
     }
 
+    /// Asks the core host once for the history of the server tiles whose info card just
+    /// opened, for its sparkline and the change in the last hour (P8.4.4).
+    fn request_card_history(&mut self) {
+        if self.ui.info_card == self.history_card {
+            return;
+        }
+        self.history_card = self.ui.info_card.clone();
+        let Some(crate::info_card::InfoTarget::Server(id)) = &self.history_card else {
+            return;
+        };
+        let entities: Vec<floorlight_protocol::EntityRef> = self
+            .state
+            .replica
+            .dashboards()
+            .and_then(|d| d.server(id))
+            .map(|s| {
+                s.tiles
+                    .iter()
+                    .flat_map(|t| t.entities.first())
+                    .filter(|e| e.domain() == "sensor")
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !entities.is_empty()
+            && let Err(err) = self.client.send(ClientMsg::GetHistory { entities })
+        {
+            tracing::warn!(error = %err, "history request could not be queued");
+        }
+    }
+
     /// Asks the core host once for the 24 h history of a sensor whose panel just opened
     /// (phase 6 plan, Task 5.F.2).
     fn request_panel_history(&mut self) {
@@ -1746,7 +1788,10 @@ impl Shell {
         let used = if key == Key::F3 && !repeat {
             self.ui.hud.visible = !self.ui.hud.visible;
             true
-        } else if key == Key::Escape && self.ui.panel.take().is_some() {
+        } else if key == Key::Escape
+            && (self.ui.panel.take().is_some() || self.ui.info_card.take().is_some())
+        {
+            // Escape closes the detail panel first, then the info card (P8.4.4)
             true
         } else {
             !consumed && self.editor_key(key, now_ms, host)
@@ -2101,6 +2146,7 @@ impl Shell {
         }
         if target != Page::Scene3d {
             self.ui.panel = None;
+            self.ui.info_card = None;
         }
         self.sync_dashboard();
         self.request_redraw();
@@ -2994,8 +3040,10 @@ fn build_ui(
                 selected: ui.panel.as_ref().map(|p| &p.object),
                 memory: overlay_memory,
                 commands: overlay_cmds,
-                open_panel: overlay_open,
-                open_dashboard: overlay_dashboard,
+                open_panel: &mut *overlay_open,
+                open_dashboard: &mut *overlay_dashboard,
+                open_card: &mut ui.info_card,
+                unix_ms,
                 artwork,
             };
             draw_overlays(root.ctx(), set, &mut octx);
@@ -3302,22 +3350,45 @@ fn build_ui(
         ui.panel_next_rect = None;
         if ui.page == Page::Scene3d {
             let station = ui.panel.as_ref().and_then(|p| {
-                house
-                    .floors
-                    .iter()
-                    .flat_map(|f| &f.objects)
-                    .find(|o| o.id == p.object)
-                    .and_then(|o| o.station.as_ref())
+                house.floors.iter().enumerate().find_map(|(fi, f)| {
+                    f.objects
+                        .iter()
+                        .find(|o| o.id == p.object)
+                        .and_then(|o| o.station.as_ref().map(|b| (fi, o, b)))
+                })
             });
-            if let Some(b) = station {
+            if let (Some((fi, o, b)), Some(panel)) = (station, ui.panel.as_mut()) {
+                // the station in the panel frame (P8.4.4): KPI tiles and the profile
                 let profiles = crate::profiles::ProfileRegistry::builtin();
-                if crate::overlay::station::station_panel(
-                    root.ctx(),
-                    &ui.i18n,
-                    &app.replica,
-                    b,
-                    &profiles,
-                ) {
+                let size = root.max_rect().size();
+                let mut info = crate::panel::PanelInfo {
+                    icon: Some(crate::ds::icon::Icon::Activity),
+                    sub: floorlight_house::rooms::room_at(
+                        &house.floors[fi],
+                        glam::Vec2::new(o.pos.0, o.pos.1),
+                    )
+                    .map(|r| r.name.clone())
+                    .unwrap_or_default(),
+                    top: ui.scene_chrome.title_rect.map(|r| r.max.y + 20.0),
+                    ..Default::default()
+                };
+                if let Some(p) = profiles.resolve(b) {
+                    info.chips.push(p.id().to_owned());
+                }
+                let title = ui.i18n.t("station-panel-title").into_owned();
+                let (i18n, replica) = (&ui.i18n, &app.replica);
+                let out = panel.show_custom(
+                    root,
+                    PanelLayout::for_size(size.x, size.y),
+                    &title,
+                    &info,
+                    i18n,
+                    &mut |ui| {
+                        crate::overlay::station::station_body(ui, i18n, replica, b, &profiles)
+                    },
+                );
+                ui.panel_rect = Some(out.rect);
+                if out.close {
                     ui.panel = None;
                 }
             } else if let Some(panel) = &mut ui.panel {
@@ -3367,6 +3438,39 @@ fn build_ui(
                 ui.panel_rect = Some(out.rect);
                 ui.panel_next_rect = out.next_rect;
                 panel_out = Some(out);
+            }
+        }
+        // the floating info card, left of the tool column (P8.4.4)
+        ui.info_card_rect = None;
+        if ui.page == Page::Scene3d
+            && let Some(target) = ui.info_card.clone()
+        {
+            match crate::info_card::card_model(&target, &app.replica, house, &ui.i18n, unix_ms) {
+                Some(card) => {
+                    let screen = root.ctx().content_rect();
+                    let top_right = ui
+                        .scene_chrome
+                        .tool_rect(crate::scene_chrome::SceneTool::ZoomIn)
+                        .map_or(egui::pos2(screen.max.x - 72.0, screen.min.y + 72.0), |r| {
+                            egui::pos2(r.min.x - 16.0, r.min.y)
+                        });
+                    let out = crate::info_card::show(root.ctx(), top_right, &card, &ui.i18n);
+                    ui.info_card_rect = out.rect;
+                    match out.action {
+                        Some(crate::info_card::CardAction::OpenDashboard(id)) => {
+                            *overlay_dashboard = Some(id);
+                            ui.info_card = None;
+                        }
+                        Some(crate::info_card::CardAction::OpenPanel(o)) => {
+                            *overlay_open = Some(o);
+                        }
+                        None => {}
+                    }
+                    if out.close {
+                        ui.info_card = None;
+                    }
+                }
+                None => ui.info_card = None,
             }
         }
         // the on-screen keyboard is a panel too (P6.3.1)

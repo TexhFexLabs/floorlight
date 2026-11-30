@@ -121,6 +121,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   disc. New `ds` pieces: `Select`, `MenuItem`, `IconButton::primary` and `Chip::toggle`;
   popovers under an anchor near the bottom edge open above it; the panel reserves room for
   its scroll bar. The demo TV gets a remote (P8.4.3).
+- The floating info card at the top right of the 3D view (left of the tool column): a
+  server, media or door callout opens it with a status dot and pill, the sub line, the big
+  value and its label, the change in the last hour with a sparkline, the source and age,
+  and "Open dashboard" / "Details" / "Hide" (Escape closes it too). Open doors and windows
+  get their own callout ("Haustür · Offen seit 4 Min.") while the contact reports open.
+  The station opens in the detail panel frame (docked or as a sheet) with an incident pill,
+  KPI tiles per value and the HydroNode details; severity colours come from the theme.
+  Room labels and climate badges no longer swallow clicks meant for a callout under them
+  (P8.4.4).
 
 ### Added
 
