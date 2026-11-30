@@ -308,6 +308,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   translated (`Notice`, `ServerMsg::RestoreFailed`) (I5); a revoked login shows the
   sign-in banner on every client (I6); bundle themes are validated (M6); a restart keeps
   the command line's role when none is stored (M5).
+- A fresh install starts: without `houses/home.ron` the core host serves a house with one
+  empty floor and writes it (and the houses folder) on the first save. An explicit
+  `--house` that does not exist is still an error.
 
 ### Changed
 

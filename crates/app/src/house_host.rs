@@ -16,6 +16,25 @@ use floorlight_protocol::SaveOutcome;
 /// revision handed out earlier in this process. A later run starts above the earlier
 /// run's revisions unless the clock went back or more than one save per millisecond
 /// happened over the whole run.
+/// The house of a fresh install: one empty floor (the editor adds walls and rooms).
+const STARTER_HOUSE: &str = r#"House(
+    schema: 1,
+    name: "Home",
+    north_deg: 0.0,
+    units: Metric,
+    floors: [
+        Floor(
+            id: "eg",
+            name: "Ground floor",
+            elevation: 0.0,
+            height: 2.6,
+            nodes: {},
+            walls: [],
+            rooms: [],
+        ),
+    ],
+)"#;
+
 fn first_rev() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static LAST: AtomicU64 = AtomicU64::new(0);
@@ -44,6 +63,19 @@ impl HouseHost {
     pub fn open(path: &Path, backups: &Path) -> Result<Self, String> {
         let house = load_with_backup(path, backups)
             .map_err(|e| format!("cannot load house {}: {e}", path.display()))?;
+        Ok(Self::with_house(path, backups, house))
+    }
+
+    /// [`HouseHost::open`], or on the very first start (no file at `path` yet) a new house
+    /// with one empty floor, written on the first save. A fresh install then starts
+    /// instead of failing on the missing `home.ron`.
+    pub fn open_or_new(path: &Path, backups: &Path) -> Result<Self, String> {
+        if path.exists() {
+            return Self::open(path, backups);
+        }
+        tracing::info!(path = %path.display(), "no house yet; starting with an empty one");
+        let house = floorlight_house::model::from_ron_str(STARTER_HOUSE)
+            .map_err(|e| format!("the starter house is invalid: {e}"))?;
         Ok(Self::with_house(path, backups, house))
     }
 
@@ -120,6 +152,15 @@ impl HouseHost {
                 };
             }
         };
+        // a fresh install has no houses folder yet
+        if let Some(dir) = self.path.parent()
+            && let Err(e) = std::fs::create_dir_all(dir)
+        {
+            tracing::error!(error = %e, "cannot create the houses folder");
+            return SaveOutcome::Failed {
+                message: e.to_string().into(),
+            };
+        }
         if let Err(e) = save_with_backup(&self.path, &house, &self.backups, BACKUP_KEEP) {
             tracing::error!(error = %e, "saving the house failed");
             return SaveOutcome::Failed {
@@ -143,6 +184,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// A fresh install has no house file: the host starts with an empty floor, and the
+    /// first save writes it.
+    #[test]
+    fn first_start_without_a_house_gets_an_empty_one() {
+        let d = dir("first");
+        let path = d.join("houses").join("home.ron");
+        let mut h = HouseHost::open_or_new(&path, &d.join("backups")).unwrap();
+        assert_eq!(h.house().floors.len(), 1);
+        assert!(h.house().floors[0].walls.is_empty());
+        floorlight_house::build_geometry(h.house()).unwrap();
+        assert!(!path.exists(), "nothing written before a save");
+        let doc = h.doc().to_owned();
+        assert!(matches!(h.save(h.rev(), &doc), SaveOutcome::Saved { .. }));
+        assert!(path.exists());
+        // the next start reads the saved file
+        assert_eq!(
+            HouseHost::open_or_new(&path, &d.join("backups"))
+                .unwrap()
+                .house(),
+            h.house()
+        );
     }
 
     fn minimal() -> String {
