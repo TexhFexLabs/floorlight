@@ -164,7 +164,7 @@ impl super::Editor {
                                         None => format!("{} — {}", e.name, e.id.id.as_str()),
                                     };
                                     if ui.selectable_label(false, label).clicked() {
-                                        chosen = Some(Some(Entity(e.id.id.as_str().into())));
+                                        chosen = Some(Some(Entity::from_ref(&e.id)));
                                     }
                                 }
                             });

@@ -59,7 +59,7 @@ impl Editor {
                             for e in candidates {
                                 if ui.selectable_label(false, e.name.as_ref()).clicked() {
                                     let mut v = house.triggers.clone();
-                                    v.push(Entity(e.id.id.0.clone()));
+                                    v.push(Entity::from_ref(&e.id));
                                     next = Some(v);
                                 }
                             }

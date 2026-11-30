@@ -25,6 +25,7 @@ pub const HUB_KEYS: &[&str] = &[
     "tls_cert",
     "tls_key",
     "web",
+    "sources",
 ];
 
 /// Hub-wide settings (`hub.toml` on the core host).
@@ -64,6 +65,9 @@ pub struct HubConfig {
         skip_serializing_if = "floorlight_protocol::dash::Dashboards::is_empty"
     )]
     pub dashboards: floorlight_protocol::dash::Dashboards,
+    /// More Home Assistant instances and data sources (`[[sources]]`, P7.8.2, P7.5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<crate::sources::SourceConfig>,
     /// Keys this version does not know; kept on save.
     #[serde(flatten)]
     pub extra: toml::Table,

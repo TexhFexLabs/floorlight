@@ -21,5 +21,6 @@ pub mod paths;
 pub mod restart;
 pub mod secret_store;
 pub mod shell;
+pub mod sources;
 pub mod themes;
 pub mod touch_lock;

@@ -45,15 +45,33 @@ id_type!(RoomId);
 id_type!(ObjectId);
 id_type!(FloorId);
 
-/// An entity reference in a house file: `Entity("light.kitchen")`.
-/// The source is implicit (the default source) in V1.
+/// An entity reference in a house file: `Entity("light.kitchen")` for the primary Home
+/// Assistant (source 0), `Entity("2:sensor.cpu")` for source 2 (another HA instance or a
+/// data source from `hub.toml`; P7.8.2).
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 #[serde(rename = "Entity")]
 pub struct Entity(pub Box<str>);
 
 impl Entity {
     pub fn to_ref(&self) -> EntityRef {
-        EntityRef::new(SourceId::default(), &self.0)
+        match self.0.split_once(':') {
+            Some((n, id)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+                match n.parse::<u16>() {
+                    Ok(source) => EntityRef::new(SourceId(source), id),
+                    Err(_) => EntityRef::new(SourceId::default(), &self.0),
+                }
+            }
+            _ => EntityRef::new(SourceId::default(), &self.0),
+        }
+    }
+
+    /// The house file spelling of `r`: no prefix for source 0.
+    pub fn from_ref(r: &EntityRef) -> Self {
+        if r.source == SourceId::default() {
+            Self(r.id.as_str().into())
+        } else {
+            Self(format!("{}:{}", r.source.0, r.id.as_str()).into())
+        }
     }
 }
 

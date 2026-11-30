@@ -967,7 +967,7 @@ impl Shell {
                     let cmd = floorlight_house::edit::EditCommand::SetEntity {
                         floor: house.floors[e.floor].id.clone(),
                         target: floorlight_house::edit::EntityTarget::Object(o.id.clone()),
-                        entity: Some(floorlight_house::Entity(entity.id.0.clone())),
+                        entity: Some(floorlight_house::Entity::from_ref(&entity)),
                     };
                     e.pending.push(cmd);
                     self.request_redraw();

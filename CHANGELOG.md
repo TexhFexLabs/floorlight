@@ -230,6 +230,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Data sources: sans-io parsers for Prometheus (instant and range queries), Glances v4 (cpu, memory, file systems, containers) and Uptime Kuma status pages, turning responses into entities under their own source (P7.5.1–P7.5.3, wiring follows with P7.8.2).
 - Room occupancy (Aqara FP2 zones or any `binary_sensor`): a room's `occupancy` sensor tints the room's floor while it reports `on`; bound from the room form in the editor (P7.3.2).
 - The object and device list opens in the full editor too (☰ in the editor bar); with an object selected, its Devices tab offers the entities the picker would and a click assigns one (P7.6.4).
+- More sources (`hub.toml` `[[sources]]`): further Home Assistant instances (token in `credentials.toml` `[sources.<id>]`) and polled Prometheus, Glances and Uptime Kuma, each on its own task. Their entities are written `"<id>:<entity>"`; commands route to their instance; a source's snapshot never drops the others' entities; a failed poll shows its entities as unavailable; the banner follows the primary HA only (P7.8.2, P7.5.1–P7.5.3). Guide: `docs/guide/sources.md`.
 
 ### Fixed
 

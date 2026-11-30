@@ -110,6 +110,12 @@ impl Core {
                     self.snapshot.push((id.clone(), state.clone()));
                 }
             }
+            // other sources keep their entities (P7.8.2)
+            for (_, id, state) in self.cache.iter() {
+                if id.source != floorlight_protocol::SourceId::default() {
+                    self.snapshot.push((id.clone(), state.clone()));
+                }
+            }
             self.changed.clear();
             self.cache.replace_all(&self.snapshot, &mut self.changed);
             out.push(ServerMsg::Snapshot {
@@ -132,6 +138,50 @@ impl Core {
             }
         }
         for (id, outcome) in ev.results {
+            out.push(ServerMsg::CommandResult {
+                id: *id,
+                outcome: outcome.clone(),
+            });
+        }
+    }
+
+    /// Applies what another upstream source produced (a second HA instance or a poll data
+    /// source; P7.8.2). Only `source`'s entities change. A complete snapshot becomes a
+    /// delta (adds plus removes of that source's vanished entities), so clients never drop
+    /// the other sources' entities. Command results are forwarded as they are.
+    pub fn on_source(
+        &mut self,
+        source: floorlight_protocol::SourceId,
+        diffs: &[EntityDiff],
+        snapshot_complete: bool,
+        results: &[(CommandId, CommandOutcome)],
+        out: &mut Vec<ServerMsg>,
+    ) {
+        let mut applied: Vec<EntityDiff> = Vec::new();
+        if snapshot_complete {
+            let gone: Vec<floorlight_protocol::EntityRef> = self
+                .cache
+                .iter()
+                .filter(|(_, id, _)| id.source == source)
+                .filter(|(_, id, _)| !diffs.iter().any(|d| d.id() == *id))
+                .map(|(_, id, _)| id.clone())
+                .collect();
+            for id in gone {
+                let d = EntityDiff::Remove { id };
+                if self.cache.apply(&d).is_some() {
+                    applied.push(d);
+                }
+            }
+        }
+        for d in diffs.iter().filter(|d| d.id().source == source) {
+            if self.cache.apply(d).is_some() {
+                applied.push(d.clone());
+            }
+        }
+        if !applied.is_empty() {
+            out.push(ServerMsg::EntityDelta(applied));
+        }
+        for (id, outcome) in results {
             out.push(ServerMsg::CommandResult {
                 id: *id,
                 outcome: outcome.clone(),

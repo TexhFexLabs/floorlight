@@ -66,7 +66,7 @@ pub fn device_rows<'a>(
             .floors
             .iter()
             .flat_map(|f| &f.objects)
-            .find(|o| o.entity.as_ref().is_some_and(|b| &*b.0 == e.id.id.as_str()))
+            .find(|o| o.entity.as_ref().is_some_and(|b| b.to_ref() == e.id))
             .map(|o| o.id.as_str().to_owned())
     };
     let mut rows: Vec<DeviceRow<'a>> = Vec::new();

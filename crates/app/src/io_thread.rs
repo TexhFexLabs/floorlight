@@ -322,6 +322,8 @@ struct Io {
     ca_pem: Option<Vec<u8>>,
     /// The 24 h history and its recorder backfill (P4.4.2).
     history: crate::history_host::HistoryHost,
+    /// More HA instances and poll data sources from `hub.toml` (P7.8.2, P7.5).
+    sources: crate::sources::Sources,
     /// Unix ms of the last sun computation (P5.2.1).
     last_sun_ms: u64,
     /// Media artwork (P4.2.1); fetches run in `spawn_blocking` and report through
@@ -369,6 +371,7 @@ impl Io {
         }
         Self {
             history,
+            sources: crate::sources::Sources::none(),
             last_sun_ms: 0,
             ca_pem: None,
             artwork,
@@ -1006,6 +1009,16 @@ impl Io {
                 }
             });
         }
+        if let Some(files) = &self.settings
+            && !files.hub.sources.is_empty()
+        {
+            self.sources = crate::sources::Sources::spawn(
+                &files.hub.sources,
+                Some(&files.credentials),
+                &self.tls,
+                self.ca_pem.as_deref(),
+            );
+        }
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let now = self.now_ms();
@@ -1061,6 +1074,7 @@ impl Io {
                     self.on_connected(r);
                 }
                 Some(ev) = self.auth_rx.recv() => self.on_auth(ev),
+                Some(ev) = self.sources.events.recv() => self.on_source(ev),
                 Some((key, result)) = self.art_rx.recv() => {
                     let now_ms = self.now_ms();
                     for (s, msg) in self.artwork.on_fetched(key, result, now_ms) {
@@ -1080,6 +1094,20 @@ impl Io {
         if let Some(s) = self.socket.take() {
             tokio_transport::close(s).await;
         }
+    }
+
+    /// An extra source reported (P7.8.2, P7.5).
+    fn on_source(&mut self, ev: crate::sources::SourceEvent) {
+        self.core.on_source(
+            ev.source,
+            &ev.diffs,
+            ev.snapshot_complete,
+            &ev.results,
+            &mut self.msgs,
+        );
+        // their numbers feed the 24 h history like HA sensors (dashboards, sparklines)
+        self.history
+            .on_ha(&ev.diffs, false, self.now_ms(), unix_s());
     }
 
     /// The connect task finished (or panicked, which counts as a failed connect).
@@ -1385,6 +1413,18 @@ impl Io {
             None => None,
         };
         match up {
+            // another source's entity (P7.8.2)
+            Some(Upstream::Command(id, cmd)) if cmd.target().source != SourceId(0) => {
+                if !self.sources.command(id, cmd) {
+                    let outcome = floorlight_protocol::CommandOutcome::Err {
+                        code: "unknown_source".into(),
+                        message: "this entity's source is not configured or takes no commands"
+                            .into(),
+                    };
+                    self.core
+                        .on_source(SourceId(0), &[], false, &[(id, outcome)], &mut self.msgs);
+                }
+            }
             Some(Upstream::Command(id, cmd)) => self.ha.handle(
                 Input::Command {
                     id,
