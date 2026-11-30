@@ -462,3 +462,6 @@ presence-fill = Fill targets
 presence-fill-hint = ESPHome LD2450: the entity name before _target_1_x, e.g. sensor.hall_radar
 editor-occupancy = Occupancy
 list-assign-hint = Click a device to assign it to { $object }.
+elevation-open = Wall view
+elevation-title = Wall view
+elevation-hint = Drag a door or window to move it, its right edge for the width, its top edge for the height.

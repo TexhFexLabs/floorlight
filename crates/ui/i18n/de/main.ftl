@@ -462,3 +462,6 @@ presence-fill = Ziele eintragen
 presence-fill-hint = ESPHome LD2450: der Entitätsname vor _target_1_x, z. B. sensor.flur_radar
 editor-occupancy = Belegung
 list-assign-hint = Klicke ein Gerät an, um es { $object } zuzuweisen.
+elevation-open = Wandansicht
+elevation-title = Wandansicht
+elevation-hint = Tür oder Fenster ziehen zum Verschieben, die rechte Kante für die Breite, die obere Kante für die Höhe.

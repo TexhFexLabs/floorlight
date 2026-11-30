@@ -1,5 +1,6 @@
 //! The house editor (P2.2): plan view, selection, undoable edits.
 
+pub mod elevation;
 pub mod floors;
 pub use floors::{RoofChoice, roof_of_choice, top_floor};
 mod triggers;
@@ -78,6 +79,8 @@ pub struct Editor {
     pub triggers_open: bool,
     /// The radar prefix field of the selected presence sensor (P7.3.1).
     pub radar_prefix: Option<String>,
+    /// The wall view (elevation editing, P7.6.2).
+    pub wall_view: Option<elevation::WallView>,
     /// Name, elevation and height being edited per floor.
     pub floor_forms: std::collections::HashMap<FloorId, (String, f32, f32)>,
     /// The top floor's roof being edited (P7.6.1).
@@ -149,6 +152,7 @@ impl Editor {
             floors_open: false,
             triggers_open: false,
             radar_prefix: None,
+            wall_view: None,
             floor_forms: std::collections::HashMap::new(),
             roof_form: None,
             confirm_delete: None,

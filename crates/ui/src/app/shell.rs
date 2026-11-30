@@ -2506,6 +2506,8 @@ struct BarClicks {
     dashboards: bool,
     /// ☰ Objects / Devices (P7.6.4).
     list: bool,
+    /// Open the wall view of this wall (P7.6.2).
+    wall_view: Option<floorlight_house::WallId>,
 }
 
 /// The editor's top bar: tools, mode, the wall thickness and the last error.
@@ -2533,6 +2535,13 @@ fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor, hub: bool, pin: 
             ui.toggle_value(&mut e.floors_open, i18n.t("floors-title"));
             ui.toggle_value(&mut e.triggers_open, i18n.t("triggers-title"));
             clicks.list = ui.button(i18n.t("list-button")).clicked();
+            if let Some(
+                floorlight_house::edit::Hit::Wall(w) | floorlight_house::edit::Hit::Opening(w, _),
+            ) = &e.selection
+                && ui.button(i18n.t("elevation-open")).clicked()
+            {
+                clicks.wall_view = Some(w.clone());
+            }
             clicks.touch_pin = pin && ui.button(i18n.t("editor-touch-pin")).clicked();
             clicks.import = ui.button(i18n.t("import-button")).clicked();
             clicks.devices = hub && ui.button(i18n.t("devices-button")).clicked();
@@ -2778,6 +2787,9 @@ fn build_ui(
             if clicks.list {
                 ui.objects.open = !ui.objects.open;
             }
+            if let Some(w) = clicks.wall_view.clone() {
+                e.open_wall_view(house, w);
+            }
             if clicks.save_view {
                 ui.view_save = Some((String::new(), false));
             }
@@ -2808,6 +2820,7 @@ fn build_ui(
             e.show_station_form(root.ctx(), &ui.i18n, app.entities());
             e.show_opening_form(root.ctx(), &ui.i18n, house);
             e.show_floors(root.ctx(), &ui.i18n, house);
+            e.show_wall_view(root.ctx(), &ui.i18n, house);
             e.show_triggers(root.ctx(), &ui.i18n, house, app.entities().map(|(_, l)| l));
             e.show_library(root.ctx(), &ui.i18n);
             e.show_object_form(root.ctx(), &ui.i18n, house, app.replica.dashboards());
