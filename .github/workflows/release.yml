@@ -37,7 +37,11 @@ jobs:
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "floorlight $GITHUB_REF_NAME" --notes "See CHANGELOG.md."
+        # a release candidate (`v1.0.0-rc.1`, P8.R.3) becomes a draft pre-release
+        run: |
+          pre=""
+          case "$GITHUB_REF_NAME" in *-rc.*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" --draft $pre --verify-tag --title "floorlight $GITHUB_REF_NAME" --notes "See CHANGELOG.md."
 
   linux:
     needs: draft
@@ -108,7 +112,8 @@ jobs:
     needs: linux
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      # a draft release is visible only to tokens that may write contents
+      contents: write
       packages: write
     strategy:
       fail-fast: false
