@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Docs: the add-on and pairing entries in the guides, the shape kit and add-on mode in
+  `docs/architecture.md`, a new README screenshot (P8.14.1).
 - Home Assistant add-on packaging: `deploy/addon/Dockerfile`, a release job that pushes
   `ghcr.io/texhfexlabs/floorlight-addon-{amd64,aarch64}` images on a tag, the add-on
   repository's content in `deploy/addon/repo/`, and the guide

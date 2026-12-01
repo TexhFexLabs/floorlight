@@ -17,7 +17,7 @@ specific home: everything house-specific lives in configuration and house files.
 
 | 3D view | Dashboard |
 |---|---|
-| ![The 3D view with the detail panel](docs/img/3d.png) | ![The dashboard page](docs/img/dashboard.png) |
+| ![The 3D view with the media and quick access pills](docs/img/3d.png) | ![The dashboard page](docs/img/dashboard.png) |
 | **List** | **Settings** |
 | ![The list page](docs/img/list.png) | ![The settings page](docs/img/settings.png) |
 

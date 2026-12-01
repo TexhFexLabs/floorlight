@@ -15,7 +15,7 @@ On the first start the hub prints a one-time **admin** pairing code to its log. 
 floorlight hub pair --role viewer|controller|admin
 ```
 
-or in the app: **Settings → Devices → issue a code**, which also shows a QR code for phones.
+or in the app: **Settings → Devices → issue a code** (admins also reach it from the connection dot at the bottom of the rail and from the command palette, "Pair a device"). The code has a copy button, a live countdown of its 5 minutes and a QR code for phones.
 
 | Role | May |
 |---|---|

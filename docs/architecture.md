@@ -52,6 +52,8 @@ web:         UI ⇄ replica ⇄ (browser WebSocket) ⇄ hub ⇄ core host ⇄ Ho
 - Only the core host holds HA credentials. Clients get entity states, never the token.
 - House edits go to the core host as a full document with its base revision; stale revisions are refused and every client gets the new revision.
 
+**Home Assistant add-on** (ADR 0048): with `SUPERVISOR_TOKEN` set the binary is a headless hub with its files in `/data` that talks to HA through `ws://supervisor/core/websocket`. A second listener on 7421 serves the sidebar panel through HA's ingress proxy: only the proxy's address may connect, the HA user comes from `X-Remote-User-Id` and maps to a role (HA admins → admin, others → controller; `floorlight_hub::roles::IngressRoles`), and the page gets a `<base href>` with the ingress prefix. Port 7420 and pairing stay as they are for native apps.
+
 ## Threads (native)
 
 - **Main thread:** winit event loop, egui, rendering. No locks and no per-frame heap allocation in the render path, core and replica (`alloc_orbit` dhat test); egui may allocate but must not grow (soak test).
@@ -66,6 +68,8 @@ web:         UI ⇄ replica ⇄ (browser WebSocket) ⇄ hub ⇄ core host ⇄ Ho
 - An entity change redraws only if it is visible (current floor, a visible overlay, an open panel or dashboard); numbers refresh at most once per second, state flips never wait.
 - GPU limits are capped to Raspberry Pi (V3D) values on every platform: u16 indices, content textures ≤ 2048, window-sized targets ≤ 4096 (ADR 0035).
 - Static house geometry is rebuilt only on edits; markers and other dynamic things live in a separate layer.
+- Objects are built from a small **shape kit** (`floorlight_house::shapes`: rounded boxes, lathe profiles, extrusions; a Low level of detail for Low quality) and packed into one mesh atlas (`render::atlas`) whose ranges fit u16 indices; the catalogue (`house::presets`) maps every object id and look to kit parts (ADR 0046).
+- Quality Ultra (Mac and desktop only) adds SSAO, soft shadows and smoother edges; Auto never picks it (ADR 0045).
 
 ## Protocol stability
 
