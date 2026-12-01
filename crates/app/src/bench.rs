@@ -224,8 +224,8 @@ pub fn run_bench(
         settings = settings.for_display(2.0);
     }
     // a bench-only experiment knob to split the cost of a level (preview 5 performance):
-    // `shadow1024`, `noblur`, `nomsaa`, and for `ui-anim` `noblit`, `noegui`, `nopanel`,
-    // `copy`, `blit2` (P8.14.2), comma-separated
+    // `shadow1024`, `noblur`, `nomsaa`, and for `ui-anim` `noblit`, `noegui`, `nopanel`
+    // (P8.14.2), comma-separated
     let tweak = std::env::var("FLOORLIGHT_BENCH_TWEAK").unwrap_or_default();
     let tweaked = |k: &str| tweak.split(',').any(|t| t.trim() == k);
     if !tweak.is_empty() {
@@ -260,8 +260,7 @@ pub fn run_bench(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: OFFSCREEN_FORMAT,
-        // COPY_DST: the `copy` tweak presents by texture copy (P8.14.2)
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
     });
     let view = target.create_view(&Default::default());
@@ -666,13 +665,8 @@ pub fn run_bench(
                     regions.push([r.min.x, r.min.y, r.max.x, r.max.y]);
                 }
                 off.renderer.blur_backdrop(&mut enc, &regions);
-                if tweaked("copy") {
-                    off.renderer.present_to(&mut enc, &target, &off.view);
-                } else if !tweaked("noblit") {
+                if !tweaked("noblit") {
                     off.renderer.present(&mut enc, &off.view);
-                    if tweaked("blit2") {
-                        off.renderer.present(&mut enc, &off.view);
-                    }
                 }
                 if !tweaked("noegui") {
                     let mut pass = enc

@@ -18,8 +18,11 @@ on:
       scenarios:
         description: "Space-separated scenarios"
         default: "startup orbit orbit-lit idle idle-live toggle ui-anim"
+      houses:
+        description: "Space-separated house files (the budget reference is examples/houses/bench.ron)"
+        default: "examples/houses/bench.ron"
       tweaks:
-        description: "Experiments, space-separated (none, shadow1024, noblur, nomsaa, noblit, noegui, nopanel, copy, blit2; comma joins)"
+        description: "Experiments, space-separated (none, shadow1024, noblur, nomsaa, noblit, noegui, nopanel; comma joins)"
         default: "none"
 
 concurrency:
@@ -39,7 +42,7 @@ jobs:
     # Never run pull requests from forks on the self-hosted runner (SPEC §12).
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, linux, gpu-intel]
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # The runner service does not load a login shell, so ~/.cargo/bin is not on PATH;
@@ -60,9 +63,11 @@ jobs:
           QUALITY: ${{ inputs.quality }}
           SCENARIOS: ${{ inputs.scenarios }}
           TWEAKS: ${{ inputs.tweaks }}
+          HOUSES: ${{ inputs.houses }}
         run: |
+          for h in ${HOUSES:-examples/houses/bench.ron}; do
           for t in ${TWEAKS:-none}; do
-            echo "== tweak $t"
+            echo "== house $h, tweak $t"
             for s in ${SCENARIOS:-startup orbit orbit-lit idle idle-live toggle ui-anim}; do
               # the GPU clock while the scenario runs (i915 sysfs, readable without root;
               # P8.14.2: the HD 500 idles at 100-200 MHz and boosts to 700)
@@ -71,12 +76,13 @@ jobs:
                 ( while :; do cat "$freq"; sleep 0.02; done ) > "$RUNNER_TEMP/freq.txt" &
                 sampler=$!
               fi
-              FLOORLIGHT_BENCH_TWEAK="$t" cargo xtask bench --scenario "$s" --venue zimaboard --size 1920x1080 --quality "${QUALITY:-auto}" --bin target/release/floorlight
+              FLOORLIGHT_BENCH_TWEAK="$t" cargo xtask bench --scenario "$s" --venue zimaboard --size 1920x1080 --quality "${QUALITY:-auto}" --house "$h" --bin target/release/floorlight
               if [ -n "$freq" ]; then
                 kill "$sampler"
                 sort -n "$RUNNER_TEMP/freq.txt" | awk '$1 > 0 { v[n++] = $1 } END { if (n) printf "  gpu MHz (busy samples %d): p10 %d, p50 %d, p90 %d\n", n, v[int(n*0.1)], v[int(n*0.5)], v[int(n*0.9)] }'
               fi
             done
+          done
           done
       - run: cargo xtask budget-check --venue zimaboard
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
