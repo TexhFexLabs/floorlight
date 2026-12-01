@@ -223,10 +223,14 @@ impl Editor {
                                 .floor_forms
                                 .entry(f.id.clone())
                                 .or_insert_with(|| (f.name.clone(), f.elevation, f.height));
-                            if TextField::new(&mut form.0)
-                                .width(170.0)
-                                .show(ui)
-                                .lost_focus()
+                            // a grid cell is only as wide as asked for
+                            let name = ui
+                                .allocate_ui(egui::vec2(170.0, t.touch(34.0)), |ui| {
+                                    ui.set_min_width(170.0);
+                                    TextField::new(&mut form.0).width(170.0).show(ui)
+                                })
+                                .inner;
+                            if name.lost_focus()
                                 && form.0.trim() != f.name
                                 && !form.0.trim().is_empty()
                             {

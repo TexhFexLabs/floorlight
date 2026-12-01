@@ -283,3 +283,24 @@ fn more_popover_reaches_the_dialogs() {
         "a pick closes the popover"
     );
 }
+
+/// On open the plan is fitted into the free stage: every corner of the floor lies right of
+/// the tool rail, below the context bar and left of the inspector.
+#[test]
+fn plan_fits_the_free_stage_on_open() {
+    let (mut shell, _s, mut host) = editor_shell();
+    shell.ui_pass_for_test(100, &mut host);
+    shell.ui_pass_for_test(116, &mut host);
+    let c = &shell.ui.editor_chrome;
+    let bar = c.bar_rect.expect("bar");
+    let inspector = c.inspector_rect.expect("inspector");
+    let tools = c.tool_rect(Tool::Select).expect("tool rail");
+    let e = shell.editor().unwrap();
+    let vp = glam::Vec2::new(1440.0, 900.0);
+    for &(x, y) in minimal_house().floors[0].nodes.values() {
+        let p = e.plan.floor_to_screen(glam::Vec2::new(x, y), vp);
+        assert!(p.x > tools.max.x, "{p} left of the tool rail");
+        assert!(p.x < inspector.min.x, "{p} under the inspector");
+        assert!(p.y > bar.max.y && p.y < 900.0, "{p} outside the stage");
+    }
+}

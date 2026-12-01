@@ -3663,6 +3663,15 @@ fn build_ui(
             ui.egui_free_rect = Some(stage);
             crate::editor::chrome::tool_rail(root.ctx(), &mut ui.editor_chrome, &ui.i18n, e, stage);
             crate::editor::chrome::keys_hint(root.ctx(), &ui.i18n, stage);
+            if e.needs_fit {
+                // free stage: right of the tool rail, left of the inspector
+                let free = egui::Rect::from_min_max(
+                    egui::pos2(stage.min.x + 80.0, stage.min.y + 16.0),
+                    egui::pos2(stage.max.x - 16.0, stage.max.y - 32.0),
+                );
+                e.fit_to_stage(house, free, Vec2::new(vp.x, vp.y));
+            }
+            let plan_clip = stage;
             ui.import_request |= clicks.import;
             if clicks.undo || clicks.redo {
                 ui.editor_undo = Some(clicks.redo);
@@ -3718,7 +3727,7 @@ fn build_ui(
             e.show_triggers(root.ctx(), &ui.i18n, house, app.entities().map(|(_, l)| l));
             e.show_picker(root.ctx(), &ui.i18n, app.entities(), app.entities_refused());
             if e.view == EditorView::Plan {
-                e.draw_plan(root, house, Vec2::new(vp.x, vp.y), background);
+                e.draw_plan(root, house, Vec2::new(vp.x, vp.y), background, plan_clip);
             }
             // In the editor, settings opened from the editor bar stay a modal window
             if ui.settings.open {

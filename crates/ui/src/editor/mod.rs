@@ -102,6 +102,8 @@ pub struct Editor {
     /// The house has edits that are not saved yet.
     pub dirty: bool,
     pub scope: EditorScope,
+    /// The plan still has to be fitted into the free stage (the first frame knows it).
+    pub needs_fit: bool,
 }
 
 /// The name prompt for a detected room.
@@ -165,7 +167,21 @@ impl Editor {
             picker: None,
             dirty: false,
             scope: EditorScope::Full,
+            needs_fit: true,
         }
+    }
+
+    /// Fits the edited floor into `stage` (logical px) of a `viewport`-sized screen: the
+    /// floor's middle lands in the stage's middle.
+    pub fn fit_to_stage(&mut self, house: &House, stage: egui::Rect, viewport: Vec2) {
+        self.needs_fit = false;
+        let Some(b) = floor_bounds(house, self.floor) else {
+            return;
+        };
+        let size = Vec2::new(stage.width(), stage.height()).max(Vec2::splat(100.0));
+        self.plan.fit(b, size);
+        let mid = Vec2::new(stage.center().x, stage.center().y) - viewport / 2.0;
+        self.plan.center -= Vec2::new(mid.x, -mid.y) * self.plan.m_per_px;
     }
 
     /// Snapping options for the current zoom.
@@ -637,9 +653,20 @@ impl Editor {
     /// Draws the plan overlay: grid, door and window symbols, nodes, the selection and the
     /// last error. `background` is the scene's clear colour (linear RGBA); openings are cut
     /// out of the walls with it.
-    pub fn draw_plan(&self, ui: &egui::Ui, house: &House, viewport: Vec2, background: [f32; 4]) {
+    pub fn draw_plan(
+        &self,
+        ui: &egui::Ui,
+        house: &House,
+        viewport: Vec2,
+        background: [f32; 4],
+        stage: egui::Rect,
+    ) {
         let tk = crate::ds::tokens(ui.ctx());
-        let painter = ui.ctx().layer_painter(egui::LayerId::background());
+        // the overlay stays on the stage, never over the header or the context bar
+        let painter = ui
+            .ctx()
+            .layer_painter(egui::LayerId::background())
+            .with_clip_rect(stage);
         let to_pos = |p: Vec2| {
             let s = self.plan.floor_to_screen(p, viewport);
             egui::pos2(s.x, s.y)
@@ -767,6 +794,8 @@ impl Editor {
                     && let Some(op) = wall.openings.iter().find(|x| &x.id == o)
                     && let Some(seg) = along(wall, op.offset, op.offset + op.width)
                 {
+                    // a halo in the background colour: the accent shows on dark walls too
+                    painter.line_segment(seg, egui::Stroke::new(9.0, tk.bg));
                     painter.line_segment(seg, egui::Stroke::new(5.0, accent));
                 }
             }
@@ -774,10 +803,9 @@ impl Editor {
                 if let Some(w) = f.walls.iter().find(|x| &x.id == w)
                     && let (Some(&a), Some(&b)) = (f.nodes.get(&w.from), f.nodes.get(&w.to))
                 {
-                    painter.line_segment(
-                        [to_pos(Vec2::from(a)), to_pos(Vec2::from(b))],
-                        egui::Stroke::new(3.0, accent),
-                    );
+                    let seg = [to_pos(Vec2::from(a)), to_pos(Vec2::from(b))];
+                    painter.line_segment(seg, egui::Stroke::new(7.0, tk.bg));
+                    painter.line_segment(seg, egui::Stroke::new(3.0, accent));
                 }
             }
             _ => {}

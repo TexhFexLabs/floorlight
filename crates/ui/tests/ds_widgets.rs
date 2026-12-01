@@ -344,3 +344,41 @@ fn popover_flips_above_when_no_room_below() {
     assert!(r.max.y <= anchor.min.y, "{r:?} over {anchor:?}");
     assert!(r.min.y >= 0.0);
 }
+
+/// The number field is one 34-px box (44 at Touch), and a drag changes its value.
+#[test]
+fn number_field_has_input_height_and_drags() {
+    use floorlight_ui::ds::widgets::NumberField;
+    for (density, h) in [(Density::Mouse, 34.0), (Density::Touch, 44.0)] {
+        let mut r = Rig::new(density);
+        let mut v = 1.0_f32;
+        let mut rect = Rect::NOTHING;
+        r.frame(|ui| rect = NumberField::new(&mut v).suffix(" m").show(ui).rect);
+        assert!((rect.height() - h).abs() < 0.5, "{density:?}: {rect:?}");
+        assert!(rect.width() >= 100.0, "{rect:?}");
+    }
+    let mut r = Rig::new(Density::Mouse);
+    let mut v = 1.0_f32;
+    let mut rect = Rect::NOTHING;
+    r.frame(|ui| rect = NumberField::new(&mut v).show(ui).rect);
+    let c = rect.center();
+    r.events.push(Event::PointerMoved(c));
+    r.frame(|ui| {
+        NumberField::new(&mut v).show(ui);
+    });
+    r.press(c, true);
+    r.frame(|ui| {
+        NumberField::new(&mut v).show(ui);
+    });
+    for dx in [10.0, 20.0, 30.0] {
+        r.events.push(Event::PointerMoved(pos2(c.x + dx, c.y)));
+        r.frame(|ui| {
+            NumberField::new(&mut v).show(ui);
+        });
+    }
+    r.press(pos2(c.x + 30.0, c.y), false);
+    r.frame(|ui| {
+        NumberField::new(&mut v).show(ui);
+    });
+    assert!(v > 1.1, "a drag to the right raises the value: {v}");
+}
