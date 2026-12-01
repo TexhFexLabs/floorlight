@@ -228,6 +228,51 @@ mod tests {
         }
     }
 
+    /// `over` (with alpha) composited on the opaque `base`, as the screen shows it.
+    fn over(base: Color32, over: Color32) -> Color32 {
+        let [r, g, b, a] = crate::ds::color::linear(over);
+        let [br, bg, bb, _] = crate::ds::color::linear(base);
+        crate::ds::color::from_linear([
+            br + (r - br) * a,
+            bg + (g - bg) * a,
+            bb + (b - bb) * a,
+            1.0,
+        ])
+    }
+
+    /// The theme audit (P8.8.4, design spec §4.1): every text tone on every surface it
+    /// sits on, status text on its pill, the accent's label, in all six themes.
+    #[test]
+    fn contrast_all_themes_all_surfaces() {
+        let mut misses = Vec::new();
+        for p in &builtin_palettes() {
+            let t = Tokens::from_palette(p, Density::Mouse, MotionMode::Subtle);
+            let n = &p.name;
+            let mut need = |what: &str, fg: Color32, bg: Color32, min: f32| {
+                let c = contrast(fg, bg);
+                if c < min {
+                    misses.push(format!("{n}: {what} {c:.2} < {min}"));
+                }
+            };
+            for (sname, surf) in [("panel", t.panel), ("card", t.card), ("surface", t.surface)] {
+                need(&format!("text on {sname}"), t.text, surf, 7.0);
+                need(&format!("dim on {sname}"), t.dim, surf, 4.5);
+                need(&format!("faint on {sname}"), t.faint, surf, 3.0);
+                for (st, c) in [
+                    ("ok", t.ok),
+                    ("warn", t.warn),
+                    ("alert", t.alert),
+                    ("info", t.info),
+                ] {
+                    let pill = over(surf, t.pill(c).fill);
+                    need(&format!("{st} on its pill on {sname}"), c, pill, 3.0);
+                }
+            }
+            need("on_accent on accent", t.on_accent, t.accent, 4.5);
+        }
+        assert!(misses.is_empty(), "{misses:#?}");
+    }
+
     #[test]
     fn pill_colors_are_12_and_35_percent() {
         let t = Tokens::fallback();

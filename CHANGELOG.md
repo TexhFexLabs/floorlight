@@ -223,6 +223,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ease-in-out (a cut when Reduced); Expressive adds the staggered list entry (30 ms per
   row, at most 8) and three warning glow pulses on warn/alert callouts. Every animation
   settles to 0 frames (P8.8.3).
+- Theme audit: a test checks text, dim and faint on panel, card and surface, status
+  text on its pill and the accent's label in all six themes; `dim` and `faint` are now
+  nudged to their contrast minimum on cards and surfaces too (four themes had `faint` at
+  2.8–2.9:1 on cards) (P8.8.4).
 
 ### Added
 

@@ -75,9 +75,9 @@ pub const OPTIONAL_KEYS: [&str; 9] = [
     "glow",
 ];
 
-/// Minimum contrast of `dim` on `panel` and `card` (ADR 0041, design spec §4.1).
+/// Minimum contrast of `dim` on `panel`, `card` and `surface` (ADR 0041, design spec §4.1).
 pub const DIM_CONTRAST: f32 = 4.5;
-/// Minimum contrast of `faint` on `panel`.
+/// Minimum contrast of `faint` on `panel`, `card` and `surface`.
 pub const FAINT_CONTRAST: f32 = 3.0;
 
 /// One sRGB channel (0–255) → linear.
@@ -193,8 +193,10 @@ impl ThemePalette {
         if !given("glow") {
             self.glow = rgb(if d { 0xffd59a } else { 0xffb54d });
         }
-        self.dim = nudge(self.dim, self.text, &[self.panel, self.card], DIM_CONTRAST);
-        self.faint = nudge(self.faint, self.text, &[self.panel], FAINT_CONTRAST);
+        // text sits on panels, cards and surfaces alike (the theme audit, P8.8.4)
+        let on = [self.panel, self.card, self.surface];
+        self.dim = nudge(self.dim, self.text, &on, DIM_CONTRAST);
+        self.faint = nudge(self.faint, self.text, &on, FAINT_CONTRAST);
     }
 
     /// The palette with every optional colour derived from the core colours (tests and
@@ -262,6 +264,33 @@ mod tests {
         }
     }
 
+    /// A given `faint` that passes on `panel` is still nudged until it passes on `card`
+    /// and `surface` too (the theme audit, P8.8.4; Papier's values).
+    #[test]
+    fn given_faint_is_nudged_for_every_surface() {
+        let mut p = ThemePalette {
+            dark: false,
+            background: rgb(0xefefeb),
+            text: rgb(0x141416),
+            panel: rgb(0xffffff),
+            accent: rgb(0x141416),
+            surface: rgb(0xf8f8f5),
+            card: rgb(0xf4f4f0),
+            dim: rgb(0x5c5d65),
+            faint: rgb(0x97989f),
+            ..Default::default()
+        };
+        p.derive_missing(|k| matches!(k, "surface" | "card" | "dim" | "faint"));
+        for on in [p.panel, p.card, p.surface] {
+            assert!(
+                contrast(p.faint, on) >= FAINT_CONTRAST,
+                "{}",
+                contrast(p.faint, on)
+            );
+            assert!(contrast(p.dim, on) >= DIM_CONTRAST);
+        }
+    }
+
     #[test]
     fn derived_colours_meet_contrast() {
         let p = ThemePalette {
@@ -275,7 +304,10 @@ mod tests {
         .derived();
         assert!(contrast(p.dim, p.panel) >= DIM_CONTRAST);
         assert!(contrast(p.dim, p.card) >= DIM_CONTRAST);
-        assert!(contrast(p.faint, p.panel) >= FAINT_CONTRAST);
+        for on in [p.panel, p.card, p.surface] {
+            assert!(contrast(p.faint, on) >= FAINT_CONTRAST);
+            assert!(contrast(p.dim, on) >= DIM_CONTRAST);
+        }
         assert_eq!(p.on_accent, p.background, "dark text on the light accent");
     }
 }

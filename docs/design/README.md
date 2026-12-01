@@ -102,8 +102,10 @@ Colour mixing uses **OKLab** (`ds::color::mix_oklab`). It matches the mockup's `
 
 **Contrast rules (tested over all six themes)** [C]:
 - `text` ≥ 7:1 on `panel`
-- `dim` ≥ 4.5:1 on `panel` and `card`
-- `faint` ≥ 3:1 on `panel`, and only for non-essential text (hints, axis labels)
+- `dim` ≥ 4.5:1 on `panel`, `card` and `surface`
+- `faint` ≥ 3:1 on `panel`, `card` and `surface`, and only for non-essential text (hints, axis labels)
+- status text ≥ 3:1 on its own pill (12 % fill) on every surface; `on_accent` ≥ 4.5:1 on `accent`
+- Theme audit (P8.8.4): the given `faint` of Obsidian, Papier, Graphit Lime and Ember was 2.8–2.9:1 on `card`; `dim` and `faint` are now nudged against all three surfaces
 
 The mockup's Obsidian `faint` (#5f5f68 on #111113, ≈ 2.9:1) is nudged up until it passes.
 
