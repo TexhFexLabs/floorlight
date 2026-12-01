@@ -86,6 +86,9 @@ impl OverlayWidget for ClimateBadge {
     fn anchor_at(&self, eye: Vec3) -> Vec3 {
         self.corners.back_corner(eye)
     }
+    fn wall_line(&self, eye: Vec3) -> Option<(Vec3, Vec3)> {
+        self.corners.wall_line(eye)
+    }
     fn priority(&self) -> u8 {
         CLIMATE_BADGE_PRIORITY
     }
@@ -114,7 +117,13 @@ impl OverlayWidget for ClimateBadge {
         let mut values = Vec::new();
         self.values(&mut values, ctx.replica, ctx.i18n.lang());
         let t = crate::ds::tokens(ui.ctx());
-        super::room::paint_tag(ui, &self.room, &values, important.then_some(t.warn));
+        super::room::paint_tag(
+            ui,
+            &self.room,
+            &values,
+            important.then_some(t.warn),
+            ctx.angle,
+        );
     }
     fn floor(&self) -> usize {
         self.floor

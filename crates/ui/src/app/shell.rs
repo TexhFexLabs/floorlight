@@ -1182,6 +1182,9 @@ impl Shell {
         // presence is drawn with the overlays only (review M2)
         self.state.set_presence_drawn(show_overlays);
         if show_overlays {
+            // room tags lie along their back wall unless the walls are low (U38)
+            self.overlays
+                .set_walls_low(self.ui.wall_mode == floorlight_render::views::WallMode::AllLow);
             self.overlays.update(
                 &self.state.camera,
                 viewport,
@@ -3177,6 +3180,7 @@ fn build_ui(
                 enabled: connection == ConnectionState::Connected,
                 alpha: 1.0,
                 anchor: egui::Pos2::ZERO,
+                angle: 0.0,
                 mirrored: false,
                 selected: ui.panel.as_ref().map(|p| &p.object),
                 memory: overlay_memory,

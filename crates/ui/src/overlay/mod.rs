@@ -45,6 +45,9 @@ pub const OVERLAY_MAX_DIST_M: f32 = 50.0;
 /// Media cards float this far above their object.
 pub const MEDIA_CARD_LIFT_M: f32 = 0.2;
 
+/// Text along a wall steeper than this on screen stands upright instead (radians, 65°).
+pub const MAX_WALL_TEXT_ANGLE: f32 = 1.13;
+
 /// Stable per house: the index in the [`OverlaySet`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct OverlayId(pub u32);
@@ -117,6 +120,8 @@ pub struct OverlayCtx<'a> {
     pub alpha: f32,
     /// The projected anchor (a callout's leader starts here).
     pub anchor: egui::Pos2,
+    /// The screen angle the overlay lies at (radians; the room tag along its wall, U38).
+    pub angle: f32,
     /// The callout sits on the mirrored side of its anchor.
     pub mirrored: bool,
     /// The object of the open detail panel (its lamp gets the accent ring).
@@ -183,6 +188,12 @@ pub trait OverlayWidget: Send + Sync {
     fn anchor_at(&self, _eye: Vec3) -> Vec3 {
         self.anchor()
     }
+    /// A line in the world to lie along (the room tag on its back wall, U38): the overlay
+    /// is drawn at its middle, turned to its screen angle. `None`: upright at
+    /// [`OverlayWidget::anchor_at`]. Must not allocate.
+    fn wall_line(&self, _eye: Vec3) -> Option<(Vec3, Vec3)> {
+        None
+    }
     /// The house object this overlay belongs to, if any: its open panel brings a faded
     /// overlay back to full strength (ADR 0044).
     fn object(&self) -> Option<&ObjectId> {
@@ -222,6 +233,11 @@ pub struct OverlaySet {
     slabs: Slabs,
     /// Per widget: under a higher floor's slab in the last update.
     hidden: Vec<bool>,
+    /// Per widget: the screen angle it lies at (0 = upright; U38).
+    angles: Vec<f32>,
+    /// The walls are low (all low, or the exploded view): room tags stand upright in
+    /// their corner instead of lying along a wall.
+    walls_low: bool,
     cands: Vec<Candidate>,
     layout: OverlayLayout,
     lamps: Vec<lamps::LampMarker>,
@@ -404,6 +420,8 @@ impl OverlaySet {
             visuals: Vec::with_capacity(house.floors.len()),
             slabs: Slabs::from_house(house),
             hidden: vec![false; n],
+            angles: vec![0.0; n],
+            walls_low: false,
             cands: Vec::with_capacity(n),
             layout: OverlayLayout::new(),
         }
@@ -483,13 +501,36 @@ impl OverlaySet {
         floor_states_into(&self.floors, fv, &mut self.visuals);
         self.cands.clear();
         self.hidden.fill(false);
+        self.angles.fill(0.0);
         for (i, w) in self.widgets.iter().enumerate() {
             let w = w.as_ref();
             if !Self::selected(w, &view) {
                 continue;
             }
             let lift = self.visuals.get(w.floor()).map_or(0.0, |v| v.z_offset);
-            let anchor = w.anchor_at(eye) + Vec3::Z * lift;
+            let mut anchor = w.anchor_at(eye) + Vec3::Z * lift;
+            // along the back wall when it stands and reads well (U38)
+            if !self.walls_low
+                && !view.exploded
+                && let Some((a, b)) = w.wall_line(eye)
+            {
+                let (a, b) = (a + Vec3::Z * lift, b + Vec3::Z * lift);
+                let project = |p| crate::app::state::project(view_proj, p, viewport);
+                if let (Some(pa), Some(pb)) = (project(a), project(b)) {
+                    let d = pb - pa;
+                    let mut ang = d.y.atan2(d.x);
+                    if ang > std::f32::consts::FRAC_PI_2 {
+                        ang -= std::f32::consts::PI;
+                    } else if ang < -std::f32::consts::FRAC_PI_2 {
+                        ang += std::f32::consts::PI;
+                    }
+                    // a wall seen almost end-on would set the text on its side
+                    if ang.abs() <= MAX_WALL_TEXT_ANGLE && d.length() > 40.0 {
+                        anchor = (a + b) * 0.5;
+                        self.angles[i] = ang;
+                    }
+                }
+            }
             let dist = anchor.distance(eye);
             if dist.is_nan() || dist >= view.max_dist {
                 continue;
@@ -583,6 +624,16 @@ impl OverlaySet {
         self.layout.placed()
     }
 
+    /// The screen angle overlay `id` lies at (radians, 0 = upright).
+    pub fn angle(&self, id: OverlayId) -> f32 {
+        self.angles.get(id.0 as usize).copied().unwrap_or(0.0)
+    }
+
+    /// Room tags stand upright in their corner while the walls are low (U38).
+    pub fn set_walls_low(&mut self, low: bool) {
+        self.walls_low = low;
+    }
+
     /// Whether the overlay was under a higher floor's slab in the last update.
     pub fn is_hidden(&self, id: OverlayId) -> bool {
         self.hidden.get(id.0 as usize).copied().unwrap_or(false)
@@ -637,6 +688,7 @@ pub fn draw_overlays(ctx: &egui::Context, set: &OverlaySet, octx: &mut OverlayCt
         let selected = w.object().is_some_and(|o| octx.selected == Some(o));
         let (fade, scale) = emphasis(set.is_hidden(p.id), hovered, selected);
         octx.id = p.id;
+        octx.angle = set.angle(p.id);
         octx.alpha = p.alpha * fade;
         octx.anchor = egui::pos2(p.anchor.x, p.anchor.y);
         octx.mirrored = p.mirrored;
@@ -763,6 +815,7 @@ mod tests {
                     enabled: true,
                     alpha: 1.0,
                     anchor: egui::Pos2::ZERO,
+                    angle: 0.0,
                     mirrored: false,
                     selected: None,
                     memory: &mut memory,
@@ -864,6 +917,47 @@ mod tests {
         assert!(hidden(None, false), "all floors");
         assert!(hidden(None, true), "exploded");
         assert!(!hidden(Some(0), false), "ground floor only");
+    }
+
+    /// U38: a room tag is drawn along its back wall: the overlay set keeps the wall's
+    /// screen angle (readable, within ±90°); with the walls low it stands upright in the
+    /// corner (angle 0).
+    #[test]
+    fn wall_tag_angle_follows_the_wall() {
+        let house = house();
+        let f = &house.floors[0];
+        let pts: Vec<glam::Vec2> = f.rooms[0]
+            .boundary
+            .iter()
+            .map(|n| glam::Vec2::from(f.nodes[n]))
+            .collect();
+        let tag = room::RoomLabel {
+            corners: room::RoomCorners::new(&pts, room::TAG_LIFT_M).unwrap(),
+            floor: 0,
+            name: "Living".into(),
+        };
+        let mut set = OverlaySet::with_widgets(&house, vec![Box::new(tag)]);
+        let mut camera = OrbitCamera::framing(crate::app::state::house_bounds(&house).unwrap());
+        camera.distance = 8.0;
+        let replica = Replica::new();
+        let view = OverlayView {
+            replica: &replica,
+            density: MarkerDensity::All,
+            active_floor: None,
+            exploded: false,
+            max_dist: OVERLAY_MAX_DIST_M,
+            label_dist: 50.0,
+        };
+        set.update(&camera, Vec2::new(800.0, 600.0), view);
+        let a = set.angle(OverlayId(0));
+        assert!(a.abs() > 0.05, "tilted along the wall: {a}");
+        assert!(
+            a.abs() <= std::f32::consts::FRAC_PI_2 + 1e-4,
+            "readable: {a}"
+        );
+        set.set_walls_low(true);
+        set.update(&camera, Vec2::new(800.0, 600.0), view);
+        assert_eq!(set.angle(OverlayId(0)), 0.0, "upright in the corner");
     }
 
     #[test]

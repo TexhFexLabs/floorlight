@@ -262,8 +262,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of a flat tint (the owner's choice A1 after a first halftone version). A mini
   scale under the title's status line (mono min/max, a 4 px ramp, one dot per room with a
   value) replaces the legend box; hovering a dot outlines its room (P8.9.5, U27, U36).
-- Room tags: one upright plan tag per room in its back corner as seen from the camera,
-  a thin line, the name and the values in mono with faint units (owner's choice B6, U37).
+- Room tags: one tag per room with the name and the values in mono with faint units. It
+  lies along the inside of the back wall as seen from the camera, turned to the wall
+  (U38); with the walls low or a wall seen end-on it stands upright in the back corner
+  after a thin line (owner's choice B6, U37).
 - Occupied rooms and presence markers follow the lifted floors in "All" (P8.9.5 follow-up
   of P8.9.3).
 - Quality Ultra (ADR 0045): High plus supersampling (1.5×, 1.25× on HiDPI, capped at 4096

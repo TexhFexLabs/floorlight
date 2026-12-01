@@ -17,6 +17,12 @@ pub const ROOM_LABEL_PRIORITY: u8 = 10;
 pub const TAG_LIFT_M: f32 = 1.1;
 /// It sits this far inside the corner (less in small rooms).
 pub const TAG_INSET_M: f32 = 0.45;
+/// Along the back wall (U38) the text sits this high above the floor…
+pub const WALL_TEXT_LIFT_M: f32 = 1.3;
+/// …this far in front of the wall's centre line (on its inside face)…
+pub const WALL_TEXT_INSET_M: f32 = 0.12;
+/// …on a wall at least this long.
+pub const WALL_TEXT_MIN_LEN_M: f32 = 0.8;
 
 /// A room's corners at its tag height, for the back corner as seen from the eye.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,6 +62,39 @@ impl RoomCorners {
         p.extend(self.z)
     }
 
+    /// The line on the inside of the room's back wall as seen from `eye`, at
+    /// [`WALL_TEXT_LIFT_M`]: the wall whose inside faces the eye most, of those at least
+    /// [`WALL_TEXT_MIN_LEN_M`] long (U38). Allocation-free.
+    pub fn wall_line(&self, eye: Vec3) -> Option<(Vec3, Vec3)> {
+        let e = eye.truncate();
+        let z = self.z - TAG_LIFT_M + WALL_TEXT_LIFT_M;
+        let n = self.pts.len();
+        let mut best: Option<(f32, Vec2, Vec2, Vec2)> = None;
+        for i in 0..n {
+            let (a, b) = (self.pts[i], self.pts[(i + 1) % n]);
+            let d = b - a;
+            let len = d.length();
+            if len < WALL_TEXT_MIN_LEN_M {
+                continue;
+            }
+            let mid = (a + b) * 0.5;
+            let mut out = d.perp() / len;
+            if out.dot(mid - self.centroid) < 0.0 {
+                out = -out;
+            }
+            // the inside faces the eye when the outward normal points away from it
+            let score = -out.dot((e - mid).normalize_or_zero());
+            if best.is_none_or(|(s, ..)| score > s) {
+                best = Some((score, a, b, out));
+            }
+        }
+        let (_, a, b, out) = best?;
+        let along = (b - a).normalize();
+        let trim = 0.15;
+        let p = |q: Vec2| (q - out * WALL_TEXT_INSET_M).extend(z);
+        Some((p(a + along * trim), p(b - along * trim)))
+    }
+
     /// The tag's resting place before the camera is known: the centroid.
     pub fn centre(&self) -> Vec3 {
         self.centroid.extend(self.z)
@@ -76,6 +115,9 @@ impl OverlayWidget for RoomLabel {
     fn anchor_at(&self, eye: Vec3) -> Vec3 {
         self.corners.back_corner(eye)
     }
+    fn wall_line(&self, eye: Vec3) -> Option<(Vec3, Vec3)> {
+        self.corners.wall_line(eye)
+    }
     fn priority(&self) -> u8 {
         ROOM_LABEL_PRIORITY
     }
@@ -85,8 +127,8 @@ impl OverlayWidget for RoomLabel {
     fn size_hint(&self) -> egui::Vec2 {
         egui::vec2(label_width(&self.name) + 10.0, 18.0)
     }
-    fn ui(&self, ui: &mut egui::Ui, _: &mut OverlayCtx<'_>) {
-        paint_tag(ui, &self.name, &[], None);
+    fn ui(&self, ui: &mut egui::Ui, ctx: &mut OverlayCtx<'_>) {
+        paint_tag(ui, &self.name, &[], None, ctx.angle);
     }
     fn floor(&self) -> usize {
         self.floor
@@ -113,10 +155,18 @@ pub fn split_unit(v: &str) -> (&str, &str) {
     }
 }
 
-/// Paints the room tag left-aligned in the overlay's rect: a thin line, the eyebrow name
-/// and, with `values`, one mono line of number + faint unit pairs two spaces apart, each
-/// with a halo in `bg`. `warn` colours the numbers (a high CO₂ level).
-pub fn paint_tag(ui: &mut egui::Ui, name: &str, values: &[String], warn: Option<egui::Color32>) {
+/// Paints the room tag in the overlay's rect: the eyebrow name and, with `values`, one
+/// mono line of number + faint unit pairs two spaces apart, each with a halo in `bg`.
+/// Upright (`angle` 0) it is left-aligned after a thin line (B6); tilted it is centred and
+/// turned by `angle` (radians) to lie along the back wall (U38). `warn` colours the
+/// numbers (a high CO₂ level).
+pub fn paint_tag(
+    ui: &mut egui::Ui,
+    name: &str,
+    values: &[String],
+    warn: Option<egui::Color32>,
+    angle: f32,
+) {
     use crate::ds::text::{Weight, font};
     let t = crate::ds::tokens(ui.ctx());
     let area = ui.max_rect();
@@ -139,18 +189,53 @@ pub fn paint_tag(ui: &mut egui::Ui, name: &str, values: &[String], warn: Option<
         }
         painter.layout_job(job)
     });
-    let h = name_g.size().y + values_g.as_ref().map_or(0.0, |g| g.size().y + 3.0);
-    let top = area.center().y - h * 0.5;
-    let x = area.min.x + 2.0;
-    painter.line_segment(
-        [egui::pos2(x, top), egui::pos2(x, top + h)],
-        egui::Stroke::new(1.0, t.text.gamma_multiply(0.4)),
-    );
-    let tx = x + 8.0;
-    super::callout::halo_text(&painter, egui::pos2(tx, top), &name_g, t.bg, t.text);
-    if let Some(g) = values_g {
-        let y = top + name_g.size().y + 3.0;
-        super::callout::halo_text_keep(&painter, egui::pos2(tx, y), &g, t.bg);
+    let gap = 3.0;
+    let h = name_g.size().y + values_g.as_ref().map_or(0.0, |g| g.size().y + gap);
+    if angle == 0.0 {
+        let top = area.center().y - h * 0.5;
+        let x = area.min.x + 2.0;
+        painter.line_segment(
+            [egui::pos2(x, top), egui::pos2(x, top + h)],
+            egui::Stroke::new(1.0, t.text.gamma_multiply(0.4)),
+        );
+        let tx = x + 8.0;
+        super::callout::halo_text(&painter, egui::pos2(tx, top), &name_g, t.bg, t.text);
+        if let Some(g) = values_g {
+            let y = top + name_g.size().y + gap;
+            super::callout::halo_text_keep(&painter, egui::pos2(tx, y), &g, t.bg);
+        }
+    } else {
+        // centred lines in a local frame, turned about the rect's centre
+        let c = area.center();
+        let rot = egui::emath::Rot2::from_angle(angle);
+        let place = |g: &std::sync::Arc<egui::Galley>, y: f32| {
+            c + rot * egui::vec2(-g.size().x * 0.5, y - h * 0.5)
+        };
+        let halo = t.bg.gamma_multiply(0.35);
+        let draw = |g: &std::sync::Arc<egui::Galley>, y: f32, colour: Option<egui::Color32>| {
+            let pos = place(g, y);
+            for d in [
+                egui::vec2(-1.5, 0.0),
+                egui::vec2(1.5, 0.0),
+                egui::vec2(0.0, -1.5),
+                egui::vec2(0.0, 1.5),
+            ] {
+                painter.add(
+                    egui::epaint::TextShape::new(pos + d, g.clone(), halo)
+                        .with_override_text_color(halo)
+                        .with_angle(angle),
+                );
+            }
+            let mut shape = egui::epaint::TextShape::new(pos, g.clone(), t.text).with_angle(angle);
+            if let Some(c) = colour {
+                shape = shape.with_override_text_color(c);
+            }
+            painter.add(shape);
+        };
+        draw(&name_g, 0.0, Some(t.text));
+        if let Some(g) = &values_g {
+            draw(g, name_g.size().y + gap, None);
+        }
     }
     ui.advance_cursor_after_rect(area);
 }
@@ -184,6 +269,30 @@ mod tests {
         assert!(b.x > 0.0 && b.x < 0.6 && b.y > 0.0 && b.y < 0.6, "{b:?}");
         // fewer than three corners: no tag corner
         assert!(RoomCorners::new(&[Vec2::ZERO, Vec2::X], 0.0).is_none());
+    }
+
+    /// U38: the text lies on the inside of the wall farthest from the eye that the eye
+    /// looks at from inside the room, 1.3 m up; none when the walls are low.
+    #[test]
+    fn wall_line_picks_the_back_wall() {
+        let c = square();
+        // the eye west of the room looks east: the east wall (x = 4) is the back wall
+        let (a, b) = c
+            .wall_line(Vec3::new(-10.0, 2.0, 8.0))
+            .expect("a back wall");
+        for p in [a, b] {
+            assert!((p.x - (4.0 - WALL_TEXT_INSET_M)).abs() < 1e-4, "{p:?}");
+            assert!(
+                (p.z - (1.0 - TAG_LIFT_M + WALL_TEXT_LIFT_M)).abs() < 1e-4,
+                "{p:?}"
+            );
+        }
+        assert!((a.y - b.y).abs() > 1.0, "along the wall");
+        // from the south: the north wall (y = 4)
+        let (a, _) = c.wall_line(Vec3::new(2.0, -10.0, 8.0)).unwrap();
+        assert!((a.y - (4.0 - WALL_TEXT_INSET_M)).abs() < 1e-4, "{a:?}");
+        // straight above: no wall faces away clearly enough, but one is still chosen
+        assert!(c.wall_line(Vec3::new(2.0, 2.0, 30.0)).is_some());
     }
 
     #[test]
