@@ -235,7 +235,8 @@ fn station_panel_shows_kpi_tiles_in_the_panel_frame() {
             walk(&c.shape, &mut texts);
         }
     }
-    for want in ["Station", "WIND", "3.5", "m/s", "TEMPERATURE", "12.3", "°C"] {
+    // KPI labels are plain text since preview 6 (the mockup), no longer caps eyebrows
+    for want in ["Station", "Wind", "3.5", "m/s", "Temperature", "12.3", "°C"] {
         assert!(texts.iter().any(|x| x == want), "{want}: {texts:?}");
     }
 }
