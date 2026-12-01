@@ -37,3 +37,12 @@ Sources: `Bench (ZimaBoard)` runs [46643725408](https://github.com/TexhFexLabs/f
 | C | Keep everything and raise the ZimaBoard budgets (owner decision only) | E 2/10 | A 1/10 |
 
 Pi 4 / Pi 5: unverified (no hardware); both start at Low under Auto (no blur).
+
+## After preview 5 (2026-12-01)
+
+The owner chose option A (no quality loss on good systems; weak systems may be tuned). Done:
+
+- The blur runs only under the glass on screen and only when the scene or the glass changed; its passes are scissored to the glass rects. The bench now blurs under the 3D view's chrome glass on every scene frame (bottom bar, tool column, five callouts), as the app does.
+- Experiments on the board (`FLOORLIGHT_BENCH_TWEAK`, High, orbit p95): as built 19.62 ms, without blur 16.38, with a 1024² shadow map 15.12, both 13.88, without MSAA 16.12. The 2048² shadow map is the largest single cost (≈ 4.5 ms); the scissored blur still costs ≈ 3 ms (fixed per pass).
+- ADR 0049 (owner): under Auto, High on low-power Intel iGPUs uses the 1024² shadow map. Measured with it: **orbit p95 14.88 ms ✓, tap → visible 17.88 ms ✓, HA → visible 18.88 ms ✓** (run [46662398408](https://github.com/TexhFexLabs/floorlight/actions/runs/46662398408), tweak `shadow1024` = what Auto now does). The Mac and other adapters keep 2048².
+- Still open: `ui-anim` 12.6–12.9 ms p95 against 8.3 ms (blit + egui, not the blur: 10.1 ms without it). Fixed before P8.14.2 (owner).

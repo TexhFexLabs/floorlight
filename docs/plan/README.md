@@ -290,7 +290,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.8.4 | Theme audit | S |  |
 | ☑ | P8.8.5 | Strings, docs, screenshots | S |  |
 | ☑ | P8.8.6 | Performance verification | S | 🧪 |
-| ☐ | P8.8.7 | Preview 5 | S | 👁 |
+| ☑ | P8.8.7 | Preview 5 | S | 👁 |
 | ☐ | P8.9.1 | Wall end caps and clean wall lines | M | 👤 |
 | ☐ | P8.9.2 | Earlier cutaway (≈ 140–160°) | S |  |
 | ☐ | P8.9.3 | Lifted floors and faded hidden markers in "All" | M |  |
@@ -311,7 +311,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☐ | P8.13.3 | Web client under ingress | M |  |
 | ☐ | P8.13.4 | Add-on image, repo `floorlight-ha` and docs | M | 👤 |
 | ☐ | P8.14.1 | Strings and docs of the additions | S |  |
-| ☐ | P8.14.2 | Performance of the additions | S | 🧪 |
+| ☐ | P8.14.2 | Performance of the additions (incl. the `ui-anim` fix from preview 5: ZimaBoard ≤ 8.3 ms) | S | 🧪 |
 | ☐ | P8.14.3 | Preview 6: final | S | 👁 |
 | ☐ | P8.R.1 | Phase 8 review | M |  |
 | ☐ | P8.R.2 | PR, CI, merge | S |  |

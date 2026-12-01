@@ -54,3 +54,4 @@ Markers: **[U]** Owner · **[C]** Claude (lead dev, open to objection) · **[P]*
 | 0046 | [Object shape kit and catalogue](0046-object-shape-kit.md) | Owner (shapes in code, style, catalogue, neutral names); Claude (mechanism, schema) | Accepted; extends 0013 |
 | 0047 | [Media bar and quick access bar](0047-media-bar-and-quick-access.md) | Owner (pills, seconds tick, quick list scope); Claude (rules, storage) | Accepted; extends 0022 and 0033 |
 | 0048 | [Home Assistant add-on with ingress](0048-home-assistant-add-on.md) | Owner (add-on in 1.0, roles, settings, repo); Claude (mechanism, trust) | Accepted; extends 0030 and 0033 |
+| 0049 | [Auto quality on low-power iGPUs](0049-auto-quality-on-low-power-igpus.md) | Owner (no loss on good systems, 1024² shadows on weak iGPUs); Claude (measurements, detection) | Accepted; supersedes the shadow line of 0019 for low-power iGPUs |

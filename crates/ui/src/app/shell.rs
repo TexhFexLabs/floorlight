@@ -896,8 +896,13 @@ impl Shell {
         }
         if let Some(level) = self.quality_step.take() {
             tracing::info!(quality = level.as_str(), "quality");
-            g.renderer
-                .set_quality(&g.gpu, floorlight_render::QualitySettings::of(level));
+            // Auto tunes its levels to the adapter (ADR 0049); a hand-picked level does not
+            let settings = if self.auto_quality.is_some() {
+                floorlight_render::QualitySettings::auto(level, &g.gpu.info.name)
+            } else {
+                floorlight_render::QualitySettings::of(level)
+            };
+            g.renderer.set_quality(&g.gpu, settings);
             self.ui.hud.quality = level.as_str();
         }
         // register, update or drop the blurred backdrop texture with egui (P8.2.2, D13)

@@ -238,6 +238,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   backdrop blur costs about 6.8 ms per scene frame (orbit p95 19.38 ms, tap → visible
   23.38 ms, `ui-anim` 10.62 ms against 16.7 / 20 / 8.3 ms); at Medium orbit and tap are
   in budget. No budget was loosened; the decision is with the owner (P8.8.6).
+- Preview 5 feedback: the backdrop blur runs only under the glass on screen and only
+  when the scene or the glass changed (scissored passes, `Renderer::blur_backdrop`); its
+  radius follows the display scale; light themes tint blurred glass at 72 %; lamp
+  markers and callout anchors lie under every callout. Auto uses the 1024² shadow map at
+  High on low-power Intel iGPUs (ADR 0049; ZimaBoard orbit p95 14.88 ms, tap 17.88 ms).
+  The bench takes an experiment knob and reports the CPU part of a UI frame (P8.8.7).
 
 ### Added
 

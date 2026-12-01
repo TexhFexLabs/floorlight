@@ -55,6 +55,35 @@ impl QualitySettings {
     }
 }
 
+/// A low-power Intel iGPU (Apollo Lake / Gemini Lake: HD Graphics 500/505, UHD Graphics
+/// 600/605), where the 2048² shadow map costs about 4.5 ms per 1080p frame (ADR 0049).
+pub fn low_power_igpu(adapter_name: &str) -> bool {
+    let n = adapter_name.to_ascii_uppercase();
+    n.contains("(APL")
+        || n.contains("(GLK")
+        || [
+            "HD GRAPHICS 500",
+            "HD GRAPHICS 505",
+            "UHD GRAPHICS 600",
+            "UHD GRAPHICS 605",
+        ]
+        .iter()
+        .any(|m| n.contains(m))
+}
+
+impl QualitySettings {
+    /// The preset of a level `Auto` resolved to on `adapter_name`: like [`Self::of`], but
+    /// High on a [`low_power_igpu`] uses the 1024² shadow map (ADR 0049). A level the user
+    /// picked by hand always uses [`Self::of`].
+    pub fn auto(level: Quality, adapter_name: &str) -> Self {
+        let mut s = Self::of(level);
+        if matches!(level, Quality::High | Quality::Auto) && low_power_igpu(adapter_name) {
+            s.shadow = crate::shadow::SHADOW_SIZE_LOW;
+        }
+        s
+    }
+}
+
 /// Auto's starting level: Low on the GL backend (WebGL2, old drivers) or a V3D adapter
 /// (Raspberry Pi), High otherwise.
 pub fn auto_level(backend: wgpu::Backend, adapter_name: &str) -> Quality {
@@ -97,6 +126,48 @@ impl Quality {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR 0049 (preview 5): under Auto, High on a low-power Intel iGPU uses the 1024²
+    /// shadow map; everything else, and every other adapter, keeps the preset.
+    #[test]
+    fn auto_high_on_low_power_igpu_uses_the_small_shadow_map() {
+        for name in [
+            "Intel(R) HD Graphics 500 (APL 2)",
+            "Intel(R) HD Graphics 505 (APL 3)",
+            "Intel(R) UHD Graphics 600 (GLK 2)",
+            "Intel(R) UHD Graphics 605 (GLK 3)",
+        ] {
+            assert!(low_power_igpu(name), "{name}");
+            let s = QualitySettings::auto(Quality::High, name);
+            assert_eq!(s.shadow, crate::shadow::SHADOW_SIZE_LOW, "{name}");
+            assert_eq!(
+                s,
+                QualitySettings {
+                    shadow: crate::shadow::SHADOW_SIZE_LOW,
+                    ..QualitySettings::of(Quality::High)
+                },
+                "only the shadow map changes"
+            );
+        }
+        for name in [
+            "Apple M4 Pro",
+            "Intel(R) Iris(R) Xe Graphics",
+            "AMD Radeon RX 7600",
+            "V3D 7.1",
+            "llvmpipe (LLVM 20.1.2, 128 bits)",
+        ] {
+            assert!(!low_power_igpu(name), "{name}");
+            assert_eq!(
+                QualitySettings::auto(Quality::High, name),
+                QualitySettings::of(Quality::High)
+            );
+        }
+        // the lower levels stay as they are
+        assert_eq!(
+            QualitySettings::auto(Quality::Medium, "Intel(R) HD Graphics 500 (APL 2)"),
+            QualitySettings::of(Quality::Medium)
+        );
+    }
 
     #[test]
     fn presets_match_the_table() {

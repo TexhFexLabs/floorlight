@@ -205,7 +205,12 @@ pub fn run_bench(
         }
         q => q,
     };
-    let mut settings = floorlight_render::QualitySettings::of(level);
+    // as the app: Auto tunes its level to the adapter (ADR 0049)
+    let mut settings = if timing.quality == floorlight_render::Quality::Auto {
+        floorlight_render::QualitySettings::auto(level, &gpu.info.name)
+    } else {
+        floorlight_render::QualitySettings::of(level)
+    };
     // a bench-only experiment knob to split the cost of a level (preview 5 performance):
     // `shadow1024`, `noblur`, `nomsaa`, comma-separated
     if let Ok(t) = std::env::var("FLOORLIGHT_BENCH_TWEAK") {

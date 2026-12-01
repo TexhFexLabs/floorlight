@@ -539,6 +539,7 @@ Design [§11](../../design/README.md), ADRs 0044–0048, ADR 0031 addendum 21; d
 
 ### Task 8.14.2 Performance of the additions (P8.14.2) · 🧪
 - ZimaBoard: every scenario with the furnished demo house plus `ui-anim` playing; Mac `orbit-ultra`; `web-size-check`; RSS. Appended to `docs/perf/redesign.md`. A miss goes to the owner with numbers.
+- Before it (owner, preview 5): bring `ui-anim` on the ZimaBoard to ≤ 8.3 ms p95 without a visible change. Start from the bench's `ui_cpu_p95_ms` split (egui CPU vs blit + GPU); candidates: egui shadow tessellation of glass panels, the scene-cache blit, the panel's text layout.
 
 ### Task 8.14.3 👁 Preview 6 (P8.14.3)
 - Everything from WP8.9–WP8.13 on every venue, including the HA panel. Tune `CUTAWAY_DOT` and `ALL_FLOORS_GAP_M` live with the owner. The owner's go for the review.
