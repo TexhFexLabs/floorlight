@@ -244,6 +244,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   markers and callout anchors lie under every callout. Auto uses the 1024² shadow map at
   High on low-power Intel iGPUs (ADR 0049; ZimaBoard orbit p95 14.88 ms, tap 17.88 ms).
   The bench takes an experiment knob and reports the CPU part of a UI frame (P8.8.7).
+- Wall end caps: every joint between two walls is closed by an end cap on the wall's own
+  slot, so a lowered wall no longer shows the inside of its high neighbour; the outline
+  is taken without the caps, so two high walls keep a clean mitre (P8.9.1, ADR 0044).
 
 ### Added
 

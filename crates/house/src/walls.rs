@@ -275,10 +275,23 @@ pub fn wall_footprints(floor: &Floor) -> Result<Vec<(WallId, Vec<Vec2>)>, Geomet
         .collect())
 }
 
-/// Extrudes the footprints: one quad per visible edge plus a top cap, with door and window
-/// holes cut into the long faces (sill, lintel and reveal faces included). Joint faces
-/// between walls are hidden inside the union and skipped, and so are bottoms.
+/// Extrudes the footprints: one quad per edge plus a top cap, with door and window holes
+/// cut into the long faces (sill, lintel and reveal faces included). Bottoms are skipped.
+///
+/// Joint faces (where two walls meet) become **end caps** on the wall's own slot (ADR
+/// 0044, D29): while both walls are high they lie inside the solid; when the cutaway
+/// lowers one wall, the high wall's cap closes the cut instead of showing its inside.
 pub fn build_wall_mesh(floor: &Floor) -> Result<WallMesh, GeometryError> {
+    wall_mesh(floor, true)
+}
+
+/// [`build_wall_mesh`] without the end caps at joints: the feature edges are taken from
+/// this one, so two high walls show no line across their mitre (P8.9.1).
+pub(crate) fn build_wall_mesh_for_edges(floor: &Floor) -> Result<WallMesh, GeometryError> {
+    wall_mesh(floor, false)
+}
+
+fn wall_mesh(floor: &Floor, joint_caps: bool) -> Result<WallMesh, GeometryError> {
     let fps = footprints(floor)?;
     let mut out = WallMesh::default();
     for (i, (fp, w)) in fps.iter().zip(&floor.walls).enumerate() {
@@ -291,7 +304,7 @@ pub fn build_wall_mesh(floor: &Floor) -> Result<WallMesh, GeometryError> {
         for k in 0..n {
             let (p, q) = (fp.pts[k], fp.pts[(k + 1) % n]);
             match fp.kinds[k] {
-                EdgeKind::Joint => {}
+                EdgeKind::Joint if !joint_caps => {}
                 EdgeKind::Side if !holes.is_empty() => {
                     crate::openings::extrude_side(&mut out.mesh, fp, p, q, &holes, z0, z1, tag);
                 }

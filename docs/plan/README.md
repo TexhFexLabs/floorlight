@@ -68,6 +68,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P7.x | Block 2 PR (#55) | Phase 7 by hand (owner: optional, "if Claude tested it, fine"): covers, fans, locks, triggers, roof, wall view, house switch | 2026-11-30 |
 | P7.7.1 | Block 2 PR | Install the `.deb` from the draft release on the ZimaBoard (`sudo useradd -r floorlight`, `sudo apt install ./floorlight_*.deb`, `sudo systemctl enable --now floorlight-hub`); runs only after the release tag (block 3) | 2026-11-30 |
 | P6.5.2 | Block 1 PR | Read the guides in `docs/guide/` as a new user would; screenshots follow after the redesign | 2026-11-30 |
+| P8.9.1 | Phase 8 PR (P8.R.2) | Wall end caps: send the screenshot of the see-through corner you saw (if not yet), then check that corner in your real house with Walls Auto (Mac: `target/release/floorlight --role client --connect 192.168.1.212:7420`); is the cut closed and are the lines clean? Reference: `crates/render/tests/snapshots/corner_low_high.metal.png` | 2026-12-01 |
 
 ## Owner checkpoints (when you are needed)
 
@@ -291,7 +292,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.8.5 | Strings, docs, screenshots | S |  |
 | ☑ | P8.8.6 | Performance verification | S | 🧪 |
 | ☑ | P8.8.7 | Preview 5 | S | 👁 |
-| ☐ | P8.9.1 | Wall end caps and clean wall lines | M | 👤 |
+| ☑ | P8.9.1 | Wall end caps and clean wall lines | M | 👤 |
 | ☐ | P8.9.2 | Earlier cutaway (≈ 140–160°) | S |  |
 | ☐ | P8.9.3 | Lifted floors and faded hidden markers in "All" | M |  |
 | ☐ | P8.9.4 | Right-side chrome: floor stack, heatmap and walls buttons | M |  |

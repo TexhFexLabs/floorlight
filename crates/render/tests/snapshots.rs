@@ -229,6 +229,47 @@ fn cutaway_four_angles() {
     }
 }
 
+/// P8.9.1 (ADR 0044): one wall of a corner lowered, its neighbour high. The high wall's
+/// end cap closes the cut, so the corner is not see-through.
+#[test]
+fn corner_low_high() {
+    use floorlight_render::slots::SlotState;
+    use floorlight_render::views::wall_infos;
+    let path = format!(
+        "{}/../../examples/houses/minimal.ron",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let house = from_ron_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let geo = build_geometry(&house).unwrap();
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    r.set_house(&gpu, &geo, &object_instances(&house, &palette));
+    let walls = wall_infos(&house, r.slot_layout());
+    // every other wall low: each lowered wall meets a high one at its corners
+    let states: Vec<(u32, SlotState)> = walls
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            (
+                w.slot,
+                SlotState {
+                    cap_z: if i % 2 == 0 { 0.12 } else { 1.0 },
+                    ..SlotState::NORMAL
+                },
+            )
+        })
+        .collect();
+    r.set_slot_states(&gpu, &states);
+    let (min, max) = bounds(&geo);
+    let mut cam = OrbitCamera::framing(Aabb { min, max });
+    cam.pitch_deg = 35.0;
+    cam.yaw_deg = 225.0;
+    let img = render_offscreen(&gpu, &mut r, &cam.uniform(SIZE), SIZE);
+    sanity(&img);
+    check("corner_low_high", &gpu, &img);
+}
+
 /// P2.3.2: the bench house with the upper floor active (ground dimmed) and exploded.
 #[test]
 fn floor_views() {
