@@ -31,6 +31,12 @@
 
 **Owner decisions 2026-12-01 (additions after preview 4):** 14 wishes from the owner's notes, discussed in the chat and planned as WP8.9–WP8.14 (design [§11](../design/README.md), ADRs 0044–0048, ADR 0031 addendum 21). All of them are part of 1.0.0, including the HA add-on. They start after preview 5 and end with preview 6; then the phase review, the PR and the release. Their step-level plan (D27–D40, design §11.4) was approved by the owner on 2026-12-01 ("start"). Before the release: a release candidate (P8.R.3) and the owner's clean-install test (P8.R.4, a hard wait).
 
+**Owner decisions 2026-12-01 (evening, run to the end without the owner):**
+- The public add-on repository `TexhFexLabs/floorlight-ha` may be created now; its GHCR images may be public. Goal: a "Add floorlight to my Home Assistant" button → install → the hub runs in HA, configures itself, and a **floorlight** sidebar entry opens the web client; HA admins are floorlight admins; other devices pair from there.
+- Sessions may use the owner's HA (rules and access: [docs/dev/ha-test-access.md](../dev/ha-test-access.md)): switch only the couch spot, read the sensors, never control the Sonos Move or play media; they may install and test the add-on on it.
+- **From here on nothing waits for the owner:** design and architecture decisions are Claude's (record them as before). Preview 6 (P8.14.3) is a self-check against the design references, with the screenshots going into the final PR instead of a chat stop. The release candidate tags `v1.0.0-rc.N` (P8.R.3) and making the add-on images public are approved. P8.R.4 becomes Claude's own clean install of the add-on on the owner's HA plus pairing the Mac app; the owner's clean-slate wipe of ZimaBoard and Mac is **not** done by a session.
+- **The one stop:** when everything is done (all to-dos, review fixes, docs and READMEs release-ready, tests green, an RC installed and working from the add-on button), open the phase 8 PR (P8.R.2) to `main`, let CI run, fix it until green, and **do not merge**. Send the owner a German summary with screenshots. After the owner's go: merge, P6.5.3 release 1.0.0, and the owner switches the main repo to public.
+
 **Approved step-level plans:** phase 1 (2026-11-28), phase 2 (2026-11-28), phase 3 (2026-11-29, Q1: option A), phase 4 (2026-11-29, Q1: A, Q2: A), phase 5 (2026-11-29, Q1–Q3: A), phase 6 incl. WP5.F (2026-11-29, approved in advance by the owner; decisions D1–D12 taken by Claude on the owner's delegation), phase 7 (2026-11-30, approved in advance by the owner; decisions D1–D17 in `details/phase-7-extras-steps.md`), phase 8 (2026-11-30, owner in the chat; decisions U1–U20 in `docs/design/README.md`, D1–D24 in `details/phase-8-ui-redesign-steps.md`), phase 8 additions WP8.9–WP8.14 + P8.R.3/P8.R.4 (2026-12-01, owner in the chat; U21–U35, D27–D40).
 
 **Owner delegation (2026-11-28):** Claude decides open technical questions (choosing the recommended option and recording it in an ADR addendum or a superseding ADR) and merges PRs itself when CI is green and the stack is clean. The owner still runs the 👤 checkpoints.
@@ -314,8 +320,8 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☐ | P8.13.4 | Add-on image, repo `floorlight-ha` and docs | M | 👤 |
 | ☑ | P8.14.1 | Strings and docs of the additions | S |  |
 | ☐ | P8.14.2 | Performance of the additions (incl. the `ui-anim` fix from preview 5: ZimaBoard ≤ 8.3 ms) | S | 🧪 |
-| ☐ | P8.14.3 | Preview 6: final | S | 👁 |
+| ☐ | P8.14.3 | Preview 6: final (self-check since 2026-12-01 evening; screenshots into the PR) | S | 👁 |
 | ☐ | P8.R.1 | Phase 8 review | M |  |
-| ☐ | P8.R.2 | PR, CI, merge | S |  |
+| ☐ | P8.R.2 | PR, CI green; merge only after the owner's go (the final stop) | S |  |
 | ☐ | P8.R.3 | Release candidate 1.0.0-rc.1 (draft pre-release + add-on images) | S |  |
-| ☐ | P8.R.4 | Owner acceptance: clean install on ZimaBoard + Mac, HA add-on, new house, Mac pairing (hard wait; then P6.5.3) | S | 👤 |
+| ☐ | P8.R.4 | Clean install by Claude on the owner's HA: add-on from the button/repository, new house, Mac pairing (no wait; the owner's go comes at the PR; then P6.5.3) | S | 👤 |
