@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Home Assistant add-on packaging: `deploy/addon/Dockerfile`, a release job that pushes
   `ghcr.io/texhfexlabs/floorlight-addon-{amd64,aarch64}` images on a tag, the add-on
   repository's content in `deploy/addon/repo/`, and the guide
-  `docs/guide/home-assistant-addon.md` (P8.13.4, the public repository follows).
+  `docs/guide/home-assistant-addon.md`; the public add-on repository
+  `TexhFexLabs/floorlight-ha` (P8.13.4).
 - Web client: every URL (WebSocket, `auth`, `pair`, manifest, icons, service worker) is
   relative to the page, so it works under the Home Assistant ingress prefix; the last house
   is cached in `localStorage` and shows at once on the next start (P8.13.3).

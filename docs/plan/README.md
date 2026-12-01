@@ -317,7 +317,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.13.1 | Hub add-on mode (Supervisor) | M |  |
 | ☑ | P8.13.2 | Ingress listener and auth | M |  |
 | ☑ | P8.13.3 | Web client under ingress | M |  |
-| ☐ | P8.13.4 | Add-on image, repo `floorlight-ha` and docs | M | 👤 |
+| ☑ | P8.13.4 | Add-on image, repo `floorlight-ha` and docs | M | 👤 |
 | ☑ | P8.14.1 | Strings and docs of the additions | S |  |
 | ☐ | P8.14.2 | Performance of the additions (incl. the `ui-anim` fix from preview 5: ZimaBoard ≤ 8.3 ms) | S | 🧪 |
 | ☐ | P8.14.3 | Preview 6: final (self-check since 2026-12-01 evening; screenshots into the PR) | S | 👁 |
