@@ -136,12 +136,27 @@ impl AlertsConfig {
         *self == Self::default()
     }
 
+    /// Within the ranges the settings accept (review M8: `hub.toml` may be edited by hand).
+    pub fn clamped(self) -> Self {
+        let d = Self::default();
+        Self {
+            open_min: self.open_min.clamp(1, 1440),
+            unavailable_min: self.unavailable_min.clamp(1, 1440),
+            battery_pct: if self.battery_pct.is_finite() {
+                self.battery_pct.round().clamp(1.0, 100.0)
+            } else {
+                d.battery_pct
+            },
+        }
+    }
+
     /// The core's form.
     pub fn to_core(self) -> floorlight_core::alerts::AlertConfig {
+        let c = self.clamped();
         floorlight_core::alerts::AlertConfig {
-            open_min: self.open_min,
-            unavailable_min: self.unavailable_min,
-            battery_pct: self.battery_pct,
+            open_min: c.open_min,
+            unavailable_min: c.unavailable_min,
+            battery_pct: c.battery_pct,
         }
     }
 }
@@ -256,10 +271,13 @@ impl HubConfig {
             // filled in by the core host, which knows the served house (P7.6.3)
             house: None,
             houses: Vec::new(),
-            alerts: floorlight_protocol::AlertThresholds {
-                open_min: self.alerts.open_min,
-                unavailable_min: self.alerts.unavailable_min,
-                battery_pct: self.alerts.battery_pct.round() as u32,
+            alerts: {
+                let a = self.alerts.clamped();
+                floorlight_protocol::AlertThresholds {
+                    open_min: a.open_min,
+                    unavailable_min: a.unavailable_min,
+                    battery_pct: a.battery_pct as u32,
+                }
             },
         }
     }
@@ -710,6 +728,27 @@ mod tests {
             "sensor.t",
         ));
         assert!(hub.apply(&change).is_err());
+    }
+
+    /// Review M8: out-of-range values in a hand-edited `hub.toml` are clamped, so the
+    /// settings the UI sends back are valid and a save goes through.
+    #[test]
+    fn hand_edited_alerts_are_clamped() {
+        let mut hub: HubConfig =
+            toml::from_str("[alerts]\nopen_min = 0\nbattery_pct = nan\n").unwrap();
+        let s = hub.settings(false, true);
+        assert!(s.alerts.is_valid(), "{:?}", s.alerts);
+        assert!(hub.apply(&s).is_ok());
+        let core = AlertsConfig {
+            open_min: 0,
+            unavailable_min: 5000,
+            battery_pct: 250.0,
+        }
+        .to_core();
+        assert_eq!(
+            (core.open_min, core.unavailable_min, core.battery_pct),
+            (1, 1440, 100.0)
+        );
     }
 
     #[test]
