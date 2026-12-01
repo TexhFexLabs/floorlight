@@ -285,6 +285,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   has a library group. The gallery gains an Objects page (`--gallery-objects`,
   `?gallery=objects`) that shows the drafts of one group as turnable flat-shaded views;
   one render snapshot per group (P8.10.2).
+- The object catalogue (ADR 0046): 52 neutral ids in eight groups (living, sleeping,
+  kitchen, bath, work, lamps, audio, sensors) replace the box presets; old ids (`sofa`,
+  `bed`, `table`, `kitchen`, `cabinet`, `speaker`) and the preview drafts load as their
+  nearest new shape. Lamps, sensors and the server keep their kind and gain an optional
+  `look` (a catalogue id of their group; `None` = the kind's default, e.g. the pendant,
+  slim floor lamp, bloom table lamp, spot, temperature and motion sensors, contact). The
+  editor's library is grouped and the object form offers the looks of the kind. The
+  demo house is furnished from the catalogue (P8.10.4).
 
 ### Added
 

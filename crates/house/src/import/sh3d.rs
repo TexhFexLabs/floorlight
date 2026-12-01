@@ -333,6 +333,7 @@ impl Builder {
             points: Vec::new(),
             remote: None,
             station: None,
+            look: None,
             server: None,
             targets: Vec::new(),
         });

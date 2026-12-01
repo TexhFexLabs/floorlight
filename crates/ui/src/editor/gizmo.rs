@@ -260,7 +260,11 @@ pub fn kind_key(kind: &floorlight_house::ObjectKind) -> String {
     match kind {
         ObjectKind::Box => "obj-box".into(),
         ObjectKind::Cylinder => "obj-cylinder".into(),
-        ObjectKind::Preset(id) => format!("obj-preset-{id}"),
+        // an old id names its catalogue shape (P8.10.4)
+        ObjectKind::Preset(id) => format!(
+            "obj-preset-{}",
+            floorlight_house::presets::preset(id).map_or(&**id, |p| p.id)
+        ),
         ObjectKind::Server => "obj-preset-server".into(),
         ObjectKind::Lamp(l) => match l {
             LampKind::Ceiling => "obj-lamp-ceiling",
@@ -291,18 +295,22 @@ impl Editor {
         }
         let t = crate::ds::tokens(ui.ctx());
         ui.label(crate::ds::text::eyebrow(&i18n.t("editor-library"), &t));
-        {
-            {
-                for kind in floorlight_house::edit::library() {
-                    let label = i18n.t(&kind_key(&kind)).into_owned();
-                    let selected = self.object_kind == kind;
-                    if crate::ds::widgets::MenuItem::new(&label)
-                        .selected(selected)
-                        .show(ui)
-                        .clicked()
-                    {
-                        self.object_kind = kind;
-                    }
+        // P8.10.4: the catalogue by group
+        for (group, kinds) in floorlight_house::edit::library_groups() {
+            ui.add_space(t.space[1]);
+            ui.label(
+                crate::ds::text::small(i18n.t(&format!("lib-group-{}", group.key())), &t)
+                    .color(t.dim),
+            );
+            for kind in kinds {
+                let label = i18n.t(&kind_key(&kind)).into_owned();
+                let selected = self.object_kind == kind;
+                if crate::ds::widgets::MenuItem::new(&label)
+                    .selected(selected)
+                    .show(ui)
+                    .clicked()
+                {
+                    self.object_kind = kind;
                 }
             }
         }
@@ -365,6 +373,14 @@ impl Editor {
             || matches!(&o.kind, floorlight_house::ObjectKind::Preset(p) if p.as_ref() == "server");
         let current_server = o.server.clone();
         let mut new_server = current_server.clone();
+        // P8.10.4: the looks of the kind's group (lamps, sensors)
+        let looks = if is_strip {
+            Vec::new()
+        } else {
+            floorlight_house::presets::looks_for(&o.kind)
+        };
+        let current_look = o.look.clone();
+        let mut new_look = current_look.clone();
         let is_presence = matches!(
             o.kind,
             floorlight_house::ObjectKind::Sensor(floorlight_house::SensorKind::Presence)
@@ -477,6 +493,33 @@ impl Editor {
                 }
                 ui.data_mut(|d| d.insert_temp(open_id, open));
             }
+            if looks.len() > 1 {
+                ui.label(crate::ds::text::body(i18n.t("editor-look"), &t).color(t.dim));
+                let names: Vec<String> =
+                    std::iter::once(i18n.t("editor-look-default").into_owned())
+                        .chain(
+                            looks
+                                .iter()
+                                .map(|l| i18n.t(&format!("obj-preset-{l}")).into_owned()),
+                        )
+                        .collect();
+                let at = new_look
+                    .as_deref()
+                    .and_then(|l| looks.iter().position(|x| *x == l))
+                    .map_or(0, |i| i + 1);
+                let open_id = egui::Id::unique("object-look-open");
+                let mut open = ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+                if let Some(i) = crate::panels::settings::select_menu(
+                    ui,
+                    "object-look-pick",
+                    &names[at],
+                    &names,
+                    &mut open,
+                ) {
+                    new_look = (i > 0).then(|| looks[i - 1].into());
+                }
+                ui.data_mut(|d| d.insert_temp(open_id, open));
+            }
             ui.add_space(t.space[1]);
             ui.horizontal(|ui| {
                 delete = form::action(ui, &i18n.t("editor-delete"), ButtonKind::Danger);
@@ -510,6 +553,13 @@ impl Editor {
                 id: id.clone(),
                 targets: ld2450_targets(&prefix),
                 fov: fov.or(Some(LD2450_FOV)),
+            });
+        }
+        if new_look != current_look {
+            self.pending.push(EditCommand::SetLook {
+                floor: floor.clone(),
+                id: id.clone(),
+                look: new_look,
             });
         }
         if new_server != current_server {

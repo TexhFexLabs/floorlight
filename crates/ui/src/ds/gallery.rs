@@ -80,13 +80,13 @@ pub fn builtin_palettes() -> Vec<ThemePalette> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum GalleryPage {
     Components,
-    /// The object drafts, one group at a time, each turnable.
+    /// The object catalogue, one group at a time, each turnable.
     Objects,
 }
 
-/// A draft's display name: its id without the `draft_` prefix, with spaces.
-fn draft_name(id: &str) -> String {
-    id.trim_start_matches("draft_").replace('_', " ")
+/// A catalogue object's display name in the gallery: its id with spaces.
+fn object_name(id: &str) -> String {
+    id.replace('_', " ")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -643,12 +643,12 @@ impl Gallery {
         });
     }
 
-    /// The object drafts of one group, each in a card that turns on drag (P8.10.2).
+    /// The catalogue objects of one group, each in a card that turns on drag (P8.10.2).
     fn objects(&mut self, ui: &mut Ui) {
         use super::object_view::{PresetMesh, ViewColors, paint};
-        use floorlight_house::presets::{Group, drafts};
+        use floorlight_house::presets::{Group, catalogue};
         let t = super::tokens(ui.ctx());
-        Self::heading(ui, "Objects · drafts", "Object drafts");
+        Self::heading(ui, "Objects · catalogue", "Object catalogue");
         let names: Vec<String> = Group::CATALOGUE
             .iter()
             .map(|g| {
@@ -667,7 +667,7 @@ impl Gallery {
             &t,
         ));
         if self.object_meshes.is_empty() {
-            self.object_meshes = drafts().map(|p| (p, PresetMesh::build(p))).collect();
+            self.object_meshes = catalogue().map(|p| (p, PresetMesh::build(p))).collect();
         }
         let palette = &self.palettes[self.theme];
         let colors = ViewColors {
@@ -712,7 +712,7 @@ impl Gallery {
                     painter.text(
                         pos2(rect.min.x + t.space[3], rect.max.y - 42.0),
                         egui::Align2::LEFT_TOP,
-                        draft_name(p.id),
+                        object_name(p.id),
                         egui::FontId::proportional(t.size.body),
                         t.text,
                     );
@@ -800,10 +800,10 @@ mod tests {
         }
     }
 
-    /// P8.10.2: the Objects tab shows every draft, one group at a time.
+    /// P8.10.2: the Objects tab shows every catalogue object, one group at a time.
     #[test]
-    fn gallery_objects_tab_lists_every_draft() {
-        use floorlight_house::presets::{Group, drafts};
+    fn gallery_objects_tab_lists_every_catalogue_object() {
+        use floorlight_house::presets::{Group, catalogue};
         let ctx = egui::Context::default();
         crate::ds::apply(&ctx, &Tokens::fallback(), egui::Visuals::dark());
         let mut g = Gallery {
@@ -825,12 +825,12 @@ mod tests {
                 let shapes: Vec<_> = out.shapes.into_iter().map(|c| c.shape).collect();
                 texts(&shapes, &mut painted);
             }
-            for d in drafts().filter(|d| d.group == *group) {
-                let name = draft_name(d.id);
+            for d in catalogue().filter(|d| d.group == *group) {
+                let name = object_name(d.id);
                 assert!(painted.contains(&name), "{name} in {group:?}");
                 seen.push(d.id);
             }
         }
-        assert_eq!(seen.len(), drafts().count());
+        assert_eq!(seen.len(), catalogue().count());
     }
 }

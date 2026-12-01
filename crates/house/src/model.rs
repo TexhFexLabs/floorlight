@@ -359,6 +359,10 @@ pub struct Object {
     /// +y straight ahead, +x to the right (LD2450 via ESPHome; P7.3.1).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<(Entity, Entity)>,
+    /// The appearance of a lamp, sensor or server: a catalogue id of the kind's group
+    /// (P8.10.4, ADR 0046). `None` = the kind's default look.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<Box<str>>,
 }
 
 /// A measurement point (reserved for the WiFi map).

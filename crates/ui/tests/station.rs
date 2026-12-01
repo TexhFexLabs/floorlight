@@ -153,6 +153,7 @@ fn outdoor_station_is_placed_outside_the_walls() {
         points: vec![],
         remote: None,
         station: Some(binding(&["sensor.wind"])),
+        look: None,
         server: None,
         targets: vec![],
     });

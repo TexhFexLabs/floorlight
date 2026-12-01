@@ -9,10 +9,19 @@ use glam::Vec3;
 fn every_preset_has_parts_inside_unit_box() {
     let ids: Vec<&str> = PRESETS.iter().map(|p| p.id).collect();
     for want in [
-        "sofa", "bed", "table", "kitchen", "cabinet", "tv", "speaker", "soundbar", "server",
+        "sofa_3",
+        "bed_double",
+        "dining_table",
+        "kitchen_run",
+        "tv",
+        "server",
     ] {
         assert!(ids.contains(&want), "{want}");
     }
+    let mut unique = ids.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), ids.len(), "unique ids");
     for p in PRESETS {
         assert!(!p.parts.is_empty(), "{}", p.id);
         let (sx, sy, sz) = p.default_size;
@@ -41,6 +50,7 @@ fn obj(kind: ObjectKind) -> Object {
         points: Vec::new(),
         remote: None,
         station: None,
+        look: None,
         server: None,
         targets: Vec::new(),
     }
@@ -334,22 +344,6 @@ fn overlay_visibility_is_edited() {
     assert_eq!(sofa(&h), None, "the default is not written");
     s.undo(&mut h);
     assert!(sofa(&h).is_some());
-}
-
-/// P8.10.2: the object drafts cover every catalogue group with ids `draft_*`.
-#[test]
-fn drafts_cover_every_group() {
-    use floorlight_house::presets::{Group, drafts};
-    let d: Vec<_> = drafts().collect();
-    assert!(d.len() >= 16, "{}", d.len());
-    for g in Group::CATALOGUE {
-        assert!(d.iter().any(|p| p.group == *g), "{g:?}");
-    }
-    assert!(d.iter().all(|p| p.id.starts_with("draft_")));
-    let mut ids: Vec<_> = PRESETS.iter().map(|p| p.id).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    assert_eq!(ids.len(), PRESETS.len(), "unique ids");
 }
 
 /// P8.10.2: every kit shape a preset uses is in the atlas list, once.

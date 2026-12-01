@@ -95,6 +95,13 @@ pub enum EditCommand {
         id: ObjectId,
         visibility: crate::model::OverlayVisibility,
     },
+    /// The look of a lamp, sensor or server (P8.10.4, ADR 0046); `None` = the kind's
+    /// default. A look of another group is refused.
+    SetLook {
+        floor: FloorId,
+        id: ObjectId,
+        look: Option<Box<str>>,
+    },
     /// A station object's binding (P4.3.1); `None` unbinds it.
     SetStation {
         floor: FloorId,
@@ -335,40 +342,87 @@ fn object_mut<'a>(
         .ok_or_else(|| not_found(id))
 }
 
-/// Every object the library offers: primitives, presets, lamps and sensors.
-pub fn library() -> Vec<ObjectKind> {
+/// A group of the editor's library (P8.10.4, design §11.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LibraryGroup {
+    /// Box and cylinder.
+    Basic,
+    Catalogue(crate::presets::Group),
+}
+
+impl LibraryGroup {
+    /// The localisation key suffix (`lib-group-<key>`).
+    pub fn key(self) -> &'static str {
+        match self {
+            LibraryGroup::Basic => "basic",
+            LibraryGroup::Catalogue(g) => g.key(),
+        }
+    }
+}
+
+/// The library by group: primitives, the catalogue groups (lamps and sensors as their
+/// kinds, which wear a look; the server as its kind), then the device presets.
+pub fn library_groups() -> Vec<(LibraryGroup, Vec<ObjectKind>)> {
     use crate::model::{LampKind, SensorKind};
-    let mut out = vec![ObjectKind::Box, ObjectKind::Cylinder];
-    out.extend(
-        crate::presets::PRESETS
-            .iter()
-            .filter(|p| p.id != "server")
-            .map(|p| ObjectKind::Preset(p.id.into())),
-    );
-    out.push(ObjectKind::Server);
-    out.extend(
-        [
-            LampKind::Ceiling,
-            LampKind::Pendant,
-            LampKind::FloorLamp,
-            LampKind::TableLamp,
-            LampKind::Spot,
-            LampKind::LedStrip,
-            LampKind::Generic,
-        ]
-        .map(ObjectKind::Lamp),
-    );
-    out.extend(
-        [
-            SensorKind::Climate,
-            SensorKind::Contact,
-            SensorKind::Presence,
-            SensorKind::Generic,
-            SensorKind::Station,
-        ]
-        .map(ObjectKind::Sensor),
-    );
+    use crate::presets::{Group, catalogue};
+    let presets = |g: Group| -> Vec<ObjectKind> {
+        catalogue()
+            .chain(
+                crate::presets::PRESETS
+                    .iter()
+                    .filter(|p| p.group == Group::Devices),
+            )
+            .filter(|p| p.group == g)
+            .map(|p| {
+                if p.id == "server" {
+                    ObjectKind::Server
+                } else {
+                    ObjectKind::Preset(p.id.into())
+                }
+            })
+            .collect()
+    };
+    let mut out = vec![(
+        LibraryGroup::Basic,
+        vec![ObjectKind::Box, ObjectKind::Cylinder],
+    )];
+    for &g in Group::CATALOGUE.iter().chain([Group::Devices].iter()) {
+        let kinds = match g {
+            Group::Lamps => [
+                LampKind::Ceiling,
+                LampKind::Pendant,
+                LampKind::FloorLamp,
+                LampKind::TableLamp,
+                LampKind::Spot,
+                LampKind::LedStrip,
+                LampKind::Generic,
+            ]
+            .map(ObjectKind::Lamp)
+            .to_vec(),
+            Group::Sensors => {
+                let mut v: Vec<ObjectKind> = [
+                    SensorKind::Climate,
+                    SensorKind::Contact,
+                    SensorKind::Presence,
+                    SensorKind::Generic,
+                    SensorKind::Station,
+                ]
+                .map(ObjectKind::Sensor)
+                .to_vec();
+                // the thermostat stays a preset: its device lights the dial
+                v.push(ObjectKind::Preset("thermostat".into()));
+                v
+            }
+            _ => presets(g),
+        };
+        out.push((LibraryGroup::Catalogue(g), kinds));
+    }
     out
+}
+
+/// Every object the library offers, in library order.
+pub fn library() -> Vec<ObjectKind> {
+    library_groups().into_iter().flat_map(|g| g.1).collect()
 }
 
 /// A new object of `kind` at point `at` of floor `floor` (index) with its default size,
@@ -403,6 +457,7 @@ pub fn new_object(
             points: Vec::new(),
             remote: None,
             station: None,
+            look: None,
             server: None,
             targets: Vec::new(),
         };
@@ -452,6 +507,7 @@ pub fn new_object(
         points,
         remote: None,
         station: None,
+        look: None,
         server: None,
         targets: Vec::new(),
     }
@@ -508,6 +564,7 @@ impl EditCommand {
             | Self::SetObjectPoints { floor, .. }
             | Self::SetEntity { floor, .. }
             | Self::SetOverlay { floor, .. }
+            | Self::SetLook { floor, .. }
             | Self::SetStation { floor, .. }
             | Self::SetObjectServer { floor, .. }
             | Self::SetPresence { floor, .. }
@@ -694,6 +751,15 @@ impl EditCommand {
             }
             Self::SetObjectServer { floor, id, server } => {
                 object_mut(floor_mut(house, floor)?, id)?.server = server.clone();
+            }
+            Self::SetLook { floor, id, look } => {
+                let o = object_mut(floor_mut(house, floor)?, id)?;
+                if let Some(l) = look
+                    && !crate::presets::look_fits(&o.kind, l)
+                {
+                    return Err(EditError::Refused("look-mismatch".into()));
+                }
+                o.look = look.clone();
             }
             Self::SetOverlay {
                 floor,

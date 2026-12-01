@@ -2,7 +2,7 @@
 //!
 //! Deviation from the plan's "one offscreen orbit per draft": the offscreen renderer reads
 //! back synchronously and is test-only (it cannot run in the browser), so the gallery
-//! paints each draft itself as flat-shaded egui triangles from the same kit meshes the
+//! paints each object itself as flat-shaded egui triangles from the same kit meshes the
 //! renderer's atlas uses. The real look (lighting, edges, Ultra) is judged in the demo
 //! house at preview 5b; the gallery shows the shapes side by side and can be turned.
 
@@ -161,8 +161,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_draft_has_a_view_mesh() {
-        for p in floorlight_house::presets::drafts() {
+    fn every_catalogue_object_has_a_view_mesh() {
+        for p in floorlight_house::presets::catalogue() {
             let m = PresetMesh::build(p);
             assert!(m.triangles() > 0, "{}", p.id);
             let (w, d, h) = p.default_size;
@@ -173,7 +173,7 @@ mod tests {
     #[test]
     fn paint_turns_and_culls() {
         let ctx = egui::Context::default();
-        let p = floorlight_house::presets::preset("draft_sofa_3").unwrap();
+        let p = floorlight_house::presets::preset("sofa_3").unwrap();
         let mesh = PresetMesh::build(p);
         let mut counts = Vec::new();
         for yaw in [0.0, std::f32::consts::PI] {

@@ -762,9 +762,10 @@ mod tests {
         let house =
             floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
                 .unwrap();
-        // the floor lamp's head covers 75–100 % of its 1.6 m height
+        // the floor lamp wears its slim look (P8.10.4): the lit tube covers 12–98 % of its
+        // 1.6 m height
         let c = first_lamp_centre(&house).unwrap();
-        assert!((c - Vec3::new(4.2, 3.2, 1.4)).length() < 1e-5, "{c}");
+        assert!((c - Vec3::new(4.2, 3.2, 0.88)).length() < 1e-5, "{c}");
     }
 
     #[test]

@@ -524,24 +524,33 @@ mod tests {
     fn cylinders_follow_all_cubes() {
         let mut house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
         let objs = &mut house.floors[0].objects;
-        objs[0].kind = ObjectKind::Lamp(LampKind::Pendant); // cube cord + cylinder shade
+        // P8.10.4: the pendant's look is canopy, cord (cylinders), bell (kit), lit disc
+        objs[0].kind = ObjectKind::Lamp(LampKind::Pendant);
         objs[1].kind = ObjectKind::Box;
         let scene = object_instances(&house, &Palette::blueprint_dark_placeholder());
-        assert_eq!(scene.instances.len(), 3);
+        assert_eq!(scene.instances.len(), 5);
+        let bell = match scene.groups[2].0 {
+            Shape::Kit(def) => def,
+            other => panic!("{other:?}"),
+        };
         assert_eq!(
             scene.groups,
-            vec![(Shape::Cube, 0..2), (Shape::Cylinder, 2..3)],
-            "cubes first, then cylinders"
+            vec![
+                (Shape::Cube, 0..1),
+                (Shape::Cylinder, 1..4),
+                (Shape::Kit(bell), 4..5)
+            ],
+            "cubes first, then cylinders, then kit shapes"
         );
         let lamp = scene.slots_of(&ObjectId::from("lamp1")).unwrap();
-        assert_eq!(lamp.len(), 2);
+        assert_eq!(lamp.len(), 4);
         assert!(
             lamp.iter()
-                .any(|&(slot, role)| slot >= 2 && role == PartRole::Emitter)
+                .any(|&(slot, role)| (1..4).contains(&slot) && role == PartRole::Emitter)
         );
         assert!(
             lamp.iter()
-                .any(|&(slot, role)| slot < 2 && role == PartRole::Body)
+                .any(|&(slot, role)| slot == 4 && role == PartRole::Body)
         );
     }
 

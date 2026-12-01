@@ -102,6 +102,25 @@ mod tests {
         }
     }
 
+    /// P8.10.4: the demo house uses catalogue ids only (no old or draft ids).
+    #[test]
+    fn demo_house_loads_with_new_ids() {
+        use floorlight_house::ObjectKind;
+        use floorlight_house::presets::{CATALOGUE_IDS, PRESETS};
+        let h = house().expect("valid");
+        let mut n = 0;
+        for o in h.floors.iter().flat_map(|f| &f.objects) {
+            if let ObjectKind::Preset(id) = &o.kind {
+                assert!(
+                    CATALOGUE_IDS.contains(&&**id) || PRESETS.iter().any(|p| p.id == &**id),
+                    "{id}"
+                );
+                n += 1;
+            }
+        }
+        assert!(n >= 15, "{n} catalogue objects");
+    }
+
     #[test]
     fn demo_house_loads_and_validates() {
         let h = house().expect("valid");

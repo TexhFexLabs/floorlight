@@ -977,11 +977,11 @@ fn ultra_demo() {
     check("ultra_demo", &gpu, &ultra);
 }
 
-/// P8.10.2: the object drafts of each catalogue group in a row, drawn through the mesh
+/// P8.10.2, P8.10.4: the catalogue objects of each group in a row, drawn through the mesh
 /// atlas (no walls, so nothing hides them).
 #[test]
-fn object_drafts_per_group() {
-    use floorlight_house::presets::{Group, drafts};
+fn catalogue_objects_per_group() {
+    use floorlight_house::presets::{Group, catalogue};
     let path = format!(
         "{}/../../examples/houses/minimal.ron",
         env!("CARGO_MANIFEST_DIR")
@@ -995,15 +995,21 @@ fn object_drafts_per_group() {
         let f = &mut house.floors[0];
         f.walls.clear();
         f.objects.clear();
-        let mut x = 0.0;
-        for p in drafts().filter(|p| p.group == *group) {
+        // rows of at most six objects, front to back
+        let (mut x, mut y, mut depth) = (0.0, 0.0, 0.0f32);
+        for (i, p) in catalogue().filter(|p| p.group == *group).enumerate() {
+            if i > 0 && i % 6 == 0 {
+                (x, y) = (0.0, y + depth + 0.4);
+                depth = 0.0;
+            }
             let (w, d, h) = p.default_size;
             let mut o = template.clone();
             o.id = p.id.into();
             o.kind = floorlight_house::ObjectKind::Preset(p.id.into());
-            o.pos = (x + w / 2.0, 2.0 + d / 2.0, 0.0);
+            o.pos = (x + w / 2.0, y + d / 2.0, 0.0);
             o.size = (w, d, h);
             x += w + (w * 0.4).clamp(0.05, 0.4);
+            depth = depth.max(d);
             f.objects.push(o);
         }
         let geo = build_geometry(&house).unwrap();
@@ -1030,6 +1036,6 @@ fn object_drafts_per_group() {
             .filter(|p| p.0.iter().zip(bg.iter()).any(|(a, b)| a.abs_diff(*b) > 30))
             .count();
         assert!(drawn > 2000, "{group:?}: {drawn} pixels drawn");
-        check(&format!("drafts_{}", group.key()), &gpu, &img);
+        check(&format!("objects_{}", group.key()), &gpu, &img);
     }
 }

@@ -129,6 +129,7 @@ fn house_with_tv(vis: OverlayVisibility) -> floorlight_house::House {
         points: vec![],
         remote: None,
         station: None,
+        look: None,
         server: None,
         targets: Vec::new(),
     });
