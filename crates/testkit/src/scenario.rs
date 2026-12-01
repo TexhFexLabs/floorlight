@@ -18,6 +18,9 @@ pub struct Scenario {
     pub users: Vec<MockUser>,
     /// Lifetime of access tokens the login flow issues (seconds).
     pub access_ttl_s: u64,
+    /// `config/auth/list` (P8.13.2): `(user id, admin)`. Empty: the request is refused
+    /// (like a token that may not read the user list).
+    pub auth_list: Vec<(String, bool)>,
 }
 
 /// A Home Assistant user for the login flow (P6.2.1).
@@ -40,6 +43,7 @@ impl Default for Scenario {
             history: Vec::new(),
             users: Vec::new(),
             access_ttl_s: 1800,
+            auth_list: Vec::new(),
         }
     }
 }

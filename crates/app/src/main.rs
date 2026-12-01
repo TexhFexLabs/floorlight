@@ -182,7 +182,7 @@ fn run(start: Instant) -> Result<(), String> {
     let start_io = |server, wake, house| -> Result<IoThread, String> {
         let hub = if role.serves() {
             // `_core_lock` above already holds hub/lock
-            Some(bind_hub(&args, &paths, &hub_cfg, None, "0.0.0.0")?)
+            Some(bind_hub(&args, &paths, &hub_cfg, None, None)?)
         } else {
             None
         };
@@ -464,6 +464,7 @@ fn remote_bench_link(
                 cli_secret: String::new(),
                 tls: Some(cert),
                 lock: None,
+                ingress: None,
             }),
             house: Some(house),
             settings: None,
@@ -616,8 +617,20 @@ fn bind_hub(
     paths: &Paths,
     hub: &HubConfig,
     lock: Option<std::fs::File>,
-    bind_addr: &str,
+    addon: Option<&floorlight_app::addon::AddonEnv>,
 ) -> Result<HubListen, String> {
+    let bind_addr = addon.map_or("0.0.0.0", floorlight_app::addon::AddonEnv::hub_bind_addr);
+    // the add-on's ingress port, open to the Supervisor proxy only (P8.13.2)
+    let ingress = match addon {
+        Some(a) => Some(floorlight_app::io_thread::IngressListen {
+            listener: std::net::TcpListener::bind(("0.0.0.0", a.ingress_port)).map_err(|e| {
+                format!("cannot listen on the ingress port {}: {e}", a.ingress_port)
+            })?,
+            proxy: floorlight_hub::server::SUPERVISOR_PROXY,
+            admin_users: a.options.admin_users.clone(),
+        }),
+        None => None,
+    };
     let port = args
         .port
         .or(hub.port)
@@ -654,6 +667,7 @@ fn bind_hub(
         cli_secret,
         tls: Some(cert),
         lock,
+        ingress,
     })
 }
 
@@ -674,7 +688,7 @@ fn run_headless_hub(
             paths,
             &hub_cfg,
             Some(floorlight_app::import::hold_hub_lock(&paths.hub_dir())?),
-            addon.map_or("0.0.0.0", floorlight_app::addon::AddonEnv::hub_bind_addr),
+            addon,
         )?),
         house: Some(house),
         settings: Some(host_files(paths, hub_cfg)),

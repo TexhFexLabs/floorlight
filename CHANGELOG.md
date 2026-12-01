@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Home Assistant add-on: an ingress listener on port 7421 for the sidebar panel. Only the
+  Supervisor proxy may connect; HA administrators are floorlight admins, every other HA user
+  is a controller; no pairing in the panel. The pairing port 7420 is unchanged (P8.13.2).
 - Home Assistant add-on mode: with `SUPERVISOR_TOKEN` set the hub connects through the
   Supervisor proxy with its token, keeps its files in `/data` and reads its startup options
   from `/data/options.json`; HA administrators are read from `config/auth/list` (cached for

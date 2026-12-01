@@ -410,7 +410,7 @@ const FONTS: [(&str, &[u8]); 4] = [
 ];
 
 /// One font file with a year-long cache, or 404.
-fn font_response(name: &str) -> Response {
+pub(crate) fn font_response(name: &str) -> Response {
     match FONTS.iter().find(|(n, _)| *n == name) {
         Some((_, bytes)) => (
             [
@@ -484,7 +484,7 @@ pub async fn auth(State(st): State<AppState>, headers: HeaderMap) -> Response {
     (status, [(header::CACHE_CONTROL, "no-store")]).into_response()
 }
 
-fn accept_encoding(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn accept_encoding(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(header::ACCEPT_ENCODING)
         .and_then(|v| v.to_str().ok())

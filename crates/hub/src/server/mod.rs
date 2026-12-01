@@ -9,12 +9,14 @@
 //! upgrade: axum's `ws` feature would pull a second tungstenite major (ADR 0031 addendum 9).
 
 mod http;
+mod ingress;
 pub mod listener;
 pub mod tls;
 pub mod web_assets;
 
 pub use crate::fanout::Transport;
 pub use http::SECRET_HEADER;
+pub use ingress::{INGRESS_DEVICE, IngressConfig, SUPERVISOR_PROXY, ingress_index, serve_ingress};
 pub use listener::ConnInfo;
 pub use tls::HubCert;
 
@@ -110,6 +112,11 @@ pub enum HubEvent {
         role: Role,
         reply: oneshot::Sender<Code>,
     },
+    /// The role of the HA user `user` who opened the add-on panel (ingress, P8.13.2).
+    IngressRole {
+        user: String,
+        reply: oneshot::Sender<Role>,
+    },
     /// A decoded client message.
     Msg { session: SessionId, msg: ClientMsg },
     /// The connection ended.
@@ -134,6 +141,11 @@ impl HubHandle {
         self.ask(|reply| HubEvent::Auth { token, reply })
             .await
             .flatten()
+    }
+
+    async fn ingress_role(&self, user: String) -> Option<Role> {
+        self.ask(|reply| HubEvent::IngressRole { user, reply })
+            .await
     }
 }
 
@@ -300,21 +312,12 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
 async fn ws_upgrade(
     State(st): State<AppState>,
     axum::Extension(conn): axum::Extension<ConnInfo>,
-    mut req: Request,
+    req: Request,
 ) -> Response {
     let headers = req.headers();
     let transport = Transport::of(conn.tls, conn.peer.ip(), headers);
-    let key = match headers.get(header::SEC_WEBSOCKET_KEY) {
-        Some(k)
-            if header_has(headers, header::UPGRADE, "websocket")
-                && header_has(headers, header::CONNECTION, "upgrade")
-                && headers
-                    .get(header::SEC_WEBSOCKET_VERSION)
-                    .is_some_and(|v| v == "13") =>
-        {
-            k.clone()
-        }
-        _ => return (StatusCode::BAD_REQUEST, "expected a WebSocket upgrade").into_response(),
+    let Some(key) = upgrade_key(headers) else {
+        return (StatusCode::BAD_REQUEST, "expected a WebSocket upgrade").into_response();
     };
     let token = match headers.get(header::ORIGIN) {
         // a browser (review focus 1): only pages of this very origin may connect, so a
@@ -334,9 +337,35 @@ async fn ws_upgrade(
     let Some((device, role)) = st.hub.authenticate(token).await else {
         return (StatusCode::UNAUTHORIZED, "unknown or revoked device").into_response();
     };
+    accept_upgrade(req, &key, role, device, transport, st.hub)
+}
+
+/// The client's `Sec-WebSocket-Key` when the request is a version-13 WebSocket upgrade.
+fn upgrade_key(headers: &HeaderMap) -> Option<HeaderValue> {
+    headers
+        .get(header::SEC_WEBSOCKET_KEY)
+        .filter(|_| {
+            header_has(headers, header::UPGRADE, "websocket")
+                && header_has(headers, header::CONNECTION, "upgrade")
+                && headers
+                    .get(header::SEC_WEBSOCKET_VERSION)
+                    .is_some_and(|v| v == "13")
+        })
+        .cloned()
+}
+
+/// Answers an authenticated upgrade with `101` and runs the session on the upgraded
+/// connection.
+fn accept_upgrade(
+    mut req: Request,
+    key: &HeaderValue,
+    role: Role,
+    device: DeviceId,
+    transport: Transport,
+    hub: HubHandle,
+) -> Response {
     let accept = derive_accept_key(key.as_bytes());
     let upgrade = hyper::upgrade::on(&mut req);
-    let hub = st.hub;
     tokio::spawn(async move {
         match upgrade.await {
             Ok(io) => {

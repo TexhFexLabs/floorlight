@@ -142,6 +142,17 @@ pub struct HubListen {
     /// `hub/lock`, held while the hub runs (`floorlight import` refuses meanwhile); `None`
     /// when the caller holds it already (`hub+app`, like `standalone`).
     pub lock: Option<std::fs::File>,
+    /// The Home Assistant add-on's ingress listener (P8.13.2); `None` elsewhere.
+    pub ingress: Option<IngressListen>,
+}
+
+/// The add-on's ingress port (ADR 0048).
+pub struct IngressListen {
+    pub listener: std::net::TcpListener,
+    /// The only peer allowed (the Supervisor proxy).
+    pub proxy: std::net::IpAddr,
+    /// The `admin_users` add-on option.
+    pub admin_users: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -308,6 +319,8 @@ struct Io {
     has_ui: bool,
     hub_rx: Option<mpsc::Receiver<HubEvent>>,
     registry: Option<Registry>,
+    /// HA users' roles on the ingress port (the add-on, P8.13.2).
+    ingress_roles: Option<floorlight_hub::roles::IngressRoles>,
     /// `hub/lock` while the hub runs.
     hub_lock: Option<std::fs::File>,
     house: Option<HouseHost>,
@@ -427,6 +440,7 @@ impl Io {
             has_ui,
             hub_rx: None,
             registry: None,
+            ingress_roles: None,
             hub_lock: None,
             house,
             socket: None,
@@ -491,6 +505,17 @@ impl Io {
     /// and sends the spec for the current hub settings to every session (P5.3.1). A
     /// broken theme only logs a warning.
     /// The access token is due: renew it off the loop (P6.2.1).
+    /// Asks HA for its user list when the ingress roles are stale (P8.13.2); only while
+    /// connected, so a start before HA is up does not count as a refusal.
+    fn ingress_tick(&mut self, now_ms: u64) {
+        if self.ha.is_connected()
+            && let Some(r) = self.ingress_roles.as_mut()
+            && r.take_due(now_ms)
+        {
+            self.ha.handle(Input::AuthList { now_ms }, &mut self.out);
+        }
+    }
+
     fn refresh_tick(&mut self, now_ms: u64) {
         let Some(r) = self.refresh.as_mut() else {
             return;
@@ -1156,6 +1181,22 @@ impl Io {
                 tls: hub.tls,
                 web: self.web.clone(),
             };
+            if let Some(ing) = hub.ingress {
+                self.ingress_roles = Some(floorlight_hub::roles::IngressRoles::new(
+                    ing.admin_users.iter().map(String::as_str),
+                ));
+                let cfg = server::IngressConfig {
+                    listener: ing.listener,
+                    proxy: ing.proxy,
+                    web: self.web.clone(),
+                };
+                let handle = handle.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = server::serve_ingress(cfg, handle).await {
+                        tracing::error!(error = %e, "the ingress listener stopped");
+                    }
+                });
+            }
             tokio::spawn(async move {
                 if let Err(e) = server::serve(cfg, handle).await {
                     tracing::error!(error = %e, "the hub server stopped");
@@ -1209,6 +1250,7 @@ impl Io {
                     self.fanout.resync(&self.core);
                     self.sun_tick(unix_ms());
                     self.refresh_tick(now_ms);
+                    self.ingress_tick(now_ms);
                 }
                 () = sleep_until_opt(reconnect_due) => {
                     self.open_at_ms = None;
@@ -1392,12 +1434,17 @@ impl Io {
             } => {
                 // revoked between the token check and now: dropping the reply ends the
                 // connection before it becomes a session (review M7)
-                if self.registry.as_ref().is_some_and(|r| !r.is_paired(device)) {
+                let ingress = device == server::INGRESS_DEVICE;
+                if !ingress && self.registry.as_ref().is_some_and(|r| !r.is_paired(device)) {
                     tracing::info!(device = device.0, "refused a session of a revoked device");
                     return;
                 }
                 let s = self.fanout.open(role, Lane::Remote(Box::new(outlet)));
-                if let Some(info) = self.registry.as_ref().and_then(|r| r.device_info(device)) {
+                if ingress {
+                    // an HA user through the panel: no paired device behind it
+                } else if let Some(info) =
+                    self.registry.as_ref().and_then(|r| r.device_info(device))
+                {
                     self.fanout.set_device_info(s, info);
                 } else {
                     self.fanout.bind_device(s, device);
@@ -1412,6 +1459,13 @@ impl Io {
                 if reply.send(s).is_err() {
                     self.fanout.close(s);
                 }
+            }
+            HubEvent::IngressRole { user, reply } => {
+                let role = self
+                    .ingress_roles
+                    .as_ref()
+                    .map_or(Role::Controller, |r| r.role(&user));
+                let _ = reply.send(role);
             }
             HubEvent::Auth { token, reply } => {
                 let found = self
@@ -1762,6 +1816,21 @@ impl Io {
             }
             if let Some((req, result)) = self.out.entity_list.take() {
                 self.core.on_entity_list(req, result, &mut self.msgs);
+            }
+            let now = self.now_ms();
+            if let Some(r) = self.out.auth_list.take()
+                && let Some(roles) = self.ingress_roles.as_mut()
+            {
+                match r {
+                    Ok(users) => {
+                        tracing::info!(users = users.len(), "HA user list for the panel roles");
+                        roles.set_users(users.into_iter().map(|u| (u.id, u.admin)), now);
+                    }
+                    Err(code) => {
+                        tracing::warn!(%code, "HA refused the user list; the admin_users option decides");
+                        roles.refused(now);
+                    }
+                }
             }
             if let Some(at) = self.out.open_socket_at_ms {
                 self.open_at_ms = Some(at);
