@@ -33,10 +33,16 @@ pub fn pyramid_sizes(src_size: (u32, u32), max_dim: u32) -> [(u32, u32); 3] {
 /// At most this many separate glass regions; more are merged into the last one.
 pub const MAX_REGIONS: usize = 16;
 
-/// How far the four passes reach, in scene pixels, at the largest spread (2×): the ⅛
-/// level's upsample taps are 2 × 3 eighth texels away (48 px), the downsamples add
-/// 3 + 6 + 12 px; 96 px covers it with bilinear slack.
-pub const REACH_PX: f32 = 96.0;
+/// How far the four passes reach, in scene pixels per texel of filter offset: the ⅛
+/// level's upsample taps are 2 offsets of eighth texels away (16 px per unit), the
+/// downsamples add 1 + 2 + 4 px per unit; 32 px per unit covers it with bilinear slack
+/// (48 px at 1×, 96 px at 2×).
+pub const REACH_PER_OFFSET: f32 = 32.0;
+
+/// The reach of a filter offset ([`spread`]) in scene pixels.
+pub fn reach(offset: f32) -> f32 {
+    REACH_PER_OFFSET * offset
+}
 
 /// The glass regions the blur must cover this frame, in window pixels (`[min_x, min_y,
 /// max_x, max_y]`). Fixed capacity: no allocation per frame.
@@ -84,24 +90,25 @@ impl BlurRegions {
 }
 
 /// The scissor rect (x, y, w, h) in a target of `target` size for a region given in pixels
-/// of a source of `scene` size, grown by [`REACH_PX`]; `None` when nothing is left.
+/// of a source of `scene` size, grown by `reach` pixels; `None` when nothing is left.
 pub fn level_scissor(
     region: [f32; 4],
+    reach: f32,
     scene: (u32, u32),
     target: (u32, u32),
 ) -> Option<(u32, u32, u32, u32)> {
     let sx = target.0 as f32 / scene.0.max(1) as f32;
     let sy = target.1 as f32 / scene.1.max(1) as f32;
-    let x0 = ((region[0] - REACH_PX) * sx)
+    let x0 = ((region[0] - reach) * sx)
         .floor()
         .clamp(0.0, target.0 as f32) as u32;
-    let y0 = ((region[1] - REACH_PX) * sy)
+    let y0 = ((region[1] - reach) * sy)
         .floor()
         .clamp(0.0, target.1 as f32) as u32;
-    let x1 = ((region[2] + REACH_PX) * sx)
+    let x1 = ((region[2] + reach) * sx)
         .ceil()
         .clamp(0.0, target.0 as f32) as u32;
-    let y1 = ((region[3] + REACH_PX) * sy)
+    let y1 = ((region[3] + reach) * sy)
         .ceil()
         .clamp(0.0, target.1 as f32) as u32;
     (x1 > x0 && y1 > y0).then(|| (x0, y0, x1 - x0, y1 - y0))
@@ -272,6 +279,13 @@ fn kawase_pipeline(
         })
 }
 
+/// Where a pass draws: the regions (pixels of a scene of `scene` size) grown by `reach`.
+struct PassArea<'a> {
+    regions: &'a BlurRegions,
+    scene: (u32, u32),
+    reach: f32,
+}
+
 /// One blur pass into `target`, drawn only inside the regions' scissor rects (`regions` in
 /// pixels of a scene of `scene` size). Pixels outside keep their old content.
 fn run_pass(
@@ -279,8 +293,7 @@ fn run_pass(
     pipeline: &wgpu::RenderPipeline,
     bind_group: &wgpu::BindGroup,
     target: &BlurLevel,
-    regions: &BlurRegions,
-    scene: (u32, u32),
+    area: &PassArea<'_>,
     label: &str,
 ) {
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -301,8 +314,8 @@ fn run_pass(
     });
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, bind_group, &[]);
-    for r in regions.iter() {
-        if let Some((x, y, w, h)) = level_scissor(*r, scene, target.size) {
+    for r in area.regions.iter() {
+        if let Some((x, y, w, h)) = level_scissor(*r, area.reach, area.scene, target.size) {
             pass.set_scissor_rect(x, y, w, h);
             pass.draw(0..3, 0..1);
         }
@@ -506,13 +519,17 @@ impl BlurChain {
         regions: &BlurRegions,
         scene: (u32, u32),
     ) {
+        let area = PassArea {
+            regions,
+            scene,
+            reach: reach(self.spread),
+        };
         run_pass(
             encoder,
             &self.down_pipeline,
             &self.down_src.bind_group,
             &self.half,
-            regions,
-            scene,
+            &area,
             "blur down 1/2",
         );
         run_pass(
@@ -520,8 +537,7 @@ impl BlurChain {
             &self.down_pipeline,
             &self.down_half.bind_group,
             &self.quarter,
-            regions,
-            scene,
+            &area,
             "blur down 1/4",
         );
         run_pass(
@@ -529,8 +545,7 @@ impl BlurChain {
             &self.down_pipeline,
             &self.down_quarter.bind_group,
             &self.eighth,
-            regions,
-            scene,
+            &area,
             "blur down 1/8",
         );
         run_pass(
@@ -538,8 +553,7 @@ impl BlurChain {
             &self.up_pipeline,
             &self.up_eighth.bind_group,
             &self.quarter,
-            regions,
-            scene,
+            &area,
             "blur up 1/4",
         );
         self.runs += 1;
@@ -594,19 +608,21 @@ mod tests {
         assert_eq!(spread(2.0), 3.0);
         assert_eq!(spread(0.5), 1.5, "never below the 1× radius");
         assert_eq!(spread(3.0), 3.0, "capped at 2×");
+        assert_eq!(reach(spread(1.0)), 48.0);
+        assert_eq!(reach(spread(2.0)), 96.0);
     }
 
     #[test]
     fn scissor_scales_grows_and_clamps() {
         // a 100 px square at (200, 100) in a 1920×1080 scene, at the half level
-        let s = level_scissor([200.0, 100.0, 300.0, 200.0], (1920, 1080), (960, 540));
-        assert_eq!(s, Some((52, 2, 146, 146)));
+        let s = level_scissor([200.0, 100.0, 300.0, 200.0], 48.0, (1920, 1080), (960, 540));
+        assert_eq!(s, Some((76, 26, 98, 98)));
         // at the edge: clamped
-        let s = level_scissor([0.0, 0.0, 10.0, 10.0], (1920, 1080), (240, 135));
+        let s = level_scissor([0.0, 0.0, 10.0, 10.0], 96.0, (1920, 1080), (240, 135));
         assert_eq!(s, Some((0, 0, 14, 14)));
         // outside the target: nothing
         assert_eq!(
-            level_scissor([3000.0, 0.0, 3100.0, 10.0], (1920, 1080), (960, 540)),
+            level_scissor([3000.0, 0.0, 3100.0, 10.0], 48.0, (1920, 1080), (960, 540)),
             None
         );
     }
