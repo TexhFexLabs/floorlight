@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Release candidate 1.0.0-rc.1 (P8.R.3): workspace version `1.0.0-rc.1`, a draft pre-release
+  with the packages and the add-on images `1.0.0-rc.1`.
 - Phase 8 review (P8.R.1, `docs/reviews/phase-8.md`): alerts keep per-tile state and a
   deadband, the add-on image carries CA certificates on a newer base and is checked before the
   push, panels reconnect when the HA admins change, plus smaller fixes (M4, M8, M9, M11).
