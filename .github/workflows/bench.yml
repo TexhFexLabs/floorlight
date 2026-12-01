@@ -9,6 +9,15 @@ on:
     branches: [main]
     paths-ignore: ["docs/**", "**/*.md"]
   workflow_dispatch:
+    inputs:
+      quality:
+        description: "Quality preset for every scenario (auto = the adapter's default)"
+        default: auto
+        type: choice
+        options: [auto, high, medium, low]
+      scenarios:
+        description: "Space-separated scenarios"
+        default: "startup orbit orbit-lit idle idle-live toggle ui-anim"
 
 concurrency:
   group: bench-zimaboard-${{ github.ref }}
@@ -44,9 +53,12 @@ jobs:
       - run: cargo build --release -p floorlight-app
       - run: cargo xtask size-check target/release/floorlight
       - name: Scenarios
+        env:
+          QUALITY: ${{ inputs.quality }}
+          SCENARIOS: ${{ inputs.scenarios }}
         run: |
-          for s in startup orbit orbit-lit idle idle-live toggle ui-anim; do
-            cargo xtask bench --scenario "$s" --venue zimaboard --size 1920x1080 --bin target/release/floorlight
+          for s in ${SCENARIOS:-startup orbit orbit-lit idle idle-live toggle ui-anim}; do
+            cargo xtask bench --scenario "$s" --venue zimaboard --size 1920x1080 --quality "${QUALITY:-auto}" --bin target/release/floorlight
           done
       - run: cargo xtask budget-check --venue zimaboard
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
