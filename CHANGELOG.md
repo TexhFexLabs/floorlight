@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Preview 6 (self-check, P8.14.3): the model moves beside the docked detail panel, the
+  brightness bar has the mockup's warm glow, "In the room" shows sparklines, KPI tiles follow
+  the mockup, and a kiosk at 800×480 fits the model between the title and the pills.
 - Performance of the additions measured on the ZimaBoard and the Mac (`docs/perf/redesign.md`);
   the bench workflow samples the GPU clock and runs any list of houses, and the bench has
   the `noblit`, `noegui` and `nopanel` knobs (P8.14.2).
