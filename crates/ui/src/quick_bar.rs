@@ -160,6 +160,23 @@ fn chip_widths(ctx: &egui::Context, entries: &[EntityRef], replica: &Replica) ->
         .collect()
 }
 
+/// The pill's width for chips of `widths` within `max`: all of them when they fit, else
+/// only as many as fit whole, so no chip is cut at the pill's edge (the rest scroll in).
+/// At least the first chip.
+pub fn fit_width(widths: &[f32], max: f32) -> f32 {
+    const GAP: f32 = 6.0;
+    const PAD: f32 = 20.0;
+    let mut w = PAD;
+    for (i, cw) in widths.iter().enumerate() {
+        let next = w + cw + if i > 0 { GAP } else { 0.0 };
+        if next > max && i > 0 {
+            break;
+        }
+        w = next;
+    }
+    w
+}
+
 /// The width the pill wants this frame (`None`: no pill), so the media pill can make room.
 pub fn wanted_width(ctx: &egui::Context, bar: &QuickBar, replica: &Replica) -> Option<f32> {
     let entries: Vec<EntityRef> = resolve(&bar.choice, replica.quick())
@@ -233,7 +250,7 @@ pub fn show(ctx: &egui::Context, bar: &mut QuickBar, c: QuickCtx<'_>) -> Vec<Com
         // no room beside the media pill (Compact, Phone): above it
         bar.rect = None;
     }
-    let w = content.min(max_w.max(120.0));
+    let w = fit_width(&widths, max_w.max(120.0)).min(content);
     let y = match (c.media, max_w < 120.0) {
         (Some(m), true) => m.min.y - 8.0 - h,
         _ => c.free.max.y - 16.0 - h,
@@ -546,6 +563,18 @@ mod tests {
         assert_eq!((&*domain, &*service), ("input_select", "select_option"));
         assert_eq!(data, vec![("option".into(), AttrValue::Str("Away".into()))]);
         assert_eq!(optimistic.and_then(|o| o.state).as_deref(), Some("Away"));
+    }
+
+    /// Owner screenshot (P8.14.1): a chip is never cut at the pill's edge.
+    #[test]
+    fn pill_ends_after_the_last_whole_chip() {
+        let widths = [100.0, 120.0, 140.0];
+        // everything fits: padding 20 + chips + 2 gaps
+        assert_eq!(fit_width(&widths, 1000.0), 20.0 + 360.0 + 12.0);
+        // the third chip would be cut: the pill ends after the second
+        assert_eq!(fit_width(&widths, 300.0), 20.0 + 100.0 + 6.0 + 120.0);
+        // never less than the first chip
+        assert_eq!(fit_width(&widths, 50.0), 120.0);
     }
 
     #[test]

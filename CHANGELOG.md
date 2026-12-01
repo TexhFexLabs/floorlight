@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Quick access pill: it ends after the last chip that fits whole instead of cutting one at
+  its edge; the others scroll in.
 - Docs: the add-on and pairing entries in the guides, the shape kit and add-on mode in
   `docs/architecture.md`, a new README screenshot (P8.14.1).
 - Home Assistant add-on packaging: `deploy/addon/Dockerfile`, a release job that pushes

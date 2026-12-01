@@ -548,7 +548,7 @@ Design [§11](../../design/README.md), ADRs 0044–0048, ADR 0031 addendum 21; d
 
 ### Task 8.14.1 Strings and docs (P8.14.1)
 - `cargo xtask i18n`; `docs/guide/*`; README screenshots from `--demo`; `docs/architecture.md` (shape kit, add-on mode).
-- **Done (2026-12-01):** there is no `xtask i18n` (the DE/EN key parity is a UI test, green); every new key exists in both languages. `docs/guide/hub-and-web.md` (pairing entries, copy, countdown), `docs/guide/home-assistant-addon.md` (P8.13.4), `docs/architecture.md` (shape kit, Ultra, add-on mode), README `docs/img/3d.png` from `--demo` (window capture with the macOS title bar, media and quick pills). Seen in the capture: a quick chip's label is clipped at the floor stack instead of ending in an ellipsis; fixed before preview 6.
+- **Done (2026-12-01):** there is no `xtask i18n` (the DE/EN key parity is a UI test, green); every new key exists in both languages. `docs/guide/hub-and-web.md` (pairing entries, copy, countdown), `docs/guide/home-assistant-addon.md` (P8.13.4), `docs/architecture.md` (shape kit, Ultra, add-on mode), README `docs/img/3d.png` from `--demo` (window capture with the macOS title bar, media and quick pills). Seen in the capture: a quick chip was clipped at the pill's edge; fixed: `quick_bar::fit_width` ends the pill after the last whole chip and the rest scroll in (`pill_ends_after_the_last_whole_chip`).
 
 ### Task 8.14.2 Performance of the additions (P8.14.2) · 🧪
 - ZimaBoard: every scenario with the furnished demo house plus `ui-anim` playing; Mac `orbit-ultra`; `web-size-check`; RSS. Appended to `docs/perf/redesign.md`. A miss goes to the owner with numbers.
