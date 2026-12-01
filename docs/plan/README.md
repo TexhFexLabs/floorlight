@@ -321,7 +321,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.14.1 | Strings and docs of the additions | S |  |
 | ☑ | P8.14.2 | Performance of the additions (incl. the `ui-anim` fix from preview 5: ZimaBoard ≤ 8.3 ms) | S | 🧪 |
 | ☑ | P8.14.3 | Preview 6: final (self-check since 2026-12-01 evening; screenshots into the PR) | S | 👁 |
-| ☐ | P8.R.1 | Phase 8 review | M |  |
+| ☑ | P8.R.1 | Phase 8 review | M |  |
 | ☐ | P8.R.2 | PR, CI green; merge only after the owner's go (the final stop) | S |  |
 | ☐ | P8.R.3 | Release candidate 1.0.0-rc.1 (draft pre-release + add-on images) | S |  |
 | ☐ | P8.R.4 | Clean install by Claude on the owner's HA: add-on from the button/repository, new house, Mac pairing (no wait; the owner's go comes at the PR; then P6.5.3) | S | 👤 |

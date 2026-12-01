@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Phase 8 review (P8.R.1, `docs/reviews/phase-8.md`): alerts keep per-tile state and a
+  deadband, the add-on image carries CA certificates on a newer base and is checked before the
+  push, panels reconnect when the HA admins change, plus smaller fixes (M4, M8, M9, M11).
 - Preview 6 (self-check, P8.14.3): the model moves beside the docked detail panel, the
   brightness bar has the mockup's warm glow, "In the room" shows sparklines, KPI tiles follow
   the mockup, and a kiosk at 800×480 fits the model between the title and the pills.

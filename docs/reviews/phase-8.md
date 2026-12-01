@@ -218,31 +218,31 @@ Fix:
 
 | ID | Status | Commit |
 |---|---|---|
-| I1 | | |
-| I2 | | |
-| I3 | | |
-| I4 | | |
-| M1 | | |
-| M2 | | |
-| M3 | | |
-| M4 | | |
-| M5 | | |
-| M6 | | |
-| M7 | | |
-| M8 | | |
-| M9 | | |
-| M10 | | |
-| M11 | | |
-| N1 | | |
-| N2 | | |
-| N3 | | |
-| N4 | | |
-| N5 | | |
-| N6 | | |
-| N7 | | |
-| N8 | | |
-| N9 | | |
-| N10 | | |
-| N11 | | |
-| N12 | | |
-| N13 | | |
+| I1 | fixed | 660446b |
+| I2 | fixed | 660446b |
+| I3 | fixed (smoke test runs in the release job) | 94cc107 |
+| I4 | fixed | 8916ac5 |
+| M1 | open: question to the owner in the phase 8 PR | |
+| M2 | open: question to the owner in the phase 8 PR | |
+| M3 | open: question to the owner in the phase 8 PR | |
+| M4 | fixed | 9c91453 |
+| M5 | open: question to the owner in the phase 8 PR | |
+| M6 | open: question to the owner in the phase 8 PR | |
+| M7 | open: question to the owner in the phase 8 PR | |
+| M8 | fixed | a70265f |
+| M9 | fixed | 9c91453 |
+| M10 | fixed (ADR 0043 addendum 1) | 660446b |
+| M11 | fixed | 9c91453 |
+| N1 | open: question to the owner in the phase 8 PR | |
+| N2 | open: question to the owner in the phase 8 PR | |
+| N3 | open: question to the owner in the phase 8 PR | |
+| N4 | open: question to the owner in the phase 8 PR | |
+| N5 | open: question to the owner in the phase 8 PR | |
+| N6 | open: question to the owner in the phase 8 PR | |
+| N7 | open: question to the owner in the phase 8 PR | |
+| N8 | open: question to the owner in the phase 8 PR | |
+| N9 | open: question to the owner in the phase 8 PR | |
+| N10 | open: question to the owner in the phase 8 PR | |
+| N11 | open: question to the owner in the phase 8 PR | |
+| N12 | open: question to the owner in the phase 8 PR | |
+| N13 | open: question to the owner in the phase 8 PR | |
