@@ -740,6 +740,64 @@ fn present_matches_direct_render() {
     );
 }
 
+/// P8.14.2: `present_to` copies the scene texture when the target allows it (same format
+/// and size, `COPY_DST`), else it blits; both give the scene's pixels.
+#[test]
+fn present_to_copies_when_it_can_and_blits_otherwise() {
+    let gpu = common::gpu();
+    let h = house("minimal");
+    let geo = build_geometry(&h).unwrap();
+    let palette = Palette::blueprint_dark_placeholder();
+    let size = (160, 120);
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
+    r.set_house(&gpu, &geo, &object_instances(&h, &palette));
+    let cam = camera(Vec3::new(-6.0, -6.0, 10.0), Vec3::new(3.0, 2.0, 0.0), size);
+    let cmd = r.render(&gpu, &cam);
+    gpu.queue.submit([cmd]);
+    let direct = readback_rgba(&gpu, r.scene_texture(), size);
+
+    let copyable = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("copy target"),
+        size: wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: OFFSCREEN_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let plain = target(&gpu, size);
+    for (tex, copies) in [(&copyable, true), (&plain, false)] {
+        let view = tex.create_view(&Default::default());
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        assert_eq!(r.present_to(&mut enc, tex, &view), copies);
+        gpu.queue.submit([enc.finish()]);
+        let got = readback_rgba(&gpu, tex, size);
+        let max_diff = direct
+            .iter()
+            .zip(&got)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap_or(0);
+        assert!(max_diff <= 1, "copies={copies}: differed by {max_diff}");
+    }
+
+    // a scaled scene (render scale below 1) cannot be copied
+    r.set_quality(&gpu, QualitySettings::of(Quality::Low));
+    let cmd = r.render(&gpu, &cam);
+    gpu.queue.submit([cmd]);
+    let view = copyable.create_view(&Default::default());
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    assert!(!r.present_to(&mut enc, &copyable, &view));
+    gpu.queue.submit([enc.finish()]);
+}
+
 /// P8.2.2, preview 5: the blur runs only where glass is (`blur_backdrop` with the glass
 /// regions), only when the scene or the regions changed, and never below High.
 #[test]

@@ -2004,6 +2004,33 @@ impl Renderer {
         pass.draw(0..3, 0..1);
     }
 
+    /// Puts the cached 3D scene onto `target` (P8.14.2): a texture copy when the target has
+    /// the scene's size and format (modulo sRGB) and allows `COPY_DST`, else the blit of
+    /// [`Self::present`]. On the HD Graphics 500 the copy keeps the driver's colour
+    /// compression and costs a fraction of the shader blit. Returns whether it copied.
+    pub fn present_to(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::Texture,
+        view: &wgpu::TextureView,
+    ) -> bool {
+        let src = &self.scene.texture.texture;
+        let copyable = target.usage().contains(wgpu::TextureUsages::COPY_DST)
+            && target.size() == src.size()
+            && target.sample_count() == 1
+            && target.format().remove_srgb_suffix() == src.format().remove_srgb_suffix();
+        if copyable {
+            encoder.copy_texture_to_texture(
+                src.as_image_copy(),
+                target.as_image_copy(),
+                src.size(),
+            );
+        } else {
+            self.present(encoder, view);
+        }
+        copyable
+    }
+
     /// How often Ultra's SSAO ran; `None` while it is off (ADR 0045).
     pub fn ssao_runs(&self) -> Option<u64> {
         self.ssao.as_ref().map(|s| s.runs())
