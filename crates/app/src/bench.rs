@@ -205,7 +205,21 @@ pub fn run_bench(
         }
         q => q,
     };
-    renderer.set_quality(&gpu, floorlight_render::QualitySettings::of(level));
+    let mut settings = floorlight_render::QualitySettings::of(level);
+    // a bench-only experiment knob to split the cost of a level (preview 5 performance):
+    // `shadow1024`, `noblur`, `nomsaa`, comma-separated
+    if let Ok(t) = std::env::var("FLOORLIGHT_BENCH_TWEAK") {
+        for k in t.split(',') {
+            match k.trim() {
+                "shadow1024" => settings.shadow = 1024,
+                "noblur" => settings.backdrop_blur = false,
+                "nomsaa" => settings.msaa = 1,
+                _ => {}
+            }
+        }
+        tracing::info!(tweak = %t, ?settings, "bench tweak");
+    }
+    renderer.set_quality(&gpu, settings);
     let objects = object_instances(house, renderer.palette());
     renderer.set_house(&gpu, geometry, &objects);
     state.set_scene(house, &objects);
