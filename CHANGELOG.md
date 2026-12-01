@@ -249,6 +249,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is taken without the caps, so two high walls keep a clean mitre (P8.9.1, ADR 0044).
 - Earlier cutaway: in Walls Auto a wall drops when the camera is within about ±96° of its
   outward normal (was ±78°), so side-on walls no longer block the view (P8.9.2, ADR 0044).
+- Lifted floors: in "All floors" each floor sits 0.5 m above the one below, so the eye can
+  look between them (also for picking and room focus). Markers, callouts and lamp dots
+  under a higher floor's slab, seen from the camera, fade to 35 % and 85 % size; hover,
+  selection or an open panel bring them back. The test is a CPU ray against the room
+  polygons, allocation-free (P8.9.3, ADR 0044).
 
 ### Added
 

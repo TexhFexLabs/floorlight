@@ -35,6 +35,8 @@ pub struct ShownLamp {
     pub index: usize,
     pub top: Vec2,
     pub foot: Vec2,
+    /// Under a higher floor's slab: faded and smaller (ADR 0044).
+    pub hidden: bool,
 }
 
 /// Every lamp of `house`.
@@ -77,26 +79,34 @@ pub fn paint(
     shown: &[ShownLamp],
     replica: &Replica,
     selected: Option<&ObjectId>,
+    pointer: Option<egui::Pos2>,
     t: &crate::ds::Tokens,
 ) {
-    let drop = egui::Stroke::new(1.0, t.dim.gamma_multiply(0.35));
     for s in shown {
         let lamp = &lamps[s.index];
         let top = egui::pos2(s.top.x, s.top.y);
         let foot = egui::pos2(s.foot.x, s.foot.y);
+        let is_selected = selected == Some(&lamp.object);
+        let hovered = pointer.is_some_and(|p| p.distance(top) <= HALO_PX);
+        let (a, k) = super::emphasis(s.hidden, hovered, is_selected);
+        let drop = egui::Stroke::new(1.0, t.dim.gamma_multiply(0.35 * a));
         if top.distance(foot) > DOT_PX {
             painter.extend(egui::Shape::dashed_line(&[foot, top], drop, 2.0, 3.0));
         }
         let on = lit(replica, lamp);
         if let Some(b) = on {
-            painter.circle_filled(top, HALO_PX, t.glow.gamma_multiply(0.22 + b / 4.0));
+            painter.circle_filled(
+                top,
+                HALO_PX * k,
+                t.glow.gamma_multiply((0.22 + b / 4.0) * a),
+            );
         }
         let fill = if on.is_some() { t.glow } else { t.panel };
-        let ring = if selected == Some(&lamp.object) {
+        let ring = if is_selected {
             egui::Stroke::new(SELECTED_RING_PX, t.accent)
         } else {
-            egui::Stroke::new(RING_PX, t.dim)
+            egui::Stroke::new(RING_PX, t.dim.gamma_multiply(a))
         };
-        painter.circle(top, DOT_PX, fill, ring);
+        painter.circle(top, DOT_PX * k, fill.gamma_multiply(a), ring);
     }
 }

@@ -102,6 +102,9 @@ impl StationWidget {
 }
 
 impl OverlayWidget for StationWidget {
+    fn object(&self) -> Option<&ObjectId> {
+        Some(&self.object)
+    }
     fn anchor(&self) -> Vec3 {
         self.anchor
     }

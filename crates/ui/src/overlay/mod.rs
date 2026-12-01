@@ -29,7 +29,9 @@ use floorlight_core::Replica;
 use floorlight_house::{House, ObjectId, OverlayVisibility};
 use floorlight_protocol::{Command, EntityRef};
 use floorlight_render::OrbitCamera;
-use floorlight_render::views::{FloorView, FloorVisual, floor_states_into};
+use floorlight_render::views::{
+    FloorView, FloorVisual, HIDDEN_ALPHA, HIDDEN_SCALE, Slabs, floor_states_into,
+};
 use glam::{Vec2, Vec3};
 
 pub use layout::{Candidate, HYSTERESIS_PX, OverlayLayout, Placement};
@@ -180,6 +182,21 @@ pub trait OverlayWidget: Send + Sync {
     fn callout(&self) -> bool {
         false
     }
+    /// The house object this overlay belongs to, if any: its open panel brings a faded
+    /// overlay back to full strength (ADR 0044).
+    fn object(&self) -> Option<&ObjectId> {
+        None
+    }
+}
+
+/// `(alpha factor, scale)` of a marker: faded and smaller while it is under a higher
+/// floor's slab, full on hover, selection or an open panel (ADR 0044).
+pub fn emphasis(hidden: bool, hovered: bool, selected: bool) -> (f32, f32) {
+    if hidden && !hovered && !selected {
+        (HIDDEN_ALPHA, HIDDEN_SCALE)
+    } else {
+        (1.0, 1.0)
+    }
 }
 
 /// The view state the selection rules depend on.
@@ -200,6 +217,10 @@ pub struct OverlaySet {
     /// (elevation, height) per floor, for the exploded offsets.
     floors: Vec<(f32, f32)>,
     visuals: Vec<FloorVisual>,
+    /// The room slabs, for the hidden-marker test (ADR 0044).
+    slabs: Slabs,
+    /// Per widget: under a higher floor's slab in the last update.
+    hidden: Vec<bool>,
     cands: Vec<Candidate>,
     layout: OverlayLayout,
     lamps: Vec<lamps::LampMarker>,
@@ -380,6 +401,8 @@ impl OverlaySet {
                 .map(|f| (f.elevation, f.height))
                 .collect(),
             visuals: Vec::with_capacity(house.floors.len()),
+            slabs: Slabs::from_house(house),
+            hidden: vec![false; n],
             cands: Vec::with_capacity(n),
             layout: OverlayLayout::new(),
         }
@@ -449,12 +472,16 @@ impl OverlaySet {
     ) -> &[Placement] {
         let view_proj = camera.view_proj(viewport);
         let eye = camera.eye();
-        if view.exploded {
-            floor_states_into(&self.floors, FloorView::Exploded, &mut self.visuals);
+        let fv = if view.exploded {
+            FloorView::Exploded
         } else {
-            self.visuals.clear();
-        }
+            FloorView::Normal {
+                active: view.active_floor,
+            }
+        };
+        floor_states_into(&self.floors, fv, &mut self.visuals);
         self.cands.clear();
+        self.hidden.fill(false);
         for (i, w) in self.widgets.iter().enumerate() {
             let w = w.as_ref();
             if !Self::selected(w, &view) {
@@ -487,6 +514,7 @@ impl OverlaySet {
             if max.x < 0.0 || max.y < 0.0 || min.x > viewport.x || min.y > viewport.y {
                 continue;
             }
+            self.hidden[i] = self.slabs.occluded(eye, anchor, w.floor(), &self.visuals);
             self.cands.push(Candidate {
                 id: OverlayId(i as u32),
                 anchor: at,
@@ -537,6 +565,7 @@ impl OverlaySet {
                 index,
                 top: t,
                 foot: f,
+                hidden: self.slabs.occluded(eye, top, l.floor, &self.visuals),
             });
         }
     }
@@ -549,6 +578,11 @@ impl OverlaySet {
     /// The placements of the last [`OverlaySet::update`].
     pub fn shown(&self) -> &[Placement] {
         self.layout.placed()
+    }
+
+    /// Whether the overlay was under a higher floor's slab in the last update.
+    pub fn is_hidden(&self, id: OverlayId) -> bool {
+        self.hidden.get(id.0 as usize).copied().unwrap_or(false)
     }
 }
 
@@ -586,14 +620,21 @@ pub fn draw_overlays(ctx: &egui::Context, set: &OverlaySet, octx: &mut OverlayCt
                     &set.lamps_shown,
                     octx.replica,
                     octx.selected,
+                    ui.ctx().pointer_hover_pos(),
                     &t,
                 );
             }
         });
+    let pointer = ctx.pointer_hover_pos();
     for p in set.shown() {
         let w = set.widget(p.id);
+        let rect =
+            egui::Rect::from_min_max(egui::pos2(p.min.x, p.min.y), egui::pos2(p.max.x, p.max.y));
+        let hovered = pointer.is_some_and(|q| rect.contains(q));
+        let selected = w.object().is_some_and(|o| octx.selected == Some(o));
+        let (fade, scale) = emphasis(set.is_hidden(p.id), hovered, selected);
         octx.id = p.id;
-        octx.alpha = p.alpha;
+        octx.alpha = p.alpha * fade;
         octx.anchor = egui::pos2(p.anchor.x, p.anchor.y);
         octx.mirrored = p.mirrored;
         let size = egui::vec2(p.max.x - p.min.x, p.max.y - p.min.y);
@@ -609,10 +650,22 @@ pub fn draw_overlays(ctx: &egui::Context, set: &OverlaySet, octx: &mut OverlayCt
             .fade_in(false)
             .show(ctx, |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(octx.clip));
-                ui.multiply_opacity(p.alpha);
+                ui.multiply_opacity(p.alpha * fade);
                 ui.set_max_size(size);
                 w.ui(ui, octx);
             });
+        if scale != 1.0 {
+            // smaller around the anchor; input keeps the full rect, so hovering the
+            // faded overlay anywhere brings it back (ADR 0044)
+            let a = octx.anchor.to_vec2();
+            let t = egui::emath::TSTransform::from_translation(a)
+                * egui::emath::TSTransform::from_scaling(scale)
+                * egui::emath::TSTransform::from_translation(-a);
+            ctx.transform_layer_shapes(
+                egui::LayerId::new(egui::Order::Background, area_id(p.id)),
+                t,
+            );
+        }
     }
 }
 
@@ -736,6 +789,78 @@ mod tests {
             delay > std::time::Duration::from_secs(1),
             "overlays must not keep egui repainting: {delay:?}"
         );
+    }
+
+    /// A widget at a fixed anchor on a fixed floor.
+    struct At(Vec3, usize);
+    impl OverlayWidget for At {
+        fn anchor(&self) -> Vec3 {
+            self.0
+        }
+        fn priority(&self) -> u8 {
+            1
+        }
+        fn importance(&self, _: &Replica) -> Importance {
+            Importance::Important
+        }
+        fn size_hint(&self) -> egui::Vec2 {
+            egui::vec2(40.0, 20.0)
+        }
+        fn ui(&self, _: &mut egui::Ui, _: &mut OverlayCtx<'_>) {}
+        fn floor(&self) -> usize {
+            self.1
+        }
+        fn entities(&self) -> &[EntityRef] {
+            &[]
+        }
+    }
+
+    #[test]
+    fn hidden_marker_full_on_hover() {
+        use floorlight_render::views::{HIDDEN_ALPHA, HIDDEN_SCALE};
+        assert_eq!(emphasis(true, false, false), (HIDDEN_ALPHA, HIDDEN_SCALE));
+        assert_eq!(emphasis(true, true, false), (1.0, 1.0), "hover");
+        assert_eq!(emphasis(true, false, true), (1.0, 1.0), "selected or open");
+        assert_eq!(emphasis(false, false, false), (1.0, 1.0));
+    }
+
+    /// ADR 0044: a ground-floor marker under the upper floor's slab fades in "All" and in
+    /// the exploded view alike; with only the ground floor active it does not.
+    #[test]
+    fn exploded_uses_same_fade() {
+        let house =
+            floorlight_house::from_ron_str(include_str!("../../../app/assets/demo.house.ron"))
+                .unwrap();
+        let up = &house.floors[1];
+        let p = floorlight_house::rooms::label_point(up, &up.rooms[0]).unwrap();
+        let ground = house.floors[0].elevation + 1.0;
+        let mut set =
+            OverlaySet::with_widgets(&house, vec![Box::new(At(Vec3::new(p.x, p.y, ground), 0))]);
+        let mut camera = OrbitCamera::framing(crate::app::state::house_bounds(&house).unwrap());
+        camera.target = Vec3::new(p.x, p.y, ground);
+        camera.pitch_deg = 80.0;
+        let replica = Replica::new();
+        let mut hidden = |active_floor, exploded| {
+            let shown = set
+                .update(
+                    &camera,
+                    Vec2::new(800.0, 600.0),
+                    OverlayView {
+                        replica: &replica,
+                        density: MarkerDensity::All,
+                        active_floor,
+                        exploded,
+                        max_dist: OVERLAY_MAX_DIST_M,
+                        label_dist: 12.0,
+                    },
+                )
+                .len();
+            assert_eq!(shown, 1);
+            set.is_hidden(OverlayId(0))
+        };
+        assert!(hidden(None, false), "all floors");
+        assert!(hidden(None, true), "exploded");
+        assert!(!hidden(Some(0), false), "ground floor only");
     }
 
     #[test]

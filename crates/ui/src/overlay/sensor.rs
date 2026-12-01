@@ -70,6 +70,9 @@ pub fn kind_icon(kind: super::format::ValueKind) -> crate::ds::icon::Icon {
 }
 
 impl OverlayWidget for SensorBadge {
+    fn object(&self) -> Option<&ObjectId> {
+        Some(&self.object)
+    }
     fn anchor(&self) -> Vec3 {
         self.anchor
     }

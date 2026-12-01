@@ -2987,15 +2987,16 @@ mod tests {
         app.set_scene(&house, &objects);
         app.set_floors(&house);
         assert_eq!(app.active_floor(), None);
-        // a point on the upper floor's floor (z = 2.6)
-        let p = glam::Vec3::new(1.0, 1.0, 2.6);
+        // a point on the upper floor's floor, lifted in "All" (ADR 0044)
+        let z = 2.6 + floorlight_render::views::ALL_FLOORS_GAP_M;
+        let p = glam::Vec3::new(1.0, 1.0, z);
         let px = project(app.camera.view_proj(VP), p, VP).unwrap();
         assert!(app.on_gesture(Gesture::DoubleTap(px), VP, &c, 0).redraw);
         for _ in 0..40 {
             app.camera.update(16.0);
         }
         assert!(
-            (app.camera.pose().target.z - 2.6).abs() < 1e-3,
+            (app.camera.pose().target.z - z).abs() < 1e-3,
             "{:?}",
             app.camera.pose()
         );
