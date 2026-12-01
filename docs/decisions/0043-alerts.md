@@ -32,3 +32,8 @@ The redesign shows a bell with a count, a "2 notices, 1 warning" line in the 3D 
 - No new dependency and no new HA subscription.
 - Alerts work the same on every client because the hub computes them once.
 - A later ADR may add HA persistent notifications as another rule source (the owner chose not to now).
+
+## Addendum 1 (2026-12-02, phase 8 review I1, I2, M10)
+- **Deadband.** A threshold alert that is on stays on until the value falls 2 % (at least 0.1) below its threshold; a low battery clears one percent above the limit. A value hovering at a limit no longer flaps the bell, and "Hide" holds.
+- **Per tile.** Two dashboard tiles on the same entity keep their own state; the list is re-sent only when it changes for the clients (a value that moved by less than 1 does not count).
+- **Open rule as built.** A `cover` with `device_class` garage, gate or door, or one bound as an opening, counts as open while `open` or `opening`. This is the rule of the table above, widened to gates and doors.

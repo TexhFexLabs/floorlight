@@ -282,3 +282,112 @@ fn service_down_is_critical() {
     assert_eq!(a.list()[0].severity, AlertSeverity::Critical);
     assert_eq!(a.list()[0].entity, r("binary_sensor.db"));
 }
+
+fn tile(id: &str, server: &str, warn: f32) -> AlertTile {
+    AlertTile {
+        entity: r(id),
+        server: server.into(),
+        warn: Some(warn),
+        crit: None,
+        service: false,
+    }
+}
+
+/// Review I1: two tiles on one entity with different thresholds keep their own "since";
+/// the list does not change from one evaluation to the next.
+#[test]
+fn two_tiles_on_one_entity_keep_a_stable_list() {
+    let mut cache = EntityCache::new();
+    let mut a = Alerts::new(AlertConfig::default());
+    put(&mut cache, "sensor.cpu", "80", &[], 0);
+    let b = AlertBindings {
+        watched: Vec::new(),
+        tiles: vec![tile("sensor.cpu", "a", 70.0), tile("sensor.cpu", "b", 90.0)],
+    };
+    assert!(a.evaluate(&cache, &b, NOW));
+    assert_eq!(a.list().len(), 1);
+    for k in 1..5 {
+        assert!(
+            !a.evaluate(&cache, &b, NOW + k * 1_000),
+            "evaluation {k} changed the list"
+        );
+    }
+    assert_eq!(a.list()[0].since_ms, NOW);
+}
+
+/// Review I1: an active threshold alert does not re-send for every small value change.
+#[test]
+fn small_value_changes_of_an_active_alert_send_nothing() {
+    let mut cache = EntityCache::new();
+    let mut a = Alerts::new(AlertConfig::default());
+    let b = AlertBindings {
+        watched: Vec::new(),
+        tiles: vec![tile("sensor.cpu", "a", 80.0)],
+    };
+    put(&mut cache, "sensor.cpu", "85", &[], 0);
+    assert!(a.evaluate(&cache, &b, NOW));
+    put(&mut cache, "sensor.cpu", "85.4", &[], 0);
+    assert!(!a.evaluate(&cache, &b, NOW + 1_000));
+    put(&mut cache, "sensor.cpu", "91", &[], 0);
+    assert!(a.evaluate(&cache, &b, NOW + 2_000), "a real change is sent");
+}
+
+/// Review I2: a value hovering at the limit does not flap the alert.
+#[test]
+fn threshold_does_not_flap_at_boundary() {
+    let mut cache = EntityCache::new();
+    let mut a = Alerts::new(AlertConfig::default());
+    let b = AlertBindings {
+        watched: Vec::new(),
+        tiles: vec![tile("sensor.cpu", "a", 80.0)],
+    };
+    put(&mut cache, "sensor.cpu", "80.3", &[], 0);
+    a.evaluate(&cache, &b, NOW);
+    assert_eq!(a.list().len(), 1);
+    for (k, v) in ["79.8", "80.4", "79.9", "79.0"].iter().enumerate() {
+        put(&mut cache, "sensor.cpu", v, &[], 0);
+        a.evaluate(&cache, &b, NOW + (k as u64 + 1) * 1_000);
+        assert_eq!(a.list().len(), 1, "{v} keeps the alert");
+    }
+    put(&mut cache, "sensor.cpu", "78", &[], 0);
+    a.evaluate(&cache, &b, NOW + 10_000);
+    assert!(a.list().is_empty(), "well below the limit clears");
+}
+
+/// Review I2: a battery hovering at the limit does not flap either.
+#[test]
+fn battery_does_not_flap_at_boundary() {
+    let mut cache = EntityCache::new();
+    let mut a = Alerts::new(AlertConfig::default());
+    let b = AlertBindings {
+        watched: vec![watch("sensor.lock_battery", "lock", false)],
+        tiles: Vec::new(),
+    };
+    put(
+        &mut cache,
+        "sensor.lock_battery",
+        "14",
+        &[class("battery")],
+        0,
+    );
+    a.evaluate(&cache, &b, NOW);
+    assert_eq!(a.list().len(), 1);
+    put(
+        &mut cache,
+        "sensor.lock_battery",
+        "15",
+        &[class("battery")],
+        0,
+    );
+    a.evaluate(&cache, &b, NOW + 1_000);
+    assert_eq!(a.list().len(), 1, "at the limit it stays");
+    put(
+        &mut cache,
+        "sensor.lock_battery",
+        "16",
+        &[class("battery")],
+        0,
+    );
+    a.evaluate(&cache, &b, NOW + 2_000);
+    assert!(a.list().is_empty(), "one percent above clears");
+}

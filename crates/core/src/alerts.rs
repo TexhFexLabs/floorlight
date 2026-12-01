@@ -78,7 +78,8 @@ pub struct Alerts {
     cfg: AlertConfig,
     list: Vec<Alert>,
     /// When each tile entity first reached its current severity (Unix ms).
-    crossed: HashMap<EntityRef, (AlertSeverity, u64)>,
+    /// Per tile (server, entity): the severity it reached and since when (review I1).
+    crossed: HashMap<(Box<str>, EntityRef), (AlertSeverity, u64)>,
 }
 
 /// `binary_sensor` device classes that are openings.
@@ -129,6 +130,46 @@ fn severity_word(s: AlertSeverity) -> &'static str {
 
 fn key(rule: &str, e: &EntityRef, tail: impl std::fmt::Display) -> Box<str> {
     format!("{rule}:{}:{}:{tail}", e.source.0, e.id.as_str()).into()
+}
+
+/// How far below a threshold an active alert stays on (review I2): 2 % of it, at least 0.1.
+fn deadband(threshold: f32) -> f32 {
+    (threshold.abs() * 0.02).max(0.1)
+}
+
+/// The severity of a tile's value; an alert that was on stays on until the value falls
+/// below its threshold by [`deadband`] (review I2).
+fn threshold_severity(t: &AlertTile, v: f32, prev: Option<AlertSeverity>) -> Option<AlertSeverity> {
+    let above = |th: Option<f32>, held: bool| {
+        th.is_some_and(|th| v >= if held { th - deadband(th) } else { th })
+    };
+    if above(t.crit, prev == Some(AlertSeverity::Critical)) {
+        Some(AlertSeverity::Critical)
+    } else if above(t.warn, prev.is_some()) {
+        Some(AlertSeverity::Warning)
+    } else {
+        None
+    }
+}
+
+/// The lists are the same for the clients: equal but for values that moved by less than 1
+/// (an active alert does not re-send for 85 → 85.4 %; review I1).
+fn same_alerts(a: &[Alert], b: &[Alert]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| {
+            let value = match (x.value, y.value) {
+                (Some(p), Some(q)) => (p - q).abs() < 1.0,
+                (p, q) => p == q,
+            };
+            value
+                && x.key == y.key
+                && x.severity == y.severity
+                && x.rule == y.rule
+                && x.entity == y.entity
+                && x.object == y.object
+                && x.server == y.server
+                && x.since_ms == y.since_ms
+        })
 }
 
 impl Alerts {
@@ -206,42 +247,35 @@ impl Alerts {
                     _ => None,
                 }
             };
-            if let Some(v) = battery.filter(|v| *v < self.cfg.battery_pct) {
-                next.push(alert(
-                    AlertRule::Battery,
-                    key("battery", &w.entity, "low"),
-                    Some(v),
-                ));
+            // a low battery clears only one percent above the limit (review I2)
+            let k = key("battery", &w.entity, "low");
+            let limit = if self.list.iter().any(|a| a.key == k) {
+                self.cfg.battery_pct + 1.0
+            } else {
+                self.cfg.battery_pct
+            };
+            if let Some(v) = battery.filter(|v| *v < limit) {
+                next.push(alert(AlertRule::Battery, k, Some(v)));
             }
         }
+        let mut crossed = HashMap::with_capacity(b.tiles.len());
         for t in &b.tiles {
+            let tile = (t.server.clone(), t.entity.clone());
+            let prev = self.crossed.get(&tile).copied();
             let v = view(&t.entity).and_then(number);
             let down =
                 t.service && view(&t.entity).is_some_and(|s| service_up(&s.state) == Some(false));
             let sev = if t.service {
                 down.then_some(AlertSeverity::Critical)
             } else {
-                v.and_then(|v| {
-                    if t.crit.is_some_and(|c| v >= c) {
-                        Some(AlertSeverity::Critical)
-                    } else if t.warn.is_some_and(|w| v >= w) {
-                        Some(AlertSeverity::Warning)
-                    } else {
-                        None
-                    }
-                })
+                v.and_then(|v| threshold_severity(t, v, prev.map(|(s, _)| s)))
             };
-            let Some(sev) = sev else {
-                self.crossed.remove(&t.entity);
-                continue;
+            let Some(sev) = sev else { continue };
+            let since = match prev {
+                Some((s, at)) if s == sev => at,
+                _ => unix_ms,
             };
-            let since = match self.crossed.get(&t.entity) {
-                Some((s, at)) if *s == sev => *at,
-                _ => {
-                    self.crossed.insert(t.entity.clone(), (sev, unix_ms));
-                    unix_ms
-                }
-            };
+            crossed.insert(tile, (sev, since));
             next.push(Alert {
                 key: key("threshold", &t.entity, severity_word(sev)),
                 severity: sev,
@@ -253,6 +287,8 @@ impl Alerts {
                 value: v,
             });
         }
+        // tiles that are gone or back in range are forgotten (review I1)
+        self.crossed = crossed;
         next.sort_by(|a, b| {
             b.severity
                 .cmp(&a.severity)
@@ -260,7 +296,7 @@ impl Alerts {
                 .then_with(|| a.key.cmp(&b.key))
         });
         next.dedup_by(|a, b| a.key == b.key);
-        if next == self.list {
+        if same_alerts(&next, &self.list) {
             return false;
         }
         self.list = next;
