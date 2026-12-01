@@ -206,6 +206,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or floating with a close button); the entity picker is a palette-style list with domain
   icons; the on-screen keyboard and the PIN pad use key caps (`ds::widgets::Key`, accent
   Enter/OK, at least 44 px) and the PIN dots are drawn, not typed symbols (P8.7.2).
+- Preview 4 feedback: modal dialogs are opaque panel cards (floating ones stay glass); the
+  editor's plan view draws no lamp glow; the plan is fitted into the free stage and its
+  overlay stays off the header; room labels, callouts, lamp markers and presence no
+  longer paint over the docked detail panel or the bottom sheet (P8.7.3).
 
 ### Added
 

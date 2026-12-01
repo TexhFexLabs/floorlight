@@ -450,6 +450,8 @@ struct GlowPass {
     /// Staged but not yet written glows: the inclusive range.
     pending: Option<(u32, u32)>,
     cones: bool,
+    /// Off in the editor's plan view.
+    enabled: bool,
 }
 
 /// Grows an inclusive range to contain `i`.
@@ -841,6 +843,7 @@ impl GlowPass {
             buf: None,
             pending: None,
             cones: true,
+            enabled: true,
         }
     }
 
@@ -906,6 +909,9 @@ impl GlowPass {
         let Some(buf) = &self.buf else {
             return 0;
         };
+        if !self.enabled {
+            return 0;
+        }
         let n = self.instances.len() as u32;
         let split = self.cone_start.min(n);
         let mut calls = 0;
@@ -1639,6 +1645,11 @@ impl Renderer {
     /// Draws spot cones or not (quality presets, P5.3.2).
     pub fn set_cones(&mut self, on: bool) {
         self.glow.cones = on;
+    }
+
+    /// Draws the lamp glow or not (the editor's plan view has none, preview 4).
+    pub fn set_glow(&mut self, on: bool) {
+        self.glow.enabled = on;
     }
 
     /// Number of glow instances (quads and cones).

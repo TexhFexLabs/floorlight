@@ -354,6 +354,28 @@ fn glow_follows_staged_emissive() {
     }
 }
 
+/// Preview 4: the editor's plan view draws no lamp glow.
+#[test]
+fn glow_can_be_switched_off() {
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let size = (64, 64);
+    let h = house("devices");
+    let geo = build_geometry(&h).unwrap();
+    let objects = object_instances(&h, &palette);
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
+    r.set_house(&gpu, &geo, &objects);
+    let with = draw_calls(&gpu, &mut r, size);
+    r.set_glow(false);
+    assert_eq!(
+        draw_calls(&gpu, &mut r, size),
+        with - 2,
+        "no quads, no cones"
+    );
+    r.set_glow(true);
+    assert_eq!(draw_calls(&gpu, &mut r, size), with);
+}
+
 #[test]
 fn glow_adds_one_draw_per_kind_group() {
     let gpu = common::gpu();

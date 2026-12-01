@@ -281,7 +281,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.6.6 | Preview 3: panels, alerts, search, pages | S | 👁 |
 | ☑ | P8.7.1 | Editor shell | L |  |
 | ☑ | P8.7.2 | Editor forms and touch input | M |  |
-| ☐ | P8.7.3 | Preview 4: editor | S | 👁 |
+| ☑ | P8.7.3 | Preview 4: editor | S | 👁 |
 | ☐ | P8.8.1 | Phone layout | M |  |
 | ☐ | P8.8.2 | Kiosk 800×480 and touch density | S |  |
 | ☐ | P8.8.3 | Motion pass | M |  |

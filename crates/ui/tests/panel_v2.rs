@@ -178,3 +178,32 @@ fn resize_desktop_to_phone_keeps_panel_open_as_sheet() {
     );
     assert!(r.width() > 380.0, "a sheet: {r:?}");
 }
+
+/// Preview 4: room labels and callouts stay behind the docked detail panel; the overlays
+/// are clipped to the stage right of it.
+#[test]
+fn overlays_are_clipped_off_the_docked_panel() {
+    let (mut shell, mut host) = open((1440, 900));
+    let out = shell.ui_pass_for_test(2_000, &mut host);
+    let panel = shell.ui.panel_rect.expect("docked panel");
+    fn has_text(s: &egui::Shape, label: &str) -> bool {
+        match s {
+            egui::Shape::Text(t) => t.galley.text() == label,
+            egui::Shape::Vec(v) => v.iter().any(|s| has_text(s, label)),
+            _ => false,
+        }
+    }
+    let labels: Vec<_> = out
+        .shapes
+        .iter()
+        .filter(|c| has_text(&c.shape, "LIVING"))
+        .collect();
+    assert!(!labels.is_empty(), "the room label is drawn");
+    for c in labels {
+        assert!(
+            c.clip_rect.min.x >= panel.max.x - 0.5,
+            "room label clip {:?} reaches under the panel {panel:?}",
+            c.clip_rect
+        );
+    }
+}

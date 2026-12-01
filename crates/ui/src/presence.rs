@@ -167,6 +167,7 @@ impl Presence {
         view_proj: Mat4,
         shown: &dyn Fn(usize) -> bool,
         tokens: &crate::style::Tokens,
+        clip: egui::Rect,
     ) {
         let fill = tokens.accent.gamma_multiply(0.25);
         let marker = tokens.accent;
@@ -175,10 +176,12 @@ impl Presence {
         }
         let viewport = ctx.content_rect().size();
         let vp = Vec2::new(viewport.x, viewport.y);
-        let painter = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Background,
-            egui::Id::unique("presence"),
-        ));
+        let painter = ctx
+            .layer_painter(egui::LayerId::new(
+                egui::Order::Background,
+                egui::Id::unique("presence"),
+            ))
+            .with_clip_rect(clip);
         let to_screen =
             |p: Vec3| crate::app::state::project(view_proj, p, vp).map(|s| egui::pos2(s.x, s.y));
         for r in &self.rooms {

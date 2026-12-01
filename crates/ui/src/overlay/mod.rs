@@ -136,6 +136,9 @@ pub struct OverlayCtx<'a> {
     pub unix_ms: u64,
     /// Media artwork textures (P4.2.1).
     pub artwork: &'a mut artwork::ArtworkCache,
+    /// Overlays paint only here: the stage without the docked detail panel or sheet, so
+    /// they stay behind it (preview 4).
+    pub clip: egui::Rect,
 }
 
 /// One kind of overlay.
@@ -557,10 +560,12 @@ pub fn area_id(id: OverlayId) -> egui::Id {
 /// Paints the shown overlays behind every panel and dialog (`Order::Background`).
 pub fn draw_overlays(ctx: &egui::Context, set: &OverlaySet, octx: &mut OverlayCtx<'_>) {
     if !set.lamps_shown.is_empty() {
-        let painter = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Background,
-            egui::Id::unique("lamp-markers"),
-        ));
+        let painter = ctx
+            .layer_painter(egui::LayerId::new(
+                egui::Order::Background,
+                egui::Id::unique("lamp-markers"),
+            ))
+            .with_clip_rect(octx.clip);
         let t = crate::ds::tokens(ctx);
         lamps::paint(
             &painter,
@@ -589,6 +594,7 @@ pub fn draw_overlays(ctx: &egui::Context, set: &OverlaySet, octx: &mut OverlayCt
             // time an overlay appears
             .fade_in(false)
             .show(ctx, |ui| {
+                ui.set_clip_rect(ui.clip_rect().intersect(octx.clip));
                 ui.multiply_opacity(p.alpha);
                 ui.set_max_size(size);
                 w.ui(ui, octx);
@@ -696,6 +702,7 @@ mod tests {
                     open_card: &mut open_card,
                     unix_ms: 0,
                     artwork: &mut art,
+                    clip: egui::Rect::EVERYTHING,
                 };
                 draw_overlays(root.ctx(), &set, &mut octx);
             });

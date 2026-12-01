@@ -935,6 +935,12 @@ impl Shell {
             .or_else(|| self.scene.house.floors.first())
             .map_or(0.0, |f| f.elevation);
         g.renderer.set_grid_elevation(&g.gpu, grid_elev);
+        // the editor's plan is calm: no lamp glow (preview 4)
+        let plan_view = self
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.view == EditorView::Plan);
+        g.renderer.set_glow(!plan_view);
         // greyed out while disconnected (P2.1.6); a no-op unless the state changed
         g.renderer.set_desaturation(&g.gpu, grey);
         let (status, texture) = match g.surface.get_current_texture() {
@@ -2889,6 +2895,20 @@ pub fn over_egui(layer: Option<egui::LayerId>, free: Option<egui::Rect>, pos: eg
     }
 }
 
+/// Where overlays may paint: the screen without the docked detail panel (left of the
+/// stage: everything right of it) or the bottom sheet (everything above it).
+fn overlay_clip(screen: egui::Rect, panel: Option<egui::Rect>) -> egui::Rect {
+    let mut clip = screen;
+    if let Some(r) = panel {
+        if r.width() > screen.width() * 0.6 {
+            clip.max.y = clip.max.y.min(r.min.y);
+        } else {
+            clip.min.x = clip.min.x.max(r.max.x);
+        }
+    }
+    clip
+}
+
 /// What the `E` key does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditorKey {
@@ -3086,6 +3106,8 @@ fn build_ui(
         let admin = app.replica.role() == Some(floorlight_protocol::Role::Admin);
         let show_editor = admin && (!ui.kiosk || ui.touch_editor);
 
+        // overlays stay behind the docked detail panel or sheet (last frame's rect)
+        let overlay_clip = overlay_clip(root.ctx().content_rect(), ui.panel_rect);
         // presence under the overlays (P7.3.1, P7.3.2)
         if let Some(p) = presence.as_deref_mut() {
             let vp = root.ctx().content_rect().size();
@@ -3096,6 +3118,7 @@ fn build_ui(
                 view_proj,
                 &|f| app.floor_shown(f),
                 &tk,
+                overlay_clip,
             );
         }
         // behind everything else (Order::Background), after the 3D pass
@@ -3117,6 +3140,7 @@ fn build_ui(
                 open_card: &mut ui.info_card,
                 unix_ms,
                 artwork,
+                clip: overlay_clip,
             };
             draw_overlays(root.ctx(), set, &mut octx);
         }

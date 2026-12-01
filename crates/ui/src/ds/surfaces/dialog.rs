@@ -75,6 +75,7 @@ impl<'a> Dialog<'a> {
             .min(screen.width() - 2.0 * (pad + 12.0))
             .max(120.0);
         let (align, offset) = self.anchor;
+        let modal = self.modal;
         egui::Area::new(self.id)
             .order(egui::Order::Foreground)
             .anchor(align, offset)
@@ -104,11 +105,82 @@ impl<'a> Dialog<'a> {
                     add(ui)
                 });
                 let rect: Rect = inner.response.rect;
-                ui.painter().set(
-                    glass,
-                    egui::Shape::Vec(glass_shapes(ui.ctx(), rect, t.radius.panel, true)),
-                );
+                // modal: an opaque panel card (glass over the scrim looked muddy,
+                // preview 4); floating: glass
+                let shapes = if modal {
+                    let shadow = egui::Shadow {
+                        offset: [0, 30],
+                        blur: 80,
+                        spread: 0,
+                        color: t.shade,
+                    };
+                    vec![
+                        shadow.as_shape(rect, t.radius.panel).into(),
+                        egui::Shape::rect_filled(rect, t.radius.panel, t.panel),
+                        egui::Shape::rect_stroke(
+                            rect,
+                            t.radius.panel,
+                            egui::Stroke::new(1.0, t.line2),
+                            egui::StrokeKind::Inside,
+                        ),
+                    ]
+                } else {
+                    glass_shapes(ui.ctx(), rect, t.radius.panel, true)
+                };
+                ui.painter().set(glass, egui::Shape::Vec(shapes));
                 inner.inner
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The fills of rect shapes painted by `show`.
+    fn fills(modal: bool) -> Vec<egui::Color32> {
+        let ctx = egui::Context::default();
+        let raw = || egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let frame = |ctx: &egui::Context| {
+            let mut out = ctx.run_ui(raw(), |ui| {
+                let mut d = Dialog::new("t", "Title");
+                if !modal {
+                    d = d.floating(Align2::LEFT_TOP, Vec2::ZERO);
+                }
+                d.show(ui.ctx(), |ui| ui.label("x"));
+            });
+            out.textures_delta.clear();
+            out
+        };
+        // a new area is measured in its first frame and painted from the second
+        frame(&ctx);
+        let out = frame(&ctx);
+        fn walk(s: &egui::Shape, v: &mut Vec<egui::Color32>) {
+            match s {
+                egui::Shape::Rect(r) => v.push(r.fill),
+                egui::Shape::Vec(x) => x.iter().for_each(|s| walk(s, v)),
+                _ => {}
+            }
+        }
+        let mut v = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut v));
+        v
+    }
+
+    /// Preview 4: modal dialogs are an opaque panel card, floating ones glass.
+    #[test]
+    fn modal_dialogs_are_opaque_floating_ones_glass() {
+        let t = crate::ds::Tokens::fallback();
+        let modal = fills(true);
+        assert!(modal.contains(&t.panel), "{modal:?}");
+        assert!(!modal.contains(&t.glass), "{modal:?}");
+        let floating = fills(false);
+        assert!(floating.contains(&t.glass), "{floating:?}");
     }
 }
