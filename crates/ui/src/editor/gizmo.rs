@@ -236,15 +236,13 @@ impl Editor {
     /// A tap with the object tool: the chosen library kind at the (grid-snapped) point.
     pub fn place_object(&mut self, house: &House, px: Vec2, viewport: Vec2) -> Option<EditCommand> {
         let f = house.floors.get(self.floor)?;
-        let mut p = self.plan.screen_to_floor(px, viewport);
-        if self.snap_enabled && self.grid_m > 0.0 {
-            p = (p / self.grid_m).round() * self.grid_m;
-        }
+        // the same point the ghost shows (P8.12.1)
+        let p = self.object_point(px, viewport);
         let object = floorlight_house::edit::new_object(
             house,
             self.floor,
             self.object_kind.clone(),
-            (round_cm(p.x), round_cm(p.y)),
+            (p.x, p.y),
         );
         self.selection = Some(Hit::Object(object.id.clone()));
         Some(EditCommand::AddObject {

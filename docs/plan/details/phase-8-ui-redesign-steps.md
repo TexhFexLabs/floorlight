@@ -510,6 +510,7 @@ Design [§11](../../design/README.md), ADRs 0044–0048, ADR 0031 addendum 21; d
 ### Task 8.12.1 Placement ghost (P8.12.1)
 - **Files:** `ui/src/editor/{mod,tools}.rs` and `house/src/snap.rs` (the snap function the click uses), `ui/src/editor/symbols.rs` (D37)
 - **Tests:** `ghost_follows_pointer_snapped`, `ghost_opening_snaps_to_nearest_wall`, `esc_drops_ghost`, `click_places_where_ghost_was`.
+- **Done (2026-12-01), deviations:** `Editor::ghost()` and the click share `object_point` / `opening_at`; `house/src/snap.rs` was not touched (the object tool snaps to the grid, openings to the wall under the pointer, as before). The ghost is drawn in the plan view only; the 3D editor view has no hover placement today, so no 3D ghost there. Esc or a right click returns to the select tool.
 
 ### Task 8.12.2 macOS unified title bar (P8.12.2) · 👤
 - **Spike first (≤ ½ day):** with the full-size content view and the taller title-bar container, check that egui still gets mouse-downs on the header's widgets (search, bell, avatar) and that AppKit does not start a window drag there. If AppKit takes them, keep the container only as wide as the traffic lights, or set `movableByWindowBackground = false` and drag only through `drag_window()`. Record the result in D38.

@@ -309,6 +309,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   role in the new `ServerMsg::QuickList`. A device follows the hub's list, hides the
   pill or keeps its own (`quick` in `config.toml`). The demo has a scene and a house mode
   (P8.11.2).
+- Editor placement ghost: with the object tool the chosen object's footprint follows the
+  pointer in `accent` at 50 %, with the door and window tools the opening shows on the
+  nearest wall; both come from the same snap the click uses, so the click places exactly
+  there. Esc or a right click drops it (back to the select tool) (P8.12.1).
 
 ### Added
 

@@ -43,6 +43,19 @@ pub enum EditorView {
     Preview3d,
 }
 
+/// The placement ghost (P8.12.1, D37).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ghost {
+    /// The object tool's footprint: centre, width × depth, yaw in degrees.
+    Object { at: Vec2, size: Vec2, yaw: f32 },
+    /// The door or window tool's opening: its wall, offset and width.
+    Opening {
+        wall: floorlight_house::WallId,
+        offset: f32,
+        width: f32,
+    },
+}
+
 /// Editor state; the house itself belongs to the app.
 #[derive(Debug)]
 pub struct Editor {
@@ -215,13 +228,15 @@ impl Editor {
         self.selection = hit_test(f, p, PICK_PX * self.plan.m_per_px);
     }
 
-    /// A tap with the door or window tool: an opening on the wall under the pointer.
-    pub fn place_opening(
-        &mut self,
+    /// The opening the door or window tool would place at `px`: the wall under the
+    /// pointer and the new opening on it. `Err(())` off every wall. The click and the
+    /// ghost both use it (P8.12.1, D37).
+    fn opening_at(
+        &self,
         house: &House,
         px: Vec2,
         viewport: Vec2,
-    ) -> Option<EditCommand> {
+    ) -> Option<Result<(floorlight_house::WallId, floorlight_house::Opening), ()>> {
         use floorlight_house::OpeningKind;
         use floorlight_house::edit::{new_opening, opening_offset_at};
         let kind = match self.tool {
@@ -233,18 +248,88 @@ impl Editor {
         let p = self.plan.screen_to_floor(px, viewport);
         let wall = match hit_test(f, p, PICK_PX * self.plan.m_per_px) {
             Some(Hit::Wall(w) | Hit::Opening(w, _)) => w,
-            _ => {
-                self.message = Some("opening-needs-wall".into());
-                return None;
-            }
+            _ => return Some(Err(())),
         };
         let mut opening = new_opening(f, kind, 0.0);
         opening.offset = opening_offset_at(f, &wall, p, opening.width)?;
-        Some(EditCommand::AddOpening {
-            floor: f.id.clone(),
-            wall,
-            opening,
-        })
+        Some(Ok((wall, opening)))
+    }
+
+    /// A tap with the door or window tool: an opening on the wall under the pointer.
+    pub fn place_opening(
+        &mut self,
+        house: &House,
+        px: Vec2,
+        viewport: Vec2,
+    ) -> Option<EditCommand> {
+        let floor = house.floors.get(self.floor)?.id.clone();
+        match self.opening_at(house, px, viewport)? {
+            Ok((wall, opening)) => Some(EditCommand::AddOpening {
+                floor,
+                wall,
+                opening,
+            }),
+            Err(()) => {
+                self.message = Some("opening-needs-wall".into());
+                None
+            }
+        }
+    }
+
+    /// Where the object tool would place at `px`: the floor point, grid-snapped when snap
+    /// is on, at 1 cm (the click and the ghost both use it).
+    pub(crate) fn object_point(&self, px: Vec2, viewport: Vec2) -> Vec2 {
+        let mut p = self.plan.screen_to_floor(px, viewport);
+        if self.snap_enabled && self.grid_m > 0.0 {
+            p = (p / self.grid_m).round() * self.grid_m;
+        }
+        Vec2::new(gizmo::round_cm(p.x), gizmo::round_cm(p.y))
+    }
+
+    /// The placement ghost under the pointer (P8.12.1, D37): the object tool's footprint
+    /// or the door / window tool's opening on the nearest wall, exactly where a click
+    /// would place it. `None` without a placement tool or a pointer.
+    pub fn ghost(&self, house: &House, viewport: Vec2) -> Option<Ghost> {
+        let px = self.hover?;
+        match self.tool {
+            tools::Tool::Object => {
+                house.floors.get(self.floor)?;
+                let o = floorlight_house::edit::new_object(
+                    house,
+                    self.floor,
+                    self.object_kind.clone(),
+                    (0.0, 0.0),
+                );
+                Some(Ghost::Object {
+                    at: self.object_point(px, viewport),
+                    size: Vec2::new(o.size.0, o.size.1),
+                    yaw: o.yaw,
+                })
+            }
+            tools::Tool::Door | tools::Tool::Window => {
+                let (wall, o) = self.opening_at(house, px, viewport)?.ok()?;
+                Some(Ghost::Opening {
+                    wall,
+                    offset: o.offset,
+                    width: o.width,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Esc or a right click with a placement tool: the ghost goes, the select tool comes
+    /// back. Returns whether a placement tool was active.
+    pub fn drop_placement(&mut self) -> bool {
+        if matches!(
+            self.tool,
+            tools::Tool::Object | tools::Tool::Door | tools::Tool::Window
+        ) {
+            self.tool = tools::Tool::Select;
+            true
+        } else {
+            false
+        }
     }
 
     /// A drag in the plan with the select tool: starts or continues moving the selected
@@ -767,25 +852,38 @@ impl Editor {
         {
             painter.line_segment(seg, egui::Stroke::new(5.0, accent.gamma_multiply(0.6)));
         }
-        if matches!(self.tool, tools::Tool::Door | tools::Tool::Window)
-            && let Some(hover) = self.hover
-        {
-            let p = self.plan.screen_to_floor(hover, viewport);
-            if let Some(Hit::Wall(w) | Hit::Opening(w, _)) =
-                hit_test(f, p, PICK_PX * self.plan.m_per_px)
-                && let Some(wall) = f.walls.iter().find(|x| x.id == w)
-            {
-                let width = if self.tool == tools::Tool::Door {
-                    0.9
-                } else {
-                    1.0
-                };
-                if let Some(off) = floorlight_house::edit::opening_offset_at(f, &w, p, width)
-                    && let Some(seg) = along(wall, off, off + width)
+        // the placement ghost, exactly where a click would place (P8.12.1, D37)
+        match self.ghost(house, viewport) {
+            Some(Ghost::Opening {
+                wall,
+                offset,
+                width,
+            }) => {
+                if let Some(w) = f.walls.iter().find(|x| x.id == wall)
+                    && let Some(seg) = along(w, offset, offset + width)
                 {
                     painter.line_segment(seg, egui::Stroke::new(5.0, accent.gamma_multiply(0.5)));
                 }
             }
+            Some(Ghost::Object { at, size, yaw }) => {
+                let (s, c) = yaw.to_radians().sin_cos();
+                let corner = |x: f32, y: f32| {
+                    let v = Vec2::new(x * size.x / 2.0, y * size.y / 2.0);
+                    to_pos(at + Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c))
+                };
+                let pts = vec![
+                    corner(-1.0, -1.0),
+                    corner(1.0, -1.0),
+                    corner(1.0, 1.0),
+                    corner(-1.0, 1.0),
+                ];
+                painter.add(egui::Shape::convex_polygon(
+                    pts,
+                    accent.gamma_multiply(0.25),
+                    egui::Stroke::new(1.5, accent.gamma_multiply(0.5)),
+                ));
+            }
+            None => {}
         }
         self.draw_gizmo(&painter, house, viewport);
         match &self.selection {

@@ -304,7 +304,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.10.4 | Full object catalogue (≈ 45) | L |  |
 | ☑ | P8.11.1 | Media pill | M |  |
 | ☑ | P8.11.2 | Quick access pill | M |  |
-| ☐ | P8.12.1 | Editor placement ghost | S |  |
+| ☑ | P8.12.1 | Editor placement ghost | S |  |
 | ☐ | P8.12.2 | macOS unified title bar | M | 👤 |
 | ☐ | P8.12.3 | Pairing polish (copy, countdown, shortcut) | S |  |
 | ☐ | P8.13.1 | Hub add-on mode (Supervisor) | M |  |

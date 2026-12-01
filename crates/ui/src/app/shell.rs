@@ -2008,6 +2008,17 @@ impl Shell {
                 }
                 true
             }
+            // Esc drops the placement ghost (P8.12.1)
+            Key::Escape
+                if self.editor.as_ref().is_some_and(|e| {
+                    matches!(e.tool, Tool::Object | Tool::Door | Tool::Window)
+                }) =>
+            {
+                if let Some(e) = &mut self.editor {
+                    e.drop_placement();
+                }
+                true
+            }
             Key::Escape if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Wall) => {
                 let edit = self.editor.as_mut().and_then(|e| {
                     let cmd = e.finish_chain(&self.scene.house);
@@ -3052,6 +3063,16 @@ fn editor_gesture(
         }
         (EditorView::Plan, Tool::Select, Gesture::DoubleTap(p), Some(_)) => {
             editor.double_click_room(house, p, viewport);
+            return (true, None);
+        }
+        // a right click (or long press) drops the placement ghost (P8.12.1)
+        (
+            EditorView::Plan,
+            Tool::Object | Tool::Door | Tool::Window,
+            Gesture::LongPress(_),
+            Some(_),
+        ) => {
+            editor.drop_placement();
             return (true, None);
         }
         (EditorView::Plan, Tool::Door | Tool::Window, Gesture::Tap(p), Some(_)) => {
