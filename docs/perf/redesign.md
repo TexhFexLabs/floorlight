@@ -47,3 +47,14 @@ The owner chose option A (no quality loss on good systems; weak systems may be t
 - ADR 0049 (owner): under Auto, High on low-power Intel iGPUs uses the 1024² shadow map. Measured with it: **orbit p95 14.88 ms ✓, tap → visible 17.88 ms ✓, HA → visible 18.88 ms ✓** (run [46662398408](https://github.com/TexhFexLabs/floorlight/actions/runs/46662398408), tweak `shadow1024` = what Auto now does). The Mac and other adapters keep 2048².
 - Still open: `ui-anim` 12.6–12.9 ms p95 against 8.3 ms (blit + egui, not the blur: 10.1 ms without it). Fixed before P8.14.2 (owner).
 - `ui-anim` split on the board (run [46666551479](https://github.com/TexhFexLabs/floorlight/actions/runs/46666551479)): p95 12.88 ms with **CPU 3.38 ms** (egui layout, tessellation, encoding); without blur 10.12 ms with CPU 2.38 ms. The rest is GPU time: the full-screen scene-cache blit plus egui's draw (glass meshes, soft shadows). The fix before P8.14.2 starts there.
+
+## Quality Ultra (P8.9.6, ADR 0045)
+
+Measured on the owner's MacBook Pro (Metal, Apple M4 Pro), 2026-12-01, `cargo xtask bench --venue mac`, median of 3 runs. Frame time = submit + wait for the GPU, no vsync. Scene: `examples/houses/bench.ron`.
+
+| Scenario | Size (physical) | Scene target | p50 ms | p95 ms | GPU MiB | Budget |
+|---|---|---|---|---|---|---|
+| `orbit` (High) | 1920×1080 | 1920×1080 | 0.38 | 0.62 | 90 | 16.7 (ZimaBoard gate; Mac report-only) |
+| `orbit-ultra` | 2880×1800 (1440×900 @2×) | 3600×2250 (×1.25) | 1.88 | 1.88 | 309 | 16.7, report-only |
+
+Ultra costs about 3× High on this GPU and stays far inside its budget, so no part (SSAO, 16-tap PCF, AA edges) needs switching off. The GPU memory grows by the supersampled MSAA targets, the readable depth and the two half-size AO textures. Ultra is not offered on the web client or a kiosk, and Auto never picks it, so no ZimaBoard or Pi budget is affected.

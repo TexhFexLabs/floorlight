@@ -190,6 +190,12 @@ pub fn run_bench(
     let now_ms = || u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     let now_us = || u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
 
+    // ADR 0045: Ultra's budget is for a 1440 × 900 logical window on a 2× (Retina) screen
+    let size = if scenario == BenchScenario::OrbitUltra {
+        ULTRA_SIZE
+    } else {
+        size
+    };
     let gpu = pollster_block_on(GpuContext::headless(GpuOptions::default()))
         .map_err(|e| e.to_string())?;
     let backend = format!("{:?} {}", gpu.info.backend, gpu.info.name);
@@ -200,17 +206,23 @@ pub fn run_bench(
         Palette::blueprint_dark_placeholder(),
     );
     let level = match timing.quality {
+        _ if scenario == BenchScenario::OrbitUltra => floorlight_render::Quality::Ultra,
         floorlight_render::Quality::Auto => {
             floorlight_render::auto_level(gpu.info.backend, &gpu.info.name)
         }
         q => q,
     };
     // as the app: Auto tunes its level to the adapter (ADR 0049)
-    let mut settings = if timing.quality == floorlight_render::Quality::Auto {
+    let mut settings = if timing.quality == floorlight_render::Quality::Auto
+        && scenario != BenchScenario::OrbitUltra
+    {
         floorlight_render::QualitySettings::auto(level, &gpu.info.name)
     } else {
         floorlight_render::QualitySettings::of(level)
     };
+    if scenario == BenchScenario::OrbitUltra {
+        settings = settings.for_display(2.0);
+    }
     // a bench-only experiment knob to split the cost of a level (preview 5 performance):
     // `shadow1024`, `noblur`, `nomsaa`, comma-separated
     if let Ok(t) = std::env::var("FLOORLIGHT_BENCH_TWEAK") {
@@ -377,7 +389,7 @@ pub fn run_bench(
                 .map(|(a, b)| ((b.saturating_sub(a)) as f64 / (wall_s * 1000.0) * 100.0) as f32);
             frame_count += idle_frames;
         }
-        BenchScenario::Orbit | BenchScenario::OrbitLit => {
+        BenchScenario::Orbit | BenchScenario::OrbitLit | BenchScenario::OrbitUltra => {
             if scenario == BenchScenario::OrbitLit
                 && !off
                     .renderer
@@ -697,6 +709,9 @@ fn check_confirm(
     }
 }
 
+/// `orbit-ultra`'s render size: 1440 × 900 logical at 2× (ADR 0045).
+pub const ULTRA_SIZE: (u32, u32) = (2880, 1800);
+
 pub fn scenario_name(s: BenchScenario) -> &'static str {
     match s {
         BenchScenario::Idle => "idle",
@@ -706,6 +721,7 @@ pub fn scenario_name(s: BenchScenario) -> &'static str {
         BenchScenario::Toggle => "toggle",
         BenchScenario::Startup => "startup",
         BenchScenario::UiAnim => "ui-anim",
+        BenchScenario::OrbitUltra => "orbit-ultra",
     }
 }
 

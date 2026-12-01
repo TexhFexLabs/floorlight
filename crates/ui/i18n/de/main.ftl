@@ -436,6 +436,7 @@ settings-quality-auto = Automatisch
 settings-quality-low = Niedrig
 settings-quality-medium = Mittel
 settings-quality-high = Hoch
+settings-quality-ultra = Ultra
 hud-quality = Qualität
 
 # sensor objects (P5.F.2)

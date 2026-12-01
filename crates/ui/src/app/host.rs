@@ -292,10 +292,14 @@ mod tests {
         assert!(DevicePrefs::default().roof);
         assert!(DevicePrefs::parse_pairs("roof=maybe").roof);
         assert!(!DevicePrefs::parse_pairs("roof=false").roof);
-        // P5.3.2: an unknown level keeps Auto
+        // P5.3.2: an unknown level keeps Auto; "ultra" is known since P8.9.6
+        assert_eq!(
+            DevicePrefs::parse_pairs("quality=extreme").quality,
+            floorlight_render::Quality::Auto
+        );
         assert_eq!(
             DevicePrefs::parse_pairs("quality=ultra").quality,
-            floorlight_render::Quality::Auto
+            floorlight_render::Quality::Ultra
         );
         let off = DevicePrefs::default();
         assert_eq!(DevicePrefs::parse_pairs(&off.to_pairs()), off);

@@ -264,6 +264,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hovering a dot outlines its room (P8.9.5, U26, U27).
 - Occupied rooms and presence markers follow the lifted floors in "All" (P8.9.5 follow-up
   of P8.9.3).
+- Quality Ultra (ADR 0045): High plus supersampling (1.5×, 1.25× on HiDPI, capped at 4096
+  per side), half-resolution SSAO with a 4×4 blur, 16-tap Poisson PCF soft shadows and
+  anti-aliased edges. Desktop only (hidden on the web client and in kiosk mode, where a
+  configured `ultra` falls back to High); Auto never picks it. New bench scenario
+  `orbit-ultra` (Mac, report-only, 16.7 ms): p95 1.88 ms on an M4 Pro at 1440×900 @2×
+  (P8.9.6).
 
 ### Added
 

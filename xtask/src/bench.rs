@@ -81,8 +81,8 @@ pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchA
             "--connect" => a.connect = Some(v()?),
             "--quality" => {
                 let q = v()?;
-                if !["low", "medium", "high", "auto"].contains(&q.as_str()) {
-                    return Err("--quality must be low, medium, high or auto".into());
+                if !["low", "medium", "high", "ultra", "auto"].contains(&q.as_str()) {
+                    return Err("--quality must be low, medium, high, ultra or auto".into());
                 }
                 a.quality = Some(q);
             }
@@ -97,7 +97,7 @@ pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchA
     }
     if !SCENARIOS.contains(&a.scenario.as_str()) {
         return Err(
-            "--scenario must be idle, idle-live, orbit, orbit-lit, toggle, startup or ui-anim"
+            "--scenario must be idle, idle-live, orbit, orbit-lit, orbit-ultra, toggle, startup or ui-anim"
                 .into(),
         );
     }
@@ -108,11 +108,12 @@ pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchA
 }
 
 /// The scenarios `--scenario` accepts.
-pub const SCENARIOS: [&str; 7] = [
+pub const SCENARIOS: [&str; 8] = [
     "idle",
     "idle-live",
     "orbit",
     "orbit-lit",
+    "orbit-ultra",
     "toggle",
     "startup",
     "ui-anim",

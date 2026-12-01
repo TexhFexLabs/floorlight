@@ -30,6 +30,8 @@ pub struct VenueBudget {
     pub tap_to_present_p95_ms: Option<f32>,
     pub ws_to_present_p95_ms: Option<f32>,
     pub orbit_frame_p95_ms: Option<f32>,
+    /// `orbit-ultra` (ADR 0045): the Mac venue only, report-only.
+    pub orbit_ultra_frame_p95_ms: Option<f32>,
     /// `ui-anim` (P8.2.1, ADR 0042): UI-only blit + egui frame time.
     pub ui_frame_p95_ms: Option<f32>,
     pub idle_frames: Option<u64>,
@@ -96,6 +98,13 @@ fn metrics(r: &BenchReport, b: &VenueBudget) -> Vec<(&'static str, Option<f32>, 
             if r.tap_to_confirmed_p95_ms.is_some() {
                 m.push(("tap_to_confirmed_p95_ms", r.tap_to_confirmed_p95_ms, None));
             }
+        }
+        "orbit-ultra" => {
+            m.push((
+                "frame_p95_ms",
+                Some(r.frame_p95_ms),
+                b.orbit_ultra_frame_p95_ms,
+            ));
         }
         // every lamp on (P5.1.1) keeps the orbit budget
         "orbit" | "orbit-lit" => {
@@ -257,6 +266,9 @@ fn budgeted_scenarios(b: &VenueBudget) -> Vec<&'static str> {
     if b.orbit_frame_p95_ms.is_some() {
         s.push("orbit");
         s.push("orbit-lit");
+    }
+    if b.orbit_ultra_frame_p95_ms.is_some() {
+        s.push("orbit-ultra");
     }
     if b.idle_frames.is_some() || b.idle_cpu_percent.is_some() {
         s.push("idle");

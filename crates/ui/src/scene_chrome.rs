@@ -101,6 +101,8 @@ pub struct SceneChromeCtx<'a> {
     pub alerts: (usize, usize, Option<egui::Color32>),
     /// The heatmap's mini scale under the status line, while the heatmap is on (U27).
     pub heat: Option<crate::heat::MiniScale<'a>>,
+    /// Kiosk mode: no Ultra in the quality choice (ADR 0045).
+    pub kiosk: bool,
 }
 
 /// Outputs produced by user interactions with the 3D chrome this frame.
@@ -456,16 +458,22 @@ pub fn show(
 
                 // Quality
                 ui.label(text::small(i18n.t("settings-quality").as_ref(), &t));
-                let q_auto = i18n.t("settings-quality-auto");
-                let q_high = i18n.t("settings-quality-high");
-                let q_med = i18n.t("settings-quality-medium");
-                let q_low = i18n.t("settings-quality-low");
-                let q_opts = [
-                    (Quality::Auto, q_auto.as_ref()),
-                    (Quality::High, q_high.as_ref()),
-                    (Quality::Medium, q_med.as_ref()),
-                    (Quality::Low, q_low.as_ref()),
-                ];
+                let choices = crate::panels::settings::quality_choices(
+                    cfg!(target_arch = "wasm32"),
+                    ctx.kiosk,
+                );
+                let q_labels: Vec<String> = choices
+                    .iter()
+                    .map(|q| {
+                        i18n.t(&format!("settings-quality-{}", q.as_str()))
+                            .into_owned()
+                    })
+                    .collect();
+                let q_opts: Vec<(Quality, &str)> = choices
+                    .iter()
+                    .zip(&q_labels)
+                    .map(|(q, l)| (*q, l.as_str()))
+                    .collect();
                 Segmented::new("layers-quality", &mut prefs.quality, &q_opts).show(ui);
 
                 // Saved views

@@ -14,6 +14,8 @@ pub enum BenchScenario {
     Startup,
     /// Static 3D scene with egui hover sweeps and panel open/close (P8.2.1).
     UiAnim,
+    /// `orbit` at quality Ultra, 1440 × 900 logical at 2× (ADR 0045, P8.9.6).
+    OrbitUltra,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -283,6 +285,7 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
                     "idle-live" => BenchScenario::IdleLive,
                     "orbit" => BenchScenario::Orbit,
                     "orbit-lit" => BenchScenario::OrbitLit,
+                    "orbit-ultra" => BenchScenario::OrbitUltra,
                     "toggle" => BenchScenario::Toggle,
                     "startup" => BenchScenario::Startup,
                     "ui-anim" => BenchScenario::UiAnim,
@@ -293,10 +296,9 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--size" => args.size = Some(parse_size(&value("--size")?)?),
             "--quality" => {
                 let v = value("--quality")?;
-                args.quality =
-                    Some(floorlight_render::Quality::parse(&v).ok_or_else(|| {
-                        format!("unknown quality `{v}` (low, medium, high, auto)")
-                    })?);
+                args.quality = Some(floorlight_render::Quality::parse(&v).ok_or_else(|| {
+                    format!("unknown quality `{v}` (low, medium, high, ultra, auto)")
+                })?);
             }
             "--touch-editor" => args.touch_editor = true,
             "--import" => args.import = Some(PathBuf::from(value("--import")?)),
@@ -636,7 +638,15 @@ mod tests {
     fn bench_quality() {
         let a = parse(&["--bench", "orbit", "--quality", "low"]).unwrap();
         assert_eq!(a.quality, Some(floorlight_render::Quality::Low));
-        assert!(parse(&["--quality", "ultra"]).is_err());
+        let a = parse(&["--quality", "ultra"]).unwrap();
+        assert_eq!(a.quality, Some(floorlight_render::Quality::Ultra));
+        assert!(parse(&["--quality", "extreme"]).is_err());
+        let a = parse(&["--bench", "orbit-ultra"]).unwrap();
+        assert_eq!(a.bench, Some(BenchScenario::OrbitUltra));
+        assert_eq!(
+            crate::bench::scenario_name(BenchScenario::OrbitUltra),
+            "orbit-ultra"
+        );
     }
 
     #[test]

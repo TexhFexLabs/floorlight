@@ -51,6 +51,8 @@ regression_pct = 20
 
 [venue.mac]
 mode = "report-only"
+# Ultra (ADR 0045): 1440x900 logical on a Retina MacBook Pro M4 Pro (scale 1.25)
+orbit_ultra_frame_p95_ms = 16.7
 
 [global]
 rss_max_mb = 500

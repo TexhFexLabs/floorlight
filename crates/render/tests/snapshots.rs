@@ -492,10 +492,10 @@ fn glow_cutaway() {
     for (i, f) in fl.iter().enumerate() {
         states.push((
             layout.floor_slot(i),
-            SlotState {
+            floorlight_render::slots::SlotState {
                 z_offset: f.z_offset,
                 dim: f.dim,
-                ..SlotState::NORMAL
+                ..floorlight_render::slots::SlotState::NORMAL
             },
         ));
     }
@@ -511,10 +511,10 @@ fn glow_cutaway() {
         &gpu,
         &[(
             upper,
-            SlotState {
+            floorlight_render::slots::SlotState {
                 z_offset: fl.last().unwrap().z_offset,
                 visible: 0.0,
-                ..SlotState::NORMAL
+                ..floorlight_render::slots::SlotState::NORMAL
             },
         )],
     );
@@ -732,7 +732,6 @@ fn themes_dark_and_light() {
 /// low, exploded) the picture is the roof-less house again.
 #[test]
 fn gable_roof() {
-    use floorlight_render::slots::SlotState;
     let mut house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
     house.floors[0].roof = Some(floorlight_house::Roof {
         kind: floorlight_house::RoofKind::Gable {
@@ -769,9 +768,9 @@ fn gable_roof() {
         &gpu,
         &[(
             roof,
-            SlotState {
+            floorlight_render::slots::SlotState {
                 visible: 0.0,
-                ..SlotState::NORMAL
+                ..floorlight_render::slots::SlotState::NORMAL
             },
         )],
     );
@@ -918,4 +917,57 @@ fn glass_blur_bench_house() {
         "glass panel must visibly blur edges ({blur_grad} vs {sharp_grad})"
     );
     check("glass_blur_bench_house", &gpu, &img);
+}
+
+/// ADR 0045 (P8.9.6): Ultra on the demo house: supersampled, ambient occlusion, soft
+/// shadows and smooth edges. The AO darkens the scene against Ultra without it; the
+/// reference is
+/// Metal only (lavapipe renders it too, but slowly).
+#[test]
+fn ultra_demo() {
+    // the furnished ground floor, open from above
+    let mut house = from_ron_str(include_str!("../../app/assets/demo.house.ron")).unwrap();
+    house.floors.truncate(1);
+    let geo = build_geometry(&house).unwrap();
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    r.set_house(&gpu, &geo, &object_instances(&house, &palette));
+    let roof = r.slot_layout().roof_slot(0);
+    r.set_slot_states(
+        &gpu,
+        &[(
+            roof,
+            floorlight_render::slots::SlotState {
+                visible: 0.0,
+                ..floorlight_render::slots::SlotState::NORMAL
+            },
+        )],
+    );
+    let (min, max) = bounds(&geo);
+    let camera = iso_camera(min, max, SIZE);
+    // Ultra without its AO, to see what the AO alone does
+    let mut no_ao = QualitySettings::of(Quality::Ultra);
+    no_ao.ssao = false;
+    r.set_quality(&gpu, no_ao);
+    assert_eq!(r.ssao_runs(), None, "no SSAO");
+    let without = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    r.set_quality(&gpu, QualitySettings::of(Quality::Ultra));
+    let ultra = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    assert_eq!(r.ssao_runs(), Some(1));
+    assert_eq!(r.render_size(), (1200, 900), "supersampled 1.5×");
+    assert_eq!((ultra.width(), ultra.height()), SIZE);
+    let luma = |img: &RgbaImage| -> f64 {
+        img.pixels()
+            .map(|p| f64::from(p.0[0]) + f64::from(p.0[1]) + f64::from(p.0[2]))
+            .sum::<f64>()
+            / img.pixels().len() as f64
+    };
+    assert!(
+        luma(&ultra) < luma(&without) - 0.5,
+        "AO darkens: without {:.2}, with {:.2}",
+        luma(&without),
+        luma(&ultra)
+    );
+    check("ultra_demo", &gpu, &ultra);
 }

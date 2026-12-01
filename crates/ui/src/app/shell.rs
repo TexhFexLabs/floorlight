@@ -888,6 +888,13 @@ impl Shell {
                 floorlight_render::Quality::Auto => {
                     floorlight_render::auto_level(g.gpu.info.backend, &g.gpu.info.name)
                 }
+                // Ultra is desktop-only (ADR 0045): a config naming it on the web or a
+                // kiosk gets High
+                floorlight_render::Quality::Ultra
+                    if cfg!(target_arch = "wasm32") || self.ui.kiosk =>
+                {
+                    floorlight_render::Quality::High
+                }
                 q => q,
             };
             self.auto_quality = (prefs.quality == floorlight_render::Quality::Auto)
@@ -901,7 +908,9 @@ impl Shell {
                 floorlight_render::QualitySettings::auto(level, &g.gpu.info.name)
             } else {
                 floorlight_render::QualitySettings::of(level)
-            };
+            }
+            // Ultra supersamples less on HiDPI screens (ADR 0045)
+            .for_display(self.egui_ctx.pixels_per_point());
             g.renderer.set_quality(&g.gpu, settings);
             self.ui.hud.quality = level.as_str();
         }
@@ -3835,6 +3844,7 @@ fn build_ui(
                 let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
                 let view = crate::panels::settings::SettingsView {
                     info: &ui.process,
+                    kiosk: ui.kiosk,
                     admin,
                     hub: ui.hub,
                     hub_settings: app.hub_settings(),
@@ -3896,6 +3906,7 @@ fn build_ui(
                     let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
                     let view = crate::panels::settings::SettingsView {
                         info: &ui.process,
+                        kiosk: ui.kiosk,
                         admin,
                         hub: ui.hub,
                         hub_settings: app.hub_settings(),
@@ -3978,6 +3989,7 @@ fn build_ui(
                                 rooms: heat_rooms,
                                 sources: heat_sources,
                             }),
+                            kiosk: ui.kiosk,
                         },
                         &mut ui.wall_mode,
                         &mut ui.exploded,

@@ -216,6 +216,8 @@ pub struct Renderer {
     scene: SceneTarget,
     /// Optional dual-Kawase backdrop blur chain (High quality only, P8.2.2).
     blur: Option<crate::blur::BlurChain>,
+    /// Ultra's ambient occlusion (ADR 0045).
+    ssao: Option<crate::ssao::SsaoPass>,
     blur_runs: u64,
     /// The scene render and the regions the backdrop was last blurred for.
     last_blur: Option<(u64, crate::blur::BlurRegions)>,
@@ -247,6 +249,8 @@ struct ShadowPass {
     dirty: bool,
     renders: u64,
     last: bool,
+    /// 16-tap PCF (Ultra, ADR 0045).
+    pcf16: bool,
 }
 
 impl ShadowPass {
@@ -372,6 +376,7 @@ impl ShadowPass {
             dirty: true,
             renders: 0,
             last: false,
+            pcf16: false,
         }
     }
 
@@ -384,7 +389,7 @@ impl ShadowPass {
                     1.0,
                     if self.day { 1.0 } else { 0.0 },
                     1.0 / self.map.size as f32,
-                    0.0,
+                    if self.pcf16 { 1.0 } else { 0.0 },
                 ],
             },
             None => LightUniform::NONE,
@@ -1008,6 +1013,7 @@ fn make_targets(
     format: wgpu::TextureFormat,
     msaa: u32,
     size: (u32, u32),
+    sampled_depth: bool,
 ) -> Targets {
     let extent = wgpu::Extent3d {
         width: size.0.max(1),
@@ -1032,9 +1038,31 @@ fn make_targets(
         let view = t.texture.create_view(&Default::default());
         (t, view)
     };
+    let depth = if sampled_depth {
+        // SSAO reads the depth (Ultra, ADR 0045)
+        let t = TrackedTexture::new(
+            &gpu.device,
+            &wgpu::TextureDescriptor {
+                label: Some("depth"),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: msaa,
+                dimension: wgpu::TextureDimension::D2,
+                format: DEPTH_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            &gpu.mem,
+        );
+        let view = t.texture.create_view(&Default::default());
+        (t, view)
+    } else {
+        tex("depth", DEPTH_FORMAT)
+    };
     Targets {
         msaa_color: (msaa > 1).then(|| tex("msaa colour", format)),
-        depth: tex("depth", DEPTH_FORMAT),
+        depth,
     }
 }
 
@@ -1275,12 +1303,6 @@ fn make_scene_target(
     }
 }
 
-/// The size the scene is drawn at: the window scaled, at least 1 × 1.
-fn scaled_size(window: (u32, u32), scale: f32) -> (u32, u32) {
-    let f = |v: u32| ((v as f32 * scale).round() as u32).clamp(1, v.max(1));
-    (f(window.0), f(window.1))
-}
-
 impl Renderer {
     pub fn new(
         gpu: &GpuContext,
@@ -1411,7 +1433,8 @@ impl Renderer {
             msaa,
             ..crate::quality::QualitySettings::of(crate::quality::Quality::High)
         };
-        let render_sz = scaled_size(crate::limits::fit_surface(size, max_dim), quality.scale);
+        let render_sz =
+            crate::quality::scene_size(crate::limits::fit_surface(size, max_dim), quality.scale);
         let scene = make_scene_target(gpu, &blit, color_format, render_sz);
         let blur = quality
             .backdrop_blur
@@ -1459,8 +1482,9 @@ impl Renderer {
             last_blur: None,
             blur_scratch: Default::default(),
             backdrop_scale: 1.0,
+            ssao: None,
             backdrop_rev,
-            targets: make_targets(gpu, color_format, msaa, render_sz),
+            targets: make_targets(gpu, color_format, msaa, render_sz, false),
             scene_renders: 0,
             draw_calls: 0,
         }
@@ -1473,7 +1497,7 @@ impl Renderer {
 
     /// The size the scene is drawn at (capped to ADR 0035, then scaled; P5.3.2, P8.2.2).
     pub fn render_size(&self) -> (u32, u32) {
-        scaled_size(
+        crate::quality::scene_size(
             crate::limits::fit_surface(self.window, self.max_dim),
             self.quality.scale,
         )
@@ -1505,6 +1529,11 @@ impl Renderer {
                 .rebuild(gpu, &self.layout, self.color_format, msaa);
             self.grid.rebuild(gpu, self.color_format, msaa);
         }
+        let pcf16 = q.pcf_taps >= 16;
+        if pcf16 != self.shadow.pcf16 {
+            self.shadow.pcf16 = pcf16;
+            self.shadow.write_light(gpu);
+        }
         if q.shadow != self.shadow.size {
             self.shadow.size = q.shadow;
             if self.shadow.map.size != 1 {
@@ -1521,7 +1550,24 @@ impl Renderer {
 
     fn remake_targets(&mut self, gpu: &GpuContext) {
         let size = self.render_size();
-        self.targets = make_targets(gpu, self.color_format, self.msaa, size);
+        // SSAO needs a multisampled depth it can read (Ultra; MSAA 1 has no SSAO)
+        let ssao = self.quality.ssao && self.msaa > 1;
+        self.targets = make_targets(gpu, self.color_format, self.msaa, size, ssao);
+        if ssao {
+            match &mut self.ssao {
+                Some(s) => s.resize(gpu, &self.targets.depth.1, size),
+                None => {
+                    self.ssao = Some(crate::ssao::SsaoPass::new(
+                        gpu,
+                        self.color_format,
+                        &self.targets.depth.1,
+                        size,
+                    ))
+                }
+            }
+        } else {
+            self.ssao = None;
+        }
         self.scene = make_scene_target(gpu, &self.blit, self.color_format, size);
         self.last_blur = None;
         if self.quality.backdrop_blur {
@@ -1885,8 +1931,11 @@ impl Renderer {
     /// Records one 3D scene pass into the cached scene texture (P8.2.1). Follow with
     /// [`Renderer::present`] to blit onto the surface (UI-only frames call `present` alone).
     pub fn render(&mut self, gpu: &GpuContext, camera: &CameraUniform) -> wgpu::CommandBuffer {
+        // viewport.w: Ultra's smooth edges (ADR 0045)
+        let mut cam = *camera;
+        cam.viewport[3] = if self.quality.edge_quads { 1.0 } else { 0.0 };
         gpu.queue
-            .write_buffer(&self.globals.buffer, 0, bytemuck::bytes_of(camera));
+            .write_buffer(&self.globals.buffer, 0, bytemuck::bytes_of(&cam));
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1921,7 +1970,12 @@ impl Renderer {
                     view: &self.targets.depth.1,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Discard,
+                        // SSAO reads it after the pass (Ultra)
+                        store: if self.ssao.is_some() {
+                            wgpu::StoreOp::Store
+                        } else {
+                            wgpu::StoreOp::Discard
+                        },
                     }),
                     stencil_ops: None,
                 }),
@@ -1969,6 +2023,16 @@ impl Renderer {
                 calls += 1;
             }
             calls += self.glow.draw(&mut pass);
+        }
+        if let Some(ssao) = &mut self.ssao {
+            ssao.record(
+                gpu,
+                &mut encoder,
+                &self.scene.view,
+                glam::Mat4::from_cols_array_2d(&cam.view_proj),
+                glam::Vec4::from(cam.eye).truncate(),
+            );
+            calls += 3;
         }
         self.draw_calls = calls;
         self.scene_renders += 1;
@@ -2039,6 +2103,11 @@ impl Renderer {
         pass.set_pipeline(&self.blit.pipeline);
         pass.set_bind_group(0, &self.scene.bind_group, &[]);
         pass.draw(0..3, 0..1);
+    }
+
+    /// How often Ultra's SSAO ran; `None` while it is off (ADR 0045).
+    pub fn ssao_runs(&self) -> Option<u64> {
+        self.ssao.as_ref().map(|s| s.runs())
     }
 
     /// How often the 3D scene was rendered into the scene cache (P8.2.1).

@@ -70,7 +70,8 @@ impl From<&floorlight_protocol::theme::ThemePalette> for Palette {
 pub struct CameraUniform {
     pub view_proj: [[f32; 4]; 4],
     pub eye: [f32; 4],
-    /// width, height (physical px), edge width (px), unused.
+    /// width, height (physical px), edge width (px), smooth edges (1 = on; the renderer
+    /// sets it from the quality, ADR 0045).
     pub viewport: [f32; 4],
 }
 

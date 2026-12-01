@@ -111,6 +111,8 @@ pub enum HubStatus {
 /// What the window shows besides its own draft.
 pub struct SettingsView<'a> {
     pub info: &'a ProcessInfo,
+    /// Kiosk mode: no Ultra quality (ADR 0045).
+    pub kiosk: bool,
     /// The session may change hub-wide settings.
     pub admin: bool,
     /// Paired devices exist on this core host (hub roles and clients of a hub).
@@ -770,23 +772,19 @@ impl SettingsPanel {
                 &i18n.t("settings-quality"),
                 Some(&i18n.t("settings-quality-hint")),
                 |ui| {
-                    use floorlight_render::Quality;
-                    let l = |q: Quality| {
-                        i18n.t(&format!("settings-quality-{}", q.as_str()))
-                            .into_owned()
-                    };
-                    let labels = [
-                        l(Quality::Auto),
-                        l(Quality::High),
-                        l(Quality::Medium),
-                        l(Quality::Low),
-                    ];
-                    let opts = [
-                        (Quality::Auto, labels[0].as_str()),
-                        (Quality::High, labels[1].as_str()),
-                        (Quality::Medium, labels[2].as_str()),
-                        (Quality::Low, labels[3].as_str()),
-                    ];
+                    let choices = quality_choices(cfg!(target_arch = "wasm32"), v.kiosk);
+                    let labels: Vec<String> = choices
+                        .iter()
+                        .map(|q| {
+                            i18n.t(&format!("settings-quality-{}", q.as_str()))
+                                .into_owned()
+                        })
+                        .collect();
+                    let opts: Vec<(floorlight_render::Quality, &str)> = choices
+                        .iter()
+                        .zip(&labels)
+                        .map(|(q, l)| (*q, l.as_str()))
+                        .collect();
                     Segmented::new("set-quality", &mut d.prefs.quality, &opts).show(ui);
                 },
             );
@@ -1522,4 +1520,39 @@ pub(crate) fn select_menu(
         *open = false;
     }
     pick
+}
+
+/// The quality levels a device offers, Auto first. Ultra only on a desktop: not on the
+/// web client (`web`) and not in kiosk mode (ADR 0045).
+pub fn quality_choices(web: bool, kiosk: bool) -> &'static [floorlight_render::Quality] {
+    use floorlight_render::Quality::*;
+    if web || kiosk {
+        &[Auto, High, Medium, Low]
+    } else {
+        &[Auto, Ultra, High, Medium, Low]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ADR 0045: Ultra is offered on desktops only, never on the web client or a kiosk.
+    #[test]
+    fn ultra_hidden_on_web_and_kiosk() {
+        use floorlight_render::Quality;
+        assert!(quality_choices(false, false).contains(&Quality::Ultra));
+        assert!(
+            !quality_choices(true, false).contains(&Quality::Ultra),
+            "web"
+        );
+        assert!(
+            !quality_choices(false, true).contains(&Quality::Ultra),
+            "kiosk"
+        );
+        for c in [quality_choices(true, true), quality_choices(false, false)] {
+            assert_eq!(c[0], Quality::Auto);
+            assert!(c.contains(&Quality::Low) && c.contains(&Quality::High));
+        }
+    }
 }
