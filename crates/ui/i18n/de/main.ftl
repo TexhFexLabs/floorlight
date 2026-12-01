@@ -377,7 +377,9 @@ devices-none = Noch kein Gerät gekoppelt.
 devices-revoke = Entziehen
 devices-revoke-confirm = Wirklich entziehen
 devices-new-code = Neuer Kopplungscode für:
-devices-code-valid = Für ein Gerät mit der Rolle { $role }; { $min } Min. gültig. Gib ihn auf dem neuen Gerät ein.
+devices-code-for = Für ein Gerät mit der Rolle { $role }. Gib ihn auf dem neuen Gerät ein.
+devices-copy = Code kopieren
+devices-pair = Gerät koppeln
 devices-just-now = gerade eben
 devices-min-ago = { $n ->
     [one] vor 1 Minute

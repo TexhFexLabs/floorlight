@@ -25,6 +25,7 @@ pub enum Icon {
     CircleCheck,
     Clock,
     Compass,
+    Copy,
     CornerDownLeft,
     Cpu,
     Delete,
@@ -95,7 +96,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 86] = [
+    pub const ALL: [Self; 87] = [
         Self::Activity,
         Self::AppWindow,
         Self::ArrowDown,
@@ -115,6 +116,7 @@ impl Icon {
         Self::CircleCheck,
         Self::Clock,
         Self::Compass,
+        Self::Copy,
         Self::CornerDownLeft,
         Self::Cpu,
         Self::Delete,
@@ -206,6 +208,7 @@ impl Icon {
             Self::CircleCheck => "circle-check",
             Self::Clock => "clock",
             Self::Compass => "compass",
+            Self::Copy => "copy",
             Self::CornerDownLeft => "corner-down-left",
             Self::Cpu => "cpu",
             Self::Delete => "delete",
@@ -298,6 +301,7 @@ impl Icon {
             Self::CircleCheck => CIRCLE_CHECK,
             Self::Clock => CLOCK,
             Self::Compass => COMPASS,
+            Self::Copy => COPY,
             Self::CornerDownLeft => CORNER_DOWN_LEFT,
             Self::Cpu => CPU,
             Self::Delete => DELETE,
@@ -651,6 +655,17 @@ const COMPASS: &[IconPath] = &[
     IconPath {
         closed: true,
         pts: &[[16.24, 7.76], [14.436, 13.171], [14.154, 13.718], [13.718, 14.154], [13.171, 14.436], [7.76, 16.24], [9.564, 10.829], [9.846, 10.282], [10.282, 9.846], [10.829, 9.564]],
+    },
+];
+
+const COPY: &[IconPath] = &[
+    IconPath {
+        closed: true,
+        pts: &[[10.0, 8.0], [20.0, 8.0], [20.765, 8.152], [21.414, 8.586], [21.848, 9.235], [22.0, 10.0], [22.0, 20.0], [21.848, 20.765], [21.414, 21.414], [20.765, 21.848], [20.0, 22.0], [10.0, 22.0], [9.235, 21.848], [8.586, 21.414], [8.152, 20.765], [8.0, 20.0], [8.0, 10.0], [8.152, 9.235], [8.586, 8.586], [9.235, 8.152]],
+    },
+    IconPath {
+        closed: false,
+        pts: &[[4.0, 16.0], [3.598, 15.959], [3.223, 15.842], [2.588, 15.413], [2.158, 14.777], [2.041, 14.402], [2.0, 14.0], [2.0, 4.0], [2.041, 3.598], [2.158, 3.223], [2.588, 2.588], [3.223, 2.158], [3.598, 2.041], [4.0, 2.0], [14.0, 2.0], [14.402, 2.041], [14.777, 2.158], [15.413, 2.588], [15.842, 3.223], [15.959, 3.598], [16.0, 4.0]],
     },
 ];
 

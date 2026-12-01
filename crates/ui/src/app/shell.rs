@@ -78,6 +78,8 @@ pub struct UiState {
     pub leave_editor_action: Option<LeaveEditorAction>,
     /// Whether the rail's theme switcher popover is open.
     pub theme_popover_open: bool,
+    /// The connection dot's popover (P8.12.3).
+    pub conn_popover_open: bool,
     /// Theme name picked from the rail popover this frame (applied live).
     pub theme_pick_request: Option<String>,
     /// Whether the header's house picker popover is open.
@@ -237,6 +239,7 @@ impl UiState {
             leave_settings_prompt: None,
             leave_editor_action: None,
             theme_popover_open: false,
+            conn_popover_open: false,
             theme_pick_request: None,
             house_popover_open: false,
             active_theme_name: Some("Obsidian".into()),
@@ -2431,6 +2434,13 @@ impl Shell {
                 to_scene(self, host);
                 self.ui.camera_action = Some(crate::scene_chrome::CameraAction::Home);
             }
+            Target::PairDevice => {
+                self.navigate_to(
+                    Page::Settings(crate::panels::settings::Tab::Devices),
+                    now_ms,
+                    host,
+                );
+            }
         }
         self.request_redraw();
     }
@@ -3403,6 +3413,7 @@ fn build_ui(
                             .head(head)
                             .logo(NavTarget::Scene3d)
                             .status(conn_col, conn_tip.as_ref())
+                            .status_click(NavTarget::Connection)
                             .show_with_rects(area, r, &mut ui.nav_rects);
                 });
         }
@@ -3417,6 +3428,7 @@ fn build_ui(
                 ui.page_request = Some(Page::Settings(ui.settings.tab));
             }
             Some(NavTarget::Theme) => ui.theme_popover_open = !ui.theme_popover_open,
+            Some(NavTarget::Connection) => ui.conn_popover_open = !ui.conn_popover_open,
             None => {}
         }
 
@@ -3567,6 +3579,40 @@ fn build_ui(
             }
             if pout.open_hub_settings {
                 ui.page_request = Some(Page::Settings(crate::panels::settings::Tab::Hub));
+            }
+        }
+        // The connection dot's popover: the state and, for admins, "Pair a device" (P8.12.3)
+        if ui.conn_popover_open
+            && let Some(anchor) = ui.nav_rect(NavTarget::Connection)
+        {
+            let mut pair = false;
+            crate::ds::surfaces::Popover::new("rail-connection", anchor)
+                .width(220.0)
+                .show(root.ctx(), &mut ui.conn_popover_open, |area| {
+                    area.horizontal(|area| {
+                        let (r, _) =
+                            area.allocate_exact_size(egui::vec2(10.0, 16.0), egui::Sense::hover());
+                        crate::ds::surfaces::StatusDot::paint(
+                            area.painter(),
+                            r.center(),
+                            8.0,
+                            conn_col,
+                        );
+                        area.label(crate::ds::text::small(conn_tip.as_ref(), &tk).color(tk.text));
+                    });
+                    if admin {
+                        area.add_space(tk.space[2]);
+                        pair = crate::ds::widgets::Button::new(&ui.i18n.t("devices-pair"))
+                            .kind(crate::ds::widgets::ButtonKind::Secondary)
+                            .size(crate::ds::widgets::ButtonSize::S)
+                            .icon(crate::ds::icon::Icon::Smartphone)
+                            .show(area)
+                            .clicked();
+                    }
+                });
+            if pair {
+                ui.conn_popover_open = false;
+                ui.page_request = Some(Page::Settings(crate::panels::settings::Tab::Devices));
             }
         }
         // House picker popover in the header breadcrumb (P7.6.3 / P8.3.1, admin only)

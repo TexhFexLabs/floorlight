@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Pairing: a copy button next to the code, a live m:ss countdown with an expiry bar, and
+  "Pair a device" in the connection dot's popover and the command palette (admins; P8.12.3).
 - macOS: the title bar merges into the app. The window buttons sit at the top of the rail,
   centred on the header row, the logo moves below them; the empty header drags the window
   and a double-click zooms it (P8.12.2).

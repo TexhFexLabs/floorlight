@@ -522,6 +522,7 @@ Design [§11](../../design/README.md), ADRs 0044–0048, ADR 0031 addendum 21; d
 ### Task 8.12.3 Pairing polish (P8.12.3)
 - **Files:** `ui/src/panels/devices.rs`, `ui/src/ds/nav/rail.rs` (connection popover entry), `ui/src/search.rs` (palette action)
 - **Tests:** `countdown_ticks_only_while_code_shown`, `copy_puts_code_on_clipboard`, `pair_entry_admin_only`.
+- **Done (2026-12-01), deviations:** the connection dot in the rail is now clickable and opens a small popover (state line; "Pair a device" for admins). "Pair a device" (popover and palette, `search::Target::PairDevice`) opens Settings → Devices, where the role is picked, rather than issuing a code of a fixed role. The code shows a copy button (new Lucide icon `copy`), a 200-px expiry bar (accent, `warn` below 20 %) and a live m:ss; the repaint is asked for at the next whole second only while a valid code shows (`devices::next_tick`). `devices-code-valid` became `devices-code-for` (the minutes moved into the countdown). The look is checked at preview 6 (the demo has no hub, so no codes).
 
 ### Task 8.13.1 Hub add-on mode (P8.13.1)
 - **Spike first (≤ ½ day):** in a throwaway HA OS VM or the owner's HA (with the owner's OK), check whether the Supervisor token may call `config/auth/list`. Record the result in ADR 0048 as an addendum.

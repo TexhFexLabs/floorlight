@@ -23,6 +23,8 @@ pub enum NavTarget {
     Editor,
     Theme,
     Settings,
+    /// The connection dot (its popover, P8.12.3).
+    Connection,
 }
 
 impl Page {

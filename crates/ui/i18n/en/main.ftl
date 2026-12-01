@@ -377,7 +377,9 @@ devices-none = No device is paired yet.
 devices-revoke = Revoke
 devices-revoke-confirm = Really revoke
 devices-new-code = New pairing code for:
-devices-code-valid = For a device with the role { $role }; valid for { $min } min. Enter it on the new device.
+devices-code-for = For a device with the role { $role }. Enter it on the new device.
+devices-copy = Copy code
+devices-pair = Pair a device
 devices-just-now = just now
 devices-min-ago = { $n ->
     [one] 1 minute ago

@@ -94,3 +94,21 @@ fn at_most_50_results() {
     let idx = index_for(&house_with_objects(&extra));
     assert_eq!(idx.query("box").len(), 50);
 }
+
+/// P8.12.3: "Pair a device" is in the palette for admins only.
+#[test]
+fn pair_entry_admin_only() {
+    let house = minimal_house();
+    let replica = floorlight_core::Replica::new();
+    for (admin, expected) in [(true, true), (false, false)] {
+        let mut idx = SearchIndex::default();
+        idx.ensure(1, &house, &replica, &I18n::new("en"), admin);
+        let hits = idx.query(&fold("pair"));
+        assert_eq!(
+            hits.iter().any(|h| h.target == Target::PairDevice),
+            expected,
+            "admin {admin}: {:?}",
+            hits.iter().map(|h| &h.label).collect::<Vec<_>>()
+        );
+    }
+}

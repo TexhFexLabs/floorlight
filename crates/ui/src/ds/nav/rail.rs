@@ -19,6 +19,7 @@ pub struct NavRail<'a, T: Copy + PartialEq> {
     active: Option<T>,
     logo: Option<T>,
     status: Option<(Color32, &'a str)>,
+    status_id: Option<T>,
     head: f32,
 }
 
@@ -35,8 +36,15 @@ impl<'a, T: Copy + PartialEq> NavRail<'a, T> {
             active,
             logo: None,
             status: None,
+            status_id: None,
             head: 0.0,
         }
+    }
+
+    /// Makes the connection dot clickable, returning `id` (its popover, P8.12.3).
+    pub fn status_click(mut self, id: T) -> Self {
+        self.status_id = Some(id);
+        self
     }
 
     /// Reserves `h` logical px at the top for the macOS window buttons (P8.12.2, D38): the
@@ -160,8 +168,20 @@ impl<'a, T: Copy + PartialEq> NavRail<'a, T> {
             );
             let at = pos2(rect.center().x, rect.max.y - 12.0 - dot_h / 2.0 + 2.0);
             let r = Rect::from_center_size(at, vec2(24.0, 24.0));
-            ui.interact(r, egui::Id::unique("ds-rail-status"), Sense::hover())
+            let sense = if self.status_id.is_some() {
+                Sense::click()
+            } else {
+                Sense::hover()
+            };
+            let resp = ui
+                .interact(r, egui::Id::unique("ds-rail-status"), sense)
                 .on_hover_text(tip);
+            if let Some(id) = self.status_id {
+                rects.push((id, r));
+                if resp.clicked() {
+                    clicked = Some(id);
+                }
+            }
             crate::ds::surfaces::StatusDot::paint(ui.painter(), at, 8.0, c);
         }
         clicked

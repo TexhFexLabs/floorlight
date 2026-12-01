@@ -45,6 +45,8 @@ pub enum Target {
     Dashboard(Box<str>),
     /// The 3D home view.
     HomeView,
+    /// Settings → Devices with a new pairing code (admin, P8.12.3).
+    PairDevice,
 }
 
 /// One searchable thing.
@@ -389,6 +391,16 @@ fn build(house: &House, replica: &Replica, i18n: &I18n, admin: bool) -> Vec<Item
         Target::HomeView,
         &["home"],
     ));
+    if admin {
+        items.push(item(
+            Kind::Action,
+            i18n.t("devices-pair").into_owned(),
+            i18n.t("search-kind-action").into_owned(),
+            Icon::Smartphone,
+            Target::PairDevice,
+            &["pair", "koppeln", "code"],
+        ));
+    }
     items
 }
 
