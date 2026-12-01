@@ -265,6 +265,9 @@ pub struct PillCtx<'a> {
     pub now_ms: u64,
     /// The kiosk dimmed the screen: no seconds tick.
     pub dimmed: bool,
+    /// The quick pill's width beside it (0: none): the pair is centred together while it
+    /// fits (P8.11.2).
+    pub beside: f32,
 }
 
 /// The pill's size at a breakpoint: Desktop 560 wide, Compact without the position text.
@@ -300,8 +303,20 @@ pub fn show(ctx: &egui::Context, bar: &mut MediaBar, c: PillCtx<'_>) -> Vec<Comm
     let compact = bp != crate::ds::layout::Breakpoint::Desktop;
     let h = t.touch(52.0);
     let w = pill_width(bp, c.free.width());
+    // centre the media and quick pills as a pair; the right 96 px stay for the floor stack
+    let pair = w + if c.beside > 0.0 { 12.0 + c.beside } else { 0.0 };
+    let room = c.free.width() - 2.0 * 96.0;
+    let cx = if c.beside > 0.0 && pair <= room {
+        c.free.center().x - (pair - w) / 2.0
+    } else if c.beside > 0.0 {
+        // too wide together: the media pill as far left as it may go
+        (c.free.min.x + 16.0 + w / 2.0)
+            .max(c.free.center().x - (c.free.width() / 2.0 - 16.0 - w / 2.0))
+    } else {
+        c.free.center().x
+    };
     let rect = egui::Rect::from_center_size(
-        egui::pos2(c.free.center().x, c.free.max.y - 16.0 - h / 2.0),
+        egui::pos2(cx, c.free.max.y - 16.0 - h / 2.0),
         egui::vec2(w, h),
     );
     bar.rect = Some(rect);
@@ -800,6 +815,7 @@ mod tests {
                         now_s: 1000.0,
                         now_ms: 0,
                         dimmed: false,
+                        beside: 0.0,
                     },
                 );
             });

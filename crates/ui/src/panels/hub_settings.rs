@@ -36,6 +36,8 @@ struct Draft {
     open_min: f32,
     unavailable_min: f32,
     battery_pct: f32,
+    /// The quick access default list (P8.11.2).
+    pub(crate) quick: Vec<floorlight_protocol::EntityRef>,
 }
 
 impl Draft {
@@ -51,6 +53,7 @@ impl Draft {
             open_min: s.alerts.open_min as f32,
             unavailable_min: s.alerts.unavailable_min as f32,
             battery_pct: s.alerts.battery_pct as f32,
+            quick: s.quick.clone(),
         }
     }
 
@@ -63,6 +66,7 @@ impl Draft {
             Some(self.mode.as_str().into())
         };
         Some(HubSettings {
+            quick: self.quick.clone(),
             // the URL changes only together with the token (`SetCredentials`, review I1)
             ha_url: base.ha_url.clone(),
             theme,
@@ -156,7 +160,7 @@ impl HubSettingsPanel {
         i18n: &I18n,
         themes: &[ThemeEntry],
     ) -> Option<HubSettingsAction> {
-        self.body_part(ui, i18n, themes, &[], HubPart::All)
+        self.body_part(ui, i18n, themes, &[], &[], HubPart::All)
     }
 
     /// One part of the form: the HA tab shows the access, the hub tab the rest (P8.6.3).
@@ -166,6 +170,7 @@ impl HubSettingsPanel {
         i18n: &I18n,
         themes: &[ThemeEntry],
         palettes: &[floorlight_protocol::theme::ThemePalette],
+        quick: &[(floorlight_protocol::EntityRef, String)],
         part: HubPart,
     ) -> Option<HubSettingsAction> {
         let hub_part = part != HubPart::Access;
@@ -321,6 +326,18 @@ impl HubSettingsPanel {
             row(ui, &i18n.t("hub-settings-alert-battery"), None, |ui| {
                 Stepper::new(&mut d.battery_pct, 5.0, 5.0..=100.0, &pct).show(ui);
             });
+        });
+        // the quick access default list (P8.11.2, ADR 0047)
+        ui.add_space(12.0);
+        crate::ds::surfaces::Section::new(&i18n.t("hub-settings-quick")).show(ui, |ui| {
+            ui.label(
+                crate::ds::text::small(
+                    i18n.t("hub-settings-quick-hint"),
+                    &crate::ds::tokens(ui.ctx()),
+                )
+                .color(crate::ds::tokens(ui.ctx()).dim),
+            );
+            crate::quick_bar::list_editor(ui, "hub", &mut d.quick, quick, i18n);
         });
         ui.add_space(8.0);
         let settings = d.to_settings(base);
@@ -505,6 +522,7 @@ mod tests {
 
     fn settings() -> HubSettings {
         HubSettings {
+            quick: Vec::new(),
             ha_url: Some("ws://ha:8123/api/websocket".into()),
             theme: None,
             theme_dark: None,

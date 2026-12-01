@@ -82,6 +82,8 @@ pub struct Replica {
     /// The themes from the core host (P5.3.1) and a counter bumped on every change.
     theme: Option<floorlight_protocol::theme::ThemeSpec>,
     theme_rev: u32,
+    /// The hub's quick access list (P8.11.2).
+    quick: Vec<EntityRef>,
 }
 
 /// HA events the replica keeps.
@@ -121,6 +123,7 @@ impl Replica {
             sun: None,
             theme: None,
             theme_rev: 0,
+            quick: Vec::new(),
         }
     }
 
@@ -167,6 +170,7 @@ impl Replica {
                 self.events.push_front(e.clone());
             }
             ServerMsg::Sun(s) => self.sun = *s,
+            ServerMsg::QuickList(l) => self.quick.clone_from(l),
             ServerMsg::Theme(t) => {
                 self.theme = Some((**t).clone());
                 self.theme_rev = self.theme_rev.wrapping_add(1);
@@ -345,6 +349,11 @@ impl Replica {
     }
 
     /// Bumps whenever new themes arrive.
+    /// The hub's quick access list (P8.11.2, ADR 0047).
+    pub fn quick(&self) -> &[EntityRef] {
+        &self.quick
+    }
+
     pub fn theme_rev(&self) -> u32 {
         self.theme_rev
     }

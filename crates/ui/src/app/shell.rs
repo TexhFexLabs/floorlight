@@ -188,6 +188,8 @@ pub struct UiState {
     pub osk_mode: crate::app::settings::OskMode,
     /// The media pill at the bottom of the stage (P8.11.1).
     pub media_bar: crate::media_bar::MediaBar,
+    /// The quick access pill (P8.11.2).
+    pub quick_bar: crate::quick_bar::QuickBar,
     /// The last pointer input was a touch (D9).
     pub last_touch: bool,
     /// The object list on the left (P5.F.5).
@@ -287,6 +289,7 @@ impl UiState {
             osk: Default::default(),
             osk_mode: Default::default(),
             media_bar: Default::default(),
+            quick_bar: Default::default(),
             last_touch: false,
             settings: Default::default(),
             settings_action: None,
@@ -1086,6 +1089,7 @@ impl Shell {
             let d = host.device_settings();
             self.ui.osk_mode = d.osk;
             self.ui.media_bar.settings = d.media.clone();
+            self.ui.quick_bar.choice = d.quick.clone();
             self.ui.device_name_setting = d.device_name;
             self.ui.process = host.process_info();
         }
@@ -1591,6 +1595,7 @@ impl Shell {
                             self.prefs = Some(s.prefs);
                             self.ui.osk_mode = s.osk;
                             self.ui.media_bar.settings = s.media.clone();
+                            self.ui.quick_bar.choice = s.quick.clone();
                             self.ui.device_name_setting = s.device_name.clone();
                             self.ui.settings.saved(s);
                         }
@@ -3852,8 +3857,10 @@ fn build_ui(
                 let hub_status = build_settings_view();
                 let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
                 let players = crate::media_bar::players(&app.replica);
+                let quick = crate::quick_bar::candidates(&app.replica);
                 let view = crate::panels::settings::SettingsView {
                     players: &players,
+                    quick: &quick,
                     info: &ui.process,
                     kiosk: ui.kiosk,
                     admin,
@@ -3916,8 +3923,10 @@ fn build_ui(
                     let hub_status = build_settings_view();
                     let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
                     let players = crate::media_bar::players(&app.replica);
+                    let quick = crate::quick_bar::candidates(&app.replica);
                     let view = crate::panels::settings::SettingsView {
                         players: &players,
+                        quick: &quick,
                         info: &ui.process,
                         kiosk: ui.kiosk,
                         admin,
@@ -4037,10 +4046,27 @@ fn build_ui(
                                 now_s: unix_ms as f64 / 1000.0,
                                 now_ms,
                                 dimmed: ui.dim_alpha > 0.0,
+                                beside: crate::quick_bar::wanted_width(
+                                    root.ctx(),
+                                    &ui.quick_bar,
+                                    &app.replica,
+                                )
+                                .unwrap_or(0.0),
+                            },
+                        ));
+                        overlay_cmds.extend(crate::quick_bar::show(
+                            root.ctx(),
+                            &mut ui.quick_bar,
+                            crate::quick_bar::QuickCtx {
+                                replica: &app.replica,
+                                free,
+                                media: ui.media_bar.rect,
+                                now_ms,
                             },
                         ));
                     } else {
                         ui.media_bar.rect = None;
+                        ui.quick_bar.rect = None;
                     }
                     // the bottom bar is gone (P8.9.4): HUD, heat legend and the touch edit
                     // button stack from the stage's bottom left

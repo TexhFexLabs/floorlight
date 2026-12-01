@@ -145,6 +145,8 @@ pub struct SettingsView<'a> {
     pub unix_ms: u64,
     /// Every media player HA knows, with its name (the media pill's pin and extras).
     pub players: &'a [(floorlight_protocol::EntityRef, String)],
+    /// Every entity a quick access chip can show, with its name (P8.11.2).
+    pub quick: &'a [(floorlight_protocol::EntityRef, String)],
 }
 
 /// The window's state.
@@ -605,6 +607,7 @@ impl SettingsPanel {
                         i18n,
                         v.themes,
                         v.palettes,
+                        v.quick,
                         super::hub_settings::HubPart::Access,
                     )
                 {
@@ -630,6 +633,7 @@ impl SettingsPanel {
                     i18n,
                     v.themes,
                     v.palettes,
+                    v.quick,
                     super::hub_settings::HubPart::Hub,
                 ) {
                     action = Some(SettingsAction::Hub(a));
@@ -912,6 +916,43 @@ impl SettingsPanel {
                     Switch::new(&mut d.media.show).show(ui);
                 },
             );
+            Section::separator(ui);
+            row(
+                ui,
+                &i18n.t("settings-quick"),
+                Some(&i18n.t("settings-quick-hint")),
+                |ui| {
+                    use crate::quick_bar::QuickChoice;
+                    let mut pick = match d.quick {
+                        QuickChoice::Hub => 0u8,
+                        QuickChoice::Hidden => 1,
+                        QuickChoice::List(_) => 2,
+                    };
+                    let labels = [
+                        i18n.t("settings-quick-hub"),
+                        i18n.t("settings-quick-hidden"),
+                        i18n.t("settings-quick-own"),
+                    ];
+                    let opts = [
+                        (0u8, labels[0].as_ref()),
+                        (1, labels[1].as_ref()),
+                        (2, labels[2].as_ref()),
+                    ];
+                    if Segmented::new("set-quick", &mut pick, &opts)
+                        .show(ui)
+                        .changed()
+                    {
+                        d.quick = match pick {
+                            0 => QuickChoice::Hub,
+                            1 => QuickChoice::Hidden,
+                            _ => QuickChoice::List(Vec::new()),
+                        };
+                    }
+                },
+            );
+            if let crate::quick_bar::QuickChoice::List(list) = &mut d.quick {
+                crate::quick_bar::list_editor(ui, "device", list, v.quick, i18n);
+            }
             if d.media.show && !v.players.is_empty() {
                 Section::separator(ui);
                 let auto = i18n.t("settings-media-pin-auto").into_owned();

@@ -611,6 +611,7 @@ pub fn run_bench(
                                 .map_or(0.0, |d| d.as_secs_f64()),
                             now_ms: now_ms(),
                             dimmed: false,
+                            beside: 0.0,
                         },
                     );
                     if show_panel && let Some(p) = panel.as_mut() {

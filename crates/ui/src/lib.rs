@@ -25,6 +25,7 @@ pub mod panels;
 pub mod presence;
 pub mod profiles;
 pub mod qr;
+pub mod quick_bar;
 pub mod scene_chrome;
 pub mod search;
 

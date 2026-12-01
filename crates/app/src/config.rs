@@ -71,9 +71,41 @@ pub struct HubConfig {
     /// Alert thresholds (`[alerts]`, P8.5.1, ADR 0043).
     #[serde(default, skip_serializing_if = "AlertsConfig::is_default")]
     pub alerts: AlertsConfig,
+    /// The quick access default list (`[quick]`, P8.11.2, ADR 0047).
+    #[serde(default, skip_serializing_if = "QuickConfig::is_empty")]
+    pub quick: QuickConfig,
     /// Keys this version does not know; kept on save.
     #[serde(flatten)]
     pub extra: toml::Table,
+}
+
+/// `[quick]` in `hub.toml` (P8.11.2, ADR 0047): the quick access default list.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct QuickConfig {
+    #[serde(default)]
+    pub entities: Vec<String>,
+}
+
+impl QuickConfig {
+    fn is_empty(&self) -> bool {
+        self.entities.is_empty()
+    }
+
+    /// The list as entity refs (Home Assistant's source); entries a hand edit made
+    /// invalid are dropped.
+    pub fn refs(&self) -> Vec<floorlight_protocol::EntityRef> {
+        let all: Vec<_> = self
+            .entities
+            .iter()
+            .map(|e| {
+                floorlight_protocol::EntityRef::new(floorlight_protocol::SourceId(0), e.trim())
+            })
+            .filter(|e| floorlight_protocol::msg::QUICK_DOMAINS.contains(&e.domain()))
+            .collect();
+        all.into_iter()
+            .take(floorlight_protocol::msg::QUICK_MAX)
+            .collect()
+    }
 }
 
 /// `[alerts]` in `hub.toml` (P8.5.1, ADR 0043): when the core's alert rules fire.
@@ -212,6 +244,7 @@ impl HubConfig {
         credentials_allowed: bool,
     ) -> floorlight_protocol::HubSettings {
         floorlight_protocol::HubSettings {
+            quick: self.quick.refs(),
             ha_url: self.ha_url.as_deref().map(Into::into),
             theme: self.theme.as_deref().map(Into::into),
             theme_dark: self.theme_dark.as_deref().map(Into::into),
@@ -248,6 +281,10 @@ impl HubConfig {
         if !s.alerts.is_valid() {
             return Err("alert thresholds out of range".into());
         }
+        floorlight_protocol::msg::check_quick(&s.quick)?;
+        self.quick = QuickConfig {
+            entities: s.quick.iter().map(|e| e.id.as_str().to_owned()).collect(),
+        };
         self.alerts = AlertsConfig {
             open_min: s.alerts.open_min,
             unavailable_min: s.alerts.unavailable_min,
@@ -419,6 +456,19 @@ impl DeviceConfig {
                 .and_then(toml::Value::as_bool)
                 .unwrap_or(false);
             s.device_name = text(d, "name").filter(|n| !n.trim().is_empty());
+            // `quick = "hub" | "hidden" | ["light.a", …]` (P8.11.2, ADR 0047)
+            s.quick = match d.get("quick") {
+                Some(toml::Value::Array(a)) => floorlight_ui::quick_bar::QuickChoice::parse(
+                    &a.iter()
+                        .filter_map(|v| v.as_str())
+                        .collect::<Vec<_>>()
+                        .join(","),
+                ),
+                Some(toml::Value::String(t)) if t == "hidden" => {
+                    floorlight_ui::quick_bar::QuickChoice::Hidden
+                }
+                _ => floorlight_ui::quick_bar::QuickChoice::Hub,
+            };
         }
         if let Some(k) = self.section("kiosk") {
             let secs = |key: &str, dflt: u32| {
@@ -489,6 +539,24 @@ impl DeviceConfig {
         put(d, "role", s.startup_role.map(|r| r.as_str()));
         put(d, "hub", s.startup_hub.as_deref());
         put(d, "osk", Some(s.osk.as_str()));
+        match &s.quick {
+            floorlight_ui::quick_bar::QuickChoice::Hub => {
+                d.remove("quick");
+            }
+            floorlight_ui::quick_bar::QuickChoice::Hidden => {
+                d.insert("quick".into(), toml::Value::String("hidden".into()));
+            }
+            floorlight_ui::quick_bar::QuickChoice::List(l) => {
+                d.insert(
+                    "quick".into(),
+                    toml::Value::Array(
+                        l.iter()
+                            .map(|e| toml::Value::String(e.id.as_str().into()))
+                            .collect(),
+                    ),
+                );
+            }
+        }
         d.insert("keyring".into(), toml::Value::Boolean(s.keyring));
         put(
             d,
@@ -622,6 +690,28 @@ mod tests {
         assert!(h.settings(true, false).has_token);
     }
 
+    /// P8.11.2: `[quick]` round-trips through the hub settings; a bad list is refused.
+    #[test]
+    fn quick_section_round_trips() {
+        let mut hub: HubConfig =
+            toml::from_str("[quick]\nentities = [\"light.a\", \"sensor.no\"]\n").unwrap();
+        let s = hub.settings(false, false);
+        assert_eq!(s.quick.len(), 1, "a hand-edited sensor is dropped");
+        let mut change = s.clone();
+        change.quick.push(floorlight_protocol::EntityRef::new(
+            floorlight_protocol::SourceId(0),
+            "scene.movie",
+        ));
+        hub.apply(&change).unwrap();
+        assert_eq!(hub.quick.entities, ["light.a", "scene.movie"]);
+        assert!(toml::to_string(&hub).unwrap().contains("[quick]"));
+        change.quick.push(floorlight_protocol::EntityRef::new(
+            floorlight_protocol::SourceId(0),
+            "sensor.t",
+        ));
+        assert!(hub.apply(&change).is_err());
+    }
+
     #[test]
     fn alerts_section_defaults_and_overrides() {
         let hub: HubConfig = toml::from_str("[alerts]\nopen_min = 5\n").unwrap();
@@ -694,6 +784,21 @@ mod tests {
         c.save(&path).unwrap();
         let back = DeviceConfig::load(&path).unwrap().device_settings();
         assert_eq!(back.media, s.media);
+        for q in [
+            floorlight_ui::quick_bar::QuickChoice::Hidden,
+            floorlight_ui::quick_bar::QuickChoice::List(vec![media_ref("light.a")]),
+            floorlight_ui::quick_bar::QuickChoice::Hub,
+        ] {
+            let mut s2 = s.clone();
+            s2.quick = q;
+            c.set_device_settings(&s2);
+            c.save(&path).unwrap();
+            assert_eq!(
+                DeviceConfig::load(&path).unwrap().device_settings().quick,
+                s2.quick
+            );
+            assert_eq!(DeviceSettings::parse_pairs(&s2.to_pairs()).quick, s2.quick);
+        }
         // the web client's pairs too
         assert_eq!(DeviceSettings::parse_pairs(&s.to_pairs()).media, s.media);
     }

@@ -505,6 +505,8 @@ Design [§11](../../design/README.md), ADRs 0044–0048, ADR 0031 addendum 21; d
 - **Files:** `protocol/src/msg.rs` (`HubSettings.quick`, `ServerMsg::QuickList`), `core/src/replica.rs`, `hub/src/fanout.rs`, `app/src/config.rs` (`hub.toml [quick]`, device `quick`), new `ui/src/quick_bar.rs` (D36), `ui/src/panels/{settings,hub_settings}.rs`, `ui/src/editor/picker.rs` (domain filter)
 - **Tests:** `hub_settings_quick_round_trip`, `quick_list_reaches_viewer_and_controller`, `quick_list_resent_on_change`, `quick_device_override_hidden_and_list`, `quick_rejects_unsupported_domain`, `quick_max_10`, `toggle_chip_is_optimistic`, `select_chip_sets_option`, `run_chip_calls_service`.
 
+- **Done (2026-12-01), deviations:** the list editor is a small shared one (`quick_bar::list_editor`: rows with remove, "Add …" select over the allowed entities) instead of the editor's picker. The core host sends `QuickList` with the themes (start and every hub settings change). The media pill moves left so both pills are centred as a pair while they fit; the right 96 px stay free for the floor stack.
+
 ### Task 8.12.1 Placement ghost (P8.12.1)
 - **Files:** `ui/src/editor/{mod,tools}.rs` and `house/src/snap.rs` (the snap function the click uses), `ui/src/editor/symbols.rs` (D37)
 - **Tests:** `ghost_follows_pointer_snapped`, `ghost_opening_snaps_to_nearest_wall`, `esc_drops_ghost`, `click_places_where_ghost_was`.

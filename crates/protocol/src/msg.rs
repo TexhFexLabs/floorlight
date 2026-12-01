@@ -133,6 +133,9 @@ pub struct HubSettings {
     /// The alert thresholds (`hub.toml` `[alerts]`, P8.5.1/P8.6.3, ADR 0043).
     #[serde(default)]
     pub alerts: AlertThresholds,
+    /// The quick access default list (`hub.toml` `[quick]`, P8.11.2, ADR 0047).
+    #[serde(default)]
+    pub quick: Vec<EntityRef>,
 }
 
 /// When the core's alert rules fire (ADR 0043), editable by admins in Settings → Hub.
@@ -414,6 +417,36 @@ pub enum ServerMsg {
     /// The current alerts (P8.5.1, ADR 0043), the whole list, sent only when it changed
     /// (and in the greeting while it is not empty). Most severe first.
     Alerts(Vec<Alert>),
+    /// The hub's quick access list (P8.11.2, ADR 0047), to every role: after the welcome
+    /// while it is not empty, and whenever an admin changes it.
+    QuickList(Vec<EntityRef>),
+}
+
+/// The domains a quick access chip may show (ADR 0047): toggles, runs and modes.
+pub const QUICK_DOMAINS: [&str; 9] = [
+    "switch",
+    "light",
+    "input_boolean",
+    "fan",
+    "scene",
+    "script",
+    "button",
+    "select",
+    "input_select",
+];
+
+/// At most this many quick access entries.
+pub const QUICK_MAX: usize = 10;
+
+/// Checks a quick access list: allowed domains only, at most [`QUICK_MAX`] entries.
+pub fn check_quick(list: &[EntityRef]) -> Result<(), &'static str> {
+    if list.len() > QUICK_MAX {
+        return Err("quick access takes at most 10 entries");
+    }
+    if list.iter().any(|e| !QUICK_DOMAINS.contains(&e.domain())) {
+        return Err("quick access takes toggles, scenes, scripts, buttons and selects only");
+    }
+    Ok(())
 }
 
 /// How serious an alert is (ADR 0043).
@@ -797,6 +830,7 @@ mod tests {
                 },
             },
             ServerMsg::HubSettings(HubSettings {
+                quick: Vec::new(),
                 ha_url: Some("ws://ha:8123/api/websocket".into()),
                 theme: None,
                 theme_dark: None,
@@ -846,6 +880,7 @@ mod tests {
             ClientMsg::GetHouse,
             ClientMsg::GetHubSettings,
             ClientMsg::SetHubSettings(HubSettings {
+                quick: Vec::new(),
                 ha_url: None,
                 theme: Some("dark".into()),
                 theme_dark: Some("Night".into()),
@@ -973,5 +1008,32 @@ mod tests {
             let bytes = encode(&msg);
             assert_eq!(decode::<ServerMsg>(&bytes).unwrap(), msg);
         }
+    }
+
+    fn quick_refs(ids: &[&str]) -> Vec<EntityRef> {
+        ids.iter()
+            .map(|i| EntityRef::new(crate::SourceId(0), i))
+            .collect()
+    }
+
+    /// P8.11.2 (ADR 0047): toggles, runs and modes only.
+    #[test]
+    fn quick_rejects_unsupported_domain() {
+        assert!(check_quick(&quick_refs(&["light.a", "scene.b", "input_select.mode"])).is_ok());
+        assert!(check_quick(&quick_refs(&["sensor.t"])).is_err());
+        assert!(check_quick(&quick_refs(&["media_player.tv"])).is_err());
+    }
+
+    #[test]
+    fn quick_max_10() {
+        let ten: Vec<String> = (0..10).map(|i| format!("switch.s{i}")).collect();
+        let ten: Vec<&str> = ten.iter().map(String::as_str).collect();
+        assert!(check_quick(&quick_refs(&ten)).is_ok());
+        let mut eleven = ten.clone();
+        eleven.push("switch.extra");
+        assert!(check_quick(&quick_refs(&eleven)).is_err());
+        // the list reaches the wire and back
+        let msg = ServerMsg::QuickList(quick_refs(&ten));
+        assert_eq!(decode::<ServerMsg>(&encode(&msg)).unwrap(), msg);
     }
 }

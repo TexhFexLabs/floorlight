@@ -233,6 +233,8 @@ pub struct DeviceSettings {
     pub device_name: Option<String>,
     /// The media pill (P8.11.1): shown, pinned player, extra players.
     pub media: crate::media_bar::MediaBarSettings,
+    /// The quick access pill (P8.11.2): the hub's list, hidden, or an own list.
+    pub quick: crate::quick_bar::QuickChoice,
 }
 
 /// Resolves the device name shown in the header (P8.3.3, U13, D22):
@@ -329,6 +331,7 @@ impl DeviceSettings {
                 "osk" => s.osk = OskMode::parse(v).unwrap_or_default(),
                 "default_view" if !v.is_empty() => s.default_view = Some(v.into()),
                 "media_bar" => s.media.show = v != "false",
+                "quick" => s.quick = crate::quick_bar::QuickChoice::parse(v),
                 "media_pin" if !v.is_empty() => s.media.pin = Some(media_ref(v)),
                 "media_extra" => {
                     s.media.extra = v
@@ -358,6 +361,8 @@ impl DeviceSettings {
             out.extend(v.chars().filter(|c| !matches!(c, ';' | '=')));
         }
         out.push_str(&format!(";media_bar={}", self.media.show));
+        out.push_str(";quick=");
+        out.push_str(&self.quick.to_text());
         if let Some(p) = &self.media.pin {
             out.push_str(";media_pin=");
             out.push_str(p.id.as_str());

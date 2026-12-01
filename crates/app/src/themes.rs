@@ -371,6 +371,7 @@ mod tests {
 
     fn settings() -> HubSettings {
         HubSettings {
+            quick: Vec::new(),
             ha_url: None,
             theme: None,
             theme_dark: None,

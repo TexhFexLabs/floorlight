@@ -550,6 +550,14 @@ const SERVERS: &[(&str, &str, i64)] = &[
 
 /// `media_player` features: pause, volume set, previous, next, select source, play.
 const MEDIA_FEATURES: f64 = (1 + 4 + 16 + 32 + 2048 + 16_384) as f64;
+/// The demo's quick access chips (P8.11.2): two lamps, a scene and a mode.
+pub const QUICK: [&str; 4] = [
+    "light.wohnzimmer_decke",
+    "light.kueche_pendel",
+    "scene.kino",
+    "input_select.hausmodus",
+];
+
 /// HA's `SEEK` bit (the music players).
 const MEDIA_SEEK: f64 = 2.0;
 
@@ -734,6 +742,29 @@ impl DemoSource {
                     ("group_members", group(&["media_player.sonos_kueche"])),
                     ("volume_level", n(0.3)),
                     ("supported_features", n(MEDIA_FEATURES + MEDIA_SEEK)),
+                ]),
+                t - 3600.0,
+            ),
+        ));
+        // a scene and a house mode for the quick access chips (P8.11.2)
+        states.push((
+            r("scene.kino"),
+            state(
+                "2026-12-01T18:00:00+00:00",
+                sorted(vec![("friendly_name", s("Kino"))]),
+                t - 7200.0,
+            ),
+        ));
+        states.push((
+            r("input_select.hausmodus"),
+            state(
+                "Zuhause",
+                sorted(vec![
+                    ("friendly_name", s("Hausmodus")),
+                    (
+                        "options",
+                        AttrValue::List(vec![s("Zuhause"), s("Abwesend"), s("Nacht")]),
+                    ),
                 ]),
                 t - 3600.0,
             ),
@@ -937,6 +968,13 @@ impl DemoSource {
                     "playing"
                 }
                 .into();
+            }
+            ("scene" | "script", "turn_on") | ("button", "press") => {}
+            ("select" | "input_select", "select_option") => {
+                match floorlight_protocol::attr(data, "option") {
+                    Some(AttrValue::Str(o)) => st.state = (&**o).into(),
+                    _ => return err("invalid", "select_option needs option".into()),
+                }
             }
             ("media_player", "media_seek") => match num("seek_position") {
                 Some(p) => {

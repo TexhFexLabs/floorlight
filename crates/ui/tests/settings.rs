@@ -329,6 +329,7 @@ fn login_form_walks_through_mfa() {
     let (mut shell, server, mut host) = open_settings((1920, 1080), Role::Admin, "en");
     server
         .send(ServerMsg::HubSettings(floorlight_protocol::HubSettings {
+            quick: Vec::new(),
             ha_url: Some("ws://ha.local:8123/api/websocket".into()),
             theme: None,
             theme_dark: None,
@@ -490,6 +491,7 @@ fn mfa_prompt_can_be_cancelled() {
 
 fn hub_settings_with_houses() -> floorlight_protocol::HubSettings {
     floorlight_protocol::HubSettings {
+        quick: Vec::new(),
         ha_url: None,
         theme: None,
         theme_dark: None,

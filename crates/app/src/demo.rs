@@ -42,6 +42,13 @@ pub fn prepare(paths: &Paths) -> Result<(), String> {
     hub.houses_dir = None;
     hub.sources.clear();
     hub.dashboards = floorlight_sources::demo::dashboards();
+    // the quick access chips (P8.11.2), unless the demo's admin changed them
+    if hub.quick.entities.is_empty() {
+        hub.quick.entities = floorlight_sources::demo::QUICK
+            .iter()
+            .map(|e| (*e).to_owned())
+            .collect();
+    }
     hub.save(&hub_toml).map_err(|e| e.to_string())
 }
 
@@ -183,6 +190,7 @@ mod tests {
         prepare(&demo).unwrap();
         let hub = HubConfig::load(&demo.hub_config_file()).unwrap();
         assert_eq!(hub.dashboards.servers.len(), 3);
+        assert!(!hub.quick.refs().is_empty(), "the quick chips");
         assert_eq!(hub.theme.as_deref(), Some("dark"));
         let written = std::fs::read_to_string(demo.houses_dir.join("home.ron")).unwrap();
         assert_eq!(written, HOUSE_RON);

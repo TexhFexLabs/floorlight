@@ -301,6 +301,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   draws one frame per second (never when dimmed or hidden). Settings → This device →
   Bottom bars: show the pill, pin a player (stored in `[media]` of `config.toml` and in
   the web client's settings). The demo gains two music players (P8.11.1).
+- Quick access pill (ADR 0047): 1–10 chips beside the media pill (the two are centred as
+  a pair). Lights, switches, input booleans and fans toggle optimistically; scenes,
+  scripts and buttons run and flash; selects open a popover with their options;
+  unavailable entities are dimmed; chips that do not fit scroll sideways. Admins edit the
+  hub-wide list in Settings → Hub → Quick access (`hub.toml` `[quick]`); it reaches every
+  role in the new `ServerMsg::QuickList`. A device follows the hub's list, hides the
+  pill or keeps its own (`quick` in `config.toml`). The demo has a scene and a house mode
+  (P8.11.2).
 
 ### Added
 

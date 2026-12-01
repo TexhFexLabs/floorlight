@@ -142,6 +142,7 @@ fn every_pre_phase8_setting_present() {
 fn alert_thresholds_admin_only() {
     let (mut shell, _s, mut host) = open(Role::Admin);
     let mut hs = floorlight_protocol::HubSettings {
+        quick: Vec::new(),
         ha_url: None,
         theme: None,
         theme_dark: None,

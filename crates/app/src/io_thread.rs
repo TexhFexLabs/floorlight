@@ -1054,6 +1054,13 @@ impl Io {
             tracing::warn!(theme = %w, "theme");
         }
         self.fanout.set_theme(spec, &self.core);
+        // the quick access list rides along: it changes with the hub settings (P8.11.2)
+        let quick = self
+            .settings
+            .as_ref()
+            .map(|f| f.hub.quick.refs())
+            .unwrap_or_default();
+        self.fanout.set_quick(quick, &self.core);
     }
 
     /// Rebuilds the alert bindings when the house or the dashboards changed, otherwise
