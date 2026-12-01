@@ -177,6 +177,8 @@ pub fn show(
         .interactable(false)
         .fade_in(false)
         .show(egui_ctx, |ui| {
+            // plain text, not a selectable target (touch, P8.8.2)
+            ui.style_mut().interaction.selectable_labels = false;
             ui.spacing_mut().item_spacing.y = 4.0;
             ui.label(text::eyebrow(&eyebrow, &t));
             let name = if ctx.house.name.trim().is_empty() {

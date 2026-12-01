@@ -215,6 +215,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (name, entity, state; a tap shows the object in 3D); the web client keeps the header and
   the tab bar inside the iPhone's safe area (`env(safe-area-inset-*)`, D23); phone pages
   use 16 px margins (P8.8.1).
+- Kiosk 800×480: layout tests walk every page (nothing leaves the screen, no clipped text)
+  and check that every control is a 44 px touch target; the 3D title block is plain
+  text, not selectable (P8.8.2).
 
 ### Added
 
