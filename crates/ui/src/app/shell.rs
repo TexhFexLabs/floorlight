@@ -112,6 +112,8 @@ pub struct UiState {
     pub info_card_rect: Option<egui::Rect>,
     /// Where the detail panel was drawn last frame (P8.4.1).
     pub panel_rect: Option<egui::Rect>,
+    /// The camera's lens shift for the stage beside the docked panel (design §5.2).
+    pub stage_shift: f32,
     /// The panel's next button last frame (tests).
     pub panel_next_rect: Option<egui::Rect>,
     /// "Disconnected" hint at this logical position, until this time (ms).
@@ -256,6 +258,7 @@ impl UiState {
             info_card: None,
             info_card_rect: None,
             panel_rect: None,
+            stage_shift: 0.0,
             panel_next_rect: None,
             blocked_hint: None,
             confirm: None,
@@ -1157,6 +1160,8 @@ impl Shell {
         let heat_upload = self.heat.take_upload();
         let sun = self.state.take_sun();
         self.changes.clear();
+        // the stage beside the docked panel, from the last UI pass (design §5.2)
+        self.state.camera.set_shift_target(self.ui.stage_shift);
         let mut needs = self.state.frame(now_ms, dt_ms, &mut self.changes);
         self.slot_changes.clear();
         // the editor's plan view shows every wall at full height
@@ -1818,8 +1823,9 @@ impl Shell {
         }
     }
 
-    /// Asks the core host once for the 24 h history of a sensor whose panel just opened
-    /// (phase 6 plan, Task 5.F.2).
+    /// Asks the core host once for the 24 h history of a panel that just opened: the
+    /// object's own sensor (phase 6 plan, Task 5.F.2) and its room's sensors (the
+    /// sparklines of "In the room", design §5.2).
     fn request_panel_history(&mut self) {
         let open = self.ui.panel.as_ref().map(|p| p.object.clone());
         if open == self.history_panel {
@@ -1829,20 +1835,9 @@ impl Shell {
         let Some(id) = &self.history_panel else {
             return;
         };
-        let entity = self
-            .scene
-            .house
-            .floors
-            .iter()
-            .flat_map(|f| &f.objects)
-            .find(|o| &o.id == id)
-            .and_then(|o| o.entity.as_ref())
-            .map(floorlight_house::Entity::to_ref)
-            .filter(|e| e.domain() == "sensor");
-        if let Some(e) = entity
-            && let Err(err) = self
-                .client
-                .send(ClientMsg::GetHistory { entities: vec![e] })
+        let entities = panel_history_entities(&self.scene.house, &self.state.replica, id);
+        if !entities.is_empty()
+            && let Err(err) = self.client.send(ClientMsg::GetHistory { entities })
         {
             tracing::warn!(error = %err, "history request could not be queued");
         }
@@ -3007,6 +3002,60 @@ fn overlay_clip(screen: egui::Rect, panel: Option<egui::Rect>) -> egui::Rect {
     clip
 }
 
+/// The camera's horizontal lens shift (NDC) that centres the model in the stage right of a
+/// docked detail panel (design §5.2); 0 for a bottom sheet (same rule as
+/// [`overlay_clip`]) or without a panel.
+fn stage_shift(screen: egui::Rect, panel: Option<egui::Rect>) -> f32 {
+    match panel {
+        Some(r) if r.width() <= screen.width() * 0.6 && screen.width() > 0.0 => {
+            ((r.max.x - screen.min.x) / screen.width()).clamp(0.0, 0.8)
+        }
+        _ => 0.0,
+    }
+}
+
+/// The sensors whose history a panel for `object` shows: its own sensor entity, then the
+/// effective climate sensors of the room it stands in (design §5.2).
+fn panel_history_entities(
+    house: &floorlight_house::House,
+    replica: &floorlight_core::Replica,
+    object: &floorlight_house::ObjectId,
+) -> Vec<floorlight_protocol::EntityRef> {
+    let mut out: Vec<floorlight_protocol::EntityRef> = Vec::new();
+    let Some((fi, o)) = house
+        .floors
+        .iter()
+        .enumerate()
+        .find_map(|(fi, f)| f.objects.iter().find(|o| &o.id == object).map(|o| (fi, o)))
+    else {
+        return out;
+    };
+    if let Some(e) = o.entity.as_ref().map(floorlight_house::Entity::to_ref)
+        && e.domain() == "sensor"
+    {
+        out.push(e);
+    }
+    let f = &house.floors[fi];
+    let room = floorlight_house::rooms::room_at(f, glam::Vec2::new(o.pos.0, o.pos.1))
+        .and_then(|r| f.rooms.iter().position(|x| x.id == r.id));
+    if let Some(ri) = room
+        && let Some(c) = crate::climate::effective_climate(house, replica)
+            .into_iter()
+            .find(|c| c.floor == fi && c.room == ri)
+    {
+        for e in [c.temperature, c.humidity, c.co2]
+            .into_iter()
+            .flatten()
+            .chain(c.values)
+        {
+            if e.domain() == "sensor" && !out.contains(&e) {
+                out.push(e);
+            }
+        }
+    }
+    out
+}
+
 /// What the `E` key does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditorKey {
@@ -3763,6 +3812,16 @@ fn build_ui(
                 ui.panel_next_rect = out.next_rect;
                 panel_out = Some(out);
             }
+        }
+        // the model centres in the stage beside the docked panel (design §5.2)
+        let shift = if ui.page == Page::Scene3d {
+            stage_shift(root.ctx().content_rect(), ui.panel_rect)
+        } else {
+            0.0
+        };
+        ui.stage_shift = shift;
+        if (shift - app.camera.shift_target()).abs() > 1e-4 {
+            root.ctx().request_repaint();
         }
         // the floating info card, left of the tool column (P8.4.4)
         ui.info_card_rect = None;
@@ -4679,6 +4738,41 @@ mod tests {
     use super::*;
     use crate::PointerButton;
     use crate::app::state::{first_lamp_centre, house_bounds, project};
+
+    /// Design §5.2 "In the room": opening a panel asks for the 24 h history of the room's
+    /// sensors (their sparklines) next to the object's own sensor; a lamp in a room
+    /// without sensors asks for nothing.
+    #[test]
+    fn panel_history_covers_the_rooms_sensors() {
+        let mut house =
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let replica = floorlight_core::Replica::new();
+        let lamp: floorlight_house::ObjectId = house.floors[0].objects[0].id.clone();
+        assert!(panel_history_entities(&house, &replica, &lamp).is_empty());
+        house.floors[0].rooms[0].climate = Some(floorlight_house::model::RoomClimate {
+            temperature: Some(floorlight_house::Entity("sensor.living_t".into())),
+            humidity: Some(floorlight_house::Entity("sensor.living_h".into())),
+            ..Default::default()
+        });
+        let got: Vec<String> = panel_history_entities(&house, &replica, &lamp)
+            .iter()
+            .map(|e| e.id.as_str().to_owned())
+            .collect();
+        assert_eq!(got, ["sensor.living_t", "sensor.living_h"]);
+    }
+
+    /// Design §5.2: a docked side panel shifts the stage so the model centres right of it;
+    /// a bottom sheet or no panel keeps it centred.
+    #[test]
+    fn stage_shift_centres_the_model_beside_a_docked_panel() {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 900.0));
+        assert_eq!(stage_shift(screen, None), 0.0);
+        let side = egui::Rect::from_min_max(egui::pos2(84.0, 196.0), egui::pos2(414.0, 880.0));
+        assert!((stage_shift(screen, Some(side)) - 414.0 / 1440.0).abs() < 1e-6);
+        let sheet = egui::Rect::from_min_max(egui::pos2(0.0, 500.0), egui::pos2(1440.0, 900.0));
+        assert_eq!(stage_shift(screen, Some(sheet)), 0.0);
+    }
 
     struct NoWake;
     impl Waker for NoWake {

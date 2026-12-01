@@ -83,6 +83,9 @@ pub struct OrbitCamera {
     velocity: (f32, f32, Vec3),
     /// How long a flight takes; 0 cuts (motion Reduced).
     fly_ms: f32,
+    /// Horizontal lens shift in NDC: the stage beside a docked panel (design §5.2).
+    shift: f32,
+    shift_target: f32,
 }
 
 impl OrbitCamera {
@@ -108,6 +111,8 @@ impl OrbitCamera {
             pending: (0.0, 0.0, Vec3::ZERO),
             velocity: (0.0, 0.0, Vec3::ZERO),
             fly_ms: FLY_MS,
+            shift: 0.0,
+            shift_target: 0.0,
         };
         cam.distance = cam.fit_distance();
         cam
@@ -308,9 +313,52 @@ impl OrbitCamera {
         };
     }
 
+    /// Time constant of the stage shift's easing (it settles in about 6 τ).
+    const SHIFT_TAU_MS: f32 = 60.0;
+
+    /// Shifts the projection horizontally by `ndc` (0 = centred; `p / width` centres the
+    /// model in the stage right of a docked panel `p` px wide). It eases there in
+    /// [`Self::update`], or cuts with reduced motion. Returns whether the target changed.
+    pub fn set_shift_target(&mut self, ndc: f32) -> bool {
+        let ndc = ndc.clamp(-1.0, 1.0);
+        if (ndc - self.shift_target).abs() < 1e-4 {
+            return false;
+        }
+        self.shift_target = ndc;
+        true
+    }
+
+    /// Where the lens shift eases to.
+    pub fn shift_target(&self) -> f32 {
+        self.shift_target
+    }
+
+    /// The current horizontal lens shift in NDC.
+    pub fn shift(&self) -> f32 {
+        self.shift
+    }
+
+    fn update_shift(&mut self, dt: f32) -> bool {
+        let d = self.shift_target - self.shift;
+        if d == 0.0 {
+            return false;
+        }
+        if self.fly_ms <= 0.0 || d.abs() < 1e-3 {
+            self.shift = self.shift_target;
+        } else {
+            self.shift += d * (1.0 - (-dt / Self::SHIFT_TAU_MS).exp());
+        }
+        true
+    }
+
     /// Advances inertia. Returns `true` while the camera still moves (keep redrawing).
     pub fn update(&mut self, dt_ms: f32) -> bool {
         let dt = dt_ms.max(1e-3);
+        let shifted = self.update_shift(dt);
+        self.update_motion(dt) | shifted
+    }
+
+    fn update_motion(&mut self, dt: f32) -> bool {
         match self.motion {
             Motion::Idle => false,
             Motion::Dragging => {
@@ -371,7 +419,7 @@ impl OrbitCamera {
     }
 
     pub fn is_moving(&self) -> bool {
-        self.motion != Motion::Idle
+        self.motion != Motion::Idle || self.shift != self.shift_target
     }
 
     fn near_far(&self) -> (f32, f32) {
@@ -384,14 +432,19 @@ impl OrbitCamera {
     pub fn view_proj(&self, viewport: Vec2) -> Mat4 {
         let (near, far) = self.near_far();
         let aspect = viewport.x.max(1.0) / viewport.y.max(1.0);
-        look_at_view_proj(
+        let vp = look_at_view_proj(
             self.eye(),
             self.target,
             Self::FOV_Y_DEG.to_radians(),
             aspect,
             near,
             far,
-        )
+        );
+        if self.shift == 0.0 {
+            vp
+        } else {
+            Mat4::from_translation(Vec3::new(self.shift, 0.0, 0.0)) * vp
+        }
     }
 
     pub fn uniform(&self, size: (u32, u32)) -> CameraUniform {
@@ -686,6 +739,36 @@ mod tests {
         let right = c.ray(Vec2::new(799.0, 300.0), VP);
         let screen_right = mid.dir.cross(Vec3::Z).normalize();
         assert!(right.dir.dot(screen_right) > 0.0);
+    }
+
+    /// Design §5.2: with the detail panel docked, the stage shifts so the model centres in
+    /// the free area; the target lands right of the centre and rays still hit it.
+    #[test]
+    fn stage_shift_moves_the_target_right_and_eases() {
+        let mut c = cam();
+        assert!(!c.set_shift_target(0.0), "no change");
+        assert!(c.set_shift_target(0.4));
+        assert!(c.is_moving(), "the shift eases in");
+        let mut frames = 0;
+        while c.update(16.0) {
+            frames += 1;
+            assert!(frames < 60, "the shift settles");
+        }
+        assert!(frames > 3, "it animates, not cuts");
+        let clip = c.view_proj(VP) * c.target.extend(1.0);
+        assert!((clip.x / clip.w - 0.4).abs() < 1e-3, "{}", clip.x / clip.w);
+        let px = Vec2::new(VP.x * 0.7, VP.y * 0.5);
+        let r = c.ray(px, VP);
+        let to_target = (c.target - r.origin).normalize();
+        assert!(r.dir.dot(to_target) > 0.9999);
+
+        // reduced motion cuts
+        c.set_fly_ms(0.0);
+        assert!(c.set_shift_target(0.0));
+        c.update(16.0);
+        assert!(!c.is_moving());
+        let clip = c.view_proj(VP) * c.target.extend(1.0);
+        assert!((clip.x / clip.w).abs() < 1e-3);
     }
 
     #[test]

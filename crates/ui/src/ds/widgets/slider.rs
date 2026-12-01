@@ -13,7 +13,7 @@ use crate::ds::text::{Weight, font};
 pub enum SliderStyle<'a> {
     /// A 4 px track with an accent fill and a round knob.
     Thin,
-    /// A 28 px bar filled with the accent up to the value (brightness).
+    /// A 28 px bar filled with a warm glow ramp up to the value (brightness).
     BrightnessBar,
     /// A 10 px track in these colours (left to right) with a ring knob.
     Gradient(&'a [Color32]),
@@ -123,17 +123,33 @@ impl<'a> Slider<'a> {
                 p.circle_filled(pos2(x, cy), knob_r, fade(t.text, enabled));
             }
             SliderStyle::BrightnessBar => {
+                // the mockup's lamp bar: a warm glow ramp (25 → 70 % of `glow`) over the card,
+                // a hairline border and a slim text-coloured grip at the value (preview 6)
                 let bar = track;
-                p.rect_filled(bar, t.radius.button, fade(t.card, enabled));
-                let fill =
-                    Rect::from_x_y_ranges(bar.min.x..=bar.min.x + bar.width() * f, bar.y_range());
-                p.rect_filled(fill, t.radius.button, fade(t.accent, enabled));
-                p.line_segment(
-                    [
-                        pos2(fill.max.x - 6.0, cy - 7.0),
-                        pos2(fill.max.x - 6.0, cy + 7.0),
-                    ],
-                    Stroke::new(2.0, fade(t.on_accent, enabled)),
+                let r = t.radius.button;
+                p.rect_filled(bar, r, fade(t.card, enabled));
+                let end = bar.min.x + bar.width() * f;
+                if end > bar.min.x + 1.0 {
+                    let lo = fade(crate::ds::color::alpha(t.glow, 0.25), enabled);
+                    let hi = fade(crate::ds::color::alpha(t.glow, 0.70), enabled);
+                    let fill = Rect::from_x_y_ranges(bar.min.x..=end, bar.y_range());
+                    p.add(ramp_rounded_left(fill, r, lo, hi));
+                }
+                p.rect_stroke(
+                    bar,
+                    r,
+                    Stroke::new(1.0, fade(t.line, enabled)),
+                    egui::StrokeKind::Inside,
+                );
+                let gx = (end - 6.0).max(bar.min.x + 4.0);
+                let inset = bar.height() * 0.22;
+                p.rect_filled(
+                    Rect::from_x_y_ranges(
+                        gx - 1.5..=gx + 1.5,
+                        bar.min.y + inset..=bar.max.y - inset,
+                    ),
+                    1.5,
+                    fade(t.text, enabled),
                 );
             }
             SliderStyle::Gradient(colors) => {
@@ -171,6 +187,33 @@ fn sample(colors: &[Color32], f: f32) -> Color32 {
             crate::ds::color::mix_oklab(colors[i], colors[i + 1], x - i as f32)
         }
     }
+}
+
+/// A horizontal `lo` → `hi` ramp over `r` whose left end follows the bar's corner radius.
+fn ramp_rounded_left(r: Rect, radius: f32, lo: Color32, hi: Color32) -> Mesh {
+    let radius = radius.min(r.height() / 2.0).min(r.width());
+    let mut mesh = Mesh::default();
+    // dense columns through the corner, then a few along the straight part
+    let mut xs: Vec<f32> = (0..=8).map(|i| radius * i as f32 / 8.0).collect();
+    xs.extend((1..=8).map(|i| radius + (r.width() - radius) * i as f32 / 8.0));
+    for (i, dx) in xs.iter().enumerate() {
+        let inset = if *dx < radius {
+            let k = radius - dx;
+            radius - (radius * radius - k * k).max(0.0).sqrt()
+        } else {
+            0.0
+        };
+        let c = sample(&[lo, hi], dx / r.width().max(1.0));
+        let x = r.min.x + dx;
+        mesh.colored_vertex(Pos2::new(x, r.min.y + inset), c);
+        mesh.colored_vertex(Pos2::new(x, r.max.y - inset), c);
+        if i > 0 {
+            let b = 2 * i as u32;
+            mesh.add_triangle(b - 2, b - 1, b);
+            mesh.add_triangle(b - 1, b, b + 1);
+        }
+    }
+    mesh
 }
 
 fn gradient(p: &egui::Painter, r: Rect, colors: &[Color32], enabled: bool) {
