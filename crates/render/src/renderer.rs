@@ -213,6 +213,10 @@ pub struct Renderer {
     /// Optional dual-Kawase backdrop blur chain (High quality only, P8.2.2).
     blur: Option<crate::blur::BlurChain>,
     blur_runs: u64,
+    /// The scene render and the regions the backdrop was last blurred for.
+    last_blur: Option<(u64, crate::blur::BlurRegions)>,
+    /// The regions in scene pixels (reused, no allocation).
+    blur_scratch: crate::blur::BlurRegions,
     backdrop_rev: u64,
     targets: Targets,
     scene_renders: u64,
@@ -1422,6 +1426,8 @@ impl Renderer {
             scene,
             blur,
             blur_runs: 0,
+            last_blur: None,
+            blur_scratch: Default::default(),
             backdrop_rev,
             targets: make_targets(gpu, color_format, msaa, render_sz),
             scene_renders: 0,
@@ -1482,6 +1488,7 @@ impl Renderer {
         let size = self.render_size();
         self.targets = make_targets(gpu, self.color_format, self.msaa, size);
         self.scene = make_scene_target(gpu, &self.blit, self.color_format, size);
+        self.last_blur = None;
         if self.quality.backdrop_blur {
             match &mut self.blur {
                 Some(b) => b.resize(gpu, size, &self.scene.view),
@@ -1897,13 +1904,41 @@ impl Renderer {
             }
             calls += self.glow.draw(&mut pass);
         }
-        if let Some(blur) = &mut self.blur {
-            blur.record(&mut encoder);
-            self.blur_runs += 1;
-        }
         self.draw_calls = calls;
         self.scene_renders += 1;
         encoder.finish()
+    }
+
+    /// Blurs the cached scene under the glass `regions` (window pixels) into the backdrop
+    /// texture (P8.2.2, preview 5). Runs only at High, only with glass on screen, and only
+    /// when the scene was rendered or the regions changed since the last run; returns
+    /// whether it ran. Record it before the UI pass that samples the backdrop.
+    pub fn blur_backdrop(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        regions: &crate::blur::BlurRegions,
+    ) -> bool {
+        if self.blur.is_none()
+            || regions.is_empty()
+            || self.last_blur == Some((self.scene_renders, *regions))
+        {
+            return false;
+        }
+        // window pixels → scene texture pixels (fit and render scale)
+        let scene = self.render_size();
+        let sx = scene.0 as f32 / self.window.0.max(1) as f32;
+        let sy = scene.1 as f32 / self.window.1.max(1) as f32;
+        self.blur_scratch.clear();
+        for r in regions.iter() {
+            self.blur_scratch
+                .push([r[0] * sx, r[1] * sy, r[2] * sx, r[3] * sy]);
+        }
+        if let Some(blur) = &mut self.blur {
+            blur.record(encoder, &self.blur_scratch, scene);
+        }
+        self.blur_runs += 1;
+        self.last_blur = Some((self.scene_renders, *regions));
+        true
     }
 
     /// Blits the cached 3D scene onto `target` with a full-screen triangle (P8.2.1).
@@ -1969,7 +2004,7 @@ impl Renderer {
         self.backdrop_rev
     }
 
-    /// How often the dual-Kawase blur chain ran (only after scene frames, P8.2.2).
+    /// How often the dual-Kawase blur chain ran (see [`Self::blur_backdrop`]).
     pub fn blur_runs(&self) -> u64 {
         self.blur_runs
     }

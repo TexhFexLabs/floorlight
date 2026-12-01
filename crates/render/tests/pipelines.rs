@@ -740,10 +740,10 @@ fn present_matches_direct_render() {
     );
 }
 
-/// P8.2.2: the dual-Kawase blur chain runs once per scene render at High, never on
-/// UI-only `present` calls, and never when quality disables backdrop blur (Medium / Low).
+/// P8.2.2, preview 5: the blur runs only where glass is (`blur_backdrop` with the glass
+/// regions), only when the scene or the regions changed, and never below High.
 #[test]
-fn blur_chain_runs_only_after_scene_frames() {
+fn blur_runs_only_where_and_when_glass_needs_it() {
     let gpu = common::gpu();
     let h = house("minimal");
     let geo = build_geometry(&h).unwrap();
@@ -756,30 +756,40 @@ fn blur_chain_runs_only_after_scene_frames() {
     assert_eq!(r.blur_runs(), 0);
 
     let cam = camera(Vec3::new(-6.0, -6.0, 10.0), Vec3::new(3.0, 2.0, 0.0), size);
-    let cmd = r.render(&gpu, &cam);
     let tex = target(&gpu, size);
     let view = tex.create_view(&Default::default());
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    r.present(&mut enc, &view);
-    gpu.queue.submit([cmd, enc.finish()]);
-    assert_eq!(r.blur_runs(), 1, "one blur run after one scene frame");
-
-    // 5 UI-only present calls: blur must not re-run.
-    for _ in 0..5 {
+    let mut frame = |r: &mut Renderer, scene: bool, regions: &BlurRegions| {
+        let cmd = scene.then(|| r.render(&gpu, &cam));
         let mut enc = gpu.device.create_command_encoder(&Default::default());
+        let ran = r.blur_backdrop(&mut enc, regions);
         r.present(&mut enc, &view);
-        gpu.queue.submit([enc.finish()]);
-    }
-    assert_eq!(r.blur_runs(), 1, "UI-only present must not re-run blur");
+        gpu.queue.submit(cmd.into_iter().chain([enc.finish()]));
+        ran
+    };
+    let none = BlurRegions::default();
+    let mut panel = BlurRegions::default();
+    panel.push([10.0, 10.0, 80.0, 100.0]);
+    let mut moved = BlurRegions::default();
+    moved.push([20.0, 10.0, 90.0, 100.0]);
 
-    // Switching to Medium drops the blur chain and stops running it.
+    assert!(!frame(&mut r, true, &none), "no glass on screen: no blur");
+    assert_eq!(r.blur_runs(), 0);
+    assert!(frame(&mut r, false, &panel), "glass appears: blur once");
+    assert!(
+        !frame(&mut r, false, &panel),
+        "same glass, same scene: reuse"
+    );
+    assert!(frame(&mut r, false, &moved), "the glass moved");
+    assert!(frame(&mut r, true, &moved), "the scene changed");
+    assert_eq!(r.blur_runs(), 3);
+
+    // Medium drops the blur chain.
     let rev_before = r.backdrop_revision();
     r.set_quality(&gpu, QualitySettings::of(Quality::Medium));
     assert!(r.backdrop_view().is_none());
     assert!(r.backdrop_revision() > rev_before);
-    let cmd = r.render(&gpu, &cam);
-    gpu.queue.submit([cmd]);
-    assert_eq!(r.blur_runs(), 1, "Medium quality does not run blur");
+    assert!(!frame(&mut r, true, &panel), "Medium quality does not blur");
+    assert_eq!(r.blur_runs(), 3);
 }
 
 /// Review focus 5 (P8.2.2): blur with a window larger than 4096 px or render scale < 1

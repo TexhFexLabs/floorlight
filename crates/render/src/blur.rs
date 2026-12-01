@@ -1,8 +1,9 @@
 //! Dual-Kawase backdrop blur chain (P8.2.2, ADR 0042, plan decision D13).
 //!
 //! Downsamples the cached 3D scene ½ → ¼ → ⅛ and upsamples ⅛ → ¼ into the quarter-size
-//! output texture, which egui samples behind glass panels. Runs only after a 3D scene
-//! render, never on UI-only frames, and allocates nothing per frame.
+//! output texture, which egui samples behind glass panels. Since preview 5 it runs only
+//! where glass is: every pass is scissored to the glass regions (plus the filter's reach),
+//! and only when the scene or the regions changed. It allocates nothing per frame.
 
 use crate::gpu::GpuContext;
 use crate::mem::{TrackedBuffer, TrackedTexture};
@@ -20,6 +21,83 @@ pub fn pyramid_sizes(src_size: (u32, u32), max_dim: u32) -> [(u32, u32); 3] {
     let quarter = halve(half);
     let eighth = halve(quarter);
     [half, quarter, eighth]
+}
+
+/// At most this many separate glass regions; more are merged into the last one.
+pub const MAX_REGIONS: usize = 16;
+
+/// How far the four passes reach, in scene pixels: the ⅛ level's upsample taps are 2 × 1.5
+/// eighth texels away (24 px), the downsamples add 1.5 + 3 + 6 px; 48 px covers it with
+/// bilinear slack.
+pub const REACH_PX: f32 = 48.0;
+
+/// The glass regions the blur must cover this frame, in window pixels (`[min_x, min_y,
+/// max_x, max_y]`). Fixed capacity: no allocation per frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BlurRegions {
+    rects: [[f32; 4]; MAX_REGIONS],
+    len: usize,
+}
+
+impl BlurRegions {
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Adds a region; an empty one is ignored, one past [`MAX_REGIONS`] widens the last.
+    pub fn push(&mut self, r: [f32; 4]) {
+        if r[2] <= r[0] || r[3] <= r[1] {
+            return;
+        }
+        if self.len < MAX_REGIONS {
+            self.rects[self.len] = r;
+            self.len += 1;
+        } else {
+            let l = &mut self.rects[MAX_REGIONS - 1];
+            *l = [
+                l[0].min(r[0]),
+                l[1].min(r[1]),
+                l[2].max(r[2]),
+                l[3].max(r[3]),
+            ];
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &[f32; 4]> {
+        self.rects[..self.len].iter()
+    }
+}
+
+/// The scissor rect (x, y, w, h) in a target of `target` size for a region given in pixels
+/// of a source of `scene` size, grown by [`REACH_PX`]; `None` when nothing is left.
+pub fn level_scissor(
+    region: [f32; 4],
+    scene: (u32, u32),
+    target: (u32, u32),
+) -> Option<(u32, u32, u32, u32)> {
+    let sx = target.0 as f32 / scene.0.max(1) as f32;
+    let sy = target.1 as f32 / scene.1.max(1) as f32;
+    let x0 = ((region[0] - REACH_PX) * sx)
+        .floor()
+        .clamp(0.0, target.0 as f32) as u32;
+    let y0 = ((region[1] - REACH_PX) * sy)
+        .floor()
+        .clamp(0.0, target.1 as f32) as u32;
+    let x1 = ((region[2] + REACH_PX) * sx)
+        .ceil()
+        .clamp(0.0, target.0 as f32) as u32;
+    let y1 = ((region[3] + REACH_PX) * sy)
+        .ceil()
+        .clamp(0.0, target.1 as f32) as u32;
+    (x1 > x0 && y1 > y0).then(|| (x0, y0, x1 - x0, y1 - y0))
 }
 
 struct BlurLevel {
@@ -170,21 +248,25 @@ fn kawase_pipeline(
         })
 }
 
+/// One blur pass into `target`, drawn only inside the regions' scissor rects (`regions` in
+/// pixels of a scene of `scene` size). Pixels outside keep their old content.
 fn run_pass(
     encoder: &mut wgpu::CommandEncoder,
     pipeline: &wgpu::RenderPipeline,
     bind_group: &wgpu::BindGroup,
-    target: &wgpu::TextureView,
+    target: &BlurLevel,
+    regions: &BlurRegions,
+    scene: (u32, u32),
     label: &str,
 ) {
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: target,
+            view: &target.view,
             depth_slice: None,
             resolve_target: None,
             ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                load: wgpu::LoadOp::Load,
                 store: wgpu::StoreOp::Store,
             },
         })],
@@ -195,7 +277,12 @@ fn run_pass(
     });
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, bind_group, &[]);
-    pass.draw(0..3, 0..1);
+    for r in regions.iter() {
+        if let Some((x, y, w, h)) = level_scissor(*r, scene, target.size) {
+            pass.set_scissor_rect(x, y, w, h);
+            pass.draw(0..3, 0..1);
+        }
+    }
 }
 
 impl BlurChain {
@@ -363,34 +450,48 @@ impl BlurChain {
         ) = Self::build_levels(gpu, self.format, &self.bgl, &self.sampler, src_size, src);
     }
 
-    /// Records the 4-pass dual-Kawase blur (`src → ½ → ¼ → ⅛ → ¼`). Zero allocation.
-    pub fn record(&mut self, encoder: &mut wgpu::CommandEncoder) {
+    /// Records the 4-pass dual-Kawase blur (`src → ½ → ¼ → ⅛ → ¼`) inside `regions`
+    /// (pixels of the scene texture of `scene` size). Zero allocation.
+    pub fn record(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        regions: &BlurRegions,
+        scene: (u32, u32),
+    ) {
         run_pass(
             encoder,
             &self.down_pipeline,
             &self.down_src.bind_group,
-            &self.half.view,
+            &self.half,
+            regions,
+            scene,
             "blur down 1/2",
         );
         run_pass(
             encoder,
             &self.down_pipeline,
             &self.down_half.bind_group,
-            &self.quarter.view,
+            &self.quarter,
+            regions,
+            scene,
             "blur down 1/4",
         );
         run_pass(
             encoder,
             &self.down_pipeline,
             &self.down_quarter.bind_group,
-            &self.eighth.view,
+            &self.eighth,
+            regions,
+            scene,
             "blur down 1/8",
         );
         run_pass(
             encoder,
             &self.up_pipeline,
             &self.up_eighth.bind_group,
-            &self.quarter.view,
+            &self.quarter,
+            regions,
+            scene,
             "blur up 1/4",
         );
         self.runs += 1;
@@ -437,5 +538,34 @@ mod tests {
             [(2048, 1440), (1024, 720), (512, 360)]
         );
         assert_eq!(pyramid_sizes((2, 2), 4096), [(1, 1), (1, 1), (1, 1)]);
+    }
+
+    #[test]
+    fn scissor_scales_grows_and_clamps() {
+        // a 100 px square at (200, 100) in a 1920×1080 scene, at the half level
+        let s = level_scissor([200.0, 100.0, 300.0, 200.0], (1920, 1080), (960, 540));
+        assert_eq!(s, Some((76, 26, 98, 98)));
+        // at the edge: clamped
+        let s = level_scissor([0.0, 0.0, 10.0, 10.0], (1920, 1080), (240, 135));
+        assert_eq!(s, Some((0, 0, 8, 8)));
+        // outside the target: nothing
+        assert_eq!(
+            level_scissor([3000.0, 0.0, 3100.0, 10.0], (1920, 1080), (960, 540)),
+            None
+        );
+    }
+
+    #[test]
+    fn regions_ignore_empty_and_merge_past_capacity() {
+        let mut r = BlurRegions::default();
+        r.push([5.0, 5.0, 5.0, 9.0]);
+        assert!(r.is_empty());
+        for i in 0..MAX_REGIONS + 2 {
+            let x = i as f32 * 10.0;
+            r.push([x, 0.0, x + 5.0, 5.0]);
+        }
+        assert_eq!(r.len(), MAX_REGIONS);
+        let last = r.iter().last().unwrap();
+        assert_eq!(*last, [150.0, 0.0, 175.0, 5.0]);
     }
 }

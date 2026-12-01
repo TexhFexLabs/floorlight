@@ -111,6 +111,32 @@ struct Offscreen {
     /// The orbit scenarios fix the sun; the others follow the core's (P5.2.2).
     fixed_sun: bool,
     north_deg: f32,
+    /// The 3D view's glass (bottom bar, tool column, callouts): the blur runs under it
+    /// on every scene frame, as in the app (preview 5).
+    glass: floorlight_render::BlurRegions,
+}
+
+/// The glass of the 3D view at `size` (window px), laid out like the desktop shell: the
+/// floating bar at the bottom, the tool column on the right and five callouts.
+pub fn chrome_glass(size: (u32, u32)) -> floorlight_render::BlurRegions {
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    let mut g = floorlight_render::BlurRegions::default();
+    // floating bar (floor, heatmap, walls), centred, 20 px above the bottom
+    g.push([w / 2.0 - 410.0, h - 66.0, w / 2.0 + 410.0, h - 20.0]);
+    // tool column: six 36 px buttons with 8 px gaps
+    g.push([w - 56.0, 120.0, w - 20.0, 120.0 + 6.0 * 44.0]);
+    // five callouts across the stage
+    for (fx, fy) in [
+        (0.30, 0.30),
+        (0.55, 0.22),
+        (0.70, 0.45),
+        (0.40, 0.55),
+        (0.60, 0.70),
+    ] {
+        let (x, y) = (w * fx, h * fy);
+        g.push([x, y, x + 190.0, y + 34.0]);
+    }
+    g
 }
 
 impl Offscreen {
@@ -137,6 +163,7 @@ impl Offscreen {
         let camera = state.camera.uniform(self.size);
         let cmd = self.renderer.render(&self.gpu, &camera);
         let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+        self.renderer.blur_backdrop(&mut enc, &self.glass);
         self.renderer.present(&mut enc, &self.view);
         self.gpu.queue.submit([cmd, enc.finish()]);
         let _ = self.gpu.device.poll(wgpu::PollType::wait_indefinitely());
@@ -211,6 +238,7 @@ pub fn run_bench(
         slot_changes: Vec::with_capacity(256),
         fixed_sun: false,
         north_deg: house.north_deg,
+        glass: chrome_glass(size),
     };
     let viewport = Vec2::new(size.0 as f32, size.1 as f32);
 
@@ -457,6 +485,20 @@ pub fn run_bench(
                 OFFSCREEN_FORMAT,
                 egui_wgpu::RendererOptions::default(),
             );
+            // the glass samples the blurred backdrop at High, as in the app (preview 5)
+            if let Some(view) = off.renderer.backdrop_view() {
+                let id = egui_renderer.register_native_texture(
+                    &off.gpu.device,
+                    view,
+                    wgpu::FilterMode::Linear,
+                );
+                floorlight_ui::ds::surfaces::set_backdrop(
+                    &egui_ctx,
+                    floorlight_ui::ds::surfaces::BackdropTex(Some(id)),
+                );
+            }
+            let mut glass = Vec::new();
+            let mut regions = floorlight_render::BlurRegions::default();
             let i18n = floorlight_ui::I18n::new("en");
             let first_obj = house
                 .floors
@@ -551,6 +593,12 @@ pub fn run_bench(
                     &prims,
                     &screen,
                 );
+                floorlight_ui::ds::surfaces::glass_rects(&egui_ctx, &mut glass);
+                regions.clear();
+                for r in &glass {
+                    regions.push([r.min.x, r.min.y, r.max.x, r.max.y]);
+                }
+                off.renderer.blur_backdrop(&mut enc, &regions);
                 off.renderer.present(&mut enc, &off.view);
                 {
                     let mut pass = enc

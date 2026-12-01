@@ -808,6 +808,13 @@ fn glass_blur_bench_house() {
     r.set_house(&gpu, &geo, &objects);
     let (min, max) = bounds(&geo);
     let sharp = render_offscreen(&gpu, &mut r, &iso_camera(min, max, SIZE), SIZE);
+    // the glass panel's region (window px) asks for the blur under it (preview 5)
+    let (px0, py0, px1, py1) = (180u32, 80u32, 460u32, 520u32);
+    let mut regions = BlurRegions::default();
+    regions.push([px0 as f32, py0 as f32, px1 as f32, py1 as f32]);
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    assert!(r.blur_backdrop(&mut enc, &regions));
+    gpu.queue.submit([enc.finish()]);
     assert_eq!(r.blur_runs(), 1);
     let blur_size = r.backdrop_size().expect("backdrop enabled at High");
     let blurred = readback_tex(&gpu, r.backdrop_texture().unwrap(), blur_size);
@@ -815,7 +822,6 @@ fn glass_blur_bench_house() {
     // Composite a simulated glass panel over the centre-left of the sharp bench house
     // (mirroring `ds::surfaces::glass::paint_glass`: blurred backdrop + 55 % dark glass tint).
     let mut img = sharp.clone();
-    let (px0, py0, px1, py1) = (180u32, 80u32, 460u32, 520u32);
     let tint = [17.0f32, 17.0, 19.0];
     let alpha = 0.55f32;
     let mut sharp_grad = 0u64;

@@ -56,6 +56,9 @@ struct Gfx {
     /// Registered egui texture for the blurred backdrop (`None` below quality High, P8.2.2).
     backdrop: Option<egui::TextureId>,
     backdrop_rev: u64,
+    /// This frame's glass rects and the regions the blur covers (reused, preview 5).
+    glass: Vec<egui::Rect>,
+    blur_regions: floorlight_render::BlurRegions,
 }
 
 /// What the 2D layer shows; owned by the shell, read by the egui pass.
@@ -646,6 +649,8 @@ impl Shell {
             egui,
             backdrop: None,
             backdrop_rev: 0,
+            glass: Vec::new(),
+            blur_regions: Default::default(),
         });
         // a new renderer starts at its defaults: apply the quality preference again
         self.quality_pref = None;
@@ -4246,6 +4251,15 @@ fn draw_egui(
         &primitives,
         &screen,
     );
+    // blur the scene only under this frame's glass, before egui samples it (preview 5)
+    crate::ds::surfaces::glass_rects(ctx, &mut g.glass);
+    g.blur_regions.clear();
+    let px = screen.pixels_per_point;
+    for r in &g.glass {
+        g.blur_regions
+            .push([r.min.x * px, r.min.y * px, r.max.x * px, r.max.y * px]);
+    }
+    g.renderer.blur_backdrop(&mut encoder, &g.blur_regions);
     // blit the cached 3D scene onto the surface before egui paints over it (P8.2.1)
     g.renderer.present(&mut encoder, view);
     {
