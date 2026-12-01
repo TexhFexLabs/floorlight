@@ -51,6 +51,8 @@ Quit any running `floorlight` first (`pkill -f target/release/floorlight`).
 
 Start each one in the background with its log in `/tmp/fl-preview-<name>.log`.
 
+`--quality` only applies to `--bench`; a window takes the device setting. For a fixed level, write it into the device config of a fresh cache dir before the start, e.g. `printf '[device]\nname = "Preview Mac"\n\n[viewer]\nquality = "ultra"\n' > <cache>/floorlight/demo/config/floorlight/config.toml` (found at preview 5b). The `name` keeps the computer's name out of the screenshots.
+
 **Screenshots:** take window captures only (`screencapture -x -o -l <window-id> out.png`). Never capture the full screen, because other windows show private data. On macOS, query the window id via `CGWindowListCopyWindowInfo` (Swift) filtering `kCGWindowName` containing `"floorlight"` — `winit` creates a hidden unnamed helper window, so matching by owner name or size alone can grab the wrong window.
 
 ## 4. Web client
