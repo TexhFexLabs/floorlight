@@ -114,6 +114,17 @@ pub fn show(
     crate::ds::surfaces::paint_glass(ui, rect, radius, false);
     let body = ui.interact(rect, egui::Id::unique(salt), Sense::click());
     if let Some(b) = c.border {
+        // Expressive: a warning glow pulses three times, then the border stays (P8.8.3)
+        let glow =
+            crate::ds::motion::pulse(ui.ctx(), egui::Id::unique((salt.0, salt.1, "pulse")), true);
+        if glow > 0.0 {
+            painter.rect_stroke(
+                rect.expand(1.0 + 3.0 * glow),
+                radius + 1.0 + 3.0 * glow,
+                Stroke::new(2.0, c.tone.gamma_multiply(0.55 * glow)),
+                StrokeKind::Outside,
+            );
+        }
         painter.rect_stroke(rect, radius, Stroke::new(1.0, b), StrokeKind::Inside);
     } else if body.hovered() {
         painter.rect_stroke(

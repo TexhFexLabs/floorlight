@@ -7,6 +7,16 @@ pub fn ease_out_cubic(t: f32) -> f32 {
     1.0 - u * u * u
 }
 
+/// Ease-in-out cubic: slow start and stop (camera flights). `t` is clamped to 0…1.
+pub fn ease_in_out_cubic(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
 /// A value moving from `from` to `to` over `dur_ms`, starting at `start_ms`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tween {

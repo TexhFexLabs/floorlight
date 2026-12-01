@@ -1067,10 +1067,12 @@ impl Shell {
         }
         let prefs = *self.prefs.get_or_insert_with(|| host.prefs());
         // the motion preference applies at once, in every frame path (P8.6.3)
-        crate::style::set_motion(
-            &self.egui_ctx,
-            crate::ds::motion::effective(prefs.motion, prefs.quality),
-        );
+        let motion = crate::ds::motion::effective(prefs.motion, prefs.quality);
+        crate::style::set_motion(&self.egui_ctx, motion);
+        // camera flights follow it too: 450 ms ease-in-out, a cut when Reduced (P8.8.3)
+        self.state
+            .camera
+            .set_fly_ms(crate::ds::motion::fly_ms(motion));
         // the heatmap follows the preference; its rooms follow their sensors (never per
         // frame: only when a bound value changed)
         if self.sensor_kinds_changed() {

@@ -346,7 +346,14 @@ impl ObjectList {
                             if i > 0 {
                                 crate::ds::surfaces::Section::separator(ui);
                             }
+                            // Expressive: rows enter one after another (P8.8.3)
+                            let enter = crate::ds::motion::stagger(
+                                ui.ctx(),
+                                egui::Id::unique(("list-entity-row", i)),
+                                i,
+                            );
                             ui.horizontal(|ui| {
+                                ui.multiply_opacity(enter);
                                 ui.set_min_height(t.touch(40.0));
                                 crate::ds::surfaces::StatusDot::new(if r.placed {
                                     t.ok
@@ -428,6 +435,8 @@ impl ObjectList {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // the running row number for the staggered entry (P8.8.3)
+                let mut nr = 0;
                 for (fi, rooms) in &groups {
                     let n: usize = rooms.iter().map(|(_, l)| l.len()).sum();
                     let name = house.floors.get(*fi).map_or("", |f| f.name.as_str());
@@ -447,7 +456,19 @@ impl ObjectList {
                                 if k > 0 {
                                     crate::ds::surfaces::Section::separator(ui);
                                 }
-                                if let Some(a) = self.object_row(ui, row, house, replica, i18n) {
+                                let enter = crate::ds::motion::stagger(
+                                    ui.ctx(),
+                                    egui::Id::unique(("list-object-row", nr)),
+                                    nr,
+                                );
+                                nr += 1;
+                                let a = ui
+                                    .scope(|ui| {
+                                        ui.multiply_opacity(enter);
+                                        self.object_row(ui, row, house, replica, i18n)
+                                    })
+                                    .inner;
+                                if let Some(a) = a {
                                     action = Some(a);
                                 }
                             }

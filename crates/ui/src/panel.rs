@@ -289,6 +289,20 @@ fn frame(
                         egui::pos2(col.min.x + PANEL_GAP, top),
                         egui::pos2(col.max.x, col.max.y - PANEL_GAP),
                     );
+                    // the slide in from the left when it opens (200 ms; Reduced fades only)
+                    let k = crate::ds::motion::enter(
+                        ui.ctx(),
+                        egui::Id::unique("detail-panel-enter"),
+                        crate::ds::motion::Anim::Panel,
+                    );
+                    ui.multiply_opacity(k.clamp(0.0, 1.0));
+                    let slide = if t.motion == crate::ds::MotionMode::Reduced {
+                        0.0
+                    } else {
+                        (1.0 - k) * (PANEL_GAP + PANEL_W)
+                    };
+                    let final_rect = rect;
+                    let rect = rect.translate(egui::vec2(-slide, 0.0));
                     crate::ds::surfaces::paint_glass(ui, rect, t.radius.panel, true);
                     // the glass takes the pointer: no orbit through the panel
                     ui.interact(
@@ -300,7 +314,8 @@ fn frame(
                         egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(18.0, 16.0))),
                     );
                     body(&mut child, title, info, i18n, &mut out, content);
-                    out.rect = rect;
+                    // layout (overlay clip, pointer routing) uses where it comes to rest
+                    out.rect = final_rect;
                 });
         }
         PanelLayout::BottomSheet => {

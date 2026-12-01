@@ -335,6 +335,9 @@ pub fn show(ctx: &egui::Context, top_right: egui::Pos2, card: &CardModel, i18n: 
         .fixed_pos(rect.min)
         .fade_in(false)
         .show(ctx, |ui| {
+            // the card fades in when it opens (160 ms)
+            let k = crate::ds::motion::enter(ctx, id.with("enter"), crate::ds::motion::Anim::Std);
+            ui.multiply_opacity(k.clamp(0.0, 1.0));
             crate::ds::surfaces::paint_glass(ui, rect, t.radius.section, true);
             // the glass takes the pointer: no orbit through the card
             ui.interact(rect, id.with("body"), egui::Sense::click());

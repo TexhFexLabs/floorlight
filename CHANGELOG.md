@@ -218,6 +218,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Kiosk 800×480: layout tests walk every page (nothing leaves the screen, no clipped text)
   and check that every control is a 44 px touch target; the 3D title block is plain
   text, not selectable (P8.8.2).
+- Motion pass: the docked detail panel slides in (200 ms), the info card fades in
+  (160 ms), KPI values count up when they first show (300 ms), camera flights take 450 ms
+  ease-in-out (a cut when Reduced); Expressive adds the staggered list entry (30 ms per
+  row, at most 8) and three warning glow pulses on warn/alert callouts. Every animation
+  settles to 0 frames (P8.8.3).
 
 ### Added
 

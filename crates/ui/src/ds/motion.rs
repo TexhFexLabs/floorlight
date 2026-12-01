@@ -156,6 +156,93 @@ pub fn anim_bool(ctx: &egui::Context, id: egui::Id, on: bool, kind: Anim) -> f32
     anim(ctx, id, if on { 1.0 } else { 0.0 }, kind)
 }
 
+/// The camera's fly-to time at `mode` in ms: 450 (ease-in-out), 0 = a cut when Reduced.
+pub fn fly_ms(mode: MotionMode) -> f32 {
+    match mode {
+        MotionMode::Reduced => 0.0,
+        _ => Anim::Fly.duration(mode) * 1000.0,
+    }
+}
+
+/// The number count-up on first show: 300 ms.
+const COUNT_S: f32 = 0.3;
+/// The staggered list entry (Expressive): 30 ms per row, at most 8 rows.
+const STAGGER_S: f32 = 0.03;
+const STAGGER_ROWS: usize = 8;
+/// One warning glow pulse (Expressive); three, then steady.
+pub const PULSE_S: f32 = 0.9;
+const PULSES: f32 = 3.0;
+
+/// When an element showed up, and the last frame it was drawn in.
+#[derive(Clone, Copy, Debug)]
+struct Seen {
+    start: f64,
+    frame: u64,
+}
+
+/// Linear progress (0–1) since `id` appeared, after `delay` s, over `dur` s. An element is
+/// new when it was not drawn in the previous frame. Asks for a repaint only until done.
+fn appear(ctx: &egui::Context, id: egui::Id, delay: f32, dur: f32) -> f32 {
+    let now = ctx.input(|i| i.time);
+    let frame = ctx.cumulative_frame_nr();
+    let start = ctx.data_mut(|d| {
+        let s = d.get_temp_mut_or_insert_with(id, || Seen { start: now, frame });
+        if s.frame + 1 < frame {
+            s.start = now;
+        }
+        s.frame = frame;
+        s.start
+    });
+    let t = (((now - start) as f32 - delay) / dur.max(1e-3)).clamp(0.0, 1.0);
+    if t < 1.0 {
+        ctx.request_repaint();
+    }
+    t
+}
+
+/// 0 → 1 when the element with `id` appears (panel slide, card fade); 1 while it stays.
+/// Expressive panels may overshoot 1 a little; clamp it for opacity.
+pub fn enter(ctx: &egui::Context, id: egui::Id, kind: Anim) -> f32 {
+    let mode = super::tokens(ctx).motion;
+    ease(appear(ctx, id, 0.0, kind.duration(mode)), kind, mode)
+}
+
+/// `value` counted up from 0 when it first shows (300 ms); later changes show at once.
+/// Reduced shows the value.
+pub fn count_up(ctx: &egui::Context, id: egui::Id, value: f32) -> f32 {
+    if super::tokens(ctx).motion == MotionMode::Reduced {
+        return value;
+    }
+    let t = appear(ctx, id, 0.0, COUNT_S);
+    value * (1.0 - (1.0 - t).powi(3))
+}
+
+/// The entry (0 → 1) of list row `index` (Expressive only, else 1): 30 ms later per row,
+/// at most 8 rows.
+pub fn stagger(ctx: &egui::Context, id: egui::Id, index: usize) -> f32 {
+    let mode = super::tokens(ctx).motion;
+    if mode != MotionMode::Expressive {
+        return 1.0;
+    }
+    let delay = index.min(STAGGER_ROWS) as f32 * STAGGER_S;
+    let t = appear(ctx, id, delay, Anim::Std.duration(mode));
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// The warning glow (0–1) of an alert marker (Expressive only): three pulses from when it
+/// became `active`, then steady (0). Other modes: 0.
+pub fn pulse(ctx: &egui::Context, id: egui::Id, active: bool) -> f32 {
+    if !active || super::tokens(ctx).motion != MotionMode::Expressive {
+        return 0.0;
+    }
+    let t = appear(ctx, id, 0.0, PULSE_S * PULSES);
+    if t >= 1.0 {
+        return 0.0;
+    }
+    let phase = (t * PULSES).fract();
+    (std::f32::consts::PI * phase).sin().powi(2)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,6 +322,180 @@ mod tests {
         // and it ends exactly at the target
         assert_eq!(ease(1.0, Anim::Panel, MotionMode::Expressive), 1.0);
         assert!((spring(0.999) - 1.0).abs() < 0.01);
+    }
+
+    /// Runs frames from `t0` every 1/60 s for `secs` and calls `f` in each; returns the
+    /// values and whether the *last* frame asked for a repaint.
+    fn run(
+        c: &egui::Context,
+        t0: f64,
+        secs: f64,
+        mut f: impl FnMut(&egui::Context) -> f32,
+    ) -> (Vec<f32>, bool) {
+        let mut vals = Vec::new();
+        let mut wants = false;
+        let n = (secs * 60.0) as usize;
+        for i in 0..n {
+            let input = egui::RawInput {
+                time: Some(t0 + i as f64 / 60.0),
+                ..Default::default()
+            };
+            let mut out = c.run_ui(input, |ui| vals.push(f(ui.ctx())));
+            out.textures_delta.clear();
+            wants = out
+                .viewport_output
+                .values()
+                .any(|o| o.repaint_delay < std::time::Duration::from_secs(1));
+        }
+        (vals, wants)
+    }
+
+    #[test]
+    fn every_anim_kind_settles_to_idle() {
+        for mode in [
+            MotionMode::Subtle,
+            MotionMode::Expressive,
+            MotionMode::Reduced,
+        ] {
+            // value tweens of every kind (panel, sheet, pill, switch, hover, fly)
+            for kind in [Anim::Fast, Anim::Std, Anim::Panel, Anim::Sheet, Anim::Fly] {
+                let c = ctx(mode);
+                let mut i = 0;
+                let (v, wants) = run(&c, 0.0, 1.5, |ctx| {
+                    i += 1;
+                    anim(
+                        ctx,
+                        egui::Id::unique("k"),
+                        if i > 1 { 1.0 } else { 0.0 },
+                        kind,
+                    )
+                });
+                assert_eq!(*v.last().unwrap(), 1.0, "{mode:?} {kind:?}");
+                assert!(!wants, "{mode:?} {kind:?} still repaints");
+            }
+            // enter (panel slide, card fade), count-up, stagger, pulse
+            let c = ctx(mode);
+            let (v, wants) = run(&c, 0.0, 1.5, |ctx| {
+                enter(ctx, egui::Id::unique("e"), Anim::Panel)
+            });
+            assert_eq!(*v.last().unwrap(), 1.0);
+            assert!(!wants, "{mode:?} enter");
+            let c = ctx(mode);
+            let (v, wants) = run(&c, 0.0, 1.5, |ctx| {
+                count_up(ctx, egui::Id::unique("n"), 42.0)
+            });
+            assert_eq!(*v.last().unwrap(), 42.0);
+            assert!(!wants, "{mode:?} count-up");
+            let c = ctx(mode);
+            let (v, wants) = run(&c, 0.0, 1.5, |ctx| stagger(ctx, egui::Id::unique("s"), 20));
+            assert_eq!(*v.last().unwrap(), 1.0);
+            assert!(!wants, "{mode:?} stagger");
+            let c = ctx(mode);
+            let (v, wants) = run(&c, 0.0, 6.0, |ctx| pulse(ctx, egui::Id::unique("p"), true));
+            assert_eq!(*v.last().unwrap(), 0.0);
+            assert!(!wants, "{mode:?} pulse");
+        }
+    }
+
+    #[test]
+    fn enter_starts_over_after_a_hidden_frame() {
+        let c = ctx(MotionMode::Subtle);
+        let (v, _) = run(&c, 0.0, 0.5, |ctx| {
+            enter(ctx, egui::Id::unique("e"), Anim::Std)
+        });
+        assert_eq!(v[0], 0.0, "the first show starts at 0");
+        assert_eq!(*v.last().unwrap(), 1.0);
+        // one frame without the call: hidden
+        run(&c, 1.0, 1.0 / 60.0, |_| 0.0);
+        let (v, _) = run(&c, 2.0, 0.1, |ctx| {
+            enter(ctx, egui::Id::unique("e"), Anim::Std)
+        });
+        assert!(v[0] < 0.1, "shown again: from the start ({})", v[0]);
+    }
+
+    #[test]
+    fn count_up_only_on_first_show_and_not_when_reduced() {
+        let c = ctx(MotionMode::Subtle);
+        let (v, _) = run(&c, 0.0, 0.6, |ctx| {
+            count_up(ctx, egui::Id::unique("n"), 20.0)
+        });
+        assert_eq!(v[0], 0.0);
+        assert!(v[9] > 0.0 && v[9] < 20.0, "{}", v[9]);
+        // a new value while shown: no second count-up
+        let (v, wants) = run(&c, 0.6, 0.1, |ctx| {
+            count_up(ctx, egui::Id::unique("n"), 23.0)
+        });
+        assert!(v.iter().all(|x| *x == 23.0));
+        assert!(!wants);
+        let c = ctx(MotionMode::Reduced);
+        let (v, _) = run(&c, 0.0, 0.1, |ctx| {
+            count_up(ctx, egui::Id::unique("n"), 20.0)
+        });
+        assert_eq!(v[0], 20.0, "reduced: no count-up");
+    }
+
+    #[test]
+    fn stagger_only_when_expressive_and_capped_at_8_rows() {
+        let c = ctx(MotionMode::Subtle);
+        let (v, wants) = run(&c, 0.0, 0.1, |ctx| stagger(ctx, egui::Id::unique("s"), 3));
+        assert!(v.iter().all(|x| *x == 1.0));
+        assert!(!wants);
+        let c = ctx(MotionMode::Expressive);
+        // row 3 waits 90 ms; row 20 waits like row 8 (240 ms)
+        let (v3, _) = run(&c, 0.0, 0.5, |ctx| stagger(ctx, egui::Id::unique("r3"), 3));
+        let c = ctx(MotionMode::Expressive);
+        let (v20, _) = run(&c, 0.0, 0.5, |ctx| {
+            stagger(ctx, egui::Id::unique("r20"), 20)
+        });
+        assert_eq!(v3[4], 0.0, "still waiting at 67 ms");
+        assert!(v3[8] > 0.0, "moving at 133 ms");
+        assert_eq!(v20[14], 0.0, "still waiting at 233 ms");
+        assert!(v20[17] > 0.0, "moving at 283 ms");
+    }
+
+    #[test]
+    fn pulse_stops_after_3() {
+        let c = ctx(MotionMode::Expressive);
+        let (v, wants) = run(&c, 0.0, 6.0, |ctx| pulse(ctx, egui::Id::unique("p"), true));
+        // count the peaks above one half
+        let peaks =
+            v.windows(2).filter(|w| w[0] < 0.5 && w[1] >= 0.5).count() + usize::from(v[0] >= 0.5);
+        assert_eq!(peaks, 3, "{v:?}");
+        let steady_from = (PULSE_S * 3.0 * 60.0) as usize + 2;
+        assert!(v[steady_from..].iter().all(|x| *x == 0.0));
+        assert!(!wants);
+        // inactive for a frame, then active again: pulses again
+        run(&c, 7.0, 1.0 / 60.0, |ctx| {
+            pulse(ctx, egui::Id::unique("p"), false)
+        });
+        let (v, _) = run(&c, 8.0, 0.5, |ctx| pulse(ctx, egui::Id::unique("p"), true));
+        assert!(v.iter().any(|x| *x > 0.5));
+        // subtle: never
+        let c = ctx(MotionMode::Subtle);
+        let (v, wants) = run(&c, 0.0, 0.5, |ctx| pulse(ctx, egui::Id::unique("p"), true));
+        assert!(v.iter().all(|x| *x == 0.0));
+        assert!(!wants);
+    }
+
+    #[test]
+    fn quality_low_forces_reduced() {
+        for m in [
+            MotionMode::Subtle,
+            MotionMode::Expressive,
+            MotionMode::Reduced,
+        ] {
+            assert_eq!(
+                effective(m, floorlight_render::Quality::Low),
+                MotionMode::Reduced
+            );
+        }
+        assert_eq!(
+            effective(MotionMode::Subtle, floorlight_render::Quality::Medium),
+            MotionMode::Subtle
+        );
+        assert_eq!(fly_ms(MotionMode::Reduced), 0.0, "camera cuts");
+        assert_eq!(fly_ms(MotionMode::Subtle), 450.0);
+        assert_eq!(fly_ms(MotionMode::Expressive), 450.0);
     }
 
     #[test]

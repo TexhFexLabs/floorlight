@@ -103,8 +103,13 @@ impl<'a> KpiTile<'a> {
         });
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
+            let shown = counted(
+                ui.ctx(),
+                ui.scope_id().with(("kpi-count", self.label)),
+                self.value,
+            );
             ui.label(
-                egui::RichText::new(self.value)
+                egui::RichText::new(shown.as_deref().unwrap_or(self.value))
                     .font(font(Weight::Light, 26.0))
                     .color(self.status.unwrap_or(t.text)),
             );
@@ -119,5 +124,62 @@ impl<'a> KpiTile<'a> {
                 .size(ui.available_width(), 24.0)
                 .show(ui);
         }
+    }
+}
+
+/// A number as shown (`"21.5"`, `"1,2"`, `"-3"`): its value, decimals and decimal mark.
+fn parse_shown(s: &str) -> Option<(f32, usize, char)> {
+    let mark = if s.contains(',') { ',' } else { '.' };
+    let decimals = s.split_once(mark).map_or(0, |(_, d)| d.len());
+    let v: f32 = s.replace(',', ".").parse().ok()?;
+    v.is_finite().then_some((v, decimals, mark))
+}
+
+/// `value` counted up from 0 while the tile first shows (P8.8.3); text that is not a plain
+/// number stays as it is.
+fn counted(ctx: &egui::Context, id: egui::Id, value: &str) -> Option<String> {
+    let (v, decimals, mark) = parse_shown(value)?;
+    let now = crate::ds::motion::count_up(ctx, id, v);
+    if now == v {
+        return None;
+    }
+    let s = format!("{now:.decimals$}");
+    Some(if mark == ',' { s.replace('.', ",") } else { s })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shown_numbers_keep_their_format() {
+        assert_eq!(parse_shown("21.5"), Some((21.5, 1, '.')));
+        assert_eq!(parse_shown("1,25"), Some((1.25, 2, ',')));
+        assert_eq!(parse_shown("-3"), Some((-3.0, 0, '.')));
+        assert_eq!(parse_shown("–"), None);
+        assert_eq!(parse_shown("on"), None);
+    }
+
+    #[test]
+    fn count_up_formats_like_the_value() {
+        let ctx = egui::Context::default();
+        let mut t = crate::style::Tokens::fallback();
+        t.motion = crate::ds::MotionMode::Subtle;
+        crate::style::apply(&ctx, &t, egui::Visuals::dark());
+        let mut seen = Vec::new();
+        for i in 0..30 {
+            let input = egui::RawInput {
+                time: Some(f64::from(i) / 60.0),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                seen.push(counted(ui.ctx(), egui::Id::unique("k"), "21,5"));
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(seen[0].as_deref(), Some("0,0"));
+        let mid = seen[8].clone().unwrap();
+        assert!(mid.contains(',') && mid != "21,5", "{mid}");
+        assert_eq!(seen[29], None, "settled: the value itself");
     }
 }

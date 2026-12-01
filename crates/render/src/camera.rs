@@ -54,8 +54,8 @@ enum Motion {
     },
 }
 
-/// How long a camera flight takes (ease-out).
-pub const FLY_MS: f32 = 400.0;
+/// How long a camera flight takes by default (ease-in-out; design spec §4.4).
+pub const FLY_MS: f32 = 450.0;
 
 /// Where a camera looks from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,6 +81,8 @@ pub struct OrbitCamera {
     pending: (f32, f32, Vec3),
     /// Velocities per ms: (yaw°, pitch°, pan).
     velocity: (f32, f32, Vec3),
+    /// How long a flight takes; 0 cuts (motion Reduced).
+    fly_ms: f32,
 }
 
 impl OrbitCamera {
@@ -105,6 +107,7 @@ impl OrbitCamera {
             motion: Motion::Idle,
             pending: (0.0, 0.0, Vec3::ZERO),
             velocity: (0.0, 0.0, Vec3::ZERO),
+            fly_ms: FLY_MS,
         };
         cam.distance = cam.fit_distance();
         cam
@@ -168,7 +171,13 @@ impl OrbitCamera {
         self.motion = Motion::Idle;
     }
 
-    /// Flies to a pose over [`FLY_MS`] (yaw along the shorter arc); any gesture cancels.
+    /// Sets the flight time in ms (the UI's motion mode); 0 makes [`Self::animate_to`] cut.
+    pub fn set_fly_ms(&mut self, ms: f32) {
+        self.fly_ms = ms.max(0.0);
+    }
+
+    /// Flies to a pose over the flight time (yaw along the shorter arc, ease-in-out); any
+    /// gesture cancels. With a flight time of 0 the next update cuts to the pose.
     pub fn animate_to(&mut self, to: CameraPose) {
         let to = CameraPose {
             pitch_deg: to.pitch_deg.clamp(Self::PITCH_MIN_DEG, Self::PITCH_MAX_DEG),
@@ -320,13 +329,17 @@ impl OrbitCamera {
                 elapsed_ms,
             } => {
                 let elapsed = elapsed_ms + dt;
-                let t = crate::anim::ease_out_cubic(elapsed / FLY_MS);
+                let t = if self.fly_ms <= 0.0 {
+                    1.0
+                } else {
+                    crate::anim::ease_in_out_cubic(elapsed / self.fly_ms)
+                };
                 let dyaw = (to.yaw_deg - from.yaw_deg + 180.0).rem_euclid(360.0) - 180.0;
                 self.target = from.target.lerp(to.target, t);
                 self.yaw_deg = (from.yaw_deg + dyaw * t).rem_euclid(360.0);
                 self.pitch_deg = from.pitch_deg + (to.pitch_deg - from.pitch_deg) * t;
                 self.distance = from.distance + (to.distance - from.distance) * t;
-                if elapsed >= FLY_MS {
+                if elapsed >= self.fly_ms {
                     self.motion = Motion::Idle;
                 } else {
                     self.motion = Motion::Flying {
@@ -418,7 +431,7 @@ mod tests {
     }
 
     #[test]
-    fn animate_to_reaches_pose_in_400ms() {
+    fn animate_to_reaches_pose_in_fly_ms() {
         let mut c = flying();
         let to = CameraPose {
             target: Vec3::new(2.0, 3.0, 0.0),
@@ -441,6 +454,38 @@ mod tests {
         assert!(p.target.distance(to.target) < 1e-4);
         assert!((p.yaw_deg - 120.0).abs() < 1e-3 && (p.pitch_deg - 60.0).abs() < 1e-3);
         assert!((p.distance - 6.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn fly_eases_in_and_out() {
+        let mut c = flying();
+        let from = c.pose();
+        c.animate_to(CameraPose {
+            distance: from.distance + 10.0,
+            ..from
+        });
+        let mut d = vec![from.distance];
+        while c.update(16.0) {
+            d.push(c.distance);
+        }
+        let steps: Vec<f32> = d.windows(2).map(|w| w[1] - w[0]).collect();
+        let mid = steps[steps.len() / 2];
+        assert!(steps[0] < mid * 0.3, "slow start: {steps:?}");
+        assert!(*steps.last().unwrap() < mid * 0.3, "slow end: {steps:?}");
+    }
+
+    #[test]
+    fn zero_fly_time_cuts() {
+        let mut c = flying();
+        c.set_fly_ms(0.0);
+        let to = CameraPose {
+            yaw_deg: 120.0,
+            ..c.pose()
+        };
+        c.animate_to(to);
+        assert!(c.update(16.0), "one frame draws the cut");
+        assert!((c.yaw_deg - 120.0).abs() < 1e-3);
+        assert!(!c.update(16.0), "then idle");
     }
 
     #[test]

@@ -504,7 +504,8 @@ fn run_panel(clicks: &[&str]) -> (Vec<String>, Vec<Command>) {
             walk(&c.shape, texts);
         }
     };
-    for _ in 0..3 {
+    // until the panel has slid in (200 ms, P8.8.3)
+    for _ in 0..10 {
         step(Vec::new(), &mut texts, &mut commands);
     }
     for label in clicks {

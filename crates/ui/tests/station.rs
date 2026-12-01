@@ -208,7 +208,8 @@ fn station_panel_shows_kpi_tiles_in_the_panel_frame() {
     let ctx = egui::Context::default();
     let mut panel = DetailPanel::new("station".into());
     let mut texts = Vec::new();
-    for i in 0..3 {
+    // past the panel slide and the KPI count-up (300 ms, P8.8.3)
+    for i in 0..12 {
         let raw = egui::RawInput {
             time: Some(f64::from(i) * 0.033),
             screen_rect: Some(egui::Rect::from_min_size(
