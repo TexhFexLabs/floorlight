@@ -177,10 +177,41 @@ pub fn deliver(server: &ServerEnd, msg: ServerMsg) -> bool {
     !matches!(server.send(msg), Err(SendError::Full))
 }
 
-/// `ws://host/ws` or `wss://host/ws`, matching how the page was loaded.
-pub fn ws_url(protocol: &str, host: &str) -> String {
+/// `ws://host/<dir>/ws` or `wss://…`, matching how the page was loaded: the page's
+/// directory is the root on the hub's own port and the ingress prefix inside Home
+/// Assistant (P8.13.3).
+pub fn ws_url(protocol: &str, host: &str, pathname: &str) -> String {
     let scheme = if protocol == "https:" { "wss" } else { "ws" };
-    format!("{scheme}://{host}/ws")
+    format!("{scheme}://{host}{}", page_url(pathname, "ws"))
+}
+
+/// The directory of the page's path, with a trailing `/` (`/` at the root).
+pub fn base_path(pathname: &str) -> &str {
+    match pathname.rfind('/') {
+        Some(i) => &pathname[..=i],
+        None => "/",
+    }
+}
+
+/// `name` next to the page (`/auth` on the hub's port, `/api/hassio_ingress/…/auth` in HA).
+pub fn page_url(pathname: &str, name: &str) -> String {
+    format!("{}{name}", base_path(pathname))
+}
+
+/// The `localStorage` item with the last house document (P8.13.3).
+pub const HOUSE_CACHE_KEY: &str = "floorlight.house";
+/// Larger documents are not cached (`localStorage` holds about 5 MB per origin, shared
+/// with HA's own frontend under ingress).
+pub const MAX_CACHED_HOUSE: usize = 1 << 20;
+
+/// Whether a house document from the hub goes into the cache.
+pub fn should_cache(doc: &str) -> bool {
+    doc.len() <= MAX_CACHED_HOUSE
+}
+
+/// The cached house, if there is one and it still parses.
+pub fn cached_house(doc: Option<&str>) -> Option<floorlight_house::House> {
+    floorlight_house::from_ron_str(doc?).ok()
 }
 
 #[cfg(test)]
@@ -344,12 +375,49 @@ mod tests {
     #[test]
     fn the_socket_url_follows_the_page() {
         assert_eq!(
-            ws_url("https:", "hub.example.ts.net"),
+            ws_url("https:", "hub.example.ts.net", "/"),
             "wss://hub.example.ts.net/ws"
         );
         assert_eq!(
-            ws_url("http:", "192.0.2.10:7420"),
+            ws_url("http:", "192.0.2.10:7420", "/"),
             "ws://192.0.2.10:7420/ws"
         );
+    }
+
+    /// P8.13.3: under HA ingress the page lives below a prefix; the socket and the other
+    /// URLs stay below it, so they go back through the proxy.
+    #[test]
+    fn relative_urls_under_prefix() {
+        let page = "/api/hassio_ingress/AbC123/";
+        assert_eq!(
+            ws_url("https:", "ha.example.org", page),
+            "wss://ha.example.org/api/hassio_ingress/AbC123/ws"
+        );
+        assert_eq!(base_path(page), page);
+        assert_eq!(base_path("/api/hassio_ingress/AbC123/index.html"), page);
+        assert_eq!(
+            base_path("/api/hassio_ingress/AbC123"),
+            "/api/hassio_ingress/"
+        );
+        assert_eq!(base_path(""), "/");
+        assert_eq!(base_path("/"), "/");
+        assert_eq!(page_url(page, "auth"), "/api/hassio_ingress/AbC123/auth");
+        assert_eq!(page_url("/", "pair"), "/pair");
+    }
+
+    /// P8.13.3: a re-mounted panel shows the last house at once, before the hub answers.
+    #[test]
+    fn cached_house_shows_before_connect() {
+        let doc = include_str!("../../../examples/houses/minimal.ron");
+        assert!(should_cache(doc));
+        let h = cached_house(Some(doc)).expect("the cached house");
+        assert!(!h.floors.is_empty());
+        assert!(cached_house(None).is_none());
+        assert!(
+            cached_house(Some("not ron")).is_none(),
+            "a broken cache is ignored"
+        );
+        let huge = "x".repeat(MAX_CACHED_HOUSE + 1);
+        assert!(!should_cache(&huge));
     }
 }

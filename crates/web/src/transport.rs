@@ -137,6 +137,9 @@ fn open(inner: &Rc<RefCell<Inner>>) {
         let mut i = inner.borrow_mut();
         match i.bridge.frame(&bytes, now_ms()) {
             Ok(msg) => {
+                if let floorlight_protocol::ServerMsg::House { doc, .. } = &msg {
+                    cache_house(doc);
+                }
                 if !deliver(&i.server, msg) {
                     // a lost message leaves the replica wrong: reconnect to resync (M2)
                     drop(i);
@@ -222,6 +225,16 @@ fn schedule_retry(inner: &Rc<RefCell<Inner>>) {
     inner.borrow_mut().retry = Some(cb);
 }
 
+/// Keeps the hub's house for the next start (P8.13.3).
+fn cache_house(doc: &str) {
+    if crate::bridge::should_cache(doc)
+        && let Some(st) = crate::host::local_storage()
+        && let Err(e) = st.set_item(crate::bridge::HOUSE_CACHE_KEY, doc)
+    {
+        web_sys::console::warn_1(&e);
+    }
+}
+
 /// Asks `GET /auth` whether this browser is still paired; on `401` (revoked, or the
 /// cookie expired) the page goes to `/pair`. A network error means the hub is down: the
 /// link keeps retrying (review M3).
@@ -229,7 +242,10 @@ fn check_pairing() {
     let Some(window) = web_sys::window() else {
         return;
     };
-    let answer = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str("/auth"));
+    let path = window.location().pathname().unwrap_or_default();
+    let answer = wasm_bindgen_futures::JsFuture::from(
+        window.fetch_with_str(&crate::bridge::page_url(&path, "auth")),
+    );
     wasm_bindgen_futures::spawn_local(async move {
         let Ok(res) = answer.await else { return };
         let status = js_sys::Reflect::get(&res, &JsValue::from_str("status"))
@@ -240,7 +256,10 @@ fn check_pairing() {
             && let Some(w) = web_sys::window()
         {
             web_sys::console::warn_1(&"floorlight: this browser is no longer paired".into());
-            let _ = w.location().set_href("/pair");
+            let path = w.location().pathname().unwrap_or_default();
+            let _ = w
+                .location()
+                .set_href(&crate::bridge::page_url(&path, "pair"));
         }
     });
 }

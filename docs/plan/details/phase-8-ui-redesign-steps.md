@@ -538,6 +538,7 @@ Design [§11](../../design/README.md), ADRs 0044–0048, ADR 0031 addendum 21; d
 ### Task 8.13.3 Web client under ingress (P8.13.3)
 - **Files:** `web/src/lib.rs` (base-URL builder, `localStorage` house cache), `crates/web/index.html` (relative asset URLs)
 - **Tests:** `relative_urls_under_prefix`, `cached_house_shows_before_connect`; wasm check.
+- **Done (2026-12-01), deviations:** the pure parts live in `web/src/bridge.rs` (native tests): `ws_url(protocol, host, pathname)`, `base_path`, `page_url` (the page's directory is `/` on the hub's port and the ingress prefix in HA, so `ws`, `auth` and `pair` stay below it), `cached_house` and `should_cache` (≤ 1 MiB; `localStorage` item `floorlight.house`, written on every `House` from the hub, read at start with rev 0 so the hub's house replaces it). `index.html`, the manifest (`start_url`/`scope` `.`, relative icons) and the service worker (paths relative to its scope) no longer use absolute paths. The hub's ingress page also carries `<base href>` (P8.13.2). A browser check through an ingress-like proxy is part of P8.13.4.
 
 ### Task 8.13.4 Image, add-on repo and docs (P8.13.4) · 👤
 - **Files:** new `deploy/addon/Dockerfile`, `.github/workflows/release.yml` (D40), `docs/guide/home-assistant-addon.md`; the new repo `TexhFexLabs/floorlight-ha` (`repository.yaml`, `floorlight/config.yaml`, `DOCS.md`, `icon.png`, `logo.png`, `translations/{de,en}.yaml`).

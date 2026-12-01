@@ -134,7 +134,14 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
                 .map_err(|e| e.to_string())?;
         (house, 1)
     } else {
-        (empty_house(), 0)
+        // the last house from this browser's cache shows at once (a panel that HA mounts
+        // again after navigation, P8.13.3); rev 0, so the hub's house replaces it
+        let cached =
+            local_storage().and_then(|s| s.get_item(crate::bridge::HOUSE_CACHE_KEY).ok().flatten());
+        (
+            crate::bridge::cached_house(cached.as_deref()).unwrap_or_else(empty_house),
+            0,
+        )
     };
     let geometry = floorlight_house::build_geometry(&house).map_err(|e| e.to_string())?;
     let mut state = AppState::new(OrbitCamera::framing(bounds_or_default(&house)));
@@ -149,6 +156,7 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
         let url = ws_url(
             &location.protocol().unwrap_or_default(),
             &location.host().unwrap_or_default(),
+            &location.pathname().unwrap_or_default(),
         );
         let seed = (js_sys::Math::random() * u64::MAX as f64) as u64;
         Backend::Hub(WsLink::connect(url, server.clone(), seed))
@@ -203,7 +211,7 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
 /// The `localStorage` item that holds the viewer preferences (`k=v;k=v`).
 const PREFS_KEY: &str = "floorlight.prefs";
 
-fn local_storage() -> Option<web_sys::Storage> {
+pub(crate) fn local_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok().flatten()
 }
 

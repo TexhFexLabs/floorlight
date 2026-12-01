@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Web client: every URL (WebSocket, `auth`, `pair`, manifest, icons, service worker) is
+  relative to the page, so it works under the Home Assistant ingress prefix; the last house
+  is cached in `localStorage` and shows at once on the next start (P8.13.3).
 - Home Assistant add-on: an ingress listener on port 7421 for the sidebar panel. Only the
   Supervisor proxy may connect; HA administrators are floorlight admins, every other HA user
   is a controller; no pairing in the panel. The pairing port 7420 is unchanged (P8.13.2).

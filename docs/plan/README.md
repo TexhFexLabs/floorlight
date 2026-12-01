@@ -310,7 +310,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.12.3 | Pairing polish (copy, countdown, shortcut) | S |  |
 | ☑ | P8.13.1 | Hub add-on mode (Supervisor) | M |  |
 | ☑ | P8.13.2 | Ingress listener and auth | M |  |
-| ☐ | P8.13.3 | Web client under ingress | M |  |
+| ☑ | P8.13.3 | Web client under ingress | M |  |
 | ☐ | P8.13.4 | Add-on image, repo `floorlight-ha` and docs | M | 👤 |
 | ☐ | P8.14.1 | Strings and docs of the additions | S |  |
 | ☐ | P8.14.2 | Performance of the additions (incl. the `ui-anim` fix from preview 5: ZimaBoard ≤ 8.3 ms) | S | 🧪 |
