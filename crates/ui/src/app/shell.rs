@@ -186,6 +186,8 @@ pub struct UiState {
     pub osk: crate::osk::Osk,
     /// This device's keyboard preference (from its settings).
     pub osk_mode: crate::app::settings::OskMode,
+    /// The media pill at the bottom of the stage (P8.11.1).
+    pub media_bar: crate::media_bar::MediaBar,
     /// The last pointer input was a touch (D9).
     pub last_touch: bool,
     /// The object list on the left (P5.F.5).
@@ -284,6 +286,7 @@ impl UiState {
             dim_alpha: 0.0,
             osk: Default::default(),
             osk_mode: Default::default(),
+            media_bar: Default::default(),
             last_touch: false,
             settings: Default::default(),
             settings_action: None,
@@ -1082,6 +1085,7 @@ impl Shell {
             // the first frame: this device's keyboard preference and identity too (P6.3.1, P8.3.3)
             let d = host.device_settings();
             self.ui.osk_mode = d.osk;
+            self.ui.media_bar.settings = d.media.clone();
             self.ui.device_name_setting = d.device_name;
             self.ui.process = host.process_info();
         }
@@ -1586,6 +1590,7 @@ impl Shell {
                             }
                             self.prefs = Some(s.prefs);
                             self.ui.osk_mode = s.osk;
+                            self.ui.media_bar.settings = s.media.clone();
                             self.ui.device_name_setting = s.device_name.clone();
                             self.ui.settings.saved(s);
                         }
@@ -3846,7 +3851,9 @@ fn build_ui(
             if ui.settings.open {
                 let hub_status = build_settings_view();
                 let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
+                let players = crate::media_bar::players(&app.replica);
                 let view = crate::panels::settings::SettingsView {
+                    players: &players,
                     info: &ui.process,
                     kiosk: ui.kiosk,
                     admin,
@@ -3908,7 +3915,9 @@ fn build_ui(
                     ui.egui_free_rect = None;
                     let hub_status = build_settings_view();
                     let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
+                    let players = crate::media_bar::players(&app.replica);
                     let view = crate::panels::settings::SettingsView {
+                        players: &players,
                         info: &ui.process,
                         kiosk: ui.kiosk,
                         admin,
@@ -4008,6 +4017,30 @@ fn build_ui(
                     ui.view_choice = chrome_out.view;
                     if chrome_out.import {
                         ui.import_request = true;
+                    }
+                    // the media pill at the bottom centre (P8.11.1, ADR 0047)
+                    if editor.is_none() {
+                        let art = ui
+                            .media_bar
+                            .shown
+                            .as_ref()
+                            .and_then(|id| artwork.lookup(&app.replica, id));
+                        overlay_cmds.extend(crate::media_bar::show(
+                            root.ctx(),
+                            &mut ui.media_bar,
+                            crate::media_bar::PillCtx {
+                                replica: &app.replica,
+                                house,
+                                i18n: &ui.i18n,
+                                free,
+                                artwork: art,
+                                now_s: unix_ms as f64 / 1000.0,
+                                now_ms,
+                                dimmed: ui.dim_alpha > 0.0,
+                            },
+                        ));
+                    } else {
+                        ui.media_bar.rect = None;
                     }
                     // the bottom bar is gone (P8.9.4): HUD, heat legend and the touch edit
                     // button stack from the stage's bottom left

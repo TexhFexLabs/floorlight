@@ -67,7 +67,7 @@ pub fn is_playing(state: &EntityState) -> bool {
     &*state.state == "playing"
 }
 
-fn call(
+pub(crate) fn call(
     id: &EntityRef,
     service: &str,
     data: Attributes,
@@ -683,7 +683,7 @@ fn source_select(
 }
 
 /// One chip per player that can join; a lit chip is in this player's group.
-fn group_chips(
+pub(crate) fn group_chips(
     ui: &mut egui::Ui,
     id: &EntityRef,
     state: &EntityState,

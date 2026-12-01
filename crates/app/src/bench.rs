@@ -543,6 +543,9 @@ pub fn run_bench(
                 .flat_map(|f| f.objects.iter())
                 .find(|o| o.entity.is_some());
             let mut panel = first_obj.map(|o| floorlight_ui::DetailPanel::new(o.id.clone()));
+            // the media pill is painted every frame too (P8.11.1): while a player plays, the
+            // app adds one such UI-only frame per second (ADR 0047)
+            let mut media = floorlight_ui::media_bar::MediaBar::default();
             let camera = state.camera.uniform(size);
 
             let scene_before = off.renderer.scene_renders();
@@ -591,6 +594,25 @@ pub fn run_bench(
                                 }
                             });
                         });
+                    let _ = floorlight_ui::media_bar::show(
+                        ui.ctx(),
+                        &mut media,
+                        floorlight_ui::media_bar::PillCtx {
+                            replica: &state.replica,
+                            house,
+                            i18n: &i18n,
+                            free: egui::Rect::from_min_size(
+                                egui::pos2(64.0, 56.0),
+                                egui::vec2(size.0 as f32 - 64.0, size.1 as f32 - 56.0),
+                            ),
+                            artwork: None,
+                            now_s: std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map_or(0.0, |d| d.as_secs_f64()),
+                            now_ms: now_ms(),
+                            dimmed: false,
+                        },
+                    );
                     if show_panel && let Some(p) = panel.as_mut() {
                         let target = state.panel_target(&p.object).map(|(id, st, kind)| {
                             floorlight_ui::PanelTarget {

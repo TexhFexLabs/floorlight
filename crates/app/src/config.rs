@@ -439,6 +439,18 @@ impl DeviceConfig {
                 }
             }
         }
+        if let Some(m) = self.section("media") {
+            use floorlight_ui::app::settings::media_ref;
+            s.media.show = m.get("show").and_then(toml::Value::as_bool).unwrap_or(true);
+            s.media.pin = text(m, "pin")
+                .filter(|p| !p.is_empty())
+                .map(|p| media_ref(&p));
+            s.media.extra = m
+                .get("extra")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str()).map(media_ref).collect())
+                .unwrap_or_default();
+        }
         if s.validate().is_err() {
             tracing::warn!("ignoring invalid kiosk timings in config.toml");
             s.kiosk = Default::default();
@@ -458,6 +470,19 @@ impl DeviceConfig {
                 t.remove(k);
             }
         };
+        let m = self.section_mut("media");
+        m.insert("show".into(), toml::Value::Boolean(s.media.show));
+        put(m, "pin", s.media.pin.as_ref().map(|p| p.id.as_str()));
+        m.insert(
+            "extra".into(),
+            toml::Value::Array(
+                s.media
+                    .extra
+                    .iter()
+                    .map(|e| toml::Value::String(e.id.as_str().into()))
+                    .collect(),
+            ),
+        );
         let d = self.section_mut("device");
         put(d, "language", s.language.as_deref());
         put(d, "default_view", s.default_view.as_deref());
@@ -649,6 +674,28 @@ mod tests {
         c.save(&path).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "{mode:o}");
+    }
+
+    /// P8.11.1: the media pill settings survive a save and a load.
+    #[test]
+    fn media_settings_round_trip() {
+        use floorlight_ui::app::settings::{DeviceSettings, media_ref};
+        let path = tempdir("media").join("config.toml");
+        let mut c = DeviceConfig::load(&path).unwrap();
+        assert!(c.device_settings().media.show, "shown by default");
+        let mut s = DeviceSettings::default();
+        s.media.show = false;
+        s.media.pin = Some(media_ref("media_player.sonos"));
+        s.media.extra = vec![
+            media_ref("media_player.phone"),
+            media_ref("media_player.tv"),
+        ];
+        c.set_device_settings(&s);
+        c.save(&path).unwrap();
+        let back = DeviceConfig::load(&path).unwrap().device_settings();
+        assert_eq!(back.media, s.media);
+        // the web client's pairs too
+        assert_eq!(DeviceSettings::parse_pairs(&s.to_pairs()).media, s.media);
     }
 
     #[test]

@@ -17,6 +17,7 @@ pub mod i18n;
 pub mod info_card;
 pub mod kiosk;
 pub mod lists;
+pub mod media_bar;
 pub mod osk;
 pub mod overlay;
 pub mod panel;

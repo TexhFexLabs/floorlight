@@ -208,6 +208,11 @@ pub fn valid_hub_address(s: &str) -> bool {
     }
 }
 
+/// A media player id from the settings (HA's source).
+pub fn media_ref(id: &str) -> floorlight_protocol::EntityRef {
+    floorlight_protocol::EntityRef::new(floorlight_protocol::SourceId(0), id.trim())
+}
+
 /// Everything this device stores about itself.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct DeviceSettings {
@@ -226,6 +231,8 @@ pub struct DeviceSettings {
     pub keyring: bool,
     /// Custom device display name for standalone/hub (`None` = system hostname, P8.3.3 D22).
     pub device_name: Option<String>,
+    /// The media pill (P8.11.1): shown, pinned player, extra players.
+    pub media: crate::media_bar::MediaBarSettings,
 }
 
 /// Resolves the device name shown in the header (P8.3.3, U13, D22):
@@ -321,6 +328,15 @@ impl DeviceSettings {
                 "language" if crate::i18n::LANGUAGES.contains(&v) => s.language = Some(v.into()),
                 "osk" => s.osk = OskMode::parse(v).unwrap_or_default(),
                 "default_view" if !v.is_empty() => s.default_view = Some(v.into()),
+                "media_bar" => s.media.show = v != "false",
+                "media_pin" if !v.is_empty() => s.media.pin = Some(media_ref(v)),
+                "media_extra" => {
+                    s.media.extra = v
+                        .split(',')
+                        .filter(|e| !e.is_empty())
+                        .map(media_ref)
+                        .collect();
+                }
                 _ => {}
             }
         }
@@ -340,6 +356,16 @@ impl DeviceSettings {
             // `;` and `=` would break the format
             out.push_str(";default_view=");
             out.extend(v.chars().filter(|c| !matches!(c, ';' | '=')));
+        }
+        out.push_str(&format!(";media_bar={}", self.media.show));
+        if let Some(p) = &self.media.pin {
+            out.push_str(";media_pin=");
+            out.push_str(p.id.as_str());
+        }
+        if !self.media.extra.is_empty() {
+            let list: Vec<&str> = self.media.extra.iter().map(|e| e.id.as_str()).collect();
+            out.push_str(";media_extra=");
+            out.push_str(&list.join(","));
         }
         out
     }

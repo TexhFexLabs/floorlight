@@ -143,6 +143,8 @@ pub struct SettingsView<'a> {
     /// The built-in palettes, for the theme cards' previews (preview 3).
     pub palettes: &'a [floorlight_protocol::theme::ThemePalette],
     pub unix_ms: u64,
+    /// Every media player HA knows, with its name (the media pill's pin and extras).
+    pub players: &'a [(floorlight_protocol::EntityRef, String)],
 }
 
 /// The window's state.
@@ -171,6 +173,8 @@ pub struct SettingsPanel {
     login_code: String,
     /// The default view's menu is open (P8.6.3).
     view_menu: bool,
+    /// The media pill's pin menu is open (P8.11.1).
+    media_pin_open: bool,
     /// "Restart now" was pressed.
     restart_request: bool,
     /// The house menu of the hub tab is open.
@@ -892,6 +896,48 @@ impl SettingsPanel {
                     Some(&i18n.t("settings-keyring-hint")),
                     |ui| {
                         Switch::new(&mut d.keyring).show(ui);
+                    },
+                );
+            }
+        });
+        ui.add_space(t.space[4]);
+
+        // --- Bottom bars (P8.11.1, design §11.4)
+        Section::new(&i18n.t("settings-bottom-bars")).show(ui, |ui| {
+            row(
+                ui,
+                &i18n.t("settings-media-bar"),
+                Some(&i18n.t("settings-media-bar-hint")),
+                |ui| {
+                    Switch::new(&mut d.media.show).show(ui);
+                },
+            );
+            if d.media.show && !v.players.is_empty() {
+                Section::separator(ui);
+                let auto = i18n.t("settings-media-pin-auto").into_owned();
+                let names: Vec<String> = std::iter::once(auto)
+                    .chain(v.players.iter().map(|(_, n)| n.clone()))
+                    .collect();
+                let at = d
+                    .media
+                    .pin
+                    .as_ref()
+                    .and_then(|p| v.players.iter().position(|(e, _)| e == p))
+                    .map_or(0, |i| i + 1);
+                row(
+                    ui,
+                    &i18n.t("settings-media-pin"),
+                    Some(&i18n.t("settings-media-pin-hint")),
+                    |ui| {
+                        if let Some(i) = select_menu(
+                            ui,
+                            "set-media-pin",
+                            &names[at],
+                            &names,
+                            &mut self.media_pin_open,
+                        ) {
+                            d.media.pin = (i > 0).then(|| v.players[i - 1].0.clone());
+                        }
                     },
                 );
             }

@@ -550,6 +550,8 @@ const SERVERS: &[(&str, &str, i64)] = &[
 
 /// `media_player` features: pause, volume set, previous, next, select source, play.
 const MEDIA_FEATURES: f64 = (1 + 4 + 16 + 32 + 2048 + 16_384) as f64;
+/// HA's `SEEK` bit (the music players).
+const MEDIA_SEEK: f64 = 2.0;
 
 /// The demo's entities and their current states.
 #[derive(Debug, Clone)]
@@ -692,6 +694,48 @@ impl DemoSource {
                     ("supported_features", n(MEDIA_FEATURES)),
                 ]),
                 t - 20.0,
+            ),
+        ));
+        // a music player in the living room and one in the kitchen that can group with
+        // it (the media pill's seconds, seek and Group popover; P8.11.1)
+        let group = |ids: &[&str]| AttrValue::List(ids.iter().map(|i| s(i)).collect());
+        states.push((
+            r("media_player.sonos_wohnzimmer"),
+            state(
+                "playing",
+                sorted(vec![
+                    ("friendly_name", s("Wohnzimmer Sonos")),
+                    ("device_class", s("speaker")),
+                    ("media_title", s("Night Drive")),
+                    ("media_artist", s("Demo Ensemble")),
+                    ("media_album_name", s("Floorplans")),
+                    ("media_duration", n(214.0)),
+                    ("media_position", n(37.0)),
+                    ("media_position_updated_at", n(t - 5.0)),
+                    ("source", s("Radio")),
+                    (
+                        "source_list",
+                        AttrValue::List(vec![s("Radio"), s("Spotify"), s("TV")]),
+                    ),
+                    ("group_members", group(&["media_player.sonos_wohnzimmer"])),
+                    ("volume_level", n(0.22)),
+                    ("supported_features", n(MEDIA_FEATURES + MEDIA_SEEK)),
+                ]),
+                t - 42.0,
+            ),
+        ));
+        states.push((
+            r("media_player.sonos_kueche"),
+            state(
+                "idle",
+                sorted(vec![
+                    ("friendly_name", s("Küche Sonos")),
+                    ("device_class", s("speaker")),
+                    ("group_members", group(&["media_player.sonos_kueche"])),
+                    ("volume_level", n(0.3)),
+                    ("supported_features", n(MEDIA_FEATURES + MEDIA_SEEK)),
+                ]),
+                t - 3600.0,
             ),
         ));
         // the Apple TV's remote (the panel's d-pad, P4.2.3)
@@ -864,14 +908,56 @@ impl DemoSource {
             st.attributes.retain(|(k, _)| &**k != key);
         };
         let switch_off = &**service == "turn_off" || (&**service == "toggle" && &*st.state == "on");
+        // a player with a position keeps it right across pause and play
+        let freeze = |st: &mut EntityState| {
+            let pos = |k: &str| match floorlight_protocol::attr(&st.attributes, k) {
+                Some(AttrValue::Num(v)) => Some(*v),
+                _ => None,
+            };
+            if let (Some(p), Some(at), Some(d)) = (
+                pos("media_position"),
+                pos("media_position_updated_at"),
+                pos("media_duration"),
+            ) {
+                let now = if &*st.state == "playing" {
+                    (p + now_unix_s - at).min(d)
+                } else {
+                    p
+                };
+                set(st, "media_position", n(now.round()));
+                set(st, "media_position_updated_at", n(now_unix_s));
+            }
+        };
         match (&**domain, &**service) {
             ("media_player", "media_play_pause") => {
+                freeze(&mut st);
                 st.state = if &*st.state == "playing" {
                     "paused"
                 } else {
                     "playing"
                 }
                 .into();
+            }
+            ("media_player", "media_seek") => match num("seek_position") {
+                Some(p) => {
+                    set(&mut st, "media_position", n(p.max(0.0)));
+                    set(&mut st, "media_position_updated_at", n(now_unix_s));
+                }
+                None => return err("invalid", "media_seek needs seek_position".into()),
+            },
+            ("media_player", "join") => {
+                let mut members = vec![s(target.id.as_str())];
+                if let Some(AttrValue::List(l)) = floorlight_protocol::attr(data, "group_members") {
+                    members.extend(l.iter().cloned());
+                }
+                set(&mut st, "group_members", AttrValue::List(members));
+            }
+            ("media_player", "unjoin") => {
+                set(
+                    &mut st,
+                    "group_members",
+                    AttrValue::List(vec![s(target.id.as_str())]),
+                );
             }
             ("media_player", "media_play") => st.state = "playing".into(),
             ("media_player", "media_pause") => st.state = "paused".into(),

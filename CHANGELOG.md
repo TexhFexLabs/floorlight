@@ -293,6 +293,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   slim floor lamp, bloom table lamp, spot, temperature and motion sensors, contact). The
   editor's library is grouped and the object form offers the looks of the kind. The
   demo house is furnished from the catalogue (P8.10.4).
+- Media pill (ADR 0047): a glass pill at the bottom of the 3D stage shows the player that
+  most recently started playing (or the device's pinned one) with artwork, title, artist
+  and player, previous / play-pause / next, the position in seconds with a seek bar (when
+  the player supports seeking), and volume, Group and Source popovers; a chip cycles
+  several playing players. While the shown player plays with a known duration the UI
+  draws one frame per second (never when dimmed or hidden). Settings → This device →
+  Bottom bars: show the pill, pin a player (stored in `[media]` of `config.toml` and in
+  the web client's settings). The demo gains two music players (P8.11.1).
 
 ### Added
 
