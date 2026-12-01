@@ -217,6 +217,8 @@ pub struct Renderer {
     last_blur: Option<(u64, crate::blur::BlurRegions)>,
     /// The regions in scene pixels (reused, no allocation).
     blur_scratch: crate::blur::BlurRegions,
+    /// The display scale for the blur radius ([`Self::set_backdrop_scale`]).
+    backdrop_scale: f32,
     backdrop_rev: u64,
     targets: Targets,
     scene_renders: u64,
@@ -1428,6 +1430,7 @@ impl Renderer {
             blur_runs: 0,
             last_blur: None,
             blur_scratch: Default::default(),
+            backdrop_scale: 1.0,
             backdrop_rev,
             targets: make_targets(gpu, color_format, msaa, render_sz),
             scene_renders: 0,
@@ -1493,12 +1496,10 @@ impl Renderer {
             match &mut self.blur {
                 Some(b) => b.resize(gpu, size, &self.scene.view),
                 None => {
-                    self.blur = Some(crate::blur::BlurChain::new(
-                        gpu,
-                        self.color_format,
-                        size,
-                        &self.scene.view,
-                    ));
+                    let mut b =
+                        crate::blur::BlurChain::new(gpu, self.color_format, size, &self.scene.view);
+                    b.set_scale(gpu, self.backdrop_scale);
+                    self.blur = Some(b);
                 }
             }
             self.backdrop_rev += 1;
@@ -1939,6 +1940,17 @@ impl Renderer {
         self.blur_runs += 1;
         self.last_blur = Some((self.scene_renders, *regions));
         true
+    }
+
+    /// The display scale the backdrop blur radius follows (points, not pixels; preview 5).
+    /// A change blurs again on the next [`Self::blur_backdrop`].
+    pub fn set_backdrop_scale(&mut self, gpu: &GpuContext, pixels_per_point: f32) {
+        self.backdrop_scale = pixels_per_point;
+        if let Some(b) = &mut self.blur
+            && b.set_scale(gpu, pixels_per_point)
+        {
+            self.last_blur = None;
+        }
     }
 
     /// Blits the cached 3D scene onto `target` with a full-screen triangle (P8.2.1).

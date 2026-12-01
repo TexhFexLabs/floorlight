@@ -783,13 +783,20 @@ fn blur_runs_only_where_and_when_glass_needs_it() {
     assert!(frame(&mut r, true, &moved), "the scene changed");
     assert_eq!(r.blur_runs(), 3);
 
+    // a new display scale (e.g. the window moved to a Retina screen) blurs again
+    r.set_backdrop_scale(&gpu, 2.0);
+    assert!(frame(&mut r, false, &moved), "the blur radius changed");
+    r.set_backdrop_scale(&gpu, 2.0);
+    assert!(!frame(&mut r, false, &moved), "same scale: reuse");
+    assert_eq!(r.blur_runs(), 4);
+
     // Medium drops the blur chain.
     let rev_before = r.backdrop_revision();
     r.set_quality(&gpu, QualitySettings::of(Quality::Medium));
     assert!(r.backdrop_view().is_none());
     assert!(r.backdrop_revision() > rev_before);
     assert!(!frame(&mut r, true, &panel), "Medium quality does not blur");
-    assert_eq!(r.blur_runs(), 3);
+    assert_eq!(r.blur_runs(), 4);
 }
 
 /// Review focus 5 (P8.2.2): blur with a window larger than 4096 px or render scale < 1

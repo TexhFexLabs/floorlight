@@ -4259,6 +4259,8 @@ fn draw_egui(
         g.blur_regions
             .push([r.min.x * px, r.min.y * px, r.max.x * px, r.max.y * px]);
     }
+    // the blur radius is in points: as soft on a Retina screen as at 1× (preview 5)
+    g.renderer.set_backdrop_scale(&g.gpu, px);
     g.renderer.blur_backdrop(&mut encoder, &g.blur_regions);
     // blit the cached 3D scene onto the surface before egui paints over it (P8.2.1)
     g.renderer.present(&mut encoder, view);
@@ -4815,6 +4817,36 @@ mod tests {
             walk(&c.shape, accent, &mut n);
         }
         n
+    }
+
+    /// Preview 5: lamp markers, callout leaders and anchor dots lie under every callout
+    /// pill (they were painted on top and covered callout text).
+    #[test]
+    fn markers_and_anchors_lie_under_the_callouts() {
+        let (_server, mut shell, mut host) = minimal_shell();
+        for i in 0..3 {
+            shell.ui_pass_for_test(2_000 + i * 16, &mut host);
+        }
+        let order: Vec<egui::LayerId> = shell.egui_ctx().memory(|m| m.layer_ids().collect());
+        let under = egui::LayerId::new(egui::Order::Background, crate::overlay::underlay_id());
+        let at = order
+            .iter()
+            .position(|l| *l == under)
+            .expect("the underlay is an area");
+        let callouts: Vec<usize> = shell
+            .overlays
+            .shown()
+            .iter()
+            .map(|p| {
+                let id = egui::LayerId::new(egui::Order::Background, crate::overlay::area_id(p.id));
+                order
+                    .iter()
+                    .position(|l| *l == id)
+                    .expect("shown overlay has an area")
+            })
+            .collect();
+        assert!(!callouts.is_empty(), "the minimal house shows overlays");
+        assert!(callouts.iter().all(|c| *c > at), "{at} vs {callouts:?}");
     }
 
     /// P8.2.4: lamps are marked with a dot; the selected one gets the accent ring.

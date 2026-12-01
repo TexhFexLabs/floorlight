@@ -557,25 +557,39 @@ pub fn area_id(id: OverlayId) -> egui::Id {
     egui::Id::unique(("overlay", id.0))
 }
 
+/// The egui id of the overlay underlay: lamp markers, callout leaders and anchor dots.
+/// An area created before every callout, never interactive, so it stays under them
+/// (preview 5: a plain painter layer is drawn after all areas and covered callout text).
+pub fn underlay_id() -> egui::Id {
+    egui::Id::unique("overlay-underlay")
+}
+
+/// The painter of the overlay underlay (see [`underlay_id`]).
+pub fn underlay_painter(ctx: &egui::Context) -> egui::Painter {
+    ctx.layer_painter(egui::LayerId::new(egui::Order::Background, underlay_id()))
+}
+
 /// Paints the shown overlays behind every panel and dialog (`Order::Background`).
 pub fn draw_overlays(ctx: &egui::Context, set: &OverlaySet, octx: &mut OverlayCtx<'_>) {
-    if !set.lamps_shown.is_empty() {
-        let painter = ctx
-            .layer_painter(egui::LayerId::new(
-                egui::Order::Background,
-                egui::Id::unique("lamp-markers"),
-            ))
-            .with_clip_rect(octx.clip);
-        let t = crate::ds::tokens(ctx);
-        lamps::paint(
-            &painter,
-            &set.lamps,
-            &set.lamps_shown,
-            octx.replica,
-            octx.selected,
-            &t,
-        );
-    }
+    let clip = octx.clip;
+    egui::Area::new(underlay_id())
+        .order(egui::Order::Background)
+        .fixed_pos(clip.min)
+        .interactable(false)
+        .fade_in(false)
+        .show(ctx, |ui| {
+            if !set.lamps_shown.is_empty() {
+                let t = crate::ds::tokens(ctx);
+                lamps::paint(
+                    &ui.painter().with_clip_rect(clip),
+                    &set.lamps,
+                    &set.lamps_shown,
+                    octx.replica,
+                    octx.selected,
+                    &t,
+                );
+            }
+        });
     for p in set.shown() {
         let w = set.widget(p.id);
         octx.id = p.id;

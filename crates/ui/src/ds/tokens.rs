@@ -90,7 +90,7 @@ pub struct Tokens {
     pub line2: Color32,
     /// Glass without blur: panel at 88 % / 90 %.
     pub glass: Color32,
-    /// Glass over the blurred backdrop: panel at 55 %.
+    /// Glass over the blurred backdrop: panel at 55 % (dark) / 72 % (light).
     pub glass_blur: Color32,
     /// Shadow colour: black at 55 % / 12 %.
     pub shade: Color32,
@@ -131,7 +131,8 @@ impl Tokens {
             line: alpha(text, if d { 0.07 } else { 0.08 }),
             line2: alpha(text, if d { 0.13 } else { 0.15 }),
             glass: alpha(panel, if d { 0.88 } else { 0.90 }),
-            glass_blur: alpha(panel, 0.55),
+            // light themes tint more: dark shapes behind light glass read as smears (preview 5)
+            glass_blur: alpha(panel, if d { 0.55 } else { 0.72 }),
             shade: alpha(Color32::BLACK, if d { 0.55 } else { 0.12 }),
             glow: c(p.glow),
             space: [4.0, 8.0, 12.0, 16.0, 20.0, 24.0, 28.0],
@@ -271,6 +272,16 @@ mod tests {
             need("on_accent on accent", t.on_accent, t.accent, 4.5);
         }
         assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    #[test]
+    fn light_glass_tints_more_than_dark() {
+        let a = |c: Color32| f32::from(c.a()) / 255.0;
+        for p in &builtin_palettes() {
+            let t = Tokens::from_palette(p, Density::Mouse, MotionMode::Subtle);
+            let want = if t.dark { 0.55 } else { 0.72 };
+            assert!((a(t.glass_blur) - want).abs() < 0.01, "{}", p.name);
+        }
     }
 
     #[test]

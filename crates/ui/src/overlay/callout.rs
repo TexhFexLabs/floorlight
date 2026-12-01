@@ -102,14 +102,16 @@ pub fn show(
     let radius = if card { t.radius.section } else { h * 0.5 };
 
     let painter = ui.painter().clone();
-    // leader and anchor dot under the pill
+    // leader and anchor dot in the underlay, under every callout pill (preview 5)
+    let mut under = super::underlay_painter(ui.ctx()).with_clip_rect(ui.clip_rect());
+    under.set_opacity(ui.opacity());
     let foot = anchor - vec2(0.0, 3.0);
-    painter.line_segment(
+    under.line_segment(
         [foot, pos2(anchor.x, rect.max.y)],
         Stroke::new(1.0, t.line2),
     );
-    painter.circle_filled(anchor, 6.0, t.bg);
-    painter.circle_filled(anchor, 3.0, c.tone);
+    under.circle_filled(anchor, 6.0, t.bg);
+    under.circle_filled(anchor, 3.0, c.tone);
 
     crate::ds::surfaces::paint_glass(ui, rect, radius, false);
     let body = ui.interact(rect, egui::Id::unique(salt), Sense::click());

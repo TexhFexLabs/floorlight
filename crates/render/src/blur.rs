@@ -8,9 +8,16 @@
 use crate::gpu::GpuContext;
 use crate::mem::{TrackedBuffer, TrackedTexture};
 
-/// Filter radius offset in source texels (tuned to match the mockups' ~16–24 px CSS blur).
+/// Filter radius offset in source texels at 1× (tuned to match the mockups' ~16–24 px CSS
+/// blur).
 const DOWN_OFFSET: f32 = 1.5;
 const UP_OFFSET: f32 = 1.5;
+
+/// The filter offset at a display scale: the mockups' blur radius is in points, so a 2×
+/// screen needs twice the texel offset (preview 5: Retina and the kiosk looked too sharp).
+pub fn spread(pixels_per_point: f32) -> f32 {
+    DOWN_OFFSET * pixels_per_point.clamp(1.0, 2.0)
+}
 
 /// Computes the (half, quarter, eighth) pyramid sizes for a scene texture of `src_size`,
 /// clamped to `1..=max_dim` (ADR 0035).
@@ -26,10 +33,10 @@ pub fn pyramid_sizes(src_size: (u32, u32), max_dim: u32) -> [(u32, u32); 3] {
 /// At most this many separate glass regions; more are merged into the last one.
 pub const MAX_REGIONS: usize = 16;
 
-/// How far the four passes reach, in scene pixels: the ⅛ level's upsample taps are 2 × 1.5
-/// eighth texels away (24 px), the downsamples add 1.5 + 3 + 6 px; 48 px covers it with
-/// bilinear slack.
-pub const REACH_PX: f32 = 48.0;
+/// How far the four passes reach, in scene pixels, at the largest spread (2×): the ⅛
+/// level's upsample taps are 2 × 3 eighth texels away (48 px), the downsamples add
+/// 3 + 6 + 12 px; 96 px covers it with bilinear slack.
+pub const REACH_PX: f32 = 96.0;
 
 /// The glass regions the blur must cover this frame, in window pixels (`[min_x, min_y,
 /// max_x, max_y]`). Fixed capacity: no allocation per frame.
@@ -107,8 +114,22 @@ struct BlurLevel {
 }
 
 struct PassStep {
-    _params: TrackedBuffer,
+    params: TrackedBuffer,
     bind_group: wgpu::BindGroup,
+    src_size: (u32, u32),
+}
+
+impl PassStep {
+    fn write(&self, gpu: &GpuContext, offset: f32) {
+        let p = [
+            1.0 / self.src_size.0.max(1) as f32,
+            1.0 / self.src_size.1.max(1) as f32,
+            offset,
+            0.0f32,
+        ];
+        gpu.queue
+            .write_buffer(&self.params.buffer, 0, bytemuck::bytes_of(&p));
+    }
 }
 
 /// Dual-Kawase blur pyramid (`½ → ¼ → ⅛ → ¼`) over a cached scene texture.
@@ -127,6 +148,8 @@ pub struct BlurChain {
     down_quarter: PassStep,
     up_eighth: PassStep,
     runs: u64,
+    /// The filter offset in source texels ([`spread`]).
+    spread: f32,
 }
 
 fn make_level(
@@ -184,7 +207,7 @@ fn make_step(
     let buf = TrackedBuffer::with_data(
         &gpu.device,
         label,
-        wgpu::BufferUsages::UNIFORM,
+        wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         bytemuck::bytes_of(&params),
         &gpu.mem,
     );
@@ -207,8 +230,9 @@ fn make_step(
         ],
     });
     PassStep {
-        _params: buf,
+        params: buf,
         bind_group,
+        src_size,
     }
 }
 
@@ -366,6 +390,29 @@ impl BlurChain {
             down_quarter,
             up_eighth,
             runs: 0,
+            spread: DOWN_OFFSET,
+        }
+    }
+
+    /// Sets the filter offset for a display scale (see [`spread`]); `true` when it changed.
+    pub fn set_scale(&mut self, gpu: &GpuContext, pixels_per_point: f32) -> bool {
+        let o = spread(pixels_per_point);
+        if o == self.spread {
+            return false;
+        }
+        self.spread = o;
+        self.write_params(gpu);
+        true
+    }
+
+    fn write_params(&self, gpu: &GpuContext) {
+        for st in [
+            &self.down_src,
+            &self.down_half,
+            &self.down_quarter,
+            &self.up_eighth,
+        ] {
+            st.write(gpu, self.spread);
         }
     }
 
@@ -448,6 +495,7 @@ impl BlurChain {
             self.down_quarter,
             self.up_eighth,
         ) = Self::build_levels(gpu, self.format, &self.bgl, &self.sampler, src_size, src);
+        self.write_params(gpu);
     }
 
     /// Records the 4-pass dual-Kawase blur (`src → ½ → ¼ → ⅛ → ¼`) inside `regions`
@@ -541,13 +589,21 @@ mod tests {
     }
 
     #[test]
+    fn spread_follows_the_display_scale() {
+        assert_eq!(spread(1.0), 1.5);
+        assert_eq!(spread(2.0), 3.0);
+        assert_eq!(spread(0.5), 1.5, "never below the 1× radius");
+        assert_eq!(spread(3.0), 3.0, "capped at 2×");
+    }
+
+    #[test]
     fn scissor_scales_grows_and_clamps() {
         // a 100 px square at (200, 100) in a 1920×1080 scene, at the half level
         let s = level_scissor([200.0, 100.0, 300.0, 200.0], (1920, 1080), (960, 540));
-        assert_eq!(s, Some((76, 26, 98, 98)));
+        assert_eq!(s, Some((52, 2, 146, 146)));
         // at the edge: clamped
         let s = level_scissor([0.0, 0.0, 10.0, 10.0], (1920, 1080), (240, 135));
-        assert_eq!(s, Some((0, 0, 8, 8)));
+        assert_eq!(s, Some((0, 0, 14, 14)));
         // outside the target: nothing
         assert_eq!(
             level_scissor([3000.0, 0.0, 3100.0, 10.0], (1920, 1080), (960, 540)),
