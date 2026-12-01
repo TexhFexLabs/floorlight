@@ -58,3 +58,50 @@ Measured on the owner's MacBook Pro (Metal, Apple M4 Pro), 2026-12-01, `cargo xt
 | `orbit-ultra` | 2880×1800 (1440×900 @2×) | 3600×2250 (×1.25) | 1.88 | 1.88 | 309 | 16.7, report-only |
 
 Ultra costs about 3× High on this GPU and stays far inside its budget, so no part (SSAO, 16-tap PCF, AA edges) needs switching off. The GPU memory grows by the supersampled MSAA targets, the readable depth and the two half-size AO textures. Ultra is not offered on the web client or a kiosk, and Auto never picks it, so no ZimaBoard or Pi budget is affected.
+
+## Additions WP8.9–WP8.13 (P8.14.2)
+
+Measured on `wp/8-redesign` at `2191fa5`, 2026-12-01: `Bench (ZimaBoard)` run [46758046773](https://github.com/TexhFexLabs/floorlight/actions/runs/46758046773) (quality Auto, every scenario, both houses), Mac `cargo xtask bench --venue mac` from the same commit, `cargo xtask web-build` + `web-size-check`. The bench workflow now samples the GPU clock (`gt_act_freq_mhz`) while each scenario runs. **No budget was loosened.**
+
+| Budget | Limit | ZimaBoard, `bench.ron` | ZimaBoard, demo house | Mac M4 Pro (report-only) |
+|---|---|---|---|---|
+| Orbit frame p95 @ 1080p | ≤ 16.7 ms | 14.12 ms ✓ | 12.12 ms ✓ | 0.62 / 0.38 ms |
+| Orbit, all lamps lit | ≤ 16.7 ms | 14.38 ms ✓ | 12.38 ms ✓ | – |
+| Tap → visible, p95 | ≤ 20 ms | 13.88 ms ✓ | 14.38 ms ✓ | – |
+| HA change → visible, p95 | ≤ 20 ms | 14.38 ms ✓ | 14.12 ms ✓ | – |
+| UI-only frame (`ui-anim`) p95 | ≤ 8.3 ms | **9.12 ms ✗** | **9.38 ms ✗** | 0.38 ms |
+| Idle CPU, 60 s | < 2 %, 0 frames | 1.02 %, 0 ✓ | 0.90 %, 0 ✓ | – |
+| Live traffic | ≤ 5 % CPU, ≤ 1 frame/s | 2.52 %, 1.0/s ✓ | 2.00 % ✓ (the demo house binds no live sensor) | – |
+| RAM (RSS) | ≤ 250 MB | 88–96 MB ✓ | 86–92 MB ✓ | 33–40 MB |
+| Start → first frame | ≤ 2 s | ✓ (0.4 s run) | 0.29 s ✓ | – |
+| Binary, release | ≤ 40 MB | 24.6 MiB ✓ (Linux x86_64) | – | 17.9 MiB (arm64) |
+| Web first load, gzip | ≤ 5 MB | 2.90 MiB ✓ (8.22 MiB raw) | – | – |
+| `orbit-ultra` (Mac, 2880×1800) | 16.7 ms, report-only | – | – | 2.12 ms, 309 MiB GPU |
+
+### Why `ui-anim` still misses: the GPU clock, not the code
+
+Experiments on the board (`FLOORLIGHT_BENCH_TWEAK`, p50 / p95 in ms, runs [46746503064](https://github.com/TexhFexLabs/floorlight/actions/runs/46746503064), [46750733922](https://github.com/TexhFexLabs/floorlight/actions/runs/46750733922), [46754186689](https://github.com/TexhFexLabs/floorlight/actions/runs/46754186689)):
+
+| Variant | p50 | p95 |
+|---|---|---|
+| as built | 8.4–8.6 | 12.4–12.6 |
+| no blit (`noblit`) | 3.9 | 9.6 |
+| no egui (`noegui`) | 7.9 | 9.4 |
+| neither | 2.9 | 4.1 |
+| no detail panel (`nopanel`) | 7.6 | 9.4 |
+| texture copy instead of the blit | 8.4 | 12.1 |
+| the blit twice | 9.1 | 12.6 |
+
+- A second full-screen blit costs only +0.5 ms, and a plain texture copy costs as much as the shader blit. The blit itself is cheap; what is expensive is the first full-screen GPU work of a frame.
+- The GPU clock explains it: the HD Graphics 500 runs from 100 to 700 MHz. While `orbit` runs, it sits at 650–700 MHz. During `ui-anim` the i915 governor keeps it at **150–450 MHz (p50 250)**, because the GPU idles for most of every UI frame. At a third of the clock, the ≈ 1.5 ms of real GPU work (blit + egui) takes ≈ 4.5 ms.
+- The run-to-run spread (p95 9.1 to 12.9 ms with the same code) follows the same clock behaviour.
+- Nothing in the frame is left to cut. A swapchain image has to be fully written on every frame, so the blit stays, and egui adds 0.5–1 ms.
+- Seen by the user, a UI-only frame of 9–13 ms still fits a 60 Hz frame (16.7 ms) with room to spare. No frame is dropped, and the hover and panel animations run at full rate.
+
+### Options (for the owner)
+
+| Option | What | Recommendation | Effort |
+|---|---|---|---|
+| A | Keep 8.3 ms as the goal on GPUs that hold their clock (the Mac: 0.38 ms). On low-power Intel iGPUs, judge UI-only frames by "no dropped frame at 60 Hz" (p95 ≤ 16.7 ms). Record it in a new ADR that supersedes the `ui-anim` line of ADR 0042 | E 8/10 | A 2/10 |
+| B | The kiosk package raises the GPU's minimum clock on Intel (a udev rule writing `gt_min_freq_mhz`, about 350 MHz). Likely ≈ 5 ms, but it costs idle power and touches the system; it cannot be measured without root on the board | E 4/10 | A 3/10 |
+| C | Keep searching for GPU work to cut. Measured above: nothing big is left | E 2/10 | A 8/10 |

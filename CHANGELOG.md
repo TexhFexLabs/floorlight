@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Performance of the additions measured on the ZimaBoard and the Mac (`docs/perf/redesign.md`);
+  the bench workflow samples the GPU clock and runs any list of houses, and the bench has
+  the `noblit`, `noegui` and `nopanel` knobs (P8.14.2).
 - Quick access pill: it ends after the last chip that fits whole instead of cutting one at
   its edge; the others scroll in.
 - Docs: the add-on and pairing entries in the guides, the shape kit and add-on mode in
