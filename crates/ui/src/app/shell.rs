@@ -112,8 +112,8 @@ pub struct UiState {
     pub info_card_rect: Option<egui::Rect>,
     /// Where the detail panel was drawn last frame (P8.4.1).
     pub panel_rect: Option<egui::Rect>,
-    /// The camera's lens shift for the stage beside the docked panel (design §5.2).
-    pub stage_shift: f32,
+    /// How the camera maps its view into the free stage (design §5.2, preview 6).
+    pub stage: [f32; 3],
     /// The panel's next button last frame (tests).
     pub panel_next_rect: Option<egui::Rect>,
     /// "Disconnected" hint at this logical position, until this time (ms).
@@ -258,7 +258,7 @@ impl UiState {
             info_card: None,
             info_card_rect: None,
             panel_rect: None,
-            stage_shift: 0.0,
+            stage: [0.0, 0.0, 1.0],
             panel_next_rect: None,
             blocked_hint: None,
             confirm: None,
@@ -1161,7 +1161,7 @@ impl Shell {
         let sun = self.state.take_sun();
         self.changes.clear();
         // the stage beside the docked panel, from the last UI pass (design §5.2)
-        self.state.camera.set_shift_target(self.ui.stage_shift);
+        self.state.camera.set_stage_target(self.ui.stage);
         let mut needs = self.state.frame(now_ms, dt_ms, &mut self.changes);
         self.slot_changes.clear();
         // the editor's plan view shows every wall at full height
@@ -3002,15 +3002,26 @@ fn overlay_clip(screen: egui::Rect, panel: Option<egui::Rect>) -> egui::Rect {
     clip
 }
 
-/// The camera's horizontal lens shift (NDC) that centres the model in the stage right of a
-/// docked detail panel (design §5.2); 0 for a bottom sheet (same rule as
-/// [`overlay_clip`]) or without a panel.
-fn stage_shift(screen: egui::Rect, panel: Option<egui::Rect>) -> f32 {
+/// How the camera maps its view into the free stage, `[x, y, scale]` in NDC (see
+/// `OrbitCamera::set_stage_target`). A docked side panel shifts the model into the stage
+/// right of it (design §5.2; a bottom sheet keeps it centred, same rule as
+/// [`overlay_clip`]). On a short screen `short` is the stage between the title block and
+/// the bottom chrome, and the view is scaled into it (preview 6, kiosk 800×480).
+fn stage_map(screen: egui::Rect, panel: Option<egui::Rect>, short: Option<egui::Rect>) -> [f32; 3] {
+    let (w, h) = (screen.width(), screen.height());
+    if w <= 0.0 || h <= 0.0 {
+        return [0.0, 0.0, 1.0];
+    }
+    if let Some(st) = short.filter(|r| r.width() > 0.0 && r.height() > 0.0) {
+        let k = (st.height() / h).min(st.width() / w).min(1.0);
+        let c = st.center() - screen.min.to_vec2();
+        return [c.x / w * 2.0 - 1.0, 1.0 - c.y / h * 2.0, k];
+    }
     match panel {
-        Some(r) if r.width() <= screen.width() * 0.6 && screen.width() > 0.0 => {
-            ((r.max.x - screen.min.x) / screen.width()).clamp(0.0, 0.8)
+        Some(r) if r.width() <= w * 0.6 => {
+            [((r.max.x - screen.min.x) / w).clamp(0.0, 0.8), 0.0, 1.0]
         }
-        _ => 0.0,
+        _ => [0.0, 0.0, 1.0],
     }
 }
 
@@ -3814,13 +3825,30 @@ fn build_ui(
             }
         }
         // the model centres in the stage beside the docked panel (design §5.2)
-        let shift = if ui.page == Page::Scene3d {
-            stage_shift(root.ctx().content_rect(), ui.panel_rect)
+        let screen = root.ctx().content_rect();
+        let stage_mapping = if ui.page == Page::Scene3d {
+            // short screens: between the title block and the bottom pills (preview 6)
+            let short = (!crate::scene_chrome::shows_display_title(screen.size())).then(|| {
+                let top = ui
+                    .scene_chrome
+                    .title_rect
+                    .map_or(screen.min.y + 120.0, |r| r.max.y + 8.0);
+                let left = ui.rail_rect.map_or(screen.min.x, |r| r.max.x);
+                egui::Rect::from_min_max(
+                    egui::pos2(left, top),
+                    egui::pos2(screen.max.x, screen.max.y - 72.0),
+                )
+            });
+            stage_map(screen, ui.panel_rect, short)
         } else {
-            0.0
+            [0.0, 0.0, 1.0]
         };
-        ui.stage_shift = shift;
-        if (shift - app.camera.shift_target()).abs() > 1e-4 {
+        ui.stage = stage_mapping;
+        if stage_mapping
+            .iter()
+            .zip(app.camera.stage_target())
+            .any(|(a, b)| (a - b).abs() > 1e-4)
+        {
             root.ctx().request_repaint();
         }
         // the floating info card, left of the tool column (P8.4.4)
@@ -4767,11 +4795,20 @@ mod tests {
     #[test]
     fn stage_shift_centres_the_model_beside_a_docked_panel() {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 900.0));
-        assert_eq!(stage_shift(screen, None), 0.0);
+        assert_eq!(stage_map(screen, None, None), [0.0, 0.0, 1.0]);
         let side = egui::Rect::from_min_max(egui::pos2(84.0, 196.0), egui::pos2(414.0, 880.0));
-        assert!((stage_shift(screen, Some(side)) - 414.0 / 1440.0).abs() < 1e-6);
+        let [x, y, k] = stage_map(screen, Some(side), None);
+        assert!((x - 414.0 / 1440.0).abs() < 1e-6 && y == 0.0 && k == 1.0);
         let sheet = egui::Rect::from_min_max(egui::pos2(0.0, 500.0), egui::pos2(1440.0, 900.0));
-        assert_eq!(stage_shift(screen, Some(sheet)), 0.0);
+        assert_eq!(stage_map(screen, Some(sheet), None), [0.0, 0.0, 1.0]);
+
+        // preview 6: a kiosk at 800×480 fits the model between the title and the pills
+        let kiosk = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 480.0));
+        let stage = egui::Rect::from_min_max(egui::pos2(56.0, 140.0), egui::pos2(800.0, 420.0));
+        let [x, y, k] = stage_map(kiosk, None, Some(stage));
+        assert!((k - 280.0 / 480.0).abs() < 1e-5, "{k}");
+        assert!((x - (428.0 / 800.0 * 2.0 - 1.0)).abs() < 1e-5, "{x}");
+        assert!((y - (1.0 - 280.0 / 480.0 * 2.0)).abs() < 1e-5, "{y}");
     }
 
     struct NoWake;

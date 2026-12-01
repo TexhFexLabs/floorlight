@@ -83,9 +83,10 @@ pub struct OrbitCamera {
     velocity: (f32, f32, Vec3),
     /// How long a flight takes; 0 cuts (motion Reduced).
     fly_ms: f32,
-    /// Horizontal lens shift in NDC: the stage beside a docked panel (design §5.2).
-    shift: f32,
-    shift_target: f32,
+    /// Maps the view into the free stage after projection: `[x shift, y shift, scale]` in
+    /// NDC (design §5.2: the stage beside a docked panel; preview 6: below a kiosk's title).
+    stage: [f32; 3],
+    stage_target: [f32; 3],
 }
 
 impl OrbitCamera {
@@ -111,8 +112,8 @@ impl OrbitCamera {
             pending: (0.0, 0.0, Vec3::ZERO),
             velocity: (0.0, 0.0, Vec3::ZERO),
             fly_ms: FLY_MS,
-            shift: 0.0,
-            shift_target: 0.0,
+            stage: Self::FULL_STAGE,
+            stage_target: Self::FULL_STAGE,
         };
         cam.distance = cam.fit_distance();
         cam
@@ -313,40 +314,63 @@ impl OrbitCamera {
         };
     }
 
-    /// Time constant of the stage shift's easing (it settles in about 6 τ).
+    /// Time constant of the stage easing (it settles in about 6 τ).
     const SHIFT_TAU_MS: f32 = 60.0;
+    /// The whole screen: no shift, scale 1.
+    pub const FULL_STAGE: [f32; 3] = [0.0, 0.0, 1.0];
 
     /// Shifts the projection horizontally by `ndc` (0 = centred; `p / width` centres the
-    /// model in the stage right of a docked panel `p` px wide). It eases there in
-    /// [`Self::update`], or cuts with reduced motion. Returns whether the target changed.
+    /// model in the stage right of a docked panel `p` px wide). Same as
+    /// [`Self::set_stage_target`] with no vertical shift and scale 1.
     pub fn set_shift_target(&mut self, ndc: f32) -> bool {
-        let ndc = ndc.clamp(-1.0, 1.0);
-        if (ndc - self.shift_target).abs() < 1e-4 {
+        self.set_stage_target([ndc, 0.0, 1.0])
+    }
+
+    /// Maps the projected view into a stage: NDC' = scale · NDC + (x, y). It eases there in
+    /// [`Self::update`], or cuts with reduced motion. Returns whether the target changed.
+    pub fn set_stage_target(&mut self, stage: [f32; 3]) -> bool {
+        let stage = [
+            stage[0].clamp(-1.0, 1.0),
+            stage[1].clamp(-1.0, 1.0),
+            stage[2].clamp(0.25, 1.0),
+        ];
+        if stage
+            .iter()
+            .zip(&self.stage_target)
+            .all(|(a, b)| (a - b).abs() < 1e-4)
+        {
             return false;
         }
-        self.shift_target = ndc;
+        self.stage_target = stage;
         true
     }
 
-    /// Where the lens shift eases to.
-    pub fn shift_target(&self) -> f32 {
-        self.shift_target
+    /// Where the stage mapping eases to.
+    pub fn stage_target(&self) -> [f32; 3] {
+        self.stage_target
     }
 
     /// The current horizontal lens shift in NDC.
     pub fn shift(&self) -> f32 {
-        self.shift
+        self.stage[0]
     }
 
     fn update_shift(&mut self, dt: f32) -> bool {
-        let d = self.shift_target - self.shift;
-        if d == 0.0 {
+        if self.stage == self.stage_target {
             return false;
         }
-        if self.fly_ms <= 0.0 || d.abs() < 1e-3 {
-            self.shift = self.shift_target;
+        let close = self
+            .stage
+            .iter()
+            .zip(&self.stage_target)
+            .all(|(a, b)| (a - b).abs() < 1e-3);
+        if self.fly_ms <= 0.0 || close {
+            self.stage = self.stage_target;
         } else {
-            self.shift += d * (1.0 - (-dt / Self::SHIFT_TAU_MS).exp());
+            let k = 1.0 - (-dt / Self::SHIFT_TAU_MS).exp();
+            for (v, t) in self.stage.iter_mut().zip(self.stage_target) {
+                *v += (t - *v) * k;
+            }
         }
         true
     }
@@ -419,7 +443,7 @@ impl OrbitCamera {
     }
 
     pub fn is_moving(&self) -> bool {
-        self.motion != Motion::Idle || self.shift != self.shift_target
+        self.motion != Motion::Idle || self.stage != self.stage_target
     }
 
     fn near_far(&self) -> (f32, f32) {
@@ -440,10 +464,13 @@ impl OrbitCamera {
             near,
             far,
         );
-        if self.shift == 0.0 {
+        if self.stage == Self::FULL_STAGE {
             vp
         } else {
-            Mat4::from_translation(Vec3::new(self.shift, 0.0, 0.0)) * vp
+            let [x, y, k] = self.stage;
+            Mat4::from_translation(Vec3::new(x, y, 0.0))
+                * Mat4::from_scale(Vec3::new(k, k, 1.0))
+                * vp
         }
     }
 
@@ -769,6 +796,16 @@ mod tests {
         assert!(!c.is_moving());
         let clip = c.view_proj(VP) * c.target.extend(1.0);
         assert!((clip.x / clip.w).abs() < 1e-3);
+
+        // a smaller stage below the title: the target moves down and the view shrinks
+        assert!(c.set_stage_target([0.1, -0.2, 0.7]));
+        c.update(16.0);
+        let clip = c.view_proj(VP) * c.target.extend(1.0);
+        assert!((clip.x / clip.w - 0.1).abs() < 1e-3);
+        assert!((clip.y / clip.w + 0.2).abs() < 1e-3);
+        let px = Vec2::new(VP.x * 0.55, VP.y * 0.6);
+        let r = c.ray(px, VP);
+        assert!(r.dir.dot((c.target - r.origin).normalize()) > 0.9999);
     }
 
     #[test]

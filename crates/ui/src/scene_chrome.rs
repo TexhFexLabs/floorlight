@@ -160,6 +160,13 @@ fn toggle(open: &mut ToolPopover, want: ToolPopover) {
     };
 }
 
+/// Whether the title block shows the house name as display text. Short screens (a kiosk
+/// at 800×480) leave it out: the name is in the header's breadcrumb, and the big text sat
+/// over the model (preview 6).
+pub fn shows_display_title(screen: egui::Vec2) -> bool {
+    screen.y >= 600.0
+}
+
 /// Draws the complete 3D view chrome inside `ctx.free` (title block, tool column, its
 /// popovers, the floor stack and status text).
 pub fn show(
@@ -214,8 +221,10 @@ pub fn show(
             } else {
                 ctx.house.name.as_str()
             };
-            ui.label(text::display(name, &t, bp != Breakpoint::Desktop));
-            ui.add_space(4.0);
+            if shows_display_title(egui_ctx.content_rect().size()) {
+                ui.label(text::display(name, &t, bp != Breakpoint::Desktop));
+                ui.add_space(4.0);
+            }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let live = ctx.connection == ConnectionState::Connected;
@@ -588,4 +597,16 @@ pub fn show(
     }
 
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_screens_leave_out_the_display_title() {
+        assert!(shows_display_title(egui::vec2(1440.0, 900.0)));
+        assert!(shows_display_title(egui::vec2(820.0, 1180.0)));
+        assert!(!shows_display_title(egui::vec2(800.0, 480.0)));
+    }
 }
