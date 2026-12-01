@@ -560,7 +560,7 @@ impl Editor {
         let Some(f) = house.floors.get(self.floor) else {
             return;
         };
-        let tk = crate::style::tokens(painter.ctx());
+        let tk = crate::ds::tokens(painter.ctx());
         let fov_fill = tk.info.gamma_multiply(0.12);
         for o in &f.objects {
             let Some(fov) = o.fov else {

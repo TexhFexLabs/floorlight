@@ -148,7 +148,7 @@ impl Gallery {
         let p = &self.palettes[self.theme];
         let t = Tokens::from_palette(p, self.density, self.motion);
         if super::tokens(ctx) != t {
-            crate::style::apply(ctx, &t, crate::app::theme::visuals(p));
+            crate::ds::apply(ctx, &t, crate::app::theme::visuals(p));
         }
     }
 
@@ -217,22 +217,22 @@ impl Gallery {
         for enabled in [true, false] {
             ui.add_enabled_ui(enabled, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    Button::new("Speichern").kind(ButtonKind::Primary).show(ui);
-                    Button::new("Verwerfen").show(ui);
-                    Button::new("Ghost").kind(ButtonKind::Ghost).show(ui);
-                    Button::new("Entfernen")
+                    Button::new("Speichern").kind(ButtonKind::Primary).show(ui); // i18n-ok: a gallery sample label
+                    Button::new("Verwerfen").show(ui); // i18n-ok: a gallery sample label
+                    Button::new("Ghost").kind(ButtonKind::Ghost).show(ui); // i18n-ok: a gallery sample label
+                    Button::new("Entfernen") // i18n-ok: a gallery sample label
                         .kind(ButtonKind::Danger)
                         .icon(Icon::Trash2)
                         .show(ui);
-                    Button::new("Klein")
+                    Button::new("Klein") // i18n-ok: a gallery sample label
                         .size(ButtonSize::S)
                         .icon(Icon::Plus)
                         .show(ui);
-                    Button::new("Groß")
+                    Button::new("Groß") // i18n-ok: a gallery sample label
                         .size(ButtonSize::L)
                         .icon(Icon::Download)
                         .show(ui);
-                    Button::new("Ausgewählt").selected(true).show(ui);
+                    Button::new("Ausgewählt").selected(true).show(ui); // i18n-ok: a gallery sample label
                     IconButton::new(Icon::X).tooltip("Schließen").show(ui);
                     IconButton::new(Icon::Compass)
                         .glass()
@@ -637,7 +637,7 @@ mod tests {
         for theme in 0..6 {
             for size in [vec2(1440.0, 900.0), vec2(390.0, 844.0)] {
                 let ctx = egui::Context::default();
-                crate::style::apply(&ctx, &Tokens::fallback(), egui::Visuals::dark());
+                crate::ds::apply(&ctx, &Tokens::fallback(), egui::Visuals::dark());
                 let mut g = Gallery::default();
                 g.set_theme(theme);
                 for _ in 0..2 {

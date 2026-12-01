@@ -11,14 +11,23 @@ glow, and the live sun shines through your real windows.
 
 It is a native Rust application (wgpu + winit + egui) built to run smoothly on a Raspberry Pi wall display.
 One device can act as a **hub** that other devices – including browsers via a WebAssembly client – connect to.
-The look is a clean, flat **blueprint style**, not photorealism. Nothing is tailored to a specific home:
-everything house-specific lives in configuration and house files.
+The look is calm and flat, not photorealistic: six themes (Obsidian, Papier, Graphit Lime, Terminal, Ember,
+Blueprint Nacht), glass panels and one design system on the Mac, Linux and the web. Nothing is tailored to a
+specific home: everything house-specific lives in configuration and house files.
+
+| 3D view | Dashboard |
+|---|---|
+| ![The 3D view with the detail panel](docs/img/3d.png) | ![The dashboard page](docs/img/dashboard.png) |
+| **List** | **Settings** |
+| ![The list page](docs/img/list.png) | ![The settings page](docs/img/settings.png) |
+
+Screenshots from `floorlight --demo` (a built-in demo house with simulated devices).
 
 ## Status
 
 | Area | State |
 |---|---|
-| Code | V1 features complete (phases 1–6); phase 7 extras next, then the 1.0.0 release |
+| Code | V1 features and extras complete (phases 1–7); the UI redesign (phase 8) is in progress, then the 1.0.0 release |
 | Specification | [docs/SPEC.md](docs/SPEC.md) |
 | Decisions (ADRs) | [docs/decisions/](docs/decisions/README.md) |
 | Plan and progress | [docs/plan/README.md](docs/plan/README.md) |

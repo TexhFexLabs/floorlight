@@ -268,9 +268,9 @@ mod tests {
 
     fn ctx(mode: MotionMode) -> egui::Context {
         let ctx = egui::Context::default();
-        let mut t = crate::style::Tokens::fallback();
+        let mut t = crate::ds::Tokens::fallback();
         t.motion = mode;
-        crate::style::apply(&ctx, &t, egui::Visuals::dark());
+        crate::ds::apply(&ctx, &t, egui::Visuals::dark());
         ctx
     }
 

@@ -195,7 +195,7 @@ pub fn draw_detail_chart(
     let height = 220.0;
     let (full, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let painter = ui.painter_at(full);
-    let tk = crate::style::tokens(ui.ctx());
+    let tk = crate::ds::tokens(ui.ctx());
     painter.rect_filled(full, tk.radius.button, tk.card);
     let pad_l = 48.0;
     let pad_r = 12.0;

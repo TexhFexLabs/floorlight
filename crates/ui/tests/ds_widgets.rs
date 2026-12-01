@@ -16,9 +16,9 @@ struct Rig {
 impl Rig {
     fn new(density: Density) -> Self {
         let ctx = egui::Context::default();
-        let mut t = floorlight_ui::style::Tokens::fallback();
+        let mut t = floorlight_ui::ds::Tokens::fallback();
         t.density = density;
-        floorlight_ui::style::apply(&ctx, &t, egui::Visuals::dark());
+        floorlight_ui::ds::apply(&ctx, &t, egui::Visuals::dark());
         Self {
             ctx,
             t: 0.0,

@@ -25,7 +25,7 @@ Press **E** to open the editor (on a touch kiosk: the edit button, protected by 
 3. **Rooms** are found automatically from closed wall loops. Click a room to name it and bind its climate sensors (temperature, humidity, CO₂).
 4. **Doors and windows:** the door and window tools place an opening on a wall; set width, height, sill, hinge side and swing. Bind a contact sensor and the door swings in 3D.
 5. **Objects:** pick from the library (lamps, blocks, sensors, servers, media), place, move and rotate them.
-6. **Entities:** select an object and pick its Home Assistant entity. ☰ **Objects → Devices** lists every HA entity, unplaced ones first, to help you find what is still missing.
+6. **Entities:** select an object and pick its Home Assistant entity. The **List** page (tab **Devices**) lists every HA entity, unplaced ones first, to help you find what is still missing.
 
 Every save makes a backup first ([backups.md](backups.md)).
 

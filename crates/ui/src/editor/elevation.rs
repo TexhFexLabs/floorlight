@@ -132,7 +132,7 @@ impl Editor {
         };
         let mut open = true;
         let mut commit: Option<(OpeningId, OpeningPatch)> = None;
-        let tokens = crate::style::tokens(ctx);
+        let tokens = crate::ds::tokens(ctx);
         let title = i18n.t("elevation-title");
         crate::ds::surfaces::Dialog::new("wall-view", &title)
             .width(640.0)

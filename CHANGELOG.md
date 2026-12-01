@@ -227,6 +227,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   text on its pill and the accent's label in all six themes; `dim` and `faint` are now
   nudged to their contrast minimum on cards and surfaces too (four themes had `faint` at
   2.8–2.9:1 on cards) (P8.8.4).
+- Strings, docs, screenshots: `style.rs` is gone (`ds::apply`, `ds::tokens`,
+  `ds::set_motion`, `ds::set_density`); count messages use plural selectors ("vor 1 Tag",
+  "1 entity") and `cargo xtask i18n-check` is clean; the guides name the new places
+  (rail, List page); the README shows four screenshots from `--demo`; the architecture
+  doc gains a design-system section; a long hint on the power card wraps left of the
+  switch instead of running under it (P8.8.5).
 
 ### Added
 

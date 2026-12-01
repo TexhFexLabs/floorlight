@@ -30,12 +30,21 @@ panel-kind-lock = Lock
 panel-kind-media = Media
 panel-kind-trigger = Trigger
 panel-kind-generic = Sensor
-panel-position = { $kind } { $n } of { $total }
+panel-position = { $kind } { $pos } of { $total }
 panel-in-room = In the room · { $room }
 panel-changed-now = Changed just now
-panel-changed-min = Changed { $n } min ago
-panel-changed-h = Changed { $n } h ago
-panel-changed-d = Changed { $n } d ago
+panel-changed-min = { $n ->
+    [one] Changed 1 min ago
+   *[other] Changed { $n } min ago
+}
+panel-changed-h = { $n ->
+    [one] Changed 1 h ago
+   *[other] Changed { $n } h ago
+}
+panel-changed-d = { $n ->
+    [one] Changed 1 day ago
+   *[other] Changed { $n } days ago
+}
 panel-next = Next
 panel-prev = Previous
 panel-cap-dimmable = dimmable
@@ -139,8 +148,14 @@ search-home-view = Home view
 alerts-title = Notifications
 alerts-empty = No notifications
 alerts-hide = Hide on this device
-alert-open = { $name } open for { $n } min
-alert-unavailable = { $name } unavailable for { $n } min
+alert-open = { $n ->
+    [one] { $name } open for 1 min
+   *[other] { $name } open for { $n } min
+}
+alert-unavailable = { $n ->
+    [one] { $name } unavailable for 1 min
+   *[other] { $name } unavailable for { $n } min
+}
 alert-battery = { $name }: battery { $v } %
 alert-threshold = { $server }: { $name } { $value }
 alert-service-down = { $server }: { $name } down
@@ -155,7 +170,10 @@ chrome-alerts = { $all ->
     [one] , 1 warning
    *[other] , { $warn } warnings
 }
-overlay-open-for = Open for { $n } min
+overlay-open-for = { $n ->
+    [one] Open for 1 min
+   *[other] Open for { $n } min
+}
 station-title = Bind station
 station-bind = Bind station …
 station-device = Device
@@ -528,7 +546,10 @@ settings-ha-connected = Connected
 settings-ha-connecting = Connecting …
 settings-ha-auth-failed = Sign-in refused
 settings-ha-offline = Not connected
-settings-ha-info = HA { $version } · { $n } entities
+settings-ha-info = { $n ->
+    [one] HA { $version } · 1 entity
+   *[other] HA { $version } · { $n } entities
+}
 settings-save = Save
 settings-restart = Restart now
 settings-restart-needed = The new start role takes effect after a restart.

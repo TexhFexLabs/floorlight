@@ -227,7 +227,7 @@ impl DashboardPage {
             }
         }
 
-        let tk = crate::style::tokens(root.ctx());
+        let tk = crate::ds::tokens(root.ctx());
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(tk.bg).inner_margin(egui::Margin {
                 left: 28,

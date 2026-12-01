@@ -35,11 +35,14 @@ pub fn toggle_card(ui: &mut egui::Ui, title: &str, hint: Option<&str>, on: bool)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
+                // the text wraps left of the switch (40 px) and its gap
+                let text_w = (ui.available_width() - 40.0 - t.space[3]).max(40.0);
                 ui.vertical(|ui| {
+                    ui.set_max_width(text_w);
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.label(text::title(title, &t));
+                    ui.add(egui::Label::new(text::title(title, &t)).wrap());
                     if let Some(h) = hint {
-                        ui.label(text::small(h, &t).color(t.dim));
+                        ui.add(egui::Label::new(text::small(h, &t).color(t.dim)).wrap());
                     }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -96,4 +99,48 @@ pub fn action(ui: &mut egui::Ui, label: &str) -> egui::Response {
 pub fn gap(ui: &mut egui::Ui) {
     let t = crate::ds::tokens(ui.ctx());
     ui.add_space(t.space[3]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A long hint wraps left of the switch instead of running under it (seen in the
+    /// README screenshots, P8.8.5).
+    #[test]
+    fn toggle_card_hint_stays_left_of_the_switch() {
+        let ctx = egui::Context::default();
+        crate::ds::apply(&ctx, &crate::ds::Tokens::fallback(), egui::Visuals::dark());
+        let mut card = egui::Rect::NOTHING;
+        let mut out = egui::FullOutput::default();
+        for _ in 0..2 {
+            out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_width(294.0);
+                card = ui
+                    .scope(|ui| {
+                        toggle_card(
+                            ui,
+                            "Turn off",
+                            Some("Tapping the object in the model toggles it too"),
+                            true,
+                        )
+                    })
+                    .response
+                    .rect;
+            });
+            out.textures_delta.clear();
+        }
+        let switch_left = card.max.x - 14.0 - 40.0;
+        for s in &out.shapes {
+            if let egui::Shape::Text(t) = &s.shape {
+                let r = t.visual_bounding_rect();
+                assert!(
+                    r.max.x <= switch_left,
+                    "{:?} reaches {}",
+                    t.galley.text(),
+                    r.max.x
+                );
+            }
+        }
+    }
 }

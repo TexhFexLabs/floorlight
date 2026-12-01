@@ -135,6 +135,16 @@ fn changed_ago_uses_last_changed() {
         changed_ago(&de, three_min, now_ms).as_deref(),
         Some("Geändert vor 3 Min.")
     );
+    // plurals (P8.8.5)
+    let day = (now_ms as f64) / 1000.0 - 86_400.0 - 60.0;
+    assert_eq!(
+        changed_ago(&de, day, now_ms).as_deref(),
+        Some("Geändert vor 1 Tag")
+    );
+    assert_eq!(
+        changed_ago(&i, day, now_ms).as_deref(),
+        Some("Changed 1 day ago")
+    );
 }
 
 #[test]

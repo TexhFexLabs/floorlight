@@ -471,9 +471,9 @@ impl Shell {
     /// greets the core host at once.
     pub fn new(state: AppState, client: ClientEnd, scene: Scene, ui: UiState) -> Self {
         let egui_ctx = egui::Context::default();
-        crate::style::apply(
+        crate::ds::apply(
             &egui_ctx,
-            &crate::style::Tokens::fallback(),
+            &crate::ds::Tokens::fallback(),
             egui::Visuals::dark(),
         );
         let mut shell = Self {
@@ -1068,7 +1068,7 @@ impl Shell {
         let prefs = *self.prefs.get_or_insert_with(|| host.prefs());
         // the motion preference applies at once, in every frame path (P8.6.3)
         let motion = crate::ds::motion::effective(prefs.motion, prefs.quality);
-        crate::style::set_motion(&self.egui_ctx, motion);
+        crate::ds::set_motion(&self.egui_ctx, motion);
         // camera flights follow it too: 450 ms ease-in-out, a cut when Reduced (P8.8.3)
         self.state
             .camera
@@ -2568,9 +2568,9 @@ impl Shell {
         self.palette = Palette::from(theme);
         let cur = crate::ds::tokens(&self.egui_ctx);
         // design tokens from the palette (P6.6.1, P8.1.2)
-        crate::style::apply(
+        crate::ds::apply(
             &self.egui_ctx,
-            &crate::style::Tokens::from_palette(theme, cur.density, cur.motion),
+            &crate::ds::Tokens::from_palette(theme, cur.density, cur.motion),
             super::theme::visuals(theme),
         );
         let objects = self.bind_scene();
@@ -3123,7 +3123,7 @@ fn build_ui(
         }
         let bp = crate::ds::layout::Breakpoint::of(root.ctx().content_rect().size());
         let density = crate::ds::layout::Density::of(ui.kiosk, bp, ui.last_touch);
-        crate::style::set_density(root.ctx(), density);
+        crate::ds::set_density(root.ctx(), density);
         let tk = crate::ds::tokens(root.ctx());
         let admin = app.replica.role() == Some(floorlight_protocol::Role::Admin);
         let show_editor = admin && (!ui.kiosk || ui.touch_editor);
@@ -4352,7 +4352,7 @@ fn panel_info(
         let key = format!("panel-kind-{}", kind.id());
         let mut args = crate::FluentArgs::new();
         args.set("kind", i18n.t(&key).into_owned());
-        args.set("n", n as i64);
+        args.set("pos", n as i64);
         args.set("total", total as i64);
         info.position = Some(i18n.t_args("panel-position", Some(&args)).into_owned());
     }

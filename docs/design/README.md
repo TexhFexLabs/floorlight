@@ -48,7 +48,7 @@ The mockups already carry that language.
 | Floorlight Dashboard | Dashboard page (server dashboards) | `ui/src/dashboard/*` |
 | Floorlight Einstellungen | Settings page (full page, not a window) | `ui/src/panels/settings.rs`, `hub_settings.rs`, `devices.rs` |
 | Floorlight Koppeln | Web pairing page, native pairing dialog, connection banners | `hub/web/pair.html`, `ui/src/panels/pairing.rs`, `ui/src/hud.rs` |
-| Floorlight Themes | Theme files + the theme gallery in Settings → Hub (the page itself is a design document, not an app screen) | `app/themes/*.toml`, `ui/src/style.rs`, `ui/src/app/theme.rs` |
+| Floorlight Themes | Theme files + the theme gallery in Settings → Hub (the page itself is a design document, not an app screen) | `app/themes/*.toml`, `ui/src/ds/tokens.rs`, `ui/src/app/theme.rs` |
 | FL Sidebar | Navigation rail | new |
 
 ## 3. Decisions (owner, 2026-11-30)

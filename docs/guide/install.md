@@ -46,7 +46,7 @@ The start role can also be stored in **Settings → This device → Start**, so 
 
 **Standalone** (try it on your laptop):
 1. `floorlight` opens with an empty house.
-2. ⚙ **Settings → Home Assistant**: enter your HA address and sign in (or paste a long-lived token). See [home-assistant.md](home-assistant.md).
+2. **Settings → Home Assistant** (rail, or the tab bar on a phone): enter your HA address and sign in (or paste a long-lived token). See [home-assistant.md](home-assistant.md).
 3. Draw your house or import one: [first-house.md](first-house.md).
 
 **Hub on a server, clients elsewhere:**

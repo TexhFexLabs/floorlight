@@ -166,7 +166,7 @@ impl Presence {
         replica: &Replica,
         view_proj: Mat4,
         shown: &dyn Fn(usize) -> bool,
-        tokens: &crate::style::Tokens,
+        tokens: &crate::ds::Tokens,
         clip: egui::Rect,
     ) {
         let fill = tokens.accent.gamma_multiply(0.25);

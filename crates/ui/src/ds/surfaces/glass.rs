@@ -220,7 +220,7 @@ mod tests {
     fn glass_falls_back_to_opaque_without_texture() {
         let ctx = egui::Context::default();
         let tokens = crate::ds::Tokens::fallback();
-        crate::style::apply(&ctx, &tokens, egui::Visuals::dark());
+        crate::ds::apply(&ctx, &tokens, egui::Visuals::dark());
         let raw = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))),
             ..Default::default()

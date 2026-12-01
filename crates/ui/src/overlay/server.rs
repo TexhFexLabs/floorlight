@@ -31,7 +31,7 @@ pub enum ServerStatus {
 }
 
 impl ServerStatus {
-    pub fn dot_color(self, t: &crate::style::Tokens) -> egui::Color32 {
+    pub fn dot_color(self, t: &crate::ds::Tokens) -> egui::Color32 {
         match self {
             Self::Offline => t.dim,
             Self::Ok => t.ok,

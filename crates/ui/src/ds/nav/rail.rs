@@ -74,7 +74,7 @@ impl<'a, T: Copy + PartialEq> NavRail<'a, T> {
         if let Some(logo_id) = self.logo {
             let resp = ui
                 .interact(logo, egui::Id::unique("ds-rail-logo"), Sense::click())
-                .on_hover_text("floorlight");
+                .on_hover_text("floorlight"); // i18n-ok: the product name
             if resp.clicked() {
                 clicked = Some(logo_id);
             }

@@ -242,7 +242,7 @@ mod tests {
     fn run_header(size: egui::Vec2, mismatch: Option<&str>) -> Vec<String> {
         let ctx = egui::Context::default();
         let t = crate::ds::Tokens::fallback();
-        crate::style::apply(&ctx, &t, egui::Visuals::dark());
+        crate::ds::apply(&ctx, &t, egui::Visuals::dark());
         let raw = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)),
             ..Default::default()

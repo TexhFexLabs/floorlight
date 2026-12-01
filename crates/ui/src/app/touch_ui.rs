@@ -184,7 +184,7 @@ mod tests {
                 ..Default::default()
             };
             let mut out = ctx.run_ui(raw, |ui| {
-                crate::style::set_density(ui.ctx(), crate::ds::Density::Touch);
+                crate::ds::set_density(ui.ctx(), crate::ds::Density::Touch);
                 pin_pad(ui.ctx(), &i18n, &mut entry);
             });
             out.textures_delta.clear();

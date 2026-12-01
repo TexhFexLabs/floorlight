@@ -447,9 +447,9 @@ pub fn run_bench(
             // P8.2.1 (D24): static scene rendered once; pointer sweeps the tool column at
             // 60 Hz and the detail panel opens/closes every 1 s; every frame is blit + egui.
             let egui_ctx = egui::Context::default();
-            floorlight_ui::style::apply(
+            floorlight_ui::ds::apply(
                 &egui_ctx,
-                &floorlight_ui::style::Tokens::fallback(),
+                &floorlight_ui::ds::Tokens::fallback(),
                 egui::Visuals::dark(),
             );
             let mut egui_renderer = egui_wgpu::Renderer::new(

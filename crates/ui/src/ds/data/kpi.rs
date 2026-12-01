@@ -163,9 +163,9 @@ mod tests {
     #[test]
     fn count_up_formats_like_the_value() {
         let ctx = egui::Context::default();
-        let mut t = crate::style::Tokens::fallback();
+        let mut t = crate::ds::Tokens::fallback();
         t.motion = crate::ds::MotionMode::Subtle;
-        crate::style::apply(&ctx, &t, egui::Visuals::dark());
+        crate::ds::apply(&ctx, &t, egui::Visuals::dark());
         let mut seen = Vec::new();
         for i in 0..30 {
             let input = egui::RawInput {

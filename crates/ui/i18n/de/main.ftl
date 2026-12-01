@@ -30,12 +30,21 @@ panel-kind-lock = Schloss
 panel-kind-media = Medien
 panel-kind-trigger = Auslöser
 panel-kind-generic = Sensor
-panel-position = { $kind } { $n } von { $total }
+panel-position = { $kind } { $pos } von { $total }
 panel-in-room = Im Raum · { $room }
 panel-changed-now = Gerade geändert
-panel-changed-min = Geändert vor { $n } Min.
-panel-changed-h = Geändert vor { $n } Std.
-panel-changed-d = Geändert vor { $n } Tagen
+panel-changed-min = { $n ->
+    [one] Geändert vor 1 Min.
+   *[other] Geändert vor { $n } Min.
+}
+panel-changed-h = { $n ->
+    [one] Geändert vor 1 Std.
+   *[other] Geändert vor { $n } Std.
+}
+panel-changed-d = { $n ->
+    [one] Geändert vor 1 Tag
+   *[other] Geändert vor { $n } Tagen
+}
 panel-next = Nächstes
 panel-prev = Vorheriges
 panel-cap-dimmable = dimmbar
@@ -139,8 +148,14 @@ search-home-view = Startansicht
 alerts-title = Hinweise
 alerts-empty = Keine Hinweise
 alerts-hide = Auf diesem Gerät ausblenden
-alert-open = { $name } offen seit { $n } Min.
-alert-unavailable = { $name } nicht erreichbar seit { $n } Min.
+alert-open = { $n ->
+    [one] { $name } offen seit 1 Min.
+   *[other] { $name } offen seit { $n } Min.
+}
+alert-unavailable = { $n ->
+    [one] { $name } nicht erreichbar seit 1 Min.
+   *[other] { $name } nicht erreichbar seit { $n } Min.
+}
 alert-battery = { $name }: Batterie { $v } %
 alert-threshold = { $server }: { $name } { $value }
 alert-service-down = { $server }: { $name } ausgefallen
@@ -155,7 +170,10 @@ chrome-alerts = { $all ->
     [one] , 1 Warnung
    *[other] , { $warn } Warnungen
 }
-overlay-open-for = Offen seit { $n } Min.
+overlay-open-for = { $n ->
+    [one] Offen seit 1 Min.
+   *[other] Offen seit { $n } Min.
+}
 station-title = Station binden
 station-bind = Station binden …
 station-device = Gerät
@@ -528,7 +546,10 @@ settings-ha-connected = Verbunden
 settings-ha-connecting = Verbindet …
 settings-ha-auth-failed = Anmeldung abgelehnt
 settings-ha-offline = Nicht verbunden
-settings-ha-info = HA { $version } · { $n } Entitäten
+settings-ha-info = { $n ->
+    [one] HA { $version } · 1 Entität
+   *[other] HA { $version } · { $n } Entitäten
+}
 settings-save = Speichern
 settings-restart = Jetzt neu starten
 settings-restart-needed = Die neue Startrolle gilt nach einem Neustart.
