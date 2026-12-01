@@ -187,6 +187,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   six-box code, name, Pair with a spinner); and a first-run card when there is no house
   and no Home Assistant: connect to a hub, connect Home Assistant, import a house
   (P8.6.5).
+- Preview 3 feedback: the dashboard's KPI row is one joined strip with hairlines and
+  tinted warn/alert cells; Settings → Hub picks the dark and light themes from cards with
+  a mini preview; "Show in 3D" (list, bell, palette) frames the object's room with the
+  object in the middle instead of a close-up (P8.6.6).
 
 ### Added
 

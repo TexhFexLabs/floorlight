@@ -16,6 +16,7 @@ pub struct KpiTile<'a> {
     spark: Option<&'a [f32]>,
     status: Option<Color32>,
     min_height: f32,
+    bare: bool,
 }
 
 impl<'a> KpiTile<'a> {
@@ -29,6 +30,7 @@ impl<'a> KpiTile<'a> {
             spark: None,
             status: None,
             min_height: 0.0,
+            bare: false,
         }
     }
 
@@ -48,6 +50,13 @@ impl<'a> KpiTile<'a> {
         self
     }
 
+    /// Without its own card: a cell of a joined KPI strip (the caller draws the strip and
+    /// the warn/alert tint).
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
+    }
+
     /// Warn or alert colour (tints the tile); `None` for normal.
     pub fn status(mut self, c: Option<Color32>) -> Self {
         self.status = c;
@@ -56,6 +65,16 @@ impl<'a> KpiTile<'a> {
 
     pub fn show(self, ui: &mut Ui) -> egui::Response {
         let t = crate::ds::tokens(ui.ctx());
+        if self.bare {
+            return egui::Frame::new()
+                .inner_margin(t.space[4])
+                .show(ui, |ui| {
+                    ui.set_min_height((self.min_height - 2.0 * t.space[4]).max(0.0));
+                    ui.set_width(ui.available_width());
+                    ui.vertical(|ui| self.body(ui, &t));
+                })
+                .response;
+        }
         let (fill, border) = match self.status {
             Some(c) => (
                 crate::ds::color::mix_oklab(t.card, c, 0.10),

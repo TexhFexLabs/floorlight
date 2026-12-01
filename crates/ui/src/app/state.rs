@@ -652,8 +652,8 @@ impl AppState {
         self.entities_refused
     }
 
-    /// Flies to the object `id` (the object list, P5.F.5): the same framing as a room
-    /// focus, around the object's bounds. `false` when the object is unknown.
+    /// Flies to the object `id` (the object list, P5.F.5): its room framed around it, the
+    /// object in the middle (preview 3). `false` when the object is unknown.
     pub fn focus_object(
         &mut self,
         house: &floorlight_house::House,
@@ -668,14 +668,32 @@ impl AppState {
         };
         let centre = glam::Vec3::new(o.pos.0, o.pos.1, f.elevation + o.pos.2 + o.size.2 * 0.5);
         let size = o.size.0.max(o.size.1).max(o.size.2).max(1.0);
+        // the object's room around it, as a double tap frames a room (preview 3); without
+        // a room, a view of a few metres around the object
+        let room_size =
+            floorlight_house::rooms::room_at(f, Vec2::new(o.pos.0, o.pos.1)).and_then(|r| {
+                let pts: Vec<Vec2> = r
+                    .boundary
+                    .iter()
+                    .filter_map(|n| f.nodes.get(n))
+                    .map(|p| Vec2::new(p.0, p.1))
+                    .collect();
+                let lo = pts.iter().copied().reduce(Vec2::min)?;
+                let hi = pts.iter().copied().reduce(Vec2::max)?;
+                Some((hi - lo).max_element())
+            });
+        let distance = match room_size {
+            Some(s) => (s.max(size) * 1.6).max(6.0),
+            None => (size * 4.0).max(8.0),
+        };
         if self.focus_return.is_none() {
             self.focus_return = Some(self.camera.pose());
         }
         self.camera.animate_to(floorlight_render::CameraPose {
             target: centre,
             yaw_deg: self.camera.yaw_deg,
-            pitch_deg: 50.0,
-            distance: (size * 4.0).max(4.0),
+            pitch_deg: 58.0,
+            distance,
         });
         true
     }

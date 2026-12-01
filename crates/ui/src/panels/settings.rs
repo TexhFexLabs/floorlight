@@ -138,6 +138,8 @@ pub struct SettingsView<'a> {
     /// Home Assistant's connection, version and entity count (the status card, P8.6.3).
     pub ha_connection: ConnectionState,
     pub ha_info: Option<(&'a str, u32)>,
+    /// The built-in palettes, for the theme cards' previews (preview 3).
+    pub palettes: &'a [floorlight_protocol::theme::ThemePalette],
     pub unix_ms: u64,
 }
 
@@ -557,9 +559,13 @@ impl SettingsPanel {
                     action = Some(a);
                 }
                 if v.hub_settings.is_some()
-                    && let Some(a) =
-                        self.hub
-                            .body_part(ui, i18n, v.themes, super::hub_settings::HubPart::Access)
+                    && let Some(a) = self.hub.body_part(
+                        ui,
+                        i18n,
+                        v.themes,
+                        v.palettes,
+                        super::hub_settings::HubPart::Access,
+                    )
                 {
                     action = Some(SettingsAction::Hub(a));
                 }
@@ -578,10 +584,13 @@ impl SettingsPanel {
                 }
                 if v.hub_settings.is_none() {
                     ui.label(i18n.t("devices-loading"));
-                } else if let Some(a) =
-                    self.hub
-                        .body_part(ui, i18n, v.themes, super::hub_settings::HubPart::Hub)
-                {
+                } else if let Some(a) = self.hub.body_part(
+                    ui,
+                    i18n,
+                    v.themes,
+                    v.palettes,
+                    super::hub_settings::HubPart::Hub,
+                ) {
                     action = Some(SettingsAction::Hub(a));
                 }
                 let t = crate::ds::tokens(ui.ctx());

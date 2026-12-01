@@ -448,3 +448,38 @@ fn inline_switch_toggles() {
         "the switch does not leave the page"
     );
 }
+
+/// Preview 3: "Show in 3D" frames the object's room (the object in the middle), not a
+/// close-up of the object.
+#[test]
+fn show_in_3d_frames_the_room() {
+    let (mut shell, _s, mut host) = shell_with(minimal_house(), (1440, 900), vec![], "en");
+    settle(&mut shell, &mut host);
+    let house = minimal_house();
+    let lamp = floorlight_house::ObjectId("lamp1".into());
+    assert!(shell.state.focus_object(&house, &lamp));
+    for t in 0..60 {
+        shell.ui_pass_for_test(100 + t * 16, &mut host);
+        shell.timer(100 + t * 16, &mut host);
+    }
+    let pose = shell.state.camera.pose();
+    let room = &house.floors[0].rooms[0];
+    let pts: Vec<(f32, f32)> = room
+        .boundary
+        .iter()
+        .map(|n| house.floors[0].nodes[n])
+        .collect();
+    let w = pts.iter().map(|p| p.0).fold(f32::MIN, f32::max)
+        - pts.iter().map(|p| p.0).fold(f32::MAX, f32::min);
+    let d = pts.iter().map(|p| p.1).fold(f32::MIN, f32::max)
+        - pts.iter().map(|p| p.1).fold(f32::MAX, f32::min);
+    assert!(
+        pose.distance >= w.max(d) * 1.5,
+        "room {w}×{d}, distance {}",
+        pose.distance
+    );
+    assert!(
+        (pose.target.x - 4.2).abs() < 0.2 && (pose.target.y - 3.2).abs() < 0.2,
+        "{pose:?}"
+    );
+}

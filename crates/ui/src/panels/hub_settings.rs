@@ -101,9 +101,6 @@ pub struct HubSettingsPanel {
     draft: Option<Draft>,
     /// The settings the draft was made from (a new answer resets the draft).
     base: Option<HubSettings>,
-    /// The theme menus are open (P8.6.3).
-    menu_dark: bool,
-    menu_light: bool,
 }
 
 impl HubSettingsPanel {
@@ -159,7 +156,7 @@ impl HubSettingsPanel {
         i18n: &I18n,
         themes: &[ThemeEntry],
     ) -> Option<HubSettingsAction> {
-        self.body_part(ui, i18n, themes, HubPart::All)
+        self.body_part(ui, i18n, themes, &[], HubPart::All)
     }
 
     /// One part of the form: the HA tab shows the access, the hub tab the rest (P8.6.3).
@@ -168,6 +165,7 @@ impl HubSettingsPanel {
         ui: &mut egui::Ui,
         i18n: &I18n,
         themes: &[ThemeEntry],
+        palettes: &[floorlight_protocol::theme::ThemePalette],
         part: HubPart,
     ) -> Option<HubSettingsAction> {
         let hub_part = part != HubPart::Access;
@@ -207,27 +205,20 @@ impl HubSettingsPanel {
                     ("hub-settings-theme-light", false),
                 ] {
                     Section::separator(ui);
-                    let builtin = i18n.t("hub-settings-theme-builtin").into_owned();
-                    let mut names = vec![builtin.clone()];
-                    names.extend(
-                        themes
-                            .iter()
-                            .filter(|x| x.dark == dark)
-                            .map(|x| x.name.to_string()),
-                    );
-                    let (pick, open) = if dark {
-                        (&mut d.theme_dark, &mut self.menu_dark)
+                    ui.label(crate::ds::text::body(i18n.t(key).as_ref(), &t));
+                    ui.add_space(t.space[1]);
+                    let names: Vec<String> = themes
+                        .iter()
+                        .filter(|x| x.dark == dark)
+                        .map(|x| x.name.to_string())
+                        .collect();
+                    let pick = if dark {
+                        &mut d.theme_dark
                     } else {
-                        (&mut d.theme_light, &mut self.menu_light)
+                        &mut d.theme_light
                     };
-                    let current = pick.clone().unwrap_or(builtin);
-                    row(ui, &i18n.t(key), None, |ui| {
-                        if let Some(i) =
-                            super::settings::select_menu(ui, key, &current, &names, open)
-                        {
-                            *pick = (i > 0).then(|| names[i].clone());
-                        }
-                    });
+                    let builtin = i18n.t("hub-settings-theme-builtin");
+                    theme_cards(ui, &names, palettes, pick, &builtin);
                 }
             });
             ui.add_space(t.space[4]);
@@ -395,6 +386,111 @@ pub fn house_picker(
     action
 }
 
+/// The theme grid (preview 3): one card per theme with a mini preview (background, a
+/// panel with two text lines and an accent pill), the first card "Built-in". `pick` is
+/// `None` for the built-in default. Returns the cards' centres (tests).
+pub fn theme_cards(
+    ui: &mut egui::Ui,
+    names: &[String],
+    palettes: &[floorlight_protocol::theme::ThemePalette],
+    pick: &mut Option<String>,
+    builtin: &str,
+) -> Vec<egui::Pos2> {
+    use crate::ds::color::from_linear;
+    let t = crate::ds::tokens(ui.ctx());
+    let gap = t.space[2];
+    let (cols, w) = crate::ds::layout::columns(ui.available_width(), 128.0, gap);
+    let mut centres = Vec::new();
+    let mut entries: Vec<Option<&str>> = vec![None];
+    entries.extend(names.iter().map(|n| Some(n.as_str())));
+    for row in entries.chunks(cols) {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for name in row {
+                let (rect, resp) =
+                    ui.allocate_exact_size(egui::vec2(w, 96.0), egui::Sense::click());
+                centres.push(rect.center());
+                let selected = pick.as_deref() == *name;
+                let pal = name.and_then(|n| palettes.iter().find(|p| &*p.name == n));
+                let (bg, panel, text, dim, accent) = match pal {
+                    Some(p) => (
+                        from_linear(p.background),
+                        from_linear(p.panel),
+                        from_linear(p.text),
+                        from_linear(p.dim),
+                        from_linear(p.accent),
+                    ),
+                    None => (t.bg, t.panel, t.text, t.dim, t.accent),
+                };
+                let p = ui.painter();
+                p.rect_filled(rect, t.radius.section, t.card);
+                let border = if selected {
+                    t.accent
+                } else if resp.hovered() {
+                    t.line2
+                } else {
+                    t.line
+                };
+                p.rect_stroke(
+                    rect,
+                    t.radius.section,
+                    egui::Stroke::new(if selected { 1.5 } else { 1.0 }, border),
+                    egui::StrokeKind::Inside,
+                );
+                let prev = egui::Rect::from_min_size(
+                    rect.min + egui::vec2(6.0, 6.0),
+                    egui::vec2(rect.width() - 12.0, 56.0),
+                );
+                p.rect_filled(prev, t.radius.button, bg);
+                let pan = egui::Rect::from_min_size(
+                    prev.min + egui::vec2(8.0, 8.0),
+                    egui::vec2(prev.width() * 0.55, 40.0),
+                );
+                p.rect_filled(pan, 4.0, panel);
+                p.line_segment(
+                    [
+                        pan.min + egui::vec2(6.0, 11.0),
+                        pan.min + egui::vec2(pan.width() * 0.7, 11.0),
+                    ],
+                    egui::Stroke::new(2.0, text),
+                );
+                p.line_segment(
+                    [
+                        pan.min + egui::vec2(6.0, 20.0),
+                        pan.min + egui::vec2(pan.width() * 0.5, 20.0),
+                    ],
+                    egui::Stroke::new(2.0, dim),
+                );
+                let pill = egui::Rect::from_min_size(
+                    pan.min + egui::vec2(6.0, 27.0),
+                    egui::vec2(22.0, 7.0),
+                );
+                p.rect_filled(pill, 999.0, accent);
+                p.circle_filled(
+                    egui::pos2(prev.max.x - 12.0, prev.min.y + 12.0),
+                    4.0,
+                    accent,
+                );
+                let label = name.unwrap_or(builtin);
+                let g = p.layout_no_wrap(
+                    label.to_owned(),
+                    crate::ds::text::font(crate::ds::text::Weight::Regular, t.size.small),
+                    if selected { t.text } else { t.dim },
+                );
+                p.galley(egui::pos2(rect.min.x + 8.0, rect.max.y - 24.0), g, t.text);
+                resp.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, label)
+                });
+                if resp.clicked() {
+                    *pick = name.map(str::to_owned);
+                }
+            }
+        });
+        ui.add_space(gap);
+    }
+    centres
+}
+
 fn mode_key(m: ThemeMode) -> &'static str {
     match m {
         ThemeMode::Auto => "hub-settings-theme-auto",
@@ -421,6 +517,64 @@ mod tests {
             houses: Vec::new(),
             alerts: Default::default(),
         }
+    }
+
+    /// Preview 3: the themes are cards with a mini preview; a click picks one.
+    #[test]
+    fn theme_card_click_picks_the_theme() {
+        let palettes = crate::ds::gallery::builtin_palettes();
+        let names: Vec<String> = palettes
+            .iter()
+            .filter(|p| p.dark)
+            .map(|p| p.name.to_string())
+            .collect();
+        assert!(names.len() >= 2);
+        let ctx = egui::Context::default();
+        let mut pick: Option<String> = None;
+        let mut centres = Vec::new();
+        for i in 0..3 {
+            let mut events = Vec::new();
+            if i == 2 {
+                let at = centres[1];
+                events.push(egui::Event::PointerMoved(at));
+                events.push(egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                });
+            }
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 800.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                centres = theme_cards(ui, &names, &palettes, &mut pick, "Built-in");
+            });
+            out.textures_delta.clear();
+        }
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 800.0),
+            )),
+            events: vec![egui::Event::PointerButton {
+                pos: centres[1],
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            theme_cards(ui, &names, &palettes, &mut pick, "Built-in");
+        });
+        out.textures_delta.clear();
+        assert_eq!(pick.as_deref(), Some(names[0].as_str()));
     }
 
     #[test]

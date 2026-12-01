@@ -376,30 +376,72 @@ pub fn body(
     let kpis = kpi_tiles(srv, replica);
     let gap = 12.0;
     if !kpis.is_empty() {
-        let (cols, _) = crate::ds::layout::columns(ui.available_width(), 170.0, gap);
-        // as many columns as tiles (up to what fits), each as wide as the row allows
+        // one joined strip with hairlines between the cells, as the mockup (preview 3);
+        // narrow pages wrap into several strips
+        let (cols, _) = crate::ds::layout::columns(ui.available_width(), 170.0, 0.0);
         let cols = cols.min(kpis.len()).max(1);
-        let w = (ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32;
         for row in kpis.chunks(cols) {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for tile in row {
-                    let idx = srv.tiles.iter().position(|x| std::ptr::eq(x, *tile));
-                    let r = ui
-                        .allocate_ui_with_layout(
-                            egui::vec2(w, 0.0),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                ui.set_width(w);
-                                kpi(ui, tile, replica, i18n, now_unix_s, history, series)
-                            },
-                        )
-                        .inner;
-                    if r.interact(egui::Sense::click()).clicked() {
-                        out.open_tile = idx;
-                    }
-                }
-            });
+            let strip = egui::Frame::new()
+                .fill(t.card)
+                .stroke(egui::Stroke::new(1.0, t.line))
+                .corner_radius(t.radius.large)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let w = ui.available_width() / row.len() as f32;
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        for (k, tile) in row.iter().enumerate() {
+                            let idx = srv.tiles.iter().position(|x| std::ptr::eq(x, *tile));
+                            let r = ui
+                                .allocate_ui_with_layout(
+                                    egui::vec2(w, 0.0),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        ui.set_width(w);
+                                        kpi(
+                                            ui, tile, replica, i18n, now_unix_s, history, series,
+                                            true,
+                                        )
+                                    },
+                                )
+                                .inner;
+                            // the warn/alert tint of a cell, under its content
+                            if let Some(c) = level_color(tile_level(tile, replica), &t) {
+                                let rr = r.rect;
+                                let radius = egui::CornerRadius {
+                                    nw: if k == 0 { t.radius.large as u8 } else { 0 },
+                                    sw: if k == 0 { t.radius.large as u8 } else { 0 },
+                                    ne: if k + 1 == row.len() {
+                                        t.radius.large as u8
+                                    } else {
+                                        0
+                                    },
+                                    se: if k + 1 == row.len() {
+                                        t.radius.large as u8
+                                    } else {
+                                        0
+                                    },
+                                };
+                                ui.painter().add(egui::Shape::rect_filled(
+                                    rr,
+                                    radius,
+                                    crate::ds::color::alpha(c, 0.08),
+                                ));
+                            }
+                            if k > 0 {
+                                ui.painter().vline(
+                                    r.rect.min.x,
+                                    r.rect.y_range(),
+                                    egui::Stroke::new(1.0, t.line),
+                                );
+                            }
+                            if r.interact(egui::Sense::click()).clicked() {
+                                out.open_tile = idx;
+                            }
+                        }
+                    });
+                });
+            let _ = strip;
             ui.add_space(gap);
         }
     }
@@ -670,7 +712,7 @@ pub fn body(
                             egui::Layout::top_down(egui::Align::Min),
                             |ui| {
                                 ui.set_width(w);
-                                kpi(ui, tile, replica, i18n, now_unix_s, history, series)
+                                kpi(ui, tile, replica, i18n, now_unix_s, history, series, false)
                             },
                         )
                         .inner;
@@ -795,6 +837,7 @@ fn server_tab(
 const KPI_H: f32 = 162.0;
 
 /// A KPI tile for `tile` with its sub line and sparkline.
+#[allow(clippy::too_many_arguments)]
 fn kpi(
     ui: &mut egui::Ui,
     tile: &Tile,
@@ -803,6 +846,7 @@ fn kpi(
     now_unix_s: Option<i64>,
     history: &HistoryStore,
     series: &mut SeriesCache,
+    bare: bool,
 ) -> egui::Response {
     let t = crate::ds::tokens(ui.ctx());
     let lang = i18n.lang();
@@ -846,6 +890,9 @@ fn kpi(
     let mut k = crate::ds::data::KpiTile::new(&label, metric_icon(tile.metric), &n, &unit)
         .status(level_color(level, &t))
         .min_height(KPI_H);
+    if bare {
+        k = k.bare();
+    }
     if let Some(s) = &sub {
         k = k.sub_line(s);
     }
