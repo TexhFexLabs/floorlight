@@ -233,6 +233,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (rail, List page); the README shows four screenshots from `--demo`; the architecture
   doc gains a design-system section; a long hint on the power card wraps left of the
   switch instead of running under it (P8.8.5).
+- Performance verification: `docs/perf/redesign.md`; the bench workflow runs `ui-anim`
+  and takes quality and scenario inputs for manual runs. On the ZimaBoard at High the
+  backdrop blur costs about 6.8 ms per scene frame (orbit p95 19.38 ms, tap → visible
+  23.38 ms, `ui-anim` 10.62 ms against 16.7 / 20 / 8.3 ms); at Medium orbit and tap are
+  in budget. No budget was loosened; the decision is with the owner (P8.8.6).
 
 ### Added
 

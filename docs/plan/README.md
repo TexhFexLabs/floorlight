@@ -289,7 +289,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.8.3 | Motion pass | M |  |
 | ☑ | P8.8.4 | Theme audit | S |  |
 | ☑ | P8.8.5 | Strings, docs, screenshots | S |  |
-| ☐ | P8.8.6 | Performance verification | S | 🧪 |
+| ☑ | P8.8.6 | Performance verification | S | 🧪 |
 | ☐ | P8.8.7 | Preview 5 | S | 👁 |
 | ☐ | P8.9.1 | Wall end caps and clean wall lines | M | 👤 |
 | ☐ | P8.9.2 | Earlier cutaway (≈ 140–160°) | S |  |
