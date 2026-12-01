@@ -32,6 +32,15 @@ pub fn scene_size(window: (u32, u32), scale: f32) -> (u32, u32) {
     (f(w), f(h))
 }
 
+/// [`scene_size`] of the window fitted to the adapter's `max_dim`, and fitted again after
+/// the scale (review M4: Ultra's ×1.25 must not pass an adapter limit below 4096).
+pub fn scene_size_within(window: (u32, u32), scale: f32, max_dim: u32) -> (u32, u32) {
+    crate::limits::fit_surface(
+        scene_size(crate::limits::fit_surface(window, max_dim), scale),
+        max_dim,
+    )
+}
+
 /// What a level turns on.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct QualitySettings {
@@ -212,6 +221,14 @@ mod tests {
 
     /// ADR 0045 / 0035: the supersampled scene never exceeds 4096 per side; the scale
     /// drops to fit and keeps the aspect.
+    /// Review M4: on an adapter with a 2048 limit, Ultra never asks for a bigger target.
+    #[test]
+    fn scene_target_stays_within_the_adapter_limit() {
+        let (w, h) = scene_size_within((2000, 1000), 1.25, 2048);
+        assert!(w <= 2048 && h <= 2048, "{w}×{h}");
+        assert_eq!(scene_size_within((2880, 1800), 1.25, 8192), (3600, 2250));
+    }
+
     #[test]
     fn ultra_scale_capped_at_4096() {
         // 1440×900 logical on Retina = 2880×1800 × 1.25

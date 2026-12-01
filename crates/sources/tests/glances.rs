@@ -220,6 +220,8 @@ fn parse_uptime() {
     assert_eq!(uptime_seconds("1 day, 0:00:05"), Some(86_405));
     assert_eq!(uptime_seconds("0:42:00"), Some(42 * 60));
     assert_eq!(uptime_seconds("soon"), None);
+    // review M9: hostile numbers give None instead of overflowing
+    assert_eq!(uptime_seconds("99999999999999999 days, 0:00:00"), None);
     let body = include_str!("fixtures/glances/uptime.json");
     let diffs = parse_uptime(SRC, "zima", body, NOW).unwrap();
     let (id, s) = added(&diffs[0]);

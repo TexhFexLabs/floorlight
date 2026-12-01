@@ -330,7 +330,11 @@ pub fn uptime_seconds(text: &str) -> Option<i64> {
     if parts.next().is_some() {
         return None;
     }
-    Some(days * 86_400 + h * 3_600 + m * 60 + sec)
+    // checked: the text comes from the network (review M9)
+    days.checked_mul(86_400)?
+        .checked_add(h.checked_mul(3_600)?)?
+        .checked_add(m.checked_mul(60)?)?
+        .checked_add(sec)
 }
 
 /// Unix seconds as `YYYY-MM-DDTHH:MM:SS+00:00` (Howard Hinnant's `civil_from_days`).

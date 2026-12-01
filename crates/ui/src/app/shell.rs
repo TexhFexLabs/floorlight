@@ -3012,16 +3012,21 @@ fn stage_map(screen: egui::Rect, panel: Option<egui::Rect>, short: Option<egui::
     if w <= 0.0 || h <= 0.0 {
         return [0.0, 0.0, 1.0];
     }
+    let side = panel.filter(|r| r.width() <= w * 0.6);
+    let short = short.map(|mut st| {
+        if let Some(p) = side {
+            st.min.x = st.min.x.max(p.max.x);
+        }
+        st
+    });
     if let Some(st) = short.filter(|r| r.width() > 0.0 && r.height() > 0.0) {
         let k = (st.height() / h).min(st.width() / w).min(1.0);
         let c = st.center() - screen.min.to_vec2();
         return [c.x / w * 2.0 - 1.0, 1.0 - c.y / h * 2.0, k];
     }
-    match panel {
-        Some(r) if r.width() <= w * 0.6 => {
-            [((r.max.x - screen.min.x) / w).clamp(0.0, 0.8), 0.0, 1.0]
-        }
-        _ => [0.0, 0.0, 1.0],
+    match side {
+        Some(r) => [((r.max.x - screen.min.x) / w).clamp(0.0, 0.8), 0.0, 1.0],
+        None => [0.0, 0.0, 1.0],
     }
 }
 
@@ -4809,6 +4814,13 @@ mod tests {
         assert!((k - 280.0 / 480.0).abs() < 1e-5, "{k}");
         assert!((x - (428.0 / 800.0 * 2.0 - 1.0)).abs() < 1e-5, "{x}");
         assert!((y - (1.0 - 280.0 / 480.0 * 2.0)).abs() < 1e-5, "{y}");
+
+        // review M11: a short desktop window with a docked panel uses the stage right of it
+        let short = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 580.0));
+        let stage = egui::Rect::from_min_max(egui::pos2(64.0, 140.0), egui::pos2(1440.0, 508.0));
+        let panel = egui::Rect::from_min_max(egui::pos2(84.0, 150.0), egui::pos2(414.0, 560.0));
+        let [x, _, _] = stage_map(short, Some(panel), Some(stage));
+        assert!((x - (927.0 / 1440.0 * 2.0 - 1.0)).abs() < 1e-5, "{x}");
     }
 
     struct NoWake;

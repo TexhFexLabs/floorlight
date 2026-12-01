@@ -1379,8 +1379,7 @@ impl Renderer {
             msaa,
             ..crate::quality::QualitySettings::of(crate::quality::Quality::High)
         };
-        let render_sz =
-            crate::quality::scene_size(crate::limits::fit_surface(size, max_dim), quality.scale);
+        let render_sz = crate::quality::scene_size_within(size, quality.scale, max_dim);
         let scene = make_scene_target(gpu, &blit, color_format, render_sz);
         let blur = quality
             .backdrop_blur
@@ -1441,10 +1440,7 @@ impl Renderer {
 
     /// The size the scene is drawn at (capped to ADR 0035, then scaled; P5.3.2, P8.2.2).
     pub fn render_size(&self) -> (u32, u32) {
-        crate::quality::scene_size(
-            crate::limits::fit_surface(self.window, self.max_dim),
-            self.quality.scale,
-        )
+        crate::quality::scene_size_within(self.window, self.quality.scale, self.max_dim)
     }
 
     /// The shadow map size of the current preset.
