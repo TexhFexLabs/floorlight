@@ -19,7 +19,7 @@ on:
         description: "Space-separated scenarios"
         default: "startup orbit orbit-lit idle idle-live toggle ui-anim"
       tweaks:
-        description: "Experiments, space-separated (none, shadow1024, noblur, nomsaa; comma joins)"
+        description: "Experiments, space-separated (none, shadow1024, noblur, nomsaa, noblit, noegui, nopanel; comma joins)"
         default: "none"
 
 concurrency:

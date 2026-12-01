@@ -224,8 +224,12 @@ pub fn run_bench(
         settings = settings.for_display(2.0);
     }
     // a bench-only experiment knob to split the cost of a level (preview 5 performance):
-    // `shadow1024`, `noblur`, `nomsaa`, comma-separated
-    if let Ok(t) = std::env::var("FLOORLIGHT_BENCH_TWEAK") {
+    // `shadow1024`, `noblur`, `nomsaa`, and for `ui-anim` `noblit`, `noegui`, `nopanel`
+    // (P8.14.2), comma-separated
+    let tweak = std::env::var("FLOORLIGHT_BENCH_TWEAK").unwrap_or_default();
+    let tweaked = |k: &str| tweak.split(',').any(|t| t.trim() == k);
+    if !tweak.is_empty() {
+        let t = &tweak;
         for k in t.split(',') {
             match k.trim() {
                 "shadow1024" => settings.shadow = 1024,
@@ -562,7 +566,8 @@ pub fn run_bench(
                 let phase = (t_s * std::f32::consts::TAU * 1.0).sin() * 0.5 + 0.5;
                 let px = (size.0 as f32 - 36.0).max(8.0);
                 let py = 72.0 + phase * 240.0;
-                let show_panel = (elapsed.as_millis() / 1_000).is_multiple_of(2);
+                let show_panel =
+                    !tweaked("nopanel") && (elapsed.as_millis() / 1_000).is_multiple_of(2);
 
                 let frame_t0 = Instant::now();
                 let raw = egui::RawInput {
@@ -660,8 +665,10 @@ pub fn run_bench(
                     regions.push([r.min.x, r.min.y, r.max.x, r.max.y]);
                 }
                 off.renderer.blur_backdrop(&mut enc, &regions);
-                off.renderer.present(&mut enc, &off.view);
-                {
+                if !tweaked("noblit") {
+                    off.renderer.present(&mut enc, &off.view);
+                }
+                if !tweaked("noegui") {
                     let mut pass = enc
                         .begin_render_pass(&wgpu::RenderPassDescriptor {
                             label: Some("ui-anim egui"),
