@@ -361,6 +361,8 @@ The owner asked for these after preview 4. They are built after preview 5 (P8.8.
 | U33 | HA add-on | An add-on with ingress in a separate repo `floorlight-ha`. HA admins are floorlight admins, every other HA user is a controller. Settings stay in floorlight; the add-on tab has only startup options (ADR 0048). |
 | U34 | Spotify | No Spotify login of our own. HA's Spotify integration (Spotify Connect devices as sources) is enough. |
 | U35 | Product looks | Shapes are "inspired by" (Sonos-like speakers, Hue-like lamps), never 1:1, with no names or logos (ADR 0046). |
+| U36 | Heatmap marking (owner, after P8.9.5, option A1) | **Faint diagonal hairlines** in the ramp colour, about 1 px wide, 14–22 % alpha, 0.30 m apart when cold and 0.14 m when hot. Supersedes the halftone dots and the dashed outline of U26: they were too strong. |
+| U37 | Room tag (owner, after P8.9.5, option B6) | **A plan tag in the room's back corner** (as seen from the camera), upright: a thin line, the eyebrow name and, with sensors, the values in mono with faint units and no " · " separators. One tag per room; the room's middle stays free for the heatmap. Supersedes the centred floor label of §4.2. |
 
 Claude's calls **[C]**:
 - **Pairing polish:** a copy button next to the code, a live mm:ss countdown (one UI frame per second only while a code shows), an expiry bar, and "Pair a device" in the connection-dot popover and the command palette (admin only). The code flow and its security (6 digits, 5 minutes, one use, hashed tokens, a lockout after failed attempts) are unchanged.

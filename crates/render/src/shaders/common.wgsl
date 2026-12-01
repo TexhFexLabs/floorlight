@@ -91,13 +91,15 @@ fn heat_ramp(t: f32) -> vec3<f32> {
     return mix(stops[i], stops[i + 1u], x - f32(i));
 }
 
-// Halftone cell size in metres (D31, P8.9.5).
-const HALFTONE_CELL: f32 = 0.22;
+// The heatmap's hatching (owner's choice A1 after preview of P8.9.5): diagonal hairlines
+// in the ramp colour, about 1 px wide, 0.30 m apart when cold and 0.14 m when hot, at
+// 14–22 % alpha. Quiet like a plan, and the density carries the value besides the colour.
+const HATCH_SPACING_COLD: f32 = 0.30;
+const HATCH_SPACING_HOT: f32 = 0.14;
 
-// Mixes the heat colour into a floor's colour as a halftone dot grid (D31, P8.9.5): one
-// dot per cell, its radius growing with the value, alpha 0.85 inside a dot and 0.06
-// between dots, all scaled by the coverage.
-fn heat_tint(base: vec3<f32>, world: vec2<f32>, slot: u32) -> vec3<f32> {
+// Mixes the heat hatching into a floor's colour. `px` is the world size of one pixel along
+// the hatch direction (`fwidth`, taken in uniform control flow by the caller).
+fn heat_tint(base: vec3<f32>, world: vec2<f32>, slot: u32, px: f32) -> vec3<f32> {
     if (colors.heat.z == 0.0) {
         return base;
     }
@@ -112,11 +114,13 @@ fn heat_tint(base: vec3<f32>, world: vec2<f32>, slot: u32) -> vec3<f32> {
     }
     let uv = (world - colors.heat.xy) * colors.heat.zw;
     let t = textureSampleLevel(heat_tex, heat_sampler, uv, layer, 0.0);
-    let cell = fract(world / HALFTONE_CELL) - vec2<f32>(0.5);
-    let radius = mix(0.12, 0.42, t.r);
-    // a fixed soft edge (cell units): derivatives are not allowed in this branch
-    let dot_mask = 1.0 - smoothstep(radius - 0.04, radius + 0.04, length(cell));
-    let alpha = mix(0.06, 0.85, dot_mask) * t.g;
+    let spacing = mix(HATCH_SPACING_COLD, HATCH_SPACING_HOT, t.r);
+    let d = dot(world, vec2<f32>(0.70710678)) / spacing;
+    // distance to the nearest line in metres, against a 1-px wide line
+    let dist = abs(fract(d) - 0.5) * spacing;
+    let w = max(px, 1e-4);
+    let line = 1.0 - smoothstep(0.5 * w, 1.5 * w, (0.5 * spacing) - dist);
+    let alpha = mix(0.14, 0.22, t.r) * line * t.g;
     return mix(base, heat_ramp(t.r), alpha);
 }
 

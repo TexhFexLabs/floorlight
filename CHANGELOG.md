@@ -258,10 +258,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the active one in the accent; the top tile picks "All"; hover shows the floor's name; a
   double-click toggles the exploded view; hidden with one floor). Walls and heatmap are
   tool-column buttons with popovers; the bottom segmented bar is gone (P8.9.4, U25).
-- Heatmap v2: rooms get a halftone dot grid in the ramp colour (dots grow with the value)
-  and a thin dashed outline instead of a flat tint. A mini scale under the title's status
-  line (mono min/max, a 4 px ramp, one dot per room with a value) replaces the legend box;
-  hovering a dot outlines its room (P8.9.5, U26, U27).
+- Heatmap v2: rooms get faint diagonal hairlines in the ramp colour, denser the warmer,
+  instead of a flat tint (the owner's choice A1 after a first halftone version). A mini
+  scale under the title's status line (mono min/max, a 4 px ramp, one dot per room with a
+  value) replaces the legend box; hovering a dot outlines its room (P8.9.5, U27, U36).
+- Room tags: one upright plan tag per room in its back corner as seen from the camera,
+  a thin line, the name and the values in mono with faint units (owner's choice B6, U37).
 - Occupied rooms and presence markers follow the lifted floors in "All" (P8.9.5 follow-up
   of P8.9.3).
 - Quality Ultra (ADR 0045): High plus supersampling (1.5×, 1.25× on HiDPI, capped at 4096

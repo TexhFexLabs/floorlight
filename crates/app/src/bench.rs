@@ -344,6 +344,12 @@ pub fn run_bench(
                     distance: IDLE_LIVE_DISTANCE_M,
                     ..pose
                 });
+                // a room tag stands in the back corner as seen from there (B6)
+                let at = w.anchor_at(state.camera.eye());
+                state.camera.set_pose(floorlight_render::CameraPose {
+                    target: at,
+                    ..state.camera.pose()
+                });
             }
             let prefs = floorlight_ui::app::DevicePrefs::default();
             let mut layout = |state: &mut AppState| {

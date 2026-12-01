@@ -207,3 +207,17 @@ pub fn halo_text(
     }
     painter.galley_with_override_text_color(pos, galley.clone(), color);
 }
+
+/// [`halo_text`] that keeps the galley's own section colours (a value with a faint unit).
+pub fn halo_text_keep(
+    painter: &egui::Painter,
+    pos: Pos2,
+    galley: &std::sync::Arc<egui::Galley>,
+    bg: Color32,
+) {
+    let halo = bg.gamma_multiply(0.35);
+    for (dx, dy) in [(-1.5, 0.0), (1.5, 0.0), (0.0, -1.5), (0.0, 1.5)] {
+        painter.galley_with_override_text_color(pos + vec2(dx, dy), galley.clone(), halo);
+    }
+    painter.galley(pos, galley.clone(), Color32::PLACEHOLDER);
+}

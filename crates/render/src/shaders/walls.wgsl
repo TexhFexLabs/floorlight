@@ -36,13 +36,15 @@ fn vs_main(v: VsIn) -> VsOut {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    // the heat hatching's pixel size, here in uniform control flow (derivatives)
+    let hatch_px = fwidth(dot(in.world, vec2<f32>(0.70710678)));
     // D16 (P8.2.3): premixed side faces with bright top caps
     var base = select(colors.wall_side.rgb, colors.wall.rgb, abs(in.normal.z) > 0.5);
     if (in.material == 1u) {
         base = colors.floor.rgb;
         // only the top faces of the floor slabs
         if (in.normal.z > 0.5) {
-            base = heat_tint(base, in.world, in.slot);
+            base = heat_tint(base, in.world, in.slot, hatch_px);
         }
     }
     return finish(mix(colors.background.rgb, shade(base, in.normal, in.wpos), in.dim));

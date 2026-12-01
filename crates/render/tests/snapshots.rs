@@ -335,11 +335,11 @@ fn floor_views() {
     }
 }
 
-/// P4.1.4, P8.9.5 (D31): the minimal house split into two rooms at 17 °C (west) and
-/// 27 °C (east). The floors get a halftone dot grid in the ramp colour, dots growing with
-/// the value, and a dashed room outline.
+/// P4.1.4, P8.9.5 (owner's choice A1 after the halftone): the minimal house split into
+/// two rooms at 17 °C (west) and 27 °C (east). The floors get faint diagonal hairlines in
+/// the ramp colour, denser the warmer; nothing else.
 #[test]
-fn heat_halftone_two_rooms() {
+fn heat_hatch_two_rooms() {
     let mut house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
     let f = &mut house.floors[0];
     f.nodes.insert("h1".into(), (2.5, 0.0));
@@ -364,24 +364,29 @@ fn heat_halftone_two_rooms() {
     field.set_room(0, &fl.rooms[1], &fl.nodes, Some(27.0), scale);
     r.set_heat_field(&gpu, Some(&mut field));
     let img = render_offscreen(&gpu, &mut r, &camera, SIZE);
-    // cold blue and hot red dots both appear, and the hot room's dots are bigger: the
-    // rooms are the same size, so more of the hot floor is strongly tinted
-    // (by the colour change, as the plain floor is bluish already)
-    let (mut blue, mut red) = (0, 0);
+    // cold blue and warm red lines both appear (by the colour change, as the plain floor
+    // is bluish already); the warm room's lines are denser, so more of it is tinted
+    let (mut blue, mut red, mut strongest) = (0, 0, 0);
     for (a, b) in plain.pixels().zip(img.pixels()) {
-        let [ar, _, ab, _] = a.0.map(i32::from);
-        let [br, _, bb, _] = b.0.map(i32::from);
+        let [ar, ag, ab, _] = a.0.map(i32::from);
+        let [br, bg, bb, _] = b.0.map(i32::from);
         let (dr, db) = (br - ar, bb - ab);
-        blue += u32::from(db > dr + 40);
-        red += u32::from(dr > db + 40);
+        blue += u32::from(db > dr + 12);
+        red += u32::from(dr > db + 12);
+        strongest = strongest.max(dr.abs().max(db.abs()).max((bg - ag).abs()));
     }
-    assert!(blue > 200 && red > 200, "blue {blue}, red {red}");
+    assert!(blue > 100 && red > 100, "blue {blue}, red {red}");
     assert!(
-        red as f32 > 1.5 * blue as f32,
-        "hot dots are bigger: blue {blue}, red {red}"
+        red as f32 > 1.3 * blue as f32,
+        "warm lines are denser: blue {blue}, red {red}"
     );
-    check("heat_halftone_two_rooms", &gpu, &img);
-    // off again: back to the plain look, outline included
+    // subtle: no pixel changes by much (the halftone dots changed some by ~170)
+    assert!(
+        strongest < 90,
+        "too strong: a channel changed by {strongest}"
+    );
+    check("heat_hatch_two_rooms", &gpu, &img);
+    // off again: back to the plain look
     r.set_heat_field(&gpu, None);
     let off = render_offscreen(&gpu, &mut r, &camera, SIZE);
     assert_eq!(compare(&off, &plain).differing, 0);

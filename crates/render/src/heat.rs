@@ -8,14 +8,12 @@
 use std::collections::BTreeMap;
 
 use floorlight_house::{House, NodeId, Room};
-use glam::{Vec2, Vec3};
+use glam::Vec2;
 
 /// Texels on the house's longest side.
 pub const HEAT_MAX_TEXELS: u32 = 512;
 /// Layers (floors) the field holds; floors above get no tint.
 pub const HEAT_MAX_LAYERS: usize = 8;
-/// The dashed room outline sits this far above its floor (D31).
-pub const OUTLINE_LIFT_M: f32 = 0.01;
 
 /// What the heatmap shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -63,9 +61,6 @@ pub struct HeatField {
     size: (u32, u32),
     layers: Vec<Vec<[u8; 2]>>,
     dirty: Vec<bool>,
-    /// The dashed room outline (D31): `(floor, a, b)` per boundary edge.
-    outline: Vec<(usize, Vec3, Vec3)>,
-    outline_dirty: bool,
 }
 
 impl HeatField {
@@ -88,50 +83,13 @@ impl HeatField {
         let w = ((extent.x / texel).ceil() as u32).clamp(1, HEAT_MAX_TEXELS);
         let h = ((extent.y / texel).ceil() as u32).clamp(1, HEAT_MAX_TEXELS);
         let n = house.floors.len().clamp(1, HEAT_MAX_LAYERS);
-        let mut outline = Vec::new();
-        for (fi, f) in house.floors.iter().enumerate().take(HEAT_MAX_LAYERS) {
-            let z = f.elevation + OUTLINE_LIFT_M;
-            for r in &f.rooms {
-                let pts: Vec<Vec3> = r
-                    .boundary
-                    .iter()
-                    .filter_map(|n| f.nodes.get(n).map(|&(x, y)| Vec3::new(x, y, z)))
-                    .collect();
-                if pts.len() < 3 {
-                    continue;
-                }
-                for i in 0..pts.len() {
-                    let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
-                    // an edge two rooms share is drawn once (both dash phases would
-                    // overlap into a solid line)
-                    let shared = outline
-                        .iter()
-                        .any(|&(g, p, q)| g == fi && ((p == a && q == b) || (p == b && q == a)));
-                    if !shared {
-                        outline.push((fi, a, b));
-                    }
-                }
-            }
-        }
         Self {
             origin: lo,
             texel,
             size: (w, h),
             layers: vec![vec![[0, 0]; (w * h) as usize]; n],
             dirty: vec![true; n],
-            outline,
-            outline_dirty: true,
         }
-    }
-
-    /// The dashed room outline: `(floor, a, b)` per room boundary edge (D31).
-    pub fn outline(&self) -> &[(usize, Vec3, Vec3)] {
-        &self.outline
-    }
-
-    /// Whether the outline needs uploading; clears the flag.
-    pub fn take_outline_dirty(&mut self) -> bool {
-        std::mem::take(&mut self.outline_dirty)
     }
 
     /// Texels (width, height).
@@ -232,42 +190,6 @@ mod tests {
 
     fn minimal() -> House {
         from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap()
-    }
-
-    /// D31: the dashed outline holds every room's boundary, closed, just above its floor;
-    /// it is dirty once per new field.
-    #[test]
-    fn outline_has_every_room_edge() {
-        let house = minimal();
-        let mut field = HeatField::for_house(&house);
-        let f = &house.floors[0];
-        let edges: usize = f.rooms.iter().map(|r| r.boundary.len()).sum();
-        assert_eq!(field.outline().len(), edges);
-        for (floor, a, b) in field.outline() {
-            assert_eq!(*floor, 0);
-            assert!((a.z - f.elevation - OUTLINE_LIFT_M).abs() < 1e-6);
-            assert!(a != b);
-        }
-        assert!(field.take_outline_dirty());
-        assert!(!field.take_outline_dirty());
-    }
-
-    /// A wall-less edge two rooms share is drawn once, so its dashes stay dashes.
-    #[test]
-    fn outline_shares_room_edges_once() {
-        let mut house = minimal();
-        let f = &mut house.floors[0];
-        let ids: Vec<_> = f.rooms[0].boundary.clone();
-        assert_eq!(ids.len(), 4);
-        f.nodes.insert("h1".into(), (2.5, 0.0));
-        f.nodes.insert("h2".into(), (2.5, 4.0));
-        let mut east = f.rooms[0].clone();
-        f.rooms[0].boundary = vec![ids[0].clone(), "h1".into(), "h2".into(), ids[3].clone()];
-        east.id = "r2".into();
-        east.boundary = vec!["h1".into(), ids[1].clone(), ids[2].clone(), "h2".into()];
-        f.rooms.push(east);
-        let field = HeatField::for_house(&house);
-        assert_eq!(field.outline().len(), 7, "8 room edges, one shared");
     }
 
     fn rect_house(w: f32, h: f32) -> House {

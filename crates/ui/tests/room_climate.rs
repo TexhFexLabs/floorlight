@@ -161,9 +161,11 @@ fn room_badge_appears_from_a_sensor_object() {
     );
 }
 
-/// P8.2.4: the room label is the eyebrow name with the room's values on one sub line.
+/// Owner's choice B6 (after P8.9.5): the room tag is the eyebrow name over the values in
+/// mono, the units faint and no " · " between them; one tag per room (no separate name
+/// label), standing in the room's back corner as seen from the camera.
 #[test]
-fn room_label_shows_climate_sub_line() {
+fn room_tag_shows_name_and_values() {
     let house = house_with_objects(&format!(
         "{}\n{}",
         obj("t1", 2.0, 2.0, "sensor.a"),
@@ -185,6 +187,24 @@ fn room_label_shows_climate_sub_line() {
     settle(&mut shell, &mut host);
     let out = shell.ui_pass_for_test(64, &mut host);
     let t = texts(&out);
-    assert!(t.iter().any(|t| t == "LIVING"), "{t:?}");
-    assert!(t.iter().any(|t| t == "21,4 °C · 48 %"), "{t:?}");
+    // one tag for the room: every "LIVING" galley is the same tag (with its halo copies
+    // 1.5 px around it), no separate name label elsewhere
+    let mut at = Vec::new();
+    for c in &out.shapes {
+        if let egui::Shape::Text(s) = &c.shape
+            && s.galley.text() == "LIVING"
+        {
+            at.push(s.pos);
+        }
+    }
+    assert!(!at.is_empty(), "{t:?}");
+    assert!(
+        at.iter().all(|p| p.distance(at[0]) < 4.0),
+        "one tag: {at:?}"
+    );
+    assert!(t.iter().any(|t| t == "21,4 °C  48 %"), "{t:?}");
+    assert!(
+        !t.iter().any(|t| t.contains("°C ·")),
+        "no dot separator: {t:?}"
+    );
 }

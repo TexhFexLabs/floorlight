@@ -42,12 +42,8 @@ use crate::{DeviceRegistry, I18n};
 /// to 50 m in phase 8, D25: the design's whole-house home view sits about 25 m away).
 pub const OVERLAY_MAX_DIST_M: f32 = 50.0;
 
-/// Room labels float this far above their floor.
-pub const ROOM_LABEL_LIFT_M: f32 = 0.05;
 /// Media cards float this far above their object.
 pub const MEDIA_CARD_LIFT_M: f32 = 0.2;
-/// Climate badges float this far above their floor.
-pub const CLIMATE_BADGE_LIFT_M: f32 = 0.25;
 
 /// Stable per house: the index in the [`OverlaySet`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -182,6 +178,11 @@ pub trait OverlayWidget: Send + Sync {
     fn callout(&self) -> bool {
         false
     }
+    /// Where the overlay stands for a camera at `eye` (the room tag moves to the back
+    /// corner, B6); [`OverlayWidget::anchor`] by default. Must not allocate.
+    fn anchor_at(&self, _eye: Vec3) -> Vec3 {
+        self.anchor()
+    }
     /// The house object this overlay belongs to, if any: its open panel brings a faded
     /// overlay back to full strength (ADR 0044).
     fn object(&self) -> Option<&ObjectId> {
@@ -250,27 +251,27 @@ impl OverlaySet {
         let climate = crate::climate::effective_climate(house, replica.unwrap_or(&empty));
         for (fi, f) in house.floors.iter().enumerate() {
             for (ri, r) in f.rooms.iter().enumerate() {
-                let Some(p) = floorlight_house::rooms::label_point(f, r) else {
+                let pts: Vec<glam::Vec2> = r
+                    .boundary
+                    .iter()
+                    .filter_map(|n| f.nodes.get(n).map(|&(x, y)| glam::Vec2::new(x, y)))
+                    .collect();
+                let Some(corners) = room::RoomCorners::new(&pts, f.elevation + room::TAG_LIFT_M)
+                else {
                     continue;
                 };
-                widgets.push(Box::new(room::RoomLabel {
-                    anchor: Vec3::new(p.x, p.y, f.elevation + ROOM_LABEL_LIFT_M),
-                    floor: fi,
-                    name: r.name.clone(),
-                }));
-                if let Some(b) = climate
+                // one tag per room: with values when it has sensors (B6)
+                let badge = climate
                     .iter()
                     .find(|c| c.floor == fi && c.room == ri)
-                    .and_then(|c| {
-                        climate::ClimateBadge::new(
-                            Vec3::new(p.x, p.y, f.elevation + CLIMATE_BADGE_LIFT_M),
-                            fi,
-                            &r.name,
-                            c,
-                        )
-                    })
-                {
-                    widgets.push(Box::new(b));
+                    .and_then(|c| climate::ClimateBadge::new(corners.clone(), fi, &r.name, c));
+                match badge {
+                    Some(b) => widgets.push(Box::new(b)),
+                    None => widgets.push(Box::new(room::RoomLabel {
+                        corners,
+                        floor: fi,
+                        name: r.name.clone(),
+                    })),
                 }
             }
         }
@@ -488,12 +489,14 @@ impl OverlaySet {
                 continue;
             }
             let lift = self.visuals.get(w.floor()).map_or(0.0, |v| v.z_offset);
-            let anchor = w.anchor() + Vec3::Z * lift;
+            let anchor = w.anchor_at(eye) + Vec3::Z * lift;
             let dist = anchor.distance(eye);
             if dist.is_nan() || dist >= view.max_dist {
                 continue;
             }
-            if w.needs_zoom() && dist > view.label_dist {
+            // zoomed in = near the overlay's home (the room's middle for a tag in its
+            // back corner)
+            if w.needs_zoom() && (w.anchor() + Vec3::Z * lift).distance(eye) > view.label_dist {
                 continue;
             }
             let Some(at) = crate::app::state::project(view_proj, anchor, viewport) else {

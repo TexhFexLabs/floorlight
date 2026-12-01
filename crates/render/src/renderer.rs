@@ -186,8 +186,6 @@ pub struct Renderer {
     wall_pipeline: wgpu::RenderPipeline,
     block_pipeline: wgpu::RenderPipeline,
     edge_pipeline: wgpu::RenderPipeline,
-    /// The heatmap's dashed room outline (D31).
-    dash_pipeline: wgpu::RenderPipeline,
     /// Every part shape in one buffer pair (P8.10.1, D34).
     atlas: crate::atlas::Atlas,
     /// The scene's shape groups (instance range per shape).
@@ -202,8 +200,6 @@ pub struct Renderer {
     pending_slot_rows: Option<(u32, u32)>,
     chunks: Vec<MeshChunk>,
     edges: Option<(TrackedBuffer, u32)>,
-    /// The heatmap's room outline (D31), uploaded with the field; drawn while it is on.
-    heat_lines: Option<(TrackedBuffer, u32)>,
     glow: GlowPass,
     grid: crate::grid::GridPass,
     shadow: ShadowPass,
@@ -925,8 +921,6 @@ impl GlowPass {
 struct PipelineSpec<'a> {
     label: &'a str,
     body: &'a str,
-    /// The fragment entry point (`fs_main` for all but the dashed outline).
-    fs: &'a str,
     buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
     cull: Option<wgpu::Face>,
     blend: Option<wgpu::BlendState>,
@@ -968,7 +962,7 @@ fn pipeline(
             },
             fragment: Some(wgpu::FragmentState {
                 module: &module,
-                entry_point: Some(spec.fs),
+                entry_point: Some("fs_main"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
@@ -1039,14 +1033,13 @@ fn make_targets(
     }
 }
 
-/// The wall, block, edge and dashed-outline pipelines for one MSAA count.
+/// The wall, block and edge pipelines for one MSAA count.
 fn scene_pipelines(
     gpu: &GpuContext,
     layout: &wgpu::PipelineLayout,
     format: wgpu::TextureFormat,
     msaa: u32,
 ) -> (
-    wgpu::RenderPipeline,
     wgpu::RenderPipeline,
     wgpu::RenderPipeline,
     wgpu::RenderPipeline,
@@ -1079,7 +1072,6 @@ fn scene_pipelines(
         &PipelineSpec {
             label: "walls",
             body: include_str!("shaders/walls.wgsl"),
-            fs: "fs_main",
             buffers: &[Some(mesh_layout)],
             cull: Some(wgpu::Face::Back),
             blend: None,
@@ -1094,7 +1086,6 @@ fn scene_pipelines(
         &PipelineSpec {
             label: "blocks",
             body: include_str!("shaders/blocks.wgsl"),
-            fs: "fs_main",
             buffers: &[Some(cube_layout), Some(instance_layout)],
             cull: Some(wgpu::Face::Back),
             blend: None,
@@ -1109,30 +1100,13 @@ fn scene_pipelines(
         &PipelineSpec {
             label: "edges",
             body: include_str!("shaders/edges.wgsl"),
-            fs: "fs_main",
-            buffers: &[Some(edge_layout.clone())],
-            cull: None,
-            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-            depth_write: false,
-        },
-    );
-    // the heatmap's dashed room outline (D31): the edge pass with another fragment
-    let dash_pipeline = pipeline(
-        gpu,
-        layout,
-        format,
-        msaa,
-        &PipelineSpec {
-            label: "heat outline",
-            body: include_str!("shaders/edges.wgsl"),
-            fs: "fs_dashed",
             buffers: &[Some(edge_layout)],
             cull: None,
             blend: Some(wgpu::BlendState::ALPHA_BLENDING),
             depth_write: false,
         },
     );
-    (wall_pipeline, block_pipeline, edge_pipeline, dash_pipeline)
+    (wall_pipeline, block_pipeline, edge_pipeline)
 }
 
 /// Stretches the scaled scene onto the surface (P5.3.2).
@@ -1394,7 +1368,7 @@ impl Renderer {
                 bind_group_layouts: &[Some(&bgl)],
                 immediate_size: 0,
             });
-        let (wall_pipeline, block_pipeline, edge_pipeline, dash_pipeline) =
+        let (wall_pipeline, block_pipeline, edge_pipeline) =
             scene_pipelines(gpu, &layout, color_format, msaa);
         let glow = GlowPass::new(gpu, &layout, color_format, msaa);
         let grid = crate::grid::GridPass::new(gpu, &bgl, color_format, msaa, &palette);
@@ -1429,7 +1403,6 @@ impl Renderer {
             wall_pipeline,
             block_pipeline,
             edge_pipeline,
-            dash_pipeline,
             atlas,
             groups: Vec::new(),
             draws: Vec::new(),
@@ -1439,7 +1412,6 @@ impl Renderer {
             pending_slot_rows: None,
             chunks: Vec::new(),
             edges: None,
-            heat_lines: None,
             glow,
             grid,
             shadow,
@@ -1491,12 +1463,8 @@ impl Renderer {
         }
         if msaa != self.msaa {
             self.msaa = msaa;
-            (
-                self.wall_pipeline,
-                self.block_pipeline,
-                self.edge_pipeline,
-                self.dash_pipeline,
-            ) = scene_pipelines(gpu, &self.layout, self.color_format, msaa);
+            (self.wall_pipeline, self.block_pipeline, self.edge_pipeline) =
+                scene_pipelines(gpu, &self.layout, self.color_format, msaa);
             self.glow
                 .rebuild(gpu, &self.layout, self.color_format, msaa);
             self.grid.rebuild(gpu, self.color_format, msaa);
@@ -1641,8 +1609,6 @@ impl Renderer {
             std::mem::offset_of!(ColorsUniform, heat_slots) as u64,
             bytemuck::bytes_of(&heat_slots),
         );
-        // the outline carries slots of the old layout: the next field upload rebuilds it
-        self.heat_lines = None;
         let edges = edge_instances(geo);
         self.edges = (!edges.is_empty()).then(|| {
             (
@@ -1840,29 +1806,6 @@ impl Renderer {
         for l in layers {
             self.heat.write_layer(gpu, l, field.layer(l as usize));
         }
-        if field.take_outline_dirty() || self.heat_lines.is_none() {
-            let lines: Vec<EdgeInstance> = field
-                .outline()
-                .iter()
-                .map(|&(floor, a, b)| EdgeInstance {
-                    a: a.to_array(),
-                    b: b.to_array(),
-                    slot: self.slot_layout.floor_slot(floor),
-                })
-                .collect();
-            self.heat_lines = (!lines.is_empty()).then(|| {
-                (
-                    TrackedBuffer::with_data(
-                        &gpu.device,
-                        "heat outline",
-                        wgpu::BufferUsages::VERTEX,
-                        bytemuck::cast_slice(&lines),
-                        &gpu.mem,
-                    ),
-                    lines.len() as u32,
-                )
-            });
-        }
         let (o, e) = (field.origin(), field.extent());
         self.heat_on = true;
         self.write_heat_params(gpu, [o.x, o.y, 1.0 / e.x, 1.0 / e.y]);
@@ -1974,14 +1917,6 @@ impl Renderer {
             }
             if let Some((buf, count)) = &self.edges {
                 pass.set_pipeline(&self.edge_pipeline);
-                pass.set_vertex_buffer(0, buf.buffer.slice(..));
-                pass.draw(0..6, 0..*count);
-                calls += 1;
-            }
-            if self.heat_on
-                && let Some((buf, count)) = &self.heat_lines
-            {
-                pass.set_pipeline(&self.dash_pipeline);
                 pass.set_vertex_buffer(0, buf.buffer.slice(..));
                 pass.draw(0..6, 0..*count);
                 calls += 1;
