@@ -758,7 +758,7 @@ fn blur_runs_only_where_and_when_glass_needs_it() {
     let cam = camera(Vec3::new(-6.0, -6.0, 10.0), Vec3::new(3.0, 2.0, 0.0), size);
     let tex = target(&gpu, size);
     let view = tex.create_view(&Default::default());
-    let mut frame = |r: &mut Renderer, scene: bool, regions: &BlurRegions| {
+    let frame = |r: &mut Renderer, scene: bool, regions: &BlurRegions| {
         let cmd = scene.then(|| r.render(&gpu, &cam));
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         let ran = r.blur_backdrop(&mut enc, regions);
