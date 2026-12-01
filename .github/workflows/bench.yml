@@ -45,7 +45,7 @@ jobs:
       - run: cargo xtask size-check target/release/floorlight
       - name: Scenarios
         run: |
-          for s in startup orbit orbit-lit idle idle-live toggle; do
+          for s in startup orbit orbit-lit idle idle-live toggle ui-anim; do
             cargo xtask bench --scenario "$s" --venue zimaboard --size 1920x1080 --bin target/release/floorlight
           done
       - run: cargo xtask budget-check --venue zimaboard
