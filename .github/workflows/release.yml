@@ -107,7 +107,8 @@ jobs:
   # The Home Assistant add-on images (P8.13.4, ADR 0048, plan D40): one image per HA
   # architecture from the Linux release binaries above, pushed to GHCR as
   # floorlight-addon-<ha-arch>:<version>. No extra actions: the runner's docker and buildx.
-  # The Dockerfile has no RUN step, so the arm64 image builds without emulation.
+  # No RUN step runs on the target architecture, so the arm64 image builds without
+  # emulation.
   addon:
     needs: linux
     runs-on: ubuntu-latest
@@ -148,5 +149,14 @@ jobs:
           echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker buildx build --platform "${{ matrix.platform }}" \
             --build-arg "VERSION=${version}" \
-            --tag "$image" --push deploy/addon
+            --tag "$image" --load deploy/addon
+          # the binary must load in the image (glibc, libraries; phase 8 review I3); the
+          # runner is amd64, so only that image can run here
+          if [ "${{ matrix.docker_arch }}" = amd64 ]; then
+            out=$(docker run --rm --entrypoint ldd "$image" /usr/bin/floorlight)
+            echo "$out"
+            if echo "$out" | grep -q "not found"; then echo "the binary does not load in the image"; exit 1; fi
+            test -s <(docker run --rm --entrypoint cat "$image" /etc/ssl/certs/ca-certificates.crt)
+          fi
+          docker push "$image"
           echo "pushed $image"

@@ -46,3 +46,7 @@ HACS installs integrations and frontend cards, not add-ons. Add-ons come from an
 
 ## Addendum 1 (2026-12-01, P8.13.1): the Supervisor token and `config/auth/list`
 The check on a real HA OS is still open (it needs the owner's HA or a throwaway VM). Both paths are built, so the check only decides which one carries the roles: the hub asks HA for the user list (`config/auth/list`) every 5 minutes at most; if HA refuses, the `admin_users` option decides and the list is asked for again after 5 minutes. Admins are the HA owner and members of `system-admin`; system-generated users (the Supervisor's own) never get a role from the list.
+
+## Addendum 1 (2026-12-02, phase 8 review I3)
+- The image is based on `debian:trixie-slim` (glibc 2.41) instead of `bookworm-slim` (2.36): the amd64 release binary is built on `ubuntu-latest` (glibc 2.39) and might not load on bookworm. It carries the system CA certificates (copied from a stage on the build platform, so no step runs under emulation), because the hub verifies HTTPS (artwork URLs, extra sources) against the system trust store.
+- The release job loads each image before pushing it and, for amd64, checks with `ldd` that the binary loads and that the trust store is present.
