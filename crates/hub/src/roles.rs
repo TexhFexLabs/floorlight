@@ -128,15 +128,25 @@ impl IngressRoles {
         true
     }
 
-    /// HA's answer: `(user id, admin)` pairs.
-    pub fn set_users(&mut self, users: impl IntoIterator<Item = (Box<str>, bool)>, now_ms: u64) {
-        self.admins = users
+    /// HA's answer: `(user id, admin)` pairs. Returns whether the set of admins changed
+    /// (review I4: the host then re-roles the open ingress sessions).
+    pub fn set_users(
+        &mut self,
+        users: impl IntoIterator<Item = (Box<str>, bool)>,
+        now_ms: u64,
+    ) -> bool {
+        let mut admins: Vec<Box<str>> = users
             .into_iter()
             .filter(|(_, a)| *a)
             .map(|(id, _)| id)
             .collect();
+        admins.sort_unstable();
+        admins.dedup();
+        let changed = admins != self.admins;
+        self.admins = admins;
         self.fetched_ms = Some(now_ms);
         self.in_flight = false;
+        changed
     }
 
     /// HA refused or failed: keep the last list (if any) and the fallback; ask again after
@@ -229,6 +239,29 @@ mod tests {
         // a user lost admin rights in HA
         r.set_users([("a1".into(), false)], 10 + ADMIN_LIST_TTL_MS);
         assert_eq!(r.role("a1"), Role::Controller);
+    }
+
+    /// Review I4: a new list reports whether any role changed, so the host can make open
+    /// panel sessions reconnect with their new role (also when the first list arrives
+    /// after an admin already opened the panel as a controller).
+    #[test]
+    fn set_users_reports_a_role_change() {
+        let mut r = IngressRoles::default();
+        assert!(
+            r.set_users([("a1".into(), true), ("u2".into(), false)], 0),
+            "first list"
+        );
+        assert!(
+            !r.set_users([("u2".into(), false), ("a1".into(), true)], 1),
+            "same admins"
+        );
+        assert!(r.set_users([("a1".into(), false)], 2), "a1 lost admin");
+        assert!(!r.set_users([("u3".into(), false)], 3), "still no admin");
+        let mut empty = IngressRoles::default();
+        assert!(
+            !empty.set_users([("u1".into(), false)], 0),
+            "no admin: everyone stays controller"
+        );
     }
 
     /// P8.13.1: when the token may not read the list, `admin_users` decides, and the list

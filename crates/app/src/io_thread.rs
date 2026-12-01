@@ -1441,7 +1441,9 @@ impl Io {
                 }
                 let s = self.fanout.open(role, Lane::Remote(Box::new(outlet)));
                 if ingress {
-                    // an HA user through the panel: no paired device behind it
+                    // an HA user through the panel: no paired device behind it; the
+                    // marker lets a role change close these sessions (review I4)
+                    self.fanout.bind_device(s, device);
                 } else if let Some(info) =
                     self.registry.as_ref().and_then(|r| r.device_info(device))
                 {
@@ -1824,7 +1826,12 @@ impl Io {
                 match r {
                     Ok(users) => {
                         tracing::info!(users = users.len(), "HA user list for the panel roles");
-                        roles.set_users(users.into_iter().map(|u| (u.id, u.admin)), now);
+                        // a role changed (or the first list came after an admin opened
+                        // the panel): the panels reconnect and get their role (review I4)
+                        if roles.set_users(users.into_iter().map(|u| (u.id, u.admin)), now) {
+                            tracing::info!("panel roles changed; the open panels reconnect");
+                            self.fanout.close_device(server::INGRESS_DEVICE);
+                        }
                     }
                     Err(code) => {
                         tracing::warn!(%code, "HA refused the user list; the admin_users option decides");
