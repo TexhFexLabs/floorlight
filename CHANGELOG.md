@@ -247,6 +247,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Wall end caps: every joint between two walls is closed by an end cap on the wall's own
   slot, so a lowered wall no longer shows the inside of its high neighbour; the outline
   is taken without the caps, so two high walls keep a clean mitre (P8.9.1, ADR 0044).
+- Earlier cutaway: in Walls Auto a wall drops when the camera is within about ±96° of its
+  outward normal (was ±78°), so side-on walls no longer block the view (P8.9.2, ADR 0044).
 
 ### Added
 

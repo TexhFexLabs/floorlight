@@ -7,8 +7,9 @@ use crate::slots::SlotLayout;
 
 /// Lowered walls keep this much height (metres).
 pub const PLINTH_M: f32 = 0.30;
-/// A wall is lowered when its outward normal faces the camera more than this.
-pub const CUTAWAY_DOT: f32 = 0.2;
+/// A wall is lowered when its outward normal faces the camera more than this. −0.1 drops a
+/// wall inside about ±96° of its normal, a ≈ 190° arc (ADR 0044; tuned at preview 6).
+pub const CUTAWAY_DOT: f32 = -0.1;
 /// Cutaway animation length.
 pub const CUTAWAY_MS: u32 = 250;
 
@@ -270,6 +271,34 @@ mod tests {
             &mut caps,
         );
         assert!(low(&caps).is_empty());
+    }
+
+    /// One wall at the origin facing +X; the eye sits 10 m away at `deg` from that normal.
+    fn wall_low_at(deg: f32) -> bool {
+        let wall = [WallInfo {
+            slot: 0,
+            floor: 0,
+            centre: Vec2::ZERO,
+            outward: Vec2::X,
+            base_z: 0.0,
+            top_z: 2.6,
+        }];
+        let a = deg.to_radians();
+        let eye = Vec3::new(10.0 * a.cos(), 10.0 * a.sin(), 5.0);
+        let mut caps = Vec::new();
+        cutaway_targets(&wall, eye, WallMode::Auto, &mut caps);
+        !low(&caps).is_empty()
+    }
+
+    #[test]
+    fn cutaway_dot_lowers_wider_arc() {
+        // ADR 0044: a wall drops inside about ±96° of its outward normal.
+        assert!(wall_low_at(0.0));
+        assert!(wall_low_at(80.0));
+        assert!(wall_low_at(90.0), "a wall side-on to the eye drops");
+        assert!(wall_low_at(-90.0));
+        assert!(!wall_low_at(110.0), "a wall turned away stays up");
+        assert!(!wall_low_at(180.0));
     }
 
     #[test]
