@@ -61,6 +61,8 @@ struct Gfx {
 /// What the 2D layer shows; owned by the shell, read by the egui pass.
 pub struct UiState {
     pub i18n: I18n,
+    /// The safe-area insets (the web client on a phone, D23).
+    pub insets: Insets,
     /// Active top-level page (P8.3.1, D9).
     pub page: Page,
     /// Page navigation requested by the rail, header, or tab bar this frame.
@@ -270,6 +272,7 @@ impl UiState {
             gallery: None,
             chrome: crate::chrome::Chrome::default(),
             scene_chrome: crate::scene_chrome::SceneChromeState::default(),
+            insets: Insets::default(),
             editor_chrome: Default::default(),
             editor_undo: None,
             editor_save: false,
@@ -804,6 +807,14 @@ impl Shell {
 
     pub fn set_scale(&mut self, scale: f64) {
         self.scale = scale;
+    }
+
+    /// The screen edges the chrome keeps clear of (a phone's notch and home bar, D23).
+    pub fn set_insets(&mut self, insets: Insets) {
+        if self.ui.insets != insets {
+            self.ui.insets = insets;
+            self.request_redraw();
+        }
     }
 
     /// The window's physical size and scale before graphics exist (tests, and hosts
@@ -2895,6 +2906,15 @@ pub fn over_egui(layer: Option<egui::LayerId>, free: Option<egui::Rect>, pos: eg
     }
 }
 
+/// Safe-area insets in logical px (D23): the browser's `env(safe-area-inset-*)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Insets {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+}
+
 /// Where overlays may paint: the screen without the docked detail panel (left of the
 /// stage: everything right of it) or the bottom sheet (everything above it).
 fn overlay_clip(screen: egui::Rect, panel: Option<egui::Rect>) -> egui::Rect {
@@ -3145,6 +3165,41 @@ fn build_ui(
             draw_overlays(root.ctx(), set, &mut octx);
         }
 
+        // the safe area first: the chrome sits inside it (D23)
+        let ins = ui.insets;
+        let edge = egui::Frame::NONE.fill(tk.bg);
+        if ins.top > 0.0 {
+            egui::Panel::top("safe-top")
+                .frame(edge)
+                .show_separator_line(false)
+                .resizable(false)
+                .exact_size(ins.top)
+                .show(root, |_| {});
+        }
+        if ins.bottom > 0.0 {
+            egui::Panel::bottom("safe-bottom")
+                .frame(edge)
+                .show_separator_line(false)
+                .resizable(false)
+                .exact_size(ins.bottom)
+                .show(root, |_| {});
+        }
+        if ins.left > 0.0 {
+            egui::Panel::left("safe-left")
+                .frame(edge)
+                .show_separator_line(false)
+                .resizable(false)
+                .exact_size(ins.left)
+                .show(root, |_| {});
+        }
+        if ins.right > 0.0 {
+            egui::Panel::right("safe-right")
+                .frame(edge)
+                .show_separator_line(false)
+                .resizable(false)
+                .exact_size(ins.right)
+                .show(root, |_| {});
+        }
         // Shell navigation chrome: left rail (Desktop/Compact) or bottom tab bar (Phone) + top header (P8.3.1)
         ui.nav_rects.clear();
         ui.rail_rect = None;
@@ -3263,7 +3318,11 @@ fn build_ui(
             Some(NavTarget::Dashboard) => ui.page_request = Some(Page::Dashboard),
             Some(NavTarget::List) => ui.page_request = Some(Page::List),
             Some(NavTarget::Editor) => ui.page_request = Some(Page::Editor),
-            Some(NavTarget::Settings) => ui.page_request = Some(Page::Settings(ui.settings.tab)),
+            Some(NavTarget::Settings) => {
+                // the tab bar opens the phone's list of tabs (P8.8.1)
+                ui.settings.phone_list = true;
+                ui.page_request = Some(Page::Settings(ui.settings.tab));
+            }
             Some(NavTarget::Theme) => ui.theme_popover_open = !ui.theme_popover_open,
             None => {}
         }

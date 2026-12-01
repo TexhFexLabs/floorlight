@@ -231,11 +231,14 @@ impl ObjectList {
     ) -> Option<ListAction> {
         let t = crate::ds::tokens(root.ctx());
         let mut action = None;
+        let phone = crate::ds::layout::Breakpoint::of(root.ctx().content_rect().size())
+            == crate::ds::layout::Breakpoint::Phone;
+        let (mx, my) = if phone { (16, 12) } else { (28, 22) };
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(t.bg).inner_margin(egui::Margin {
-                left: 28,
-                right: 28,
-                top: 22,
+                left: mx,
+                right: mx,
+                top: my,
                 bottom: 16,
             }))
             .show(root, |ui| {
@@ -270,24 +273,34 @@ impl ObjectList {
         ui.add_space(4.0);
         ui.label(text::display(i18n.t("list-title").into_owned(), &t, false));
         ui.add_space(t.space[3]);
-        ui.horizontal(|ui| {
-            let l_obj = i18n.t("list-objects");
-            let l_dev = i18n.t("list-devices");
-            let l_unp = i18n.t("list-unplaced");
-            let opts = [
-                (ListTab::Objects, l_obj.as_ref()),
-                (ListTab::Devices, l_dev.as_ref()),
-                (ListTab::Unplaced, l_unp.as_ref()),
-            ];
+        let l_obj = i18n.t("list-objects");
+        let l_dev = i18n.t("list-devices");
+        let l_unp = i18n.t("list-unplaced");
+        let opts = [
+            (ListTab::Objects, l_obj.as_ref()),
+            (ListTab::Devices, l_dev.as_ref()),
+            (ListTab::Unplaced, l_unp.as_ref()),
+        ];
+        let filter_hint = i18n.t("list-filter");
+        if ui.available_width() < 640.0 {
+            // phone: the tabs, then the search field under them (P8.8.1)
             crate::ds::widgets::Segmented::new("list-tabs", &mut self.tab, &opts).show(ui);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                crate::ds::widgets::TextField::new(&mut self.filter)
-                    .placeholder(&i18n.t("list-filter"))
-                    .width(260.0)
-                    .show(ui);
-                crate::ds::icon::show(ui, crate::ds::icon::Icon::Search, 16.0, t.dim);
+            ui.add_space(t.space[2]);
+            crate::ds::widgets::TextField::new(&mut self.filter)
+                .placeholder(&filter_hint)
+                .show(ui);
+        } else {
+            ui.horizontal(|ui| {
+                crate::ds::widgets::Segmented::new("list-tabs", &mut self.tab, &opts).show(ui);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    crate::ds::widgets::TextField::new(&mut self.filter)
+                        .placeholder(&filter_hint)
+                        .width(260.0)
+                        .show(ui);
+                    crate::ds::icon::show(ui, crate::ds::icon::Icon::Search, 16.0, t.dim);
+                });
             });
-        });
+        }
         ui.add_space(t.space[4]);
         self.rows.clear();
         self.switches.clear();
@@ -465,7 +478,16 @@ impl ObjectList {
         let entity = object.and_then(|o| o.entity.as_ref()).map(|e| e.to_ref());
         let state = entity.as_ref().and_then(|e| replica.view(e));
         let w = ui.available_width();
-        let h = t.touch(44.0);
+        // phone (P8.8.1): a two-line card, the state under the name, no Show-in-3D button
+        // (a tap on the card shows the object in 3D)
+        let narrow = w < 520.0;
+        // the phone card is as tall as its lines: name, entity id, state
+        let lines = 1 + usize::from(entity.is_some()) + usize::from(state.is_some());
+        let h = if narrow {
+            t.touch(44.0).max(14.0 + lines as f32 * 18.0)
+        } else {
+            t.touch(44.0)
+        };
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
         self.rows.push((r.id.clone(), rect));
         if resp.hovered() {
@@ -501,8 +523,19 @@ impl ObjectList {
         };
         crate::ds::icon::show(ui, icon, 16.0, t.dim);
         ui.add_space(6.0);
+        let word = state.map(|s| state_word(s, i18n, &t));
+        // the text block, centred in the row (a vertical layout starts at the top)
+        let text_h = t.size.body * 1.35
+            + if entity.is_some() {
+                t.size.small * 1.3 + 1.0
+            } else {
+                0.0
+            }
+            + if narrow && word.is_some() { 20.0 } else { 0.0 };
+        let pad = ((h - text_h) / 2.0).max(0.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
+            ui.add_space(pad);
             ui.label(text::body(r.name.as_ref(), &t));
             if let Some(e) = &entity {
                 ui.label(
@@ -511,14 +544,28 @@ impl ObjectList {
                         .size(t.size.small - 1.0),
                 );
             }
+            if narrow && let Some((word, color)) = &word {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    crate::ds::surfaces::StatusDot::new(*color)
+                        .size(6.0)
+                        .show(ui);
+                    ui.label(text::mono(word.as_str(), &t).color(if *color == t.dim {
+                        t.text
+                    } else {
+                        *color
+                    }));
+                });
+            }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if crate::ds::widgets::Button::new(&i18n.t("list-show-3d"))
-                .kind(crate::ds::widgets::ButtonKind::Ghost)
-                .size(crate::ds::widgets::ButtonSize::S)
-                .icon(crate::ds::icon::Icon::Box)
-                .show(ui)
-                .clicked()
+            if !narrow
+                && crate::ds::widgets::Button::new(&i18n.t("list-show-3d"))
+                    .kind(crate::ds::widgets::ButtonKind::Ghost)
+                    .size(crate::ds::widgets::ButtonSize::S)
+                    .icon(crate::ds::icon::Icon::Box)
+                    .show(ui)
+                    .clicked()
             {
                 action = Some(ListAction::Focus(r.id.clone()));
             }
@@ -534,47 +581,7 @@ impl ObjectList {
                     action = Some(ListAction::Toggle(e.clone()));
                 }
             }
-            if let Some(s) = state {
-                let (word, color) = match &*s.state {
-                    "unavailable" | "unknown" => {
-                        (i18n.t("panel-state-unavailable").into_owned(), t.alert)
-                    }
-                    "on" | "playing" | "open" => {
-                        let key = format!("panel-state-{}", s.state);
-                        let w = i18n.t(&key);
-                        (
-                            if w.starts_with("panel-state-") {
-                                s.state.to_string()
-                            } else {
-                                w.into_owned()
-                            },
-                            t.ok,
-                        )
-                    }
-                    other => {
-                        if crate::overlay::format::numeric(s).is_some() {
-                            let mut v = String::new();
-                            crate::overlay::format::format_value(
-                                &mut v,
-                                s,
-                                crate::overlay::format::kind_of(s),
-                                i18n.lang(),
-                            );
-                            (v, t.dim)
-                        } else {
-                            let key = format!("panel-state-{other}");
-                            let w = i18n.t(&key);
-                            (
-                                if w.starts_with("panel-state-") {
-                                    other.to_owned()
-                                } else {
-                                    w.into_owned()
-                                },
-                                t.dim,
-                            )
-                        }
-                    }
-                };
+            if !narrow && let Some((word, color)) = word {
                 ui.add_space(t.space[2]);
                 ui.label(text::mono(word, &t).color(if color == t.dim { t.text } else { color }));
                 crate::ds::surfaces::StatusDot::new(color)
@@ -749,5 +756,36 @@ impl ObjectList {
             }
         });
         action
+    }
+}
+
+/// The state word of a list row and its colour (the dot's and, unless dim, the text's).
+fn state_word(
+    s: &floorlight_protocol::EntityState,
+    i18n: &I18n,
+    t: &crate::ds::Tokens,
+) -> (String, egui::Color32) {
+    let word = |key: String, fallback: &str| {
+        let w = i18n.t(&key);
+        if w.starts_with("panel-state-") {
+            fallback.to_owned()
+        } else {
+            w.into_owned()
+        }
+    };
+    match &*s.state {
+        "unavailable" | "unknown" => (i18n.t("panel-state-unavailable").into_owned(), t.alert),
+        "on" | "playing" | "open" => (word(format!("panel-state-{}", s.state), &s.state), t.ok),
+        _ if crate::overlay::format::numeric(s).is_some() => {
+            let mut v = String::new();
+            crate::overlay::format::format_value(
+                &mut v,
+                s,
+                crate::overlay::format::kind_of(s),
+                i18n.lang(),
+            );
+            (v, t.dim)
+        }
+        other => (word(format!("panel-state-{other}"), other), t.dim),
     }
 }

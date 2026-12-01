@@ -210,6 +210,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   editor's plan view draws no lamp glow; the plan is fitted into the free stage and its
   overlay stays off the header; room labels, callouts, lamp markers and presence no
   longer paint over the docked detail panel or the bottom sheet (P8.7.3).
+- Phone layout: Settings opens as a list of tabs and each tab as its own page with a back
+  button; the list page stacks its tabs over the search field and shows two-line cards
+  (name, entity, state; a tap shows the object in 3D); the web client keeps the header and
+  the tab bar inside the iPhone's safe area (`env(safe-area-inset-*)`, D23); phone pages
+  use 16 px margins (P8.8.1).
 
 ### Added
 

@@ -383,6 +383,7 @@ impl WebApp {
         };
         match result {
             Ok((gpu, surface)) => {
+                self.shell.set_insets(safe_insets());
                 console_log(&format!(
                     "floorlight: {} on {:?}, msaa {}, u32 indices {}",
                     gpu.info.name, gpu.info.backend, gpu.msaa, gpu.index_u32
@@ -487,6 +488,10 @@ impl ApplicationHandler<WebEvent> for WebApp {
             _ => false,
         };
         let now_ms = self.now_ms();
+        if matches!(event, WindowEvent::Resized(_)) {
+            // a rotation changes the notch side (D23)
+            self.shell.set_insets(safe_insets());
+        }
         match input::window_event(&mut self.shell, &event, consumed, now_ms, &mut self.host) {
             WindowAction::Redraw => self.redraw(),
             WindowAction::Exit => event_loop.exit(),
@@ -502,6 +507,35 @@ impl ApplicationHandler<WebEvent> for WebApp {
             )),
             None => ControlFlow::Wait,
         });
+    }
+}
+
+/// The safe-area insets from the CSS variables `index.html` sets on `<body>` (D23).
+fn safe_insets() -> floorlight_ui::app::shell::Insets {
+    let read = || -> Option<[f32; 4]> {
+        let window = web_sys::window()?;
+        let body = window.document()?.body()?;
+        let style = window.get_computed_style(&body).ok()??;
+        let px = |name: &str| {
+            style
+                .get_property_value(name)
+                .ok()
+                .and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok())
+                .unwrap_or(0.0)
+        };
+        Some([
+            px("--fl-safe-top"),
+            px("--fl-safe-right"),
+            px("--fl-safe-bottom"),
+            px("--fl-safe-left"),
+        ])
+    };
+    let [top, right, bottom, left] = read().unwrap_or_default();
+    floorlight_ui::app::shell::Insets {
+        top,
+        right,
+        bottom,
+        left,
     }
 }
 

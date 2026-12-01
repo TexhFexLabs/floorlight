@@ -173,6 +173,10 @@ pub struct SettingsPanel {
     restart_request: bool,
     /// The house menu of the hub tab is open.
     house_menu: bool,
+    /// Phone (P8.8.1): a tab's page is shown, not the list of tabs.
+    pub phone_detail: bool,
+    /// The next `open_with` shows the phone list (the tab bar's Settings).
+    pub phone_list: bool,
 }
 
 impl SettingsPanel {
@@ -180,6 +184,8 @@ impl SettingsPanel {
     pub fn open_with(&mut self, tab: Tab, current: DeviceSettings) {
         self.open = true;
         self.tab = tab;
+        // the tab bar opens the list; a link to a tab (the header, a banner) its page
+        self.phone_detail = !std::mem::take(&mut self.phone_list);
         self.night_text = format_night(current.kiosk.night);
         self.draft = Some(current.clone());
         self.stored = Some(current);
@@ -331,11 +337,15 @@ impl SettingsPanel {
             .unwrap_or_else(|| v.info.hostname.clone());
         let eyebrow = i18n.t("settings-title");
         let mut pick = None;
+        let phone = crate::ds::layout::Breakpoint::of(root.ctx().content_rect().size())
+            == crate::ds::layout::Breakpoint::Phone;
+        let (mx, my) = if phone { (16, 12) } else { (28, 22) };
+        let mut back = false;
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(t.bg).inner_margin(egui::Margin {
-                left: 28,
-                right: 28,
-                top: 22,
+                left: mx,
+                right: mx,
+                top: my,
                 bottom: 16,
             }))
             .show(root, |ui| {
@@ -375,7 +385,26 @@ impl SettingsPanel {
                                         ui.add_space(72.0);
                                     });
                             };
-                        if wide {
+                        if phone && !self.phone_detail {
+                            // phone: the list of tabs first (spec §4.5)
+                            egui::ScrollArea::vertical()
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    pick = SideNav::new(&eyebrow, &title, &groups, None).show(ui);
+                                });
+                        } else if phone {
+                            if crate::ds::widgets::Button::new(&eyebrow)
+                                .icon(Icon::ChevronLeft)
+                                .kind(crate::ds::widgets::ButtonKind::Ghost)
+                                .size(crate::ds::widgets::ButtonSize::S)
+                                .show(ui)
+                                .clicked()
+                            {
+                                back = true;
+                            }
+                            ui.add_space(t.space[1]);
+                            content(ui, self, &mut action);
+                        } else if wide {
                             ui.horizontal_top(|ui| {
                                 ui.allocate_ui_with_layout(
                                     egui::vec2(240.0, ui.available_height()),
@@ -412,12 +441,18 @@ impl SettingsPanel {
                     },
                 );
             });
-        if let Some(tab) = pick
-            && tab != self.tab
-        {
-            self.tab = tab;
-            if tab == Tab::Backups {
-                action = Some(SettingsAction::RefreshBackups);
+        if back {
+            self.phone_detail = false;
+        }
+        if let Some(tab) = pick {
+            if phone {
+                self.phone_detail = true;
+            }
+            if tab != self.tab {
+                self.tab = tab;
+                if tab == Tab::Backups {
+                    action = Some(SettingsAction::RefreshBackups);
+                }
             }
         }
         // the unsaved-changes bar, floating at the bottom of the page

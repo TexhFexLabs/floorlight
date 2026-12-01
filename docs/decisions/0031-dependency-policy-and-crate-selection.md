@@ -295,3 +295,7 @@ Owner decision with the redesign ([ADR 0040](0040-ui-design-system-on-egui.md)).
 Removed at the same time: egui's `default_fonts` and `monochrome_emoji_fonts` features in `floorlight-ui` (addendum 18's symbol fonts are no longer needed, because icons are vector paths). The xtask SVG converter is our own code (a small path-data parser); no `usvg`/`resvg`.
 
 Rejected: `egui_phosphor` and other icon-font crates (they couple to egui releases, and a font has a fixed stroke weight), and `resvg` + `tiny-skia` at runtime (new crates, a texture per size and colour).
+
+## Addendum 20 (2026-12-01, P8.8.1) [C]
+
+**No new crate.** Two more `web-sys` features in `floorlight-web` (wasm32 only), at the pinned `=0.3.107`: `CssStyleDeclaration` and `HtmlElement`. The web client reads the phone's safe-area insets (D23) from CSS variables that `index.html` sets on `<body>` from `env(safe-area-inset-*)` (`Window::get_computed_style(&body)` → `get_property_value`) and passes them to `Shell::set_insets`, so the header and the tab bar stay clear of the notch and the home bar. Both features only generate bindings; the bundle size does not change measurably.
