@@ -334,3 +334,122 @@ Each 👁 preview appends the date, what was shown, the owner's answers and the 
 | 2 – shell and 3D (P8.3.5) | 2026-11-30 | Demo at 1440×900 High and Medium, Compact 820 px, the real house via the ZimaBoard hub (all commit 1c79bbe). **Walls:** closer to the mockup (darker, thinner-looking sides, bright top). **Camera:** the home view should frame the whole house from a steeper angle, as the mockup. **Callouts and lamp markers:** fine as they are. **Glass and chrome:** fine (High blur and Medium opaque; the six tools stay). | Wall side faces are premixed in sRGB like the mockup's fill opacity (`mix(bg, wall, 0.18)` was done in linear space and looked ~44 % bright), edges at 0.5 alpha; Metal snapshots regenerated. Demo home views at pitch 55°, 25 m (test: the whole ground floor fits the stage at 1440×900 and no overlay is faded there); overlay fade distance 30 → 50 m (D25). Before the preview: the bottom bar wraps into rows on Compact; `--size` sets the native window; preview.md runs the hub restart as separate ssh calls. |
 | 3 – panels, alerts, search, pages (P8.6.6) | 2026-12-01 | Demo at 1440×900 High (screens 1–7) and Medium (8), the real house via the ZimaBoard hub (9), all commit baaee25; hub + web redeployed. **Overall:** fits, go on. **Dashboard KPI row:** one joined strip with hairlines as in the mockup (not separate cards). **Themes in Settings → Hub:** cards with a mini preview (dark and light grids) instead of selects. **"Show in 3D":** frame the object's room with the object in the middle (it flew too close). | KPI row drawn as one card with hairline separators; theme grids of preview cards (background, panel, accent, text) that pick on click; `focus_object` frames the object's room, centred on the object. |
 | 4 – editor (P8.7.3) | 2026-12-01 | Demo at 1440×900 High (plan, wall, object, opening, floors, 3D, PIN setup), the real house via the ZimaBoard hub, all commit 4dcac01; hub + web redeployed. **Modal dialogs:** opaque panel cards (glass over the scrim looked muddy); floating tool dialogs stay glass. **Inspector:** always visible. **Editor plan:** calm, no lamp glow. **Tool rail:** icons only with tooltips. | `Dialog` paints modals as an opaque `panel` card with the shadow (test `modal_dialogs_are_opaque_floating_ones_glass`); `Renderer::set_glow`, off in the editor's plan view (test `glow_can_be_switched_off`). Found while preparing: room labels, callouts, lamp markers and presence painted over the docked detail panel, now clipped to the stage beside the panel or above the sheet (test `overlays_are_clipped_off_the_docked_panel`). Before the preview: the plan is fitted into the free stage, its overlay is clipped off the header, selections get a `bg` halo, number fields are one 34 px box, the floors dialog's name fields are full width. |
+
+## 11. Additions after preview 4 (owner, 2026-12-01)
+
+The owner asked for these after preview 4. They are built after preview 5 (P8.8.7) as WP8.9–WP8.14, shown at 👁 preview 6, and are all part of 1.0.0 (U21). Decisions in the chat on 2026-12-01; ADRs [0044](../decisions/0044-floor-views-v2.md)–[0048](../decisions/0048-home-assistant-add-on.md) and [ADR 0031 addendum 21](../decisions/0031-dependency-policy-and-crate-selection.md).
+
+### 11.1 Decisions
+
+| # | Topic | Decision |
+|---|---|---|
+| U21 | Scope | **Everything in 1.0.0**, including the HA add-on. Order: WP8.9 scene, WP8.10 objects, WP8.11 bottom bars, WP8.12 editor and platform, WP8.13 HA add-on, WP8.14 finish, then 👁 preview 6, the phase review, the PR and the release. |
+| U22 | "All floors" | Upper floors float about 0.5 m higher. Markers and callouts that lie under a higher slab, seen from the camera, fade to about 35 % and 85 % size; hover, selection and an open panel bring them back (ADR 0044). |
+| U23 | Cutaway | Walls drop over a wider arc (≈ 140–160° instead of ≈ 120°). A fixed value, tuned at preview 6 (ADR 0044). Mitred corners get end caps, so a lowered wall never opens a view into its neighbour. |
+| U24 | Ultra | A new quality level: supersampling 1.5× (capped at 4096), SSAO, 16-tap PCF soft shadows and AA edge quads. Desktop only, never picked by Auto, with its own Mac budget (ADR 0045). |
+| U25 | Floor control | **Floor stack** on the right, under the tool column: a stack of slanted plates, one per floor (the active plate filled, the name on hover). Click the top for "All"; a double-click fans the stack out (the exploded view). Heatmap and walls become buttons with popovers in the tool column. The bottom segmented bar is removed (supersedes §5.2 "Bottom bar"). |
+| U26 | Room marking | With the heatmap on, rooms get a **halftone dot grid** on their floor (dot colour and size by value) and a thin dashed outline. It matches the dotted area charts. |
+| U27 | Heatmap legend | A **mini scale in the title block** under the status line: a 4 px ramp with mono min/max, and one dot per room on the ramp (the distribution). Hovering a dot highlights its room. It shows only while the heatmap is on. The old legend box goes. |
+| U28 | Objects | A **shape kit in code** (rounded box, lathe, extrusion), the **Soft Minimal** style, a **full catalogue of about 45 objects**, with neutral names and no brand copies (ADR 0046). Lamps and sensors keep their kind and pick a shape through an optional `look`. An early 👁 stop shows 2–3 drafts per group before the catalogue is built. |
+| U29 | Bottom bars | **Two glass pills**: a media pill (artwork, title, artist, transport, position with seconds, Group and Source popovers) and a quick access pill with 1–10 chips (ADR 0047). |
+| U30 | Seconds | One UI-only frame per second, only while the shown player plays and the pill is visible. Off when dimmed or at night (ADR 0047). |
+| U31 | Quick access | A hub-wide default list (admin), overridable per device (own list or hidden) (ADR 0047). |
+| U32 | macOS window | A transparent, full-size title bar. The traffic lights sit at the top of the rail, centred on the 56-px header row; the logo tile moves below them. The empty header area drags the window, and a double-click zooms (ADR 0031 addendum 21). |
+| U33 | HA add-on | An add-on with ingress in a separate repo `floorlight-ha`. HA admins are floorlight admins, every other HA user is a controller. Settings stay in floorlight; the add-on tab has only startup options (ADR 0048). |
+| U34 | Spotify | No Spotify login of our own. HA's Spotify integration (Spotify Connect devices as sources) is enough. |
+| U35 | Product looks | Shapes are "inspired by" (Sonos-like speakers, Hue-like lamps), never 1:1, with no names or logos (ADR 0046). |
+
+Claude's calls **[C]**:
+- **Pairing polish:** a copy button next to the code, a live mm:ss countdown (one UI frame per second only while a code shows), an expiry bar, and "Pair a device" in the connection-dot popover and the command palette (admin only). The code flow and its security (6 digits, 5 minutes, one use, hashed tokens, a lockout after failed attempts) are unchanged.
+- **Editor placement ghost:** the chosen object, door or window follows the pointer before the click, snapped like the final placement. It is drawn in `accent` at 50 % (an object) or as the opening's outline on the nearest wall (a door or window). Esc or a right-click drops it.
+
+### 11.2 3D view after the change
+
+```
++------+------------------------------------------------------------------+
+|o o o |  House v / 3D            [Search  Cmd K]     HA *   [bell]  FK   |   <- macOS: traffic lights in the rail head
+|      +------------------------------------------------------------------+
+| [L]  | GROUND FLOOR - 5 ROOMS                                     [+]   |
+| [3D] | My house                                                   [-]   |
+| [D]  | * Live - 4 of 9 lamps on                                   [N]   |
+| [LI] | TEMPERATURE 18 C ==o=o==o=o== 26 C   <- mini legend         [H]   |
+| [E]  |                                                            [W]   |   walls (Auto/High/Low popover)
+|      |        . . . . . . .  : o o o o :                          [T]   |   heatmap (Off/Temp/Hum/CO2 popover)
+|      |        . . 21.4 . .   : o 24.8 o :   <- halftone rooms     [L]   |   layers
+|      |        . . . . . . .  : o o o o :                                |
+|      |                                                      DG  ////    |
+|      |                                               active OG /####/   |   floor stack
+|      |                                                      EG  ////    |
+|      |                                                         [All]    |
+|      |   +----------------------------------------------+ +----------+  |
+| [*]  |   |[##] Song - Artist |< > >| 1:23 ==o-- 3:45 [G][S]| |(o)Lights |  |   media pill + quick pill
+| [S]  |   +----------------------------------------------+ +----------+  |
++------+------------------------------------------------------------------+
+```
+
+- **Compact (kiosk 800×480):** the same arrangement, the floor stack without names, and the media pill without the position text (the bar only).
+- **Phone:** the floor stack at the right edge as small plates; the media pill above the tab bar; the quick chips in a scroll row above it.
+- **Hidden:** a hidden pill frees its space. With both hidden the stage bottom stays empty.
+
+### 11.3 Object catalogue (target, about 45)
+
+| Group | Objects (neutral ids) |
+|---|---|
+| Living | `sofa_2`, `sofa_3`, `sofa_l_left`, `sofa_l_right`, `sofa_u`, `armchair`, `coffee_table`, `tv_lowboard`, `tv`, `rug`, `plant` |
+| Sleeping | `bed_single`, `bed_double`, `bed_box`, `nightstand`, `wardrobe` |
+| Kitchen | `kitchen_run`, `kitchen_l`, `kitchen_island`, `fridge`, `hob`, `sink`, `dining_table`, `dining_table_round`, `chair` |
+| Bath | `bathtub`, `shower`, `toilet`, `washbasin` |
+| Work | `desk`, `office_chair`, `shelf`, `server` |
+| Lamps | `pendant`, `ceiling_panel`, `spot`, `floor_lamp_slim`, `table_globe`, `light_bar`, `light_strip`, `table_lamp_bloom` |
+| Audio | `speaker_compact`, `speaker_tall`, `speaker_wide`, `soundbar`, `subwoofer`, `speaker_portable` |
+| Sensors | `sensor_temp` (rounded square with a display face), `sensor_motion` (dome), `contact` (two small blocks), `smoke` (disc), `thermostat` (round dial) |
+
+Old ids (`sofa`, `bed`, `table`, `kitchen`, `cabinet`, `tv`, `speaker`, `soundbar`, `server`, `blind`, `garage_door`, `fan`, `lock`, `thermostat`) keep loading and map to their nearest new shape. The device presets `blind`, `garage_door`, `fan` and `lock` keep their moving and lit parts.
+
+### 11.4 Details the builder needs (Claude, 2026-12-01) [C]
+
+**Where the new settings live**
+
+| Setting | Place | Scope |
+|---|---|---|
+| Quality "Ultra" | This device → Display → Quality (hidden on the web and in the kiosk) | device |
+| Show media bar, pinned player, extra players | This device → **Bottom bars** (new section) | device |
+| Quick access: "Hub list" / "Hidden" / own list (picker, 1–10, drag to reorder) | This device → Bottom bars | device |
+| Quick access default list | Hub → **Quick access** (new section, admin) | hub |
+| Add-on start options | the add-on's Configuration tab in HA, not in floorlight | add-on |
+
+**Media pill**
+- **Shown:** the chosen player while it is `playing` or `paused`. It is hidden when no candidate player is playing or paused, or when the device hides the bar.
+- **Layout, left to right:**
+  - artwork 32 px in an 8-px radius (no artwork: a disc with the speaker icon)
+  - title (body, one line, ellipsis) over artist · player name (small, `dim`)
+  - previous, play/pause, next (IconButton 28; touch 44)
+  - position `1:23` · a thin seek bar · `3:45` in Geist Mono (without a duration: no bar, only the playing state)
+  - a volume IconButton with a popover slider (vertical, thin accent)
+  - Group (link icon) with a popover check list
+  - Source (list icon) with a popover list
+  - with more than one playing player: a small player chip in front of the title that cycles them
+- **Width:** 520–640 on Desktop. Compact drops the position text. Phone drops volume and Group into a "…" popover.
+
+**Quick pill**
+- **Chips:** height 30 (touch 44), radius 999, a domain icon + the friendly name (≤ 14 chars, then an ellipsis).
+- **Toggle chip:** `accent` fill with `on_accent` text when on, `card` fill with a `line2` border when off. A tap toggles it optimistically.
+- **Run chip** (scene, script, button): a `card` chip. A tap runs it, and the chip flashes `accent` for 300 ms.
+- **Mode chip** (select): name + current option + a chevron. It opens a popover list, and picking an option sets it.
+- **Unavailable:** 40 % alpha, not tappable.
+- **Overflow:** the pill wraps no rows. Chips that do not fit scroll sideways (drag or wheel).
+
+**Floor stack**
+- **Shown:** with two or more floors; with one floor it is hidden.
+- **Size:** at most 6 plates; above that, the plates shrink to 8 px height.
+- **Plates:** the label is the short floor label (`short_floor_label`).
+- **Exploded view:** a double-click on the stack toggles it, and the layers popover also offers it.
+- **Touch:** a long press on a plate shows its name.
+
+**First run under the add-on**
+- HA is already connected (Supervisor), so the first-run page shows only "Draw a new house" (opens the editor) and "Import a house" (SH3D, RON, `.floorlight`).
+
+**Native clients and the add-on**
+- **Port:** the add-on exposes 7420 by default (`direct_port: true`), so the Mac app connects to `<HA host IP>:7420`.
+- **Pairing:** the admin issues the code in the panel (Settings → Devices → New code, with copy and countdown), and the Mac app pairs and pins the certificate as before (ADR 0037).
+- **Certificate:** the hub's certificate lives in `/data`, so it survives add-on updates.

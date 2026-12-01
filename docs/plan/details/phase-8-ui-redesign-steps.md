@@ -66,6 +66,20 @@
 | D24 | `ui-anim` bench | 10 s: the pointer sweeps across the tool column at 60 Hz and the detail panel opens and closes every 1 s; records frame times and asserts `scene_renders == 1` | The budget of ADR 0042 |
 | D25 | Overlay fade distance (preview 2) | `OVERLAY_MAX_DIST_M` 30 → 50 m (fade 30–50 m); the demo's home views move to pitch 55°, 25 m | The owner asked for the mockup's whole-house view; at 25 m the old fade dimmed most callouts. Fully zoomed out (≈ 49 m) they mostly fade out |
 | D26 | Pairing page fonts (P8.6.5) | The hub serves the vendored Geist **TTF** files at `/fonts/geist-{300,400,500}.ttf` and `/fonts/geist-mono-400.ttf` (`Cache-Control: public, max-age=31536000, immutable`) instead of WOFF2 | WOFF2 needs a Brotli encoder in `xtask web-build`, a new dependency (ADR 0031 addendum 19 says none); every supported browser reads TrueType. The four files add ~0.4 MB to the hub binary, not to the web bundle |
+| D27 | Floor lift in "All" (P8.9.3) | `views::ALL_FLOORS_GAP_M = 0.5`; `floor_states_into` gives floor *i* `z_offset = i × gap` for `Normal { active: None }`. The floor-switch tween already animates `z_offset` | One constant, one branch; tuned at preview 6 |
+| D28 | Hidden-marker test (P8.9.3) | `views::occluded(eye: Vec3, anchor: Vec3, anchor_floor: usize, slabs: &[SlabPoly], out: &mut Vec<bool>)`, where `SlabPoly { floor, z, pts: Range<u32> }` points into one shared point buffer built on house change. The UI keeps `Vec<f32>` alphas per marker and recomputes on `camera_rev`, `view_rev` or `house_rev` | Allocation-free per frame; pure maths, testable |
+| D29 | End caps (P8.9.1) | `house/src/walls.rs` emits, per wall end, a quad across the mitre line from `base_z` to `top_z` with the outward normal of that end. `house/src/edges.rs` adds the cap outline to the feature edges. The caps carry the wall's slot, so the cap's top follows `cap_z` like the wall | Closes the cut with no shader change |
+| D30 | Floor stack drawing (P8.9.4) | `ui/src/scene_chrome.rs` → new `ui/src/floor_stack.rs`: each plate is a parallelogram path (skew 0.35, 44 × 14 px on Desktop, 36 × 12 on Compact) stacked 6 px apart. The active plate is filled with `accent`, the others get a `line2` stroke. Hover shows a `Pill` with the floor name to the left. Click picks the floor; a click on the top tile picks "All"; a double-click anywhere toggles exploded. The stack animates its spread with `ds::motion` (Std) | Reads as "floors" at a glance; no new component kind |
+| D31 | Halftone (P8.9.5) | In `common.wgsl` `heat_tint` (called by `walls.wgsl`), replace the flat mix: `cell = fract(world.xy / 0.22) - 0.5`, `r = mix(0.12, 0.42, v) × 0.22`, dot mask by `smoothstep` on `length(cell × 0.22)`, colour = the ramp at `v`, alpha 0.85 inside the dot, 0.06 between dots. The dashed outline uses `edges.wgsl` with a new `dash` uniform (0.18 m on, 0.12 m off) on the room boundary lines, built into a separate small line buffer on house change | Everything in existing pipelines; the cost is a few ALU ops on the floor fragments |
+| D32 | Mini legend (P8.9.5) | `ui/src/heat.rs::legend` becomes `mini_scale(ui, value, rooms: &[(RoomId, f32)], hovered: &mut Option<RoomId>)` painted in the title block; the room highlight reuses the room focus outline | The distribution in 120 px |
+| D33 | Ultra (P8.9.6) | `Quality::Ultra` in `render/src/quality.rs` (`scale 1.5`, 1.25 when the scale factor is ≥ 2, then capped to 4096 per side, `ssao true`, `pcf_taps 16`, `edge_quads true`); `render/src/ssao.rs` (half-res depth → AO texture → 4×4 blur, sampled in `blocks.wgsl` and `walls.wgsl` behind a uniform flag); `shadow.wgsl` gets a PCF loop over a const tap table; `edges.wgsl` gains an expand-to-quad vertex path. `ui` hides "Ultra" when `cfg!(target_arch = "wasm32")` or kiosk | Each part switchable, so a budget miss can drop one |
+| D34 | Shape kit (P8.10.1) | `house/src/shapes.rs`: `pub enum ShapeDef { RoundedBox { size: Vec3, r: f32, seg: u8 }, Lathe { profile: &'static [[f32; 2]], seg: u8 }, Extrude { outline: &'static [[f32; 2]], h: f32, bevel: f32 } }`, `fn build(def, lod: Lod, out: &mut MeshData)`. A preset becomes `&'static [(ShapeDef, Mat4-like placement, PartRole)]`. `render/src/atlas.rs` builds all shapes at startup into one vertex buffer + one index buffer (u16 per range, base vertex per draw) and draws instances grouped by `(shape, lod)` | The instancing model of today, with more shapes |
+| D35 | Media pill state (P8.11.1) | `ui/src/media_bar.rs`: `MediaBar { pinned: Option<EntityRef>, extra: Vec<EntityRef>, shown: Option<EntityRef> }`, `fn pick(&self, replica, house) -> Option<EntityRef>`, `fn position_s(state, now_ms) -> Option<(f32, f32)>`. The tick uses `ctx.request_repaint_after(1 s)` only from the pill's paint, when visible and `playing` and not dimmed | egui's repaint timer is the existing idle-safe path |
+| D36 | Quick access storage (P8.11.2) | `protocol::HubSettings.quick: Vec<EntityRef>` (appended, `#[serde(default)]`, the admin's edit path) and a new appended `ServerMsg::QuickList(Vec<EntityRef>)` sent to every role after the welcome and on change (`GetHubSettings` is admin-only, `hub/src/roles.rs`); the replica keeps it; `DeviceSettings.quick: QuickChoice { Hub, Hidden, List(Vec<EntityRef>) }` (default `Hub`); `ui/src/quick_bar.rs` resolves the list and paints the chips; the picker reuses `editor/picker.rs` filtered to the allowed domains | Same split as the other settings |
+| D37 | Placement ghost (P8.12.1) | `Editor.ghost: Option<Ghost>` with `Ghost::Object(kind) / Opening(kind)`; the plan view paints it from `hover` through the same snap function the click uses (`snap.rs`); in the 3D editor view the ghost is a dimmed instance in the dynamic layer | One snap path, so the ghost and the click always agree |
+| D38 | macOS title bar (P8.12.2) | `app/src/macos_window.rs` (`#[cfg(target_os = "macos")]`): winit attrs `with_titlebar_transparent(true)`, `with_fullsize_content_view(true)`, `with_title_hidden(true)`; after creation and on `Resized` / `Occluded` / fullscreen change, make the buttons' superview (`NSTitlebarContainerView`, about 28 px tall) 56 px tall first, then move `standardWindowButton(Close/Miniaturize/Zoom)` so that their centre y = 28 logical px from the top and x starts at 20 (otherwise they are clipped and cannot be clicked; Electron's `trafficLightPosition` does the same). `ui` gets `ChromeInsets { traffic_lights: Option<Rect> }` so the rail head leaves the space and moves the logo down. Header empty area → `Window::drag_window()`; a double-click → `set_maximized(!is_maximized())` | Clean look with winit's own attrs; AppKit only for the button frames |
+| D39 | Add-on mode (P8.13.1–2) | `app/src/addon.rs`: `AddonEnv::detect() -> Option<AddonEnv { token, ingress_port }>` from `SUPERVISOR_TOKEN`; the HA URL becomes `ws://supervisor/core/websocket` with the token as the access token; `paths` root becomes `/data`. `hub/src/server/ingress.rs`: an axum router on 7421 behind a `ConnectInfo` peer check (`172.30.32.2`), a middleware that reads `X-Remote-User-Id`, looks up the role through `IngressRoles` (a 5-minute cache filled by the core host over `config/auth/list`, or the `admin_users` option) and attaches a session; paths are served under the `X-Ingress-Path` prefix | Keeps 7420 and pairing exactly as they are |
+| D40 | Add-on image (P8.13.4) | `deploy/addon/Dockerfile` (`debian:bookworm-slim`, copies the release binary for `$TARGETARCH`, `ENTRYPOINT ["floorlight", "--role", "hub"]`); `.github/workflows/release.yml` gains a matrix job (HA arch `amd64` ← `linux/amd64`, `aarch64` ← `linux/arm64`) that builds and pushes one image per arch, `floorlight-addon-<ha-arch>:<version>`, to GHCR on a tag. The add-on repo's `config.yaml` uses `arch: [amd64, aarch64]`, `image: ghcr.io/texhfexlabs/floorlight-addon-{arch}` and `version` = the release | Reuses the release binaries; no Rust build in HA |
 
 ## Tasks
 
@@ -433,13 +447,140 @@ The look of every visual task is checked against `docs/design/ref/*.png` and the
 - ZimaBoard: every scenario including `ui-anim` via `cargo xtask bench --venue zimaboard` (or the bench workflow by hand); Mac report; `web-size-check`; RSS. Write `docs/perf/redesign.md`. A miss goes to the owner with numbers (never loosen a budget).
 
 ### Task 8.8.7 👁 Preview 5 (P8.8.7)
-- Everything, on every venue; the owner's go for the review.
+- Everything, on every venue; the owner's go for the additions WP8.9–WP8.14 (design §11).
+
+### Additions after preview 4 (owner, 2026-12-01)
+
+Design [§11](../../design/README.md), ADRs 0044–0048, ADR 0031 addendum 21; decisions D27–D40 above. Same global constraints. **No new crate except `objc2-app-kit` and `objc2` for macOS** (addendum 21; both already in the tree through winit).
+
+### Task 8.9.1 Wall end caps and clean wall lines (P8.9.1) · 👤
+- **First:** ask the owner for the screenshot of the see-through corner (if it is not in the chat yet) and reproduce it in the demo with Walls Auto.
+- **Files:** `house/src/walls.rs`, `house/src/edges.rs`, `house/tests/floors_edges.rs`, `render/tests/snapshots.rs` (D29)
+- **Tests:** `mitre_has_end_cap`, `free_end_has_end_cap`, `cap_follows_wall_slot`; a snapshot `corner_low_high` (Metal + lavapipe).
+
+### Task 8.9.2 Earlier cutaway (P8.9.2)
+- **Files:** `render/src/views.rs`
+- **Tests:** `cutaway_dot_lowers_wider_arc` (a wall at 90° to the eye direction drops; one at 110° stays); the existing cutaway tests are adapted.
+
+### Task 8.9.3 Lifted floors and faded hidden markers (P8.9.3)
+- **Files:** `render/src/views.rs` (D27, D28), `ui/src/overlay/{mod,lamps,callout,room}.rs` (alpha and scale per marker), `ui/src/app/state.rs` (revs)
+- **Tests:** `all_floors_are_lifted`, `marker_under_upper_slab_is_hidden`, `marker_beside_upper_slab_is_not`, `hidden_marker_full_on_hover`, `exploded_uses_same_fade`; `alloc_orbit` stays green.
+
+### Task 8.9.4 Right-side chrome (P8.9.4)
+- **Files:** new `ui/src/floor_stack.rs` (D30), `ui/src/scene_chrome.rs` (walls and heatmap tools with popovers; the bottom bar removed), `ui/src/app/shell.rs`
+- **Tests:** `floor_stack_selects_floor`, `floor_stack_all_and_exploded`, `walls_popover_sets_mode`, `heatmap_popover_sets_value`; the scene-chrome tests are adapted; `kiosk_800x480_nothing_clipped`, `phone_390x844_nothing_clipped`.
+
+### Task 8.9.5 Halftone rooms and mini legend (P8.9.5)
+- **Files:** `render/src/shaders/walls.wgsl`, `render/src/shaders/edges.wgsl`, `render/src/heat.rs` (the room outline line buffer), `ui/src/heat.rs` (D31, D32)
+- **Tests:** snapshot `heat_halftone_two_rooms`; `legend_dots_one_per_room_with_value`, `legend_hidden_when_heatmap_off`, `legend_hover_highlights_room`.
+
+### Task 8.9.6 Quality Ultra (P8.9.6) · 🧪
+- **Files:** `render/src/{quality,ssao,renderer,shadow}.rs`, `render/src/shaders/{shadow,edges,blocks,walls}.wgsl`, new `render/src/shaders/ssao.wgsl`, `ui/src/panels/settings.rs`, `app/src/bench.rs` + `budgets.toml` (`orbit-ultra`, Mac venue) (D33)
+- **Tests:** `ultra_preset_values`, `ultra_scale_capped_at_4096`, `auto_never_picks_ultra`, `ultra_hidden_on_web_and_kiosk`, `unknown_quality_falls_back_to_auto`; snapshot `ultra_demo` (Metal).
+- **Measure:** `cargo xtask bench --scenario orbit-ultra` on the Mac (report-only venue, 1440×900 logical on Retina, see ADR 0045); the numbers go into `docs/perf/redesign.md` and to the owner if p95 > 16.7 ms.
+
+### Task 8.10.1 Shape kit and mesh atlas (P8.10.1)
+- **Files:** new `house/src/shapes.rs`, `house/src/presets.rs`, `house/src/parts.rs`, new `render/src/atlas.rs`, `render/src/scene.rs`, `render/src/pick.rs` (the AABB from the shape bounds) (D34)
+- **Tests:** `rounded_box_is_closed_and_bounded`, `lathe_profile_revolves`, `extrude_l_outline`, `low_lod_has_fewer_triangles`, `atlas_ranges_fit_u16`; the existing render snapshots are unchanged or updated on purpose; `alloc_orbit` green.
+
+### Task 8.10.2 Object drafts and gallery tab (P8.10.2)
+- **Files:** `house/src/presets.rs` (draft ids `draft_*`, removed again in 8.10.4), `ui/src/ds/gallery.rs` (tab "Objects", one offscreen orbit per draft through the existing offscreen renderer)
+- **Tests:** `gallery_objects_tab_lists_every_draft`; a snapshot per group.
+
+### Task 8.10.3 👁 Preview 5b: object drafts (P8.10.3)
+- Mac High + Ultra, the web gallery, and the demo house furnished with drafts. Ask, with the question tool: one draft per group, detail level, edge lines.
+
+### Task 8.10.4 Full catalogue (P8.10.4)
+- **Files:** `house/src/model.rs` (`Object.look: Option<Box<str>>`, `#[serde(default)]`, for lamps, sensors and the server; ADR 0046), `house/src/presets.rs` (≈ 45 ids per design §11.3, the old-id map, the look table per kind), `ui/src/editor/tools.rs` (library groups), `app/assets/demo.house.ron`, `ui/i18n/{de,en}/main.ftl`
+- **Tests:** `every_catalogue_id_builds_within_u16`, `old_preset_ids_map`, `catalogue_has_every_group`, `demo_house_loads_with_new_ids`, `look_must_match_kind`, `missing_look_uses_kind_default`, `old_build_ignores_look`.
+
+### Task 8.11.1 Media pill (P8.11.1)
+- **Files:** new `ui/src/media_bar.rs` (D35), `ui/src/devices/media.rs` (shared commands, `media_seek`), `ui/src/app/settings.rs` (`media_bar`, `media_pin`, `media_extra`), `ui/src/panels/settings.rs`, `app/src/bench.rs` (`ui-anim` playing case)
+- **Tests:** `active_player_is_last_started`, `pinned_player_wins`, `tick_only_while_playing_and_visible`, `tick_off_when_dimmed`, `position_interpolates`, `seek_only_with_feature`, `group_popover_joins_and_unjoins`, `source_popover_selects`, `hidden_pill_frees_space`.
+
+### Task 8.11.2 Quick access pill (P8.11.2)
+- **Files:** `protocol/src/msg.rs` (`HubSettings.quick`, `ServerMsg::QuickList`), `core/src/replica.rs`, `hub/src/fanout.rs`, `app/src/config.rs` (`hub.toml [quick]`, device `quick`), new `ui/src/quick_bar.rs` (D36), `ui/src/panels/{settings,hub_settings}.rs`, `ui/src/editor/picker.rs` (domain filter)
+- **Tests:** `hub_settings_quick_round_trip`, `quick_list_reaches_viewer_and_controller`, `quick_list_resent_on_change`, `quick_device_override_hidden_and_list`, `quick_rejects_unsupported_domain`, `quick_max_10`, `toggle_chip_is_optimistic`, `select_chip_sets_option`, `run_chip_calls_service`.
+
+### Task 8.12.1 Placement ghost (P8.12.1)
+- **Files:** `ui/src/editor/{mod,tools}.rs` and `house/src/snap.rs` (the snap function the click uses), `ui/src/editor/symbols.rs` (D37)
+- **Tests:** `ghost_follows_pointer_snapped`, `ghost_opening_snaps_to_nearest_wall`, `esc_drops_ghost`, `click_places_where_ghost_was`.
+
+### Task 8.12.2 macOS unified title bar (P8.12.2) · 👤
+- **Spike first (≤ ½ day):** with the full-size content view and the taller title-bar container, check that egui still gets mouse-downs on the header's widgets (search, bell, avatar) and that AppKit does not start a window drag there. If AppKit takes them, keep the container only as wide as the traffic lights, or set `movableByWindowBackground = false` and drag only through `drag_window()`. Record the result in D38.
+- **Files:** `Cargo.toml` + `crates/app/Cargo.toml` (`[target.'cfg(target_os = "macos")'.dependencies]` `objc2 = "=0.5.3"`, `objc2-app-kit = { version = "=0.2.2", default-features = false, features = [...] }`), new `app/src/macos_window.rs`, `app/src/shell.rs`, `ui/src/ds/nav/{rail,header}.rs` (D38)
+- **Tests:** `header_drag_area_excludes_widgets`, `rail_head_reserves_traffic_lights_on_macos`, `no_inset_off_macos`.
+- 👤 The owner checks the look, dragging, double-click zoom and fullscreen on the Mac.
+
+### Task 8.12.3 Pairing polish (P8.12.3)
+- **Files:** `ui/src/panels/devices.rs`, `ui/src/ds/nav/rail.rs` (connection popover entry), `ui/src/search.rs` (palette action)
+- **Tests:** `countdown_ticks_only_while_code_shown`, `copy_puts_code_on_clipboard`, `pair_entry_admin_only`.
+
+### Task 8.13.1 Hub add-on mode (P8.13.1)
+- **Spike first (≤ ½ day):** in a throwaway HA OS VM or the owner's HA (with the owner's OK), check whether the Supervisor token may call `config/auth/list`. Record the result in ADR 0048 as an addendum.
+- **Files:** new `app/src/addon.rs` (D39), `app/src/paths.rs`, `app/src/config.rs`, `ha` (the token as the access token is already supported), `testkit` (a mock Supervisor WebSocket path)
+- **Tests:** `addon_mode_uses_supervisor_ws`, `addon_paths_under_data`, `admin_list_cached`, `admin_users_fallback`.
+
+### Task 8.13.2 Ingress listener and auth (P8.13.2)
+- **Files:** new `hub/src/server/ingress.rs`, `hub/src/server/mod.rs`, `hub/src/roles.rs`
+- **Tests:** `ingress_rejects_other_peers`, `ingress_maps_admin_and_user`, `ingress_paths_are_prefixed`, `ingress_websocket_upgrades`, `direct_port_still_requires_pairing`.
+
+### Task 8.13.3 Web client under ingress (P8.13.3)
+- **Files:** `web/src/lib.rs` (base-URL builder, `localStorage` house cache), `crates/web/index.html` (relative asset URLs)
+- **Tests:** `relative_urls_under_prefix`, `cached_house_shows_before_connect`; wasm check.
+
+### Task 8.13.4 Image, add-on repo and docs (P8.13.4) · 👤
+- **Files:** new `deploy/addon/Dockerfile`, `.github/workflows/release.yml` (D40), `docs/guide/home-assistant-addon.md`; the new repo `TexhFexLabs/floorlight-ha` (`repository.yaml`, `floorlight/config.yaml`, `DOCS.md`, `icon.png`, `logo.png`, `translations/{de,en}.yaml`).
+- **Check:** `docker run` with a mock Supervisor from the testkit; the panel loads through a local ingress-like proxy.
+- 👤 **Ask the owner before** creating the public repo and the public GHCR package. Then the owner installs the add-on on HA OS and tests the panel (Mac, iPhone HA app, Nabu Casa; admin and non-admin user).
+
+### Task 8.14.1 Strings and docs (P8.14.1)
+- `cargo xtask i18n`; `docs/guide/*`; README screenshots from `--demo`; `docs/architecture.md` (shape kit, add-on mode).
+
+### Task 8.14.2 Performance of the additions (P8.14.2) · 🧪
+- ZimaBoard: every scenario with the furnished demo house plus `ui-anim` playing; Mac `orbit-ultra`; `web-size-check`; RSS. Appended to `docs/perf/redesign.md`. A miss goes to the owner with numbers.
+
+### Task 8.14.3 👁 Preview 6 (P8.14.3)
+- Everything from WP8.9–WP8.13 on every venue, including the HA panel. Tune `CUTAWAY_DOT` and `ALL_FLOORS_GAP_M` live with the owner. The owner's go for the review.
 
 ### Task 8.R.1 Phase review (P8.R.1)
-- Mode B with this plan, the spec and ADRs 0040–0043; the report goes to `docs/reviews/phase-8.md`; fixes on the branch.
+- Mode B with this plan, the spec (incl. §11) and ADRs 0040–0048; the report goes to `docs/reviews/phase-8.md`; fixes on the branch.
 
 ### Task 8.R.2 PR, CI, merge (P8.R.2)
-- `gh pr create --base main --head wp/8-redesign` (template checklist, to-do IDs, screenshots, the 👤 checkpoint list). Fix red CI; merge when green. Then P6.5.3.
+- `gh pr create --base main --head wp/8-redesign` (template checklist, to-do IDs, screenshots, the 👤 checkpoint list). Fix red CI; merge when green.
+- Before the PR: regenerate the **lavapipe** render snapshots (`cargo xtask docker-test` with `UPDATE_SNAPSHOTS=1`); the Metal ones were regenerated during the previews.
+
+### Task 8.R.3 Release candidate (P8.R.3)
+- **Ask the owner in the chat** for the OK to push the tag (outward-facing). Then:
+  - `.github/workflows/release.yml`: accept `v*-rc.*` and create the draft with `--prerelease`
+  - the add-on image job tags `1.0.0-rc.1`
+  - push the add-on repo's `version`
+- **Check:** `gh release view v1.0.0-rc.1` lists the `.deb` (amd64, arm64), the tarballs and the macOS zip; `docker pull ghcr.io/texhfexlabs/floorlight-addon-amd64:1.0.0-rc.1` works without login.
+
+### Task 8.R.4 👤 Owner acceptance: clean install (P8.R.4) · hard wait
+- **Write first:**
+  - `docs/guide/clean-slate.md`. **ZimaBoard:**
+    - `pkill -f 'floorlight --role hub'`
+    - `rm ~/.local/bin/floorlight`
+    - `rm -rf ~/.config/floorlight ~/.local/share/floorlight ~/.cache/floorlight ~/floorlight-src`
+    - the CI runner and its work dir stay
+    - check with `pgrep -fa floorlight` and `ls ~/.config/floorlight`
+  - `docs/guide/clean-slate.md`. **Mac:**
+    - quit the app
+    - `rm -rf /Applications/floorlight.app`
+    - remove the config, data and cache dirs that `crates/app/src/paths.rs` uses on macOS (list the exact paths from the code)
+    - delete the keyring items (`security delete-generic-password -s floorlight …` for every service name the code uses)
+    - check with `ls` and `security find-generic-password`
+  - `docs/guide/home-assistant-addon.md`, five steps with screenshots of the HA dialogs:
+    1. Settings → Add-ons → Add-on store → ⋮ → Repositories → paste `https://github.com/TexhFexLabs/floorlight-ha`
+    2. floorlight → Install
+    3. Start (with "Show in sidebar" on)
+    4. open "floorlight" in the sidebar
+    5. on the first-run page: "Draw a new house" or "Import a house"
+
+    Plus a "Connect the Mac app" section: in the panel, Settings → Devices → New code (role admin) → copy; on the Mac, first start → "Connect to a hub" → `<HA host IP>:7420` → enter the code → check the fingerprint.
+- **Then** send the owner a German checklist in the chat and wait. Fixes go on `wp/8-rc-fixes` (test-first, PR, CI, merge), then `-rc.N+1`, until the owner's go.
+- After the go: P6.5.3 (release 1.0.0; the owner switches the repo to public).
 
 ## Order
 
@@ -447,9 +588,14 @@ The look of every visual task is checked against `docs/design/ref/*.png` and the
 → 8.2.1 → 8.2.2 → 8.2.3 → 8.3.3 → 8.3.1 → 8.3.2 → 8.2.4 → 8.3.4 → **👁 8.3.5**
 → 8.4.1 → 8.4.2 → 8.4.3 → 8.4.4 → 8.5.1 → 8.5.2 → 8.5.3 → 8.6.1 → 8.6.2 → 8.6.3 → 8.6.4 → 8.6.5 → **👁 8.6.6**
 → 8.7.1 → 8.7.2 → **👁 8.7.3**
-→ 8.8.1 → 8.8.2 → 8.8.3 → 8.8.4 → 8.8.5 → 8.8.6 → **👁 8.8.7** → 8.R.1 → 8.R.2
+→ 8.8.1 → 8.8.2 → 8.8.3 → 8.8.4 → 8.8.5 → 8.8.6 → **👁 8.8.7**
+→ 8.9.1 → 8.9.2 → 8.9.3 → 8.9.4 → 8.9.5 → 8.9.6
+→ 8.10.1 → 8.10.2 → **👁 8.10.3** → 8.10.4
+→ 8.11.1 → 8.11.2 → 8.12.1 → 8.12.2 → 8.12.3
+→ 8.13.1 → 8.13.2 → 8.13.3 → 8.13.4
+→ 8.14.1 → 8.14.2 → **👁 8.14.3** → 8.R.1 → 8.R.2 → 8.R.3 → **👤 8.R.4 (hard wait)** → P6.5.3 release
 
-The protocol changes (8.3.3) come before the first preview that needs them; 8.5.1 comes before 8.6.6.
+The protocol changes (8.3.3) come before the first preview that needs them; 8.5.1 comes before 8.6.6. 8.9.1 waits for the owner's corner screenshot only for its check, not for the cap code; 8.13.4 waits for the owner's OK to create the public repo, so 8.14.1–8.14.2 may run before it.
 
 ## Review focus
 

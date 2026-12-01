@@ -299,3 +299,22 @@ Rejected: `egui_phosphor` and other icon-font crates (they couple to egui releas
 ## Addendum 20 (2026-12-01, P8.8.1) [C]
 
 **No new crate.** Two more `web-sys` features in `floorlight-web` (wasm32 only), at the pinned `=0.3.107`: `CssStyleDeclaration` and `HtmlElement`. The web client reads the phone's safe-area insets (D23) from CSS variables that `index.html` sets on `<body>` from `env(safe-area-inset-*)` (`Window::get_computed_style(&body)` → `get_property_value`) and passes them to `Shell::set_insets`, so the header and the tab bar stay clear of the notch and the home bar. Both features only generate bindings; the bundle size does not change measurably.
+
+## Addendum 21 (2026-12-01, planning after preview 4) [U]
+Owner decision: on macOS the title bar merges into the app, and the traffic-light buttons sit in the header row (design §11, P8.12.2).
+
+| Crate | Used by | Why | Features | Version |
+|---|---|---|---|---|
+| `objc2-app-kit` (macOS target only) | `floorlight-app` | Move the window's standard buttons (`NSWindow::standardWindowButton`) so that they are centred vertically in the 56-px header, and put them back after a resize or a fullscreen exit. winit 0.30 has no API for this. | only `NSWindow`, `NSButton`, `NSView`, `NSResponder` (minimal) | `=0.2.2`, the version winit 0.30.13 already pulls in. Not a new crate in the tree. |
+| `objc2` (macOS target only) | `floorlight-app` | `MainThreadMarker` and the retained pointer that `objc2-app-kit` hands out | default | `=0.5.3`, the version winit 0.30.13 already uses |
+
+The window itself uses winit's own `WindowAttributesExtMacOS` (`with_titlebar_transparent`, `with_fullsize_content_view`, `with_title_hidden`). No crate is added for Linux, the web or the kiosk.
+
+Rejected:
+- a Swift/ObjC shim through a build script (a second toolchain in the build)
+- leaving the buttons at the macOS default position (the owner wants them aligned with the header)
+
+**No other new crate** for the additions after preview 4:
+- the shape kit, SSAO, the media and quick bars are our own code
+- the HA add-on uses the existing `tokio-tungstenite` and `axum`
+- the image is built with Docker in CI, not with a Rust crate

@@ -29,7 +29,9 @@
 
 **Owner decisions 2026-11-30 (UI redesign, block 3 = phase 8):** the redesign is planned as [phase 8](phase-8-ui-redesign.md) from the Claude Design export in [docs/design/](../design/README.md) (decisions U1–U20 there). One branch `wp/8-redesign`, no PR and no CI until P8.R.2; 👁 previews stop and ask the owner (mode P of the master prompt, deployment in [docs/dev/preview.md](../dev/preview.md)); targeted tests (ADR 0040); everything is required for 1.0.0, ordered by priority.
 
-**Approved step-level plans:** phase 1 (2026-11-28), phase 2 (2026-11-28), phase 3 (2026-11-29, Q1: option A), phase 4 (2026-11-29, Q1: A, Q2: A), phase 5 (2026-11-29, Q1–Q3: A), phase 6 incl. WP5.F (2026-11-29, approved in advance by the owner; decisions D1–D12 taken by Claude on the owner's delegation), phase 7 (2026-11-30, approved in advance by the owner; decisions D1–D17 in `details/phase-7-extras-steps.md`), phase 8 (2026-11-30, owner in the chat; decisions U1–U20 in `docs/design/README.md`, D1–D24 in `details/phase-8-ui-redesign-steps.md`).
+**Owner decisions 2026-12-01 (additions after preview 4):** 14 wishes from the owner's notes, discussed in the chat and planned as WP8.9–WP8.14 (design [§11](../design/README.md), ADRs 0044–0048, ADR 0031 addendum 21). All of them are part of 1.0.0, including the HA add-on. They start after preview 5 and end with preview 6; then the phase review, the PR and the release. Their step-level plan (D27–D40, design §11.4) was approved by the owner on 2026-12-01 ("start"). Before the release: a release candidate (P8.R.3) and the owner's clean-install test (P8.R.4, a hard wait).
+
+**Approved step-level plans:** phase 1 (2026-11-28), phase 2 (2026-11-28), phase 3 (2026-11-29, Q1: option A), phase 4 (2026-11-29, Q1: A, Q2: A), phase 5 (2026-11-29, Q1–Q3: A), phase 6 incl. WP5.F (2026-11-29, approved in advance by the owner; decisions D1–D12 taken by Claude on the owner's delegation), phase 7 (2026-11-30, approved in advance by the owner; decisions D1–D17 in `details/phase-7-extras-steps.md`), phase 8 (2026-11-30, owner in the chat; decisions U1–U20 in `docs/design/README.md`, D1–D24 in `details/phase-8-ui-redesign-steps.md`), phase 8 additions WP8.9–WP8.14 + P8.R.3/P8.R.4 (2026-12-01, owner in the chat; U21–U35, D27–D40).
 
 **Owner delegation (2026-11-28):** Claude decides open technical questions (choosing the recommended option and recording it in an ADR addendum or a superseding ADR) and merges PRs itself when CI is green and the stack is clean. The owner still runs the 👤 checkpoints.
 
@@ -288,6 +290,30 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☐ | P8.8.4 | Theme audit | S |  |
 | ☐ | P8.8.5 | Strings, docs, screenshots | S |  |
 | ☐ | P8.8.6 | Performance verification | S | 🧪 |
-| ☐ | P8.8.7 | Preview 5: final | S | 👁 |
+| ☐ | P8.8.7 | Preview 5 | S | 👁 |
+| ☐ | P8.9.1 | Wall end caps and clean wall lines | M | 👤 |
+| ☐ | P8.9.2 | Earlier cutaway (≈ 140–160°) | S |  |
+| ☐ | P8.9.3 | Lifted floors and faded hidden markers in "All" | M |  |
+| ☐ | P8.9.4 | Right-side chrome: floor stack, heatmap and walls buttons | M |  |
+| ☐ | P8.9.5 | Halftone rooms and mini legend | M |  |
+| ☐ | P8.9.6 | Quality Ultra | M | 🧪 |
+| ☐ | P8.10.1 | Shape kit and mesh atlas | L |  |
+| ☐ | P8.10.2 | Object drafts and gallery tab | M |  |
+| ☐ | P8.10.3 | Preview 5b: object drafts | S | 👁 |
+| ☐ | P8.10.4 | Full object catalogue (≈ 45) | L |  |
+| ☐ | P8.11.1 | Media pill | M |  |
+| ☐ | P8.11.2 | Quick access pill | M |  |
+| ☐ | P8.12.1 | Editor placement ghost | S |  |
+| ☐ | P8.12.2 | macOS unified title bar | M | 👤 |
+| ☐ | P8.12.3 | Pairing polish (copy, countdown, shortcut) | S |  |
+| ☐ | P8.13.1 | Hub add-on mode (Supervisor) | M |  |
+| ☐ | P8.13.2 | Ingress listener and auth | M |  |
+| ☐ | P8.13.3 | Web client under ingress | M |  |
+| ☐ | P8.13.4 | Add-on image, repo `floorlight-ha` and docs | M | 👤 |
+| ☐ | P8.14.1 | Strings and docs of the additions | S |  |
+| ☐ | P8.14.2 | Performance of the additions | S | 🧪 |
+| ☐ | P8.14.3 | Preview 6: final | S | 👁 |
 | ☐ | P8.R.1 | Phase 8 review | M |  |
-| ☐ | P8.R.2 | PR, CI, merge (then P6.5.3) | S |  |
+| ☐ | P8.R.2 | PR, CI, merge | S |  |
+| ☐ | P8.R.3 | Release candidate 1.0.0-rc.1 (draft pre-release + add-on images) | S |  |
+| ☐ | P8.R.4 | Owner acceptance: clean install on ZimaBoard + Mac, HA add-on, new house, Mac pairing (hard wait; then P6.5.3) | S | 👤 |

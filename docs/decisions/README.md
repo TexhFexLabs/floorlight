@@ -49,3 +49,8 @@ Markers: **[U]** Owner · **[C]** Claude (lead dev, open to objection) · **[P]*
 | 0041 | [Themes v2](0041-themes-v2.md) | Owner (theme set, defaults); Claude (format, derivation, migration) | Accepted; supersedes the theme bullet of 0017 |
 | 0042 | [Scene cache and backdrop blur](0042-scene-cache-and-backdrop-blur.md) | Owner (blur at High only); Claude (mechanism, budget) | Accepted; extends 0003 and 0024 |
 | 0043 | [Notifications (alerts)](0043-alerts.md) | Owner (own rules, scope); Claude (model, protocol) | Accepted |
+| 0044 | [Floor views v2: lifted floors, faded hidden markers, earlier cutaway, wall end caps](0044-floor-views-v2.md) | Owner (lift, fade, angle); Claude (numbers, mechanism) | Accepted; supersedes parts of 0018 |
+| 0045 | [Quality level Ultra](0045-quality-ultra.md) | Owner (Ultra contents); Claude (numbers, budget) | Accepted; extends SPEC §8 and 0024 |
+| 0046 | [Object shape kit and catalogue](0046-object-shape-kit.md) | Owner (shapes in code, style, catalogue, neutral names); Claude (mechanism, schema) | Accepted; extends 0013 |
+| 0047 | [Media bar and quick access bar](0047-media-bar-and-quick-access.md) | Owner (pills, seconds tick, quick list scope); Claude (rules, storage) | Accepted; extends 0022 and 0033 |
+| 0048 | [Home Assistant add-on with ingress](0048-home-assistant-add-on.md) | Owner (add-on in 1.0, roles, settings, repo); Claude (mechanism, trust) | Accepted; extends 0030 and 0033 |

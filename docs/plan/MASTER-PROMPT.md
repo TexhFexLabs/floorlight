@@ -14,7 +14,7 @@ Continue the floorlight project. Talk to me in German. Goal: get as much planned
 
 ## 0. Load context
 Read CLAUDE.md, docs/SPEC.md, docs/plan/README.md and docs/plan/MASTER-PROMPT.md.
-While phase 8 (UI redesign) is open, also read docs/design/README.md (spec + preview log), docs/plan/details/phase-8-ui-redesign-steps.md and docs/dev/preview.md, and look at docs/design/ref/*.png.
+While phase 8 (UI redesign) is open, also read docs/design/README.md (spec, preview log, and §11 with the additions after preview 4), docs/plan/details/phase-8-ui-redesign-steps.md (decisions D1–D40) and docs/dev/preview.md, and look at docs/design/ref/*.png. For WP8.9–WP8.14 also read ADRs 0044–0048.
 Then check the actual state:
 - git status, git fetch
 - local and remote branches `wp/*`
@@ -58,6 +58,11 @@ P. PREVIEW DUE (phase 8): the next open to-do in the phase 8 order is a 👁 pre
      This is a HARD WAIT: do nothing else until I answer.
      Record my answers in docs/design/README.md §10, fix what I asked for (test-first where it is logic), then mark the preview ☑ and continue the loop.
 
+R. RELEASE GATE (phase 8 end): the next open to-do is P8.R.3 or P8.R.4.
+   → P8.R.3: ask me in the chat for the OK to push the `v1.0.0-rc.N` tag (outward-facing), then follow the step plan.
+     P8.R.4: write the guides it names, send me a short German checklist (wipe ZimaBoard + Mac, install the HA add-on, set up a new house, install and pair the Mac app) and HARD WAIT.
+     Every problem I report: fix test-first on `wp/8-rc-fixes` (PR, CI, merge), cut the next `-rc.N`, tell me what changed, wait again. After my go: P6.5.3.
+
 D. IMPLEMENT: otherwise.
    → Take the first work package that has open to-dos and whose dependencies are done or exist on a branch (in phase 8, follow the execution order at the end of docs/plan/details/phase-8-ui-redesign-steps.md rather than the table order in docs/plan/README.md).
      Tell me in 2–3 lines what you are starting, then start without waiting.
@@ -88,6 +93,7 @@ If something needs my decision:
 - a new dependency without a plan entry
 - a budget that cannot be met
 - CI still red after 2 fix attempts on the same cause
+- an outward-facing action: creating a public repo (P8.13.4 `floorlight-ha`), making a package public, pushing a tag. Ask in the chat and do it only after my explicit OK; until then continue with the next independent to-do.
 
 then write the question with options and your recommendation into the PR and the final summary, and continue with work that does not depend on it.
 Stop only when every remaining work package depends on an open question or checkpoint.
@@ -95,6 +101,7 @@ Stop only when every remaining work package depends on an open question or check
 ## 4. Hard stops (end the session)
 - mode C waits for my plan approval;
 - mode P waits for my preview answer (if the session must end before I answer, end with the summary; the next session starts at mode P again);
+- mode R waits for my OK to tag (P8.R.3) or for my clean-install test result (P8.R.4);
 - nothing independent is left (see section 3);
 - the context has been auto-compacted once: finish the current to-do (commit and push), then end.
 
@@ -113,6 +120,7 @@ Stop only when every remaining work package depends on an open question or check
 | A phase is fully implemented | B | disputed findings (asynchronously) |
 | The next phase has no step-level plan | C | approval in chat. This is the only real waiting point. |
 | A 👁 preview is next (phase 8) | P | look at the deployed app and answer in the chat. The session waits. |
+| Release candidate or your clean-install test is next (P8.R.3, P8.R.4) | R | OK for the tag; then wipe, install from the guides, report. The session waits. |
 | Otherwise | D | 👤 checkpoints, asynchronously in the PR |
 
 **Your job:**

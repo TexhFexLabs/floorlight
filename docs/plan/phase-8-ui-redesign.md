@@ -274,13 +274,212 @@ The order is by priority (owner, 2026-11-30): the core first, the extras later, 
 ### P8.8.6 Performance verification · S · 🧪
 - **What:** every bench scenario on the ZimaBoard, including `ui-anim`; Mac report; web size; RSS. Written to `docs/perf/redesign.md`.
 
-### P8.8.7 Preview 5: final · S · 👁
+### P8.8.7 Preview 5 · S · 👁
 - **Show:** everything: Mac (demo and real), ZimaBoard hub, iPhone, 800×480 window, all themes.
+
+## Additions after preview 4 (owner, 2026-12-01)
+
+The owner asked for these after preview 4 (design [§11](../design/README.md), ADRs [0044](../decisions/0044-floor-views-v2.md)–[0048](../decisions/0048-home-assistant-add-on.md)). Everything is part of 1.0.0 (U21). They start after 👁 preview 5 (P8.8.7) and end with 👁 preview 6 (P8.14.3), then the phase review.
+
+## WP8.9 Scene polish
+
+### P8.9.1 Wall end caps and clean wall lines · M · 👤
+- **What:**
+  - End-cap quads on every mitre and free wall end, on the wall's slot, plus their feature edges (ADR 0044).
+  - Look at the wall edge lines for doubled or broken lines at joins.
+  - 👤 The owner sends a screenshot of the see-through corner first.
+- **Accept:**
+  - `mitre_has_end_cap`, `free_end_has_end_cap`
+  - snapshot of a corner with one wall low and one high (Metal and lavapipe)
+  - the owner's corner looks closed
+
+### P8.9.2 Earlier cutaway · S
+- **What:** `CUTAWAY_DOT` from 0.2 to about −0.1 (start value; tuned at preview 6).
+- **Accept:** `cutaway_dot_lowers_wider_arc`; the existing cutaway tests are adapted.
+
+### P8.9.3 Lifted floors and faded hidden markers · M
+- **What:**
+  - In "All", floors are lifted by `i × 0.5 m`, animated.
+  - Markers and callouts under a higher visible slab fade to 35 % and 85 % size; hover, selection and an open panel bring them back.
+  - The occlusion test runs on camera, view or house change only.
+- **Accept:**
+  - `all_floors_are_lifted`, `marker_under_upper_slab_is_hidden`, `marker_beside_upper_slab_is_not`, `hidden_marker_full_on_hover`
+  - `alloc_orbit` stays green
+  - the orbit budget holds
+
+### P8.9.4 Right-side chrome: floor stack, heatmap and walls buttons · M
+- **What:**
+  - The floor stack under the tool column: plates per floor, the name on hover, "All" on top, a double-click for exploded.
+  - Walls and heatmap as tool buttons with popovers.
+  - The bottom segmented bar is removed.
+  - Phone and Compact variants.
+- **Accept:**
+  - `floor_stack_selects_floor`, `floor_stack_all_and_exploded`, `walls_popover_sets_mode`, `heatmap_popover_sets_value`
+  - every old bottom-bar function is reachable
+  - `kiosk_800x480_nothing_clipped` and `phone_390x844_nothing_clipped` still pass
+
+### P8.9.5 Halftone rooms and mini legend · M
+- **What:**
+  - The floor shader draws a world-space dot grid inside rooms that have a value (dot colour from the ramp, radius by value) plus a dashed room outline.
+  - The title block shows the mini scale with one dot per room; hovering a dot highlights its room.
+  - The old legend box is removed.
+- **Accept:**
+  - snapshot of the halftone on a two-room floor
+  - `legend_dots_one_per_room_with_value`, `legend_hidden_when_heatmap_off`, `legend_hover_highlights_room`
+
+### P8.9.6 Quality Ultra · M · 🧪
+- **What:** `Quality::Ultra`: SSAA 1.5× capped at 4096, half-res SSAO, 16-tap PCF, AA edge quads. Desktop only; the `orbit-ultra` Mac scenario (ADR 0045).
+- **Accept:**
+  - `ultra_preset_values`, `ultra_scale_capped_at_4096`, `auto_never_picks_ultra`, `ultra_hidden_on_web_and_kiosk`
+  - an Ultra snapshot (Metal)
+  - `orbit-ultra` p95 ≤ 16.7 ms on the Mac (report-only venue), or numbers to the owner
+
+## WP8.10 Objects
+
+### P8.10.1 Shape kit and mesh atlas · L
+- **What:**
+  - `house/src/shapes.rs`: `RoundedBox`, `Lathe`, `Extrude`, each with two LODs.
+  - `render`: a static object mesh atlas with instanced draws per shape, and feature edges from the crease pass (ADR 0046).
+  - The existing presets keep rendering through the atlas.
+- **Accept:**
+  - `rounded_box_is_closed_and_bounded`, `lathe_profile_revolves`, `extrude_l_outline`, `low_lod_has_fewer_triangles`
+  - render snapshots unchanged for the old presets (or updated on purpose)
+  - `alloc_orbit` green
+
+### P8.10.2 Object drafts and gallery tab · M
+- **What:** 2–3 drafts each for sofa, bed, kitchen, lamp, speaker and sensor in the Soft Minimal style; a gallery tab "Objects" (`--gallery`, `?gallery=1`) with an orbiting preview per draft.
+- **Accept:** the gallery opens natively and on the web; a snapshot per group.
+
+### P8.10.3 Preview 5b: object drafts · S · 👁
+- **Show:** the object gallery on the Mac (High and Ultra) and the web, and the demo house furnished with the drafts.
+- **Ask:** which draft per group, the level of detail, and edge lines yes/no.
+
+### P8.10.4 Full catalogue · L
+- **What:**
+  - About 45 objects per design §11.3, built on the chosen drafts. Lamps and sensors keep their kind and get an optional `look` (ADR 0046).
+  - Library groups in the editor.
+  - Old ids map to new shapes.
+  - The demo house is refurnished.
+- **Accept:**
+  - `every_catalogue_id_builds_within_u16`, `old_preset_ids_map`, `catalogue_has_every_group`
+  - the orbit budget with the furnished demo house holds on the ZimaBoard (🧪 in P8.14.2)
+
+## WP8.11 Bottom bars
+
+### P8.11.1 Media pill · M
+- **What:**
+  - Active-player rules (last started, pin, switch chip).
+  - Artwork, title, artist and transport.
+  - Position interpolated from `media_position` and `media_position_updated_at`, with a 1 Hz UI tick only while playing and visible; seek when the player supports it.
+  - Group and Source popovers.
+  - Device settings: show/hide, pinned player, extra players (ADR 0047).
+- **Accept:**
+  - `active_player_is_last_started`, `pinned_player_wins`
+  - `tick_only_while_playing_and_visible`, `tick_off_when_dimmed`
+  - `position_interpolates`, `seek_only_with_feature`
+  - `group_popover_joins_and_unjoins`, `source_popover_selects`
+  - the `ui-anim` "playing" case: 1 frame per second, 0 scene renders
+
+### P8.11.2 Quick access pill · M
+- **What:**
+  - `hub.toml [quick]` (admin, Settings → Hub) and the device override `quick = "hub" | "hidden" | [list]` (Settings → This device).
+  - An entity picker (palette-style) for 1–10 entries.
+  - Toggle, run and mode chips.
+  - The default list reaches every role in a new appended `QuickList` message (hub settings are admin-only).
+- **Accept:**
+  - `quick_list_reaches_viewer_and_controller`, `quick_device_override_hidden_and_list`, `quick_rejects_unsupported_domain`, `quick_max_10`, `select_chip_sets_option`, `toggle_chip_is_optimistic`
+  - a protocol round trip of the hub settings
+
+## WP8.12 Editor and platform
+
+### P8.12.1 Placement ghost · S
+- **What:** the chosen object, door or window follows the pointer before the click, snapped as the final placement; Esc or a right-click drops it.
+- **Accept:** `ghost_follows_pointer_snapped`, `ghost_opening_snaps_to_nearest_wall`, `esc_drops_ghost`, `click_places_where_ghost_was`.
+
+### P8.12.2 macOS unified title bar · M · 👤
+- **What:**
+  - A transparent, full-size title bar.
+  - Traffic lights centred on the header row at the top of the rail, kept in place after a resize and a fullscreen exit.
+  - The logo below them.
+  - The empty header area drags the window, and a double-click zooms.
+  - Uses `objc2-app-kit` (ADR 0031 addendum 21). A short spike first checks that the header widgets still get clicks.
+- **Accept:**
+  - `header_drag_area_excludes_widgets`, `rail_head_reserves_traffic_lights_on_macos`
+  - 👤 the owner checks the look and the dragging on the Mac
+
+### P8.12.3 Pairing polish · S
+- **What:** a copy button, a live mm:ss countdown and an expiry bar, and "Pair a device" in the connection-dot popover and the palette (admin only).
+- **Accept:** `countdown_ticks_only_while_code_shown`, `copy_puts_code_on_clipboard`, `pair_entry_admin_only`.
+
+## WP8.13 Home Assistant add-on
+
+### P8.13.1 Hub add-on mode · M
+- **What:**
+  - Detect `SUPERVISOR_TOKEN`; connect to `ws://supervisor/core/websocket`; use `/data` for config and houses.
+  - Spike first: can the Supervisor token read `config/auth/list`? If not, use the `admin_users` fallback.
+- **Accept:** `addon_mode_uses_supervisor_ws`, `addon_paths_under_data`, `admin_list_cached`, `admin_users_fallback`.
+
+### P8.13.2 Ingress listener and auth · M
+- **What:**
+  - A second listener (7421) that accepts only `172.30.32.2` and maps `X-Remote-User-*` to a role (HA admin → admin, else controller) as a session.
+  - Every URL is prefixed with `X-Ingress-Path`.
+- **Accept:** `ingress_rejects_other_peers`, `ingress_maps_admin_and_user`, `ingress_paths_are_prefixed`, `ingress_websocket_upgrades`.
+
+### P8.13.3 Web client under ingress · M
+- **What:**
+  - Relative URLs for the WebSocket, fonts, artwork and assets.
+  - No pairing page in the panel.
+  - The house is cached in `localStorage` for a fast re-mount.
+- **Accept:** `relative_urls_under_prefix`, `cached_house_shows_before_connect`; the wasm check passes.
+
+### P8.13.4 Image, add-on repo and docs · M · 👤
+- **What:**
+  - A release workflow job that builds the multi-arch images (amd64, aarch64) to GHCR.
+  - The new public repo `TexhFexLabs/floorlight-ha` (`repository.yaml`, `config.yaml` with ingress, `panel_admin: false`, options `log_level` / `web` / `direct_port` / `admin_users`, `DOCS.md`, icon, logo, DE/EN translations).
+  - `docs/guide/home-assistant-addon.md`.
+- **Accept:**
+  - The image runs locally with a mock Supervisor (testkit).
+  - 👤 The owner adds the repo URL in HA OS, installs the add-on, and opens the panel on the Mac, the iPhone HA app and via Nabu Casa, as an admin and as a non-admin user.
+  - 👤 Creating the repo and making the GHCR package public needs the owner's OK (an outward-facing action).
+
+## WP8.14 Finish of the additions
+
+### P8.14.1 Strings and docs · S
+- **What:** every new string in DE/EN; `docs/guide` (floor stack, media and quick bars, Ultra, add-on); README screenshots redone from `--demo`; CHANGELOG.
+
+### P8.14.2 Performance of the additions · S · 🧪
+- **What:**
+  - On the ZimaBoard: every scenario again with the furnished demo house, plus the `ui-anim` "playing" case.
+  - On the Mac: `orbit-ultra`.
+  - Web size and RSS.
+  - Appended to `docs/perf/redesign.md`. A miss goes to the owner with numbers.
+
+### P8.14.3 Preview 6: final · S · 👁
+- **Show:** everything from WP8.9–WP8.13 on every venue (Mac demo and real house, High and Ultra, the ZimaBoard hub, the iPhone, 800×480, the HA panel), with the cutaway angle and the floor lift tuned live.
+- **Ask:** the go for the phase review.
 
 ## WP8.R Review and merge
 
 ### P8.R.1 Phase 8 review · M
-- **What:** mode B. A fresh reviewer writes `docs/reviews/phase-8.md`; critical and important findings are fixed on the branch.
+- **What:** mode B. A fresh reviewer writes `docs/reviews/phase-8.md` (covering WP8.0–WP8.14, ADRs 0040–0048); critical and important findings are fixed on the branch.
 
 ### P8.R.2 PR, CI, merge · S
-- **What:** one PR (checklist; to-do IDs; screenshots), one CI run, fixes if red, merge. Then P6.5.3 (release 1.0.0).
+- **What:** one PR (checklist; to-do IDs; screenshots), one CI run, fixes if red, merge.
+
+### P8.R.3 Release candidate · S
+- **What:**
+  - With the owner's OK in the chat (a tag push is outward-facing), tag `v1.0.0-rc.1` on `main`.
+  - The release workflow builds the **draft** pre-release: `.deb`, tarballs, `floorlight-<version>-macos.zip`, and the add-on images `floorlight-addon-{amd64,aarch64}:1.0.0-rc.1` on GHCR.
+  - The add-on repo `floorlight-ha` gets `version: 1.0.0-rc.1`.
+  - The release workflow accepts `-rc.N` tags and marks them as pre-releases.
+- **Accept:** the draft has every artefact; `docker pull` of both images works anonymously; the add-on repo shows version 1.0.0-rc.1 in HA's add-on store.
+
+### P8.R.4 Owner acceptance: clean install · S · 👤 · hard wait
+- **What:** the owner wipes floorlight from the ZimaBoard and the MacBook and sets everything up from scratch, following only the guides:
+  1. `docs/guide/clean-slate.md` (new): what to stop and delete on the ZimaBoard (hub process, binary, config and data dirs; **not** the CI runner) and on the Mac (app, config, data, cache, keyring entries), with exact commands and a "check that it is gone" line each.
+  2. `docs/guide/home-assistant-addon.md`: add the repository, install, start, open "floorlight" in the sidebar, draw or import the house.
+  3. `docs/guide/install.md` (macOS part): download the zip from the draft release, install, open it, connect to the add-on hub, pair with a code issued in the panel.
+- The session writes a German checklist for the owner into the chat (what to do, what to look at) and **waits**. Every problem the owner reports is fixed test-first on `wp/8-rc-fixes` (PR, CI, merge), followed by a new `-rc.N`, until the owner says go.
+- **Accept:** the owner's go in the chat.
+
+Then P6.5.3 (release 1.0.0).
