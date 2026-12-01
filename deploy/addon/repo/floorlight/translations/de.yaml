@@ -1,0 +1,18 @@
+configuration:
+  log_level:
+    name: Log-Level
+    description: Wie viel das Add-on ins Log schreibt.
+  web:
+    name: Panel
+    description: Das floorlight-Panel in der Seitenleiste anbieten.
+  direct_port:
+    name: Port für Apps
+    description: Port 7420 öffnen, damit sich die Mac-, Linux- und Kiosk-Apps koppeln und verbinden können.
+  admin_users:
+    name: Admin-Benutzer (Ersatz)
+    description: >-
+      Home-Assistant-Benutzer-IDs, die in floorlight Admins sind. Nur nötig, wenn das
+      Add-on die Benutzerliste nicht lesen darf; Home-Assistant-Administratoren sind
+      ohnehin Admins.
+network:
+  7420/tcp: Gekoppelte Apps

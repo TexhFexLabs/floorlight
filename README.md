@@ -40,6 +40,7 @@ Screenshots from `floorlight --demo` (a built-in demo house with simulated devic
 | [Install and first start](docs/guide/install.md) | build, roles, quick start per role, file locations |
 | [Your first house](docs/guide/first-house.md) | import from Sweet Home 3D or draw it in the editor |
 | [Connect Home Assistant](docs/guide/home-assistant.md) | sign in, tokens, what floorlight uses |
+| [Home Assistant add-on](docs/guide/home-assistant-addon.md) | install in HA OS, sidebar panel, roles, connect the Mac app |
 | [More sources](docs/guide/sources.md) | another Home Assistant, Prometheus, Glances, Uptime Kuma |
 | [Hub, clients and the web client](docs/guide/hub-and-web.md) | pairing, roles, phones |
 | [Remote access](docs/guide/remote-access.md) | Tailscale or a reverse proxy |

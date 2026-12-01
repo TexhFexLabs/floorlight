@@ -1,0 +1,17 @@
+configuration:
+  log_level:
+    name: Log level
+    description: How much the add-on writes to its log.
+  web:
+    name: Panel
+    description: Serve the floorlight panel in the sidebar.
+  direct_port:
+    name: Port for apps
+    description: Open port 7420 so the Mac, Linux and kiosk apps can pair and connect.
+  admin_users:
+    name: Admin users (fallback)
+    description: >-
+      Home Assistant user ids that are floorlight admins. Only needed when the add-on
+      cannot read the user list; Home Assistant administrators are admins anyway.
+network:
+  7420/tcp: Paired apps

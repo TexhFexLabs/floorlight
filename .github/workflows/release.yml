@@ -99,3 +99,49 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" target/dist/*.tar.gz target/dist/*.zip --clobber
+
+  # The Home Assistant add-on images (P8.13.4, ADR 0048, plan D40): one image per HA
+  # architecture from the Linux release binaries above, pushed to GHCR as
+  # floorlight-addon-<ha-arch>:<version>. No extra actions: the runner's docker and buildx.
+  # The Dockerfile has no RUN step, so the arm64 image builds without emulation.
+  addon:
+    needs: linux
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            platform: linux/amd64
+            docker_arch: amd64
+            ha_arch: amd64
+          - target: aarch64-unknown-linux-gnu
+            platform: linux/arm64
+            docker_arch: arm64
+            ha_arch: aarch64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: The release binary of this architecture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          gh release download "$GITHUB_REF_NAME" --pattern "floorlight-${version}-${{ matrix.target }}.tar.gz" --dir target/addon
+          tar -xzf "target/addon/floorlight-${version}-${{ matrix.target }}.tar.gz" -C target/addon
+          bin=$(find target/addon -type f -name floorlight -perm -u+x | head -n 1)
+          test -n "$bin" || { echo "no floorlight binary in the tarball"; exit 1; }
+          cp "$bin" "deploy/addon/floorlight-${{ matrix.docker_arch }}"
+      - name: Build and push the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          image="ghcr.io/texhfexlabs/floorlight-addon-${{ matrix.ha_arch }}:${version}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker buildx build --platform "${{ matrix.platform }}" \
+            --build-arg "VERSION=${version}" \
+            --tag "$image" --push deploy/addon
+          echo "pushed $image"

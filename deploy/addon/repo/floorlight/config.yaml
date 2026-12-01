@@ -1,0 +1,32 @@
+name: floorlight
+version: "1.0.0"
+slug: floorlight
+description: Native 3D dashboard of your home, with a sidebar panel.
+url: https://github.com/TexhFexLabs/floorlight
+arch:
+  - amd64
+  - aarch64
+image: ghcr.io/texhfexlabs/floorlight-addon-{arch}
+init: false
+startup: services
+homeassistant_api: true
+ingress: true
+ingress_port: 7421
+panel_icon: mdi:floor-plan
+panel_title: floorlight
+panel_admin: false
+ports:
+  7420/tcp: 7420
+ports_description:
+  7420/tcp: Paired apps (Mac, Linux, kiosk); pair them with a code from the panel
+options:
+  log_level: info
+  web: true
+  direct_port: true
+  admin_users: []
+schema:
+  log_level: list(trace|debug|info|warn|error)
+  web: bool
+  direct_port: bool
+  admin_users:
+    - str
