@@ -64,7 +64,18 @@ jobs:
           for t in ${TWEAKS:-none}; do
             echo "== tweak $t"
             for s in ${SCENARIOS:-startup orbit orbit-lit idle idle-live toggle ui-anim}; do
+              # the GPU clock while the scenario runs (i915 sysfs, readable without root;
+              # P8.14.2: the HD 500 idles at 100-200 MHz and boosts to 700)
+              freq=$(ls /sys/class/drm/card*/gt_act_freq_mhz 2>/dev/null | head -n 1)
+              if [ -n "$freq" ]; then
+                ( while :; do cat "$freq"; sleep 0.02; done ) > "$RUNNER_TEMP/freq.txt" &
+                sampler=$!
+              fi
               FLOORLIGHT_BENCH_TWEAK="$t" cargo xtask bench --scenario "$s" --venue zimaboard --size 1920x1080 --quality "${QUALITY:-auto}" --bin target/release/floorlight
+              if [ -n "$freq" ]; then
+                kill "$sampler"
+                sort -n "$RUNNER_TEMP/freq.txt" | awk '$1 > 0 { v[n++] = $1 } END { if (n) printf "  gpu MHz (busy samples %d): p10 %d, p50 %d, p90 %d\n", n, v[int(n*0.1)], v[int(n*0.5)], v[int(n*0.9)] }'
+              fi
             done
           done
       - run: cargo xtask budget-check --venue zimaboard
