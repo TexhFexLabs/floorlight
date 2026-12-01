@@ -528,6 +528,7 @@ pub fn run_bench(
             let _ = off.gpu.device.poll(wgpu::PollType::wait_indefinitely());
 
             frames.reset();
+            let mut cpu = FrameStats::new();
             let t0 = Instant::now();
             while t0.elapsed() < timing.orbit {
                 let elapsed = t0.elapsed();
@@ -640,6 +641,7 @@ pub fn run_bench(
                 }
                 full.textures_delta.clear();
                 cmds.push(enc.finish());
+                cpu.record_ms(frame_t0.elapsed().as_secs_f32() * 1000.0);
                 off.gpu.queue.submit(cmds);
                 let _ = off.gpu.device.poll(wgpu::PollType::wait_indefinitely());
                 frames.record_ms(frame_t0.elapsed().as_secs_f32() * 1000.0);
@@ -652,6 +654,7 @@ pub fn run_bench(
                 ));
             }
             report.scene_renders = Some(rendered);
+            report.ui_cpu_p95_ms = Some(cpu.p95());
         }
     }
 

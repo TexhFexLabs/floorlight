@@ -340,6 +340,9 @@ fn run_once(root: &Path, a: &BenchArgs) -> Result<BenchReport, String> {
     if let Some(v) = report.input_to_present_p95_ms {
         println!("  input → present p95 {v:.2} ms");
     }
+    if let Some(v) = report.ui_cpu_p95_ms {
+        println!("  ui cpu p95 {v:.2} ms");
+    }
     if let Some(v) = report.ws_to_present_p95_ms {
         println!("  ws → present p95 {v:.2} ms");
     }

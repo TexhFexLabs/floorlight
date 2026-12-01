@@ -46,6 +46,10 @@ pub struct BenchReport {
     /// How often the 3D scene was rendered during the measured window (`ui-anim`, P8.2.1).
     #[serde(default)]
     pub scene_renders: Option<u64>,
+    /// `ui-anim`: p95 of the CPU part of a frame (egui layout, tessellation, encoding)
+    /// before the GPU work is submitted. Report only (preview 5).
+    #[serde(default)]
+    pub ui_cpu_p95_ms: Option<f32>,
 }
 
 #[cfg(test)]
