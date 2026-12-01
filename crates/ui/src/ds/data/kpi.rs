@@ -96,10 +96,28 @@ impl<'a> KpiTile<'a> {
             .response
     }
 
+    /// The mockup's tile (preview 6): an icon in a small outlined box beside the label,
+    /// the big value, then the sub line with the sparkline at its right end.
     fn body(&self, ui: &mut Ui, t: &crate::ds::Tokens) {
+        ui.spacing_mut().item_spacing.y = 12.0;
         ui.horizontal(|ui| {
-            icon::show(ui, self.icon, 14.0, self.status.unwrap_or(t.dim));
-            ui.label(text::eyebrow(self.label, t));
+            ui.spacing_mut().item_spacing.x = 9.0;
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
+            let border = self.status.map_or(t.line2, |c| t.pill(c).stroke);
+            ui.painter().rect_stroke(
+                rect,
+                7.0,
+                Stroke::new(1.0, border),
+                egui::StrokeKind::Inside,
+            );
+            icon::paint(
+                ui.painter(),
+                self.icon,
+                egui::Rect::from_center_size(rect.center(), egui::vec2(12.0, 12.0)),
+                self.status.unwrap_or(t.dim),
+                1.8,
+            );
+            ui.label(text::small(self.label, t));
         });
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -115,15 +133,32 @@ impl<'a> KpiTile<'a> {
             );
             ui.label(text::small(self.unit, t));
         });
-        if let Some(s) = self.sub {
-            ui.label(text::small(s, t));
+        if self.sub.is_none() && self.spark.is_none() {
+            return;
         }
-        if let Some(v) = self.spark {
-            Sparkline::new(v)
-                .color(self.status.unwrap_or(t.dim))
-                .size(ui.available_width(), 24.0)
-                .show(ui);
-        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 9.0;
+            let spark_w = if self.spark.is_some() { 60.0 } else { 0.0 };
+            let sub_w = (ui.available_width() - spark_w - 9.0).max(0.0);
+            if let Some(s) = self.sub {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(sub_w, 17.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_width(sub_w);
+                        ui.add(egui::Label::new(text::small(s, t).color(t.faint)).truncate());
+                    },
+                );
+            } else {
+                ui.add_space(sub_w);
+            }
+            if let Some(v) = self.spark {
+                Sparkline::new(v)
+                    .color(self.status.unwrap_or(t.dim))
+                    .size(spark_w, 17.0)
+                    .show(ui);
+            }
+        });
     }
 }
 
