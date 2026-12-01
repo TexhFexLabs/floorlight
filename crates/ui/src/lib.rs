@@ -9,6 +9,7 @@ pub mod devices;
 pub mod ds;
 pub mod editor;
 pub mod first_run;
+pub mod floor_stack;
 pub mod gesture;
 pub mod heat;
 pub mod hud;

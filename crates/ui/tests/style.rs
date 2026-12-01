@@ -52,7 +52,7 @@ fn no_colour_literals_outside_style() {
 #[test]
 fn chrome_buttons_are_tall_enough() {
     use floorlight_ui::app::page::NavTarget;
-    let (mut shell, _s, mut host) = shell_with(minimal_house(), (800, 480), vec![], "en");
+    let (mut shell, _s, mut host) = shell_with(two_floor_house(), (800, 480), vec![], "en");
     settle(&mut shell, &mut host);
     for target in [
         NavTarget::Scene3d,
@@ -74,6 +74,7 @@ fn chrome_buttons_are_tall_enough() {
         SceneTool::North,
         SceneTool::Home,
         SceneTool::Walls,
+        SceneTool::Heatmap,
         SceneTool::Layers,
     ] {
         let r = shell
@@ -83,10 +84,10 @@ fn chrome_buttons_are_tall_enough() {
             .unwrap_or_else(|| panic!("{tool:?}"));
         assert!(r.height() >= 32.0, "{tool:?}: {r:?}");
     }
-    let bar = shell
+    let stack = shell
         .ui
         .scene_chrome
-        .bar_rect
-        .expect("scene bottom bar rect");
-    assert!(bar.height() >= 32.0, "bar: {bar:?}");
+        .floor_stack_rect()
+        .expect("floor stack rect");
+    assert!(stack.height() >= 32.0, "stack: {stack:?}");
 }

@@ -1,5 +1,6 @@
-//! 3D view chrome (P8.3.2, design spec §5.2): title block, glass tool column with the
-//! layers popover, bottom segmented bar (floors, heatmap, walls) and mono status text.
+//! 3D view chrome (P8.3.2, design spec §5.2, §11.2): title block, glass tool column with
+//! the walls, heatmap and layers popovers, the floor stack at the bottom right (P8.9.4)
+//! and mono status text.
 
 use egui::{Align2, Rect, pos2, vec2};
 use floorlight_core::Replica;
@@ -15,12 +16,11 @@ use crate::ds::icon::Icon;
 use crate::ds::layout::Breakpoint;
 use crate::ds::surfaces::{Popover, PopoverPlace};
 use crate::ds::text::{self, Weight, font};
-use crate::ds::widgets::{
-    Button, ButtonKind, ButtonSize, IconButton, Segmented, SegmentedBar, Switch,
-};
+use crate::ds::widgets::{Button, ButtonKind, ButtonSize, IconButton, Segmented, Switch};
+use crate::floor_stack::{FloorStack, FloorStackState, StackFloor};
 use crate::overlay::MarkerDensity;
 
-/// The six buttons in the 3D view's top-right glass tool column.
+/// The buttons in the 3D view's top-right glass tool column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SceneTool {
     ZoomIn,
@@ -28,6 +28,17 @@ pub enum SceneTool {
     North,
     Home,
     Walls,
+    Heatmap,
+    Layers,
+}
+
+/// Which tool popover is open (at most one).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolPopover {
+    #[default]
+    None,
+    Walls,
+    Heatmap,
     Layers,
 }
 
@@ -40,17 +51,27 @@ pub enum CameraAction {
     Home,
 }
 
-/// Persistent state of the 3D chrome (layers popover open + last-frame rects for tests).
+/// Persistent state of the 3D chrome (the open popover + last-frame rects for tests).
 #[derive(Default)]
 pub struct SceneChromeState {
-    pub layers_open: bool,
+    pub popover: ToolPopover,
     tool_rects: Vec<(SceneTool, Rect)>,
-    pub bar_rect: Option<Rect>,
+    pub floor_stack: FloorStackState,
     pub title_rect: Option<Rect>,
     pub status_rect: Option<Rect>,
 }
 
 impl SceneChromeState {
+    /// Whether the layers popover is open.
+    pub fn layers_open(&self) -> bool {
+        self.popover == ToolPopover::Layers
+    }
+
+    /// The floor stack's rect from the last pass (`None` with one floor).
+    pub fn floor_stack_rect(&self) -> Option<Rect> {
+        self.floor_stack.rect
+    }
+
     /// Screen rect of one tool-column button from the last UI pass (popover & tests).
     pub fn tool_rect(&self, tool: SceneTool) -> Option<Rect> {
         self.tool_rects
@@ -86,7 +107,7 @@ pub struct SceneChromeOut {
     pub import: bool,
 }
 
-/// Short label for a floor in the bottom segmented bar ("EG", "OG", or short name).
+/// Short label for a floor in the floor stack ("EG", "OG", or short name).
 pub fn short_floor_label(f: &floorlight_house::Floor) -> String {
     let id = f.id.as_str().trim();
     if !id.is_empty() && id.len() <= 4 {
@@ -123,17 +144,17 @@ fn lamp_counts(house: &House, replica: &Replica, active_floor: Option<usize>) ->
     (on, total)
 }
 
-/// Cycles wall cutaway mode: Auto → AllHigh → AllLow → Auto.
-pub fn next_wall_mode(m: WallMode) -> WallMode {
-    match m {
-        WallMode::Auto => WallMode::AllHigh,
-        WallMode::AllHigh => WallMode::AllLow,
-        WallMode::AllLow => WallMode::Auto,
-    }
+/// Opens `want`, or closes it when it is open already.
+fn toggle(open: &mut ToolPopover, want: ToolPopover) {
+    *open = if *open == want {
+        ToolPopover::None
+    } else {
+        want
+    };
 }
 
-/// Draws the complete 3D view chrome inside `ctx.free` (title block, tool column, layers
-/// popover, bottom segmented bar and status text).
+/// Draws the complete 3D view chrome inside `ctx.free` (title block, tool column, its
+/// popovers, the floor stack and status text).
 pub fn show(
     egui_ctx: &egui::Context,
     state: &mut SceneChromeState,
@@ -233,7 +254,11 @@ pub fn show(
     let tip_north = i18n.t("chrome-tool-north");
     let tip_home = i18n.t("chrome-tool-home");
     let tip_walls = i18n.t("chrome-tool-walls");
+    let tip_heat = i18n.t("heat-title");
     let tip_layers = i18n.t("chrome-tool-layers");
+    // the floor stack sits at the bottom right; the column becomes a row when both do not
+    // fit above each other (a sheet on the kiosk)
+    let stack_h = state.floor_stack.rect.map_or(0.0, |r| r.height() + 16.0);
     egui::Area::new(egui::Id::unique("scene-tools"))
         .order(egui::Order::Middle)
         .pivot(Align2::RIGHT_TOP)
@@ -243,8 +268,8 @@ pub fn show(
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
             // a row when the stage is too short for the column (a sheet on the kiosk)
             let side = crate::ds::tokens(ui.ctx()).touch(36.0);
-            let column_h = 6.0 * side + 5.0 * 8.0;
-            let as_row = free.height() - 2.0 * pad_y < column_h;
+            let column_h = 7.0 * side + 6.0 * 8.0;
+            let as_row = free.height() - 2.0 * pad_y < column_h + stack_h;
             let specs = [
                 (SceneTool::ZoomIn, Icon::Plus, tip_in.as_ref(), false),
                 (SceneTool::ZoomOut, Icon::Minus, tip_out.as_ref(), false),
@@ -252,15 +277,21 @@ pub fn show(
                 (SceneTool::Home, Icon::RotateCcw, tip_home.as_ref(), false),
                 (
                     SceneTool::Walls,
-                    Icon::House,
+                    Icon::BrickWall,
                     tip_walls.as_ref(),
-                    *wall_mode != WallMode::Auto,
+                    state.popover == ToolPopover::Walls || *wall_mode != WallMode::Auto,
+                ),
+                (
+                    SceneTool::Heatmap,
+                    Icon::Thermometer,
+                    tip_heat.as_ref(),
+                    state.popover == ToolPopover::Heatmap || prefs.heatmap.is_some(),
                 ),
                 (
                     SceneTool::Layers,
                     Icon::Layers,
                     tip_layers.as_ref(),
-                    state.layers_open,
+                    state.popover == ToolPopover::Layers,
                 ),
             ];
             let mut buttons = |ui: &mut egui::Ui| {
@@ -277,8 +308,9 @@ pub fn show(
                             SceneTool::ZoomOut => out.camera = Some(CameraAction::ZoomOut),
                             SceneTool::North => out.camera = Some(CameraAction::North),
                             SceneTool::Home => out.camera = Some(CameraAction::Home),
-                            SceneTool::Walls => *wall_mode = next_wall_mode(*wall_mode),
-                            SceneTool::Layers => state.layers_open = !state.layers_open,
+                            SceneTool::Walls => toggle(&mut state.popover, ToolPopover::Walls),
+                            SceneTool::Heatmap => toggle(&mut state.popover, ToolPopover::Heatmap),
+                            SceneTool::Layers => toggle(&mut state.popover, ToolPopover::Layers),
                         }
                     }
                 }
@@ -290,13 +322,70 @@ pub fn show(
             }
         });
 
-    // 3. Layers popover (anchored left of the Layers button)
-    if let Some(anchor) = state.tool_rect(SceneTool::Layers) {
+    // 3. Walls and heatmap popovers (left of their buttons)
+    let walls_head = i18n.t("chrome-walls-head");
+    let w_auto = i18n.t("chrome-walls-auto");
+    let w_high = i18n.t("walls-high");
+    let w_low = i18n.t("walls-low");
+    if state.popover == ToolPopover::Walls
+        && let Some(anchor) = state.tool_rect(SceneTool::Walls)
+    {
+        let mut open = true;
+        Popover::new("scene-walls", anchor)
+            .width(240.0)
+            .place(PopoverPlace::LeftTop)
+            .show(egui_ctx, &mut open, |ui| {
+                ui.spacing_mut().item_spacing.y = 10.0;
+                ui.label(text::eyebrow(walls_head.as_ref(), &t));
+                let opts = [
+                    (WallMode::Auto, w_auto.as_ref()),
+                    (WallMode::AllHigh, w_high.as_ref()),
+                    (WallMode::AllLow, w_low.as_ref()),
+                ];
+                Segmented::new("walls-mode", wall_mode, &opts).show(ui);
+            });
+        if !open {
+            state.popover = ToolPopover::None;
+        }
+    }
+    let heat_head = i18n.t("heat-title");
+    let h_off = i18n.t("heat-off");
+    let h_temp = i18n.t("heat-temperature");
+    let h_hum = i18n.t("heat-humidity");
+    let h_co2 = i18n.t("heat-co2");
+    if state.popover == ToolPopover::Heatmap
+        && let Some(anchor) = state.tool_rect(SceneTool::Heatmap)
+    {
+        let mut open = true;
+        Popover::new("scene-heat", anchor)
+            .width(320.0)
+            .place(PopoverPlace::LeftTop)
+            .show(egui_ctx, &mut open, |ui| {
+                ui.spacing_mut().item_spacing.y = 10.0;
+                ui.label(text::eyebrow(heat_head.as_ref(), &t));
+                let opts = [
+                    (None, h_off.as_ref()),
+                    (Some(HeatValue::Temperature), h_temp.as_ref()),
+                    (Some(HeatValue::Humidity), h_hum.as_ref()),
+                    (Some(HeatValue::Co2), h_co2.as_ref()),
+                ];
+                Segmented::new("heat-value", &mut prefs.heatmap, &opts).show(ui);
+            });
+        if !open {
+            state.popover = ToolPopover::None;
+        }
+    }
+
+    // 4. Layers popover (anchored left of the Layers button)
+    if state.popover == ToolPopover::Layers
+        && let Some(anchor) = state.tool_rect(SceneTool::Layers)
+    {
         let mut close_layers = false;
+        let mut open = true;
         Popover::new("scene-layers", anchor)
             .width(276.0)
             .place(PopoverPlace::LeftTop)
-            .show(egui_ctx, &mut state.layers_open, |ui| {
+            .show(egui_ctx, &mut open, |ui| {
                 ui.spacing_mut().item_spacing.y = 10.0;
                 ui.label(text::eyebrow(tip_layers.as_ref(), &t));
 
@@ -378,132 +467,48 @@ pub fn show(
                     }
                 }
             });
-        if close_layers {
-            state.layers_open = false;
+        if close_layers || !open {
+            state.popover = ToolPopover::None;
         }
     }
 
-    // 4. Bottom segmented bar (floors | heatmap | walls); wraps on narrow stages
-    let floor_head = i18n.t("chrome-floor-head");
+    // 5. Floor stack (bottom right; hidden with one floor)
+    let shorts: Vec<String> = ctx.house.floors.iter().map(short_floor_label).collect();
+    let floors: Vec<StackFloor<'_>> = ctx
+        .house
+        .floors
+        .iter()
+        .zip(&shorts)
+        .map(|(f, short)| StackFloor {
+            short,
+            name: f.name.as_str(),
+        })
+        .collect();
     let all_lbl = i18n.t("floors-all");
-    let floor_names: Vec<String> = ctx.house.floors.iter().map(short_floor_label).collect();
-    let mut floor_labels: Vec<&str> = Vec::with_capacity(floor_names.len() + 1);
-    floor_labels.push(all_lbl.as_ref());
-    for n in &floor_names {
-        floor_labels.push(n.as_str());
+    let stack = crate::floor_stack::show(
+        egui_ctx,
+        &mut state.floor_stack,
+        FloorStack {
+            floors: &floors,
+            active: ctx.active_floor,
+            exploded: *exploded,
+            compact: bp != Breakpoint::Desktop,
+            all_label: all_lbl.as_ref(),
+            anchor: pos2(free.max.x - 16.0, free.max.y - 16.0),
+        },
+    );
+    if stack.toggle_exploded {
+        *exploded = !*exploded;
+    } else if stack.pick.is_some() {
+        out.floor = stack.pick;
     }
-    let mut floor_idx = match ctx.active_floor {
-        None => 0,
-        Some(i) => i + 1,
-    };
-    let old_floor_idx = floor_idx;
 
-    let heat_head = i18n.t("heat-title");
-    let h_off = i18n.t("heat-off");
-    let h_temp = i18n.t("heat-temperature");
-    let h_hum = i18n.t("heat-humidity");
-    let h_co2 = i18n.t("heat-co2");
-    let heat_labels = [
-        h_off.as_ref(),
-        h_temp.as_ref(),
-        h_hum.as_ref(),
-        h_co2.as_ref(),
-    ];
-    let mut heat_idx = match prefs.heatmap {
-        None => 0,
-        Some(HeatValue::Temperature) => 1,
-        Some(HeatValue::Humidity) => 2,
-        Some(HeatValue::Co2) => 3,
-    };
-
-    let walls_head = i18n.t("chrome-walls-head");
-    let w_auto = i18n.t("chrome-walls-auto");
-    let w_high = i18n.t("walls-high");
-    let w_low = i18n.t("walls-low");
-    let wall_labels = [w_auto.as_ref(), w_high.as_ref(), w_low.as_ref()];
-    let mut wall_idx = match *wall_mode {
-        WallMode::Auto => 0,
-        WallMode::AllHigh => 1,
-        WallMode::AllLow => 2,
-    };
-
-    let bar_pos = pos2(free.center().x, free.max.y - 16.0);
-    let max_bar_w = (free.width() - 24.0).max(160.0);
-    let bar_resp = egui::Area::new(egui::Id::unique("scene-bottom-bar"))
-        .order(egui::Order::Middle)
-        .pivot(Align2::CENTER_BOTTOM)
-        .fixed_pos(bar_pos)
-        .fade_in(false)
-        .show(egui_ctx, |ui| {
-            let mut groups: Vec<Option<(&str, &mut usize, &[&str])>> = Vec::with_capacity(3);
-            if ctx.house.floors.len() >= 2 {
-                groups.push(Some((floor_head.as_ref(), &mut floor_idx, &floor_labels)));
-            }
-            groups.push(Some((heat_head.as_ref(), &mut heat_idx, &heat_labels)));
-            groups.push(Some((walls_head.as_ref(), &mut wall_idx, &wall_labels)));
-            if bp == Breakpoint::Phone {
-                // Phone: one horizontally scrolling row
-                egui::ScrollArea::horizontal()
-                    .max_width(max_bar_w)
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                    .show(ui, |ui| {
-                        let mut bar = SegmentedBar::new("scene-bottom-seg");
-                        for (head, idx, labels) in groups.iter_mut().flatten() {
-                            bar = bar.group(head, idx, labels);
-                        }
-                        bar.show(ui);
-                    });
-                return;
-            }
-            // Desktop/Compact: as many groups per row as fit, rows centred (spec §5.2)
-            let widths: Vec<f32> = groups
-                .iter()
-                .flatten()
-                .map(|(head, idx, labels)| {
-                    let mut tmp = **idx;
-                    SegmentedBar::new("measure")
-                        .group(head, &mut tmp, labels)
-                        .width(ui)
-                })
-                .collect();
-            let rows = pack_rows(&widths, BAR_SEP_W, max_bar_w);
-            ui.vertical_centered(|ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
-                for (ri, row) in rows.iter().enumerate() {
-                    let mut bar = SegmentedBar::new(("scene-bottom-seg", ri));
-                    for &gi in row {
-                        if let Some((head, idx, labels)) = groups[gi].take() {
-                            bar = bar.group(head, idx, labels);
-                        }
-                    }
-                    bar.show(ui);
-                }
-            });
-        });
-    state.bar_rect = Some(bar_resp.response.rect);
-
-    if floor_idx != old_floor_idx {
-        out.floor = Some(if floor_idx == 0 {
-            None
-        } else {
-            Some(floor_idx - 1)
-        });
-    }
-    prefs.heatmap = match heat_idx {
-        1 => Some(HeatValue::Temperature),
-        2 => Some(HeatValue::Humidity),
-        3 => Some(HeatValue::Co2),
-        _ => None,
-    };
-    *wall_mode = match wall_idx {
-        1 => WallMode::AllHigh,
-        2 => WallMode::AllLow,
-        _ => WallMode::Auto,
-    };
-
-    // 5. Status text (bottom right, mono, faint; hidden on Compact / Phone)
+    // 6. Status text (bottom right above the floor stack, mono, faint; Desktop only)
     if bp == Breakpoint::Desktop {
-        let status_y = (bar_resp.response.rect.min.y - 12.0).min(free.max.y - 60.0);
+        let status_y = state
+            .floor_stack
+            .rect
+            .map_or(free.max.y - 16.0, |r| r.min.y - 12.0);
         let status_pos = pos2(free.max.x - 20.0, status_y);
         let hint = i18n.t("chrome-hint");
         let sun_line = ctx.sun.map(|s| {
@@ -541,28 +546,4 @@ pub fn show(
     }
 
     out
-}
-
-/// What joining two single-group bars adds: the separator (hairline plus 2 × 10 px
-/// margins) minus the two 3-px insets the bars no longer need.
-const BAR_SEP_W: f32 = 15.0;
-
-/// Packs groups of `widths` greedily, in order, into rows no wider than `max` (a group
-/// wider than `max` gets a row of its own).
-pub fn pack_rows(widths: &[f32], sep: f32, max: f32) -> Vec<Vec<usize>> {
-    let mut rows: Vec<Vec<usize>> = Vec::new();
-    let mut w = 0.0;
-    for (i, &gw) in widths.iter().enumerate() {
-        match rows.last_mut() {
-            Some(row) if w + sep + gw <= max => {
-                row.push(i);
-                w += sep + gw;
-            }
-            _ => {
-                rows.push(vec![i]);
-                w = gw;
-            }
-        }
-    }
-    rows
 }

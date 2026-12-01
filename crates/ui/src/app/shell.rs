@@ -3983,13 +3983,9 @@ fn build_ui(
                     if chrome_out.import {
                         ui.import_request = true;
                     }
-                    // Reserve the bottom segmented bar band so HUD, heat legend and touch
-                    // edit button stack above it instead of overlapping it.
-                    let mut slot_rect = free;
-                    if let Some(bar) = ui.scene_chrome.bar_rect {
-                        slot_rect.max.y = bar.min.y.min(slot_rect.max.y);
-                    }
-                    ui.chrome.begin(slot_rect);
+                    // the bottom bar is gone (P8.9.4): HUD, heat legend and the touch edit
+                    // button stack from the stage's bottom left
+                    ui.chrome.begin(free);
                     if let Some(v) = prefs.heatmap {
                         crate::heat::legend(root.ctx(), &mut ui.chrome, &ui.i18n, v, heat_sources);
                     }

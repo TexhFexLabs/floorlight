@@ -113,7 +113,7 @@ fn chrome_stays_clear_of_the_detail_panel() {
             "the panel is not in the free rect: {free:?}"
         );
         let panel = shell.ui.panel_rect.expect("panel rect");
-        for id in ["scene-tools", "scene-bottom-bar", "heat-legend"] {
+        for id in ["scene-tools", "scene-floor-stack", "heat-legend"] {
             let r = area_rect(&shell, id).unwrap_or_else(|| panic!("{id}"));
             assert!(
                 free.contains_rect(r),

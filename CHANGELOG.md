@@ -254,6 +254,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   under a higher floor's slab, seen from the camera, fade to 35 % and 85 % size; hover,
   selection or an open panel bring them back. The test is a CPU ray against the room
   polygons, allocation-free (P8.9.3, ADR 0044).
+- Right-side 3D chrome: a floor stack at the bottom right (slanted plates, one per floor,
+  the active one in the accent; the top tile picks "All"; hover shows the floor's name; a
+  double-click toggles the exploded view; hidden with one floor). Walls and heatmap are
+  tool-column buttons with popovers; the bottom segmented bar is gone (P8.9.4, U25).
 
 ### Added
 

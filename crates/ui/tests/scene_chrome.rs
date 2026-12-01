@@ -1,5 +1,5 @@
-//! 3D view chrome tests (P8.3.2): camera tool buttons, layers popover, bottom segmented bar
-//! and wall cutaway cycling.
+//! 3D view chrome tests (P8.3.2, P8.9.4): camera tool buttons, the walls, heatmap and
+//! layers popovers and the floor stack.
 
 mod common;
 
@@ -106,7 +106,7 @@ fn layers_popover_has_markers_roof_exploded_views_quality() {
     tap(&mut shell, &mut host, layers.center(), 48);
     let out = shell.ui_pass_for_test(96, &mut host);
     assert!(
-        shell.ui.scene_chrome.layers_open,
+        shell.ui.scene_chrome.layers_open(),
         "layers popover should open"
     );
 
@@ -127,59 +127,94 @@ fn layers_popover_has_markers_roof_exploded_views_quality() {
 }
 
 #[test]
-fn bottom_bar_floor_selects_floor() {
+fn floor_stack_selects_floor() {
     let (mut shell, _s, mut host) = shell_with(two_floor_house(), (1280, 720), vec![], "en");
     settle(&mut shell, &mut host);
-    let out = shell.ui_pass_for_test(48, &mut host);
     assert_eq!(shell.state.active_floor(), None);
-
-    let og_pos = text_pos(&out, "OG").expect("OG segment in bottom bar");
-    tap(&mut shell, &mut host, og_pos, 64);
+    let og = shell.ui.scene_chrome.floor_stack.plates[1];
+    tap(&mut shell, &mut host, og.center(), 64);
     assert_eq!(shell.state.active_floor(), Some(1));
-
-    let out = shell.ui_pass_for_test(112, &mut host);
-    let eg_pos = text_pos(&out, "EG").expect("EG segment in bottom bar");
-    tap(&mut shell, &mut host, eg_pos, 128);
+    shell.ui_pass_for_test(600, &mut host);
+    let eg = shell.ui.scene_chrome.floor_stack.plates[0];
+    tap(&mut shell, &mut host, eg.center(), 700);
     assert_eq!(shell.state.active_floor(), Some(0));
-
-    let out = shell.ui_pass_for_test(176, &mut host);
-    let all_pos = text_pos(&out, "All").expect("All segment in bottom bar");
-    tap(&mut shell, &mut host, all_pos, 192);
+    shell.ui_pass_for_test(1300, &mut host);
+    let all = shell.ui.scene_chrome.floor_stack.all.expect("All tile");
+    tap(&mut shell, &mut host, all.center(), 1400);
     assert_eq!(shell.state.active_floor(), None);
 }
 
+/// U25: the top tile picks "All", a double-click on the stack toggles the exploded view,
+/// and a house with one floor has no stack.
 #[test]
-fn walls_button_cycles_auto_high_low() {
+fn floor_stack_all_and_exploded() {
+    let (mut shell, _s, mut host) = shell_with(two_floor_house(), (1280, 720), vec![], "en");
+    settle(&mut shell, &mut host);
+    let stack = shell.ui.scene_chrome.floor_stack_rect().expect("stack");
+    assert!(!shell.ui.exploded);
+    let p = shell.ui.scene_chrome.floor_stack.plates[0].center();
+    host.events.push(egui::Event::PointerMoved(p));
+    shell.ui_pass_for_test(48, &mut host);
+    click(&mut shell, &mut host, p, 64);
+    click(&mut shell, &mut host, p, 160);
+    assert!(shell.ui.exploded, "double-click explodes");
+    // the stack spreads (one animation), then the second double-click
+    for i in 0..20 {
+        shell.ui_pass_for_test(200 + i * 16, &mut host);
+    }
+    let p = shell.ui.scene_chrome.floor_stack.plates[0].center();
+    click(&mut shell, &mut host, p, 900);
+    click(&mut shell, &mut host, p, 1000);
+    assert!(!shell.ui.exploded, "and back");
+    assert!(stack.max.x <= 1280.0 && stack.max.y <= 720.0, "{stack:?}");
+
+    let (mut one, _s, mut host) = shell_with(minimal_house(), (1280, 720), vec![], "en");
+    settle(&mut one, &mut host);
+    assert!(one.ui.scene_chrome.floor_stack_rect().is_none());
+}
+
+#[test]
+fn walls_popover_sets_mode() {
     let (mut shell, _s, mut host) = shell_with(minimal_house(), (1280, 720), vec![], "en");
     settle(&mut shell, &mut host);
     assert_eq!(shell.ui.wall_mode, WallMode::Auto);
-
     let walls = shell
         .ui
         .scene_chrome
         .tool_rect(SceneTool::Walls)
         .expect("walls button");
     tap(&mut shell, &mut host, walls.center(), 48);
+    let out = shell.ui_pass_for_test(96, &mut host);
+    let high = text_pos(&out, "High").expect("High in the walls popover");
+    tap(&mut shell, &mut host, high, 112);
     assert_eq!(shell.ui.wall_mode, WallMode::AllHigh);
-
-    tap(&mut shell, &mut host, walls.center(), 96);
+    let out = shell.ui_pass_for_test(160, &mut host);
+    let low = text_pos(&out, "Low").expect("Low");
+    tap(&mut shell, &mut host, low, 176);
     assert_eq!(shell.ui.wall_mode, WallMode::AllLow);
-
-    tap(&mut shell, &mut host, walls.center(), 144);
-    assert_eq!(shell.ui.wall_mode, WallMode::Auto);
 }
 
-/// Spec §5.2: on Compact the bottom bar wraps into rows instead of running off the stage.
 #[test]
-fn bottom_bar_wraps_on_compact() {
-    let (mut shell, _s, mut host) = shell_with(two_floor_house(), (820, 1000), vec![], "en");
+fn heatmap_popover_sets_value() {
+    use floorlight_render::heat::HeatValue;
+    let (mut shell, _s, mut host) = shell_with(two_floor_house(), (1280, 720), vec![], "en");
     settle(&mut shell, &mut host);
-    let out = shell.ui_pass_for_test(48, &mut host);
-    let bar = shell.ui.scene_chrome.bar_rect.expect("bottom bar");
-    assert!(bar.max.x <= 820.0 && bar.min.x >= 0.0, "{bar:?}");
-    for label in ["All", "Temperature", "CO₂", "Auto", "Low"] {
-        let p = text_pos(&out, label).unwrap_or_else(|| panic!("{label} painted"));
-        assert!(bar.contains(p), "{label} at {p:?} inside {bar:?}");
-    }
-    assert!(bar.height() > 50.0, "two rows: {bar:?}");
+    assert_eq!(host.prefs.heatmap, None);
+    let heat = shell
+        .ui
+        .scene_chrome
+        .tool_rect(SceneTool::Heatmap)
+        .expect("heatmap button");
+    tap(&mut shell, &mut host, heat.center(), 48);
+    let out = shell.ui_pass_for_test(96, &mut host);
+    let hum = text_pos(&out, "Humidity").expect("Humidity in the heatmap popover");
+    tap(&mut shell, &mut host, hum, 112);
+    assert_eq!(host.prefs.heatmap, Some(HeatValue::Humidity));
+    // one popover at a time: opening walls closes the heatmap popover
+    let walls = shell.ui.scene_chrome.tool_rect(SceneTool::Walls).unwrap();
+    tap(&mut shell, &mut host, walls.center(), 200);
+    assert_eq!(
+        shell.ui.scene_chrome.popover,
+        floorlight_ui::scene_chrome::ToolPopover::Walls
+    );
 }
