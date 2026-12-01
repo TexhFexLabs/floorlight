@@ -74,7 +74,12 @@ fn heat_ramp(t: f32) -> vec3<f32> {
     return mix(stops[i], stops[i + 1u], x - f32(i));
 }
 
-// Mixes the heat colour into a floor's colour by its coverage.
+// Halftone cell size in metres (D31, P8.9.5).
+const HALFTONE_CELL: f32 = 0.22;
+
+// Mixes the heat colour into a floor's colour as a halftone dot grid (D31, P8.9.5): one
+// dot per cell, its radius growing with the value, alpha 0.85 inside a dot and 0.06
+// between dots, all scaled by the coverage.
 fn heat_tint(base: vec3<f32>, world: vec2<f32>, slot: u32) -> vec3<f32> {
     if (colors.heat.z == 0.0) {
         return base;
@@ -90,7 +95,12 @@ fn heat_tint(base: vec3<f32>, world: vec2<f32>, slot: u32) -> vec3<f32> {
     }
     let uv = (world - colors.heat.xy) * colors.heat.zw;
     let t = textureSampleLevel(heat_tex, heat_sampler, uv, layer, 0.0);
-    return mix(base, heat_ramp(t.r), 0.55 * t.g);
+    let cell = fract(world / HALFTONE_CELL) - vec2<f32>(0.5);
+    let radius = mix(0.12, 0.42, t.r);
+    // a fixed soft edge (cell units): derivatives are not allowed in this branch
+    let dot_mask = 1.0 - smoothstep(radius - 0.04, radius + 0.04, length(cell));
+    let alpha = mix(0.06, 0.85, dot_mask) * t.g;
+    return mix(base, heat_ramp(t.r), alpha);
 }
 
 fn slot_state(slot: u32) -> vec4<f32> {

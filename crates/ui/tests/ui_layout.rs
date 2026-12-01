@@ -33,7 +33,7 @@ fn hud_legend_and_floor_switcher_do_not_overlap() {
         );
         settle(&mut shell, &mut host);
         let hud = area_rect(&shell, "floorlight-debug-hud").expect("hud");
-        let legend = area_rect(&shell, "heat-legend").expect("legend");
+        let legend = area_rect(&shell, "heat-scale").expect("heat mini scale");
         let bar = area_rect(&shell, "scene-floor-stack").expect("floor stack");
         for (a, b, what) in [
             (hud, legend, "hud/legend"),

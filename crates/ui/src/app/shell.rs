@@ -1011,6 +1011,7 @@ impl Shell {
                         prefs: &mut new_prefs,
                         artwork: &mut self.artwork,
                         heat_sources: self.heat.sources(),
+                        heat_rooms: self.heat.values(),
                         presence: show_overlays.then_some(&mut self.presence),
                     },
                     self.window_size,
@@ -1522,6 +1523,7 @@ impl Shell {
                 prefs: &mut new_prefs,
                 artwork: &mut self.artwork,
                 heat_sources: self.heat.sources(),
+                heat_rooms: self.heat.values(),
                 presence: show_overlays.then_some(&mut self.presence),
             },
             info,
@@ -2998,8 +3000,10 @@ struct EguiFrame<'a> {
     overlay_dashboard: &'a mut Option<Box<str>>,
     prefs: &'a mut DevicePrefs,
     artwork: &'a mut crate::overlay::artwork::ArtworkCache,
-    /// Rooms that feed the heatmap's value (the legend explains an empty one).
+    /// Rooms that feed the heatmap's value (the mini scale explains an empty one).
     heat_sources: usize,
+    /// `(floor, room, value 0..=1)` of the rooms with a heat value (the mini scale's dots).
+    heat_rooms: &'a [(usize, usize, f32)],
     /// Presence markers and occupied rooms; `None` in the editor and on the dashboard.
     presence: Option<&'a mut crate::presence::Presence>,
 }
@@ -3119,6 +3123,7 @@ fn build_ui(
         prefs,
         artwork,
         heat_sources,
+        heat_rooms,
         mut presence,
     } = frame;
     let mut raw = raw;
@@ -3148,7 +3153,7 @@ fn build_ui(
                 root.ctx(),
                 &app.replica,
                 view_proj,
-                &|f| app.floor_shown(f),
+                &|f| app.floor_lift(f),
                 &tk,
                 overlay_clip,
             );
@@ -3968,6 +3973,11 @@ fn build_ui(
                                     ),
                                 )
                             },
+                            heat: prefs.heatmap.map(|value| crate::heat::MiniScale {
+                                value,
+                                rooms: heat_rooms,
+                                sources: heat_sources,
+                            }),
                         },
                         &mut ui.wall_mode,
                         &mut ui.exploded,
@@ -3986,8 +3996,21 @@ fn build_ui(
                     // the bottom bar is gone (P8.9.4): HUD, heat legend and the touch edit
                     // button stack from the stage's bottom left
                     ui.chrome.begin(free);
-                    if let Some(v) = prefs.heatmap {
-                        crate::heat::legend(root.ctx(), &mut ui.chrome, &ui.i18n, v, heat_sources);
+                    // the hovered dot of the heatmap's mini scale outlines its room (D32)
+                    if let Some((f, r)) = ui.scene_chrome.heat_hover
+                        && let Some(lift) = app.floor_lift(f)
+                    {
+                        let vp = root.ctx().content_rect().size();
+                        crate::heat::paint_room_outline(
+                            root.ctx(),
+                            house,
+                            f,
+                            r,
+                            lift,
+                            app.camera.view_proj(Vec2::new(vp.x, vp.y)),
+                            &tk,
+                            free,
+                        );
                     }
                     if let Some(t) = trigger_bar(root.ctx(), &mut ui.chrome, app, house) {
                         ui.trigger_request = Some(t);

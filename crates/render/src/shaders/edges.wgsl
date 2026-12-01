@@ -8,6 +8,8 @@ struct VsIn {
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) @interpolate(flat) dim: f32,
+    // metres along the segment from `a` (the dashed room outline, D31)
+    @location(1) along: f32,
 };
 
 const NEAR_W: f32 = 1e-3;
@@ -49,6 +51,7 @@ fn vs_main(v: VsIn) -> VsOut {
     let at_b = v.corner == 1u || v.corner == 2u || v.corner == 4u;
     let side = select(-1.0, 1.0, v.corner == 2u || v.corner == 4u || v.corner == 5u);
     var c = select(ca, cb, at_b);
+    out.along = select(0.0, distance(v.a, v.b), at_b);
     let offset = n * side / size * 2.0 * c.w;
     c = vec4<f32>(c.xy + offset, c.z, c.w);
     // pull lines slightly towards the camera so they win against the faces they lie on
@@ -62,4 +65,18 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // D16 (P8.2.3), preview 2: fine edges at 0.5 alpha (faded on dimmed floors)
     let c = finish(colors.edge.rgb);
     return vec4<f32>(c.rgb, 0.5 * in.dim);
+}
+
+// The heatmap's dashed room outline (D31, P8.9.5): 0.18 m on, 0.12 m off, stronger than
+// the feature edges so it reads over the halftone dots.
+const DASH_ON: f32 = 0.18;
+const DASH_PERIOD: f32 = 0.30;
+
+@fragment
+fn fs_dashed(in: VsOut) -> @location(0) vec4<f32> {
+    if (in.along % DASH_PERIOD > DASH_ON) {
+        discard;
+    }
+    let c = finish(colors.edge.rgb);
+    return vec4<f32>(c.rgb, 0.8 * in.dim);
 }

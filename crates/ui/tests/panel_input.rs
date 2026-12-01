@@ -106,6 +106,8 @@ fn chrome_stays_clear_of_the_detail_panel() {
         host.prefs.heatmap = Some(floorlight_render::heat::HeatValue::Temperature);
         shell.ui.panel = Some(floorlight_ui::DetailPanel::new("lamp1".into()));
         settle(&mut shell, &mut host);
+        // the panel follows the title block (with the heat scale) one pass later
+        shell.ui_pass_for_test(48, &mut host);
         let free = shell.ui.egui_free_rect.expect("free rect");
         let screen = size.0 as f32 * size.1 as f32;
         assert!(
@@ -113,7 +115,7 @@ fn chrome_stays_clear_of_the_detail_panel() {
             "the panel is not in the free rect: {free:?}"
         );
         let panel = shell.ui.panel_rect.expect("panel rect");
-        for id in ["scene-tools", "scene-floor-stack", "heat-legend"] {
+        for id in ["scene-tools", "scene-floor-stack"] {
             let r = area_rect(&shell, id).unwrap_or_else(|| panic!("{id}"));
             assert!(
                 free.contains_rect(r),
@@ -125,6 +127,12 @@ fn chrome_stays_clear_of_the_detail_panel() {
         assert!(
             disjoint(title, panel),
             "title {title:?} on the panel {panel:?}"
+        );
+        // the heatmap's mini scale is part of the title block (P8.9.5)
+        let scale = area_rect(&shell, "heat-scale").expect("heat mini scale");
+        assert!(
+            disjoint(scale, panel),
+            "mini scale {scale:?} on the panel {panel:?}"
         );
     }
 }

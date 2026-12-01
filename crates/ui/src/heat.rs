@@ -1,4 +1,5 @@
-//! The heatmap's toolbar menu and legend (P4.1.4).
+//! The heatmap's state, its mini scale in the title block and the hovered room's outline
+//! (P4.1.4, P8.9.5).
 
 use floorlight_core::{EntityKey, Replica};
 use floorlight_house::House;
@@ -15,6 +16,9 @@ pub struct HeatState {
     field: Option<HeatField>,
     /// (floor, room index, sensor) for the current value.
     rooms: Vec<(usize, usize, EntityRef)>,
+    /// (floor, room index, value normalised to the scale) of every room with a value, for
+    /// the mini scale (D32).
+    values: Vec<(usize, usize, f32)>,
     upload: bool,
 }
 
@@ -39,6 +43,7 @@ impl HeatState {
         self.upload = true;
         let Some(value) = value else {
             self.field = None;
+            self.values.clear();
             return;
         };
         // explicit room sensors and sensor objects inside rooms (P5.F.3)
@@ -61,6 +66,25 @@ impl HeatState {
             );
         }
         self.field = Some(field);
+        self.refresh_values(replica);
+    }
+
+    /// Recomputes [`HeatState::values`] from the replica.
+    fn refresh_values(&mut self, replica: &Replica) {
+        self.values.clear();
+        let Some(value) = self.value else { return };
+        let (lo, hi) = value.scale();
+        for (fi, ri, id) in &self.rooms {
+            if let Some(v) = room_value(replica, id) {
+                self.values
+                    .push((*fi, *ri, ((v - lo) / (hi - lo)).clamp(0.0, 1.0)));
+            }
+        }
+    }
+
+    /// `(floor, room, value 0..=1)` of every room with a value (the mini scale's dots).
+    pub fn values(&self) -> &[(usize, usize, f32)] {
+        &self.values
     }
 
     /// Updates the rooms whose sensor is among `dirty` (call before the frame applies
@@ -81,6 +105,9 @@ impl HeatState {
                 );
                 self.upload = true;
             }
+        }
+        if self.upload {
+            self.refresh_values(replica);
         }
     }
 
@@ -161,63 +188,137 @@ pub fn legend_labels(value: HeatValue, lang: &str) -> [String; 3] {
     [fmt(lo), fmt((lo + hi) / 2.0), fmt(hi)]
 }
 
-/// The legend bar at the bottom left: the colour ramp with min, mid and max.
-pub fn legend(
-    ctx: &egui::Context,
-    chrome: &mut crate::chrome::Chrome,
+/// The mini scale's ramp width and height, logical px (U27).
+pub const SCALE_W: f32 = 120.0;
+pub const SCALE_H: f32 = 4.0;
+/// A room dot's radius on the scale.
+pub const DOT_R: f32 = 3.5;
+
+/// What the mini scale shows.
+pub struct MiniScale<'a> {
+    pub value: HeatValue,
+    /// `(floor, room, value 0..=1)`.
+    pub rooms: &'a [(usize, usize, f32)],
+    /// Rooms that feed the value (0: a hint says why the scale is empty).
+    pub sources: usize,
+}
+
+/// The heatmap's mini scale (U27, D32): the value's name, mono min and max, a 4 px ramp
+/// and one dot per room with a value. Fills `dots` with each dot's rect and sets `hovered`
+/// to the room under the pointer.
+pub fn mini_scale(
+    ui: &mut egui::Ui,
     i18n: &I18n,
-    value: HeatValue,
-    sources: usize,
+    s: &MiniScale<'_>,
+    dots: &mut Vec<((usize, usize), egui::Rect)>,
+    hovered: &mut Option<(usize, usize)>,
 ) {
-    let labels = legend_labels(value, i18n.lang());
-    chrome.show_with(
-        ctx,
-        crate::chrome::Slot::BottomLeft,
-        "heat-legend",
-        |a| a.order(egui::Order::Middle),
-        |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                let key = CHOICES
-                    .iter()
-                    .find(|(v, _)| *v == Some(value))
-                    .map_or("heat-title", |(_, k)| k);
-                ui.label(egui::RichText::new(i18n.t(key)).small());
-                if sources == 0 {
-                    // nothing to show: say why and how to fix it (P5.F.3)
-                    let hint = match value {
-                        HeatValue::Temperature => "heat-no-sources-temperature",
-                        HeatValue::Humidity => "heat-no-sources-humidity",
-                        HeatValue::Co2 => "heat-no-sources-co2",
-                    };
-                    ui.set_max_width(260.0);
-                    ui.label(egui::RichText::new(i18n.t(hint)).small());
-                    return;
-                }
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(180.0, 10.0), egui::Sense::hover());
-                let n = 36;
-                for i in 0..n {
-                    let t0 = i as f32 / n as f32;
-                    let x0 = rect.left() + rect.width() * t0;
-                    let x1 = rect.left() + rect.width() * (i + 1) as f32 / n as f32;
-                    let r = egui::Rect::from_min_max(
-                        egui::pos2(x0, rect.top()),
-                        egui::pos2(x1, rect.bottom()),
-                    );
-                    ui.painter().rect_filled(r, 0.0, ramp(t0 + 0.5 / n as f32));
-                }
-                ui.horizontal(|ui| {
-                    ui.set_width(180.0);
-                    ui.label(egui::RichText::new(&labels[0]).small());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(egui::RichText::new(&labels[2]).small());
-                        ui.add_space(30.0);
-                        ui.label(egui::RichText::new(&labels[1]).small());
-                    });
-                });
-            });
-        },
-    );
+    use crate::ds::text::{Weight, font};
+    let t = crate::ds::tokens(ui.ctx());
+    dots.clear();
+    *hovered = None;
+    let key = CHOICES
+        .iter()
+        .find(|(v, _)| *v == Some(s.value))
+        .map_or("heat-title", |(_, k)| k);
+    let mono = |txt: &str| {
+        egui::RichText::new(txt)
+            .font(font(Weight::Mono, 11.0))
+            .color(t.dim)
+    };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.label(crate::ds::text::eyebrow(&i18n.t(key), &t));
+        if s.sources == 0 {
+            // nothing to show: say why and how to fix it (P5.F.3)
+            let hint = match s.value {
+                HeatValue::Temperature => "heat-no-sources-temperature",
+                HeatValue::Humidity => "heat-no-sources-humidity",
+                HeatValue::Co2 => "heat-no-sources-co2",
+            };
+            ui.set_max_width(360.0);
+            ui.label(crate::ds::text::small(i18n.t(hint).as_ref(), &t));
+            return;
+        }
+        let labels = legend_labels(s.value, i18n.lang());
+        ui.label(mono(&labels[0]));
+        let (rect, resp) =
+            ui.allocate_exact_size(egui::vec2(SCALE_W, 2.0 * DOT_R + 4.0), egui::Sense::hover());
+        let bar = egui::Rect::from_center_size(rect.center(), egui::vec2(SCALE_W, SCALE_H));
+        let p = ui.painter();
+        let n = 24;
+        for i in 0..n {
+            let t0 = i as f32 / n as f32;
+            let r = egui::Rect::from_min_max(
+                egui::pos2(bar.left() + bar.width() * t0, bar.top()),
+                egui::pos2(
+                    bar.left() + bar.width() * (i + 1) as f32 / n as f32,
+                    bar.bottom(),
+                ),
+            );
+            p.rect_filled(r, 0.0, ramp(t0 + 0.5 / n as f32));
+        }
+        let pointer = resp.hover_pos();
+        for &(f, r, v) in s.rooms {
+            let c = egui::pos2(bar.left() + bar.width() * v, bar.center().y);
+            let dot = egui::Rect::from_center_size(c, egui::vec2(2.0 * DOT_R, 2.0 * DOT_R));
+            dots.push(((f, r), dot));
+            if pointer.is_some_and(|q| q.distance(c) <= DOT_R + 3.0) && hovered.is_none() {
+                *hovered = Some((f, r));
+            }
+            let hot = *hovered == Some((f, r));
+            p.circle(
+                c,
+                if hot { DOT_R + 1.0 } else { DOT_R },
+                ramp(v),
+                egui::Stroke::new(1.5, if hot { t.text } else { t.bg }),
+            );
+        }
+        ui.label(mono(&labels[2]));
+    });
+}
+
+/// Outlines room `room` of floor `floor` in the accent on the background layer, lifted
+/// by `lift` (the hovered dot of the mini scale, D32).
+#[allow(clippy::too_many_arguments)]
+pub fn paint_room_outline(
+    ctx: &egui::Context,
+    house: &House,
+    floor: usize,
+    room: usize,
+    lift: f32,
+    view_proj: glam::Mat4,
+    tokens: &crate::ds::Tokens,
+    clip: egui::Rect,
+) {
+    let Some(f) = house.floors.get(floor) else {
+        return;
+    };
+    let Some(r) = f.rooms.get(room) else { return };
+    let vp = ctx.content_rect().size();
+    let vp = glam::Vec2::new(vp.x, vp.y);
+    let z = f.elevation + lift + 0.02;
+    let pts: Option<Vec<egui::Pos2>> = r
+        .boundary
+        .iter()
+        .map(|n| {
+            let &(x, y) = f.nodes.get(n)?;
+            crate::app::state::project(view_proj, glam::Vec3::new(x, y, z), vp)
+                .map(|s| egui::pos2(s.x, s.y))
+        })
+        .collect();
+    let Some(pts) = pts.filter(|p| p.len() >= 3) else {
+        return;
+    };
+    ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Background,
+        egui::Id::unique("heat-room-outline"),
+    ))
+    .with_clip_rect(clip)
+    .add(egui::Shape::closed_line(
+        pts,
+        egui::Stroke::new(2.0, tokens.accent),
+    ));
 }
 
 /// The shader's ramp (blue → cyan → green → yellow → red), for the legend.

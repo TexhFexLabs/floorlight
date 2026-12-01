@@ -1112,6 +1112,13 @@ impl AppState {
         !self.exploded && self.scene_vis_buf.get(i).is_none_or(|v| v.visible)
     }
 
+    /// Floor `i`'s view lift ("All" lifts the upper floors, ADR 0044), or `None` when
+    /// [`AppState::floor_shown`] is false.
+    pub fn floor_lift(&self, i: usize) -> Option<f32> {
+        self.floor_shown(i)
+            .then(|| self.scene_vis_buf.get(i).map_or(0.0, |v| v.z_offset))
+    }
+
     /// Binds the entities of every overlay (P4.1.2); call when the set is rebuilt.
     pub fn bind_overlays(&mut self, set: &crate::overlay::OverlaySet) {
         self.policy.clear_bound(Vis::OVERLAY);

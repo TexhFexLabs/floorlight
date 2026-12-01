@@ -158,14 +158,14 @@ impl Presence {
         self.sensors.is_empty() && self.rooms.is_empty()
     }
 
-    /// Draws occupied rooms and markers on floors `shown` accepts, in egui's background
-    /// layer (under the overlays).
+    /// Draws occupied rooms and markers in egui's background layer (under the overlays).
+    /// `lift` gives a floor's view lift (ADR 0044), or `None` when it is not shown.
     pub fn draw(
         &mut self,
         ctx: &egui::Context,
         replica: &Replica,
         view_proj: Mat4,
-        shown: &dyn Fn(usize) -> bool,
+        lift: &dyn Fn(usize) -> Option<f32>,
         tokens: &crate::ds::Tokens,
         clip: egui::Rect,
     ) {
@@ -186,12 +186,13 @@ impl Presence {
             |p: Vec3| crate::app::state::project(view_proj, p, vp).map(|s| egui::pos2(s.x, s.y));
         for r in &self.rooms {
             let on = replica.view(&r.entity).is_some_and(|v| &*v.state == "on");
-            if !on || !shown(r.floor) {
+            if !on {
                 continue;
             }
+            let Some(dz) = lift(r.floor) else { continue };
             let mut mesh = egui::Mesh::default();
             for t in &r.tris {
-                let [Some(a), Some(b), Some(c)] = t.map(to_screen) else {
+                let [Some(a), Some(b), Some(c)] = t.map(|p| to_screen(p + Vec3::Z * dz)) else {
                     continue;
                 };
                 let i = mesh.vertices.len() as u32;
@@ -204,10 +205,8 @@ impl Presence {
         }
         let markers = self.markers(replica);
         for &(floor, p) in markers {
-            if !shown(floor) {
-                continue;
-            }
-            if let Some(s) = to_screen(p) {
+            let Some(dz) = lift(floor) else { continue };
+            if let Some(s) = to_screen(p + Vec3::Z * dz) {
                 painter.circle(
                     s,
                     MARKER_RADIUS_PX,

@@ -335,9 +335,11 @@ fn floor_views() {
     }
 }
 
-/// P4.1.4: the minimal house split into two rooms at 17 °C (west) and 27 °C (east).
+/// P4.1.4, P8.9.5 (D31): the minimal house split into two rooms at 17 °C (west) and
+/// 27 °C (east). The floors get a halftone dot grid in the ramp colour, dots growing with
+/// the value, and a dashed room outline.
 #[test]
-fn heatmap_temperature() {
+fn heat_halftone_two_rooms() {
     let mut house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
     let f = &mut house.floors[0];
     f.nodes.insert("h1".into(), (2.5, 0.0));
@@ -362,18 +364,24 @@ fn heatmap_temperature() {
     field.set_room(0, &fl.rooms[1], &fl.nodes, Some(27.0), scale);
     r.set_heat_field(&gpu, Some(&mut field));
     let img = render_offscreen(&gpu, &mut r, &camera, SIZE);
-    // the floors are tinted: cold blue and hot red both appear
+    // cold blue and hot red dots both appear, and the hot room's dots are bigger: the
+    // rooms are the same size, so more of the hot floor is strongly tinted
+    // (by the colour change, as the plain floor is bluish already)
     let (mut blue, mut red) = (0, 0);
     for (a, b) in plain.pixels().zip(img.pixels()) {
-        if a != b {
-            let [r, _, bl, _] = b.0.map(i32::from);
-            blue += u32::from(bl > r + 40);
-            red += u32::from(r > bl + 40);
-        }
+        let [ar, _, ab, _] = a.0.map(i32::from);
+        let [br, _, bb, _] = b.0.map(i32::from);
+        let (dr, db) = (br - ar, bb - ab);
+        blue += u32::from(db > dr + 40);
+        red += u32::from(dr > db + 40);
     }
-    assert!(blue > 500 && red > 500, "blue {blue}, red {red}");
-    check("heatmap_temperature", &gpu, &img);
-    // off again: back to the plain look
+    assert!(blue > 200 && red > 200, "blue {blue}, red {red}");
+    assert!(
+        red as f32 > 1.5 * blue as f32,
+        "hot dots are bigger: blue {blue}, red {red}"
+    );
+    check("heat_halftone_two_rooms", &gpu, &img);
+    // off again: back to the plain look, outline included
     r.set_heat_field(&gpu, None);
     let off = render_offscreen(&gpu, &mut r, &camera, SIZE);
     assert_eq!(compare(&off, &plain).differing, 0);

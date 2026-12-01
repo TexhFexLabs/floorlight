@@ -57,6 +57,9 @@ pub struct SceneChromeState {
     pub popover: ToolPopover,
     tool_rects: Vec<(SceneTool, Rect)>,
     pub floor_stack: FloorStackState,
+    /// The heatmap mini scale's room dots (P8.9.5) and the one under the pointer.
+    pub heat_dots: Vec<((usize, usize), Rect)>,
+    pub heat_hover: Option<(usize, usize)>,
     pub title_rect: Option<Rect>,
     pub status_rect: Option<Rect>,
 }
@@ -96,6 +99,8 @@ pub struct SceneChromeCtx<'a> {
     pub allow_import: bool,
     /// `(visible alerts, of which warnings, worst colour)` for the title line (P8.5.2).
     pub alerts: (usize, usize, Option<egui::Color32>),
+    /// The heatmap's mini scale under the status line, while the heatmap is on (U27).
+    pub heat: Option<crate::heat::MiniScale<'a>>,
 }
 
 /// Outputs produced by user interactions with the 3D chrome this frame.
@@ -244,7 +249,36 @@ pub fn show(
                 }
             });
         });
+    let old_title = state.title_rect;
     state.title_rect = Some(title_resp.response.rect);
+
+    // 1b. The heatmap's mini scale under the title block (U27, D32); its own area, so the
+    // title stays non-interactive while the dots take the hover
+    state.heat_dots.clear();
+    state.heat_hover = None;
+    if let Some(scale) = &ctx.heat {
+        let resp = egui::Area::new(egui::Id::unique("heat-scale"))
+            .order(egui::Order::Middle)
+            .fixed_pos(pos2(title_pos.x, title_resp.response.rect.max.y + 8.0))
+            .fade_in(false)
+            .show(egui_ctx, |ui| {
+                ui.style_mut().interaction.selectable_labels = false;
+                crate::heat::mini_scale(
+                    ui,
+                    i18n,
+                    scale,
+                    &mut state.heat_dots,
+                    &mut state.heat_hover,
+                );
+            });
+        // the docked panel and the info card start below the whole title block
+        state.title_rect = state.title_rect.map(|r| r.union(resp.response.rect));
+    }
+    // the docked panel reads the title block's bottom from the last pass: when it moved
+    // (the scale came or went), one more pass places the panel (no idle loop: it settles)
+    if state.title_rect != old_title {
+        egui_ctx.request_repaint();
+    }
 
     // 2. Tool column (top right, 6 glass icon buttons)
     state.tool_rects.clear();

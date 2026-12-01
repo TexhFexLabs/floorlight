@@ -296,7 +296,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.9.2 | Earlier cutaway (≈ 140–160°) | S |  |
 | ☑ | P8.9.3 | Lifted floors and faded hidden markers in "All" | M |  |
 | ☑ | P8.9.4 | Right-side chrome: floor stack, heatmap and walls buttons | M |  |
-| ☐ | P8.9.5 | Halftone rooms and mini legend | M |  |
+| ☑ | P8.9.5 | Halftone rooms and mini legend | M |  |
 | ☐ | P8.9.6 | Quality Ultra | M | 🧪 |
 | ☐ | P8.10.1 | Shape kit and mesh atlas | L |  |
 | ☐ | P8.10.2 | Object drafts and gallery tab | M |  |

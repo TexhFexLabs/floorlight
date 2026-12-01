@@ -167,6 +167,62 @@ fn occupied_room_is_filled_unoccupied_is_not() {
     }
 }
 
+/// ADR 0044: in "All" upper floors are lifted; an occupied room is drawn on its floor's
+/// lifted slab, not at the bare elevation.
+#[test]
+fn occupied_room_follows_the_floor_lift() {
+    let house = occupied_house();
+    let mut replica = floorlight_core::Replica::new();
+    replica.apply(
+        &floorlight_protocol::ServerMsg::Snapshot {
+            entities: vec![(eref("binary_sensor.fp2"), state("on", &[]))],
+        },
+        0,
+    );
+    let camera = floorlight_render::OrbitCamera::framing(
+        floorlight_ui::app::state::house_bounds(&house).unwrap(),
+    );
+    let view_proj = camera.view_proj(glam::Vec2::new(800.0, 480.0));
+    let mean_y = |lift: f32| {
+        let mut p = Presence::from_house(&house);
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 480.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            let t = floorlight_ui::ds::tokens(ui.ctx());
+            p.draw(
+                ui.ctx(),
+                &replica,
+                view_proj,
+                &|_| Some(lift),
+                &t,
+                egui::Rect::EVERYTHING,
+            );
+        });
+        out.textures_delta.clear();
+        let ys: Vec<f32> = out
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Mesh(m) => Some(m.vertices.iter().map(|v| v.pos.y)),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert!(!ys.is_empty());
+        ys.iter().sum::<f32>() / ys.len() as f32
+    };
+    assert!(
+        mean_y(1.0) < mean_y(0.0) - 5.0,
+        "lifted is higher on screen"
+    );
+}
+
 #[test]
 fn concave_room_triangulates() {
     let mut h = occupied_house();
