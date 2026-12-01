@@ -1,5 +1,6 @@
 //! floorlight native binary: roles, event loop, I/O thread, config.
 
+pub mod addon;
 pub mod alerts_host;
 pub mod args;
 pub mod artwork;

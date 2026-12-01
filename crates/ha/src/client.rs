@@ -86,6 +86,51 @@ pub enum Input<'a> {
         end_unix_s: i64,
         now_ms: u64,
     },
+    /// The HA user list (`config/auth/list`, P8.13.1): who is an administrator, for the
+    /// add-on's ingress roles (ADR 0048). One request at a time.
+    AuthList {
+        now_ms: u64,
+    },
+}
+
+/// One HA user of `config/auth/list`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HaUser {
+    pub id: Box<str>,
+    /// The owner or a member of `system-admin`.
+    pub admin: bool,
+}
+
+/// The users without system users, or the HA error code.
+pub type AuthListResult = Result<Vec<HaUser>, Box<str>>;
+
+/// The users of a `config/auth/list` result; system-generated users are left out.
+fn auth_users(result: &serde_json::Value) -> Vec<HaUser> {
+    result
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|u| {
+            !u.get("system_generated")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+        })
+        .filter_map(|u| {
+            let id = u.get("id")?.as_str()?;
+            let owner = u
+                .get("is_owner")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let group = u
+                .get("group_ids")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|g| g.iter().any(|g| g.as_str() == Some("system-admin")));
+            Some(HaUser {
+                id: id.into(),
+                admin: owner || group,
+            })
+        })
+        .collect()
 }
 
 /// A history answer: per entity its numeric points `(unix s, value)`, or the HA error.
@@ -151,6 +196,8 @@ pub struct Outputs {
     pub history: Option<(u32, HistoryResult)>,
     /// Home Assistant version reported by `auth_ok` (P8.3.3).
     pub ha_version: Option<Box<str>>,
+    /// The answer to `Input::AuthList` (P8.13.1).
+    pub auth_list: Option<AuthListResult>,
 }
 
 impl Outputs {
@@ -167,6 +214,7 @@ impl Outputs {
         self.close_socket = false;
         self.core_config = None;
         self.entity_list = None;
+        self.auth_list = None;
     }
 }
 
@@ -247,6 +295,8 @@ pub struct HaClient {
     in_flight: Vec<(u32, CommandId)>,
     registry: Option<RegistryReq>,
     history: Option<HistoryReq>,
+    /// The HA id of the pending `config/auth/list`.
+    auth_list: Option<u32>,
     last_ping_ms: u64,
     missed_pongs: u32,
     opened_ms: u64,
@@ -267,6 +317,7 @@ impl HaClient {
             in_flight: Vec::new(),
             registry: None,
             history: None,
+            auth_list: None,
             last_ping_ms: 0,
             missed_pongs: 0,
             opened_ms: 0,
@@ -322,6 +373,15 @@ impl HaClient {
                 end_unix_s,
                 now_ms,
             } => self.on_history(req, entities, start_unix_s, end_unix_s, now_ms, out),
+            Input::AuthList { now_ms: _ } => {
+                if self.phase != Phase::Connected {
+                    out.auth_list = Some(Err("not_connected".into()));
+                } else {
+                    let id = self.alloc_id();
+                    out.send.push(wire::auth_list(id));
+                    self.auth_list = Some(id);
+                }
+            }
         }
     }
 
@@ -393,7 +453,16 @@ impl HaClient {
                 result,
                 error,
             } => {
-                if let Some(h) = self.history.as_ref().filter(|h| h.ha_id == id) {
+                if self.auth_list == Some(id) {
+                    self.auth_list = None;
+                    out.auth_list = Some(if success {
+                        Ok(auth_users(
+                            result.as_ref().unwrap_or(&serde_json::Value::Null),
+                        ))
+                    } else {
+                        Err(error.map_or_else(|| "unknown".into(), |e| e.code))
+                    });
+                } else if let Some(h) = self.history.as_ref().filter(|h| h.ha_id == id) {
                     let r = if success {
                         Ok(history_rows(
                             result.as_ref().unwrap_or(&serde_json::Value::Null),
@@ -460,6 +529,9 @@ impl HaClient {
     fn on_closed(&mut self, now_ms: u64, out: &mut Outputs) {
         if let Some(h) = self.history.take() {
             out.history = Some((h.req, Err("disconnected".into())));
+        }
+        if self.auth_list.take().is_some() {
+            out.auth_list = Some(Err("disconnected".into()));
         }
         for (_, cmd) in self.in_flight.drain(..) {
             out.results.push((
@@ -892,6 +964,58 @@ mod tests {
             },
         );
         assert!(sent(&out)[0]["id"].as_u64().unwrap() > ha_id);
+    }
+
+    /// P8.13.1 (ADR 0048): the HA user list for the ingress roles; admins are the owner
+    /// and members of `system-admin`, system users are left out.
+    #[test]
+    fn auth_list_maps_admins() {
+        let mut c = connected(0);
+        let out = input(&mut c, Input::AuthList { now_ms: 5 });
+        let msg = &sent(&out)[0];
+        assert_eq!(msg["type"], "config/auth/list");
+        let id = msg["id"].as_u64().unwrap();
+        let out = text(
+            &mut c,
+            json!({"id":id,"type":"result","success":true,"result":[
+                {"id":"a1","name":"Felix","is_owner":true,"system_generated":false,"group_ids":["system-admin"]},
+                {"id":"u2","name":"Kid","is_owner":false,"system_generated":false,"group_ids":["system-users"]},
+                {"id":"a3","name":"Other admin","is_owner":false,"system_generated":false,"group_ids":["system-admin"]},
+                {"id":"s4","name":"Supervisor","is_owner":false,"system_generated":true,"group_ids":["system-admin"]}
+            ]}),
+            6,
+        );
+        let users = out.auth_list.clone().unwrap().unwrap();
+        assert_eq!(
+            users,
+            vec![
+                HaUser {
+                    id: "a1".into(),
+                    admin: true
+                },
+                HaUser {
+                    id: "u2".into(),
+                    admin: false
+                },
+                HaUser {
+                    id: "a3".into(),
+                    admin: true
+                },
+            ]
+        );
+        // refused (the token may not read the list): the error code
+        let out = input(&mut c, Input::AuthList { now_ms: 7 });
+        let id = sent(&out)[0]["id"].as_u64().unwrap();
+        let out = text(
+            &mut c,
+            json!({"id":id,"type":"result","success":false,"error":{"code":"unauthorized","message":"no"}}),
+            8,
+        );
+        assert_eq!(out.auth_list, Some(Err("unauthorized".into())));
+        // not connected: answered at once
+        let mut down = client();
+        let out = input(&mut down, Input::AuthList { now_ms: 0 });
+        assert_eq!(out.auth_list, Some(Err("not_connected".into())));
     }
 
     #[test]

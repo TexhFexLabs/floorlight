@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Home Assistant add-on mode: with `SUPERVISOR_TOKEN` set the hub connects through the
+  Supervisor proxy with its token, keeps its files in `/data` and reads its startup options
+  from `/data/options.json`; HA administrators are read from `config/auth/list` (cached for
+  5 minutes, `admin_users` as the fallback) (P8.13.1).
 - Pairing: a copy button next to the code, a live m:ss countdown with an expiry bar, and
   "Pair a device" in the connection dot's popover and the command palette (admins; P8.12.3).
 - macOS: the title bar merges into the app. The window buttons sit at the top of the rail,

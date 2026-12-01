@@ -43,3 +43,6 @@ HACS installs integrations and frontend cards, not add-ons. Add-ons come from an
 - CI: the release workflow gains a multi-arch image job (buildx, GHCR). No new Rust crate.
 - 👤 The owner installs the add-on on HA OS from the repo URL, opens the panel on the Mac, the iPhone (HA app) and via Nabu Casa, and checks admin vs non-admin users.
 - The add-on repo must be public. The GHCR package is public even while the main repo is still private.
+
+## Addendum 1 (2026-12-01, P8.13.1): the Supervisor token and `config/auth/list`
+The check on a real HA OS is still open (it needs the owner's HA or a throwaway VM). Both paths are built, so the check only decides which one carries the roles: the hub asks HA for the user list (`config/auth/list`) every 5 minutes at most; if HA refuses, the `admin_users` option decides and the list is asked for again after 5 minutes. Admins are the HA owner and members of `system-admin`; system-generated users (the Supervisor's own) never get a role from the list.

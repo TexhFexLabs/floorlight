@@ -33,11 +33,15 @@ fn main() -> ExitCode {
 }
 
 fn init_logging() {
-    let level = match std::env::var("FLOORLIGHT_LOG").as_deref() {
-        Ok("trace") => tracing::Level::TRACE,
-        Ok("debug") => tracing::Level::DEBUG,
-        Ok("warn") => tracing::Level::WARN,
-        Ok("error") => tracing::Level::ERROR,
+    // the add-on's configuration tab sets the level when FLOORLIGHT_LOG is not set (P8.13.1)
+    let level = std::env::var("FLOORLIGHT_LOG")
+        .ok()
+        .or_else(|| floorlight_app::addon::AddonEnv::from_env().map(|a| a.options.log_level));
+    let level = match level.as_deref() {
+        Some("trace") => tracing::Level::TRACE,
+        Some("debug") => tracing::Level::DEBUG,
+        Some("warn" | "warning") => tracing::Level::WARN,
+        Some("error") => tracing::Level::ERROR,
         _ => tracing::Level::INFO,
     };
     tracing_subscriber::fmt()
@@ -48,7 +52,12 @@ fn init_logging() {
 
 fn run(start: Instant) -> Result<(), String> {
     let mut args = parse_args(std::env::args().skip(1))?;
-    let paths = Paths::resolve().map_err(|e| e.to_string())?;
+    // the Home Assistant add-on (P8.13.1, ADR 0048): a headless hub with its files in /data
+    let addon = floorlight_app::addon::AddonEnv::from_env();
+    let paths = match &addon {
+        Some(a) => a.paths(),
+        None => Paths::resolve().map_err(|e| e.to_string())?,
+    };
     // per-device settings (P6.1.1): the stored startup role, language and more
     let device = floorlight_app::config::DeviceConfig::load(&paths.config_file())
         .map(|c| c.device_settings())
@@ -57,6 +66,10 @@ fn run(start: Instant) -> Result<(), String> {
             Default::default()
         });
     floorlight_app::args::apply_startup(&mut args, &device);
+    if addon.is_some() {
+        tracing::info!("running as the Home Assistant add-on");
+        args.role = Role::Hub;
+    }
     floorlight_app::secret_store::set_prefer_keyring(device.keyring);
     let language = device
         .language
@@ -149,7 +162,7 @@ fn run(start: Instant) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let hub_cfg = HubConfig::load(&paths.hub_config_file()).map_err(|e| e.to_string())?;
     if args.role == Role::Hub {
-        return run_headless_hub(&args, &paths, hub_cfg);
+        return run_headless_hub(&args, &paths, hub_cfg, addon.as_ref());
     }
 
     // the core host owns the house file (plan D2) and holds the lock that keeps
@@ -163,13 +176,13 @@ fn run(start: Instant) -> Result<(), String> {
     let geometry = floorlight_house::build_geometry(&house)
         .map_err(|e| format!("cannot build house geometry: {e}"))?;
     let bounds = floorlight_ui::app::state::bounds_or_default(&house);
-    let cfg = ha_or_demo(&args, &paths, &hub_cfg)?;
+    let cfg = ha_or_demo(&args, &paths, &hub_cfg, None)?;
     let role = args.role;
     let demo = args.demo;
     let start_io = |server, wake, house| -> Result<IoThread, String> {
         let hub = if role.serves() {
             // `_core_lock` above already holds hub/lock
-            Some(bind_hub(&args, &paths, &hub_cfg, None)?)
+            Some(bind_hub(&args, &paths, &hub_cfg, None, "0.0.0.0")?)
         } else {
             None
         };
@@ -535,9 +548,13 @@ fn ha_or_demo(
     args: &floorlight_app::args::Args,
     paths: &Paths,
     hub: &HubConfig,
+    addon: Option<&floorlight_app::addon::AddonEnv>,
 ) -> Result<IoConfig, String> {
     if args.demo {
         return Ok(IoConfig::without_ha());
+    }
+    if let Some(a) = addon {
+        return Ok(a.io_config());
     }
     ha_config(args, paths, hub)
 }
@@ -599,6 +616,7 @@ fn bind_hub(
     paths: &Paths,
     hub: &HubConfig,
     lock: Option<std::fs::File>,
+    bind_addr: &str,
 ) -> Result<HubListen, String> {
     let port = args
         .port
@@ -614,7 +632,7 @@ fn bind_hub(
     }
     .map_err(|e| e.to_string())?;
     let fingerprint = cert.fingerprint();
-    let listener = std::net::TcpListener::bind(("0.0.0.0", port))
+    let listener = std::net::TcpListener::bind((bind_addr, port))
         .map_err(|e| format!("cannot listen on port {port}: {e}"))?;
     tracing::info!(
         port,
@@ -645,9 +663,10 @@ fn run_headless_hub(
     args: &floorlight_app::args::Args,
     paths: &Paths,
     hub_cfg: HubConfig,
+    addon: Option<&floorlight_app::addon::AddonEnv>,
 ) -> Result<(), String> {
     let house = open_house(args, paths, &hub_cfg)?;
-    let cfg = ha_or_demo(args, paths, &hub_cfg)?;
+    let cfg = ha_or_demo(args, paths, &hub_cfg, addon)?;
     let parts = IoParts {
         local: None,
         hub: Some(bind_hub(
@@ -655,6 +674,7 @@ fn run_headless_hub(
             paths,
             &hub_cfg,
             Some(floorlight_app::import::hold_hub_lock(&paths.hub_dir())?),
+            addon.map_or("0.0.0.0", floorlight_app::addon::AddonEnv::hub_bind_addr),
         )?),
         house: Some(house),
         settings: Some(host_files(paths, hub_cfg)),
