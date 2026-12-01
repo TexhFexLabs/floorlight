@@ -133,13 +133,14 @@ impl Editor {
         let mut open = true;
         let mut commit: Option<(OpeningId, OpeningPatch)> = None;
         let tokens = crate::style::tokens(ctx);
-        egui::Window::new(i18n.t("elevation-title"))
-            .id(egui::Id::unique("wall-view"))
+        let title = i18n.t("elevation-title");
+        crate::ds::surfaces::Dialog::new("wall-view", &title)
+            .width(640.0)
+            .floating(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -24.0))
             .open(&mut open)
-            .default_size(egui::vec2(640.0, 320.0))
             .show(ctx, |ui| {
-                ui.weak(i18n.t("elevation-hint"));
-                let avail = ui.available_size();
+                ui.label(crate::ds::text::small(i18n.t("elevation-hint"), &tokens));
+                let avail = egui::vec2(ui.available_width(), 300.0);
                 let scale = ((avail.x - 16.0) / len.max(0.1))
                     .min((avail.y - 16.0) / h.max(0.1))
                     .max(1.0);

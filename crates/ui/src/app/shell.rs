@@ -3686,17 +3686,23 @@ fn build_ui(
             if let Some((name, home)) = &mut ui.view_save {
                 let mut done = false;
                 let mut cancel = false;
-                egui::Window::new(ui.i18n.t("views-save"))
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                let title = ui.i18n.t("views-save");
+                crate::ds::surfaces::Dialog::new("view-save", &title)
+                    .width(300.0)
                     .show(root.ctx(), |w| {
-                        w.text_edit_singleline(name);
-                        w.checkbox(home, ui.i18n.t("views-home"));
+                        use crate::ds::widgets::{Button, ButtonKind, Checkbox, TextField};
+                        TextField::new(name).show(w);
+                        Checkbox::new(home, &ui.i18n.t("views-home")).show(w);
                         w.horizontal(|w| {
-                            done = w.button(ui.i18n.t("editor-ok")).clicked()
+                            done = Button::new(&ui.i18n.t("editor-ok"))
+                                .kind(ButtonKind::Primary)
+                                .show(w)
+                                .clicked()
                                 && !name.trim().is_empty();
-                            cancel = w.button(ui.i18n.t("editor-cancel")).clicked();
+                            cancel = Button::new(&ui.i18n.t("editor-cancel"))
+                                .kind(ButtonKind::Ghost)
+                                .show(w)
+                                .clicked();
                         });
                     });
                 if done {
@@ -3942,13 +3948,10 @@ fn build_ui(
             let save_lbl = ui.i18n.t("editor-leave-save");
             let discard_lbl = ui.i18n.t("editor-leave-discard");
             let cancel_lbl = ui.i18n.t("editor-cancel");
-            egui::Window::new(title.as_ref())
-                .id(egui::Id::unique("editor-leave-prompt"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            crate::ds::surfaces::Dialog::new("editor-leave-prompt", &title)
+                .width(360.0)
                 .show(root.ctx(), |w| {
-                    w.label(body.as_ref());
+                    w.label(crate::ds::text::body(body.as_ref(), &tk));
                     w.add_space(tk.space[2]);
                     w.horizontal(|w| {
                         if crate::ds::widgets::Button::new(save_lbl.as_ref())

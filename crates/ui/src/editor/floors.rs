@@ -1,5 +1,4 @@
-//! Floors management (P2.2.5): the floor switcher (viewer and editor) and the editor's
-//! floors window.
+//! Floors management (P2.2.5): the editor's floors dialog and the top floor's roof.
 
 use floorlight_house::edit::EditCommand;
 use floorlight_house::{
@@ -8,48 +7,6 @@ use floorlight_house::{
 
 use super::Editor;
 use crate::I18n;
-
-/// Buttons at the bottom left to pick the floor (and "All" in the viewer). Shown only for
-/// houses with two or more floors. Returns the new choice when one was clicked.
-pub fn floor_switcher(
-    ctx: &egui::Context,
-    chrome: &mut crate::chrome::Chrome,
-    i18n: &I18n,
-    house: &House,
-    current: Option<usize>,
-    allow_all: bool,
-) -> Option<Option<usize>> {
-    if house.floors.len() < 2 {
-        return None;
-    }
-    let mut choice = None;
-    chrome.show(
-        ctx,
-        crate::chrome::Slot::BottomLeft,
-        "floor-switcher",
-        |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if allow_all
-                        && ui
-                            .selectable_label(current.is_none(), i18n.t("floors-all"))
-                            .clicked()
-                    {
-                        choice = Some(None);
-                    }
-                    for (i, f) in house.floors.iter().enumerate() {
-                        let label = egui::Button::selectable(current == Some(i), f.name.as_str())
-                            .min_size(egui::vec2(48.0, 32.0));
-                        if ui.add(label).clicked() {
-                            choice = Some(Some(i));
-                        }
-                    }
-                });
-            });
-        },
-    );
-    choice
-}
 
 /// The floor a roof row is offered for: the highest one (the last of equals).
 pub fn top_floor(house: &House) -> Option<usize> {
@@ -124,84 +81,104 @@ impl Editor {
         let Some((_, form)) = self.roof_form.as_mut() else {
             return;
         };
-        ui.separator();
+        let t = crate::ds::tokens(ui.ctx());
+        crate::ds::surfaces::Section::separator(ui);
         let mut args = fluent_bundle::FluentArgs::new();
         args.set("name", f.name.clone());
-        ui.strong(i18n.t_args("floors-roof-title", Some(&args)));
-        let choice = RoofChoice::of(*form);
-        ui.horizontal(|ui| {
-            for (c, key) in [
-                (RoofChoice::None, "floors-roof-none"),
-                (RoofChoice::Flat, "floors-roof-flat"),
-                (RoofChoice::Gable, "floors-roof-gable"),
-            ] {
-                let b = egui::Button::selectable(choice == c, i18n.t(key))
-                    .min_size(egui::vec2(48.0, 32.0));
-                if ui.add(b).clicked() && choice != c {
-                    *form = roof_of_choice(*form, c);
-                    pending.push(EditCommand::SetRoof {
-                        floor: f.id.clone(),
-                        roof: *form,
-                    });
-                }
-            }
-        });
+        ui.label(crate::ds::text::body(
+            i18n.t_args("floors-roof-title", Some(&args)),
+            &t,
+        ));
+        let mut choice = RoofChoice::of(*form);
+        let before = choice;
+        let (none, flat, gable) = (
+            i18n.t("floors-roof-none"),
+            i18n.t("floors-roof-flat"),
+            i18n.t("floors-roof-gable"),
+        );
+        crate::ds::widgets::Segmented::new(
+            "roof-kind",
+            &mut choice,
+            &[
+                (RoofChoice::None, none.as_ref()),
+                (RoofChoice::Flat, flat.as_ref()),
+                (RoofChoice::Gable, gable.as_ref()),
+            ],
+        )
+        .show(ui);
+        if choice != before {
+            *form = roof_of_choice(*form, choice);
+            pending.push(EditCommand::SetRoof {
+                floor: f.id.clone(),
+                roof: *form,
+            });
+        }
         let Some(roof) = form.as_mut() else {
             return;
         };
         let mut done = false;
-        let range = |(lo, hi): (f32, f32)| lo..=hi;
-        egui::Grid::new("roof").num_columns(2).show(ui, |ui| {
-            match &mut roof.kind {
-                RoofKind::Flat { thickness } => {
-                    ui.label(i18n.t("floors-roof-thickness"));
-                    let r = ui.add(
-                        egui::DragValue::new(thickness)
-                            .speed(0.01)
-                            .range(range(ROOF_THICKNESS_M))
-                            .fixed_decimals(2)
-                            .suffix(" m"),
-                    );
-                    done |= committed(&r);
-                    ui.end_row();
-                }
-                RoofKind::Gable {
-                    ridge_deg,
-                    pitch_deg,
-                } => {
-                    ui.label(i18n.t("floors-roof-pitch"));
-                    let r = ui.add(
-                        egui::DragValue::new(pitch_deg)
-                            .speed(0.5)
-                            .range(range(ROOF_PITCH_DEG))
-                            .fixed_decimals(0)
-                            .suffix("°"),
-                    );
-                    done |= committed(&r);
-                    ui.end_row();
-                    ui.label(i18n.t("floors-roof-ridge"));
-                    let r = ui.add(
-                        egui::DragValue::new(ridge_deg)
-                            .speed(1.0)
-                            .range(0.0..=180.0)
-                            .fixed_decimals(0)
-                            .suffix("°"),
-                    );
-                    done |= committed(&r);
-                    ui.end_row();
-                }
+        let num = |ui: &mut egui::Ui,
+                   key: &str,
+                   v: &mut f32,
+                   (lo, hi): (f32, f32),
+                   unit: &str,
+                   speed: f32,
+                   decimals: usize| {
+            super::form::row(ui, &t, &i18n.t(key), |ui| {
+                let r = crate::ds::widgets::NumberField::new(v)
+                    .speed(speed)
+                    .range(lo..=hi)
+                    .decimals(decimals)
+                    .suffix(unit)
+                    .show(ui);
+                committed(&r)
+            })
+        };
+        match &mut roof.kind {
+            RoofKind::Flat { thickness } => {
+                done |= num(
+                    ui,
+                    "floors-roof-thickness",
+                    thickness,
+                    ROOF_THICKNESS_M,
+                    " m",
+                    0.01,
+                    2,
+                );
             }
-            ui.label(i18n.t("floors-roof-overhang"));
-            let r = ui.add(
-                egui::DragValue::new(&mut roof.overhang)
-                    .speed(0.01)
-                    .range(range(ROOF_OVERHANG_M))
-                    .fixed_decimals(2)
-                    .suffix(" m"),
-            );
-            done |= committed(&r);
-            ui.end_row();
-        });
+            RoofKind::Gable {
+                ridge_deg,
+                pitch_deg,
+            } => {
+                done |= num(
+                    ui,
+                    "floors-roof-pitch",
+                    pitch_deg,
+                    ROOF_PITCH_DEG,
+                    "°",
+                    0.5,
+                    0,
+                );
+                done |= num(
+                    ui,
+                    "floors-roof-ridge",
+                    ridge_deg,
+                    (0.0, 180.0),
+                    "°",
+                    1.0,
+                    0,
+                );
+            }
+        }
+        done |= num(
+            ui,
+            "floors-roof-overhang",
+            &mut roof.overhang,
+            ROOF_OVERHANG_M,
+            " m",
+            0.01,
+            2,
+        );
         if done {
             pending.push(EditCommand::SetRoof {
                 floor: f.id.clone(),
@@ -218,84 +195,94 @@ impl Editor {
         }
         let mut open = true;
         let mut pending = Vec::new();
-        egui::Window::new(i18n.t("floors-title"))
+        let title = i18n.t("floors-title");
+        crate::ds::surfaces::Dialog::new("floors", &title)
+            .width(520.0)
+            .floating(egui::Align2::LEFT_TOP, egui::vec2(140.0, 132.0))
             .open(&mut open)
-            .resizable(false)
             .show(ctx, |ui| {
-                egui::Grid::new("floors").num_columns(6).show(ui, |ui| {
-                    ui.strong(i18n.t("floors-name"));
-                    ui.strong(i18n.t("floors-elevation"));
-                    ui.strong(i18n.t("floors-height"));
-                    ui.label("");
-                    ui.label("");
-                    ui.label("");
-                    ui.end_row();
-                    let n = house.floors.len();
-                    for (i, f) in house.floors.iter().enumerate() {
-                        let form = self
-                            .floor_forms
-                            .entry(f.id.clone())
-                            .or_insert_with(|| (f.name.clone(), f.elevation, f.height));
-                        if ui.text_edit_singleline(&mut form.0).lost_focus()
-                            && form.0.trim() != f.name
-                            && !form.0.trim().is_empty()
-                        {
-                            pending.push(EditCommand::RenameFloor {
-                                floor: f.id.clone(),
-                                name: form.0.trim().to_owned(),
-                            });
-                        }
-                        let levels = [
-                            ui.add(
-                                egui::DragValue::new(&mut form.1)
-                                    .speed(0.01)
-                                    .fixed_decimals(2)
-                                    .suffix(" m"),
-                            ),
-                            ui.add(
-                                egui::DragValue::new(&mut form.2)
-                                    .speed(0.01)
-                                    .range(0.5..=20.0)
-                                    .fixed_decimals(2)
-                                    .suffix(" m"),
-                            ),
-                        ];
-                        if levels.iter().any(|r| {
-                            r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged())
-                        }) {
-                            pending.push(EditCommand::SetFloorLevels {
-                                floor: f.id.clone(),
-                                elevation: form.1,
-                                height: form.2,
-                            });
-                        }
-                        let small = egui::vec2(28.0, 28.0);
-                        let icon = |ui: &mut egui::Ui, on: bool, icon| {
-                            ui.add_enabled_ui(on, |ui| crate::ds::icon::button(ui, icon, small))
-                                .inner
-                                .clicked()
-                        };
-                        if icon(ui, i > 0, crate::ds::icon::Icon::ArrowUp) {
-                            pending.push(EditCommand::MoveFloor {
-                                floor: f.id.clone(),
-                                to_index: i - 1,
-                            });
-                        }
-                        if icon(ui, i + 1 < n, crate::ds::icon::Icon::ArrowDown) {
-                            pending.push(EditCommand::MoveFloor {
-                                floor: f.id.clone(),
-                                to_index: i + 1,
-                            });
-                        }
-                        if icon(ui, n > 1, crate::ds::icon::Icon::Trash2) {
-                            self.confirm_delete = Some(f.id.clone());
-                        }
+                use crate::ds::widgets::{IconButton, NumberField, TextField};
+                let t = crate::ds::tokens(ui.ctx());
+                egui::Grid::new("floors")
+                    .num_columns(4)
+                    .spacing(egui::vec2(8.0, 6.0))
+                    .show(ui, |ui| {
+                        ui.label(crate::ds::text::eyebrow(&i18n.t("floors-name"), &t));
+                        ui.label(crate::ds::text::eyebrow(&i18n.t("floors-elevation"), &t));
+                        ui.label(crate::ds::text::eyebrow(&i18n.t("floors-height"), &t));
+                        ui.allocate_space(egui::Vec2::ZERO);
                         ui.end_row();
-                    }
-                });
+                        let n = house.floors.len();
+                        let (up, down, del) = (
+                            i18n.t("floors-up"),
+                            i18n.t("floors-down"),
+                            i18n.t("editor-delete"),
+                        );
+                        for (i, f) in house.floors.iter().enumerate() {
+                            let form = self
+                                .floor_forms
+                                .entry(f.id.clone())
+                                .or_insert_with(|| (f.name.clone(), f.elevation, f.height));
+                            if TextField::new(&mut form.0)
+                                .width(170.0)
+                                .show(ui)
+                                .lost_focus()
+                                && form.0.trim() != f.name
+                                && !form.0.trim().is_empty()
+                            {
+                                pending.push(EditCommand::RenameFloor {
+                                    floor: f.id.clone(),
+                                    name: form.0.trim().to_owned(),
+                                });
+                            }
+                            let levels = [
+                                NumberField::new(&mut form.1).suffix(" m").show(ui),
+                                NumberField::new(&mut form.2)
+                                    .range(0.5..=20.0)
+                                    .suffix(" m")
+                                    .show(ui),
+                            ];
+                            if levels.iter().any(committed) {
+                                pending.push(EditCommand::SetFloorLevels {
+                                    floor: f.id.clone(),
+                                    elevation: form.1,
+                                    height: form.2,
+                                });
+                            }
+                            ui.horizontal(|ui| {
+                                let mut icon = |on: bool, icon, tip: &str| {
+                                    ui.add_enabled_ui(on, |ui| {
+                                        IconButton::new(icon).tooltip(tip).show(ui)
+                                    })
+                                    .inner
+                                    .clicked()
+                                };
+                                if icon(i > 0, crate::ds::icon::Icon::ArrowUp, &up) {
+                                    pending.push(EditCommand::MoveFloor {
+                                        floor: f.id.clone(),
+                                        to_index: i - 1,
+                                    });
+                                }
+                                if icon(i + 1 < n, crate::ds::icon::Icon::ArrowDown, &down) {
+                                    pending.push(EditCommand::MoveFloor {
+                                        floor: f.id.clone(),
+                                        to_index: i + 1,
+                                    });
+                                }
+                                if icon(n > 1, crate::ds::icon::Icon::Trash2, &del) {
+                                    self.confirm_delete = Some(f.id.clone());
+                                }
+                            });
+                            ui.end_row();
+                        }
+                    });
                 self.roof_row(ui, i18n, house, &mut pending);
-                ui.separator();
-                if ui.button(i18n.t("floors-add")).clicked() {
+                crate::ds::surfaces::Section::separator(ui);
+                if super::form::action(
+                    ui,
+                    &i18n.t("floors-add"),
+                    crate::ds::widgets::ButtonKind::Secondary,
+                ) {
                     let mut args = fluent_bundle::FluentArgs::new();
                     args.set("number", house.floors.len() + 1);
                     pending.push(EditCommand::AddFloor {
@@ -311,18 +298,22 @@ impl Editor {
             let mut args = fluent_bundle::FluentArgs::new();
             args.set("name", f.map_or(String::new(), |f| f.name.clone()));
             args.set("objects", f.map_or(0, |f| f.objects.len()));
-            egui::Window::new(i18n.t("floors-delete-title"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            let title = i18n.t("floors-delete-title");
+            crate::ds::surfaces::Dialog::new("floor-delete", &title)
+                .width(320.0)
                 .show(ctx, |ui| {
-                    ui.label(i18n.t_args("editor-floor-delete-confirm", Some(&args)));
+                    let t = crate::ds::tokens(ui.ctx());
+                    ui.label(crate::ds::text::body(
+                        i18n.t_args("editor-floor-delete-confirm", Some(&args)),
+                        &t,
+                    ));
                     ui.horizontal(|ui| {
-                        if ui.button(i18n.t("editor-delete")).clicked() {
+                        use crate::ds::widgets::ButtonKind;
+                        if super::form::action(ui, &i18n.t("editor-delete"), ButtonKind::Danger) {
                             pending.push(EditCommand::DeleteFloor { floor: id.clone() });
                             self.confirm_delete = None;
                         }
-                        if ui.button(i18n.t("editor-cancel")).clicked() {
+                        if super::form::action(ui, &i18n.t("editor-cancel"), ButtonKind::Ghost) {
                             self.confirm_delete = None;
                         }
                     });

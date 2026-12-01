@@ -33,18 +33,25 @@ impl Editor {
         }
         let mut open = true;
         let mut next: Option<Vec<Entity>> = None;
-        egui::Window::new(i18n.t("triggers-title"))
+        let title = i18n.t("triggers-title");
+        crate::ds::surfaces::Dialog::new("triggers", &title)
+            .width(320.0)
+            .floating(egui::Align2::LEFT_BOTTOM, egui::vec2(140.0, -48.0))
             .open(&mut open)
-            .resizable(false)
             .show(ctx, |ui| {
-                ui.label(i18n.t("triggers-hint"));
-                for (i, t) in house.triggers.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        let name = list
-                            .and_then(|l| l.iter().find(|e| e.id == t.to_ref()))
-                            .map_or(t.0.as_ref(), |e| e.name.as_ref());
-                        ui.label(name);
-                        if ui.small_button("×").clicked() {
+                let t = crate::ds::tokens(ui.ctx());
+                ui.label(crate::ds::text::small(i18n.t("triggers-hint"), &t));
+                let remove = i18n.t("editor-clear");
+                for (i, tr) in house.triggers.iter().enumerate() {
+                    let name = list
+                        .and_then(|l| l.iter().find(|e| e.id == tr.to_ref()))
+                        .map_or(tr.0.as_ref(), |e| e.name.as_ref());
+                    super::form::row(ui, &t, name, |ui| {
+                        if crate::ds::widgets::IconButton::new(crate::ds::icon::Icon::X)
+                            .tooltip(&remove)
+                            .show(ui)
+                            .clicked()
+                        {
                             let mut v = house.triggers.clone();
                             v.remove(i);
                             next = Some(v);
@@ -53,17 +60,22 @@ impl Editor {
                 }
                 if let Some(list) = list {
                     let candidates = trigger_candidates(list, &house.triggers);
-                    egui::ComboBox::from_id_salt("trigger-add")
-                        .selected_text(i18n.t("triggers-add"))
-                        .show_ui(ui, |ui| {
-                            for e in candidates {
-                                if ui.selectable_label(false, e.name.as_ref()).clicked() {
-                                    let mut v = house.triggers.clone();
-                                    v.push(Entity::from_ref(&e.id));
-                                    next = Some(v);
-                                }
-                            }
-                        });
+                    let names: Vec<String> =
+                        candidates.iter().map(|e| e.name.to_string()).collect();
+                    let open_id = egui::Id::unique("trigger-add-open");
+                    let mut open = ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+                    if let Some(i) = crate::panels::settings::select_menu(
+                        ui,
+                        "trigger-add",
+                        &i18n.t("triggers-add"),
+                        &names,
+                        &mut open,
+                    ) {
+                        let mut v = house.triggers.clone();
+                        v.push(Entity::from_ref(&candidates[i].id));
+                        next = Some(v);
+                    }
+                    ui.data_mut(|d| d.insert_temp(open_id, open));
                 }
             });
         if !open {

@@ -296,7 +296,11 @@ impl Editor {
                 for kind in floorlight_house::edit::library() {
                     let label = i18n.t(&kind_key(&kind)).into_owned();
                     let selected = self.object_kind == kind;
-                    if ui.selectable_label(selected, label).clicked() {
+                    if crate::ds::widgets::MenuItem::new(&label)
+                        .selected(selected)
+                        .show(ui)
+                        .clicked()
+                    {
                         self.object_kind = kind;
                     }
                 }
@@ -334,7 +338,8 @@ impl Editor {
         let label = i18n.t(&kind_key(&o.kind)).into_owned();
         let radar_prefix = &mut self.radar_prefix;
         let (id, form) = self.object_form.as_mut().expect("set above");
-        let (mut commit, mut delete, mut redraw, mut choose) = (false, false, false, false);
+        let (mut commit, mut delete, mut redraw) = (false, false, false);
+        let choose;
         let mut choose_remote = false;
         let mut bind_station = false;
         let is_station = matches!(
@@ -378,102 +383,109 @@ impl Editor {
                 .color(t.faint),
         );
         {
+            use super::form;
+            use crate::ds::widgets::ButtonKind;
+            let mut field = |ui: &mut egui::Ui, key: &str, v: &mut f32, unit: &str| {
+                commit |= form::number(ui, &t, &i18n.t(key), v, unit, 0.01);
+            };
+            field(ui, "editor-x", &mut form.pos.0, " m");
+            field(ui, "editor-y", &mut form.pos.1, " m");
+            field(ui, "editor-z", &mut form.pos.2, " m");
+            field(ui, "editor-yaw", &mut form.yaw, " °");
+            field(ui, "editor-width", &mut form.size.0, " m");
+            field(ui, "editor-depth", &mut form.size.1, " m");
+            field(ui, "editor-height", &mut form.size.2, " m");
+            crate::ds::surfaces::Section::separator(ui);
+            choose = form::entity(
+                ui,
+                &t,
+                &i18n.t("editor-entity"),
+                entity.as_deref(),
+                &i18n.t("picker-choose"),
+            );
             {
-                let mut field = |ui: &mut egui::Ui, key: &str, v: &mut f32, unit: &str| {
-                    ui.label(i18n.t(key));
-                    let r = ui.add(
-                        egui::DragValue::new(v)
-                            .speed(0.01)
-                            .fixed_decimals(2)
-                            .suffix(unit),
-                    );
-                    ui.end_row();
-                    commit |= r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged());
-                };
-                egui::Grid::new("object-form-grid")
-                    .num_columns(2)
-                    .show(ui, |ui| {
-                        field(ui, "editor-x", &mut form.pos.0, " m");
-                        field(ui, "editor-y", &mut form.pos.1, " m");
-                        field(ui, "editor-z", &mut form.pos.2, " m");
-                        field(ui, "editor-yaw", &mut form.yaw, " °");
-                        field(ui, "editor-width", &mut form.size.0, " m");
-                        field(ui, "editor-depth", &mut form.size.1, " m");
-                        field(ui, "editor-height", &mut form.size.2, " m");
-                    });
-                ui.horizontal(|ui| {
-                    ui.label(i18n.t("editor-entity"));
-                    ui.monospace(entity.as_deref().unwrap_or("–"));
-                    choose = ui.button(i18n.t("picker-choose")).clicked();
-                });
-                ui.horizontal(|ui| {
-                    use floorlight_house::OverlayVisibility as V;
-                    ui.label(i18n.t("editor-overlay"));
-                    for (v, key) in [
-                        (V::Always, "editor-overlay-always"),
-                        (V::WhenActive, "editor-overlay-when-active"),
-                        (V::Never, "editor-overlay-never"),
-                    ] {
-                        ui.radio_value(&mut new_visibility, v, i18n.t(key));
-                    }
-                });
-                if is_station {
-                    bind_station = ui.button(i18n.t("station-bind")).clicked();
-                }
-                if is_presence && let Some(prefix) = radar_prefix.as_mut() {
-                    let mut args = crate::FluentArgs::new();
-                    args.set("count", target_count);
-                    ui.label(i18n.t_args("presence-targets", Some(&args)));
-                    ui.horizontal(|ui| {
-                        ui.text_edit_singleline(prefix);
-                        if ui.button(i18n.t("presence-fill")).clicked() {
-                            fill_targets = Some(prefix.trim().to_owned());
-                        }
-                    });
-                    ui.small(i18n.t("presence-fill-hint"));
-                }
-                if is_media {
-                    ui.horizontal(|ui| {
-                        ui.label(i18n.t("editor-remote"));
-                        ui.monospace(remote.as_deref().unwrap_or("–"));
-                        choose_remote = ui.button(i18n.t("picker-choose")).clicked();
-                    });
-                }
-                if is_server {
-                    ui.horizontal(|ui| {
-                        ui.label(i18n.t("editor-server"));
-                        let selected_name = new_server
-                            .as_deref()
-                            .and_then(|sid| {
-                                dashboards
-                                    .and_then(|d| d.server(sid))
-                                    .map(|s| s.name.as_ref())
-                                    .or(Some(sid))
-                            })
-                            .unwrap_or("–");
-                        egui::ComboBox::from_id_salt("object-server-pick")
-                            .selected_text(selected_name)
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut new_server, None, "–");
-                                if let Some(d) = dashboards {
-                                    for srv in &d.servers {
-                                        ui.selectable_value(
-                                            &mut new_server,
-                                            Some(srv.id.clone()),
-                                            srv.name.as_ref(),
-                                        );
-                                    }
-                                }
-                            });
-                    });
-                }
-                ui.horizontal(|ui| {
-                    delete = ui.button(i18n.t("editor-delete")).clicked();
-                    if is_strip && ui.button(i18n.t("editor-redraw-strip")).clicked() {
-                        redraw = true;
-                    }
-                });
+                use floorlight_house::OverlayVisibility as V;
+                let (always, active, never) = (
+                    i18n.t("editor-overlay-always"),
+                    i18n.t("editor-overlay-when-active"),
+                    i18n.t("editor-overlay-never"),
+                );
+                ui.label(crate::ds::text::body(i18n.t("editor-overlay"), &t).color(t.dim));
+                crate::ds::widgets::Segmented::new(
+                    "object-overlay",
+                    &mut new_visibility,
+                    &[
+                        (V::Always, always.as_ref()),
+                        (V::WhenActive, active.as_ref()),
+                        (V::Never, never.as_ref()),
+                    ],
+                )
+                .show(ui);
             }
+            if is_station {
+                bind_station = form::action(ui, &i18n.t("station-bind"), ButtonKind::Secondary);
+            }
+            if is_presence && let Some(prefix) = radar_prefix.as_mut() {
+                let mut args = crate::FluentArgs::new();
+                args.set("count", target_count);
+                ui.label(
+                    crate::ds::text::body(i18n.t_args("presence-targets", Some(&args)), &t)
+                        .color(t.dim),
+                );
+                crate::ds::widgets::TextField::new(prefix).mono().show(ui);
+                if form::action(ui, &i18n.t("presence-fill"), ButtonKind::Secondary) {
+                    fill_targets = Some(prefix.trim().to_owned());
+                }
+                ui.label(crate::ds::text::small(i18n.t("presence-fill-hint"), &t));
+            }
+            if is_media {
+                choose_remote = form::entity(
+                    ui,
+                    &t,
+                    &i18n.t("editor-remote"),
+                    remote.as_deref(),
+                    &i18n.t("picker-choose"),
+                );
+            }
+            if is_server {
+                ui.label(crate::ds::text::body(i18n.t("editor-server"), &t).color(t.dim));
+                let servers: Vec<(Option<Box<str>>, String)> = std::iter::once((None, "–".into()))
+                    .chain(dashboards.into_iter().flat_map(|d| {
+                        d.servers
+                            .iter()
+                            .map(|s| (Some(s.id.clone()), s.name.to_string()))
+                    }))
+                    .collect();
+                let current = servers
+                    .iter()
+                    .find(|(sid, _)| *sid == new_server)
+                    .map_or_else(
+                        || new_server.as_deref().unwrap_or("–").to_owned(),
+                        |(_, n)| n.clone(),
+                    );
+                let names: Vec<String> = servers.iter().map(|(_, n)| n.clone()).collect();
+                let open_id = egui::Id::unique("object-server-open");
+                let mut open = ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+                if let Some(i) = crate::panels::settings::select_menu(
+                    ui,
+                    "object-server-pick",
+                    &current,
+                    &names,
+                    &mut open,
+                ) {
+                    new_server = servers[i].0.clone();
+                }
+                ui.data_mut(|d| d.insert_temp(open_id, open));
+            }
+            ui.add_space(t.space[1]);
+            ui.horizontal(|ui| {
+                delete = form::action(ui, &i18n.t("editor-delete"), ButtonKind::Danger);
+                if is_strip
+                    && form::action(ui, &i18n.t("editor-redraw-strip"), ButtonKind::Secondary)
+                {
+                    redraw = true;
+                }
+            });
         }
         if redraw {
             let id = id.clone();

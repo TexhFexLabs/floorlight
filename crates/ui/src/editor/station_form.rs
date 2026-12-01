@@ -110,14 +110,15 @@ impl super::Editor {
         let mut toggle = None;
         let mut up = None;
         let mut device = None;
-        egui::Window::new(i18n.t("station-title"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        let title = i18n.t("station-title");
+        crate::ds::surfaces::Dialog::new("station-form", &title)
+            .width(380.0)
             .show(ctx, |ui| {
+                use crate::ds::widgets::{ButtonKind, Checkbox, IconButton, TextField};
+                let t = crate::ds::tokens(ui.ctx());
                 match list {
                     None => {
-                        ui.label(i18n.t("picker-loading"));
+                        ui.label(crate::ds::text::small(i18n.t("picker-loading"), &t));
                     }
                     Some((source, items)) => {
                         let devices = station_devices(items);
@@ -126,22 +127,26 @@ impl super::Editor {
                                 .device
                                 .as_ref()
                                 .and_then(|d| devices.iter().find(|(id, _)| id == d))
-                                .map_or("–", |(_, n)| &**n);
-                            egui::ComboBox::from_label(i18n.t("station-device"))
-                                .selected_text(current)
-                                .show_ui(ui, |ui| {
-                                    for (id, name) in &devices {
-                                        if ui
-                                            .selectable_label(
-                                                form.device.as_ref() == Some(id),
-                                                &**name,
-                                            )
-                                            .clicked()
-                                        {
-                                            device = Some(id.clone());
-                                        }
-                                    }
-                                });
+                                .map_or("–", |(_, n)| &**n)
+                                .to_owned();
+                            ui.label(
+                                crate::ds::text::body(i18n.t("station-device"), &t).color(t.dim),
+                            );
+                            let names: Vec<String> =
+                                devices.iter().map(|(_, n)| n.to_string()).collect();
+                            let open_id = egui::Id::unique("station-device-open");
+                            let mut open =
+                                ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+                            if let Some(i) = crate::panels::settings::select_menu(
+                                ui,
+                                "station-device",
+                                &current,
+                                &names,
+                                &mut open,
+                            ) {
+                                device = Some(devices[i].0.clone());
+                            }
+                            ui.data_mut(|d| d.insert_temp(open_id, open));
                             egui::ScrollArea::vertical()
                                 .max_height(220.0)
                                 .show(ui, |ui| {
@@ -151,15 +156,15 @@ impl super::Editor {
                                             .find(|i| &i.id == e)
                                             .map_or(e.id.as_str(), |i| &*i.name);
                                         let mut on = form.shown.contains(e);
-                                        if ui.checkbox(&mut on, name).changed() {
+                                        if Checkbox::new(&mut on, name).show(ui).changed() {
                                             toggle = Some(e.clone());
                                         }
                                     }
                                 });
                         } else {
                             // no registry: pick the entities by hand
-                            ui.label(i18n.t("station-manual"));
-                            ui.text_edit_singleline(&mut form.query);
+                            ui.label(crate::ds::text::small(i18n.t("station-manual"), &t));
+                            TextField::new(&mut form.query).show(ui);
                             let q = form.query.to_lowercase();
                             egui::ScrollArea::vertical()
                                 .max_height(220.0)
@@ -173,7 +178,7 @@ impl super::Editor {
                                             || i.name.to_lowercase().contains(&q))
                                     }) {
                                         let mut on = form.shown.contains(&i.id);
-                                        if ui.checkbox(&mut on, &*i.name).changed() {
+                                        if Checkbox::new(&mut on, &i.name).show(ui).changed() {
                                             toggle = Some(i.id.clone());
                                         }
                                     }
@@ -181,26 +186,33 @@ impl super::Editor {
                         }
                     }
                 }
-                ui.separator();
-                ui.label(i18n.t("station-order"));
+                crate::ds::surfaces::Section::separator(ui);
+                ui.label(crate::ds::text::eyebrow(&i18n.t("station-order"), &t));
+                let up_tip = i18n.t("station-up");
                 for (i, e) in form.shown.iter().enumerate() {
                     ui.horizontal(|ui| {
                         let r = ui.add_enabled_ui(i > 0, |ui| {
-                            crate::ds::icon::button(
-                                ui,
-                                crate::ds::icon::Icon::ArrowUp,
-                                egui::vec2(28.0, 28.0),
-                            )
+                            IconButton::new(crate::ds::icon::Icon::ArrowUp)
+                                .tooltip(&up_tip)
+                                .show(ui)
                         });
                         if r.inner.clicked() {
                             up = Some(i);
                         }
-                        ui.label(e.id.as_str());
+                        ui.label(
+                            egui::RichText::new(e.id.as_str())
+                                .font(crate::ds::text::font(
+                                    crate::ds::text::Weight::Mono,
+                                    t.size.small,
+                                ))
+                                .color(t.text),
+                        );
                     });
                 }
+                ui.add_space(t.space[1]);
                 ui.horizontal(|ui| {
-                    ok = ui.button(i18n.t("editor-ok")).clicked();
-                    cancel = ui.button(i18n.t("editor-cancel")).clicked();
+                    ok = super::form::action(ui, &i18n.t("editor-ok"), ButtonKind::Primary);
+                    cancel = super::form::action(ui, &i18n.t("editor-cancel"), ButtonKind::Ghost);
                 });
             });
         if let (Some(d), Some((_, items))) = (device, list) {

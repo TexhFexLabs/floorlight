@@ -211,6 +211,19 @@ pub fn show(
 
 /// One result row: icon, label and sub line; the selected row has a card fill.
 fn row_ui(ui: &mut egui::Ui, item: &Item, selected: bool, t: &crate::ds::Tokens) -> egui::Response {
+    result_row(ui, Some(item.icon), &item.label, &item.sub, selected, t)
+}
+
+/// A palette-style result row (the palette, the editor's entity picker): an optional
+/// icon, the label, and a dim sub line at the right; hover and selection fill it.
+pub fn result_row(
+    ui: &mut egui::Ui,
+    icon_kind: Option<icon::Icon>,
+    label_text: &str,
+    sub_text: &str,
+    selected: bool,
+    t: &crate::ds::Tokens,
+) -> egui::Response {
     let h = t.touch(38.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
     let hover = resp.hovered();
@@ -233,26 +246,29 @@ fn row_ui(ui: &mut egui::Ui, item: &Item, selected: bool, t: &crate::ds::Tokens)
             StrokeKind::Inside,
         );
     }
-    let ir = Rect::from_center_size(pos2(rect.min.x + 18.0, rect.center().y), vec2(16.0, 16.0));
-    icon::paint(
-        ui.painter(),
-        item.icon,
-        ir,
-        if selected { t.text } else { t.dim },
-        1.7,
-    );
+    let mut x = rect.min.x + 12.0;
+    if let Some(i) = icon_kind {
+        let ir = Rect::from_center_size(pos2(rect.min.x + 18.0, rect.center().y), vec2(16.0, 16.0));
+        icon::paint(
+            ui.painter(),
+            i,
+            ir,
+            if selected { t.text } else { t.dim },
+            1.7,
+        );
+        x = rect.min.x + 36.0;
+    }
     let label = ui.painter().layout_no_wrap(
-        item.label.clone(),
+        label_text.to_owned(),
         text::font(text::Weight::Regular, t.size.body),
         t.text,
     );
     let sub = ui.painter().layout_no_wrap(
-        item.sub.clone(),
-        text::font(text::Weight::Regular, t.size.small),
+        sub_text.to_owned(),
+        text::font(text::Weight::Mono, t.size.small),
         t.dim,
     );
-    let x = rect.min.x + 36.0;
-    ui.painter().galley(
+    ui.painter().with_clip_rect(rect).galley(
         pos2(x, rect.center().y - label.size().y / 2.0),
         label.clone(),
         t.text,
@@ -263,8 +279,6 @@ fn row_ui(ui: &mut egui::Ui, item: &Item, selected: bool, t: &crate::ds::Tokens)
         sub,
         t.dim,
     );
-    resp.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, true, selected, &item.label)
-    });
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label_text));
     resp
 }

@@ -128,42 +128,64 @@ impl super::Editor {
         };
         let mut open = true;
         let mut chosen: Option<Option<Entity>> = None;
-        egui::Window::new(i18n.t("picker-title"))
+        let title = i18n.t("picker-title");
+        crate::ds::surfaces::Dialog::new("entity-picker", &title)
+            .width(460.0)
             .open(&mut open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .resizable(false)
-            .collapsible(false)
             .show(ctx, |ui| {
-                ui.add(egui::TextEdit::singleline(&mut p.query).hint_text(i18n.t("picker-search")))
+                let t = crate::ds::tokens(ui.ctx());
+                let search = i18n.t("picker-search");
+                crate::ds::widgets::TextField::new(&mut p.query)
+                    .id(egui::Id::unique("picker-query"))
+                    .placeholder(&search)
+                    .show(ui)
                     .request_focus();
                 match list {
                     // a viewer or controller never gets the list: say so (P5.F.5)
                     None if refused => {
-                        ui.label(i18n.t("list-admin-only"));
+                        ui.label(crate::ds::text::small(i18n.t("list-admin-only"), &t));
                     }
                     None => {
-                        ui.label(i18n.t("picker-loading"));
+                        ui.label(crate::ds::text::small(i18n.t("picker-loading"), &t));
                     }
                     Some((source, items)) => {
                         if source == floorlight_protocol::ListSource::States {
-                            ui.weak(i18n.t("picker-fallback"));
+                            ui.label(crate::ds::text::small(i18n.t("picker-fallback"), &t));
                         }
                         let accepted = accepts(&p.target);
                         egui::ScrollArea::vertical()
                             .max_height(320.0)
                             .show(ui, |ui| {
-                                if ui.selectable_label(false, i18n.t("picker-none")).clicked() {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                let none = i18n.t("picker-none");
+                                if crate::ds::nav::palette::result_row(
+                                    ui,
+                                    Some(crate::ds::icon::Icon::X),
+                                    &none,
+                                    "",
+                                    false,
+                                    &t,
+                                )
+                                .clicked()
+                                {
                                     chosen = Some(None);
                                 }
                                 for i in EntityPicker::filter(items, &p.query, &*accepted) {
                                     let e = &items[i];
-                                    let label = match &e.device {
-                                        Some(d) => {
-                                            format!("{} — {} ({})", e.name, e.id.id.as_str(), d)
-                                        }
-                                        None => format!("{} — {}", e.name, e.id.id.as_str()),
+                                    let sub = match &e.device {
+                                        Some(d) => format!("{} · {d}", e.id.id.as_str()),
+                                        None => e.id.id.as_str().to_owned(),
                                     };
-                                    if ui.selectable_label(false, label).clicked() {
+                                    if crate::ds::nav::palette::result_row(
+                                        ui,
+                                        Some(domain_icon(e.id.domain())),
+                                        &e.name,
+                                        &sub,
+                                        false,
+                                        &t,
+                                    )
+                                    .clicked()
+                                    {
                                         chosen = Some(Some(Entity::from_ref(&e.id)));
                                     }
                                 }
@@ -182,6 +204,23 @@ impl super::Editor {
         } else if !open {
             self.picker = None;
         }
+    }
+}
+
+/// The icon of an entity's domain in the picker.
+fn domain_icon(domain: &str) -> crate::ds::icon::Icon {
+    use crate::ds::icon::Icon;
+    match domain {
+        "light" => Icon::Lightbulb,
+        "switch" | "input_boolean" => Icon::Power,
+        "sensor" => Icon::Activity,
+        "binary_sensor" => Icon::CircleCheck,
+        "media_player" | "remote" => Icon::Tv,
+        "climate" => Icon::Thermometer,
+        "cover" => Icon::Blinds,
+        "fan" => Icon::Fan,
+        "weather" => Icon::Sun,
+        _ => Icon::Link,
     }
 }
 

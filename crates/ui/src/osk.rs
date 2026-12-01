@@ -8,6 +8,8 @@
 
 use crate::I18n;
 use crate::app::settings::OskMode;
+use crate::ds::icon::Icon;
+use crate::ds::widgets::{Key, KeyKind};
 
 /// The keys shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +69,8 @@ pub struct Osk {
     /// Where the icon keys were drawn last: shift, backspace, enter, close (tests find
     /// them here, they have no text).
     icon_keys: [egui::Rect; 4],
+    /// Every key's rect in the last frame (touch-size tests).
+    key_rects: Vec<egui::Rect>,
 }
 
 impl Default for Osk {
@@ -78,6 +82,7 @@ impl Default for Osk {
             target: None,
             rect: egui::Rect::NOTHING,
             icon_keys: [egui::Rect::NOTHING; 4],
+            key_rects: Vec::new(),
             dismissed: None,
             injected: false,
             open: false,
@@ -231,20 +236,41 @@ impl Osk {
         let key_h =
             ((screen.height() * MAX_HEIGHT_SHARE - 16.0 - gap * 3.0) / 4.0).clamp(KEY_MIN, 64.0);
         let mut acts = Vec::new();
+        let t = crate::ds::tokens(root.ctx());
+        self.key_rects.clear();
+        let shift_name = i18n.t("osk-shift");
+        let back_name = i18n.t("osk-backspace");
+        let enter_name = i18n.t("osk-enter");
+        let close_name = i18n.t("osk-close");
         let resp = egui::Panel::bottom("on-screen-keyboard")
             .resizable(false)
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(t.panel)
+                    .inner_margin(egui::Margin::same(8)),
+            )
             .show(root, |ui| {
+                let top = ui.max_rect().min.y - 8.0;
+                ui.painter().hline(
+                    ui.max_rect().expand(8.0).x_range(),
+                    top + 0.5,
+                    egui::Stroke::new(1.0, t.line),
+                );
                 ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
                 let size = egui::vec2(key_w, key_h);
+                let keys = &mut self.key_rects;
+                let mut key = |ui: &mut egui::Ui, k: Key<'_>| {
+                    let r = k.show(ui);
+                    keys.push(r.rect);
+                    r
+                };
                 for (r, row) in rows.iter().enumerate() {
                     ui.horizontal(|ui| {
                         if r == 2 && self.layout != Layout::Symbols {
-                            let r = crate::ds::icon::button_selected(
-                                ui,
-                                crate::ds::icon::Icon::ArrowUp,
-                                size,
-                                self.shift,
-                            );
+                            let k =
+                                Key::icon(Icon::ArrowUp, &shift_name, size).selected(self.shift);
+                            let r = key(ui, k);
                             self.icon_keys[0] = r.rect;
                             if r.clicked() {
                                 acts.push(KeyAct::Shift);
@@ -256,13 +282,12 @@ impl Osk {
                             } else {
                                 c.to_string()
                             };
-                            if ui.add(egui::Button::new(shown).min_size(size)).clicked() {
+                            if key(ui, Key::new(&shown, size)).clicked() {
                                 acts.push(KeyAct::Char(c));
                             }
                         }
                         if r == 2 {
-                            let r =
-                                crate::ds::icon::button(ui, crate::ds::icon::Icon::Delete, size);
+                            let r = key(ui, Key::icon(Icon::Delete, &back_name, size));
                             self.icon_keys[1] = r.rect;
                             if r.clicked() {
                                 acts.push(KeyAct::Backspace);
@@ -272,31 +297,27 @@ impl Osk {
                 }
                 ui.horizontal(|ui| {
                     let switch = if self.layout == Layout::Symbols {
-                        "ABC"
+                        "ABC" // i18n-ok: a key cap
                     } else {
-                        "?123"
+                        "?123" // i18n-ok: a key cap
                     };
-                    if ui.add(egui::Button::new(switch).min_size(size)).clicked() {
+                    if key(ui, Key::new(switch, size).kind(KeyKind::Function)).clicked() {
                         acts.push(KeyAct::Switch);
                     }
                     let space_w = (key_w * 5.0 + gap * 4.0).min(screen.width() * 0.5);
-                    if ui
-                        .add(
-                            egui::Button::new(i18n.t("osk-space"))
-                                .min_size(egui::vec2(space_w, key_h)),
-                        )
-                        .clicked()
-                    {
+                    let space = i18n.t("osk-space");
+                    if key(ui, Key::new(&space, egui::vec2(space_w, key_h))).clicked() {
                         acts.push(KeyAct::Space);
                     }
-                    let r =
-                        crate::ds::icon::button(ui, crate::ds::icon::Icon::CornerDownLeft, size);
+                    let k =
+                        Key::icon(Icon::CornerDownLeft, &enter_name, size).kind(KeyKind::Accent);
+                    let r = key(ui, k);
                     self.icon_keys[2] = r.rect;
                     if r.clicked() {
                         acts.push(KeyAct::Enter);
                     }
-                    let r = crate::ds::icon::button(ui, crate::ds::icon::Icon::X, size)
-                        .on_hover_text(i18n.t("osk-close"));
+                    let r = key(ui, Key::icon(Icon::X, &close_name, size))
+                        .on_hover_text(close_name.as_ref());
                     self.icon_keys[3] = r.rect;
                     if r.clicked() {
                         acts.push(KeyAct::Close);
@@ -498,6 +519,18 @@ mod tests {
         }
         r.frame("en");
         assert_eq!(r.text, "h:74");
+    }
+
+    #[test]
+    fn osk_keys_are_44_at_touch() {
+        for lang in ["de", "en"] {
+            let mut r = Rig::new();
+            r.focus_field(lang);
+            assert!(r.osk.key_rects.len() >= 30, "{}", r.osk.key_rects.len());
+            for k in &r.osk.key_rects {
+                assert!(k.width() >= 44.0 && k.height() >= 44.0, "{lang}: {k:?}");
+            }
+        }
     }
 
     #[test]

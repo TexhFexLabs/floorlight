@@ -199,6 +199,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   view), the opening, object and room forms, the object library and the floor's numbers.
   The plan grid uses the theme's hairlines and selections the accent; lengths are in
   Geist Mono (P8.7.1).
+- Editor forms and touch input: the opening, object, room, floors, roof, triggers,
+  station and picker forms use the design components (number fields that drag and type,
+  segmented choices, select menus, entity rows with Choose and Remove, danger Delete);
+  the floating windows became glass dialogs (`ds::surfaces::Dialog`, modal over a scrim
+  or floating with a close button); the entity picker is a palette-style list with domain
+  icons; the on-screen keyboard and the PIN pad use key caps (`ds::widgets::Key`, accent
+  Enter/OK, at least 44 px) and the PIN dots are drawn, not typed symbols (P8.7.2).
 
 ### Added
 

@@ -64,8 +64,23 @@ fn backdrop_mesh(rect: Rect, radius: f32, tex: TextureId, screen: Rect) -> Mesh 
 /// Paints a glass surface into `rect`: blurred backdrop + light tint at High, otherwise the
 /// opaque glass colour; then the `line2` border and, with `shadow`, the drop shadow.
 pub fn paint_glass(ui: &Ui, rect: Rect, radius: f32, shadow: bool) {
-    let t = crate::ds::tokens(ui.ctx());
-    let p = ui.painter();
+    ui.painter().add(egui::Shape::Vec(glass_shapes(
+        ui.ctx(),
+        rect,
+        radius,
+        shadow,
+    )));
+}
+
+/// The shapes of [`paint_glass`], for a painter slot reserved before the content.
+pub fn glass_shapes(
+    ctx: &egui::Context,
+    rect: Rect,
+    radius: f32,
+    shadow: bool,
+) -> Vec<egui::Shape> {
+    let t = crate::ds::tokens(ctx);
+    let mut v = Vec::with_capacity(4);
     if shadow {
         let s = egui::Shadow {
             offset: [0, 30],
@@ -73,18 +88,27 @@ pub fn paint_glass(ui: &Ui, rect: Rect, radius: f32, shadow: bool) {
             spread: 0,
             color: t.shade,
         };
-        p.add(s.as_shape(rect, radius));
+        v.push(s.as_shape(rect, radius).into());
     }
-    match backdrop(ui.ctx()).0 {
+    match backdrop(ctx).0 {
         Some(tex) => {
-            p.add(backdrop_mesh(rect, radius, tex, ui.ctx().content_rect()));
-            p.rect_filled(rect, radius, t.glass_blur);
+            v.push(egui::Shape::mesh(backdrop_mesh(
+                rect,
+                radius,
+                tex,
+                ctx.content_rect(),
+            )));
+            v.push(egui::Shape::rect_filled(rect, radius, t.glass_blur));
         }
-        None => {
-            p.rect_filled(rect, radius, t.glass);
-        }
+        None => v.push(egui::Shape::rect_filled(rect, radius, t.glass)),
     }
-    p.rect_stroke(rect, radius, Stroke::new(1.0, t.line2), StrokeKind::Inside);
+    v.push(egui::Shape::rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0, t.line2),
+        StrokeKind::Inside,
+    ));
+    v
 }
 
 /// A floating glass panel at a fixed screen rect (the 3D view's detail panel, cards).

@@ -3,6 +3,7 @@
 pub mod chrome;
 pub mod elevation;
 pub mod floors;
+pub mod form;
 pub use floors::{RoofChoice, roof_of_choice, top_floor};
 mod triggers;
 pub use triggers::trigger_candidates;
@@ -320,7 +321,6 @@ impl Editor {
         let floor = f.id.clone();
         let (wall, form) = self.opening_form.as_mut().expect("set above");
         let mut commit = false;
-        let delete;
         let mut choose_contact = false;
         let mut contact = form
             .contact
@@ -332,69 +332,71 @@ impl Editor {
             &i18n.t("editor-opening-title"),
             &t,
         ));
-        {
-            {
-                let field = |ui: &mut egui::Ui, label: &str, v: &mut f32| {
-                    ui.label(label);
-                    let r = ui.add(
-                        egui::DragValue::new(v)
-                            .speed(0.01)
-                            .range(0.0..=10.0)
-                            .fixed_decimals(2)
-                            .suffix(" m"),
-                    );
-                    ui.end_row();
-                    r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged())
-                };
-                egui::Grid::new("opening-form")
-                    .num_columns(2)
-                    .show(ui, |ui| {
-                        commit |= field(ui, &i18n.t("editor-offset"), &mut form.offset);
-                        commit |= field(ui, &i18n.t("editor-width"), &mut form.width);
-                        commit |= field(ui, &i18n.t("editor-height"), &mut form.height);
-                        commit |= field(ui, &i18n.t("editor-sill"), &mut form.sill);
-                        ui.label(i18n.t("editor-hinge"));
-                        ui.horizontal(|ui| {
-                            commit |= ui
-                                .radio_value(&mut form.hinge, Hinge::Left, i18n.t("editor-left"))
-                                .clicked();
-                            commit |= ui
-                                .radio_value(&mut form.hinge, Hinge::Right, i18n.t("editor-right"))
-                                .clicked();
-                        });
-                        ui.end_row();
-                        ui.label(i18n.t("editor-swing"));
-                        ui.horizontal(|ui| {
-                            commit |= ui
-                                .radio_value(
-                                    &mut form.swing,
-                                    Swing::Inward,
-                                    i18n.t("editor-inward"),
-                                )
-                                .clicked();
-                            commit |= ui
-                                .radio_value(
-                                    &mut form.swing,
-                                    Swing::Outward,
-                                    i18n.t("editor-outward"),
-                                )
-                                .clicked();
-                        });
-                        ui.end_row();
-                        ui.label(i18n.t("editor-contact"));
-                        ui.horizontal(|ui| {
-                            let r = ui.add(
-                                egui::TextEdit::singleline(&mut contact)
-                                    .hint_text("binary_sensor.…"), // i18n-ok: an example value
-                            );
-                            commit |= r.lost_focus();
-                            choose_contact = ui.button(i18n.t("picker-choose")).clicked();
-                        });
-                        ui.end_row();
-                    });
-                delete = ui.button(i18n.t("editor-delete")).clicked();
-            }
+        commit |= form::number(
+            ui,
+            &t,
+            &i18n.t("editor-offset"),
+            &mut form.offset,
+            " m",
+            0.01,
+        );
+        commit |= form::number(ui, &t, &i18n.t("editor-width"), &mut form.width, " m", 0.01);
+        commit |= form::number(
+            ui,
+            &t,
+            &i18n.t("editor-height"),
+            &mut form.height,
+            " m",
+            0.01,
+        );
+        commit |= form::number(ui, &t, &i18n.t("editor-sill"), &mut form.sill, " m", 0.01);
+        for v in [
+            &mut form.offset,
+            &mut form.width,
+            &mut form.height,
+            &mut form.sill,
+        ] {
+            *v = v.clamp(0.0, 10.0);
         }
+        let (left, right) = (i18n.t("editor-left"), i18n.t("editor-right"));
+        commit |= form::choice(
+            ui,
+            &t,
+            &i18n.t("editor-hinge"),
+            "opening-hinge",
+            &mut form.hinge,
+            &[(Hinge::Left, left.as_ref()), (Hinge::Right, right.as_ref())],
+        );
+        let (inward, outward) = (i18n.t("editor-inward"), i18n.t("editor-outward"));
+        commit |= form::choice(
+            ui,
+            &t,
+            &i18n.t("editor-swing"),
+            "opening-swing",
+            &mut form.swing,
+            &[
+                (Swing::Inward, inward.as_ref()),
+                (Swing::Outward, outward.as_ref()),
+            ],
+        );
+        ui.add_space(t.space[1]);
+        form::row(ui, &t, &i18n.t("editor-contact"), |ui| {
+            choose_contact = crate::ds::widgets::Button::new(&i18n.t("picker-choose"))
+                .size(crate::ds::widgets::ButtonSize::S)
+                .show(ui)
+                .clicked();
+        });
+        commit |= crate::ds::widgets::TextField::new(&mut contact)
+            .mono()
+            .placeholder("binary_sensor.…") // i18n-ok: an example value
+            .show(ui)
+            .lost_focus();
+        ui.add_space(t.space[1]);
+        let delete = form::action(
+            ui,
+            &i18n.t("editor-delete"),
+            crate::ds::widgets::ButtonKind::Danger,
+        );
         let contact = contact.trim();
         form.contact = (!contact.is_empty()).then(|| Entity(contact.into()));
         if choose_contact {
@@ -493,17 +495,27 @@ impl Editor {
         args.set("number", p.number);
         let default = i18n.t_args("editor-room-default", Some(&args)).into_owned();
         let (mut ok, mut cancel) = (false, false);
-        egui::Window::new(i18n.t("editor-room-title"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        let title = i18n.t("editor-room-title");
+        crate::ds::surfaces::Dialog::new("room-prompt", &title)
+            .width(300.0)
             .show(ctx, |ui| {
-                let r = ui.add(egui::TextEdit::singleline(&mut p.name).hint_text(&default));
+                let r = crate::ds::widgets::TextField::new(&mut p.name)
+                    .id(egui::Id::unique("room-prompt-name"))
+                    .placeholder(&default)
+                    .show(ui);
                 r.request_focus();
                 ok |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 ui.horizontal(|ui| {
-                    ok |= ui.button(i18n.t("editor-ok")).clicked();
-                    cancel |= ui.button(i18n.t("editor-cancel")).clicked();
+                    ok |= form::action(
+                        ui,
+                        &i18n.t("editor-ok"),
+                        crate::ds::widgets::ButtonKind::Primary,
+                    );
+                    cancel |= form::action(
+                        ui,
+                        &i18n.t("editor-cancel"),
+                        crate::ds::widgets::ButtonKind::Ghost,
+                    );
                 });
             });
         if cancel {
