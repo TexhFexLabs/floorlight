@@ -79,6 +79,8 @@ workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { workspace = true, optional = true, features = ["keychain"] }
+objc2.workspace = true
+objc2-app-kit.workspace = true
 
 # The .deb (P7.7.1, ADR 0030): built in the release workflow with the `cargo-deb` CI tool,
 # `cargo deb -p floorlight-app --no-build --target <triple>` after the release build.

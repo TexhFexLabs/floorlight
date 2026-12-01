@@ -314,6 +314,8 @@ Rejected:
 - a Swift/ObjC shim through a build script (a second toolchain in the build)
 - leaving the buttons at the macOS default position (the owner wants them aligned with the header)
 
+Implementation note (P8.12.2, 2026-12-01): AppKit's view getters and frame setters are `unsafe` in objc2-app-kit 0.2, so `crates/app/src/macos_window.rs` carries the workspace's only `#[allow(unsafe_code)]` (the workspace lint stays `deny`), limited to the button layout and its debug probe, each block with a SAFETY note. Features used: `std`, `NSResponder`, `NSView`, `NSControl`, `NSButton`, `NSWindow`.
+
 **No other new crate** for the additions after preview 4:
 - the shape kit, SSAO, the media and quick bars are our own code
 - the HA add-on uses the existing `tokio-tungstenite` and `axum`

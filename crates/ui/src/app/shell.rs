@@ -88,6 +88,10 @@ pub struct UiState {
     pub builtin_palettes: Vec<floorlight_protocol::theme::ThemePalette>,
     /// Custom device name from device settings (for the header identity block, P8.3.3).
     pub device_name_setting: Option<String>,
+    /// Window-system chrome inside the content area (the macOS traffic lights, P8.12.2).
+    pub window_chrome: crate::app::host::ChromeInsets,
+    /// Last frame's header widgets (the window drag area, P8.12.2).
+    header_out: crate::ds::nav::HeaderOut,
     /// Last frame's rail/tab-bar item rects (popover anchoring and tests).
     nav_rects: Vec<(NavTarget, egui::Rect)>,
     /// Last frame's navigation rail rect (`None` on Phone).
@@ -238,6 +242,8 @@ impl UiState {
             active_theme_name: Some("Obsidian".into()),
             builtin_palettes: crate::ds::gallery::builtin_palettes(),
             device_name_setting: None,
+            window_chrome: crate::app::host::ChromeInsets::default(),
+            header_out: crate::ds::nav::HeaderOut::default(),
             nav_rects: Vec::new(),
             rail_rect: None,
             tab_bar_rect: None,
@@ -547,6 +553,21 @@ impl Shell {
             tracing::warn!(error = %e, "cannot greet the core");
         }
         shell
+    }
+
+    /// Where the window system draws into the content area (P8.12.2); the rail head and
+    /// the header leave that space free from the next frame on.
+    pub fn set_chrome_insets(&mut self, insets: crate::app::host::ChromeInsets) {
+        if self.ui.window_chrome != insets {
+            self.ui.window_chrome = insets;
+            self.ui.header_out = crate::ds::nav::HeaderOut::default();
+        }
+    }
+
+    /// Whether a press at `p` (logical px) lands on the empty header, so the host should
+    /// drag the window (macOS title bar, D38). Always `false` without window chrome.
+    pub fn window_drag_at(&self, p: egui::Pos2) -> bool {
+        self.ui.window_chrome.traffic_lights.is_some() && self.ui.header_out.drag_at(p)
     }
 
     /// The egui context (hosts build their input state from it).
@@ -3283,6 +3304,11 @@ fn build_ui(
         let l_settings = ui.i18n.t("nav-settings");
         let active_nav = ui.page.nav_target();
         let mut clicked_nav = None;
+        let header_h = if bp == crate::ds::layout::Breakpoint::Desktop {
+            crate::ds::nav::Header::HEIGHT_DESKTOP
+        } else {
+            crate::ds::nav::Header::HEIGHT_COMPACT
+        };
         if bp == crate::ds::layout::Breakpoint::Phone {
             let tab_items = [
                 crate::ds::nav::NavItem {
@@ -3367,8 +3393,14 @@ fn build_ui(
                 .show(root, |area| {
                     let r = area.max_rect();
                     ui.rail_rect = Some(r);
+                    let head = if ui.window_chrome.traffic_lights.is_some() {
+                        header_h
+                    } else {
+                        0.0
+                    };
                     clicked_nav =
                         crate::ds::nav::NavRail::new(&top_items, &bottom_items, Some(active_nav))
+                            .head(head)
                             .logo(NavTarget::Scene3d)
                             .status(conn_col, conn_tip.as_ref())
                             .show_with_rects(area, r, &mut ui.nav_rects);
@@ -3389,11 +3421,6 @@ fn build_ui(
         }
 
         // Top header bar (P8.3.1, P8.3.3)
-        let header_h = if bp == crate::ds::layout::Breakpoint::Desktop {
-            crate::ds::nav::Header::HEIGHT_DESKTOP
-        } else {
-            crate::ds::nav::Header::HEIGHT_COMPACT
-        };
         let device_settings_stub = crate::app::settings::DeviceSettings {
             device_name: ui.device_name_setting.clone(),
             ..Default::default()
@@ -3461,9 +3488,11 @@ fn build_ui(
                     device: device_name,
                     role: &role_line,
                     version_mismatch: version_mismatch.as_deref(),
+                    traffic_lights: ui.window_chrome.traffic_lights,
                 }
                 .show(area, r);
             });
+        ui.header_out = header_out;
         // the command palette (P8.5.3): the header's search field opens it too
         if header_out.search && !ui.palette.open {
             ui.palette.open();

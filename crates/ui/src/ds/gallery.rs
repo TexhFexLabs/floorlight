@@ -586,6 +586,7 @@ impl Gallery {
                 device: "MacBook Pro",
                 role: "Admin · Hub mit App",
                 version_mismatch: None,
+                traffic_lights: None,
             }
             .show(&mut ui2, head);
         }

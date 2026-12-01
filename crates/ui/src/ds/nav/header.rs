@@ -8,15 +8,25 @@ use crate::ds::layout::Breakpoint;
 use crate::ds::surfaces::{Avatar, Chip, Pill};
 use crate::ds::text::{Weight, font};
 
-/// What was clicked in the header.
+/// Most widgets the header can show (house, search, HA chip, mismatch pill, bell, the
+/// traffic lights); a fixed array so the drag test needs no heap.
+const MAX_HOT: usize = 8;
+
+/// What was clicked in the header, and where its widgets are (the window drag area of the
+/// macOS title bar, P8.12.2).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HeaderOut {
     pub house: bool,
     pub house_rect: Rect,
     pub search: bool,
+    pub search_rect: Rect,
     pub ha: bool,
     pub bell: bool,
     pub bell_rect: Rect,
+    /// The whole header bar.
+    pub rect: Rect,
+    hot: [Rect; MAX_HOT],
+    hot_n: usize,
 }
 
 impl Default for HeaderOut {
@@ -25,10 +35,29 @@ impl Default for HeaderOut {
             house: false,
             house_rect: Rect::NOTHING,
             search: false,
+            search_rect: Rect::NOTHING,
             ha: false,
             bell: false,
             bell_rect: Rect::NOTHING,
+            rect: Rect::NOTHING,
+            hot: [Rect::NOTHING; MAX_HOT],
+            hot_n: 0,
         }
+    }
+}
+
+impl HeaderOut {
+    fn hot(&mut self, r: Rect) {
+        if self.hot_n < MAX_HOT {
+            self.hot[self.hot_n] = r;
+            self.hot_n += 1;
+        }
+    }
+
+    /// Whether a press at `p` should drag the window: inside the header and on none of its
+    /// widgets (D38).
+    pub fn drag_at(&self, p: egui::Pos2) -> bool {
+        self.rect.contains(p) && !self.hot[..self.hot_n].iter().any(|r| r.contains(p))
     }
 }
 
@@ -45,6 +74,8 @@ pub struct Header<'a> {
     pub role: &'a str,
     /// Hub vs. client version mismatch banner shown prominently in the header (P8.3.3, review focus 4).
     pub version_mismatch: Option<&'a str>,
+    /// Where the macOS window buttons sit (P8.12.2); the breadcrumb starts right of them.
+    pub traffic_lights: Option<Rect>,
 }
 
 impl Header<'_> {
@@ -56,7 +87,13 @@ impl Header<'_> {
     pub fn show(self, ui: &mut Ui, rect: Rect) -> HeaderOut {
         let t = crate::ds::tokens(ui.ctx());
         let bp = Breakpoint::of(ui.ctx().content_rect().size());
-        let mut out = HeaderOut::default();
+        let mut out = HeaderOut {
+            rect,
+            ..HeaderOut::default()
+        };
+        if let Some(l) = self.traffic_lights {
+            out.hot(l.expand(4.0));
+        }
         let p = ui.painter();
         p.rect_filled(rect, 0.0, t.surface);
         p.hline(rect.x_range(), rect.max.y - 0.5, Stroke::new(1.0, t.line));
@@ -68,8 +105,12 @@ impl Header<'_> {
             t.text,
         );
         let mut x = rect.min.x + t.space[4];
+        if let Some(l) = self.traffic_lights {
+            x = x.max(l.max.x + t.space[4]);
+        }
         let house_r = Rect::from_min_size(pos2(x, cy - 14.0), vec2(hg.size().x + 22.0, 28.0));
         out.house_rect = house_r;
+        out.hot(house_r);
         let hr = ui.interact(house_r, egui::Id::unique("ds-header-house"), Sense::click());
         out.house = hr.clicked();
         let p = ui.painter();
@@ -135,6 +176,7 @@ impl Header<'_> {
                 .show(ui);
             out.bell = r.clicked();
             out.bell_rect = r.rect;
+            out.hot(r.rect);
             if self.notices > 0 {
                 let at = r.rect.right_top() + vec2(-6.0, 6.0);
                 ui.painter().circle_filled(at, 7.0, t.alert);
@@ -148,16 +190,18 @@ impl Header<'_> {
         });
         if bp != Breakpoint::Phone {
             child(&mut rx, 180.0, ui, &mut |ui| {
-                out.ha = Chip::new(self.ha_label)
+                let r = Chip::new(self.ha_label)
                     .dot(self.ha_status)
                     .show(ui)
-                    .interact(Sense::click())
-                    .clicked();
+                    .interact(Sense::click());
+                out.ha = r.clicked();
+                out.hot(r.rect);
             });
         }
         if let Some(mismatch) = self.version_mismatch {
             child(&mut rx, 220.0, ui, &mut |ui| {
-                Pill::new(mismatch, t.warn).show(ui);
+                let r = Pill::new(mismatch, t.warn).show(ui);
+                out.hot(r.rect);
             });
         }
         let search_space = rx - left_end - 32.0;
@@ -167,6 +211,8 @@ impl Header<'_> {
             let r = Rect::from_center_size(pos2(cx, cy), vec2(w, 34.0));
             let resp = ui.interact(r, egui::Id::unique("ds-header-search"), Sense::click());
             out.search = resp.clicked();
+            out.search_rect = r;
+            out.hot(r);
             let p = ui.painter();
             p.rect_filled(
                 r,
@@ -206,10 +252,12 @@ impl Header<'_> {
             p.galley(kr.center() - k.size() / 2.0, k, t.dim);
         } else {
             child(&mut rx, 40.0, ui, &mut |ui| {
-                out.search = crate::ds::widgets::IconButton::new(Icon::Search)
+                let r = crate::ds::widgets::IconButton::new(Icon::Search)
                     .size(32.0)
-                    .show(ui)
-                    .clicked();
+                    .show(ui);
+                out.search = r.clicked();
+                out.search_rect = r.rect;
+                out.hot(r.rect);
             });
         }
         out
@@ -240,6 +288,14 @@ mod tests {
     }
 
     fn run_header(size: egui::Vec2, mismatch: Option<&str>) -> Vec<String> {
+        run_header_full(size, mismatch, None).0
+    }
+
+    fn run_header_full(
+        size: egui::Vec2,
+        mismatch: Option<&str>,
+        lights: Option<Rect>,
+    ) -> (Vec<String>, HeaderOut) {
         let ctx = egui::Context::default();
         let t = crate::ds::Tokens::fallback();
         crate::ds::apply(&ctx, &t, egui::Visuals::dark());
@@ -247,9 +303,10 @@ mod tests {
             screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)),
             ..Default::default()
         };
+        let mut hout = HeaderOut::default();
         let mut out = ctx.run_ui(raw, |ui| {
             let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(size.x, 56.0));
-            Header {
+            let o = Header {
                 house: "Unser Zuhause",
                 page: "3D-Ansicht",
                 search_hint: "Suchen",
@@ -261,11 +318,53 @@ mod tests {
                 device: "Wanddisplay Flur",
                 role: "Hub mit App · Admin",
                 version_mismatch: mismatch,
+                traffic_lights: lights,
             }
             .show(ui, rect);
+            hout = o;
         });
         out.textures_delta.clear();
-        collect_text(&out.shapes)
+        (collect_text(&out.shapes), hout)
+    }
+
+    /// P8.12.2 (D38): the empty header drags the window; its widgets and the traffic
+    /// lights do not.
+    #[test]
+    fn header_drag_area_excludes_widgets() {
+        let lights = Rect::from_min_max(pos2(20.0, 21.0), pos2(74.0, 35.0));
+        let (_, out) = run_header_full(vec2(1440.0, 900.0), None, Some(lights));
+        assert_eq!(out.rect.height(), 56.0);
+        // the hot widgets
+        for r in [out.house_rect, out.bell_rect, out.search_rect] {
+            assert!(r.is_positive(), "widget rect missing: {out:?}");
+            assert!(!out.drag_at(r.center()), "{r:?} must not drag");
+        }
+        assert!(
+            !out.drag_at(lights.center()),
+            "the traffic lights must not drag"
+        );
+        // empty space between the breadcrumb and the search field, and above the widgets
+        let gap = pos2(
+            (out.house_rect.max.x + out.search_rect.min.x) * 0.5 + 60.0,
+            28.0,
+        );
+        assert!(
+            out.drag_at(gap),
+            "empty header at {gap:?} must drag: {out:?}"
+        );
+        assert!(out.drag_at(pos2(out.search_rect.center().x, 3.0)));
+        // below the header: never
+        assert!(!out.drag_at(pos2(gap.x, 80.0)));
+    }
+
+    /// P8.12.2: the breadcrumb starts right of the traffic lights.
+    #[test]
+    fn breadcrumb_leaves_the_traffic_lights_free() {
+        let lights = Rect::from_min_max(pos2(20.0, 21.0), pos2(74.0, 35.0));
+        let (_, out) = run_header_full(vec2(1440.0, 900.0), None, Some(lights));
+        assert!(out.house_rect.min.x >= lights.max.x + 8.0, "{out:?}");
+        let (_, plain) = run_header_full(vec2(1440.0, 900.0), None, None);
+        assert!(plain.house_rect.min.x < lights.max.x);
     }
 
     /// P8.3.3: desktop header renders the device name, initials and role.

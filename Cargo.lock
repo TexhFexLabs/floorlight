@@ -1012,6 +1012,8 @@ dependencies = [
  "glam",
  "image",
  "keyring-core",
+ "objc2 0.5.3",
+ "objc2-app-kit 0.2.2",
  "pollster",
  "rfd",
  "ring",

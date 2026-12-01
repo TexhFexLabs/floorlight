@@ -19,6 +19,7 @@ pub struct NavRail<'a, T: Copy + PartialEq> {
     active: Option<T>,
     logo: Option<T>,
     status: Option<(Color32, &'a str)>,
+    head: f32,
 }
 
 impl<'a, T: Copy + PartialEq> NavRail<'a, T> {
@@ -34,7 +35,25 @@ impl<'a, T: Copy + PartialEq> NavRail<'a, T> {
             active,
             logo: None,
             status: None,
+            head: 0.0,
         }
+    }
+
+    /// Reserves `h` logical px at the top for the macOS window buttons (P8.12.2, D38): the
+    /// logo and the items move down by `h`, and the head band reads as part of the header
+    /// (no separator beside it, the header's bottom line continues across).
+    pub fn head(mut self, h: f32) -> Self {
+        self.head = h.max(0.0);
+        self
+    }
+
+    /// Where the logo tile sits in a rail at `rect` with a head band of `head` px.
+    pub fn logo_rect(rect: Rect, head: f32) -> Rect {
+        let logo_side = 34.0;
+        Rect::from_min_size(
+            pos2(rect.center().x - logo_side / 2.0, rect.min.y + head + 11.0),
+            vec2(logo_side, logo_side),
+        )
     }
 
     /// Makes the top logo tile clickable, returning `id` when clicked.
@@ -61,16 +80,20 @@ impl<'a, T: Copy + PartialEq> NavRail<'a, T> {
         let t = crate::ds::tokens(ui.ctx());
         let p = ui.painter();
         p.rect_filled(rect, 0.0, t.surface);
-        p.vline(rect.max.x - 0.5, rect.y_range(), Stroke::new(1.0, t.line));
+        let line_top = rect.min.y + self.head;
+        p.vline(
+            rect.max.x - 0.5,
+            line_top..=rect.max.y,
+            Stroke::new(1.0, t.line),
+        );
+        if self.head > 0.0 {
+            p.hline(rect.x_range(), line_top - 0.5, Stroke::new(1.0, t.line));
+        }
         let side = 40.0;
         let x = rect.center().x - side / 2.0;
         let mut clicked = None;
         // logo tile (34px inside top 56px band, matching FL Sidebar.dc.html)
-        let logo_side = 34.0;
-        let logo = Rect::from_min_size(
-            pos2(rect.center().x - logo_side / 2.0, rect.min.y + 11.0),
-            vec2(logo_side, logo_side),
-        );
+        let logo = Self::logo_rect(rect, self.head);
         if let Some(logo_id) = self.logo {
             let resp = ui
                 .interact(logo, egui::Id::unique("ds-rail-logo"), Sense::click())
@@ -142,5 +165,48 @@ impl<'a, T: Copy + PartialEq> NavRail<'a, T> {
             crate::ds::surfaces::StatusDot::paint(ui.painter(), at, 8.0, c);
         }
         clicked
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item_rects(head: f32) -> Vec<(u8, Rect)> {
+        let ctx = egui::Context::default();
+        let t = crate::ds::Tokens::fallback();
+        crate::ds::apply(&ctx, &t, egui::Visuals::dark());
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 800.0))),
+            ..Default::default()
+        };
+        let top = [NavItem {
+            id: 1u8,
+            icon: Icon::Box,
+            label: "3D",
+        }];
+        let mut rects = Vec::new();
+        let mut out = ctx.run_ui(raw, |ui| {
+            let r = Rect::from_min_size(egui::Pos2::ZERO, vec2(64.0, 800.0));
+            NavRail::new(&top, &[], None)
+                .head(head)
+                .show_with_rects(ui, r, &mut rects);
+        });
+        out.textures_delta.clear();
+        rects
+    }
+
+    /// P8.12.2 (D38): with the macOS window buttons in the head band, the logo and the
+    /// items move below it.
+    #[test]
+    fn rail_head_reserves_traffic_lights_on_macos() {
+        let rail = Rect::from_min_size(egui::Pos2::ZERO, vec2(64.0, 800.0));
+        let lights_bottom = 35.0;
+        let logo = NavRail::<u8>::logo_rect(rail, 56.0);
+        assert!(logo.min.y >= lights_bottom + 8.0, "{logo:?}");
+        assert_eq!(NavRail::<u8>::logo_rect(rail, 0.0).min.y, 11.0);
+        let plain = item_rects(0.0)[0].1;
+        let mac = item_rects(56.0)[0].1;
+        assert_eq!(mac.min.y - plain.min.y, 56.0);
     }
 }

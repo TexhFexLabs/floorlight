@@ -18,6 +18,7 @@ pub mod hub_client;
 pub mod import;
 pub mod io_thread;
 pub mod local_time;
+pub mod macos_window;
 pub mod mem;
 pub mod paths;
 pub mod restart;

@@ -69,6 +69,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P7.7.1 | Block 2 PR | Install the `.deb` from the draft release on the ZimaBoard (`sudo useradd -r floorlight`, `sudo apt install ./floorlight_*.deb`, `sudo systemctl enable --now floorlight-hub`); runs only after the release tag (block 3) | 2026-11-30 |
 | P6.5.2 | Block 1 PR | Read the guides in `docs/guide/` as a new user would; screenshots follow after the redesign | 2026-11-30 |
 | P8.9.1 | Phase 8 PR (P8.R.2) | Wall end caps: send the screenshot of the see-through corner you saw (if not yet), then check that corner in your real house with Walls Auto (Mac: `target/release/floorlight --role client --connect 192.168.1.212:7420`); is the cut closed and are the lines clean? Reference: `crates/render/tests/snapshots/corner_low_high.metal.png` | 2026-12-01 |
+| P8.12.2 | Phase 8 PR (P8.R.2) | macOS title bar: start the Mac app (`cargo run --release -p floorlight-app -- --demo`); check the traffic lights sit centred in the header row above the logo, drag the window by the empty header (not by search, bell, HA chip), double-click the empty header (zoom), enter and leave fullscreen with the green button (lights come back in place), resize the window. Screenshot: `/tmp/flshot/p8122-titlebar.png` | 2026-12-01 |
 
 ## Owner checkpoints (when you are needed)
 
@@ -305,7 +306,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.11.1 | Media pill | M |  |
 | ☑ | P8.11.2 | Quick access pill | M |  |
 | ☑ | P8.12.1 | Editor placement ghost | S |  |
-| ☐ | P8.12.2 | macOS unified title bar | M | 👤 |
+| ☑ | P8.12.2 | macOS unified title bar | M | 👤 |
 | ☐ | P8.12.3 | Pairing polish (copy, countdown, shortcut) | S |  |
 | ☐ | P8.13.1 | Hub add-on mode (Supervisor) | M |  |
 | ☐ | P8.13.2 | Ingress listener and auth | M |  |

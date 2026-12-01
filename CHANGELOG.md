@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- macOS: the title bar merges into the app. The window buttons sit at the top of the rail,
+  centred on the header row, the logo moves below them; the empty header drags the window
+  and a double-click zooms it (P8.12.2).
 - `floorlight --demo` (also `--role hub|hub+app --demo`): the built-in demo house of the
   design mockups (ground floor with five rooms, nine lamps, TV, front door, homelab server;
   an upper floor with two rooms) and a deterministic demo source in place of Home Assistant

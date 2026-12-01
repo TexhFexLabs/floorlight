@@ -379,6 +379,10 @@ struct Native {
     fatal: Option<String>,
     /// Kiosk: the mouse cursor hides at this time (3 s without movement, P6.3.2).
     cursor_hide_at: Option<Instant>,
+    /// The pointer in logical px (the macOS title-bar drag area, P8.12.2).
+    pointer: Option<egui::Pos2>,
+    /// A double-click on the drag area zooms the window (D38).
+    title_clicks: crate::macos_window::DoubleClick,
 }
 
 /// The kiosk hides the cursor after this long without mouse movement.
@@ -408,6 +412,8 @@ pub fn run(
         },
         start,
         cursor_hide_at: None,
+        pointer: None,
+        title_clicks: crate::macos_window::DoubleClick::default(),
         marks: StartupMarks::new(0),
         fatal: None,
     };
@@ -430,6 +436,70 @@ fn window_layout(size: Option<(u32, u32)>, kiosk: bool) -> (LogicalSize<f64>, bo
 }
 
 impl Native {
+    /// Puts the macOS window buttons into the rail head again and tells the shell where
+    /// they are (P8.12.2). AppKit lays them out anew on resizes, focus changes and
+    /// fullscreen changes, so this runs after each of those.
+    fn layout_title_bar(&mut self) {
+        let Some(w) = &self.host.window else {
+            return;
+        };
+        #[cfg(target_os = "macos")]
+        let lights = if self.host.opts.kiosk {
+            None
+        } else {
+            crate::macos_window::TitleBar::layout(w)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let lights = None;
+        let insets = crate::macos_window::insets(
+            cfg!(target_os = "macos"),
+            self.host.opts.kiosk,
+            w.fullscreen().is_some(),
+            lights,
+        );
+        self.shell.set_chrome_insets(insets);
+    }
+
+    /// A left press on the empty header drags the window, a double-click zooms it (D38).
+    /// `true`: the press was taken and does not reach egui.
+    fn title_bar_press(&mut self, event: &WindowEvent, now_ms: u64) -> bool {
+        match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                let scale = self.host.window.as_ref().map_or(1.0, |w| w.scale_factor());
+                let p = position.to_logical::<f32>(scale);
+                self.pointer = Some(egui::pos2(p.x, p.y));
+                false
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.pointer = None;
+                false
+            }
+            WindowEvent::MouseInput {
+                state: winit::event::ElementState::Pressed,
+                button: winit::event::MouseButton::Left,
+                ..
+            } => {
+                let (Some(p), Some(w)) = (self.pointer, &self.host.window) else {
+                    return false;
+                };
+                if !self.shell.window_drag_at(p) {
+                    return false;
+                }
+                if self.title_clicks.press(now_ms, p) {
+                    w.set_maximized(!w.is_maximized());
+                } else if let Err(e) = w.drag_window() {
+                    tracing::debug!(%e, "window drag refused");
+                }
+                true
+            }
+            WindowEvent::Resized(_) | WindowEvent::Focused(_) | WindowEvent::Occluded(_) => {
+                self.layout_title_bar();
+                false
+            }
+            _ => false,
+        }
+    }
+
     fn now_ms(&self) -> u64 {
         u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
@@ -444,6 +514,10 @@ impl Native {
             attrs = attrs
                 .with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)))
                 .with_decorations(false);
+        }
+        #[cfg(target_os = "macos")]
+        if !self.host.opts.kiosk {
+            attrs = crate::macos_window::attributes(attrs);
         }
         let window = Arc::new(
             event_loop
@@ -474,6 +548,7 @@ impl Native {
         );
         let scale = window.scale_factor();
         self.host.window = Some(window);
+        self.layout_title_bar();
         self.host.egui = Some(egui);
         self.shell.attach_gfx(
             gpu,
@@ -566,6 +641,9 @@ impl ApplicationHandler<UserEvent> for Native {
         // the screen reaches no widget (phase 6 review C1)
         let now_ms = self.now_ms();
         if input::kiosk_gate(&mut self.shell, &event, now_ms, &mut self.host) {
+            return;
+        }
+        if self.title_bar_press(&event, now_ms) {
             return;
         }
         let consumed = match (&mut self.host.egui, &self.host.window) {

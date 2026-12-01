@@ -150,6 +150,14 @@ pub enum SetPinError {
     Failed(String),
 }
 
+/// Window-system chrome drawn inside the content area (P8.12.2, D38).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ChromeInsets {
+    /// The macOS window buttons (logical px from the window's top left), when they sit in
+    /// the rail head. `None` elsewhere, in fullscreen and in the kiosk.
+    pub traffic_lights: Option<egui::Rect>,
+}
+
 /// The platform side of the shell.
 pub trait Host {
     /// Asks for one more frame (native: `Window::request_redraw`; web: one
