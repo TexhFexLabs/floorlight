@@ -191,6 +191,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tinted warn/alert cells; Settings → Hub picks the dark and light themes from cards with
   a mini preview; "Show in 3D" (list, bell, palette) frames the object's room with the
   object in the middle instead of a close-up (P8.6.6).
+- Editor shell: a context bar under the header (floor, Plan / 3D / Wall, undo and redo,
+  the wall thickness, triggers, objects, dashboards, import, touch PIN, save view, and
+  Save with an "Unsaved" pill; on a short bar the dialogs fold into a "More" popover),
+  a glass tool rail inside the stage (Select, Wall, Door, Window, Object) and a glass
+  inspector on the right that holds the wall fields (length, thickness, height, wall
+  view), the opening, object and room forms, the object library and the floor's numbers.
+  The plan grid uses the theme's hairlines and selections the accent; lengths are in
+  Geist Mono (P8.7.1).
 
 ### Added
 

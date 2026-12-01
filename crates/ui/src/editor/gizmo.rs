@@ -284,35 +284,31 @@ pub fn kind_key(kind: &floorlight_house::ObjectKind) -> String {
 }
 
 impl Editor {
-    /// The library window of the object tool.
-    pub fn show_library(&mut self, ctx: &egui::Context, i18n: &crate::I18n) {
+    /// The object tool's library (in the inspector).
+    pub fn show_library(&mut self, ui: &mut egui::Ui, i18n: &crate::I18n) {
         if self.tool != super::tools::Tool::Object {
             return;
         }
-        egui::Window::new(i18n.t("editor-library"))
-            .anchor(egui::Align2::LEFT_TOP, egui::vec2(8.0, 48.0))
-            .resizable(false)
-            .collapsible(false)
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(360.0)
-                    .show(ui, |ui| {
-                        for kind in floorlight_house::edit::library() {
-                            let label = i18n.t(&kind_key(&kind)).into_owned();
-                            let selected = self.object_kind == kind;
-                            if ui.selectable_label(selected, label).clicked() {
-                                self.object_kind = kind;
-                            }
-                        }
-                    });
-            });
+        let t = crate::ds::tokens(ui.ctx());
+        ui.label(crate::ds::text::eyebrow(&i18n.t("editor-library"), &t));
+        {
+            {
+                for kind in floorlight_house::edit::library() {
+                    let label = i18n.t(&kind_key(&kind)).into_owned();
+                    let selected = self.object_kind == kind;
+                    if ui.selectable_label(selected, label).clicked() {
+                        self.object_kind = kind;
+                    }
+                }
+            }
+        }
     }
 
     /// The properties form of the selected object (position, yaw, size at 1 cm).
     #[allow(clippy::too_many_lines)]
     pub fn show_object_form(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         i18n: &crate::I18n,
         house: &House,
         dashboards: Option<&floorlight_protocol::dash::Dashboards>,
@@ -371,12 +367,18 @@ impl Editor {
         let target_count = o.targets.len();
         let fov = o.fov;
         let mut fill_targets: Option<String> = None;
-        egui::Window::new(format!("{label} · {id}"))
-            .id(egui::Id::unique("object-form"))
-            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 48.0))
-            .resizable(false)
-            .collapsible(false)
-            .show(ctx, |ui| {
+        let t = crate::ds::tokens(ui.ctx());
+        ui.label(crate::ds::text::eyebrow(&label, &t));
+        ui.label(
+            egui::RichText::new(id.as_str())
+                .font(crate::ds::text::font(
+                    crate::ds::text::Weight::Mono,
+                    t.size.small,
+                ))
+                .color(t.faint),
+        );
+        {
+            {
                 let mut field = |ui: &mut egui::Ui, key: &str, v: &mut f32, unit: &str| {
                     ui.label(i18n.t(key));
                     let r = ui.add(
@@ -471,7 +473,8 @@ impl Editor {
                         redraw = true;
                     }
                 });
-            });
+            }
+        }
         if redraw {
             let id = id.clone();
             self.redraw_strip(id);
@@ -567,7 +570,7 @@ impl Editor {
         let Some(o) = self.selected_object(house) else {
             return;
         };
-        let accent = crate::style::tokens(painter.ctx()).warn;
+        let accent = crate::ds::tokens(painter.ctx()).accent;
         let t = self
             .object_drag
             .as_ref()

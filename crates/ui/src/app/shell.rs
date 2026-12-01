@@ -28,7 +28,6 @@ use super::state::{
 };
 use super::touch_lock::{TouchLock, Unlock};
 use super::touch_ui::TouchRequest;
-use crate::editor::floors::floor_switcher;
 use crate::editor::tools::Tool;
 use crate::editor::{Editor, EditorScope, EditorView};
 use crate::overlay::{
@@ -160,6 +159,12 @@ pub struct UiState {
     pub chrome: crate::chrome::Chrome,
     /// 3D view chrome state (title block, tool column, layers popover, bottom bar; P8.3.2).
     pub scene_chrome: crate::scene_chrome::SceneChromeState,
+    /// The editor shell's last-frame rects (P8.7.1).
+    pub editor_chrome: crate::editor::chrome::EditorChromeState,
+    /// Undo (`false`) or redo (`true`) asked for by the editor's context bar.
+    pub editor_undo: Option<bool>,
+    /// Save asked for by the editor's context bar.
+    pub editor_save: bool,
     /// Camera action requested by the 3D tool column this frame (P8.3.2).
     pub camera_action: Option<crate::scene_chrome::CameraAction>,
     /// The settings window (P6.1.1).
@@ -265,6 +270,9 @@ impl UiState {
             gallery: None,
             chrome: crate::chrome::Chrome::default(),
             scene_chrome: crate::scene_chrome::SceneChromeState::default(),
+            editor_chrome: Default::default(),
+            editor_undo: None,
+            editor_save: false,
             camera_action: None,
             objects: crate::lists::ObjectList::default(),
             dim_alpha: 0.0,
@@ -542,6 +550,12 @@ impl Shell {
     /// The editor, if it is open.
     pub fn editor(&self) -> Option<&Editor> {
         self.editor.as_ref()
+    }
+
+    /// The open editor, mutable (tests, P8.7.1).
+    #[doc(hidden)]
+    pub fn editor_mut_for_test(&mut self) -> Option<&mut Editor> {
+        self.editor.as_mut()
     }
 
     /// Marks the open editor as having unsaved edits (tests, P8.3.1).
@@ -1266,6 +1280,13 @@ impl Shell {
         for cmd in pending {
             self.apply_edit(cmd);
         }
+        if let Some(redo) = self.ui.editor_undo.take() {
+            self.editor_undo(redo);
+        }
+        if std::mem::take(&mut self.ui.editor_save) && self.editor.is_some() {
+            self.save_house();
+            self.request_redraw();
+        }
         if std::mem::take(&mut self.ui.import_request) {
             host.pick_import();
             self.request_redraw();
@@ -1954,22 +1975,31 @@ impl Shell {
                 true
             }
             Key::Char(c) if c.eq_ignore_ascii_case("z") && command => {
-                let Some(e) = &mut self.editor else {
+                if self.editor.is_none() {
                     return false;
-                };
-                let touched = if self.modifiers.shift {
-                    e.redo(&mut self.scene.house)
-                } else {
-                    e.undo(&mut self.scene.house)
-                };
-                if let Some(floors) = touched {
-                    e.clamp_floor(&self.scene.house);
-                    self.rebuild_scene(&floors);
                 }
+                self.editor_undo(self.modifiers.shift);
                 true
             }
             _ => false,
         }
+    }
+
+    /// Undoes (or with `redo`, redoes) the editor's last edit.
+    fn editor_undo(&mut self, redo: bool) {
+        let Some(e) = &mut self.editor else {
+            return;
+        };
+        let touched = if redo {
+            e.redo(&mut self.scene.house)
+        } else {
+            e.undo(&mut self.scene.house)
+        };
+        if let Some(floors) = touched {
+            e.clamp_floor(&self.scene.house);
+            self.rebuild_scene(&floors);
+        }
+        self.request_redraw();
     }
 
     /// Replaces the house with an imported one, opens it in the editor (unsaved) and shows
@@ -2986,87 +3016,6 @@ fn editor_gesture(
     (true, None)
 }
 
-/// What the editor bar asked for this frame.
-#[derive(Default)]
-struct BarClicks {
-    touch_pin: bool,
-    save_view: bool,
-    import: bool,
-    devices: bool,
-    settings: bool,
-    dashboards: bool,
-    /// Objects / Devices (P7.6.4).
-    list: bool,
-    /// Open the wall view of this wall (P7.6.2).
-    wall_view: Option<floorlight_house::WallId>,
-}
-
-/// The editor's top bar: tools, mode, the wall thickness and the last error.
-fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor, hub: bool, pin: bool) -> BarClicks {
-    let mut clicks = BarClicks::default();
-    let full = e.scope == EditorScope::Full;
-    egui::Panel::top("editor-bar").show(root, |ui| {
-        ui.horizontal(|ui| {
-            ui.strong(i18n.t("editor-title"));
-            if !full {
-                if let Some(msg) = &e.message {
-                    crate::style::error_label(ui, msg.as_str());
-                }
-                return;
-            }
-            if e.dirty {
-                ui.label(egui::RichText::new(i18n.t("editor-unsaved")).italics())
-                    .on_hover_text(i18n.t("editor-save-hint"));
-            }
-            ui.selectable_value(&mut e.tool, Tool::Select, i18n.t("editor-tool-select"));
-            ui.selectable_value(&mut e.tool, Tool::Wall, i18n.t("editor-tool-wall"));
-            ui.selectable_value(&mut e.tool, Tool::Door, i18n.t("editor-tool-door"));
-            ui.selectable_value(&mut e.tool, Tool::Window, i18n.t("editor-tool-window"));
-            ui.selectable_value(&mut e.tool, Tool::Object, i18n.t("editor-tool-object"));
-            ui.toggle_value(&mut e.floors_open, i18n.t("floors-title"));
-            ui.toggle_value(&mut e.triggers_open, i18n.t("triggers-title"));
-            clicks.list = ui.button(i18n.t("list-button")).clicked();
-            if let Some(
-                floorlight_house::edit::Hit::Wall(w) | floorlight_house::edit::Hit::Opening(w, _),
-            ) = &e.selection
-                && ui.button(i18n.t("elevation-open")).clicked()
-            {
-                clicks.wall_view = Some(w.clone());
-            }
-            clicks.touch_pin = pin && ui.button(i18n.t("editor-touch-pin")).clicked();
-            clicks.import = ui.button(i18n.t("import-button")).clicked();
-            clicks.devices = hub && ui.button(i18n.t("devices-button")).clicked();
-            clicks.settings = hub && ui.button(i18n.t("hub-settings-button")).clicked();
-            clicks.dashboards = ui.button(i18n.t("dash-setup-button")).clicked();
-            if e.view == EditorView::Preview3d && ui.button(i18n.t("views-save")).clicked() {
-                clicks.save_view = true;
-            }
-            if e.tool == Tool::Wall {
-                ui.label(i18n.t("editor-thickness"));
-                ui.add(
-                    egui::DragValue::new(&mut e.wall.thickness)
-                        .range(0.05..=1.0)
-                        .speed(0.005)
-                        .fixed_decimals(3)
-                        .suffix(" m"),
-                );
-            }
-            let view = match e.view {
-                EditorView::Plan => "editor-view-plan",
-                EditorView::Preview3d => "editor-view-3d",
-            };
-            ui.label(i18n.t(view));
-            ui.weak(i18n.t("editor-keys"));
-            if let Some(msg) = &e.message {
-                // editor messages are Fluent keys or error texts (P6.4.1)
-                let text = i18n.message(msg);
-                crate::style::error_label(ui, text);
-            }
-        });
-    });
-    clicks
-}
-
 /// Shows `text` at the top centre until `until`; returns `false` once it has expired.
 fn timed_notice(ctx: &egui::Context, id: &str, y: f32, text: &str, now: u64, until: u64) -> bool {
     if now >= until {
@@ -3691,16 +3640,36 @@ fn build_ui(
         };
         if let Some(e) = editor.as_mut() {
             let vp = root.max_rect().size();
+            // the editor shell (P8.7.1): context bar, inspector, tool rail
             // the touch editor and its PIN are native only (plan, Task 3.3.1)
-            let clicks = editor_bar(root, &ui.i18n, e, ui.hub, !cfg!(target_arch = "wasm32"));
-            ui.egui_free_rect = Some(root.available_rect_before_wrap());
-            // the editor's buttons open the settings window on their tab (P6.1.1)
-            if clicks.settings {
-                ui.settings_request = Some(crate::panels::settings::Tab::Hub);
-            }
+            let clicks = crate::editor::chrome::context_bar(
+                root,
+                &mut ui.editor_chrome,
+                &ui.i18n,
+                e,
+                house,
+                !cfg!(target_arch = "wasm32"),
+            );
+            crate::editor::chrome::inspector(
+                root,
+                &mut ui.editor_chrome,
+                &ui.i18n,
+                e,
+                house,
+                app.replica.dashboards(),
+                bp,
+            );
+            let stage = root.available_rect_before_wrap();
+            ui.egui_free_rect = Some(stage);
+            crate::editor::chrome::tool_rail(root.ctx(), &mut ui.editor_chrome, &ui.i18n, e, stage);
+            crate::editor::chrome::keys_hint(root.ctx(), &ui.i18n, stage);
             ui.import_request |= clicks.import;
-            if clicks.devices {
-                ui.settings_request = Some(crate::panels::settings::Tab::Devices);
+            if clicks.undo || clicks.redo {
+                ui.editor_undo = Some(clicks.redo);
+            }
+            ui.editor_save |= clicks.save;
+            if let Some(i) = clicks.floor {
+                ui.floor_request = Some(Some(i));
             }
             if clicks.dashboards {
                 ui.dashboard_setup_action = Some(ui.dashboard_setup.open(app.replica.dashboards()));
@@ -3710,9 +3679,6 @@ fn build_ui(
             }
             if clicks.list {
                 ui.objects.open = !ui.objects.open;
-            }
-            if let Some(w) = clicks.wall_view.clone() {
-                e.open_wall_view(house, w);
             }
             if clicks.save_view {
                 ui.view_save = Some((String::new(), false));
@@ -3740,25 +3706,11 @@ fn build_ui(
                 }
             }
             e.show_room_prompt(root.ctx(), &ui.i18n);
-            e.show_room_form(root.ctx(), &ui.i18n, house);
             e.show_station_form(root.ctx(), &ui.i18n, app.entities());
-            e.show_opening_form(root.ctx(), &ui.i18n, house);
             e.show_floors(root.ctx(), &ui.i18n, house);
             e.show_wall_view(root.ctx(), &ui.i18n, house);
             e.show_triggers(root.ctx(), &ui.i18n, house, app.entities().map(|(_, l)| l));
-            e.show_library(root.ctx(), &ui.i18n);
-            e.show_object_form(root.ctx(), &ui.i18n, house, app.replica.dashboards());
             e.show_picker(root.ctx(), &ui.i18n, app.entities(), app.entities_refused());
-            if let Some(Some(i)) = floor_switcher(
-                root.ctx(),
-                &mut ui.chrome,
-                &ui.i18n,
-                house,
-                Some(e.floor),
-                false,
-            ) {
-                ui.floor_request = Some(Some(i));
-            }
             if e.view == EditorView::Plan {
                 e.draw_plan(root, house, Vec2::new(vp.x, vp.y), background);
             }

@@ -54,8 +54,8 @@ impl super::Editor {
         });
     }
 
-    /// Draws the room form; changes are queued in `pending`.
-    pub fn show_room_form(&mut self, ctx: &egui::Context, i18n: &I18n, house: &House) {
+    /// Draws the room form (in the inspector); changes are queued in `pending`.
+    pub fn show_room_form(&mut self, ui: &mut egui::Ui, i18n: &I18n, house: &House) {
         let Some(form) = &mut self.room_form else {
             return;
         };
@@ -74,11 +74,13 @@ impl super::Editor {
         let mut choose = None;
         let mut occupancy: Option<bool> = None;
         let mut clear = None;
-        egui::Window::new(i18n.t("editor-room-form-title"))
-            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 48.0))
-            .resizable(false)
-            .collapsible(false)
-            .show(ctx, |ui| {
+        let t = crate::ds::tokens(ui.ctx());
+        ui.label(crate::ds::text::eyebrow(
+            &i18n.t("editor-room-form-title"),
+            &t,
+        ));
+        {
+            {
                 egui::Grid::new("room-form").num_columns(3).show(ui, |ui| {
                     ui.label(i18n.t("editor-room-name"));
                     let r = ui.text_edit_singleline(&mut form.name);
@@ -136,7 +138,8 @@ impl super::Editor {
                     }
                     close = ui.button(i18n.t("editor-ok")).clicked();
                 });
-            });
+            }
+        }
         if rename && form.name.trim() != room.name {
             self.pending.push(EditCommand::RenameRoom {
                 floor: form.floor.clone(),

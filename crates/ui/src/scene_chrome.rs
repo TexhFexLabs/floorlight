@@ -87,7 +87,7 @@ pub struct SceneChromeOut {
 }
 
 /// Short label for a floor in the bottom segmented bar ("EG", "OG", or short name).
-fn short_floor_label(f: &floorlight_house::Floor) -> String {
+pub fn short_floor_label(f: &floorlight_house::Floor) -> String {
     let id = f.id.as_str().trim();
     if !id.is_empty() && id.len() <= 4 {
         id.to_uppercase()

@@ -16,6 +16,7 @@ pub enum Icon {
     Blinds,
     BoxSelect,
     Box,
+    BrickWall,
     ChevronDown,
     ChevronLeft,
     ChevronRight,
@@ -31,6 +32,7 @@ pub enum Icon {
     DoorOpen,
     Download,
     Droplets,
+    Ellipsis,
     EyeOff,
     Eye,
     Fan,
@@ -93,7 +95,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 84] = [
+    pub const ALL: [Self; 86] = [
         Self::Activity,
         Self::AppWindow,
         Self::ArrowDown,
@@ -104,6 +106,7 @@ impl Icon {
         Self::Blinds,
         Self::BoxSelect,
         Self::Box,
+        Self::BrickWall,
         Self::ChevronDown,
         Self::ChevronLeft,
         Self::ChevronRight,
@@ -119,6 +122,7 @@ impl Icon {
         Self::DoorOpen,
         Self::Download,
         Self::Droplets,
+        Self::Ellipsis,
         Self::EyeOff,
         Self::Eye,
         Self::Fan,
@@ -193,6 +197,7 @@ impl Icon {
             Self::Blinds => "blinds",
             Self::BoxSelect => "box-select",
             Self::Box => "box",
+            Self::BrickWall => "brick-wall",
             Self::ChevronDown => "chevron-down",
             Self::ChevronLeft => "chevron-left",
             Self::ChevronRight => "chevron-right",
@@ -208,6 +213,7 @@ impl Icon {
             Self::DoorOpen => "door-open",
             Self::Download => "download",
             Self::Droplets => "droplets",
+            Self::Ellipsis => "ellipsis",
             Self::EyeOff => "eye-off",
             Self::Eye => "eye",
             Self::Fan => "fan",
@@ -283,6 +289,7 @@ impl Icon {
             Self::Blinds => BLINDS,
             Self::BoxSelect => BOX_SELECT,
             Self::Box => BOX,
+            Self::BrickWall => BRICK_WALL,
             Self::ChevronDown => CHEVRON_DOWN,
             Self::ChevronLeft => CHEVRON_LEFT,
             Self::ChevronRight => CHEVRON_RIGHT,
@@ -298,6 +305,7 @@ impl Icon {
             Self::DoorOpen => DOOR_OPEN,
             Self::Download => DOWNLOAD,
             Self::Droplets => DROPLETS,
+            Self::Ellipsis => ELLIPSIS,
             Self::EyeOff => EYE_OFF,
             Self::Eye => EYE,
             Self::Fan => FAN,
@@ -535,6 +543,41 @@ const BOX: &[IconPath] = &[
     },
 ];
 
+const BRICK_WALL: &[IconPath] = &[
+    IconPath {
+        closed: true,
+        pts: &[[5.0, 3.0], [19.0, 3.0], [19.765, 3.152], [20.414, 3.586], [20.848, 4.235], [21.0, 5.0], [21.0, 19.0], [20.848, 19.765], [20.414, 20.414], [19.765, 20.848], [19.0, 21.0], [5.0, 21.0], [4.235, 20.848], [3.586, 20.414], [3.152, 19.765], [3.0, 19.0], [3.0, 5.0], [3.152, 4.235], [3.586, 3.586], [4.235, 3.152]],
+    },
+    IconPath {
+        closed: false,
+        pts: &[[12.0, 9.0], [12.0, 15.0]],
+    },
+    IconPath {
+        closed: false,
+        pts: &[[16.0, 15.0], [16.0, 21.0]],
+    },
+    IconPath {
+        closed: false,
+        pts: &[[16.0, 3.0], [16.0, 9.0]],
+    },
+    IconPath {
+        closed: false,
+        pts: &[[3.0, 15.0], [21.0, 15.0]],
+    },
+    IconPath {
+        closed: false,
+        pts: &[[3.0, 9.0], [21.0, 9.0]],
+    },
+    IconPath {
+        closed: false,
+        pts: &[[8.0, 15.0], [8.0, 21.0]],
+    },
+    IconPath {
+        closed: false,
+        pts: &[[8.0, 3.0], [8.0, 9.0]],
+    },
+];
+
 const CHEVRON_DOWN: &[IconPath] = &[
     IconPath {
         closed: false,
@@ -757,6 +800,21 @@ const DROPLETS: &[IconPath] = &[
     IconPath {
         closed: false,
         pts: &[[12.56, 6.6], [13.439, 4.874], [14.0, 3.02], [14.233, 3.951], [14.555, 4.865], [14.958, 5.753], [15.438, 6.608], [15.987, 7.419], [16.602, 8.181], [17.274, 8.884], [18.0, 9.52], [18.703, 10.134], [19.313, 10.773], [19.828, 11.436], [20.25, 12.12], [20.578, 12.823], [20.813, 13.542], [20.953, 14.275], [21.0, 15.02], [20.813, 16.652], [20.25, 18.196], [19.342, 19.565], [18.139, 20.684], [16.708, 21.49], [15.128, 21.94], [13.487, 22.008], [11.875, 21.691], [10.381, 21.005], [9.09, 19.99]],
+    },
+];
+
+const ELLIPSIS: &[IconPath] = &[
+    IconPath {
+        closed: true,
+        pts: &[[13.0, 12.0], [12.809, 12.588], [12.309, 12.951], [11.691, 12.951], [11.191, 12.588], [11.0, 12.0], [11.191, 11.412], [11.691, 11.049], [12.309, 11.049], [12.809, 11.412]],
+    },
+    IconPath {
+        closed: true,
+        pts: &[[20.0, 12.0], [19.809, 12.588], [19.309, 12.951], [18.691, 12.951], [18.191, 12.588], [18.0, 12.0], [18.191, 11.412], [18.691, 11.049], [19.309, 11.049], [19.809, 11.412]],
+    },
+    IconPath {
+        closed: true,
+        pts: &[[6.0, 12.0], [5.809, 12.588], [5.309, 12.951], [4.691, 12.951], [4.191, 12.588], [4.0, 12.0], [4.191, 11.412], [4.691, 11.049], [5.309, 11.049], [5.809, 11.412]],
     },
 ];
 

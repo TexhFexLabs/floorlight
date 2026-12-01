@@ -1,5 +1,6 @@
 //! The house editor (P2.2): plan view, selection, undoable edits.
 
+pub mod chrome;
 pub mod elevation;
 pub mod floors;
 pub use floors::{RoofChoice, roof_of_choice, top_floor};
@@ -287,9 +288,9 @@ impl Editor {
         })
     }
 
-    /// The properties form of the selected opening; changes queue a `SetOpening` when a
-    /// field is released.
-    pub fn show_opening_form(&mut self, ctx: &egui::Context, i18n: &crate::I18n, house: &House) {
+    /// The properties form of the selected opening (in the inspector); changes queue a
+    /// `SetOpening` when a field is released.
+    pub fn show_opening_form(&mut self, ui: &mut egui::Ui, i18n: &crate::I18n, house: &House) {
         use floorlight_house::edit::OpeningPatch;
         use floorlight_house::{Entity, Hinge, Swing};
         let Some(Hit::Opening(w, o)) = &self.selection else {
@@ -319,18 +320,20 @@ impl Editor {
         let floor = f.id.clone();
         let (wall, form) = self.opening_form.as_mut().expect("set above");
         let mut commit = false;
-        let mut delete = false;
+        let delete;
         let mut choose_contact = false;
         let mut contact = form
             .contact
             .as_ref()
             .map(|e| e.0.to_string())
             .unwrap_or_default();
-        egui::Window::new(i18n.t("editor-opening-title"))
-            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 48.0))
-            .resizable(false)
-            .collapsible(false)
-            .show(ctx, |ui| {
+        let t = crate::ds::tokens(ui.ctx());
+        ui.label(crate::ds::text::eyebrow(
+            &i18n.t("editor-opening-title"),
+            &t,
+        ));
+        {
+            {
                 let field = |ui: &mut egui::Ui, label: &str, v: &mut f32| {
                     ui.label(label);
                     let r = ui.add(
@@ -390,7 +393,8 @@ impl Editor {
                         ui.end_row();
                     });
                 delete = ui.button(i18n.t("editor-delete")).clicked();
-            });
+            }
+        }
         let contact = contact.trim();
         form.contact = (!contact.is_empty()).then(|| Entity(contact.into()));
         if choose_contact {
@@ -575,8 +579,8 @@ impl Editor {
         let px = |m: f32| m / self.plan.m_per_px;
         let [r, g, b, _] = background;
         let gap = egui::Color32::from(egui::Rgba::from_rgb(r, g, b));
-        let tk = crate::style::tokens(painter.ctx());
-        let line = egui::Stroke::new(1.5, crate::style::mix(tk.text, tk.info, 0.35));
+        let tk = crate::ds::tokens(painter.ctx());
+        let line = egui::Stroke::new(1.5, tk.dim);
         let mut symbols = Vec::new();
         symbols::opening_symbols(f, &mut symbols);
         for s in &symbols {
@@ -622,7 +626,7 @@ impl Editor {
     /// last error. `background` is the scene's clear colour (linear RGBA); openings are cut
     /// out of the walls with it.
     pub fn draw_plan(&self, ui: &egui::Ui, house: &House, viewport: Vec2, background: [f32; 4]) {
-        let tk = crate::style::tokens(ui.ctx());
+        let tk = crate::ds::tokens(ui.ctx());
         let painter = ui.ctx().layer_painter(egui::LayerId::background());
         let to_pos = |p: Vec2| {
             let s = self.plan.floor_to_screen(p, viewport);
@@ -636,8 +640,9 @@ impl Editor {
             let max = self
                 .plan
                 .screen_to_floor(Vec2::new(viewport.x, 0.0), viewport);
-            let thin = egui::Stroke::new(1.0, tk.info.gamma_multiply(0.1));
-            let thick = egui::Stroke::new(1.0, tk.info.gamma_multiply(0.24));
+            // the design's plan grid: hairlines in `line`, every metre in `line2` (§5.6)
+            let thin = egui::Stroke::new(1.0, tk.line);
+            let thick = egui::Stroke::new(1.0, tk.line2);
             let lines = |lo: f32, hi: f32| {
                 let first = (lo / self.grid_m).floor() as i64;
                 let last = (hi / self.grid_m).ceil() as i64;
@@ -664,7 +669,7 @@ impl Editor {
         let Some(f) = house.floors.get(self.floor) else {
             return;
         };
-        let accent = tk.warn;
+        let accent = tk.accent;
         self.draw_openings(&painter, f, viewport, background);
         for g in &self.gaps {
             if let Some(&p) = f.nodes.get(g) {
@@ -678,11 +683,7 @@ impl Editor {
         for (id, &p) in &f.nodes {
             let selected = self.selection == Some(Hit::Node(id.clone()));
             let r = if selected { 6.0 } else { 3.0 };
-            let c = if selected {
-                accent
-            } else {
-                crate::style::mix(tk.text, tk.info, 0.35)
-            };
+            let c = if selected { accent } else { tk.dim };
             painter.circle_filled(to_pos(Vec2::from(p)), r, c);
         }
         // the wall being drawn, the live segment and its length
@@ -706,7 +707,7 @@ impl Editor {
                     mid + egui::vec2(8.0, -8.0),
                     egui::Align2::LEFT_BOTTOM,
                     label,
-                    egui::FontId::proportional(14.0),
+                    crate::ds::text::font(crate::ds::text::Weight::Mono, 12.0),
                     tk.text,
                 );
             } else {
