@@ -24,9 +24,18 @@ pub fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
         .map(|(_, v)| v)
 }
 
-/// `?gallery` or `?gallery=1`: the component gallery (P8.1.9).
+/// `?gallery` or `?gallery=1`: the component gallery (P8.1.9); `?gallery=objects` opens
+/// it on its Objects page (P8.10.2).
 pub fn gallery_flag(query: &str) -> bool {
-    matches!(query_param(query, "gallery"), Some("" | "1" | "true"))
+    matches!(
+        query_param(query, "gallery"),
+        Some("" | "1" | "true" | "objects")
+    )
+}
+
+/// `?gallery=objects` (P8.10.2).
+pub fn gallery_objects_flag(query: &str) -> bool {
+    query_param(query, "gallery") == Some("objects")
 }
 
 /// `?stats` or `?stats=1`: the frame-time overlay for device tests (P3.3.4).
@@ -105,6 +114,8 @@ mod tests {
         assert!(!stats_flag(""));
         assert!(gallery_flag("?gallery=1") && gallery_flag("?a=b&gallery"));
         assert!(!gallery_flag("?gallery=0"));
+        assert!(gallery_flag("?gallery=objects") && gallery_objects_flag("?gallery=objects"));
+        assert!(!gallery_objects_flag("?gallery=1"));
     }
 
     #[test]

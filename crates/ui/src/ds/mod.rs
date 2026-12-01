@@ -11,6 +11,7 @@ pub mod icons_gen;
 pub mod layout;
 pub mod motion;
 pub mod nav;
+pub mod object_view;
 pub mod surfaces;
 pub mod text;
 pub mod tokens;

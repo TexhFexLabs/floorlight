@@ -87,6 +87,8 @@ pub struct Args {
     pub demo: bool,
     /// `--gallery` (P8.1.9): the component gallery (runs on the demo).
     pub gallery: bool,
+    /// `--gallery-objects` (P8.10.2): the gallery, opened on its Objects page.
+    pub gallery_objects: bool,
 }
 
 /// Applies the startup role and hub stored in the settings (P6.1.1, decision D3) unless
@@ -174,7 +176,7 @@ pub fn validate_ha_url(url: &str) -> Result<(), String> {
 
 pub const USAGE: &str = "usage: floorlight [--house <file.ron>] [--ha-url <ws(s)://host:port/api/websocket>] \
 [--role standalone|hub|hub+app|client] [--port <n>] [--connect <host[:port]>] [--bench idle|idle-live|orbit|orbit-lit|toggle|startup|ui-anim] [--quality low|medium|high|auto] [--remote] [--size <W>x<H>] [--ca-file <ca.pem>] \
-[--touch-editor] [--import <file.sh3>] [--kiosk] [--demo] [--gallery]
+[--touch-editor] [--import <file.sh3>] [--kiosk] [--demo] [--gallery] [--gallery-objects]
        floorlight hub pair --role viewer|controller|admin [--port <n>]
        floorlight import <file.ron|file.sh3|bundle.floorlight> [--with-secrets]
        floorlight pair --connect <host[:port]> --code <123456> [--name <device>] [--fingerprint <AB12 CD34 …>]";
@@ -309,6 +311,11 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--demo" => args.demo = true,
             "--gallery" => {
                 args.gallery = true;
+                args.demo = true;
+            }
+            "--gallery-objects" => {
+                args.gallery = true;
+                args.gallery_objects = true;
                 args.demo = true;
             }
             "-h" | "--help" => return Err(USAGE.to_string()),
@@ -673,5 +680,14 @@ mod tests {
         assert!(parse(&["--port", "0"]).is_err());
         assert!(parse(&["--port", "70000"]).is_err());
         assert!(parse(&["--ha-url", "http://ha"]).is_err());
+    }
+
+    /// P8.10.2: `--gallery-objects` opens the gallery on its Objects page.
+    #[test]
+    fn gallery_objects_flag() {
+        let a = parse_args(["--gallery-objects".to_string()].into_iter()).unwrap();
+        assert!(a.gallery && a.gallery_objects && a.demo);
+        let a = parse_args(["--gallery".to_string()].into_iter()).unwrap();
+        assert!(a.gallery && !a.gallery_objects);
     }
 }

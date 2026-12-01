@@ -255,7 +255,11 @@ fn run(start: Instant) -> Result<(), String> {
             ui.kiosk = args.kiosk;
             ui.start_in_editor = args.import.is_some();
             if args.gallery {
-                ui.gallery = Some(floorlight_ui::ds::gallery::Gallery::default());
+                let mut g = floorlight_ui::ds::gallery::Gallery::default();
+                if args.gallery_objects {
+                    g.set_page(floorlight_ui::ds::gallery::GalleryPage::Objects);
+                }
+                ui.gallery = Some(g);
             }
             ui
         },

@@ -143,6 +143,16 @@ fn boxed(min: [f32; 3], max: [f32; 3], shape: Shape, role: PartRole) -> Part {
     }
 }
 
+/// A preset part in object unit space (its kit shape and turn, P8.10.2).
+fn preset_part(b: &crate::presets::PresetBox) -> Part {
+    Part {
+        local: b.local(),
+        shape: b.shape,
+        role: b.role,
+        space: PartSpace::Unit,
+    }
+}
+
 /// One emitter box per segment of an LED strip polyline (floor coordinates): as long as
 /// the segment, `size.0` wide and `size.2` high, its base at `pos.2`.
 fn strip_segments(o: &Object, out: &mut Vec<Part>) {
@@ -206,13 +216,16 @@ pub fn object_parts(o: &Object, out: &mut Vec<Part>) {
             }
         },
         ObjectKind::Preset(id) => match crate::presets::preset(id) {
-            Some(p) => out.extend(p.parts.iter().map(|b| boxed(b.min, b.max, Cube, b.role))),
+            Some(p) => out.extend(p.parts.iter().map(preset_part)),
             // an unknown preset (from a newer build) is drawn as one box
             None => out.push(boxed([-0.5, -0.5, 0.0], [0.5, 0.5, 1.0], Cube, Body)),
         },
         ObjectKind::Server => {
             let p = crate::presets::preset("server").expect("built-in preset");
-            out.extend(p.parts.iter().map(|b| boxed(b.min, b.max, Cube, Body)));
+            out.extend(p.parts.iter().map(|b| Part {
+                role: Body,
+                ..preset_part(b)
+            }));
         }
         _ => out.push(boxed([-0.5, -0.5, 0.0], [0.5, 0.5, 1.0], Cube, Body)),
     }

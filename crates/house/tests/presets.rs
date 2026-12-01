@@ -335,3 +335,75 @@ fn overlay_visibility_is_edited() {
     s.undo(&mut h);
     assert!(sofa(&h).is_some());
 }
+
+/// P8.10.2: the object drafts cover every catalogue group with ids `draft_*`.
+#[test]
+fn drafts_cover_every_group() {
+    use floorlight_house::presets::{Group, drafts};
+    let d: Vec<_> = drafts().collect();
+    assert!(d.len() >= 16, "{}", d.len());
+    for g in Group::CATALOGUE {
+        assert!(d.iter().any(|p| p.group == *g), "{g:?}");
+    }
+    assert!(d.iter().all(|p| p.id.starts_with("draft_")));
+    let mut ids: Vec<_> = PRESETS.iter().map(|p| p.id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), PRESETS.len(), "unique ids");
+}
+
+/// P8.10.2: every kit shape a preset uses is in the atlas list, once.
+#[test]
+fn kit_shapes_cover_every_preset_part() {
+    use floorlight_house::presets::kit_shapes;
+    let kit = kit_shapes();
+    for (i, a) in kit.iter().enumerate() {
+        assert!(!kit[..i].contains(a), "listed once: {a:?}");
+    }
+    for p in PRESETS {
+        let mut out = Vec::new();
+        object_parts(&obj(ObjectKind::Preset(p.id.into())), &mut out);
+        for part in out {
+            if let Shape::Kit(def) = part.shape {
+                assert!(kit.contains(&def), "{} uses an unlisted shape", p.id);
+            }
+        }
+    }
+}
+
+/// P8.10.2: a turned part still fills exactly its box, and every draft fits u16 indices.
+#[test]
+fn turned_parts_stay_in_their_box() {
+    use floorlight_house::shapes::{Lod, MeshData, build};
+    for p in PRESETS {
+        let mut out = Vec::new();
+        object_parts(&obj(ObjectKind::Preset(p.id.into())), &mut out);
+        assert_eq!(out.len(), p.parts.len());
+        let mut verts = 0usize;
+        for (part, b) in out.iter().zip(p.parts) {
+            let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+            for c in 0..8 {
+                let u = Vec3::new(
+                    if c & 1 == 0 { -0.5 } else { 0.5 },
+                    if c & 2 == 0 { -0.5 } else { 0.5 },
+                    if c & 4 == 0 { -0.5 } else { 0.5 },
+                );
+                let w = part.local.transform_point3(u);
+                lo = lo.min(w);
+                hi = hi.max(w);
+            }
+            assert!(
+                (lo - Vec3::from(b.min)).abs().max_element() < 1e-5
+                    && (hi - Vec3::from(b.max)).abs().max_element() < 1e-5,
+                "{}: {lo} {hi} vs {b:?}",
+                p.id
+            );
+            if let Shape::Kit(def) = part.shape {
+                let mut m = MeshData::default();
+                build(def, Lod::High, &mut m);
+                verts += m.vertices.len();
+            }
+        }
+        assert!(verts < u16::MAX as usize, "{}", p.id);
+    }
+}

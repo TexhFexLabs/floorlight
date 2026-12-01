@@ -279,6 +279,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shape `Shape::Kit`, and one vertex/index buffer for every part shape. Objects draw one
   instanced call per shape group, binding the vertex buffer at the shape's offset (WebGL2
   has no base vertex). The existing look is unchanged (P8.10.1).
+- Object drafts: 30 `draft_*` presets across the eight catalogue groups (living, sleeping,
+  kitchen, bath, work, lamps, audio, sensors) built from the shape kit; preset parts can
+  use a kit shape and be turned so a profile faces the side or the front, and every preset
+  has a library group. The gallery gains an Objects page (`--gallery-objects`,
+  `?gallery=objects`) that shows the drafts of one group as turnable flat-shaded views;
+  one render snapshot per group (P8.10.2).
 
 ### Added
 

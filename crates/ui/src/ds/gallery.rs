@@ -76,6 +76,19 @@ pub fn builtin_palettes() -> Vec<ThemePalette> {
         .collect()
 }
 
+/// The gallery's two pages (P8.10.2).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GalleryPage {
+    Components,
+    /// The object drafts, one group at a time, each turnable.
+    Objects,
+}
+
+/// A draft's display name: its id without the `draft_` prefix, with spaces.
+fn draft_name(id: &str) -> String {
+    id.trim_start_matches("draft_").replace('_', " ")
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Frame {
     Desktop,
@@ -106,6 +119,15 @@ pub struct Gallery {
     side: u8,
     frame: Frame,
     chart_rev: u64,
+    view: GalleryPage,
+    object_group: usize,
+    /// The shared turn of every object view (drag on any of them).
+    object_yaw: f32,
+    object_pitch: f32,
+    object_meshes: Vec<(
+        &'static floorlight_house::presets::Preset,
+        super::object_view::PresetMesh,
+    )>,
 }
 
 impl Default for Gallery {
@@ -132,11 +154,21 @@ impl Default for Gallery {
             side: 0,
             frame: Frame::Desktop,
             chart_rev: 1,
+            view: GalleryPage::Components,
+            object_group: 0,
+            object_yaw: -0.6,
+            object_pitch: 0.5,
+            object_meshes: Vec::new(),
         }
     }
 }
 
 impl Gallery {
+    /// The page shown (P8.10.2: `--gallery-objects`, `?gallery=objects`).
+    pub fn set_page(&mut self, page: GalleryPage) {
+        self.view = page;
+    }
+
     /// The theme in use (its index into the six built-ins).
     pub fn set_theme(&mut self, i: usize) {
         self.theme = i.min(self.palettes.len().saturating_sub(1));
@@ -163,6 +195,10 @@ impl Gallery {
                     ui.spacing_mut().item_spacing = vec2(t.space[2], t.space[2]);
                     self.controls(ui);
                     ui.add_space(t.space[5]);
+                    if self.view == GalleryPage::Objects {
+                        self.objects(ui);
+                        return;
+                    }
                     self.inputs(ui);
                     ui.add_space(t.space[5]);
                     self.surfaces(ui);
@@ -191,13 +227,20 @@ impl Gallery {
             motion_index(self.motion),
             usize::from(self.density == Density::Touch),
         );
+        let mut page = usize::from(self.view == GalleryPage::Objects);
         let changed = SegmentedBar::new("gallery-controls")
+            .group("Page", &mut page, &["Components", "Objects"])
             .group("Theme", &mut b0, &names)
             .group("Motion", &mut b1, &["Subtle", "Expressive", "Reduced"])
             .group("Density", &mut b2, &["Mouse", "Touch"])
             .show(ui)
             .changed();
         if changed {
+            self.view = if page == 1 {
+                GalleryPage::Objects
+            } else {
+                GalleryPage::Components
+            };
             self.theme = b0;
             self.motion = [
                 MotionMode::Subtle,
@@ -600,6 +643,95 @@ impl Gallery {
         });
     }
 
+    /// The object drafts of one group, each in a card that turns on drag (P8.10.2).
+    fn objects(&mut self, ui: &mut Ui) {
+        use super::object_view::{PresetMesh, ViewColors, paint};
+        use floorlight_house::presets::{Group, drafts};
+        let t = super::tokens(ui.ctx());
+        Self::heading(ui, "Objects · drafts", "Object drafts");
+        let names: Vec<String> = Group::CATALOGUE
+            .iter()
+            .map(|g| {
+                let k = g.key();
+                k[..1].to_uppercase() + &k[1..]
+            })
+            .collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut group = self.object_group.min(names.len() - 1);
+        SegmentedBar::new("gallery-objects")
+            .group("Group", &mut group, &names)
+            .show(ui);
+        self.object_group = group;
+        ui.label(text::small(
+            "Drag a view to turn every object. The real look (light, edges, Ultra) is in the demo house.",
+            &t,
+        ));
+        if self.object_meshes.is_empty() {
+            self.object_meshes = drafts().map(|p| (p, PresetMesh::build(p))).collect();
+        }
+        let palette = &self.palettes[self.theme];
+        let colors = ViewColors {
+            body: super::color::from_linear(palette.block),
+            glow: super::color::from_linear(palette.glow),
+            shade: t.bg,
+        };
+        let want = Group::CATALOGUE[group];
+        let shown: Vec<usize> = (0..self.object_meshes.len())
+            .filter(|&i| self.object_meshes[i].0.group == want)
+            .collect();
+        let (n, w) = super::layout::columns(ui.available_width(), 220.0, t.space[2]);
+        let h = (w * 0.8).round();
+        let mut drag = egui::Vec2::ZERO;
+        for row in shown.chunks(n) {
+            ui.horizontal(|ui| {
+                for &i in row {
+                    let (p, mesh) = &self.object_meshes[i];
+                    let (rect, resp) = ui.allocate_exact_size(vec2(w, h), egui::Sense::drag());
+                    drag += resp.drag_delta();
+                    if !ui.is_rect_visible(rect) {
+                        continue;
+                    }
+                    let painter = ui.painter_at(rect);
+                    painter.rect_filled(rect, t.radius.section, t.card);
+                    painter.rect_stroke(
+                        rect,
+                        t.radius.section,
+                        egui::Stroke::new(1.0, t.line),
+                        egui::StrokeKind::Inside,
+                    );
+                    let stage = rect.shrink(t.space[3]).with_max_y(rect.max.y - 46.0);
+                    paint(
+                        &painter,
+                        stage,
+                        mesh,
+                        self.object_yaw,
+                        self.object_pitch,
+                        colors,
+                    );
+                    let (sw, sd, sh) = p.default_size;
+                    painter.text(
+                        pos2(rect.min.x + t.space[3], rect.max.y - 42.0),
+                        egui::Align2::LEFT_TOP,
+                        draft_name(p.id),
+                        egui::FontId::proportional(t.size.body),
+                        t.text,
+                    );
+                    painter.text(
+                        pos2(rect.min.x + t.space[3], rect.max.y - 22.0),
+                        egui::Align2::LEFT_TOP,
+                        format!("{sw:.2} × {sd:.2} × {sh:.2} m"),
+                        egui::FontId::monospace(t.size.small),
+                        t.dim,
+                    );
+                }
+            });
+        }
+        if drag != egui::Vec2::ZERO {
+            self.object_yaw += drag.x * 0.01;
+            self.object_pitch = (self.object_pitch + drag.y * 0.01).clamp(0.05, 1.45);
+        }
+    }
+
     fn icons(&mut self, ui: &mut Ui) {
         let t = super::tokens(ui.ctx());
         Self::heading(ui, "Icons", "The vector set");
@@ -656,5 +788,49 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn texts(shapes: &[egui::Shape], out: &mut Vec<String>) {
+        for s in shapes {
+            match s {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+                egui::Shape::Vec(v) => texts(v, out),
+                _ => {}
+            }
+        }
+    }
+
+    /// P8.10.2: the Objects tab shows every draft, one group at a time.
+    #[test]
+    fn gallery_objects_tab_lists_every_draft() {
+        use floorlight_house::presets::{Group, drafts};
+        let ctx = egui::Context::default();
+        crate::ds::apply(&ctx, &Tokens::fallback(), egui::Visuals::dark());
+        let mut g = Gallery {
+            view: GalleryPage::Objects,
+            ..Default::default()
+        };
+        let mut seen = Vec::new();
+        for (gi, group) in Group::CATALOGUE.iter().enumerate() {
+            g.object_group = gi;
+            let mut painted = Vec::new();
+            for _ in 0..2 {
+                let raw = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1440.0, 4000.0))),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(raw, |ui| g.show(ui));
+                out.textures_delta.clear();
+                painted.clear();
+                let shapes: Vec<_> = out.shapes.into_iter().map(|c| c.shape).collect();
+                texts(&shapes, &mut painted);
+            }
+            for d in drafts().filter(|d| d.group == *group) {
+                let name = draft_name(d.id);
+                assert!(painted.contains(&name), "{name} in {group:?}");
+                seen.push(d.id);
+            }
+        }
+        assert_eq!(seen.len(), drafts().count());
     }
 }

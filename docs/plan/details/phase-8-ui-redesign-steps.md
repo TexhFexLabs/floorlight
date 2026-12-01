@@ -486,6 +486,7 @@ Design [§11](../../design/README.md), ADRs 0044–0048, ADR 0031 addendum 21; d
 ### Task 8.10.2 Object drafts and gallery tab (P8.10.2)
 - **Files:** `house/src/presets.rs` (draft ids `draft_*`, removed again in 8.10.4), `ui/src/ds/gallery.rs` (tab "Objects", one offscreen orbit per draft through the existing offscreen renderer)
 - **Tests:** `gallery_objects_tab_lists_every_draft`; a snapshot per group.
+- **Done (2026-12-01), deviations:** 30 drafts (2–5 per group). `PresetBox` gains `shape` and `turn` (`Up`, `AlongX`, `AlongY`; each maps the unit cube onto itself, so the pick box still bounds the part) and `Preset` a `group`; `kit_shapes()` now collects the kit shapes from the presets. The gallery's Objects page paints each draft as flat-shaded egui triangles from the same kit meshes (`ds::object_view`) instead of one offscreen orbit per draft: the offscreen renderer reads back synchronously and is test-only, so it cannot run in the browser. The real look is judged in the demo house at preview 5b. `--gallery-objects` / `?gallery=objects` open that page. Snapshots `drafts_<group>` (Metal; lavapipe with the other pending ones).
 
 ### Task 8.10.3 👁 Preview 5b: object drafts (P8.10.3)
 - Mac High + Ultra, the web gallery, and the demo house furnished with drafts. Ask, with the question tool: one draft per group, detail level, edge lines.

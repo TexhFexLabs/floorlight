@@ -1372,7 +1372,7 @@ impl Renderer {
             scene_pipelines(gpu, &layout, color_format, msaa);
         let glow = GlowPass::new(gpu, &layout, color_format, msaa);
         let grid = crate::grid::GridPass::new(gpu, &bgl, color_format, msaa, &palette);
-        let atlas = crate::atlas::Atlas::new(gpu, floorlight_house::presets::kit_shapes());
+        let atlas = crate::atlas::Atlas::new(gpu, &floorlight_house::presets::kit_shapes());
         let blit = Blit::new(gpu, color_format);
         let max_dim = gpu.device.limits().max_texture_dimension_2d;
         let quality = crate::quality::QualitySettings {

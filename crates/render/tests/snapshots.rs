@@ -976,3 +976,60 @@ fn ultra_demo() {
     );
     check("ultra_demo", &gpu, &ultra);
 }
+
+/// P8.10.2: the object drafts of each catalogue group in a row, drawn through the mesh
+/// atlas (no walls, so nothing hides them).
+#[test]
+fn object_drafts_per_group() {
+    use floorlight_house::presets::{Group, drafts};
+    let path = format!(
+        "{}/../../examples/houses/minimal.ron",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let base = from_ron_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let template = base.floors[0].objects[1].clone();
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    for group in Group::CATALOGUE {
+        let mut house = base.clone();
+        let f = &mut house.floors[0];
+        f.walls.clear();
+        f.objects.clear();
+        let mut x = 0.0;
+        for p in drafts().filter(|p| p.group == *group) {
+            let (w, d, h) = p.default_size;
+            let mut o = template.clone();
+            o.id = p.id.into();
+            o.kind = floorlight_house::ObjectKind::Preset(p.id.into());
+            o.pos = (x + w / 2.0, 2.0 + d / 2.0, 0.0);
+            o.size = (w, d, h);
+            x += w + (w * 0.4).clamp(0.05, 0.4);
+            f.objects.push(o);
+        }
+        let geo = build_geometry(&house).unwrap();
+        let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+        r.set_house(&gpu, &geo, &object_instances(&house, &palette));
+        let (min, max) = house.floors[0].objects.iter().fold(
+            (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+            |(lo, hi), o| {
+                let (c, s) = (Vec3::from(o.pos), Vec3::from(o.size));
+                (
+                    lo.min(c - Vec3::new(s.x / 2.0, s.y / 2.0, 0.0)),
+                    hi.max(c + Vec3::new(s.x / 2.0, s.y / 2.0, s.z)),
+                )
+            },
+        );
+        let mut cam = OrbitCamera::framing(Aabb { min, max });
+        cam.pitch_deg = 30.0;
+        cam.yaw_deg = 70.0;
+        cam.distance *= 0.75;
+        let img = render_offscreen(&gpu, &mut r, &cam.uniform(SIZE), SIZE);
+        let bg = img.get_pixel(0, 0).0;
+        let drawn = img
+            .pixels()
+            .filter(|p| p.0.iter().zip(bg.iter()).any(|(a, b)| a.abs_diff(*b) > 30))
+            .count();
+        assert!(drawn > 2000, "{group:?}: {drawn} pixels drawn");
+        check(&format!("drafts_{}", group.key()), &gpu, &img);
+    }
+}
