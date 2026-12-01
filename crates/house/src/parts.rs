@@ -85,12 +85,15 @@ pub fn leaf_parts(kind: OpeningKind) -> Vec<Mat4> {
 }
 
 /// The mesh a part is drawn with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shape {
     /// The unit cube (−0.5…0.5).
     Cube,
     /// A unit cylinder around +Z (radius 0.5, z −0.5…0.5).
     Cylinder,
+    /// A shape of the kit (P8.10.1, D34), also in the unit cube. It must be listed in
+    /// [`crate::presets::kit_shapes`], which the renderer's mesh atlas is built from.
+    Kit(&'static crate::shapes::ShapeDef),
 }
 
 /// What a part shows.

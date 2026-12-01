@@ -112,13 +112,15 @@ pub struct EdgeInstance {
     pub slot: u32,
 }
 
-/// Every object's parts as block instances. Cube instances come first, then cylinder
-/// instances (`cylinder_start..`), so each shape is one instanced draw.
+/// Every object's parts as block instances, grouped by shape: cubes (with the opening
+/// leaves), then cylinders, then each kit shape (P8.10.1), so each group is one instanced
+/// draw from the mesh atlas.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SceneObjects {
     /// Slot = index.
     pub instances: Vec<BlockInstance>,
-    pub cylinder_start: u32,
+    /// The instance range of each shape, in draw order.
+    pub groups: Vec<(Shape, std::ops::Range<u32>)>,
     /// Per object, in file order: the slot and role of each of its parts.
     pub objects: Vec<(ObjectId, Vec<(u32, PartRole)>)>,
     /// Pick boxes (unit cube → world): the whole object box for objects in unit space, one
@@ -239,12 +241,8 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
         pick_floors,
         ..SceneObjects::default()
     };
-    for shape in [Shape::Cube, Shape::Cylinder] {
-        if shape == Shape::Cylinder {
-            // leaves are cubes: they go after the object cubes, before the cylinders
-            push_leaves(house, palette, &mut out);
-            out.cylinder_start = out.instances.len() as u32;
-        }
+    for shape in group_order(all.iter().map(|p| p.2)) {
+        let start = out.instances.len() as u32;
         for (obj, role, _, inst, mover) in all.iter().filter(|p| p.2 == shape) {
             let slot = out.instances.len() as u32;
             out.instances.push(*inst);
@@ -258,10 +256,27 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
                 });
             }
         }
+        if shape == Shape::Cube {
+            // leaves are cubes: they close the cube group
+            push_leaves(house, palette, &mut out);
+        }
+        out.groups.push((shape, start..out.instances.len() as u32));
     }
     let mut glows = Vec::new();
     crate::glow::glow_sources(house, &out, &mut glows);
     out.glows = glows;
+    out
+}
+
+/// The draw order of the part shapes: the cube and the cylinder always (the leaves are
+/// cubes), then each kit shape in the order of its first use.
+fn group_order(shapes: impl Iterator<Item = Shape>) -> Vec<Shape> {
+    let mut out = vec![Shape::Cube, Shape::Cylinder];
+    for s in shapes {
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
     out
 }
 
@@ -513,16 +528,44 @@ mod tests {
         objs[1].kind = ObjectKind::Box;
         let scene = object_instances(&house, &Palette::blueprint_dark_placeholder());
         assert_eq!(scene.instances.len(), 3);
-        assert_eq!(scene.cylinder_start, 2, "cubes first, then cylinders");
+        assert_eq!(
+            scene.groups,
+            vec![(Shape::Cube, 0..2), (Shape::Cylinder, 2..3)],
+            "cubes first, then cylinders"
+        );
         let lamp = scene.slots_of(&ObjectId::from("lamp1")).unwrap();
         assert_eq!(lamp.len(), 2);
         assert!(
             lamp.iter()
-                .any(|&(slot, role)| slot >= scene.cylinder_start && role == PartRole::Emitter)
+                .any(|&(slot, role)| slot >= 2 && role == PartRole::Emitter)
         );
         assert!(
             lamp.iter()
-                .any(|&(slot, role)| slot < scene.cylinder_start && role == PartRole::Body)
+                .any(|&(slot, role)| slot < 2 && role == PartRole::Body)
+        );
+    }
+
+    /// P8.10.1: kit parts form one group per shape after the cylinders, in first-use order.
+    #[test]
+    fn kit_parts_group_after_cylinders() {
+        use floorlight_house::shapes::ShapeDef;
+        static ROUND: ShapeDef = ShapeDef::RoundedBox { r: 0.1, seg: 3 };
+        static FLAT: ShapeDef = ShapeDef::RoundedBox { r: 0.05, seg: 2 };
+        let used = [
+            Shape::Kit(&FLAT),
+            Shape::Cylinder,
+            Shape::Kit(&ROUND),
+            Shape::Cube,
+            Shape::Kit(&FLAT),
+        ];
+        assert_eq!(
+            group_order(used.into_iter()),
+            vec![
+                Shape::Cube,
+                Shape::Cylinder,
+                Shape::Kit(&FLAT),
+                Shape::Kit(&ROUND)
+            ]
         );
     }
 

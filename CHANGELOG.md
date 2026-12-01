@@ -270,6 +270,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   configured `ultra` falls back to High); Auto never picks it. New bench scenario
   `orbit-ultra` (Mac, report-only, 16.7 ms): p95 1.88 ms on an M4 Pro at 1440×900 @2×
   (P8.9.6).
+- Shape kit and mesh atlas (D34): rounded boxes, lathe solids and extrusions built in code
+  (`house::shapes`, two levels of detail, closed and inside the unit cube), a new part
+  shape `Shape::Kit`, and one vertex/index buffer for every part shape. Objects draw one
+  instanced call per shape group, binding the vertex buffer at the shape's offset (WebGL2
+  has no base vertex). The existing look is unchanged (P8.10.1).
 
 ### Added
 

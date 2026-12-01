@@ -14,6 +14,7 @@ pub mod parts;
 pub mod presets;
 pub mod roof;
 pub mod rooms;
+pub mod shapes;
 pub mod snap;
 pub mod walls;
 

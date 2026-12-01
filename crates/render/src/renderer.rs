@@ -188,10 +188,12 @@ pub struct Renderer {
     edge_pipeline: wgpu::RenderPipeline,
     /// The heatmap's dashed room outline (D31).
     dash_pipeline: wgpu::RenderPipeline,
-    cube: ShapeMesh,
-    cylinder: ShapeMesh,
-    /// Instances `0..cylinder_start` are cubes, the rest cylinders.
-    cylinder_start: u32,
+    /// Every part shape in one buffer pair (P8.10.1, D34).
+    atlas: crate::atlas::Atlas,
+    /// The scene's shape groups (instance range per shape).
+    groups: Vec<(floorlight_house::Shape, std::ops::Range<u32>)>,
+    /// `groups` resolved against the atlas at the current level of detail.
+    draws: Vec<(std::ops::Range<u32>, crate::atlas::AtlasRange)>,
     instances: Vec<BlockInstance>,
     instance_buf: Option<TrackedBuffer>,
     /// Staged but not yet written instances: the inclusive range of changed indices.
@@ -484,7 +486,7 @@ fn shader(gpu: &GpuContext, label: &str, body: &str) -> wgpu::ShaderModule {
 }
 
 /// Unit cube (−0.5…0.5): 24 vertices with face normals, 36 u16 indices, CCW outward.
-fn unit_cube() -> (Vec<[f32; 6]>, Vec<u16>) {
+pub(crate) fn unit_cube() -> (Vec<[f32; 6]>, Vec<u16>) {
     let mut m = Mesh::default();
     let h = 0.5;
     let v = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
@@ -531,7 +533,7 @@ pub const CYLINDER_SEGMENTS: u16 = 16;
 
 /// Unit cylinder around +Z (radius 0.5, z −0.5…0.5): smooth sides and flat caps, u16
 /// indices, CCW outward.
-fn unit_cylinder(segments: u16) -> (Vec<[f32; 6]>, Vec<u16>) {
+pub(crate) fn unit_cylinder(segments: u16) -> (Vec<[f32; 6]>, Vec<u16>) {
     let mut v: Vec<[f32; 6]> = Vec::new();
     let mut i: Vec<u16> = Vec::new();
     let ring = |k: u16| {
@@ -697,35 +699,6 @@ fn make_bind_group(
             },
         ],
     })
-}
-
-/// A shape mesh for instanced blocks.
-struct ShapeMesh {
-    vertices: TrackedBuffer,
-    indices: TrackedBuffer,
-    count: u32,
-}
-
-impl ShapeMesh {
-    fn new(gpu: &GpuContext, label: &str, (v, i): (Vec<[f32; 6]>, Vec<u16>)) -> Self {
-        Self {
-            vertices: TrackedBuffer::with_data(
-                &gpu.device,
-                label,
-                wgpu::BufferUsages::VERTEX,
-                bytemuck::cast_slice(&v),
-                &gpu.mem,
-            ),
-            indices: TrackedBuffer::with_data(
-                &gpu.device,
-                label,
-                wgpu::BufferUsages::INDEX,
-                bytemuck::cast_slice(&i),
-                &gpu.mem,
-            ),
-            count: i.len() as u32,
-        }
-    }
 }
 
 const MESH_ATTRS: [wgpu::VertexAttribute; 4] =
@@ -1425,8 +1398,7 @@ impl Renderer {
             scene_pipelines(gpu, &layout, color_format, msaa);
         let glow = GlowPass::new(gpu, &layout, color_format, msaa);
         let grid = crate::grid::GridPass::new(gpu, &bgl, color_format, msaa, &palette);
-        let cube = ShapeMesh::new(gpu, "cube", unit_cube());
-        let cylinder = ShapeMesh::new(gpu, "cylinder", unit_cylinder(CYLINDER_SEGMENTS));
+        let atlas = crate::atlas::Atlas::new(gpu, floorlight_house::presets::kit_shapes());
         let blit = Blit::new(gpu, color_format);
         let max_dim = gpu.device.limits().max_texture_dimension_2d;
         let quality = crate::quality::QualitySettings {
@@ -1458,9 +1430,9 @@ impl Renderer {
             block_pipeline,
             edge_pipeline,
             dash_pipeline,
-            cube,
-            cylinder,
-            cylinder_start: 0,
+            atlas,
+            groups: Vec::new(),
+            draws: Vec::new(),
             instances: Vec::new(),
             instance_buf: None,
             pending_instances: None,
@@ -1545,6 +1517,7 @@ impl Renderer {
         }
         self.glow.cones = q.cones;
         self.quality = q;
+        self.resolve_draws();
         self.remake_targets(gpu);
     }
 
@@ -1685,7 +1658,8 @@ impl Renderer {
         });
         self.instances = objects.instances.clone();
         self.pending_instances = None;
-        self.cylinder_start = objects.cylinder_start;
+        self.groups = objects.groups.clone();
+        self.resolve_draws();
         self.instance_buf = (!self.instances.is_empty()).then(|| {
             TrackedBuffer::with_data(
                 &gpu.device,
@@ -1996,17 +1970,7 @@ impl Renderer {
             if let Some(buf) = &self.instance_buf {
                 pass.set_pipeline(&self.block_pipeline);
                 pass.set_vertex_buffer(1, buf.buffer.slice(..));
-                let n = self.instances.len() as u32;
-                let split = self.cylinder_start.min(n);
-                for (mesh, range) in [(&self.cube, 0..split), (&self.cylinder, split..n)] {
-                    if range.is_empty() {
-                        continue;
-                    }
-                    pass.set_vertex_buffer(0, mesh.vertices.buffer.slice(..));
-                    pass.set_index_buffer(mesh.indices.buffer.slice(..), wgpu::IndexFormat::Uint16);
-                    pass.draw_indexed(0..mesh.count, 0, range);
-                    calls += 1;
-                }
+                calls += self.draw_parts(&mut pass);
             }
             if let Some((buf, count)) = &self.edges {
                 pass.set_pipeline(&self.edge_pipeline);
@@ -2182,15 +2146,53 @@ impl Renderer {
         if let Some(buf) = &self.instance_buf {
             pass.set_pipeline(&self.shadow.block_pipeline);
             pass.set_vertex_buffer(1, buf.buffer.slice(..));
-            let n = self.instances.len() as u32;
-            let split = self.cylinder_start.min(n);
-            for (mesh, range) in [(&self.cube, 0..split), (&self.cylinder, split..n)] {
-                if range.is_empty() {
-                    continue;
+            self.draw_parts(&mut pass);
+        }
+    }
+
+    /// Draws every shape group from the atlas (vertex buffer 1 holds the instances);
+    /// returns the draw calls. The vertex buffer is bound at each shape's offset, as
+    /// WebGL2 has no base vertex.
+    fn draw_parts(&self, pass: &mut wgpu::RenderPass<'_>) -> u32 {
+        let n = self.instances.len() as u32;
+        pass.set_index_buffer(
+            self.atlas.indices.buffer.slice(..),
+            wgpu::IndexFormat::Uint16,
+        );
+        let mut calls = 0;
+        for (range, r) in &self.draws {
+            let range = range.start.min(n)..range.end.min(n);
+            if range.is_empty() {
+                continue;
+            }
+            pass.set_vertex_buffer(0, self.atlas.vertices.buffer.slice(r.vertex_offset..));
+            pass.draw_indexed(r.indices(), 0, range);
+            calls += 1;
+        }
+        calls
+    }
+
+    /// The level of detail of the part shapes: Low only at quality Low (scale below 1).
+    fn lod(&self) -> floorlight_house::shapes::Lod {
+        if self.quality.scale < 1.0 {
+            floorlight_house::shapes::Lod::Low
+        } else {
+            floorlight_house::shapes::Lod::High
+        }
+    }
+
+    /// Resolves the scene's shape groups against the atlas; a kit shape missing from the
+    /// atlas is skipped with a warning (never per frame: on a new house or level).
+    fn resolve_draws(&mut self) {
+        let lod = self.lod();
+        self.draws.clear();
+        for (shape, range) in &self.groups {
+            match self.atlas.range(*shape, lod) {
+                Some(r) => self.draws.push((range.clone(), r)),
+                None if !range.is_empty() => {
+                    tracing::warn!(?shape, "a kit shape is not in the mesh atlas; not drawn")
                 }
-                pass.set_vertex_buffer(0, mesh.vertices.buffer.slice(..));
-                pass.set_index_buffer(mesh.indices.buffer.slice(..), wgpu::IndexFormat::Uint16);
-                pass.draw_indexed(0..mesh.count, 0, range);
+                None => {}
             }
         }
     }

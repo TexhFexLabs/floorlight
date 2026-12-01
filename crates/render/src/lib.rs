@@ -1,6 +1,7 @@
 //! wgpu renderer: instancing, edges, picking.
 
 pub mod anim;
+pub mod atlas;
 pub mod blur;
 pub mod camera;
 pub mod glow;

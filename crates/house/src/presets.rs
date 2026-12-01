@@ -172,6 +172,13 @@ pub const PRESETS: &[Preset] = &[
 ];
 
 /// The preset with this id.
+/// Every kit shape a preset uses: the renderer builds its mesh atlas from this list at
+/// startup (P8.10.1, D34). The object drafts (P8.10.2) and the catalogue (P8.10.4) add
+/// theirs here.
+pub fn kit_shapes() -> &'static [&'static crate::shapes::ShapeDef] {
+    &[]
+}
+
 pub fn preset(id: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|p| p.id == id)
 }
