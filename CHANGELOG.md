@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Every shown value has at most two decimals (one shared formatter); the panel's sub line
   showed raw sensor states such as `-1.3500000000238`.
+- Heatmap legend: outdoor areas get no dot and do not count as a source; the "no sensor yet"
+  hint sits under the value's name instead of running across it.
 
 ## [1.0.2] – 2026-12-02
 

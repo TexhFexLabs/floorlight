@@ -16,6 +16,8 @@ pub struct HeatState {
     field: Option<HeatField>,
     /// (floor, room index, sensor) for the current value.
     rooms: Vec<(usize, usize, EntityRef)>,
+    /// Per entry of `rooms`: whether it is an outdoor area (not on the legend, F1).
+    outdoor: Vec<bool>,
     /// (floor, room index, value normalised to the scale) of every room with a value, for
     /// the mini scale (D32).
     values: Vec<(usize, usize, f32)>,
@@ -39,6 +41,7 @@ impl HeatState {
     ) {
         self.value = value;
         self.rooms.clear();
+        self.outdoor.clear();
         policy.clear_bound(Vis::HEAT);
         self.upload = true;
         let Some(value) = value else {
@@ -52,6 +55,12 @@ impl HeatState {
                 policy.bind(id, Vis::HEAT, Class::Numeric);
                 policy.set_visible(id, Vis::HEAT, true);
                 self.rooms.push((c.floor, c.room, id.clone()));
+                let outdoor = house
+                    .floors
+                    .get(c.floor)
+                    .and_then(|f| f.rooms.get(c.room))
+                    .is_some_and(|r| r.outdoor);
+                self.outdoor.push(outdoor);
             }
         }
         let mut field = HeatField::for_house(house);
@@ -69,12 +78,16 @@ impl HeatState {
         self.refresh_values(replica);
     }
 
-    /// Recomputes [`HeatState::values`] from the replica.
+    /// Recomputes [`HeatState::values`] from the replica. Outdoor areas are left out: the
+    /// field still covers them, but the legend compares the rooms of the house (F1).
     fn refresh_values(&mut self, replica: &Replica) {
         self.values.clear();
         let Some(value) = self.value else { return };
         let (lo, hi) = value.scale();
-        for (fi, ri, id) in &self.rooms {
+        for (k, (fi, ri, id)) in self.rooms.iter().enumerate() {
+            if self.outdoor.get(k).copied().unwrap_or(false) {
+                continue;
+            }
             if let Some(v) = room_value(replica, id) {
                 self.values
                     .push((*fi, *ri, ((v - lo) / (hi - lo)).clamp(0.0, 1.0)));
@@ -111,9 +124,10 @@ impl HeatState {
         }
     }
 
-    /// How many rooms feed the current value (0: the legend explains why it is empty).
+    /// How many indoor rooms feed the current value (0: the legend explains why it is
+    /// empty; outdoor areas do not count, F1).
     pub fn sources(&self) -> usize {
-        self.rooms.len()
+        self.outdoor.iter().filter(|o| !**o).count()
     }
 
     /// Whether the renderer needs [`HeatState::field_mut`] uploaded; clears the flag.
@@ -219,20 +233,25 @@ pub fn mini_scale(
             .font(font(Weight::Mono, 11.0))
             .color(t.dim)
     };
+    if s.sources == 0 {
+        // nothing to show: say why and how to fix it (P5.F.3), under the value's name (a
+        // wrapped hint next to it ran across the name, F1)
+        let hint = match s.value {
+            HeatValue::Temperature => "heat-no-sources-temperature",
+            HeatValue::Humidity => "heat-no-sources-humidity",
+            HeatValue::Co2 => "heat-no-sources-co2",
+        };
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.label(crate::ds::text::eyebrow(&i18n.t(key), &t));
+            ui.set_max_width(360.0);
+            ui.add(egui::Label::new(crate::ds::text::small(i18n.t(hint).as_ref(), &t)).wrap());
+        });
+        return;
+    }
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.label(crate::ds::text::eyebrow(&i18n.t(key), &t));
-        if s.sources == 0 {
-            // nothing to show: say why and how to fix it (P5.F.3)
-            let hint = match s.value {
-                HeatValue::Temperature => "heat-no-sources-temperature",
-                HeatValue::Humidity => "heat-no-sources-humidity",
-                HeatValue::Co2 => "heat-no-sources-co2",
-            };
-            ui.set_max_width(360.0);
-            ui.label(crate::ds::text::small(i18n.t(hint).as_ref(), &t));
-            return;
-        }
         let labels = legend_labels(s.value, i18n.lang());
         ui.label(mono(&labels[0]));
         let (rect, resp) =
@@ -409,7 +428,8 @@ mod tests {
         let hi = ramp(1.0);
         assert!(lo.b() > lo.r() && hi.r() > hi.b());
     }
-    /// P9.3 (O2): an outdoor room with a sensor feeds the heatmap like a room.
+    /// P9.3 (O2): an outdoor room with a sensor feeds the heatmap's field like a room; it
+    /// is not a legend source (F1).
     #[test]
     fn outdoor_rooms_feed_the_heatmap() {
         use floorlight_house::{Entity, RoomClimate};
@@ -430,6 +450,7 @@ mod tests {
             &Replica::new(),
             &mut policy,
         );
-        assert_eq!(h.sources(), 1);
+        assert_eq!(h.rooms.len(), 1, "the field covers it");
+        assert_eq!(h.sources(), 0, "not on the legend");
     }
 }
