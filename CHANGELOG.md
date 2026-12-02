@@ -30,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   what fits the object first (door and window contacts by device class for doors and
   windows, lights and switches for lamps, media players for TVs and speakers, …), then all
   others, also while searching. Lamps accept switches (a lamp on a smart plug).
+- Stations: **Bind station** picks a whole station in one click and shows all of its values
+  (diagnostics left out, weather order: temperature, humidity, pressure, wind). HydroNode
+  stations are listed first (found by their integration or their incident sensor; nothing
+  in HydroNode changes), then weather stations (a `weather.*` entity, or a device with
+  temperature, humidity and pressure or wind), then other devices, with a search. A
+  `weather.*` entity shows its current temperature, humidity, pressure and wind in the
+  station panel.
 - Editor: **Add object** always shows the whole library (it closes the selected object's
   form, also when the tool is already active); the library has a search field at the top.
 - HA add-on: **Show in sidebar** is on by default. At its first start the add-on sets its own

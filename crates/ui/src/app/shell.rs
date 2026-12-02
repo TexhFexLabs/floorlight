@@ -4073,7 +4073,7 @@ fn build_ui(
                 }
             }
             e.show_room_prompt(root.ctx(), &ui.i18n);
-            e.show_station_form(root.ctx(), &ui.i18n, app.entities());
+            e.show_station_form(root.ctx(), &ui.i18n, app.entities(), Some(&app.replica));
             e.show_floors(root.ctx(), &ui.i18n, house);
             e.show_wall_view(root.ctx(), &ui.i18n, house);
             e.show_triggers(root.ctx(), &ui.i18n, house, app.entities().map(|(_, l)| l));

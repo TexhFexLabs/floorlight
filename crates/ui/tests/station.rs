@@ -58,6 +58,144 @@ fn device_binding_lists_its_entities_sorted() {
     assert_eq!(&*devices[0].1, "Garden station");
 }
 
+/// The device class an entity id hints at (the tests' stand-in for the replica).
+fn dc_of(e: &EntityRef) -> Option<String> {
+    let id = e.id.as_str();
+    [
+        "temperature",
+        "humidity",
+        "pressure",
+        "wind_speed",
+        "battery",
+    ]
+    .into_iter()
+    .find(|c| id.ends_with(c))
+    .map(str::to_owned)
+}
+
+/// A HydroNode station, a weather station device, a weather entity without a device and
+/// two other devices.
+fn station_list() -> Vec<EntityInfo> {
+    let hn = Some(("hn", "Garden"));
+    let ws = Some(("ws", "Balcony station"));
+    let mut v = vec![
+        info("sensor.a_power", "Plug power", Some(("plug", "Alpha plug"))),
+        info(
+            "sensor.garden_bme_temperature",
+            "Garden BME Temperature",
+            hn,
+        ),
+        info("sensor.garden_incidents_open", "Garden Incidents open", hn),
+        info("sensor.garden_bme_analysis", "Garden BME Analysis", hn),
+        info("sensor.balcony_wind_speed", "Wind", ws),
+        info("sensor.balcony_temperature", "Temperature", ws),
+        info("sensor.balcony_humidity", "Humidity", ws),
+        info("sensor.balcony_pressure", "Pressure", ws),
+        info("sensor.balcony_battery", "Battery", ws),
+        info("weather.forecast_home", "Forecast Home", None),
+        info("sensor.b_x", "B", Some(("zz", "Beta"))),
+    ];
+    for e in &mut v {
+        if e.device_id.as_deref() == Some("hn") {
+            e.platform = Some("hydronode".into());
+        }
+        if e.id.id.as_str() == "sensor.balcony_battery" {
+            e.category = Some("diagnostic".into());
+        }
+    }
+    v
+}
+
+/// F5: HydroNode stations first, then weather stations (a `weather.*` entity or a device
+/// with temperature, humidity, pressure and wind), then every other device.
+#[test]
+fn station_choices_put_hydronode_and_weather_first() {
+    use floorlight_ui::editor::picker::{StationGroup, station_choices};
+    let list = station_list();
+    let c = station_choices(&list, &dc_of);
+    let got: Vec<(StationGroup, &str)> = c.iter().map(|c| (c.group, &*c.id)).collect();
+    assert_eq!(
+        got,
+        [
+            (StationGroup::HydroNode, "hn"),
+            (StationGroup::Weather, "ws"),
+            (StationGroup::Weather, "entity:weather.forecast_home"),
+            (StationGroup::Other, "plug"),
+            (StationGroup::Other, "zz"),
+        ]
+    );
+    assert_eq!(&*c[0].name, "Garden");
+    assert_eq!(&*c[2].name, "Forecast Home");
+}
+
+/// F5: choosing a device shows all of its values at once (diagnostics and HydroNode's
+/// incident and analysis entities stay bound for the profile, but are not listed as
+/// values); a weather entity binds alone.
+#[test]
+fn choosing_a_station_shows_all_its_values() {
+    use floorlight_ui::editor::station_form::StationForm;
+    let list = station_list();
+    let mut f = StationForm::new("eg".into(), "st".into(), None);
+    f.choose(&list, "ws", &dc_of);
+    assert_eq!(f.device.as_deref(), Some("ws"));
+    assert_eq!(
+        f.shown,
+        [
+            r("sensor.balcony_temperature"),
+            r("sensor.balcony_humidity"),
+            r("sensor.balcony_pressure"),
+            r("sensor.balcony_wind_speed"),
+        ],
+        "every value, in the weather order"
+    );
+    assert!(f.entities.contains(&r("sensor.balcony_battery")));
+    f.choose(&list, "hn", &dc_of);
+    assert_eq!(f.shown, [r("sensor.garden_bme_temperature")]);
+    assert_eq!(
+        f.entities.len(),
+        3,
+        "incidents and analysis for the profile"
+    );
+    f.choose(&list, "entity:weather.forecast_home", &dc_of);
+    assert_eq!(f.device, None);
+    assert_eq!(f.entities, [r("weather.forecast_home")]);
+    assert_eq!(f.shown, [r("weather.forecast_home")]);
+}
+
+/// F5: a `weather.*` entity in the station panel shows its current values (never the
+/// forecast) besides its condition.
+#[test]
+fn weather_entity_values_for_the_panel() {
+    use floorlight_ui::overlay::station::weather_values;
+    let s = st(
+        "cloudy",
+        vec![
+            ("temperature", AttrValue::Num(4.5000001)),
+            ("temperature_unit", AttrValue::Str("°C".into())),
+            ("humidity", AttrValue::Num(81.0)),
+            ("pressure", AttrValue::Num(1013.25)),
+            ("pressure_unit", AttrValue::Str("hPa".into())),
+            ("wind_speed", AttrValue::Num(12.3)),
+            ("wind_speed_unit", AttrValue::Str("km/h".into())),
+            ("forecast", AttrValue::List(vec![])),
+        ],
+    );
+    let v = weather_values(&s, "de");
+    let got: Vec<(&str, String, String)> = v
+        .iter()
+        .map(|w| (w.key, w.value.clone(), w.unit.clone()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("temperature", "4,5".to_owned(), "°C".to_owned()),
+            ("humidity", "81".to_owned(), "%".to_owned()),
+            ("pressure", "1013,25".to_owned(), "hPa".to_owned()),
+            ("wind_speed", "12,3".to_owned(), "km/h".to_owned()),
+        ]
+    );
+}
+
 #[test]
 fn states_fallback_offers_the_manual_list() {
     let list = vec![
@@ -242,4 +380,89 @@ fn station_panel_shows_kpi_tiles_in_the_panel_frame() {
     for want in ["Station", "Wind", "3.5", "m/s", "Temperature", "12.3", "°C"] {
         assert!(texts.iter().any(|x| x == want), "{want}: {texts:?}");
     }
+}
+
+/// Where the text `want` was painted (its centre).
+fn painted(out: &egui::FullOutput, want: &str) -> Option<egui::Pos2> {
+    fn walk(s: &egui::Shape, want: &str, found: &mut Option<egui::Pos2>) {
+        match s {
+            egui::Shape::Text(t) if t.galley.text() == want => {
+                *found = Some(t.visual_bounding_rect().center());
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, want, found)),
+            _ => {}
+        }
+    }
+    let mut found = None;
+    for c in &out.shapes {
+        walk(&c.shape, want, &mut found);
+    }
+    found
+}
+
+/// F5 flow: the station form lists the stations by group; a click on the weather
+/// station binds it whole, and OK stores every value.
+#[test]
+fn station_form_binds_a_whole_station_in_one_click() {
+    use floorlight_house::edit::EditCommand;
+    let house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+    let mut e = floorlight_ui::editor::Editor::new(&house, glam::Vec2::new(1440.0, 900.0));
+    e.open_station_form("eg".into(), "st".into(), None);
+    let list = station_list();
+    let i18n = floorlight_ui::I18n::new("en");
+    let ctx = egui::Context::default();
+    let frame = |e: &mut floorlight_ui::editor::Editor, events: Vec<egui::Event>| {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1440.0, 900.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                e.show_station_form(
+                    ui.ctx(),
+                    &i18n,
+                    Some((floorlight_protocol::ListSource::Registry, &list)),
+                    None,
+                )
+            },
+        );
+        out.textures_delta.clear();
+        out
+    };
+    let click = |p: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+        pos: p,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(&mut e, vec![]);
+    let out = frame(&mut e, vec![]);
+    let hydro = painted(&out, "HYDRONODE").expect("the HydroNode group");
+    let weather = painted(&out, "WEATHER STATIONS").expect("the weather group");
+    assert!(hydro.y < weather.y, "HydroNode first");
+    let at = painted(&out, "Balcony station").expect("the weather station");
+    frame(&mut e, vec![egui::Event::PointerMoved(at), click(at, true)]);
+    frame(&mut e, vec![click(at, false)]);
+    let form = e.station_form.as_ref().expect("still open");
+    assert_eq!(form.device.as_deref(), Some("ws"));
+    assert_eq!(form.shown.len(), 4);
+    // the dialog grew: one pass to measure it, one to place it
+    frame(&mut e, vec![]);
+    let out = frame(&mut e, vec![]);
+    let ok = painted(&out, "OK").expect("OK");
+    frame(&mut e, vec![egui::Event::PointerMoved(ok), click(ok, true)]);
+    frame(&mut e, vec![click(ok, false)]);
+    let Some(EditCommand::SetStation {
+        binding: Some(b), ..
+    }) = e.pending.pop()
+    else {
+        panic!("no SetStation queued");
+    };
+    assert_eq!(b.device.as_deref(), Some("ws"));
+    assert_eq!(b.shown.len(), 4);
+    assert_eq!(b.entities.len(), 5, "the battery stays bound");
 }

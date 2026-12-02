@@ -421,6 +421,136 @@ pub fn station_devices(list: &[EntityInfo]) -> Vec<(Box<str>, Box<str>)> {
     out
 }
 
+/// The section of a station choice (F5), in list order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StationGroup {
+    /// A HydroNode station (its integration, or the entities its profile reads).
+    HydroNode,
+    /// A `weather.*` entity or a device with temperature, humidity and pressure or wind.
+    Weather,
+    Other,
+}
+
+/// One thing the station form offers: a device, or a `weather.*` entity without one (its
+/// id is then `entity:<entity id>`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StationChoice {
+    pub id: Box<str>,
+    pub name: Box<str>,
+    pub group: StationGroup,
+    /// "4 values · HydroNode" style details: the integration, if known.
+    pub platform: Option<Box<str>>,
+    /// How many entities it has.
+    pub count: usize,
+}
+
+/// The prefix of a station choice that is a single `weather.*` entity.
+pub const WEATHER_ENTITY: &str = "entity:";
+
+/// Whether these device classes make a weather station (F5).
+fn weather_like(classes: &[String]) -> bool {
+    let has = |c: &str| classes.iter().any(|x| x == c);
+    has("temperature")
+        && has("humidity")
+        && (has("pressure") || has("atmospheric_pressure") || has("wind_speed"))
+}
+
+/// Whether an entity belongs to a HydroNode station (F5; the add-on and its library stay
+/// untouched, so this reads only what HA reports).
+fn hydronode_entity(e: &EntityInfo) -> bool {
+    e.platform
+        .as_deref()
+        .is_some_and(|p| p.eq_ignore_ascii_case("hydronode"))
+        || e.id.id.as_str().ends_with("_incidents_open")
+}
+
+/// The station form's choices (F5): HydroNode stations first, then weather stations
+/// (devices with weather values and `weather.*` entities without a device), then every
+/// other device; by name inside each group. `device_class` reads an entity's class (from
+/// the replica).
+pub fn station_choices(
+    list: &[EntityInfo],
+    device_class: &dyn Fn(&EntityRef) -> Option<String>,
+) -> Vec<StationChoice> {
+    let mut out: Vec<StationChoice> = Vec::new();
+    for (id, name) in station_devices(list) {
+        let of: Vec<&EntityInfo> = list
+            .iter()
+            .filter(|e| e.device_id.as_deref() == Some(&*id))
+            .collect();
+        let classes: Vec<String> = of.iter().filter_map(|e| device_class(&e.id)).collect();
+        let group = if of.iter().any(|e| hydronode_entity(e)) {
+            StationGroup::HydroNode
+        } else if of.iter().any(|e| e.id.domain() == "weather") || weather_like(&classes) {
+            StationGroup::Weather
+        } else {
+            StationGroup::Other
+        };
+        out.push(StationChoice {
+            platform: of.iter().find_map(|e| e.platform.clone()),
+            count: of.len(),
+            id,
+            name,
+            group,
+        });
+    }
+    for e in list
+        .iter()
+        .filter(|e| e.device_id.is_none() && e.id.domain() == "weather")
+    {
+        out.push(StationChoice {
+            id: format!("{WEATHER_ENTITY}{}", e.id.id.as_str()).into(),
+            name: e.name.clone(),
+            group: StationGroup::Weather,
+            platform: e.platform.clone(),
+            count: 1,
+        });
+    }
+    out.sort_by(|a, b| (a.group, &a.name).cmp(&(b.group, &b.name)));
+    out
+}
+
+/// Where a value goes in a station: temperature, humidity, pressure, wind, rain, light,
+/// then the rest (F5).
+fn station_rank(class: Option<&str>) -> u8 {
+    match class {
+        Some("temperature") => 0,
+        Some("humidity") => 1,
+        Some("pressure" | "atmospheric_pressure") => 2,
+        Some("wind_speed") => 3,
+        Some("precipitation" | "precipitation_intensity") => 4,
+        Some("illuminance" | "irradiance") => 5,
+        _ => 6,
+    }
+}
+
+/// The values a station shows when it is chosen (F5): every `sensor.*` and `weather.*` of
+/// it that is not a diagnostic or config entity, not hidden, and not one of HydroNode's
+/// incident or analysis entities (its profile shows those); in [`station_rank`] order.
+pub fn station_values(
+    list: &[EntityInfo],
+    entities: &[EntityRef],
+    device_class: &dyn Fn(&EntityRef) -> Option<String>,
+) -> Vec<EntityRef> {
+    let mut v: Vec<(u8, &EntityRef)> = entities
+        .iter()
+        .filter(|e| matches!(e.domain(), "sensor" | "weather"))
+        .filter(|e| {
+            let id = e.id.as_str();
+            !(id.ends_with("_incidents_open") || id.ends_with("_analysis"))
+        })
+        .filter(|e| {
+            list.iter()
+                .find(|i| &i.id == *e)
+                .is_none_or(|i| i.category.is_none() && !i.hidden)
+        })
+        .map(|e| (station_rank(device_class(e).as_deref()), e))
+        .collect();
+    // stable: inside a rank the entities keep their (name) order
+    v.sort_by_key(|(rank, _)| *rank);
+    v.into_iter().map(|(_, e)| e.clone()).collect()
+}
+
 /// Every entity of device `device_id`, sorted by name.
 pub fn station_entities(list: &[EntityInfo], device_id: &str) -> Vec<EntityRef> {
     let mut of: Vec<&EntityInfo> = list

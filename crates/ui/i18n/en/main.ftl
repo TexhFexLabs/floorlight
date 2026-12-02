@@ -184,6 +184,19 @@ station-device = Device
 station-manual = No device list (the token is not an admin): choose the values
 station-up = Move up
 station-order = Shown, in this order
+station-search = Search stations and devices
+station-group-hydronode = HydroNode
+station-group-weather = Weather stations
+station-group-other = Other devices
+station-values = Values
+station-weather-temperature = Temperature
+station-weather-humidity = Humidity
+station-weather-pressure = Pressure
+station-weather-wind_speed = Wind
+station-entities = { $n ->
+    [one] { $n } entity
+   *[other] { $n } entities
+}
 editor-remote = Remote
 editor-room-form-title = Room
 editor-room-name = Name
