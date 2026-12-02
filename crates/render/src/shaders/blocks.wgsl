@@ -49,6 +49,6 @@ fn vs_main(v: VsIn) -> VsOut {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let lit = shade(in.color.rgb, in.normal, in.wpos) + in.emissive.rgb * in.emissive.a;
+    let lit = shade(in.color.rgb, in.normal, in.wpos, vec3<f32>(0.0)) + in.emissive.rgb * in.emissive.a;
     return finish(lit);
 }

@@ -8,6 +8,7 @@ pub mod glow;
 pub mod gpu;
 pub mod grid;
 pub mod heat;
+pub mod lighting;
 pub mod limits;
 pub mod mem;
 #[cfg(feature = "offscreen")]
@@ -27,6 +28,7 @@ pub use blur::{BlurChain, BlurRegions};
 pub use camera::{Aabb, CameraPose, FLY_MS, OrbitCamera, Ray};
 pub use glow::{GLOW_GAIN, GlowInstance, GlowKind, GlowSource, cone_mesh, glow_sources};
 pub use gpu::{DEPTH_FORMAT, GpuContext, GpuError, GpuOptions, OFFSCREEN_FORMAT};
+pub use lighting::{FaceLight, face_light};
 pub use limits::{MAX_ASSET_TEXTURE, MAX_SURFACE_DIMENSION, cap_limits, fit_surface, pi_limits};
 pub use mem::{GpuAllocation, GpuMemTracker, TrackedBuffer, TrackedTexture, texture_bytes};
 pub use pick::PickSet;

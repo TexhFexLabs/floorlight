@@ -381,8 +381,18 @@ impl ShadowPass {
         }
     }
 
-    fn write_light(&self, gpu: &GpuContext) {
-        let u = match self.sun {
+    /// The light uniform of the current sun: the shadow matrix and the face light (L1).
+    /// Without a sun, the fixed key light stands in for it, with no shadow.
+    fn uniform(&self) -> LightUniform {
+        let face = crate::lighting::face_light(self.sun, self.day);
+        let rgb = |c: [f32; 3]| [c[0], c[1], c[2], 0.0];
+        let base = LightUniform {
+            sky: rgb(face.sky),
+            ground: rgb(face.ground),
+            sun: rgb(face.sun),
+            ..LightUniform::NONE
+        };
+        match self.sun {
             Some(dir) => LightUniform {
                 view_proj: light_view_proj(dir, self.bounds.0, self.bounds.1).to_cols_array_2d(),
                 dir: dir.normalize_or(Vec3::Z).extend(0.0).to_array(),
@@ -392,11 +402,18 @@ impl ShadowPass {
                     1.0 / self.map.size as f32,
                     if self.pcf16 { 1.0 } else { 0.0 },
                 ],
+                ..base
             },
-            None => LightUniform::NONE,
-        };
+            None => LightUniform {
+                dir: crate::lighting::KEY_DIR.normalize().extend(0.0).to_array(),
+                ..base
+            },
+        }
+    }
+
+    fn write_light(&self, gpu: &GpuContext) {
         gpu.queue
-            .write_buffer(&self.light.buffer, 0, bytemuck::bytes_of(&u));
+            .write_buffer(&self.light.buffer, 0, bytemuck::bytes_of(&self.uniform()));
     }
 
     /// Whether this frame renders the map.
@@ -1352,6 +1369,7 @@ impl Renderer {
             ..Default::default()
         });
         let shadow = ShadowPass::new(gpu);
+        shadow.write_light(gpu);
         let bind_group = make_bind_group(
             gpu,
             &bgl,
