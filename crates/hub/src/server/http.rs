@@ -212,9 +212,18 @@ async fn pair_form(
 ) -> Response {
     let secure = Transport::of(conn.tls, conn.peer.ip(), headers).secure;
     // another website could post codes from the owner's browser and keep pairing locked
-    // (review M8): a browser always sends `Origin` with a POST, and it must be the hub
+    // (review M8): a browser sends `Origin` and/or `Sec-Fetch-Site` with a POST
     if let Some(origin) = headers.get(header::ORIGIN)
         && !super::same_origin(origin, headers.get(header::HOST), secure)
+    {
+        return (StatusCode::FORBIDDEN, "foreign origin").into_response();
+    }
+    if let Some(site) = headers
+        .get("sec-fetch-site")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        && !site.eq_ignore_ascii_case("same-origin")
+        && !site.eq_ignore_ascii_case("none")
     {
         return (StatusCode::FORBIDDEN, "foreign origin").into_response();
     }
@@ -380,7 +389,12 @@ pub async fn pair_page(
     (
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-cache"),
+            // never cache a page that may prefill `?code=123456`, never leak it in Referer,
+            // and never allow framing (clickjacking)
+            (header::CACHE_CONTROL, "no-store"),
+            (header::REFERRER_POLICY, "no-referrer"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::X_FRAME_OPTIONS, "DENY"),
         ],
         page,
     )
@@ -491,10 +505,14 @@ pub(crate) fn accept_encoding(headers: &HeaderMap) -> Option<&str> {
 }
 
 /// Every other `GET`: an embedded file (the client's script and wasm, the manifest, the
-/// service worker, icons) or `404`.
+/// service worker, icons) or `404`. `index.html` is only served through [`root`] after
+/// cookie authentication.
 pub async fn asset(State(st): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
     if !st.web.is_on() {
         return StatusCode::NOT_FOUND.into_response();
+    }
+    if uri.path().trim_start_matches('/') == "index.html" {
+        return redirect("/pair");
     }
     super::web_assets::serve(uri.path(), accept_encoding(&headers))
 }

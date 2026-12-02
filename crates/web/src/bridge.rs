@@ -71,6 +71,53 @@ pub fn reload_for_new_hub(last_reload_ms: Option<f64>, now_ms: f64) -> bool {
     last_reload_ms.is_none_or(|t| now_ms < t || now_ms - t > RELOAD_GUARD_MS)
 }
 
+/// The page runs inside the Home Assistant panel (ingress): its path starts with
+/// `/api/hassio_ingress/<token>/`.
+pub fn is_ingress(pathname: &str) -> bool {
+    pathname.starts_with("/api/hassio_ingress/")
+}
+
+/// After this many failed `/auth` checks in a row inside the HA panel the whole HA page is
+/// reloaded once, so HA creates a new ingress session.
+pub const INGRESS_RELOAD_AFTER: u32 = 3;
+/// At most one such reload per this many ms.
+pub const INGRESS_RELOAD_GUARD_MS: f64 = 120_000.0;
+
+/// What the link does with the answer of `GET /auth` after a failed connect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthAction {
+    /// Keep retrying with the backoff.
+    Retry,
+    /// This browser is no longer paired: go to `/pair` (standalone hub only).
+    Pair,
+    /// Inside the HA panel the ingress session expired: reload the whole HA page.
+    ReloadTop,
+}
+
+/// `status` of `GET /auth` on page `pathname`, the `failures` in a row so far, and the
+/// last top reload (epoch ms, from `sessionStorage`).
+pub fn auth_action(
+    status: u16,
+    pathname: &str,
+    failures: u32,
+    last_reload_ms: Option<f64>,
+    now_ms: f64,
+) -> AuthAction {
+    if !must_pair_again(status) {
+        return AuthAction::Retry;
+    }
+    if !is_ingress(pathname) {
+        return AuthAction::Pair;
+    }
+    let recent =
+        last_reload_ms.is_some_and(|t| now_ms >= t && now_ms - t < INGRESS_RELOAD_GUARD_MS);
+    if failures >= INGRESS_RELOAD_AFTER && !recent {
+        AuthAction::ReloadTop
+    } else {
+        AuthAction::Retry
+    }
+}
+
 /// Whether the answer of `GET /auth` means this browser is no longer paired.
 pub fn must_pair_again(status: u16) -> bool {
     status == 401
@@ -339,6 +386,34 @@ mod tests {
         ));
         // a clock that went backwards does not block it forever
         assert!(reload_for_new_hub(Some(2_000_000.0), 1_000_000.0));
+    }
+
+    /// 1.1.0: inside the HA panel a 401 means HA's ingress session expired (a tab left in
+    /// the background), not a revoked pairing: never go to `/pair` there (that page is a
+    /// 401 too); keep retrying, and reload the whole HA page after a few failures, at most
+    /// every two minutes, so HA makes a new session.
+    #[test]
+    fn ingress_401_never_goes_to_pair() {
+        let ing = "/api/hassio_ingress/AbC123xyz/";
+        assert!(is_ingress(ing));
+        assert!(!is_ingress("/"));
+        assert!(!is_ingress("/pair"));
+        assert_eq!(auth_action(401, "/", 1, None, 0.0), AuthAction::Pair);
+        assert_eq!(auth_action(204, "/", 1, None, 0.0), AuthAction::Retry);
+        assert_eq!(auth_action(401, ing, 1, None, 0.0), AuthAction::Retry);
+        assert_eq!(
+            auth_action(401, ing, INGRESS_RELOAD_AFTER, None, 0.0),
+            AuthAction::ReloadTop
+        );
+        assert_eq!(
+            auth_action(401, ing, INGRESS_RELOAD_AFTER, Some(0.0), 60_000.0),
+            AuthAction::Retry,
+            "not twice within two minutes"
+        );
+        assert_eq!(
+            auth_action(401, ing, INGRESS_RELOAD_AFTER, Some(0.0), 130_000.0),
+            AuthAction::ReloadTop
+        );
     }
 
     /// Review I3: a save dropped while the socket is closed is answered at once, so the

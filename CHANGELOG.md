@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- HA panel: a tab left in the background no longer ends on a "401 Unauthorized" page. When Home
+  Assistant's panel session expires the web client keeps retrying instead of going to `/pair`,
+  reconnects immediately when the tab becomes visible again (including dropping a stale socket
+  after sleep), and after three consecutive failures reloads the HA page once (at most every two
+  minutes) so HA creates a new session. The ingress listener now also serves `GET /auth`.
+- Security hardening (hub & web): bounded concurrent TCP connections (`256`) and HTTP header
+  read timeout (`10 s`) against slowloris; `Referrer-Policy: no-referrer`,
+  `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and `X-Frame-Options: DENY` on
+  `/pair` (and `SAMEORIGIN` on HA ingress); `Sec-Fetch-Site` check on browser pairing POSTs;
+  `/index.html` redirected through cookie auth; `Cache-Control: no-store` on `GET /api/house`.
+
 ### Added
 
 - Outdoor areas (ADR 0051): a room can be marked **outdoor** (`outdoor: true` in the house

@@ -448,3 +448,32 @@ async fn the_query_survives_pairing() {
     .await;
     assert_eq!(a.header("location"), Some("/pair"));
 }
+
+/// Security audit (1.1.0): `/pair` sends no-store, no-referrer, nosniff and DENY framing;
+/// `POST /pair` refuses cross-site `Sec-Fetch-Site` even without `Origin`; `/index.html`
+/// does not bypass `/` cookie auth.
+#[tokio::test]
+async fn pairing_and_asset_security_headers_and_guards() {
+    let hub = hub().await;
+    let a = send(&mut plain(&hub).await, "GET", "/pair?code=123456", &[], b"").await;
+    assert_eq!(a.status, 200);
+    assert_eq!(a.header("cache-control"), Some("no-store"));
+    assert_eq!(a.header("referrer-policy"), Some("no-referrer"));
+    assert_eq!(a.header("x-content-type-options"), Some("nosniff"));
+    assert_eq!(a.header("x-frame-options"), Some("DENY"));
+    // cross-site POST without Origin is still blocked via Sec-Fetch-Site
+    let body = format!("code={}&name=Evil", hub.codes[0]);
+    let a = send(
+        &mut plain(&hub).await,
+        "POST",
+        "/pair",
+        &[FORM, ("Sec-Fetch-Site", "cross-site")],
+        body.as_bytes(),
+    )
+    .await;
+    assert_eq!(a.status, 403, "{}", a.head);
+    // `/index.html` cannot bypass cookie auth on `/`
+    let a = send(&mut plain(&hub).await, "GET", "/index.html", &[], b"").await;
+    assert_eq!(a.status, 303, "{}", a.head);
+    assert_eq!(a.header("location"), Some("/pair"));
+}

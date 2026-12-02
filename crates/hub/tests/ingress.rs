@@ -185,3 +185,23 @@ async fn direct_port_still_requires_pairing() {
     let (status, _) = send(&h.ingress, "/pair", &[("X-Remote-User-Id", "a1")]).await;
     assert_eq!(status, 404);
 }
+
+#[tokio::test]
+async fn ingress_auth_route_and_security_headers() {
+    let h = hubs(LOOPBACK).await;
+    // valid HA user -> 204 No Content with no-store
+    let (status, head) = send(&h.ingress, "/auth", &[("X-Remote-User-Id", "a1")]).await;
+    assert_eq!(status, 204, "{head}");
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("cache-control: no-store"),
+        "{head}"
+    );
+    // missing user -> 401
+    let (status, _) = send(&h.ingress, "/auth", &[]).await;
+    assert_eq!(status, 401);
+    // foreign peer -> 403
+    let h2 = hubs("172.30.32.2".parse().unwrap()).await;
+    let (status, _) = send(&h2.ingress, "/auth", &[("X-Remote-User-Id", "a1")]).await;
+    assert_eq!(status, 403);
+}

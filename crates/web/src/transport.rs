@@ -86,6 +86,45 @@ impl WsLink {
             web_sys::console::error_1(&e);
         }
         inner.borrow_mut().watchdog = Some(watchdog);
+        // back in a tab that was hidden (a laptop lid, another HA page): reconnect now
+        // instead of waiting for backoff or the throttled watchdog; HA has usually renewed
+        // the panel session by then
+        let me = Rc::downgrade(&inner);
+        let on_visible = Closure::<dyn FnMut()>::new(move || {
+            let Some(inner) = me.upgrade() else { return };
+            let hidden = web_sys::window()
+                .and_then(|w| w.document())
+                .is_some_and(|d| d.hidden());
+            if hidden {
+                return;
+            }
+            let (is_final, is_open, stale) = {
+                let i = inner.borrow();
+                (
+                    i.bridge.is_final(),
+                    i.bridge.is_open(),
+                    i.bridge.stale(now_ms()),
+                )
+            };
+            if is_final {
+                return;
+            }
+            if !is_open {
+                open(&inner);
+            } else if stale {
+                web_sys::console::warn_1(
+                    &"floorlight: tab resumed with a stale socket; reconnecting".into(),
+                );
+                drop_socket(&inner);
+                let _ = inner.borrow_mut().bridge.closed();
+                open(&inner);
+            }
+        });
+        if let Some(d) = web_sys::window().and_then(|w| w.document()) {
+            d.set_onvisibilitychange(Some(on_visible.as_ref().unchecked_ref()));
+        }
+        // the page keeps the link for its lifetime
+        on_visible.forget();
         Self { inner }
     }
 
@@ -119,6 +158,8 @@ fn open(inner: &Rc<RefCell<Inner>>) {
     let me = Rc::downgrade(inner);
     let on_open = Closure::<dyn FnMut()>::new(move || {
         let Some(inner) = me.upgrade() else { return };
+        // a connected socket proves the session is valid again: reset consecutive 401 count
+        AUTH_FAILURES.with(|f| f.set(0));
         let mut i = inner.borrow_mut();
         let hello = i.bridge.opened(now_ms());
         if let Some(ws) = &i.ws
@@ -238,8 +279,15 @@ fn schedule_retry(inner: &Rc<RefCell<Inner>>) {
     }
     let me = Rc::downgrade(inner);
     let cb = Closure::<dyn FnMut()>::new(move || {
+        // the tab's return may have reconnected already (or a version mismatch stopped it)
         if let Some(inner) = me.upgrade() {
-            open(&inner);
+            let need = {
+                let i = inner.borrow();
+                !i.bridge.is_open() && !i.bridge.is_final()
+            };
+            if need {
+                open(&inner);
+            }
         }
     });
     if let Some(w) = web_sys::window() {
@@ -263,6 +311,14 @@ fn cache_house(doc: &str) {
     }
 }
 
+thread_local! {
+    /// Failed `/auth` checks in a row (the HA panel's session, 1.1.0).
+    static AUTH_FAILURES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// The `sessionStorage` key of the last whole-page reload for an expired HA session.
+const TOP_RELOAD_KEY: &str = "floorlight-ingress-reload";
+
 /// Asks `GET /auth` whether this browser is still paired; on `401` (revoked, or the
 /// cookie expired) the page goes to `/pair`. A network error means the hub is down: the
 /// link keeps retrying (review M3).
@@ -271,6 +327,7 @@ fn check_pairing() {
         return;
     };
     let path = window.location().pathname().unwrap_or_default();
+    let failures = AUTH_FAILURES.with(|f| f.get());
     let answer = wasm_bindgen_futures::JsFuture::from(
         window.fetch_with_str(&crate::bridge::page_url(&path, "auth")),
     );
@@ -280,14 +337,45 @@ fn check_pairing() {
             .ok()
             .and_then(|s| s.as_f64())
             .unwrap_or(0.0);
-        if must_pair_again(status as u16)
-            && let Some(w) = web_sys::window()
+        let Some(w) = web_sys::window() else { return };
+        let path = w.location().pathname().unwrap_or_default();
+        let storage = w.session_storage().ok().flatten();
+        let last = storage
+            .as_ref()
+            .and_then(|s| s.get_item(TOP_RELOAD_KEY).ok().flatten())
+            .and_then(|v| v.parse::<f64>().ok());
+        let failures = if must_pair_again(status as u16) {
+            failures + 1
+        } else {
+            0
+        };
+        AUTH_FAILURES.with(|f| f.set(failures));
+        match crate::bridge::auth_action(status as u16, &path, failures, last, js_sys::Date::now())
         {
-            web_sys::console::warn_1(&"floorlight: this browser is no longer paired".into());
-            let path = w.location().pathname().unwrap_or_default();
-            let _ = w
-                .location()
-                .set_href(&crate::bridge::page_url(&path, "pair"));
+            crate::bridge::AuthAction::Retry => {}
+            crate::bridge::AuthAction::Pair => {
+                web_sys::console::warn_1(&"floorlight: this browser is no longer paired".into());
+                let _ = w
+                    .location()
+                    .set_href(&crate::bridge::page_url(&path, "pair"));
+            }
+            crate::bridge::AuthAction::ReloadTop => {
+                web_sys::console::warn_1(
+                    &"floorlight: the Home Assistant panel session expired; reloading".into(),
+                );
+                if let Some(s) = &storage {
+                    let _ = s.set_item(TOP_RELOAD_KEY, &js_sys::Date::now().to_string());
+                }
+                // the panel is same-origin with HA's frontend; fall back to this frame
+                match w.top().ok().flatten() {
+                    Some(top) => {
+                        let _ = top.location().reload();
+                    }
+                    None => {
+                        let _ = w.location().reload();
+                    }
+                }
+            }
         }
     });
 }
