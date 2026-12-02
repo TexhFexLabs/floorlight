@@ -53,6 +53,7 @@ pub async fn serve_ingress(cfg: IngressConfig, hub: HubHandle) -> std::io::Resul
     let app = Router::new()
         .route("/health", get(|| async { "ok" }))
         .route("/ws", get(ws))
+        .route("/auth", get(auth))
         .route("/", get(index))
         .route("/fonts/{name}", get(font))
         .fallback(get(asset))
@@ -141,7 +142,40 @@ async fn index(
         HeaderValue::from_static("text/html; charset=utf-8"),
     );
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    // Home Assistant embeds the panel in a same-origin iframe
+    h.insert(
+        header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("SAMEORIGIN"),
+    );
     res
+}
+
+/// `GET /auth` under ingress: `204` while the Supervisor forwarded a valid HA user, else
+/// `401` or `403`. Lets the web client verify its panel session after a failed upgrade.
+async fn auth(
+    State(st): State<IngressState>,
+    axum::Extension(conn): axum::Extension<ConnInfo>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(e) = user_role(&st, &conn, &headers).await {
+        return e.into_response();
+    }
+    if !st.web.is_on() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    (
+        StatusCode::NO_CONTENT,
+        [(header::CACHE_CONTROL, "no-store")],
+    )
+        .into_response()
 }
 
 async fn font(

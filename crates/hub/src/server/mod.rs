@@ -353,7 +353,11 @@ async fn api_house_get(State(st): State<AppState>, headers: HeaderMap) -> Respon
     match st.hub.get_house().await {
         Some(doc) => (
             StatusCode::OK,
-            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            [
+                (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-store"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
             doc,
         )
             .into_response(),

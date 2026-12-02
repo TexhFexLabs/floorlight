@@ -6,20 +6,24 @@ use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::Router;
 use hyper::body::Incoming;
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 use tower_service::Service;
 
-/// The first byte and the TLS handshake must arrive within this time.
+/// The first byte, TLS handshake and HTTP request headers must arrive within this time.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Maximum concurrent TCP connections per listener (prevents slowloris / socket exhaustion).
+pub const MAX_CONNECTIONS: usize = 256;
 
 /// What the hub knows about a connection. Handlers read it as an `Extension`.
 #[derive(Clone, Copy, Debug)]
@@ -85,12 +89,18 @@ pub async fn accept_loop(
     shutdown: impl Future<Output = ()>,
 ) {
     tokio::pin!(shutdown);
+    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     loop {
         tokio::select! {
             r = listener.accept() => match r {
                 Ok((stream, peer)) => {
+                    let Ok(permit) = slots.clone().try_acquire_owned() else {
+                        tracing::warn!(%peer, "too many concurrent connections; dropping");
+                        drop(stream);
+                        continue;
+                    };
                     let _ = stream.set_nodelay(true);
-                    tokio::spawn(connection(stream, peer, tls.clone(), router.clone()));
+                    tokio::spawn(connection(stream, peer, tls.clone(), router.clone(), permit));
                 }
                 Err(e) => {
                     tracing::warn!(error = %e, "accept failed");
@@ -107,6 +117,7 @@ async fn connection(
     peer: SocketAddr,
     tls: Option<(TlsAcceptor, [u8; 32])>,
     router: Router,
+    _permit: OwnedSemaphorePermit,
 ) {
     let mut first = [0u8; 1];
     match tokio::time::timeout(HANDSHAKE_TIMEOUT, stream.peek(&mut first)).await {
@@ -149,6 +160,8 @@ async fn connection(
         async move { router.call(req).await }
     });
     if let Err(e) = hyper::server::conn::http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(HANDSHAKE_TIMEOUT)
         .serve_connection(TokioIo::new(io), svc)
         .with_upgrades()
         .await

@@ -87,18 +87,36 @@ impl WsLink {
         }
         inner.borrow_mut().watchdog = Some(watchdog);
         // back in a tab that was hidden (a laptop lid, another HA page): reconnect now
-        // instead of after the backoff; HA has usually renewed the panel session by then
+        // instead of waiting for backoff or the throttled watchdog; HA has usually renewed
+        // the panel session by then
         let me = Rc::downgrade(&inner);
         let on_visible = Closure::<dyn FnMut()>::new(move || {
             let Some(inner) = me.upgrade() else { return };
             let hidden = web_sys::window()
                 .and_then(|w| w.document())
                 .is_some_and(|d| d.hidden());
-            let idle = {
+            if hidden {
+                return;
+            }
+            let (is_final, is_open, stale) = {
                 let i = inner.borrow();
-                !i.bridge.is_open() && !i.bridge.is_final()
+                (
+                    i.bridge.is_final(),
+                    i.bridge.is_open(),
+                    i.bridge.stale(now_ms()),
+                )
             };
-            if !hidden && idle {
+            if is_final {
+                return;
+            }
+            if !is_open {
+                open(&inner);
+            } else if stale {
+                web_sys::console::warn_1(
+                    &"floorlight: tab resumed with a stale socket; reconnecting".into(),
+                );
+                drop_socket(&inner);
+                let _ = inner.borrow_mut().bridge.closed();
                 open(&inner);
             }
         });
@@ -140,6 +158,8 @@ fn open(inner: &Rc<RefCell<Inner>>) {
     let me = Rc::downgrade(inner);
     let on_open = Closure::<dyn FnMut()>::new(move || {
         let Some(inner) = me.upgrade() else { return };
+        // a connected socket proves the session is valid again: reset consecutive 401 count
+        AUTH_FAILURES.with(|f| f.set(0));
         let mut i = inner.borrow_mut();
         let hello = i.bridge.opened(now_ms());
         if let Some(ws) = &i.ws
@@ -259,11 +279,15 @@ fn schedule_retry(inner: &Rc<RefCell<Inner>>) {
     }
     let me = Rc::downgrade(inner);
     let cb = Closure::<dyn FnMut()>::new(move || {
-        // the tab's return may have reconnected already
-        if let Some(inner) = me.upgrade()
-            && !inner.borrow().bridge.is_open()
-        {
-            open(&inner);
+        // the tab's return may have reconnected already (or a version mismatch stopped it)
+        if let Some(inner) = me.upgrade() {
+            let need = {
+                let i = inner.borrow();
+                !i.bridge.is_open() && !i.bridge.is_final()
+            };
+            if need {
+                open(&inner);
+            }
         }
     });
     if let Some(w) = web_sys::window() {
