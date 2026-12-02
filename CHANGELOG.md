@@ -40,9 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   station panel.
 - Editor: **Add object** always shows the whole library (it closes the selected object's
   form, also when the tool is already active); the library has a search field at the top.
-- HA add-on: **Show in sidebar** is on by default. At its first start the add-on sets its own
-  `ingress_panel` through the Supervisor API once (marker `/data/sidebar-panel-set`), so a
-  later "off" stays off; `config.yaml` gains `hassio_api: true`.
+- HA add-on: **Show in sidebar** is on by default on fresh installs. At its first start the
+  add-on sets its own `ingress_panel` through the Supervisor API once (marker
+  `/data/sidebar-panel-set`, with retries if the Supervisor is busy at boot), so a later
+  "off" stays off and existing pre-1.1 installs keep their setting; no `hassio_api` needed.
 - Wire protocol 3 (the theme palette gained `outdoor_floor` and an open list of named extra
   colours for later ones): update the app and the hub together.
 - Editor: refused edits (a crossing outdoor area, crossing walls, …) are explained in German
