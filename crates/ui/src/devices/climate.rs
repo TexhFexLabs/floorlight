@@ -91,7 +91,8 @@ impl DeviceKind for Climate {
         };
         if let Some(t) = num(ctx.state, "current_temperature") {
             let mut args = crate::FluentArgs::new();
-            args.set("value", format!("{t:.1} {unit}"));
+            let formatted = crate::overlay::format::number(t, 1, false, i18n.lang());
+            args.set("value", format!("{formatted} {unit}"));
             ui.label(
                 crate::ds::text::body(
                     i18n.t_args("climate-current", Some(&args)),
@@ -112,14 +113,17 @@ impl DeviceKind for Climate {
                 super::widgets::label_value(ui, &i18n.t("climate-target"), None);
                 // the setpoint in big light type, a stepper beside it
                 ui.horizontal(|ui| {
+                    let setpoint_text = crate::overlay::format::number(v, 1, false, i18n.lang());
                     ui.label(crate::ds::text::display(
-                        format!("{v:.1} {unit}"),
+                        format!("{setpoint_text} {unit}"),
                         &tk,
                         true,
                     ));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let mut f = v as f32;
-                        let fmt = |x: f32| format!("{x:.1}");
+                        let lang = i18n.lang();
+                        let fmt =
+                            |x: f32| crate::overlay::format::number(f64::from(x), 1, false, lang);
                         if crate::ds::widgets::Stepper::new(
                             &mut f,
                             step as f32,

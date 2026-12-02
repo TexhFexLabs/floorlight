@@ -4,7 +4,7 @@
 //! Frames come only from `Window::request_redraw`, which winit maps to one
 //! `requestAnimationFrame`; idle means no rAF and no timer.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -62,6 +62,8 @@ enum WebEvent {
     GpuReady,
     /// A picked file was read (P6.1.1): one frame takes it.
     FilePicked,
+    /// A browser `paste` event queued an `egui::Event::Paste` (F13).
+    ClipboardPaste,
 }
 
 struct ProxyWaker(EventLoopProxy<WebEvent>, WebEvent);
@@ -176,6 +178,14 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
         ui.hud.visible = true;
         ui.stats_window = Some(300);
     }
+    let nav = window.navigator();
+    let ua = nav.user_agent().unwrap_or_default();
+    let plat = js_sys::Reflect::get(&nav, &JsValue::from_str("platform"))
+        .ok()
+        .and_then(|v| v.as_string())
+        .unwrap_or_default();
+    let browser_os = crate::detect_browser_os(&ua, &plat);
+
     let shell = Shell::new(
         state,
         client,
@@ -186,6 +196,9 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
         },
         ui,
     );
+    // Tell egui the browser's host OS so Cmd+A/C/V/X/Z work natively on macOS/iOS
+    // instead of falling back to Unknown (Ctrl-only) on wasm32 (F13).
+    shell.egui_ctx().set_os(to_egui_os(browser_os));
     let app = WebApp {
         shell,
         host: WebHost {
@@ -194,6 +207,9 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
             canvas,
             picked: Rc::new(std::cell::RefCell::new(None)),
             house_file: Rc::new(std::cell::RefCell::new(None)),
+            pending_egui_events: Rc::new(RefCell::new(Vec::new())),
+            local_clipboard: Rc::new(RefCell::new(String::new())),
+            last_dom_paste_ms: Rc::new(Cell::new(-1.0)),
             proxy: proxy.clone(),
         },
         backend,
@@ -204,9 +220,24 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
         start: perf_now(),
         gpu_started: false,
         frames: FrameClock::default(),
+        is_mac: browser_os.is_mac(),
+        modifiers: winit::keyboard::ModifiersState::empty(),
+        _dom_listeners: Vec::new(),
     };
     event_loop.spawn_app(app);
     Ok(())
+}
+
+fn to_egui_os(os: crate::BrowserOs) -> egui::os::OperatingSystem {
+    use egui::os::OperatingSystem;
+    match os {
+        crate::BrowserOs::Mac => OperatingSystem::Mac,
+        crate::BrowserOs::Ios => OperatingSystem::IOS,
+        crate::BrowserOs::Windows => OperatingSystem::Windows,
+        crate::BrowserOs::Android => OperatingSystem::Android,
+        crate::BrowserOs::Linux => OperatingSystem::Nix,
+        crate::BrowserOs::Unknown => OperatingSystem::Unknown,
+    }
 }
 
 /// The `localStorage` item that holds the viewer preferences (`k=v;k=v`).
@@ -234,6 +265,13 @@ struct WebHost {
     /// A house file the browser read for "Import a house" (1.0.2): its name and bytes,
     /// `None` bytes when it was too large.
     house_file: HouseSlot,
+    /// Clipboard events queued by DOM listeners / shortcuts for the next egui frame (F13).
+    pending_egui_events: Rc<RefCell<Vec<egui::Event>>>,
+    /// Fallback in-tab clipboard if the browser blocks clipboard writes/reads (F13).
+    local_clipboard: Rc<RefCell<String>>,
+    /// Timestamp of the last native DOM `paste` event so we can fall back to
+    /// `navigator.clipboard.readText()` on browsers (Safari on `<canvas>`) that suppress it.
+    last_dom_paste_ms: Rc<Cell<f64>>,
     proxy: EventLoopProxy<WebEvent>,
 }
 
@@ -250,13 +288,26 @@ impl Host for WebHost {
     }
 
     fn egui_input(&mut self) -> egui::RawInput {
-        match (&mut self.egui, &self.window) {
+        let mut raw = match (&mut self.egui, &self.window) {
             (Some(s), Some(w)) => s.take_egui_input(w),
             _ => egui::RawInput::default(),
-        }
+        };
+        raw.events
+            .extend(self.pending_egui_events.borrow_mut().drain(..));
+        raw
     }
 
     fn egui_output(&mut self, output: egui::PlatformOutput) {
+        // egui-winit on wasm32 only keeps an in-memory string; mirror CopyText to the
+        // browser's real clipboard too (F13).
+        for cmd in &output.commands {
+            if let egui::OutputCommand::CopyText(text) = cmd
+                && !text.is_empty()
+            {
+                *self.local_clipboard.borrow_mut() = text.clone();
+                write_browser_clipboard(&self.canvas, text);
+            }
+        }
         if let (Some(s), Some(w)) = (&mut self.egui, &self.window) {
             s.handle_platform_output(w, output);
         }
@@ -383,6 +434,9 @@ struct WebApp {
     start: f64,
     gpu_started: bool,
     frames: FrameClock,
+    is_mac: bool,
+    modifiers: winit::keyboard::ModifiersState,
+    _dom_listeners: Vec<JsValue>,
 }
 
 /// Requests an adapter and device on the canvas: WebGPU first, then WebGL2. Limits are
@@ -485,9 +539,13 @@ impl ApplicationHandler<WebEvent> for WebApp {
             return;
         }
         self.gpu_started = true;
+        // Disable winit's blanket preventDefault so Cmd/Ctrl+V still triggers the browser's
+        // synchronous native `paste` event; install_dom_listeners selectively prevents wheel,
+        // touch, contextmenu and non-paste keys (F13).
         let attrs = Window::default_attributes()
             .with_title("floorlight")
-            .with_canvas(Some(self.host.canvas.clone()));
+            .with_canvas(Some(self.host.canvas.clone()))
+            .with_prevent_default(false);
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Arc::new(w),
             Err(e) => {
@@ -495,15 +553,27 @@ impl ApplicationHandler<WebEvent> for WebApp {
                 return;
             }
         };
-        self.host.egui = Some(egui_winit::State::new(
+        let mut egui_state = egui_winit::State::new(
             self.shell.egui_ctx().clone(),
             egui::ViewportId::ROOT,
             event_loop,
             Some(window.scale_factor() as f32),
             None,
             Some(MAX_ASSET_TEXTURE as usize),
-        ));
+        );
+        // Handle Copy/Cut/Paste via our browser clipboard bridge instead of egui-winit's
+        // empty wasm32 in-memory stub (F13).
+        egui_state.set_clipboard_shortcuts(false);
+        self.host.egui = Some(egui_state);
         self.host.window = Some(window);
+        self._dom_listeners = install_dom_listeners(
+            &self.host.canvas,
+            self.is_mac,
+            self.host.pending_egui_events.clone(),
+            self.host.local_clipboard.clone(),
+            self.host.last_dom_paste_ms.clone(),
+            self.proxy.clone(),
+        );
         let slot = self.gpu.clone();
         let proxy = self.proxy.clone();
         let canvas = self.host.canvas.clone();
@@ -526,11 +596,80 @@ impl ApplicationHandler<WebEvent> for WebApp {
                 Backend::Hub(link) => link.pump(),
             },
             WebEvent::GpuReady => self.gpu_ready(),
-            WebEvent::FilePicked => self.host.request_redraw(),
+            WebEvent::FilePicked | WebEvent::ClipboardPaste => self.host.request_redraw(),
         }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        match &event {
+            WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
+            WindowEvent::Focused(false) => {
+                self.modifiers = winit::keyboard::ModifiersState::empty();
+            }
+            WindowEvent::KeyboardInput { event: k, .. }
+                if k.state == winit::event::ElementState::Pressed =>
+            {
+                if let Some(key_str) = key_label(k)
+                    && let Some(action) = crate::clipboard_action(
+                        self.is_mac,
+                        self.modifiers.super_key(),
+                        self.modifiers.control_key(),
+                        self.modifiers.alt_key(),
+                        self.modifiers.shift_key(),
+                        key_str,
+                    )
+                {
+                    match action {
+                        crate::ClipboardAction::Copy => {
+                            self.host
+                                .pending_egui_events
+                                .borrow_mut()
+                                .push(egui::Event::Copy);
+                            self.host.request_redraw();
+                        }
+                        crate::ClipboardAction::Cut => {
+                            self.host
+                                .pending_egui_events
+                                .borrow_mut()
+                                .push(egui::Event::Cut);
+                            self.host.request_redraw();
+                        }
+                        crate::ClipboardAction::Paste => {
+                            // Prefer the synchronous native DOM `paste` event; if the browser
+                            // suppressed it (e.g. Safari on a focused `<canvas>`), fall back
+                            // to `navigator.clipboard.readText()` / in-tab clipboard after
+                            // the current keydown turn finishes.
+                            let before = self.host.last_dom_paste_ms.get();
+                            let last = self.host.last_dom_paste_ms.clone();
+                            let pending = self.host.pending_egui_events.clone();
+                            let local = self.host.local_clipboard.clone();
+                            let proxy = self.proxy.clone();
+                            wasm_bindgen_futures::spawn_local(async move {
+                                // Yield one microtask so a synchronous DOM `paste` fires first.
+                                let _ = wasm_bindgen_futures::JsFuture::from(
+                                    js_sys::Promise::resolve(&JsValue::UNDEFINED),
+                                )
+                                .await;
+                                if last.get() != before {
+                                    return;
+                                }
+                                let text = read_browser_clipboard()
+                                    .await
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or_else(|| local.borrow().clone());
+                                let text = text.replace("\r\n", "\n");
+                                if !text.is_empty() {
+                                    pending.borrow_mut().push(egui::Event::Paste(text));
+                                    let _ = proxy.send_event(WebEvent::ClipboardPaste);
+                                }
+                            });
+                        }
+                    }
+                    return;
+                }
+            }
+            _ => {}
+        }
         let consumed = match (&mut self.host.egui, &self.host.window) {
             (Some(s), Some(w)) if !matches!(event, WindowEvent::RedrawRequested) => {
                 let r = s.on_window_event(w, &event);
@@ -659,4 +798,156 @@ fn open_picker(
     input.set_onchange(Some(&on_change.into_js_value().unchecked_into()));
     input.click();
     Ok(())
+}
+
+/// Maps a winit key press to a short ASCII key name for clipboard shortcut matching (F13).
+fn key_label(k: &winit::event::KeyEvent) -> Option<&str> {
+    if let winit::keyboard::Key::Character(s) = &k.logical_key {
+        return Some(s.as_str());
+    }
+    match k.physical_key {
+        winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::KeyC) => Some("c"),
+        winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::KeyX) => Some("x"),
+        winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::KeyV) => Some("v"),
+        _ => None,
+    }
+}
+
+/// Installs selective `preventDefault` listeners on the canvas (keeping Cmd/Ctrl+V free so
+/// the browser fires native DOM `paste` events) plus the `window` `paste` listener (F13).
+fn install_dom_listeners(
+    canvas: &HtmlCanvasElement,
+    is_mac: bool,
+    pending: Rc<RefCell<Vec<egui::Event>>>,
+    local_clipboard: Rc<RefCell<String>>,
+    last_dom_paste_ms: Rc<Cell<f64>>,
+    proxy: EventLoopProxy<WebEvent>,
+) -> Vec<JsValue> {
+    let mut keep = Vec::new();
+    let non_passive = web_sys::AddEventListenerOptions::new();
+    non_passive.set_passive(false);
+
+    // Wheel, touch and right-click must not scroll the host page or open a context menu.
+    for ev_name in ["wheel", "touchstart", "touchmove", "contextmenu"] {
+        let cb = Closure::<dyn FnMut(web_sys::Event)>::new(|e: web_sys::Event| {
+            e.prevent_default();
+        });
+        let js = cb.into_js_value();
+        let _ = canvas.add_event_listener_with_callback_and_add_event_listener_options(
+            ev_name,
+            js.unchecked_ref(),
+            &non_passive,
+        );
+        keep.push(js);
+    }
+
+    // Prevent browser defaults for keys handled by egui/floorlight, but leave Paste
+    // (Cmd/Ctrl+V) and browser reload/DevTools alone so native `paste` fires synchronously.
+    let keydown =
+        Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |e: web_sys::KeyboardEvent| {
+            if crate::should_prevent_keydown(
+                is_mac,
+                e.meta_key(),
+                e.ctrl_key(),
+                e.alt_key(),
+                e.shift_key(),
+                &e.key(),
+            ) {
+                e.prevent_default();
+            }
+        });
+    let kd_js = keydown.into_js_value();
+    let _ = canvas.add_event_listener_with_callback("keydown", kd_js.unchecked_ref());
+    keep.push(kd_js);
+
+    // Native DOM `paste` listener on `window`: works over HTTP and HTTPS and inside the HA
+    // ingress iframe without clipboard-read permission prompts.
+    if let Some(window) = web_sys::window() {
+        let on_paste = Closure::<dyn FnMut(web_sys::ClipboardEvent)>::new(
+            move |e: web_sys::ClipboardEvent| {
+                last_dom_paste_ms.set(perf_now());
+                let raw = e
+                    .clipboard_data()
+                    .and_then(|d| d.get_data("text/plain").ok())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| local_clipboard.borrow().clone());
+                let text = raw.replace("\r\n", "\n");
+                if !text.is_empty() {
+                    e.prevent_default();
+                    pending.borrow_mut().push(egui::Event::Paste(text));
+                    let _ = proxy.send_event(WebEvent::ClipboardPaste);
+                }
+            },
+        );
+        let p_js = on_paste.into_js_value();
+        let _ = window.add_event_listener_with_callback("paste", p_js.unchecked_ref());
+        keep.push(p_js);
+    }
+    keep
+}
+
+/// Reads plain text from `navigator.clipboard.readText()` when available (Safari fallback
+/// when the browser does not emit a DOM `paste` event for a focused `<canvas>`, F13).
+async fn read_browser_clipboard() -> Option<String> {
+    let window = web_sys::window()?;
+    let nav = window.navigator();
+    let val = js_sys::Reflect::get(&nav, &JsValue::from_str("clipboard")).ok()?;
+    let cb = val.dyn_into::<web_sys::Clipboard>().ok()?;
+    let text = wasm_bindgen_futures::JsFuture::from(cb.read_text())
+        .await
+        .ok()?;
+    text.as_string()
+}
+
+/// Copies `text` to the browser clipboard: `navigator.clipboard.writeText` first, falling
+/// back to a hidden `<textarea>` + `document.execCommand("copy")` on HTTP / strict iframes
+/// while restoring focus to the canvas (F13).
+fn write_browser_clipboard(canvas: &HtmlCanvasElement, text: &str) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let nav = window.navigator();
+    if let Ok(val) = js_sys::Reflect::get(&nav, &JsValue::from_str("clipboard"))
+        && let Ok(cb) = val.dyn_into::<web_sys::Clipboard>()
+    {
+        let promise = cb.write_text(text);
+        let canvas = canvas.clone();
+        let fallback = text.to_owned();
+        wasm_bindgen_futures::spawn_local(async move {
+            if wasm_bindgen_futures::JsFuture::from(promise).await.is_err() {
+                exec_command_copy(&canvas, &fallback);
+            }
+        });
+        return;
+    }
+    exec_command_copy(canvas, text);
+}
+
+fn exec_command_copy(canvas: &HtmlCanvasElement, text: &str) {
+    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+        return;
+    };
+    let Some(body) = doc.body() else {
+        return;
+    };
+    let Ok(el) = doc.create_element("textarea") else {
+        return;
+    };
+    let Ok(area) = el.dyn_into::<web_sys::HtmlTextAreaElement>() else {
+        return;
+    };
+    area.set_value(text);
+    let _ = area.set_attribute("style", "position:fixed;top:-9999px;left:-9999px;opacity:0");
+    if body.append_child(&area).is_err() {
+        return;
+    }
+    let _ = area.focus();
+    area.select();
+    if let Ok(exec) = js_sys::Reflect::get(&doc, &JsValue::from_str("execCommand"))
+        && let Ok(func) = exec.dyn_into::<js_sys::Function>()
+    {
+        let _ = func.call1(&doc, &JsValue::from_str("copy"));
+    }
+    let _ = body.remove_child(&area);
+    let _ = canvas.focus();
 }

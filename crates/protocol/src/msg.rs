@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::entity::{Attributes, EntityDiff, EntityRef, EntityState};
 
 /// Bumped on every incompatible change to [`ServerMsg`] or [`ClientMsg`].
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 
 /// The largest file a client uploads in one message (`ClientMsg::ImportBundle`): the
 /// hub's 16 MiB message limit minus room for the frame itself (phase 6 review I1).
@@ -539,6 +539,9 @@ pub struct EntityInfo {
     /// Hidden in HA (`hidden_by`; registry only, P8.G.5).
     #[serde(default)]
     pub hidden: bool,
+    /// HA area name (from the entity's own `area_id` or its device's; registry only, F12).
+    #[serde(default)]
+    pub area: Option<Box<str>>,
 }
 
 /// Client → core/hub. `Hello` is frozen like [`ServerMsg::Hello`].
@@ -758,6 +761,7 @@ mod tests {
             text: [0.9; 4],
             panel: [0.0; 4],
             warn: [1.0; 4],
+            extra: vec![("lawn".into(), [0.2, 0.4, 0.1, 1.0])],
             ..Default::default()
         }
     }
@@ -1000,8 +1004,10 @@ mod tests {
     #[test]
     /// 2 since phase 8 (owner, 2026-12-02): the redesign changed `Welcome`, `HaInfo`,
     /// the hub settings and more; a 1.0.0-rc client and hub must refuse each other.
-    fn version_is_two() {
-        assert_eq!(PROTOCOL_VERSION, 2);
+    /// 3 since 1.1.0 (P9.2, ADR 0051): `ThemePalette` gained `outdoor_floor`, so a 1.0
+    /// client would misread the themes of a 1.1 hub.
+    fn version_is_three() {
+        assert_eq!(PROTOCOL_VERSION, 3);
     }
 
     /// P8.3.3: `HaInfo` and `Welcome` with `device` round-trip through postcard.

@@ -118,6 +118,7 @@ pub fn parse_theme(
             "alert" => &mut p.alert,
             "info" => &mut p.info,
             "glow" => &mut p.glow,
+            "outdoor_floor" => &mut p.outdoor_floor,
             other => {
                 warnings.push(format!("{other}: unknown colour key"));
                 continue;
@@ -448,6 +449,58 @@ mod tests {
         assert_eq!(p.card, card);
         assert_eq!(p.glow, hex(0xffd59a));
         assert_ne!(p.card, builtin(true).card, "not Obsidian's card");
+        // P9.2: the outdoor floor follows this file's floor, not Obsidian's
+        let floor = hex(0x3f5069);
+        let derived = ThemePalette {
+            dark: true,
+            floor,
+            ..ThemePalette::default()
+        }
+        .derived();
+        assert_eq!(p.outdoor_floor, derived.outdoor_floor);
+        assert_ne!(p.outdoor_floor, builtin(true).outdoor_floor);
+    }
+
+    /// P9.2 (ADR 0051): every built-in theme sets its own `outdoor_floor`.
+    #[test]
+    fn builtin_themes_set_outdoor_floor() {
+        for text in BUILTINS {
+            assert!(text.contains("\noutdoor_floor = \"#"), "{text}");
+        }
+        // every built-in's value is its own floor's derivation, to 1/255 (review M7)
+        for t in builtins() {
+            let derived = ThemePalette {
+                dark: t.dark,
+                floor: t.floor,
+                ..ThemePalette::default()
+            }
+            .derived();
+            let srgb = |l: f32| {
+                let s = if l <= 0.003_130_8 {
+                    l * 12.92
+                } else {
+                    1.055 * l.powf(1.0 / 2.4) - 0.055
+                };
+                (s * 255.0).round()
+            };
+            for c in 0..3 {
+                assert!(
+                    (srgb(t.outdoor_floor[c]) - srgb(derived.outdoor_floor[c])).abs() <= 1.0,
+                    "{}: {:?} vs {:?}",
+                    t.name,
+                    t.outdoor_floor,
+                    derived.outdoor_floor
+                );
+            }
+        }
+        assert_eq!(builtins()[0].outdoor_floor, hex(0x212723));
+        let (p, w) = parse_theme(
+            "name = \"X\"\n[colors]\noutdoor_floor = \"#102030\"\n",
+            builtin,
+        )
+        .unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(p.outdoor_floor, hex(0x102030));
     }
 
     #[test]

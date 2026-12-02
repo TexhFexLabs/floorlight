@@ -24,8 +24,9 @@ Press **E** to open the editor (on a touch kiosk: the edit button, protected by 
 2. **Walls:** the wall tool draws connected walls; ends snap to existing nodes and to right angles. Thickness is set per wall.
 3. **Rooms** are found automatically from closed wall loops. Click a room to name it and bind its climate sensors (temperature, humidity, CO₂).
 4. **Doors and windows:** the door and window tools place an opening on a wall; set width, height, sill, hinge side and swing. Bind a contact sensor and the door swings in 3D.
-5. **Objects:** pick from the library (lamps, blocks, sensors, servers, media), place, move and rotate them.
-6. **Entities:** select an object and pick its Home Assistant entity. The **List** page (tab **Devices**) lists every HA entity, unplaced ones first, to help you find what is still missing.
+5. **Outdoor areas:** a terrace or a balcony is a room marked **Outdoors**. Draw it with the area tool (trees icon): click its corners (they snap like wall ends), then click the first corner again or press Enter; Esc cancels. It needs no walls, gets no roof or ceiling, and its floor has its own colour. Any room can be switched with the **Outdoors** switch in its inspector. Lamps, sensors and furniture go on it as in a room, its climate sensors give it a tag and it shows in the heatmap; the title line counts it apart from the rooms ("4 rooms · 1 outdoor area").
+6. **Objects:** pick from the library (lamps, blocks, sensors, servers, media), place, move and rotate them.
+7. **Entities:** select an object and pick its Home Assistant entity. The **List** page (tab **Devices**) lists every HA entity, unplaced ones first, to help you find what is still missing.
 
 Every save makes a backup first ([backups.md](backups.md)).
 

@@ -232,7 +232,7 @@ fn double_click_in_a_room_opens_its_climate_form() {
         p.assign,
         EntityTarget::RoomClimate("r1".into(), ClimateSlot::Co2)
     );
-    assert_eq!(p.target, Target::Climate);
+    assert_eq!(p.target, Target::Climate(ClimateSlot::Co2));
     let ok = accepts(&p.target);
     assert!(ok("sensor") && !ok("light") && !ok("binary_sensor"));
     // clearing queues the edit
@@ -291,6 +291,7 @@ fn station_form_binds_a_device() {
         platform: None,
         category: None,
         hidden: false,
+        area: None,
     };
     let list = vec![info("sensor.wind", "Wind"), info("sensor.temp", "Temp")];
     let mut form = StationForm::new(FloorId::from("eg"), id.clone(), None);

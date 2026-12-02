@@ -13,7 +13,7 @@
 - [U] **No roof, invisible ceiling slab per floor** (chosen; see 0013).
 
 ## Decision
-- [C] Lamp glow is a billboard glow, a floor decal and an optional cone, blended additively. There is no dynamic light per lamp.
+- [C] Lamp glow is a billboard glow, a floor decal and an optional cone, blended additively. There is no dynamic light per lamp. *Superseded by [0052](0052-room-lighting.md): every lit lamp also lights its own room.*
 - [C] The sun position comes from HA `get_config` (lat/lon/elevation/time zone) and the house's north angle. It is computed with `solar-positioning` 0.8 (NREL SPA, pinned).
 - [C] One directional light uses a 2048² shadow map (1024 on lower presets) with 3×3 PCF. Under Auto, High on a low-power iGPU uses 1024² ([0049](0049-auto-quality-on-low-power-igpus.md)).
 - [C] The shadow map is re-rendered only when the sun moves more than 1° (about every 4 minutes) or the geometry changes. Otherwise it is cached. This replaces the earlier 0.25° (Consistency pass), to match the owner's "only every few minutes".

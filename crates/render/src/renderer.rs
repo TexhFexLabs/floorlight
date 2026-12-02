@@ -63,6 +63,8 @@ struct ColorsUniform {
     wall_side: [f32; 4],
     /// Theme lamp glow colour (P8.2.3).
     glow: [f32; 4],
+    /// The floor slab of outdoor rooms (P9.2).
+    outdoor_floor: [f32; 4],
 }
 
 impl From<&Palette> for ColorsUniform {
@@ -83,6 +85,7 @@ impl From<&Palette> for ColorsUniform {
             heat_slots: [[u32::MAX; 4]; 2],
             wall_side,
             glow: p.glow,
+            outdoor_floor: p.outdoor_floor,
         }
     }
 }
@@ -203,6 +206,9 @@ pub struct Renderer {
     glow: GlowPass,
     grid: crate::grid::GridPass,
     shadow: ShadowPass,
+    /// Room-bound lamp light (L2, ADR 0052) and its uniform (binding 8).
+    lamps: crate::lamps::LampLights,
+    lamps_buf: TrackedBuffer,
     /// The shared pipeline layout (pipelines are rebuilt on an MSAA change).
     layout: wgpu::PipelineLayout,
     quality: crate::quality::QualitySettings,
@@ -214,7 +220,7 @@ pub struct Renderer {
     scene: SceneTarget,
     /// Optional dual-Kawase backdrop blur chain (High quality only, P8.2.2).
     blur: Option<crate::blur::BlurChain>,
-    /// Ultra's ambient occlusion (ADR 0045).
+    /// Contact shadows: ambient occlusion at High and Ultra (ADR 0045, 0052).
     ssao: Option<crate::ssao::SsaoPass>,
     blur_runs: u64,
     /// The scene render and the regions the backdrop was last blurred for.
@@ -378,8 +384,18 @@ impl ShadowPass {
         }
     }
 
-    fn write_light(&self, gpu: &GpuContext) {
-        let u = match self.sun {
+    /// The light uniform of the current sun: the shadow matrix and the face light (L1).
+    /// Without a sun, the fixed key light stands in for it, with no shadow.
+    fn uniform(&self) -> LightUniform {
+        let face = crate::lighting::face_light(self.sun, self.day);
+        let rgb = |c: [f32; 3]| [c[0], c[1], c[2], 0.0];
+        let base = LightUniform {
+            sky: rgb(face.sky),
+            ground: rgb(face.ground),
+            sun: rgb(face.sun),
+            ..LightUniform::NONE
+        };
+        match self.sun {
             Some(dir) => LightUniform {
                 view_proj: light_view_proj(dir, self.bounds.0, self.bounds.1).to_cols_array_2d(),
                 dir: dir.normalize_or(Vec3::Z).extend(0.0).to_array(),
@@ -389,11 +405,18 @@ impl ShadowPass {
                     1.0 / self.map.size as f32,
                     if self.pcf16 { 1.0 } else { 0.0 },
                 ],
+                ..base
             },
-            None => LightUniform::NONE,
-        };
+            None => LightUniform {
+                dir: crate::lighting::KEY_DIR.normalize().extend(0.0).to_array(),
+                ..base
+            },
+        }
+    }
+
+    fn write_light(&self, gpu: &GpuContext) {
         gpu.queue
-            .write_buffer(&self.light.buffer, 0, bytemuck::bytes_of(&u));
+            .write_buffer(&self.light.buffer, 0, bytemuck::bytes_of(&self.uniform()));
     }
 
     /// Whether this frame renders the map.
@@ -638,6 +661,7 @@ impl SlotTexture {
 struct BindParts<'a> {
     globals: &'a TrackedBuffer,
     colors: &'a TrackedBuffer,
+    lamps: &'a TrackedBuffer,
     slots: &'a SlotTexture,
     heat: &'a HeatTexture,
     sampler: &'a wgpu::Sampler,
@@ -652,6 +676,7 @@ fn make_bind_group(
     let BindParts {
         globals,
         colors,
+        lamps,
         slots,
         heat,
         sampler,
@@ -693,12 +718,17 @@ fn make_bind_group(
                 binding: 7,
                 resource: shadow.light.buffer.as_entire_binding(),
             },
+            wgpu::BindGroupEntry {
+                binding: 8,
+                resource: lamps.buffer.as_entire_binding(),
+            },
         ],
     })
 }
 
-const MESH_ATTRS: [wgpu::VertexAttribute; 4] =
-    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32, 3 => Uint32];
+const MESH_ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+    0 => Float32x3, 1 => Float32x3, 2 => Uint32, 3 => Uint32, 4 => Uint32
+];
 const CUBE_ATTRS: [wgpu::VertexAttribute; 2] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
 const INSTANCE_ATTRS: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
@@ -1336,6 +1366,7 @@ impl Renderer {
                         count: None,
                     },
                     entry(7, wgpu::ShaderStages::FRAGMENT),
+                    entry(8, wgpu::ShaderStages::FRAGMENT),
                 ],
             });
         let slots = SlotTexture::new(gpu, 1);
@@ -1349,12 +1380,21 @@ impl Renderer {
             ..Default::default()
         });
         let shadow = ShadowPass::new(gpu);
+        shadow.write_light(gpu);
+        let lamps_buf = TrackedBuffer::with_data(
+            &gpu.device,
+            "lamps",
+            uniform,
+            bytemuck::bytes_of(&crate::lamps::LampsUniform::zeroed()),
+            &gpu.mem,
+        );
         let bind_group = make_bind_group(
             gpu,
             &bgl,
             BindParts {
                 globals: &globals,
                 colors: &colors,
+                lamps: &lamps_buf,
                 slots: &slots,
                 heat: &heat,
                 sampler: &heat_sampler,
@@ -1385,6 +1425,12 @@ impl Renderer {
             .backdrop_blur
             .then(|| crate::blur::BlurChain::new(gpu, color_format, render_sz, &scene.view));
         let backdrop_rev = u64::from(blur.is_some());
+        let ssao_on = quality.ssao && msaa > 1 && gpu.info.backend != wgpu::Backend::Gl;
+        let targets = make_targets(gpu, color_format, msaa, render_sz, ssao_on);
+        let ssao = ssao_on
+            .then(|| crate::ssao::SsaoPass::new(gpu, color_format, &targets.depth.1, render_sz));
+        let mut lamps = crate::lamps::LampLights::new();
+        lamps.set_max(quality.lamp_lights as usize);
         Self {
             color_format,
             msaa,
@@ -1414,6 +1460,8 @@ impl Renderer {
             glow,
             grid,
             shadow,
+            lamps,
+            lamps_buf,
             layout,
             quality,
             window: size,
@@ -1425,9 +1473,9 @@ impl Renderer {
             last_blur: None,
             blur_scratch: Default::default(),
             backdrop_scale: 1.0,
-            ssao: None,
+            ssao,
             backdrop_rev,
-            targets: make_targets(gpu, color_format, msaa, render_sz, false),
+            targets,
             scene_renders: 0,
             draw_calls: 0,
         }
@@ -1480,6 +1528,7 @@ impl Renderer {
             self.shadow.write_light(gpu);
         }
         self.glow.cones = q.cones;
+        self.lamps.set_max(q.lamp_lights as usize);
         self.quality = q;
         self.resolve_draws();
         self.remake_targets(gpu);
@@ -1487,8 +1536,9 @@ impl Renderer {
 
     fn remake_targets(&mut self, gpu: &GpuContext) {
         let size = self.render_size();
-        // SSAO needs a multisampled depth it can read (Ultra; MSAA 1 has no SSAO)
-        let ssao = self.quality.ssao && self.msaa > 1;
+        // SSAO needs a multisampled depth it can read (High and Ultra; MSAA 1 has no
+        // SSAO); WebGL2 cannot sample a multisampled depth texture
+        let ssao = self.quality.ssao && self.msaa > 1 && gpu.info.backend != wgpu::Backend::Gl;
         self.targets = make_targets(gpu, self.color_format, self.msaa, size, ssao);
         if ssao {
             match &mut self.ssao {
@@ -1550,7 +1600,7 @@ impl Renderer {
         gpu.queue.write_buffer(
             &self.colors.buffer,
             std::mem::offset_of!(ColorsUniform, wall_side) as u64,
-            bytemuck::cast_slice(&[c.wall_side, c.glow]),
+            bytemuck::cast_slice(&[c.wall_side, c.glow, c.outdoor_floor]),
         );
         self.grid.set_palette(gpu, &palette);
     }
@@ -1632,6 +1682,26 @@ impl Renderer {
             )
         });
         self.glow.set(gpu, objects);
+        self.lamps.set(&objects.lamps, &self.instances);
+        self.flush_lamps(gpu);
+    }
+
+    /// Uploads the lamp light uniform if a light changed (L2). No allocation.
+    fn flush_lamps(&mut self, gpu: &GpuContext) {
+        if let Some(u) = self.lamps.take_uniform() {
+            gpu.queue
+                .write_buffer(&self.lamps_buf.buffer, 0, bytemuck::bytes_of(u));
+        }
+    }
+
+    /// Number of lamp lights in the last upload (L2).
+    pub fn lamp_lights_active(&self) -> u32 {
+        self.lamps.active()
+    }
+
+    /// The lamp lights (sources and state).
+    pub fn lamp_lights(&self) -> &crate::lamps::LampLights {
+        &self.lamps
     }
 
     /// The sun (P5.2.2): the direction toward it ([`crate::sun_direction`]) and whether it
@@ -1715,6 +1785,7 @@ impl Renderer {
         self.pending_instances.is_some()
             || self.pending_slot_rows.is_some()
             || self.glow.pending.is_some()
+            || self.lamps.is_dirty()
     }
 
     /// Writes everything staged since the last flush: one `write_buffer` for the changed
@@ -1732,6 +1803,7 @@ impl Renderer {
             }
         }
         self.glow.flush(gpu);
+        self.flush_lamps(gpu);
         if let Some((a, b)) = self.pending_slot_rows.take() {
             let rows = (self.slots.states.len() as u32).div_ceil(slots::SLOT_ROW);
             let end = (b + 1).min(rows);
@@ -1772,6 +1844,7 @@ impl Renderer {
             BindParts {
                 globals: &self.globals,
                 colors: &self.colors,
+                lamps: &self.lamps_buf,
                 slots: &self.slots,
                 heat: &self.heat,
                 sampler: &self.heat_sampler,
@@ -1837,6 +1910,7 @@ impl Renderer {
                 *dst = inst;
                 self.pending_instances = Some(widen(self.pending_instances, slot));
                 self.glow.stage(slot, &inst);
+                self.lamps.stage(slot, &inst);
             }
         }
     }
@@ -1847,6 +1921,7 @@ impl Renderer {
         // viewport.w: Ultra's smooth edges (ADR 0045)
         let mut cam = *camera;
         cam.viewport[3] = if self.quality.edge_quads { 1.0 } else { 0.0 };
+        self.flush_lamps(gpu);
         gpu.queue
             .write_buffer(&self.globals.buffer, 0, bytemuck::bytes_of(&cam));
         let mut encoder = gpu
@@ -1927,7 +2002,7 @@ impl Renderer {
                 glam::Mat4::from_cols_array_2d(&cam.view_proj),
                 glam::Vec4::from(cam.eye).truncate(),
             );
-            calls += 3;
+            // three full-screen passes, counted by `ssao_runs`, not as scene draws
         }
         self.draw_calls = calls;
         self.scene_renders += 1;
@@ -2000,7 +2075,7 @@ impl Renderer {
         pass.draw(0..3, 0..1);
     }
 
-    /// How often Ultra's SSAO ran; `None` while it is off (ADR 0045).
+    /// How often the SSAO (contact shadows) ran; `None` while it is off (ADR 0045, 0052).
     pub fn ssao_runs(&self) -> Option<u64> {
         self.ssao.as_ref().map(|s| s.runs())
     }
@@ -2128,6 +2203,8 @@ impl Renderer {
         }
     }
 
+    /// The scene's geometry draws in the last frame (grid, walls, parts, edges, glow); the
+    /// full-screen SSAO passes are not counted (see [`Self::ssao_runs`]).
     pub fn draw_calls_last_frame(&self) -> u32 {
         self.draw_calls
     }
@@ -2184,5 +2261,22 @@ mod tests {
         }
         assert_eq!(u.wall_side[3], 1.0);
         assert_eq!(u.glow, p.glow);
+    }
+
+    /// P9.2: the outdoor floor colour reaches the shaders, after the colours the uniform
+    /// had before (the WGSL struct appends it).
+    #[test]
+    fn outdoor_floor_is_in_the_colours_uniform() {
+        let p = Palette {
+            outdoor_floor: [0.1, 0.3, 0.1, 1.0],
+            ..Palette::blueprint_dark_placeholder()
+        };
+        let u = ColorsUniform::from(&p);
+        assert_eq!(u.outdoor_floor, p.outdoor_floor);
+        assert_eq!(
+            std::mem::offset_of!(ColorsUniform, outdoor_floor),
+            std::mem::offset_of!(ColorsUniform, glow) + 16
+        );
+        assert_eq!(std::mem::size_of::<ColorsUniform>() % 16, 0);
     }
 }

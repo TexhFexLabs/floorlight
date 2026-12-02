@@ -73,7 +73,8 @@ text = "#ededef"
 panel = "#111113"
 warn = "#f5a524"
 # optional; derived from the core colours when missing:
-# surface, card, dim, faint, on_accent, ok, alert, info, glow
+# surface, card, dim, faint, on_accent, ok, alert, info, glow,
+# outdoor_floor (the floor of outdoor areas such as a terrace)
 ```
 
 A missing core colour comes from the default theme of the same base. Dimmed and faint text are lightened or darkened as needed so they stay readable on the panel.

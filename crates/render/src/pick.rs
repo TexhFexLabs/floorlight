@@ -8,8 +8,8 @@ use crate::camera::Ray;
 /// The pickable objects of a scene.
 #[derive(Clone, Debug, Default)]
 pub struct PickSet {
-    /// World → unit-cube space, per object.
-    items: Vec<(ObjectId, Mat4)>,
+    /// `(id, world → unit-cube, world centre, world axis extents)` per object.
+    items: Vec<(ObjectId, Mat4, Vec3, Vec3)>,
 }
 
 impl PickSet {
@@ -24,7 +24,16 @@ impl PickSet {
             items
                 .iter()
                 .filter(|(_, m)| m.determinant().abs() > 1e-12)
-                .map(|(id, m)| (id.clone(), m.inverse())),
+                .map(|(id, m)| {
+                    let centre = m.transform_point3(Vec3::ZERO);
+                    let ext = Vec3::new(
+                        m.x_axis.truncate().length(),
+                        m.y_axis.truncate().length(),
+                        m.z_axis.truncate().length(),
+                    )
+                    .max(Vec3::splat(1e-4));
+                    (id.clone(), m.inverse(), centre, ext)
+                }),
         );
     }
 
@@ -40,10 +49,10 @@ impl PickSet {
     /// inside a box hits it at distance 0. Does not allocate.
     pub fn pick(&self, ray: &Ray) -> Option<(&ObjectId, f32)> {
         let mut best: Option<(&ObjectId, f32)> = None;
-        for (id, inv) in &self.items {
+        for (id, inv, _, _) in &self.items {
             let o = inv.transform_point3(ray.origin);
             let d = inv.transform_vector3(ray.dir);
-            if let Some(t) = slab(o, d)
+            if let Some(t) = slab(o, d, Vec3::splat(0.5))
                 && best.is_none_or(|(_, b)| t < b)
             {
                 best = Some((id, t));
@@ -51,20 +60,59 @@ impl PickSet {
         }
         best
     }
+
+    /// Like [`Self::pick`], but thin objects (such as LED strips and wall lamps) get a
+    /// minimum pick radius of `pad_px` in screen space (`rad_per_px` from
+    /// [`crate::OrbitCamera::rad_per_px`]; F11). Does not allocate.
+    pub fn pick_near(&self, ray: &Ray, rad_per_px: f32, pad_px: f32) -> Option<(&ObjectId, f32)> {
+        let exact = self.pick(ray);
+        if pad_px <= 0.0 || rad_per_px <= 0.0 {
+            return exact;
+        }
+        let mut padded: Option<(&ObjectId, f32)> = None;
+        for (id, inv, centre, ext) in &self.items {
+            let depth = (*centre - ray.origin).dot(ray.dir);
+            if depth <= 0.0 {
+                continue;
+            }
+            let pad_m = depth * rad_per_px * pad_px;
+            // only axes thinner than 2 * pad_m are widened; large objects keep exact bounds
+            let half = Vec3::new(
+                0.5f32.max(pad_m / ext.x),
+                0.5f32.max(pad_m / ext.y),
+                0.5f32.max(pad_m / ext.z),
+            );
+            if half == Vec3::splat(0.5) {
+                continue;
+            }
+            let o = inv.transform_point3(ray.origin);
+            let d = inv.transform_vector3(ray.dir);
+            if let Some(t) = slab(o, d, half)
+                && padded.is_none_or(|(_, b)| t < b)
+            {
+                padded = Some((id, t));
+            }
+        }
+        match (exact, padded) {
+            (Some((_, et)), Some((pid, pt))) if pt <= et + 0.25 => Some((pid, pt)),
+            (Some(e), _) => Some(e),
+            (None, p) => p,
+        }
+    }
 }
 
-/// Entry distance of the ray `o + t·d` into the unit cube, if it hits (t ≥ 0).
-fn slab(o: Vec3, d: Vec3) -> Option<f32> {
+/// Entry distance of the ray `o + t·d` into the box `[-half, +half]`, if it hits (t ≥ 0).
+fn slab(o: Vec3, d: Vec3, half: Vec3) -> Option<f32> {
     let mut tmin = f32::NEG_INFINITY;
     let mut tmax = f32::INFINITY;
     for axis in 0..3 {
-        let (oa, da) = (o[axis], d[axis]);
+        let (oa, da, ha) = (o[axis], d[axis], half[axis]);
         if da.abs() < 1e-12 {
-            if !(-0.5..=0.5).contains(&oa) {
+            if !(-ha..=ha).contains(&oa) {
                 return None;
             }
         } else {
-            let (t1, t2) = ((-0.5 - oa) / da, (0.5 - oa) / da);
+            let (t1, t2) = ((-ha - oa) / da, (ha - oa) / da);
             tmin = tmin.max(t1.min(t2));
             tmax = tmax.min(t1.max(t2));
         }
@@ -185,6 +233,42 @@ mod tests {
         assert_eq!(
             p.pick(&cam.ray(px, vp)).map(|(id, _)| id.as_str()),
             Some("lamp1")
+        );
+    }
+
+    /// F11: a thin LED strip is missed by an exact ray 6 px off-centre, but `pick_near`
+    /// hits it within the 12 px screen-space tolerance (and still misses 30 px away).
+    #[test]
+    fn pick_near_hits_thin_led_strip_within_screen_padding() {
+        use crate::camera::{Aabb, OrbitCamera};
+        use crate::scene::object_model;
+        let strip = object_model((2.5, 2.0, 2.2), 0.0, (2.0, 0.03, 0.02), 0.0);
+        let mut p = PickSet::new();
+        p.set(&[(ObjectId::from("strip1"), strip)]);
+        let cam = OrbitCamera::framing(Aabb {
+            min: Vec3::ZERO,
+            max: Vec3::new(5.0, 4.0, 2.6),
+        });
+        let vp = glam::Vec2::new(1280.0, 800.0);
+        let clip = cam.view_proj(vp) * strip.transform_point3(Vec3::ZERO).extend(1.0);
+        let ndc = clip.truncate() / clip.w;
+        let centre_px = glam::Vec2::new((ndc.x + 1.0) * 0.5 * vp.x, (1.0 - ndc.y) * 0.5 * vp.y);
+        let near_px = centre_px + glam::Vec2::new(0.0, 6.0);
+        let far_px = centre_px + glam::Vec2::new(0.0, 35.0);
+        let rad = cam.rad_per_px(vp);
+        assert!(
+            p.pick(&cam.ray(near_px, vp)).is_none(),
+            "too thin for exact"
+        );
+        assert_eq!(
+            p.pick_near(&cam.ray(near_px, vp), rad, 12.0)
+                .map(|(id, _)| id.as_str()),
+            Some("strip1"),
+            "hit within 12 px screen tolerance"
+        );
+        assert!(
+            p.pick_near(&cam.ray(far_px, vp), rad, 12.0).is_none(),
+            "35 px away still misses"
         );
     }
 }

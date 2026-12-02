@@ -38,6 +38,7 @@ fn info(id: &str, name: &str) -> EntityInfo {
         platform: None,
         category: None,
         hidden: false,
+        area: None,
     }
 }
 

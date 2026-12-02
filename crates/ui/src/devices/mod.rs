@@ -57,6 +57,11 @@ pub trait DeviceKind: Send + Sync {
     fn matches(&self, domain: &str, state: &EntityState, object: &ObjectKind) -> bool;
     /// The look for `state`.
     fn visual(&self, state: &EntityState) -> VisualState;
+    /// The look for `state` on an `object`; [`Self::visual`] unless the object changes it
+    /// (a lamp on a switch lights like a lamp, ADR 0052).
+    fn visual_on(&self, state: &EntityState, _object: &ObjectKind) -> VisualState {
+        self.visual(state)
+    }
     /// The command a tap sends, relative to the replica's current view.
     fn on_tap(&self, replica: &Replica, id: &EntityRef) -> Option<Command>;
     /// A tap asks for confirmation first (used by locks and covers, phase 7+).
@@ -148,13 +153,7 @@ impl Default for DeviceRegistry {
 /// The state in big light type (read-only kinds: contacts, generic entities).
 pub(crate) fn state_big(ui: &mut egui::Ui, ctx: &PanelCtx<'_>) {
     let t = crate::ds::tokens(ui.ctx());
-    let key = format!("panel-state-{}", ctx.state.state);
-    let word = ctx.i18n.t(&key);
-    let word = if word.starts_with("panel-state-") {
-        ctx.state.state.to_string()
-    } else {
-        word.into_owned()
-    };
+    let word = crate::overlay::format::state_text(ctx.state, ctx.i18n);
     ui.label(crate::ds::text::display(word, &t, true));
 }
 

@@ -263,7 +263,7 @@ fn contact_card(
         f.walls
             .iter()
             .flat_map(|w| &w.openings)
-            .find(|o| o.contact.as_ref().is_some_and(|c| c.to_ref() == *e))
+            .find(|o| o.contacts().any(|c| c.to_ref() == *e))
     });
     let door = opening.is_none_or(|o| o.kind == floorlight_house::OpeningKind::Door);
     let open = &*s.state == "on";

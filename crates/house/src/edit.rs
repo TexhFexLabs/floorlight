@@ -53,6 +53,20 @@ pub enum EditCommand {
         room: RoomId,
         name: String,
     },
+    /// An outdoor area from the area tool (P9.4, ADR 0051): a new room with `outdoor`,
+    /// its corners joining nodes within 1 mm or adding new ones; no walls. Refused below
+    /// 3 distinct corners or without area.
+    AddArea {
+        floor: FloorId,
+        points: Vec<(f32, f32)>,
+        name: String,
+    },
+    /// The inspector's Outdoors switch (P9.4); any room can be switched.
+    SetOutdoor {
+        floor: FloorId,
+        room: RoomId,
+        outdoor: bool,
+    },
     DeleteRoom {
         floor: FloorId,
         room: RoomId,
@@ -189,6 +203,8 @@ pub const NEW_FLOOR_HEIGHT: f32 = 2.60;
 pub enum EntityTarget {
     Object(ObjectId),
     OpeningContact(WallId, OpeningId),
+    /// Second contact sensor for the right sash of a [`OpeningKind::DoubleWindow`] (F14).
+    OpeningContactRight(WallId, OpeningId),
     /// One of a room's climate sensors (P4.1.3).
     RoomClimate(RoomId, ClimateSlot),
     /// A media player object's remote (P4.2.3).
@@ -216,13 +232,19 @@ pub struct OpeningPatch {
     pub sill: Option<f32>,
     pub hinge: Option<Hinge>,
     pub swing: Option<Swing>,
+    /// Door, single window or double casement window (F7/F14).
+    pub kind: Option<OpeningKind>,
     pub contact: Option<Option<Entity>>,
+    /// Second contact sensor for the right sash of a double window (F14).
+    pub contact_right: Option<Option<Entity>>,
 }
 
 /// Door default size (width, height, sill) in metres.
 pub const DOOR_DEFAULT: (f32, f32, f32) = (0.90, 2.10, 0.0);
 /// Window default size (width, height, sill) in metres.
 pub const WINDOW_DEFAULT: (f32, f32, f32) = (1.00, 1.20, 0.90);
+/// Double casement window default size (width, height, sill) in metres (F7).
+pub const DOUBLE_WINDOW_DEFAULT: (f32, f32, f32) = (1.40, 1.30, 0.90);
 
 /// A new opening with the default size and a fresh id (`d<k>` / `win<k>`, unique on the
 /// floor).
@@ -230,6 +252,7 @@ pub fn new_opening(floor: &Floor, kind: OpeningKind, offset: f32) -> Opening {
     let ((width, height, sill), prefix) = match kind {
         OpeningKind::Door => (DOOR_DEFAULT, "d"),
         OpeningKind::Window => (WINDOW_DEFAULT, "win"),
+        OpeningKind::DoubleWindow => (DOUBLE_WINDOW_DEFAULT, "win"),
     };
     let used = |s: &str| {
         floor
@@ -248,6 +271,7 @@ pub fn new_opening(floor: &Floor, kind: OpeningKind, offset: f32) -> Opening {
         hinge: Hinge::Left,
         swing: Swing::Inward,
         contact: None,
+        contact_right: None,
     }
 }
 
@@ -554,6 +578,8 @@ impl EditCommand {
             | Self::AddWallChain { floor, .. }
             | Self::AddRoom { floor, .. }
             | Self::RenameRoom { floor, .. }
+            | Self::AddArea { floor, .. }
+            | Self::SetOutdoor { floor, .. }
             | Self::DeleteRoom { floor, .. }
             | Self::AddOpening { floor, .. }
             | Self::SetOpening { floor, .. }
@@ -635,6 +661,7 @@ impl EditCommand {
                     boundary: boundary.clone(),
                     climate: None,
                     occupancy: None,
+                    outdoor: false,
                 });
                 if *exterior {
                     let ext = exterior_walls(f);
@@ -644,6 +671,55 @@ impl EditCommand {
                         }
                     }
                 }
+            }
+            Self::AddArea {
+                floor,
+                points,
+                name,
+            } => {
+                let f = floor_mut(house, floor)?;
+                let mut pts: Vec<glam::Vec2> =
+                    points.iter().map(|&p| glam::Vec2::from(p)).collect();
+                if pts.len() >= 4 && !crate::roof::is_simple(&pts) {
+                    return Err(EditError::Refused("area-crosses".into()));
+                }
+                let area = crate::rooms::signed_area(&pts);
+                if pts.len() < 3 || area.abs() < 0.01 {
+                    return Err(EditError::Refused("area-too-small".into()));
+                }
+                // counter-clockwise, like the rooms the editor detects
+                if area < 0.0 {
+                    pts.reverse();
+                }
+                let mut boundary: Vec<NodeId> = Vec::with_capacity(pts.len());
+                for p in pts {
+                    let n = node_at(f, p);
+                    if boundary.contains(&n) {
+                        return Err(EditError::Refused("area-too-small".into()));
+                    }
+                    boundary.push(n);
+                }
+                let id = RoomId(next_id("r", |s| f.rooms.iter().any(|r| r.id.as_str() == s)));
+                f.rooms.push(crate::model::Room {
+                    id,
+                    name: name.clone(),
+                    boundary,
+                    climate: None,
+                    occupancy: None,
+                    outdoor: true,
+                });
+            }
+            Self::SetOutdoor {
+                floor,
+                room,
+                outdoor,
+            } => {
+                let f = floor_mut(house, floor)?;
+                f.rooms
+                    .iter_mut()
+                    .find(|r| &r.id == room)
+                    .ok_or_else(|| not_found(room))?
+                    .outdoor = *outdoor;
             }
             Self::RenameRoom { floor, room, name } => {
                 let f = floor_mut(house, floor)?;
@@ -661,7 +737,15 @@ impl EditCommand {
                     .iter()
                     .position(|r| &r.id == room)
                     .ok_or_else(|| not_found(room))?;
-                f.rooms.remove(i);
+                let gone = f.rooms.remove(i);
+                // an outdoor area's own corners belong to no wall: they go with it (review M6)
+                for n in &gone.boundary {
+                    let used = f.walls.iter().any(|w| &w.from == n || &w.to == n)
+                        || f.rooms.iter().any(|r| r.boundary.contains(n));
+                    if !used {
+                        f.nodes.remove(n);
+                    }
+                }
             }
             Self::AddOpening {
                 floor,
@@ -684,8 +768,15 @@ impl EditCommand {
                 o.sill = p.sill.unwrap_or(o.sill);
                 o.hinge = p.hinge.unwrap_or(o.hinge);
                 o.swing = p.swing.unwrap_or(o.swing);
+                o.kind = p.kind.unwrap_or(o.kind);
                 if let Some(c) = p.contact {
                     o.contact = c;
+                }
+                if let Some(c) = p.contact_right {
+                    o.contact_right = c;
+                }
+                if o.kind != OpeningKind::DoubleWindow {
+                    o.contact_right = None;
                 }
             }
             Self::DeleteOpening { floor, wall, id } => {
@@ -784,6 +875,9 @@ impl EditCommand {
                     EntityTarget::ObjectRemote(id) => object_mut(f, id)?.remote = entity.clone(),
                     EntityTarget::OpeningContact(w, o) => {
                         opening_mut(wall_mut(f, w)?, o)?.contact = entity.clone();
+                    }
+                    EntityTarget::OpeningContactRight(w, o) => {
+                        opening_mut(wall_mut(f, w)?, o)?.contact_right = entity.clone();
                     }
                     EntityTarget::RoomOccupancy(room) => {
                         f.rooms
@@ -1349,8 +1443,53 @@ pub enum Hit {
     Wall(WallId),
 }
 
+/// Minimum distance from `p` to the line segment `[a, b]`.
+fn dist_to_segment(p: glam::Vec2, a: glam::Vec2, b: glam::Vec2) -> f32 {
+    let ab = b - a;
+    let len2 = ab.length_squared();
+    if len2 <= 1e-12 {
+        return a.distance(p);
+    }
+    let t = ((p - a).dot(ab) / len2).clamp(0.0, 1.0);
+    (a + ab * t).distance(p)
+}
+
+/// Tests whether `p` hits `o` with a minimum pick radius `tol_m` (F11: thin objects like
+/// LED strips and wall lamps stay easy to click). Returns `(footprint_area, outside_dist)`
+/// so smaller objects sitting over larger furniture win.
+fn hit_object(o: &crate::Object, p: glam::Vec2, tol_m: f32) -> Option<(f32, f32)> {
+    use glam::Vec2;
+    if o.points.len() >= 2 {
+        let half_w = o.size.0.min(o.size.1).max(0.0) / 2.0;
+        let pick_r = half_w.max(tol_m);
+        let mut min_d = f32::INFINITY;
+        let mut total_len = 0.0f32;
+        for w in o.points.windows(2) {
+            let (a, b) = (Vec2::from(w[0]), Vec2::from(w[1]));
+            min_d = min_d.min(dist_to_segment(p, a, b));
+            total_len += a.distance(b);
+        }
+        if min_d <= pick_r {
+            let area = total_len * (half_w * 2.0).max(0.02);
+            return Some((area, (min_d - half_w).max(0.0)));
+        }
+        return None;
+    }
+    let local = glam::Mat2::from_angle(-o.yaw.to_radians()) * (p - Vec2::new(o.pos.0, o.pos.1));
+    let (hx, hy) = (o.size.0 / 2.0, o.size.1 / 2.0);
+    let (pick_hx, pick_hy) = (hx.max(tol_m), hy.max(tol_m));
+    if local.x.abs() <= pick_hx && local.y.abs() <= pick_hy {
+        let outside =
+            Vec2::new((local.x.abs() - hx).max(0.0), (local.y.abs() - hy).max(0.0)).length();
+        let area = (o.size.0 * o.size.1).max(0.0);
+        return Some((area, outside));
+    }
+    None
+}
+
 /// The thing at `p` (floor coordinates) within `tol_m`: a node first, then an opening, then
-/// an object (its rotated footprint), then a wall (its centre line ± half the thickness).
+/// an object (its rotated footprint or polyline, padded to at least `tol_m` for thin
+/// objects, F11), then a wall (its centre line ± half the thickness).
 pub fn hit_test(floor: &Floor, p: glam::Vec2, tol_m: f32) -> Option<Hit> {
     use glam::Vec2;
     let node = floor
@@ -1381,11 +1520,26 @@ pub fn hit_test(floor: &Floor, p: glam::Vec2, tol_m: f32) -> Option<Hit> {
             return Some(Hit::Opening(w.id.clone(), o.id.clone()));
         }
     }
+    // among hitting objects, prefer the smallest footprint (a strip or lamp on a sofa wins),
+    // then closest to the actual shape, then topmost (last in file order)
+    let mut best_obj: Option<(&crate::Object, f32, f32)> = None;
     for o in floor.objects.iter().rev() {
-        let local = glam::Mat2::from_angle(-o.yaw.to_radians()) * (p - Vec2::new(o.pos.0, o.pos.1));
-        if local.x.abs() <= o.size.0 / 2.0 && local.y.abs() <= o.size.1 / 2.0 {
-            return Some(Hit::Object(o.id.clone()));
+        let Some((area, outside)) = hit_object(o, p, tol_m) else {
+            continue;
+        };
+        let better = match best_obj {
+            None => true,
+            Some((_, best_area, best_out)) => {
+                (area < best_area - 1e-4)
+                    || ((area - best_area).abs() <= 1e-4 && outside < best_out)
+            }
+        };
+        if better {
+            best_obj = Some((o, area, outside));
         }
+    }
+    if let Some((o, _, _)) = best_obj {
+        return Some(Hit::Object(o.id.clone()));
     }
     floor
         .walls
@@ -1393,9 +1547,7 @@ pub fn hit_test(floor: &Floor, p: glam::Vec2, tol_m: f32) -> Option<Hit> {
         .filter_map(|w| {
             let a = Vec2::from(*floor.nodes.get(&w.from)?);
             let b = Vec2::from(*floor.nodes.get(&w.to)?);
-            let ab = b - a;
-            let t = ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
-            let d = (a + ab * t).distance(p);
+            let d = dist_to_segment(p, a, b);
             (d <= w.thickness / 2.0 + tol_m).then_some((w, d))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))

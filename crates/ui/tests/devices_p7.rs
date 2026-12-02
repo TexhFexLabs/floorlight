@@ -140,6 +140,73 @@ fn climate_setpoint_and_mode_commands() {
     assert_eq!(optimistic_state(&c), Some("cool"));
 }
 
+/// Review M2: the climate panel formats numbers through the shared formatter (decimal
+/// comma in German).
+#[test]
+fn climate_panel_uses_german_decimal_comma() {
+    use floorlight_ui::devices::PanelCtx;
+    use floorlight_ui::panel::PanelMemory;
+    fn walk(s: &egui::Shape, out: &mut Vec<String>) {
+        match s {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let reg = DeviceRegistry::builtin();
+    let climate = reg.by_id("climate").unwrap();
+    let id = r("climate.living");
+    let state = st(
+        "heat",
+        &[
+            ("current_temperature", AttrValue::Num(21.5)),
+            ("temperature", AttrValue::Num(22.5)),
+            ("temperature_unit", AttrValue::Str("°C".into())),
+        ],
+    );
+    let rep = replica_with("climate.living", state.clone());
+    let i18n = floorlight_ui::I18n::new("de");
+    let mut mem = PanelMemory::default();
+    let ctx = egui::Context::default();
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut pctx = PanelCtx {
+            id: &id,
+            state: &state,
+            replica: Some(&rep),
+            i18n: &i18n,
+            memory: &mut mem,
+            now_ms: 0,
+            enabled: true,
+            artwork: None,
+            object_remote: None,
+        };
+        climate.panel(ui, &mut pctx);
+    });
+    out.textures_delta.clear();
+    let mut texts = Vec::new();
+    for c in &out.shapes {
+        walk(&c.shape, &mut texts);
+    }
+    assert!(
+        texts.iter().any(|t| t.contains("21,5 °C")),
+        "current temp in DE: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t == "22,5 °C"),
+        "setpoint in DE: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t == "22,5"),
+        "stepper in DE: {texts:?}"
+    );
+    assert!(
+        texts
+            .iter()
+            .all(|t| !t.contains("21.5") && !t.contains("22.5")),
+        "no English dots in DE: {texts:?}"
+    );
+}
+
 #[test]
 fn lock_asks_and_toggles() {
     assert_eq!(kind_of("lock.front", &st("locked", &[])), "lock");

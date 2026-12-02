@@ -362,14 +362,30 @@ impl OverlaySet {
                 let (a, b) = (glam::Vec2::new(a.0, a.1), glam::Vec2::new(b.0, b.1));
                 let dir = (b - a).normalize_or_zero();
                 for o in &w.openings {
-                    let Some(c) = &o.contact else { continue };
-                    let p = a + dir * (o.offset + o.width * 0.5);
-                    widgets.push(Box::new(contact::ContactCallout::new(
-                        Vec3::new(p.x, p.y, f.elevation + o.sill + o.height),
-                        fi,
-                        o.kind == floorlight_house::OpeningKind::Door,
-                        c.to_ref(),
-                    )));
+                    let door = o.kind == floorlight_house::OpeningKind::Door;
+                    match (&o.contact, &o.contact_right) {
+                        (Some(left), Some(right)) if left != right => {
+                            for (c, frac) in [(left, 0.25), (right, 0.75)] {
+                                let p = a + dir * (o.offset + o.width * frac);
+                                widgets.push(Box::new(contact::ContactCallout::new(
+                                    Vec3::new(p.x, p.y, f.elevation + o.sill + o.height),
+                                    fi,
+                                    door,
+                                    c.to_ref(),
+                                )));
+                            }
+                        }
+                        (Some(c), _) | (None, Some(c)) => {
+                            let p = a + dir * (o.offset + o.width * 0.5);
+                            widgets.push(Box::new(contact::ContactCallout::new(
+                                Vec3::new(p.x, p.y, f.elevation + o.sill + o.height),
+                                fi,
+                                door,
+                                c.to_ref(),
+                            )));
+                        }
+                        (None, None) => {}
+                    }
                 }
             }
         }

@@ -335,3 +335,105 @@ fn entity_with_source_prefix_parses() {
         "light.a"
     );
 }
+
+/// P9.1 (ADR 0051): a house without outdoor rooms is written exactly as before; the
+/// field only appears when it is set.
+#[test]
+fn old_files_round_trip_without_outdoor() {
+    for name in ["minimal", "devices", "bench"] {
+        let text = std::fs::read_to_string(format!(
+            "{}/../../examples/houses/{name}.ron",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let h = from_ron_str(&text).unwrap();
+        assert!(h.floors.iter().flat_map(|f| &f.rooms).all(|r| !r.outdoor));
+        let once = to_ron_string(&h);
+        assert!(!once.contains("outdoor"), "{name}");
+        assert_eq!(once, to_ron_string(&from_ron_str(&once).unwrap()), "{name}");
+    }
+}
+
+/// Review M7: the example houses are written byte for byte as 1.0.2 wrote them (fixtures
+/// made with the 1.0.2 code, before outdoor rooms existed).
+#[test]
+fn old_files_are_written_as_1_0_2_wrote_them() {
+    for (name, golden) in [
+        ("minimal", include_str!("fixtures/minimal.1.0.2.ron")),
+        ("devices", include_str!("fixtures/devices.1.0.2.ron")),
+    ] {
+        let text = std::fs::read_to_string(format!(
+            "{}/../../examples/houses/{name}.ron",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        assert_eq!(
+            to_ron_string(&from_ron_str(&text).unwrap()),
+            golden,
+            "{name}"
+        );
+        assert_eq!(
+            to_ron_string(&from_ron_str(golden).unwrap()),
+            golden,
+            "{name}"
+        );
+    }
+}
+
+/// P9.1: `outdoor: true` survives a round trip.
+#[test]
+fn outdoor_flag_roundtrips() {
+    let text = with(|h| h.floors[0].rooms[0].outdoor = true);
+    assert!(text.contains("outdoor: true"), "{text}");
+    let h = from_ron_str(&text).unwrap();
+    assert!(h.floors[0].rooms[0].outdoor);
+    assert_eq!(to_ron_string(&h), text);
+}
+
+/// P9.1: an outdoor room needs at least 3 nodes like any room.
+#[test]
+fn outdoor_room_needs_three_nodes() {
+    let text = with(|h| {
+        let r = &mut h.floors[0].rooms[0];
+        r.outdoor = true;
+        r.boundary.truncate(2);
+    });
+    assert_eq!(invalid_id(&text), "r1");
+}
+
+/// A terrace south of the minimal house: an outdoor room on the house wall's nodes and two
+/// new ones, without walls of its own.
+fn with_terrace() -> House {
+    let text = minimal_text()
+        .replacen(
+            "\"n4\": (0.0, 4.0),",
+            "\"n4\": (0.0, 4.0), \"t1\": (5.0, 6.5), \"t2\": (0.0, 6.5),",
+            1,
+        )
+        .replacen(
+            "boundary: [\"n1\", \"n2\", \"n3\", \"n4\"]),",
+            "boundary: [\"n1\", \"n2\", \"n3\", \"n4\"]),\n Room(id: \"terrace\", name: \"Terrace\", boundary: [\"n4\", \"n3\", \"t1\", \"t2\"], outdoor: true),",
+            1,
+        );
+    from_ron_str(&text).unwrap()
+}
+
+/// P9.1: an outdoor room needs no walls: a terrace next to the house builds a floor slab
+/// and nothing else.
+#[test]
+fn outdoor_room_without_walls_builds_geometry() {
+    let h = with_terrace();
+    assert!(h.floors[0].rooms[1].outdoor);
+    let geo = build_geometry(&h).unwrap();
+    let floor = &geo.floors[0].meshes.floor;
+    // the terrace's slab reaches y = 6.5, the walls stay where they were
+    assert!(floor.positions.iter().any(|p| (p[1] - 6.5).abs() < 1e-5));
+    assert!(
+        geo.floors[0]
+            .walls
+            .mesh
+            .positions
+            .iter()
+            .all(|p| p[1] < 4.2)
+    );
+}

@@ -16,6 +16,8 @@ pub enum Tool {
     Window,
     /// Places the library object chosen in `Editor::object_kind`.
     Object,
+    /// Draws an outdoor area corner by corner (P9.4, ADR 0051).
+    Area,
 }
 
 /// Click-click wall drawing with snapping and typed lengths.
@@ -105,5 +107,64 @@ impl WallTool {
             points,
             thickness: self.thickness,
         })
+    }
+}
+
+/// Click-click outdoor area drawing (P9.4, ADR 0051): corners snap like the wall tool's
+/// points; a click on the first corner or Enter closes the area (3 corners or more), Esc
+/// cancels. No walls are drawn.
+#[derive(Clone, Debug, Default)]
+pub struct AreaTool {
+    /// The corners so far.
+    pub points: Vec<Vec2>,
+}
+
+impl AreaTool {
+    fn prev(&self) -> Option<SnapPrev> {
+        let from = *self.points.last()?;
+        let dir = self
+            .points
+            .len()
+            .checked_sub(2)
+            .map(|i| (from - self.points[i]).normalize_or_zero());
+        Some(SnapPrev { from, dir })
+    }
+
+    /// The edge from the last corner to the snapped cursor, while drawing.
+    pub fn preview(&self, floor: &Floor, cursor: Vec2, opts: SnapOpts) -> Option<(Vec2, Vec2)> {
+        let prev = self.prev()?;
+        Some((prev.from, snap(floor, cursor, Some(prev), opts).pos))
+    }
+
+    /// Adds the snapped cursor as the next corner. A click on the first corner (within
+    /// the snap radius) with 3 corners or more closes the area and returns its corners; a
+    /// click on any other existing corner adds nothing (review M3).
+    pub fn click(
+        &mut self,
+        floor: &Floor,
+        cursor: Vec2,
+        opts: SnapOpts,
+    ) -> Option<Vec<(f32, f32)>> {
+        if self.points.len() >= 3 && self.points[0].distance(cursor) <= opts.radius_m {
+            return self.close();
+        }
+        let p = snap(floor, cursor, self.prev(), opts).pos;
+        let taken = |q: &Vec2| q.distance(p) <= opts.radius_m.max(1e-4);
+        if !self.points.iter().any(taken) {
+            self.points.push(p);
+        }
+        None
+    }
+
+    /// Enter: the corners of the closed area (3 or more); fewer keep drawing. The corners
+    /// stay until the area is added (a cancelled name prompt can close it again, review
+    /// N5).
+    pub fn close(&mut self) -> Option<Vec<(f32, f32)>> {
+        (self.points.len() >= 3).then(|| self.points.iter().map(|p| (p.x, p.y)).collect())
+    }
+
+    /// Esc: drops the corners.
+    pub fn cancel(&mut self) {
+        self.points.clear();
     }
 }

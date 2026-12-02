@@ -70,6 +70,8 @@ pub struct Editor {
     pub message: Option<String>,
     pub tool: tools::Tool,
     pub wall: tools::WallTool,
+    /// The outdoor area being drawn (P9.4).
+    pub area: tools::AreaTool,
     /// The pointer position (logical px) for previews.
     pub hover: Option<Vec2>,
     /// `false` while Alt is held.
@@ -106,6 +108,8 @@ pub struct Editor {
     pub object_drag: Option<gizmo::ObjectDrag>,
     /// What the object tool places.
     pub object_kind: floorlight_house::ObjectKind,
+    /// The library's search (F8).
+    pub library_query: String,
     /// The properties form of the selected object.
     pub object_form: Option<(floorlight_house::ObjectId, gizmo::Transform)>,
     /// The LED strip whose polyline the wall tool is redrawing.
@@ -126,8 +130,10 @@ pub struct RoomPrompt {
     pub boundary: Vec<floorlight_house::NodeId>,
     /// What the user typed; empty = the default name.
     pub name: String,
-    /// `k` of the default name "Room k".
+    /// `k` of the default name "Room k" (or "Outdoor area k").
     pub number: usize,
+    /// The corners of a new outdoor area (P9.4); empty for a detected room.
+    pub area: Vec<(f32, f32)>,
 }
 
 /// The x/y bounds of a floor's nodes and objects.
@@ -157,6 +163,7 @@ impl Editor {
             message: None,
             tool: tools::Tool::Select,
             wall: tools::WallTool::default(),
+            area: tools::AreaTool::default(),
             hover: None,
             snap_enabled: true,
             room_prompt: None,
@@ -175,6 +182,7 @@ impl Editor {
             confirm_delete: None,
             object_drag: None,
             object_kind: floorlight_house::ObjectKind::Box,
+            library_query: String::new(),
             object_form: None,
             strip_for: None,
             picker: None,
@@ -220,6 +228,8 @@ impl Editor {
 
     /// Selects what is under `px` in the plan view (or clears the selection).
     pub fn select_at(&mut self, house: &House, px: Vec2, viewport: Vec2) {
+        // F11: selecting in the plan closes any open room form so the inspector shows one thing
+        self.room_form = None;
         let Some(f) = house.floors.get(self.floor) else {
             self.selection = None;
             return;
@@ -394,7 +404,7 @@ impl Editor {
     /// `SetOpening` when a field is released.
     pub fn show_opening_form(&mut self, ui: &mut egui::Ui, i18n: &crate::I18n, house: &House) {
         use floorlight_house::edit::OpeningPatch;
-        use floorlight_house::{Entity, Hinge, Swing};
+        use floorlight_house::{Entity, Hinge, OpeningKind, Swing};
         let Some(Hit::Opening(w, o)) = &self.selection else {
             self.opening_form = None;
             return;
@@ -423,8 +433,14 @@ impl Editor {
         let (wall, form) = self.opening_form.as_mut().expect("set above");
         let mut commit = false;
         let mut choose_contact = false;
+        let mut choose_contact_right = false;
         let mut contact = form
             .contact
+            .as_ref()
+            .map(|e| e.0.to_string())
+            .unwrap_or_default();
+        let mut contact_right = form
+            .contact_right
             .as_ref()
             .map(|e| e.0.to_string())
             .unwrap_or_default();
@@ -433,6 +449,24 @@ impl Editor {
             &i18n.t("editor-opening-title"),
             &t,
         ));
+        // F7/F14: switch between door, single window and double casement window/patio door
+        let (door_lbl, single, double) = (
+            i18n.t("editor-tool-door"),
+            i18n.t("editor-window-single"),
+            i18n.t("editor-window-double"),
+        );
+        commit |= form::choice(
+            ui,
+            &t,
+            &i18n.t("editor-window-kind"),
+            "opening-kind",
+            &mut form.kind,
+            &[
+                (OpeningKind::Door, door_lbl.as_ref()),
+                (OpeningKind::Window, single.as_ref()),
+                (OpeningKind::DoubleWindow, double.as_ref()),
+            ],
+        );
         commit |= form::number(
             ui,
             &t,
@@ -459,15 +493,18 @@ impl Editor {
         ] {
             *v = v.clamp(0.0, 10.0);
         }
-        let (left, right) = (i18n.t("editor-left"), i18n.t("editor-right"));
-        commit |= form::choice(
-            ui,
-            &t,
-            &i18n.t("editor-hinge"),
-            "opening-hinge",
-            &mut form.hinge,
-            &[(Hinge::Left, left.as_ref()), (Hinge::Right, right.as_ref())],
-        );
+        // double windows hinge at both outer edges, so `hinge` does not apply (review N1)
+        if form.kind != OpeningKind::DoubleWindow {
+            let (left, right) = (i18n.t("editor-left"), i18n.t("editor-right"));
+            commit |= form::choice(
+                ui,
+                &t,
+                &i18n.t("editor-hinge"),
+                "opening-hinge",
+                &mut form.hinge,
+                &[(Hinge::Left, left.as_ref()), (Hinge::Right, right.as_ref())],
+            );
+        }
         let (inward, outward) = (i18n.t("editor-inward"), i18n.t("editor-outward"));
         commit |= form::choice(
             ui,
@@ -481,17 +518,40 @@ impl Editor {
             ],
         );
         ui.add_space(t.space[1]);
-        form::row(ui, &t, &i18n.t("editor-contact"), |ui| {
+        let is_double = form.kind == OpeningKind::DoubleWindow;
+        let contact_label = i18n.t(if is_double {
+            "editor-contact-left"
+        } else {
+            "editor-contact"
+        });
+        form::row(ui, &t, &contact_label, |ui| {
             choose_contact = crate::ds::widgets::Button::new(&i18n.t("picker-choose"))
                 .size(crate::ds::widgets::ButtonSize::S)
                 .show(ui)
                 .clicked();
         });
         commit |= crate::ds::widgets::TextField::new(&mut contact)
+            .id(egui::Id::unique("opening-contact-left"))
             .mono()
             .placeholder("binary_sensor.…") // i18n-ok: an example value
             .show(ui)
             .lost_focus();
+        if is_double {
+            ui.add_space(t.space[1]);
+            form::row(ui, &t, &i18n.t("editor-contact-right"), |ui| {
+                choose_contact_right = crate::ds::widgets::Button::new(&i18n.t("picker-choose"))
+                    .size(crate::ds::widgets::ButtonSize::S)
+                    .show(ui)
+                    .clicked();
+            });
+            commit |= crate::ds::widgets::TextField::new(&mut contact_right)
+                .id(egui::Id::unique("opening-contact-right"))
+                .mono()
+                .placeholder("binary_sensor.…") // i18n-ok: an example value
+                .show(ui)
+                .lost_focus();
+            crate::ds::text::wrapped_small(ui, i18n.t("editor-double-contact-hint"), &t);
+        }
         ui.add_space(t.space[1]);
         let delete = form::action(
             ui,
@@ -500,9 +560,20 @@ impl Editor {
         );
         let contact = contact.trim();
         form.contact = (!contact.is_empty()).then(|| Entity(contact.into()));
+        let contact_right = contact_right.trim();
+        form.contact_right =
+            (is_double && !contact_right.is_empty()).then(|| Entity(contact_right.into()));
         if choose_contact {
             let assign =
                 floorlight_house::edit::EntityTarget::OpeningContact(wall.clone(), form.id.clone());
+            self.open_picker(floor, assign, picker::Target::OpeningContact);
+            return;
+        }
+        if choose_contact_right {
+            let assign = floorlight_house::edit::EntityTarget::OpeningContactRight(
+                wall.clone(),
+                form.id.clone(),
+            );
             self.open_picker(floor, assign, picker::Target::OpeningContact);
             return;
         }
@@ -526,7 +597,9 @@ impl Editor {
                     sill: Some(form.sill),
                     hinge: Some(form.hinge),
                     swing: Some(form.swing),
+                    kind: Some(form.kind),
                     contact: Some(form.contact.clone()),
+                    contact_right: Some(form.contact_right.clone()),
                 },
             });
         }
@@ -553,8 +626,8 @@ impl Editor {
         }
     }
 
-    /// A double click in the plan: detects the room around the point and asks for its
-    /// name, or reports the open wall ends.
+    /// A double click in the plan: if an object (or opening/node) is under the pointer it
+    /// wins over the room (F11); otherwise detects or opens the room around the point.
     pub fn double_click_room(&mut self, house: &House, px: Vec2, viewport: Vec2) {
         use floorlight_house::rooms::{RoomError, detect_room};
         let Some(f) = house.floors.get(self.floor) else {
@@ -562,11 +635,22 @@ impl Editor {
         };
         self.gaps.clear();
         let at = self.plan.screen_to_floor(px, viewport);
+        if let Some(hit) = hit_test(f, at, PICK_PX * self.plan.m_per_px)
+            && !matches!(hit, Hit::Wall(_))
+        {
+            self.selection = Some(hit);
+            self.room_form = None;
+            return;
+        }
         if let Some(r) = floorlight_house::rooms::room_at(f, at) {
+            self.selection = None;
+            self.object_form = None;
+            self.opening_form = None;
             self.room_form = Some(room_form::RoomForm {
                 floor: f.id.clone(),
                 room: r.id.clone(),
                 name: r.name.clone(),
+                outdoor_rect: None,
             });
             return;
         }
@@ -576,7 +660,8 @@ impl Editor {
                     floor: f.id.clone(),
                     boundary,
                     name: String::new(),
-                    number: f.rooms.len() + 1,
+                    number: f.rooms.iter().filter(|r| !r.outdoor).count() + 1,
+                    area: Vec::new(),
                 });
             }
             Err(RoomError::NotClosed { gaps }) => {
@@ -587,6 +672,40 @@ impl Editor {
         }
     }
 
+    /// A tap with the area tool: the next corner, or (on the first corner) the closed
+    /// area's name prompt.
+    pub fn area_click(&mut self, house: &House, px: Vec2, viewport: Vec2) {
+        let Some(f) = house.floors.get(self.floor) else {
+            return;
+        };
+        let cursor = self.plan.screen_to_floor(px, viewport);
+        let opts = self.snap_opts();
+        if let Some(points) = self.area.click(f, cursor, opts) {
+            self.prompt_area(house, points);
+        }
+    }
+
+    /// Enter with the area tool: closes the area (3 corners or more) and asks for its
+    /// name.
+    pub fn close_area(&mut self, house: &House) {
+        if let Some(points) = self.area.close() {
+            self.prompt_area(house, points);
+        }
+    }
+
+    fn prompt_area(&mut self, house: &House, points: Vec<(f32, f32)>) {
+        let Some(f) = house.floors.get(self.floor) else {
+            return;
+        };
+        self.room_prompt = Some(RoomPrompt {
+            floor: f.id.clone(),
+            boundary: Vec::new(),
+            name: String::new(),
+            number: f.rooms.iter().filter(|r| r.outdoor).count() + 1,
+            area: points,
+        });
+    }
+
     /// Draws the room name prompt; OK queues the edit in `pending`.
     pub fn show_room_prompt(&mut self, ctx: &egui::Context, i18n: &crate::I18n) {
         let Some(p) = &mut self.room_prompt else {
@@ -594,9 +713,15 @@ impl Editor {
         };
         let mut args = fluent_bundle::FluentArgs::new();
         args.set("number", p.number);
-        let default = i18n.t_args("editor-room-default", Some(&args)).into_owned();
+        let area = !p.area.is_empty();
+        let (default_key, title_key) = if area {
+            ("editor-area-default", "editor-area-title")
+        } else {
+            ("editor-room-default", "editor-room-title")
+        };
+        let default = i18n.t_args(default_key, Some(&args)).into_owned();
         let (mut ok, mut cancel) = (false, false);
-        let title = i18n.t("editor-room-title");
+        let title = i18n.t(title_key);
         crate::ds::surfaces::Dialog::new("room-prompt", &title)
             .width(300.0)
             .show(ctx, |ui| {
@@ -634,6 +759,14 @@ impl Editor {
         } else {
             p.name.trim().to_owned()
         };
+        if !p.area.is_empty() {
+            self.area.cancel();
+            return Some(EditCommand::AddArea {
+                floor: p.floor,
+                points: p.area,
+                name,
+            });
+        }
         Some(EditCommand::AddRoom {
             floor: p.floor,
             boundary: p.boundary,
@@ -655,6 +788,11 @@ impl Editor {
                 self.message = None;
                 self.dirty = true;
                 Some(floors)
+            }
+            // a refusal is shown as its Fluent key (`edit-refused-<code>`, review M5)
+            Err(floorlight_house::edit::EditError::Refused(code)) => {
+                self.message = Some(format!("edit-refused-{code}"));
+                None
             }
             Err(e) => {
                 self.message = Some(e.to_string());
@@ -730,6 +868,15 @@ impl Editor {
                         let o = across * k;
                         painter.line_segment([to_pos(s.start + o), to_pos(s.end + o)], line);
                     }
+                }
+                floorlight_house::OpeningKind::DoubleWindow => {
+                    // the glazing lines and the centre mullion across them (F7)
+                    for k in [-0.5, 0.0, 0.5] {
+                        let o = across * k;
+                        painter.line_segment([to_pos(s.start + o), to_pos(s.end + o)], line);
+                    }
+                    let mid = (s.start + s.end) / 2.0;
+                    painter.line_segment([to_pos(mid - across), to_pos(mid + across)], line);
                 }
             }
         }
@@ -838,6 +985,34 @@ impl Editor {
                 let s = floorlight_house::snap::snap(f, cursor, None, self.snap_opts());
                 painter.circle_stroke(to_pos(s.pos), 5.0, egui::Stroke::new(1.5, accent));
             }
+        }
+        // the outdoor area being drawn (P9.4): its corners, the live edge, the closing edge
+        if !self.area.points.is_empty() {
+            for pair in self.area.points.windows(2) {
+                painter.line_segment([to_pos(pair[0]), to_pos(pair[1])], draft);
+            }
+            for &p in &self.area.points {
+                painter.circle_filled(to_pos(p), 3.5, accent);
+            }
+            if self.tool == tools::Tool::Area
+                && let Some(hover) = self.hover
+            {
+                let cursor = self.plan.screen_to_floor(hover, viewport);
+                if let Some((a, b)) = self.area.preview(f, cursor, self.snap_opts()) {
+                    let thin = egui::Stroke::new(1.5, accent);
+                    painter.line_segment([to_pos(a), to_pos(b)], thin);
+                    if self.area.points.len() >= 2 {
+                        let back = egui::Stroke::new(1.0, accent.gamma_multiply(0.5));
+                        painter.line_segment([to_pos(b), to_pos(self.area.points[0])], back);
+                    }
+                }
+            }
+            // the first corner closes the area
+            painter.circle_stroke(
+                to_pos(self.area.points[0]),
+                7.0,
+                egui::Stroke::new(1.5, accent),
+            );
         }
         let along = |w: &floorlight_house::Wall, s: f32, e: f32| -> Option<[egui::Pos2; 2]> {
             let a = Vec2::from(*f.nodes.get(&w.from)?);

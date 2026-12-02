@@ -407,3 +407,166 @@ fn moving_a_node_into_a_crossing_is_refused() {
     assert_eq!(err, EditError::Refused("walls-cross".into()));
     assert_eq!(h, before);
 }
+
+/// P9.4 (ADR 0051): the area tool's edit. Points reuse nodes they land on, the new room is
+/// outdoor and gets no walls; one undo step removes room and new nodes.
+#[test]
+fn add_area_makes_an_outdoor_room_without_walls() {
+    let mut h = minimal();
+    let before = h.clone();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    s.apply(
+        &mut h,
+        EditCommand::AddArea {
+            floor: eg(),
+            points: vec![(0.0, 0.0), (5.0, 0.0), (5.0, -2.5), (0.0, -2.5)],
+            name: "Terrace".into(),
+        },
+    )
+    .unwrap();
+    let f = &h.floors[0];
+    assert_eq!(f.walls.len(), before.floors[0].walls.len(), "no walls");
+    let r = f.rooms.last().unwrap();
+    assert!(r.outdoor);
+    assert_eq!(r.name, "Terrace");
+    assert_eq!(r.id, RoomId::from("r2"));
+    // drawn clockwise, stored counter-clockwise; the house corners are reused
+    assert!(r.boundary.contains(&NodeId::from("n1")) && r.boundary.contains(&NodeId::from("n2")));
+    assert_eq!(f.nodes.len(), 6, "two new nodes");
+    assert!(build_geometry(&h).is_ok());
+    s.undo(&mut h);
+    assert_eq!(h, before);
+    s.redo(&mut h);
+    assert!(h.floors[0].rooms.last().unwrap().outdoor);
+}
+
+#[test]
+fn add_area_needs_three_distinct_points_and_an_area() {
+    let mut h = minimal();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    for points in [
+        vec![(7.0, 0.0), (8.0, 0.0)],
+        vec![(7.0, 0.0), (8.0, 0.0), (7.0, 0.0)],
+        vec![(7.0, 0.0), (8.0, 0.0), (9.0, 0.0)],
+    ] {
+        let err = s
+            .apply(
+                &mut h,
+                EditCommand::AddArea {
+                    floor: eg(),
+                    points,
+                    name: "x".into(),
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(err, EditError::Refused(_)), "{err:?}");
+    }
+    assert_eq!(h, minimal());
+}
+
+/// P9.4: the inspector's Outdoors switch, undoable; indoor rooms can be switched too.
+#[test]
+fn set_outdoor_switches_a_room() {
+    let mut h = minimal();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    s.apply(
+        &mut h,
+        EditCommand::SetOutdoor {
+            floor: eg(),
+            room: RoomId::from("r1"),
+            outdoor: true,
+        },
+    )
+    .unwrap();
+    assert!(h.floors[0].rooms[0].outdoor);
+    s.undo(&mut h);
+    assert!(!h.floors[0].rooms[0].outdoor);
+    let err = s
+        .apply(
+            &mut h,
+            EditCommand::SetOutdoor {
+                floor: eg(),
+                room: RoomId::from("nope"),
+                outdoor: true,
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(err, EditError::NotFound(_)));
+}
+
+/// Review M2: a bow-tie (self-crossing) area is refused; N2: corners drawn clockwise are
+/// stored counter-clockwise.
+#[test]
+fn add_area_refuses_crossings_and_stores_ccw() {
+    let mut h = minimal();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    let err = s
+        .apply(
+            &mut h,
+            EditCommand::AddArea {
+                floor: eg(),
+                points: vec![(7.0, 0.0), (9.0, 2.0), (9.0, 0.0), (7.0, 2.0)],
+                name: "x".into(),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err, EditError::Refused("area-crosses".into()));
+    assert_eq!(h, minimal());
+    // clockwise
+    s.apply(
+        &mut h,
+        EditCommand::AddArea {
+            floor: eg(),
+            points: vec![(7.0, 0.0), (7.0, 2.0), (9.0, 2.0), (9.0, 0.0)],
+            name: "x".into(),
+        },
+    )
+    .unwrap();
+    let f = &h.floors[0];
+    let pts: Vec<Vec2> = f.rooms[1]
+        .boundary
+        .iter()
+        .map(|n| Vec2::from(f.nodes[n]))
+        .collect();
+    assert!(floorlight_house::rooms::signed_area(&pts) > 0.0);
+}
+
+/// Review M6: deleting an outdoor area removes the corners nothing else uses; the nodes it
+/// shares with the house stay. One undo step brings everything back.
+#[test]
+fn deleting_an_area_removes_its_own_nodes() {
+    let mut h = minimal();
+    let nodes = h.floors[0].nodes.clone();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    s.apply(
+        &mut h,
+        EditCommand::AddArea {
+            floor: eg(),
+            points: vec![(0.0, 0.0), (5.0, 0.0), (5.0, -2.5), (0.0, -2.5)],
+            name: "Terrace".into(),
+        },
+    )
+    .unwrap();
+    let with_area = h.clone();
+    s.apply(
+        &mut h,
+        EditCommand::DeleteRoom {
+            floor: eg(),
+            room: RoomId::from("r2"),
+        },
+    )
+    .unwrap();
+    assert_eq!(h.floors[0].nodes, nodes);
+    s.undo(&mut h);
+    assert_eq!(h, with_area);
+    // an indoor room's nodes are wall nodes: they stay
+    s.apply(
+        &mut h,
+        EditCommand::DeleteRoom {
+            floor: eg(),
+            room: RoomId::from("r1"),
+        },
+    )
+    .unwrap();
+    assert_eq!(h.floors[0].nodes, with_area.floors[0].nodes);
+}

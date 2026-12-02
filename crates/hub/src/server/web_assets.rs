@@ -89,6 +89,14 @@ pub fn serve_from(table: &[Asset], path: &str, accept_encoding: Option<&str>) ->
         }),
     );
     h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
     if gz {
         h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
     }

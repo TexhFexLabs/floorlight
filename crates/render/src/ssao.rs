@@ -1,7 +1,9 @@
-//! Screen-space ambient occlusion for quality Ultra (ADR 0045, P8.9.6, plan decision D33).
+//! Screen-space ambient occlusion: the contact shadows of quality High and Ultra (ADR 0045,
+//! P8.9.6, plan decision D33; at High since ADR 0052, L3).
 //!
 //! After the scene pass: a half-resolution AO term from the multisampled scene depth (8
-//! samples in a normal-oriented hemisphere, rotated per pixel), a 4 × 4 box blur, and a
+//! samples in a normal-oriented hemisphere, rotated per pixel), a 4 × 4 bilateral blur
+//! (taps across a depth jump are left out, so no halo bleeds over object edges), and a
 //! full-screen multiply onto the resolved scene colour. It runs only on scene frames, so
 //! the scene cache (ADR 0042) keeps UI-only frames cheap. Deviation from D33: a post-pass
 //! multiply instead of sampling the AO in the wall and block shaders, which would need a
@@ -20,7 +22,8 @@ pub const BIAS_M: f32 = 0.03;
 /// How dark full occlusion gets (1 = black).
 pub const STRENGTH: f32 = 0.9;
 
-const AO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+/// AO in red, the eye distance (m) in green for the bilateral blur.
+const AO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 
 /// The AO texture size for a scene depth of `size`: half, at least 1 × 1.
 pub fn ao_size(size: (u32, u32)) -> (u32, u32) {

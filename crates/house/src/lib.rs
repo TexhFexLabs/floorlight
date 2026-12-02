@@ -21,15 +21,15 @@ pub mod walls;
 pub use cache::GeometryCache;
 pub use edges::{feature_edges, feature_edges_tagged};
 pub use floors::{
-    FloorGeometry, FloorMeshes, HouseGeometry, build_floor_geometry, build_floor_meshes,
-    build_geometry,
+    FloorGeometry, FloorMeshes, HouseGeometry, OUTDOOR_TAG, build_floor_geometry,
+    build_floor_meshes, build_geometry,
 };
 pub use mesh::{Mesh, WallMesh};
 pub use model::*;
 pub use openings::{OpeningPivot, opening_pivots};
 pub use parts::{
     DOOR_OPEN_DEG, Part, PartRole, PartSpace, Shape, WINDOW_TILT_DEG, leaf_model, leaf_parts,
-    object_parts,
+    object_parts, sash_model,
 };
 pub use roof::{ROOF_TAG, RoofGeometry, build_roof};
 pub use walls::{GeometryError, build_wall_mesh, wall_footprints};

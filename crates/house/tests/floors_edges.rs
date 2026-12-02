@@ -50,6 +50,7 @@ fn l_floor() -> Floor {
             boundary: ids.iter().map(|i| NodeId::from(*i)).collect(),
             climate: None,
             occupancy: None,
+            outdoor: false,
         }],
         objects: vec![],
         measurements: vec![],
@@ -210,6 +211,7 @@ fn window_reveal_edges_do_not_run_floor_to_ceiling() {
         hinge: Hinge::Left,
         swing: Swing::Inward,
         contact: None,
+        contact_right: None,
     };
     let f = Floor {
         id: FloorId::from("f"),
@@ -404,4 +406,47 @@ fn caps_add_no_edge_on_the_mitre() {
         !g.edges.iter().any(mitre_top),
         "no line across the top of the corner"
     );
+}
+
+/// L2 (ADR 0052): every wall and floor vertex knows the room it faces, so a lamp lights
+/// only its own room: the floor slab by its room, a wall side by the room in front of it,
+/// an outside face by none.
+#[test]
+fn vertices_know_the_room_they_face() {
+    let house = from_ron_str(include_str!("fixtures/two_rooms.ron")).unwrap();
+    let geo = build_geometry(&house).unwrap();
+    let f = &geo.floors[0];
+    assert_eq!(f.room_count, 2);
+    assert_eq!(f.floor_rooms.len(), f.meshes.floor.positions.len());
+    assert_eq!(f.wall_rooms.len(), f.walls.mesh.positions.len());
+    for (p, &r) in f.meshes.floor.positions.iter().zip(&f.floor_rooms) {
+        // the slabs meet on the middle wall's line; the west slab is room 0
+        if p[0] < 3.9 {
+            assert_eq!(r, 0, "{p:?}");
+        } else if p[0] > 4.1 {
+            assert_eq!(r, 1, "{p:?}");
+        }
+    }
+    let at = |x: f32, nx: f32| {
+        f.walls
+            .mesh
+            .positions
+            .iter()
+            .zip(&f.walls.mesh.normals)
+            .zip(&f.wall_rooms)
+            .filter(|((p, n), _)| (p[0] - x).abs() < 1e-3 && (n[0] - nx).abs() < 1e-3)
+            .map(|(_, &r)| r)
+            .collect::<Vec<_>>()
+    };
+    // the middle wall (x 4 ± 0.06): its west face looks into the west room
+    let west_face = at(3.94, -1.0);
+    assert!(!west_face.is_empty());
+    assert!(west_face.iter().all(|&r| r == 0), "{west_face:?}");
+    let east_face = at(4.06, 1.0);
+    assert!(!east_face.is_empty());
+    assert!(east_face.iter().all(|&r| r == 1), "{east_face:?}");
+    // the outer west wall's outside face (x −0.12, facing −x) looks into no room
+    let outside = at(-0.12, -1.0);
+    assert!(!outside.is_empty());
+    assert!(outside.iter().all(|&r| r == u32::MAX), "{outside:?}");
 }

@@ -8,7 +8,7 @@ use floorlight_house::{ObjectId, StationBinding};
 use floorlight_protocol::{AttrValue, EntityRef, EntityState, attr};
 use glam::Vec3;
 
-use super::format::{ValueKind, format_value, numeric};
+use super::format::{ValueKind, format_value, numeric, state_text};
 use super::{Importance, OverlayCtx, OverlayWidget};
 use crate::app::redraw::Class;
 use crate::profiles::{ProfileRegistry, Severity};
@@ -23,19 +23,20 @@ fn name_of<'a>(id: &'a EntityRef, s: &'a EntityState) -> &'a str {
 }
 
 /// One line: `<name>: <value>` with the value formatted for its device class, or the
-/// state text for non-numeric entities (a `weather.*` shows its condition, nothing else).
-pub fn station_line(out: &mut String, id: &EntityRef, s: &EntityState, lang: &str) {
+/// translated state text for non-numeric entities (a `weather.*` shows its condition,
+/// nothing else; review M3).
+pub fn station_line(out: &mut String, id: &EntityRef, s: &EntityState, i18n: &crate::I18n) {
     let kind = ValueKind::of_device_class(match attr(&s.attributes, "device_class") {
         Some(AttrValue::Str(c)) => Some(c),
         _ => None,
     });
     let mut value = String::new();
     if numeric(s).is_some() {
-        format_value(&mut value, s, kind, lang);
+        format_value(&mut value, s, kind, i18n.lang());
     } else if matches!(&*s.state, "" | "unavailable" | "unknown") {
         value.push('–');
     } else {
-        value.push_str(&s.state);
+        value.push_str(&state_text(s, i18n));
     }
     out.clear();
     out.push_str(name_of(id, s));
@@ -44,14 +45,14 @@ pub fn station_line(out: &mut String, id: &EntityRef, s: &EntityState, lang: &st
 }
 
 /// The widget's lines for `b` (tests and the panel).
-pub fn station_lines(replica: &Replica, b: &StationBinding, lang: &str) -> Vec<String> {
+pub fn station_lines(replica: &Replica, b: &StationBinding, i18n: &crate::I18n) -> Vec<String> {
     b.shown
         .iter()
         .map(|e| {
             let id = e.to_ref();
             let mut line = String::new();
             match replica.view(&id) {
-                Some(s) => station_line(&mut line, &id, s, lang),
+                Some(s) => station_line(&mut line, &id, s, i18n),
                 None => {
                     line.push_str(id.id.as_str());
                     line.push_str(": –");
@@ -131,7 +132,7 @@ impl OverlayWidget for StationWidget {
         for id in &self.shown {
             let mut line = String::new();
             match ctx.replica.view(id) {
-                Some(s) => station_line(&mut line, id, s, ctx.i18n.lang()),
+                Some(s) => station_line(&mut line, id, s, ctx.i18n),
                 None => {
                     line.push_str(id.id.as_str());
                     line.push_str(": –");
@@ -178,6 +179,55 @@ impl OverlayWidget for StationWidget {
     fn class(&self) -> Class {
         Class::Numeric
     }
+}
+
+/// One current value of a `weather.*` entity (F5).
+#[derive(Clone, Debug, PartialEq)]
+pub struct WeatherValue {
+    /// `temperature`, `humidity`, `pressure` or `wind_speed` (also its Fluent key suffix).
+    pub key: &'static str,
+    pub value: String,
+    pub unit: String,
+    pub icon: crate::ds::icon::Icon,
+}
+
+/// The current values of a `weather.*` entity from its attributes, formatted like every
+/// other value (F6); never the forecast.
+pub fn weather_values(s: &EntityState, lang: &str) -> Vec<WeatherValue> {
+    use crate::ds::icon::Icon;
+    use crate::overlay::format::number;
+    // (attribute, its unit attribute, fallback unit, decimals, trim zeros, icon)
+    const KEYS: [(&str, &str, &str, usize, bool, Icon); 4] = [
+        (
+            "temperature",
+            "temperature_unit",
+            "°C",
+            1,
+            false,
+            Icon::Thermometer,
+        ),
+        ("humidity", "", "%", 0, true, Icon::Droplets),
+        ("pressure", "pressure_unit", "hPa", 2, true, Icon::Activity),
+        ("wind_speed", "wind_speed_unit", "km/h", 1, true, Icon::Wind),
+    ];
+    KEYS.iter()
+        .filter_map(|&(key, unit_key, fallback, decimals, trim, icon)| {
+            let v = match attr(&s.attributes, key) {
+                Some(AttrValue::Num(v)) if v.is_finite() => *v,
+                _ => return None,
+            };
+            let unit = match attr(&s.attributes, unit_key) {
+                Some(AttrValue::Str(u)) => u.to_string(),
+                _ => fallback.to_owned(),
+            };
+            Some(WeatherValue {
+                key,
+                value: number(v, decimals, trim, lang),
+                unit,
+                icon,
+            })
+        })
+        .collect()
 }
 
 /// The icon of a station value, from its device class.
@@ -230,31 +280,42 @@ pub fn station_body(
     } else {
         b.entities.iter().map(|e| e.to_ref()).collect()
     };
-    for row in all.chunks(cols) {
+    // one tile per value; a weather entity adds its current values (F5)
+    let mut tiles: Vec<(String, String, String, crate::ds::icon::Icon)> = Vec::new();
+    for id in &all {
+        match replica.view(id) {
+            Some(s) => {
+                let mut line = String::new();
+                station_line(&mut line, id, s, i18n);
+                let v = line.split_once(": ").map_or("–", |(_, v)| v).to_owned();
+                let (n, u) = crate::info_card::split_unit(&v);
+                tiles.push((name_of(id, s).to_owned(), n, u, value_icon(s)));
+                if id.domain() == "weather" {
+                    for w in weather_values(s, i18n.lang()) {
+                        let label = i18n.t(&format!("station-weather-{}", w.key)).into_owned();
+                        tiles.push((label, w.value, w.unit, w.icon));
+                    }
+                }
+            }
+            None => tiles.push((
+                id.id.as_str().to_owned(),
+                "–".to_owned(),
+                String::new(),
+                crate::ds::icon::Icon::Activity,
+            )),
+        }
+    }
+    for row in tiles.chunks(cols) {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            for id in row {
-                let (label, value, unit, icon) = match replica.view(id) {
-                    Some(s) => {
-                        let mut line = String::new();
-                        station_line(&mut line, id, s, i18n.lang());
-                        let v = line.split_once(": ").map_or("–", |(_, v)| v).to_owned();
-                        let (n, u) = crate::info_card::split_unit(&v);
-                        (name_of(id, s).to_owned(), n, u, value_icon(s))
-                    }
-                    None => (
-                        id.id.as_str().to_owned(),
-                        "–".to_owned(),
-                        String::new(),
-                        crate::ds::icon::Icon::Activity,
-                    ),
-                };
+            for (label, value, unit, icon) in row {
+                let icon = *icon;
                 ui.allocate_ui_with_layout(
                     egui::vec2(w, 0.0),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
                         ui.set_width(w);
-                        crate::ds::data::KpiTile::new(&label, icon, &value, &unit).show(ui);
+                        crate::ds::data::KpiTile::new(label, icon, value, unit).show(ui);
                     },
                 );
             }

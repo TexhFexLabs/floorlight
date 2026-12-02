@@ -81,6 +81,40 @@ fn drag_moves_offset_in_one_step() {
     assert_eq!(h, minimal());
 }
 
+/// F7: a window becomes a double casement window and back (one undo step).
+#[test]
+fn window_kind_switches_to_double() {
+    let mut h = minimal();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    s.apply(
+        &mut h,
+        EditCommand::SetOpening {
+            floor: eg(),
+            wall: w("w2"),
+            id: OpeningId::from("win1"),
+            patch: OpeningPatch {
+                kind: Some(OpeningKind::DoubleWindow),
+                ..OpeningPatch::default()
+            },
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        h.floors[0].walls[1].openings[0].kind,
+        OpeningKind::DoubleWindow
+    );
+    build_geometry(&h).unwrap();
+    let back = to_ron_string(&h);
+    assert!(back.contains("kind: DoubleWindow"), "{back}");
+    assert_eq!(from_ron_str(&back).unwrap(), h);
+    s.undo(&mut h);
+    assert_eq!(h, minimal());
+    // a new double window gets its own defaults
+    let o = new_opening(&h.floors[0], OpeningKind::DoubleWindow, 0.0);
+    assert_eq!((o.width, o.sill), (1.4, 0.9));
+    assert!(o.id.as_str().starts_with("win"));
+}
+
 #[test]
 fn overlapping_openings_are_rejected() {
     let mut h = minimal();
@@ -162,4 +196,79 @@ fn delete_opening_and_hit_test_finds_openings() {
     )
     .unwrap();
     assert!(h.floors[0].walls[0].openings.is_empty());
+}
+
+/// F14: a double window can bind a second contact sensor for the right sash; switching
+/// back to a single window or door clears it, and undo restores it cleanly.
+#[test]
+fn double_window_second_contact_sets_undoes_and_clears_when_switched_to_single() {
+    use floorlight_house::edit::EntityTarget;
+    use floorlight_house::{Entity, OpeningKind};
+
+    let mut h = minimal();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    s.apply(
+        &mut h,
+        EditCommand::SetOpening {
+            floor: eg(),
+            wall: w("w2"),
+            id: OpeningId::from("win1"),
+            patch: OpeningPatch {
+                kind: Some(OpeningKind::DoubleWindow),
+                contact: Some(Some(Entity("binary_sensor.win_left".into()))),
+                ..OpeningPatch::default()
+            },
+        },
+    )
+    .unwrap();
+    s.apply(
+        &mut h,
+        EditCommand::SetEntity {
+            floor: eg(),
+            target: EntityTarget::OpeningContactRight(w("w2"), OpeningId::from("win1")),
+            entity: Some(Entity("binary_sensor.win_right".into())),
+        },
+    )
+    .unwrap();
+    let o = &h.floors[0].walls[1].openings[0];
+    assert_eq!(o.kind, OpeningKind::DoubleWindow);
+    assert_eq!(
+        o.contact.as_ref().map(|e| e.0.as_ref()),
+        Some("binary_sensor.win_left")
+    );
+    assert_eq!(
+        o.contact_right.as_ref().map(|e| e.0.as_ref()),
+        Some("binary_sensor.win_right")
+    );
+    assert_eq!(o.contacts().count(), 2);
+
+    // round-trip through RON preserves contact_right
+    let ron = floorlight_house::to_ron_string(&h);
+    let back = floorlight_house::from_ron_str(&ron).unwrap();
+    assert_eq!(back, h);
+
+    // switching to single window clears contact_right
+    s.apply(
+        &mut h,
+        EditCommand::SetOpening {
+            floor: eg(),
+            wall: w("w2"),
+            id: OpeningId::from("win1"),
+            patch: OpeningPatch {
+                kind: Some(OpeningKind::Window),
+                ..OpeningPatch::default()
+            },
+        },
+    )
+    .unwrap();
+    assert_eq!(h.floors[0].walls[1].openings[0].contact_right, None);
+    // undo restores both kind and contact_right
+    s.undo(&mut h).unwrap();
+    assert_eq!(
+        h.floors[0].walls[1].openings[0]
+            .contact_right
+            .as_ref()
+            .map(|e| e.0.as_ref()),
+        Some("binary_sensor.win_right")
+    );
 }

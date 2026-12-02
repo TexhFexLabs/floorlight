@@ -160,6 +160,18 @@ fn toggle(open: &mut ToolPopover, want: ToolPopover) {
     };
 }
 
+/// The rooms and the outdoor areas (P9.3, ADR 0051) of the active floor, or of every
+/// floor without one: `(indoor, outdoor)`.
+pub fn room_counts(house: &floorlight_house::House, active_floor: Option<usize>) -> (usize, usize) {
+    let floors: &[floorlight_house::Floor] = match active_floor.and_then(|i| house.floors.get(i)) {
+        Some(f) => std::slice::from_ref(f),
+        None => &house.floors,
+    };
+    let rooms = floors.iter().flat_map(|f| &f.rooms);
+    let outdoor = rooms.clone().filter(|r| r.outdoor).count();
+    (rooms.count() - outdoor, outdoor)
+}
+
 /// Whether the title block shows the house name as display text. Short screens (a kiosk
 /// at 800×480) leave it out: the name is in the header's breadcrumb, and the big text sat
 /// over the model (preview 6).
@@ -189,16 +201,20 @@ pub fn show(
         None if ctx.house.floors.len() == 1 => ctx.house.floors[0].name.clone(),
         None => i18n.t("chrome-all-floors").into_owned(),
     };
-    let room_count: usize = match ctx.active_floor.and_then(|i| ctx.house.floors.get(i)) {
-        Some(f) => f.rooms.len(),
-        None => ctx.house.floors.iter().map(|f| f.rooms.len()).sum(),
-    };
+    let (room_count, outdoor_count) = room_counts(ctx.house, ctx.active_floor);
     let mut r_args = crate::FluentArgs::new();
     r_args.set("count", room_count);
-    let eyebrow = format!(
+    let mut eyebrow = format!(
         "{floor_name} · {}",
         i18n.t_args("chrome-rooms-count", Some(&r_args))
     );
+    // outdoor areas are counted apart (P9.3, ADR 0051)
+    if outdoor_count > 0 {
+        let mut o_args = crate::FluentArgs::new();
+        o_args.set("count", outdoor_count);
+        eyebrow.push_str(" · ");
+        eyebrow.push_str(&i18n.t_args("chrome-outdoor-count", Some(&o_args)));
+    }
     let (lamps_on, lamps_total) = lamp_counts(ctx.house, ctx.replica, ctx.active_floor);
     let (pad_x, pad_y) = if bp == Breakpoint::Desktop {
         (24.0, 20.0)

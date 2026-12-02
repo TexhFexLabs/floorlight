@@ -3,6 +3,27 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 1.1.0
+- Outdoor areas (terraces and balconies) with area tool, outdoor floor colour, and separate counts.
+- 3D room lighting: sky/sun hemisphere, room-bound lamp light (incl. smart-plug lamps), and contact shadows at High/Ultra.
+- Wide entity picker (840 px) with real device + entity names, Home Assistant room/area and integration on line 1, technical entity id on line 2, room/integration search, and suggested entities first.
+- One-click station binding (HydroNode & weather stations first), searchable object library, max 2 decimals, and easy LED-strip picking.
+- Double casement windows / patio doors with 90° door-swing animation and optional second contact sensor (1 sensor opens both sashes; 2 sensors open left and right independently).
+- Web panel clipboard & shortcuts (`⌘A/C/V/X/Z` on macOS, `Ctrl+…` on Windows/Linux), no more 401 after expired HA ingress sessions, automatic "Show in sidebar" on fresh installs, and hub/web security hardening.
+- Wire protocol 3: update native apps together with the add-on.
+
+## 1.1.0-rc.2
+- Entity picker: 840 px wide; line 1 shows the real device + entity name with HA room/area and integration at the right (`Schlafzimmer · Matter`); line 2 shows the technical entity id; search matches room and integration too.
+- Web panel clipboard & shortcuts: detects macOS (`⌘A / ⌘C / ⌘V / ⌘X / ⌘Z`) and Windows/Linux (`Ctrl+…`), copies to the real browser clipboard, and pastes via native browser paste events.
+- Double casement windows / patio doors: optional second contact sensor for the right sash (1 sensor opens both sashes together in a 90° door swing; 2 sensors open left and right independently); any opening can switch between Door, Window and Double.
+
+## 1.1.0-rc.1
+- Outdoor areas (terraces and balconies) with area tool, outdoor floor colour, and separate counts.
+- 3D room lighting: sky/sun hemisphere, room-bound lamp light (incl. smart-plug lamps), and contact shadows at High/Ultra.
+- Wide entity picker with suggested entities, one-click station binding (HydroNode & weather stations first), searchable object library, double casement windows, max 2 decimals, and easy LED-strip picking.
+- HA panel no longer hits 401 after an expired session; fresh installs turn on "Show in sidebar" automatically once.
+- Security hardening on hub pairing, ingress, and HTTP connections; wire protocol 3 (update native apps together with the add-on).
+
 ## 1.0.2
 - "Import a house" in the panel works (floorlight `.ron` files).
 

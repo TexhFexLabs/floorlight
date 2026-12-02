@@ -123,6 +123,8 @@ pub struct ObjectRow<'a> {
     pub name: Cow<'a, str>,
     pub floor: usize,
     pub room: Option<&'a str>,
+    /// The room is an outdoor area (P9.3): listed under "Outdoors".
+    pub outdoor: bool,
     /// The entity's state text.
     pub state: Option<&'a str>,
 }
@@ -144,8 +146,9 @@ pub fn object_rows<'a>(house: &'a House, replica: &'a Replica, filter: &str) -> 
                 (_, Some(e)) => Cow::Borrowed(&e.0),
                 (_, None) => Cow::Borrowed(o.id.as_str()),
             };
-            let room = floorlight_house::rooms::room_at(f, glam::Vec2::new(o.pos.0, o.pos.1))
-                .map(|r| r.name.as_str());
+            let at = floorlight_house::rooms::room_at(f, glam::Vec2::new(o.pos.0, o.pos.1));
+            let room = at.map(|r| r.name.as_str());
+            let outdoor = at.is_some_and(|r| r.outdoor);
             if !needle.is_empty() {
                 let hay = [
                     Some(name.as_ref()),
@@ -166,6 +169,7 @@ pub fn object_rows<'a>(house: &'a House, replica: &'a Replica, filter: &str) -> 
                 name,
                 floor: fi,
                 room,
+                outdoor,
                 state: state.map(|s| s.state.as_ref()),
             });
         }
@@ -173,8 +177,33 @@ pub fn object_rows<'a>(house: &'a House, replica: &'a Replica, filter: &str) -> 
     out
 }
 
-/// The rooms of one floor (in the order they first appear) and their rows.
-type FloorGroup<'r, 'a> = (usize, Vec<(Option<&'a str>, Vec<&'r ObjectRow<'a>>)>);
+/// The rooms of one floor (in the order they first appear, outdoor areas last) and their
+/// rows.
+type FloorGroup<'r, 'a> = (usize, Vec<RoomGroup<'r, 'a>>);
+
+/// One room's rows: (room name, outdoor, rows).
+type RoomGroup<'r, 'a> = (Option<&'a str>, bool, Vec<&'r ObjectRow<'a>>);
+
+/// Floors in order, and in each the rooms in the order they first appear; the outdoor
+/// areas follow the rooms (P9.3).
+fn group_rows<'r, 'a>(rows: &'r [ObjectRow<'a>]) -> Vec<FloorGroup<'r, 'a>> {
+    let mut groups: Vec<FloorGroup<'r, 'a>> = Vec::new();
+    for r in rows {
+        if groups.last().is_none_or(|g| g.0 != r.floor) {
+            groups.push((r.floor, Vec::new()));
+        }
+        let rooms = &mut groups.last_mut().expect("pushed").1;
+        match rooms.iter_mut().find(|(room, _, _)| *room == r.room) {
+            Some((_, _, list)) => list.push(r),
+            None => rooms.push((r.room, r.outdoor, vec![r])),
+        }
+    }
+    for (_, rooms) in &mut groups {
+        // stable: the file order stays within each part
+        rooms.sort_by_key(|(_, outdoor, _)| *outdoor);
+    }
+    groups
+}
 
 /// What the devices tab has to work with.
 #[derive(Clone, Copy, Default)]
@@ -420,30 +449,26 @@ impl ObjectList {
             .show(ui);
             return action;
         }
-        // floors in order, and in each the rooms in the order they first appear
-        let mut groups: Vec<FloorGroup<'_, '_>> = Vec::new();
-        for r in &rows {
-            if groups.last().is_none_or(|g| g.0 != r.floor) {
-                groups.push((r.floor, Vec::new()));
-            }
-            let rooms = &mut groups.last_mut().expect("pushed").1;
-            match rooms.iter_mut().find(|(room, _)| *room == r.room) {
-                Some((_, list)) => list.push(r),
-                None => rooms.push((r.room, vec![r])),
-            }
-        }
+        let groups = group_rows(&rows);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 // the running row number for the staggered entry (P8.8.3)
                 let mut nr = 0;
                 for (fi, rooms) in &groups {
-                    let n: usize = rooms.iter().map(|(_, l)| l.len()).sum();
+                    let n: usize = rooms.iter().map(|(_, _, l)| l.len()).sum();
                     let name = house.floors.get(*fi).map_or("", |f| f.name.as_str());
                     ui.add_space(t.space[2]);
                     ui.label(text::eyebrow(&format!("{name} · {n}"), &t));
                     ui.add_space(t.space[1]);
-                    for (room, list) in rooms {
+                    let mut heading = false;
+                    for (room, outdoor, list) in rooms {
+                        // the outdoor areas under their own heading (P9.3, ADR 0051)
+                        if *outdoor && !heading {
+                            heading = true;
+                            ui.label(text::eyebrow(&i18n.t("list-outdoors"), &t));
+                            ui.add_space(t.space[1]);
+                        }
                         let room_name =
                             room.map_or_else(|| i18n.t("list-no-room").into_owned(), str::to_owned);
                         ui.label(
@@ -766,7 +791,18 @@ impl ObjectList {
                         "{}\n{}{}",
                         r.name,
                         sub,
-                        r.state.map(|s| format!(" · {s}")).unwrap_or_default()
+                        r.state
+                            .map(|s| {
+                                // numbers through the shared formatter (F6)
+                                match s.trim().parse::<f64>() {
+                                    Ok(v) if v.is_finite() => format!(
+                                        " · {}",
+                                        crate::overlay::format::number(v, 2, true, i18n.lang())
+                                    ),
+                                    _ => format!(" · {s}"),
+                                }
+                            })
+                            .unwrap_or_default()
                     ))
                     .frame(false),
                 );

@@ -58,12 +58,19 @@ pub struct ThemePalette {
     pub alert: [f32; 4],
     pub info: [f32; 4],
     pub glow: [f32; 4],
+    /// The floor slab of outdoor rooms (P9.2, ADR 0051).
+    pub outdoor_floor: [f32; 4],
     /// Every font family is the monospace one (the Terminal theme).
     pub mono: bool,
+    /// Named colours added after 1.1 (protocol 3, ADR 0051): a later palette colour goes
+    /// here instead of into a new field, so it needs no protocol bump. A client ignores
+    /// names it does not know and derives the ones that are missing. Empty in 1.1.
+    #[serde(default)]
+    pub extra: Vec<(Box<str>, [f32; 4])>,
 }
 
 /// The optional colour keys of a theme file (ADR 0041), in file spelling.
-pub const OPTIONAL_KEYS: [&str; 9] = [
+pub const OPTIONAL_KEYS: [&str; 10] = [
     "surface",
     "card",
     "dim",
@@ -73,6 +80,7 @@ pub const OPTIONAL_KEYS: [&str; 9] = [
     "alert",
     "info",
     "glow",
+    "outdoor_floor",
 ];
 
 /// Minimum contrast of `dim` on `panel`, `card` and `surface` (ADR 0041, design spec §4.1).
@@ -152,6 +160,14 @@ fn nudge(c: [f32; 4], toward: [f32; 4], on: &[[f32; 4]], min: f32) -> [f32; 4] {
 }
 
 impl ThemePalette {
+    /// The extra colour `name`, if the theme carries one.
+    pub fn extra_colour(&self, name: &str) -> Option<[f32; 4]> {
+        self.extra
+            .iter()
+            .find(|(n, _)| &**n == name)
+            .map(|&(_, c)| c)
+    }
+
     /// Fills every optional colour `given` says is missing from the nine core colours
     /// (ADR 0041), then makes `dim` and `faint` meet their contrast rules.
     pub fn derive_missing(&mut self, given: impl Fn(&str) -> bool) {
@@ -192,6 +208,15 @@ impl ThemePalette {
         }
         if !given("glow") {
             self.glow = rgb(if d { 0xffd59a } else { 0xffb54d });
+        }
+        if !given("outdoor_floor") {
+            // a muted ground tone: lighter and greener on dark themes, greener-grey and a
+            // little darker on light ones, so the terrace stands apart from the background
+            self.outdoor_floor = if d {
+                mix_oklab(self.floor, rgb(0x56704c), 0.22)
+            } else {
+                mix_oklab(self.floor, rgb(0xa3b394), 0.3)
+            };
         }
         // text sits on panels, cards and surfaces alike (the theme audit, P8.8.4)
         let on = [self.panel, self.card, self.surface];
@@ -309,5 +334,55 @@ mod tests {
             assert!(contrast(p.dim, on) >= DIM_CONTRAST);
         }
         assert_eq!(p.on_accent, p.background, "dark text on the light accent");
+    }
+    /// P9.2 (ADR 0051): a theme without `outdoor_floor` gets a ground tone next to its
+    /// `floor`: greener, lighter on dark themes, and still apart from the floor.
+    #[test]
+    fn outdoor_floor_is_derived_from_the_floor() {
+        let lum = |c: [f32; 4]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        for (dark, floor) in [(true, 0x141518), (true, 0x0f1d33), (false, 0xe4e4de)] {
+            let p = ThemePalette {
+                dark,
+                floor: rgb(floor),
+                ..Default::default()
+            }
+            .derived();
+            let (f, o) = (p.floor, p.outdoor_floor);
+            // greener than the floor
+            let green = |c: [f32; 4]| c[1] / (c[0] + c[2]).max(1e-6);
+            assert!(green(o) > green(f), "{floor:06x}");
+            if dark {
+                assert!(lum(o) > lum(f), "{floor:06x}: lighter on dark themes");
+            }
+            assert!(contrast(o, f) > 1.05, "{floor:06x}: {}", contrast(o, f));
+        }
+        // a given value is kept
+        let mut p = ThemePalette {
+            outdoor_floor: rgb(0x123456),
+            ..Default::default()
+        };
+        p.derive_missing(|k| k == "outdoor_floor");
+        assert_eq!(p.outdoor_floor, rgb(0x123456));
+    }
+    /// Protocol 3 (ADR 0051): named extra colours at the end of the palette, for colours
+    /// after 1.1 without another protocol bump. A name the client does not know is
+    /// ignored; a missing one is derived as before.
+    #[test]
+    fn extra_colours_travel_by_name() {
+        let p = ThemePalette {
+            extra: vec![
+                ("pool".into(), rgb(0x2288cc)),
+                ("lawn".into(), rgb(0x336622)),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(p.extra_colour("lawn"), Some(rgb(0x336622)));
+        assert_eq!(p.extra_colour("roof"), None);
+        let bytes = postcard::to_allocvec(&p).unwrap();
+        let back: ThemePalette = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(back, p);
+        // the list is the last field: everything before it reads as before
+        let empty = postcard::to_allocvec(&ThemePalette::default()).unwrap();
+        assert_eq!(bytes[..empty.len() - 1], empty[..empty.len() - 1]);
     }
 }

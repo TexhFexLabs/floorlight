@@ -177,6 +177,16 @@ pub struct Wall {
 pub enum OpeningKind {
     Door,
     Window,
+    /// A double casement window (F7): a centre mullion and two sashes of half the width,
+    /// hinged at the outer edges, opening left and right to the swing side.
+    DoubleWindow,
+}
+
+impl OpeningKind {
+    /// A window of any kind (sill, glazing, the window tool).
+    pub fn is_window(self) -> bool {
+        matches!(self, Self::Window | Self::DoubleWindow)
+    }
 }
 
 /// Which wall end the hinge is on, seen along `from → to`.
@@ -209,6 +219,18 @@ pub struct Opening {
     pub swing: Swing,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact: Option<Entity>,
+    /// Optional second contact sensor for the right sash of a [`OpeningKind::DoubleWindow`]
+    /// (F14). When `None`, `contact` opens both sashes; when `Some`, `contact` opens the
+    /// left sash and `contact_right` opens the right sash independently.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact_right: Option<Entity>,
+}
+
+impl Opening {
+    /// Every contact entity bound to this opening (primary/left first, then optional right).
+    pub fn contacts(&self) -> impl Iterator<Item = &Entity> {
+        self.contact.iter().chain(&self.contact_right)
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -222,6 +244,10 @@ pub struct Room {
     /// A `binary_sensor` that says someone is in the room (Aqara FP2 zones; P7.3.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occupancy: Option<Entity>,
+    /// An outdoor area (terrace, balcony; P9.1, ADR 0051): no roof or ceiling over it,
+    /// its own floor colour, counted apart from the rooms. Needs no walls.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub outdoor: bool,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, Default)]

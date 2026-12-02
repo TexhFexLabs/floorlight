@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use bytemuck::{Pod, Zeroable};
 use floorlight_house::{
     Entity, HouseGeometry, Mesh, ObjectId, OpeningId, OpeningPivot, PartRole, PartSpace, Shape,
-    leaf_model, leaf_parts, object_parts, opening_pivots,
+    leaf_parts, object_parts, opening_pivots, sash_model,
 };
 use glam::{Mat4, Quat, Vec3};
 
@@ -17,8 +17,9 @@ pub struct BlockInstance {
     pub model: [[f32; 4]; 4],
     pub color: [f32; 4],
     pub emissive: [f32; 4],
-    /// `[slot, cap, 0, 0]`: the object follows the slot's state (its floor's; a door leaf
-    /// uses its wall's slot with `cap = 1` so it drops with the cutaway).
+    /// `[slot, cap, room, 0]`: the object follows the slot's state (its floor's; a door
+    /// leaf uses its wall's slot with `cap = 1` so it drops with the cutaway); `room` is the
+    /// room key whose lamps light it (L2, [`crate::lamps::room_key`]).
     pub slot: [u32; 4],
 }
 
@@ -33,6 +34,8 @@ pub struct Palette {
     pub emissive_off: [f32; 4],
     /// Theme lamp glow colour (linear RGBA, ADR 0041 / P8.2.3).
     pub glow: [f32; 4],
+    /// The floor slab of outdoor rooms (P9.2, ADR 0051).
+    pub outdoor_floor: [f32; 4],
 }
 
 impl Palette {
@@ -45,6 +48,7 @@ impl Palette {
             edge: [0.70, 0.85, 1.00, 1.0],
             emissive_off: [0.0; 4],
             glow: [1.0, 0.665, 0.323, 1.0],
+            outdoor_floor: [0.07, 0.10, 0.11, 1.0],
         }
     }
 }
@@ -60,6 +64,7 @@ impl From<&floorlight_protocol::theme::ThemePalette> for Palette {
             edge: p.edge,
             emissive_off: [0.0; 4],
             glow: p.glow,
+            outdoor_floor: p.outdoor_floor,
         }
     }
 }
@@ -88,7 +93,8 @@ impl CameraUniform {
     }
 }
 
-/// Wall and floor vertex: position, normal, material (0 = wall, 1 = floor).
+/// Wall and floor vertex: position, normal, material (0 = wall, 1 = floor, 2 = outdoor
+/// floor).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct MeshVertex {
@@ -97,10 +103,14 @@ pub struct MeshVertex {
     pub material: u32,
     /// The slot of its wall or floor (slot texture, P2.3.1).
     pub slot: u32,
+    /// The room key it faces (L2, [`crate::lamps::room_key`]): lamp light stays in it.
+    pub room: u32,
 }
 
 pub const MATERIAL_WALL: u32 = 0;
 pub const MATERIAL_FLOOR: u32 = 1;
+/// The floor slab of an outdoor room (P9.2): the theme's `outdoor_floor` colour.
+pub const MATERIAL_OUTDOOR: u32 = 2;
 
 /// One edge segment.
 #[repr(C)]
@@ -132,6 +142,8 @@ pub struct SceneObjects {
     pub leaves: Vec<SceneLeaf>,
     /// The glow of every lamp emitter (P5.1.1).
     pub glows: Vec<crate::glow::GlowSource>,
+    /// The light of every lamp emitter and its door spills (L2, ADR 0052).
+    pub lamps: Vec<crate::lamps::LampSource>,
     /// Every `PartRole::Moving` part (blind slabs, fan blades; P7.1.1, P7.1.2).
     pub movers: Vec<SceneMover>,
 }
@@ -148,15 +160,19 @@ pub struct SceneMover {
     pub local: Mat4,
 }
 
-/// A door leaf or window sash that a contact sensor animates.
+/// A door leaf or window sash that one (or, for a double window, two; F14) contact
+/// sensor animates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneLeaf {
     pub id: OpeningId,
-    pub contact: Entity,
+    /// Primary / left sash contact (`None` only when solely `contact_right` is bound).
+    pub contact: Option<Entity>,
+    /// Optional right sash contact for `OpeningKind::DoubleWindow` (F14).
+    pub contact_right: Option<Entity>,
     pub pivot: OpeningPivot,
-    /// Each slot with its part transform in leaf space: the instance model is
-    /// `leaf_model(pivot, open) * part`.
-    pub slots: Vec<(u32, Mat4)>,
+    /// Each slot with its sash and its part transform in leaf space: the instance model
+    /// is `sash_model(pivot, open, sash) * part`.
+    pub slots: Vec<(u32, u8, Mat4)>,
 }
 
 impl SceneObjects {
@@ -202,9 +218,14 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
     // object unit space has its base at z 0; the object model centres the cube
     let base = Mat4::from_translation(Vec3::new(0.0, 0.0, -0.5));
     let layout = crate::slots::SlotLayout::of_house(house);
+    let offsets = crate::lamps::room_offsets(house);
     for (fi, f) in house.floors.iter().enumerate() {
         let floor = Mat4::from_translation(Vec3::new(0.0, 0.0, f.elevation));
-        let floor_slot = [layout.floor_slot(fi), 0, 0, 0];
+        let floor_slot = layout.floor_slot(fi);
+        let room_at = |m: &Mat4| {
+            let c = m.w_axis.truncate().truncate();
+            crate::lamps::room_key(offsets[fi], crate::lamps::room_index_at(f, c))
+        };
         for o in &f.objects {
             parts.clear();
             object_parts(o, &mut parts);
@@ -218,11 +239,18 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
                     PartSpace::Unit => model * base * p.local,
                     PartSpace::Floor => floor * p.local,
                 };
+                // an object in unit space is in the room of its centre, a strip segment
+                // in the room of its own
+                let room = room_at(if p.space == PartSpace::Unit {
+                    &model
+                } else {
+                    &m
+                });
                 let inst = BlockInstance {
                     model: m.to_cols_array_2d(),
                     color: palette.block,
                     emissive: palette.emissive_off,
-                    slot: floor_slot,
+                    slot: [floor_slot, 0, room, 0],
                 };
                 if p.space == PartSpace::Floor {
                     picks.push((o.id.clone(), m));
@@ -265,6 +293,9 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
     let mut glows = Vec::new();
     crate::glow::glow_sources(house, &out, &mut glows);
     out.glows = glows;
+    let mut lamps = Vec::new();
+    crate::lamps::lamp_sources(house, &out, &mut lamps);
+    out.lamps = lamps;
     out
 }
 
@@ -297,29 +328,32 @@ fn push_leaves(house: &floorlight_house::House, palette: &Palette, out: &mut Sce
             .enumerate()
             .flat_map(|(wi, w)| w.openings.iter().map(move |o| (wi, o)))
         {
-            let (Some(contact), Some(pivot)) = (&o.contact, pivots.iter().find(|p| p.id == o.id))
-            else {
+            let Some(pivot) = pivots.iter().find(|p| p.id == o.id) else {
                 continue;
             };
+            if o.contact.is_none() && o.contact_right.is_none() {
+                continue;
+            }
             // the wall's slot with the cap flag: the leaf drops with the cutaway (review M5)
             let leaf_slot = [layout.wall_slot(fi, wi as u32), 1, 0, 0];
-            let closed = leaf_model(pivot, 0.0);
             let slots = leaf_parts(o.kind)
                 .into_iter()
-                .map(|part| {
+                .map(|(sash, part)| {
                     let slot = out.instances.len() as u32;
+                    let closed = sash_model(pivot, 0.0, sash);
                     out.instances.push(BlockInstance {
                         model: (closed * part).to_cols_array_2d(),
                         color: palette.block,
                         emissive: palette.emissive_off,
                         slot: leaf_slot,
                     });
-                    (slot, part)
+                    (slot, sash, part)
                 })
                 .collect();
             out.leaves.push(SceneLeaf {
                 id: o.id.clone(),
-                contact: contact.clone(),
+                contact: o.contact.clone(),
+                contact_right: o.contact_right.clone(),
                 pivot: pivot.clone(),
                 slots,
             });
@@ -333,18 +367,29 @@ pub struct SceneMesh {
     pub indices: Vec<u32>,
 }
 
-fn push(out: &mut SceneMesh, m: &Mesh, material: u32, slot_of: impl Fn(u32) -> u32) {
+/// Appends `m`; `material` and `slot_of` map each vertex's tag, `room_of` its index.
+fn push(
+    out: &mut SceneMesh,
+    m: &Mesh,
+    material: impl Fn(u32) -> u32,
+    slot_of: impl Fn(u32) -> u32,
+    room_of: impl Fn(usize) -> u32,
+) {
     let base = u32::try_from(out.vertices.len()).expect("scene exceeds u32 vertices");
     out.vertices.extend(
         m.positions
             .iter()
             .zip(&m.normals)
             .enumerate()
-            .map(|(i, (p, n))| MeshVertex {
-                pos: *p,
-                normal: *n,
-                material,
-                slot: slot_of(m.wall_index.get(i).copied().unwrap_or(u32::MAX)),
+            .map(|(i, (p, n))| {
+                let tag = m.wall_index.get(i).copied().unwrap_or(u32::MAX);
+                MeshVertex {
+                    pos: *p,
+                    normal: *n,
+                    material: material(tag),
+                    slot: slot_of(tag),
+                    room: room_of(i),
+                }
             }),
     );
     out.indices.extend(m.indices.iter().map(|i| i + base));
@@ -356,17 +401,40 @@ pub fn scene_mesh(geo: &HouseGeometry) -> SceneMesh {
         indices: Vec::new(),
     };
     let layout = crate::slots::SlotLayout::of(geo);
+    let mut offset = 0;
     for (fi, f) in geo.floors.iter().enumerate() {
-        push(&mut out, &f.walls.mesh, MATERIAL_WALL, |tag| {
-            layout.slot_of_tag(fi, tag)
-        });
-        push(&mut out, &f.meshes.floor, MATERIAL_FLOOR, |_| {
-            layout.floor_slot(fi)
-        });
-        // roofs look like walls, in their own slot (P7.6.1)
-        push(&mut out, &f.meshes.roof, MATERIAL_WALL, |_| {
-            layout.roof_slot(fi)
-        });
+        let key = |rooms: &[u32], i: usize| {
+            crate::lamps::room_key(offset, rooms.get(i).copied().unwrap_or(u32::MAX))
+        };
+        push(
+            &mut out,
+            &f.walls.mesh,
+            |_| MATERIAL_WALL,
+            |tag| layout.slot_of_tag(fi, tag),
+            |i| key(&f.wall_rooms, i),
+        );
+        push(
+            &mut out,
+            &f.meshes.floor,
+            |tag| {
+                if tag == floorlight_house::OUTDOOR_TAG {
+                    MATERIAL_OUTDOOR
+                } else {
+                    MATERIAL_FLOOR
+                }
+            },
+            |_| layout.floor_slot(fi),
+            |i| key(&f.floor_rooms, i),
+        );
+        // roofs look like walls, in their own slot (P7.6.1); no lamp lights them
+        push(
+            &mut out,
+            &f.meshes.roof,
+            |_| MATERIAL_WALL,
+            |_| layout.roof_slot(fi),
+            |_| crate::lamps::ROOM_UNLIT,
+        );
+        offset += f.room_count;
     }
     out
 }
@@ -381,8 +449,9 @@ pub fn shadow_only_mesh(geo: &HouseGeometry) -> SceneMesh {
         push(
             &mut out,
             &f.meshes.ceiling_shadow_only,
-            MATERIAL_FLOOR,
+            |_| MATERIAL_FLOOR,
             |_| 0,
+            |_| crate::lamps::ROOM_UNLIT,
         );
     }
     out
@@ -648,6 +717,32 @@ mod tests {
         assert!(hi.z > 2.6 + 1.0, "the roof casts: {hi}");
     }
 
+    /// P9.2 (ADR 0051): an outdoor room's slab uses the outdoor material in its floor's
+    /// slot; indoor slabs keep the floor material.
+    #[test]
+    fn outdoor_slab_uses_the_outdoor_material() {
+        let mut house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+        let geo = floorlight_house::build_geometry(&house).unwrap();
+        assert!(
+            scene_mesh(&geo)
+                .vertices
+                .iter()
+                .all(|v| v.material != MATERIAL_OUTDOOR)
+        );
+        house.floors[0].rooms[0].outdoor = true;
+        let geo = floorlight_house::build_geometry(&house).unwrap();
+        let mesh = scene_mesh(&geo);
+        let floor_slot = crate::slots::SlotLayout::of(&geo).floor_slot(0);
+        let outdoor: Vec<_> = mesh
+            .vertices
+            .iter()
+            .filter(|v| v.material == MATERIAL_OUTDOOR)
+            .collect();
+        assert!(!outdoor.is_empty());
+        assert!(outdoor.iter().all(|v| v.slot == floor_slot));
+        assert!(mesh.vertices.iter().all(|v| v.material != MATERIAL_FLOOR));
+    }
+
     #[test]
     fn leaves_follow_their_wall_slot() {
         let house = from_ron_str(include_str!("../../../examples/houses/devices.ron")).unwrap();
@@ -659,7 +754,7 @@ mod tests {
             .iter()
             .position(|w| w.openings.iter().any(|o| o.id.as_str() == "d1"))
             .unwrap() as u32;
-        for (slot, _) in &d1.slots {
+        for (slot, _, _) in &d1.slots {
             assert_eq!(
                 scene.instances[*slot as usize].slot,
                 [layout.wall_slot(0, wall), 1, 0, 0]

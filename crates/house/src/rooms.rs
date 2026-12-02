@@ -135,8 +135,9 @@ pub fn label_point(floor: &Floor, room: &crate::model::Room) -> Option<Vec2> {
         .map(|(_, p)| p)
 }
 
-/// The boundary nodes (counter-clockwise) of the smallest closed region around `p`.
-pub fn detect_room(floor: &Floor, p: Vec2) -> Result<Vec<NodeId>, RoomError> {
+/// Every bounded face of the wall graph: its boundary nodes (counter-clockwise) and their
+/// positions. The unbounded outside face is left out.
+pub fn closed_faces(floor: &Floor) -> Vec<(Vec<NodeId>, Vec<Vec2>)> {
     let pos = |n: &NodeId| floor.nodes.get(n).map(|&q| Vec2::from(q));
     // neighbours of every node, sorted counter-clockwise by direction
     let mut adj: BTreeMap<&NodeId, Vec<&NodeId>> = BTreeMap::new();
@@ -160,7 +161,7 @@ pub fn detect_room(floor: &Floor, p: Vec2) -> Result<Vec<NodeId>, RoomError> {
     }
     // walk every face: from u→v, turn to the neighbour of v just clockwise of u
     let mut seen: BTreeSet<(&NodeId, &NodeId)> = BTreeSet::new();
-    let mut best: Option<(f32, Vec<NodeId>)> = None;
+    let mut faces = Vec::new();
     for (&u0, list) in &adj {
         for &v0 in list {
             if seen.contains(&(u0, v0)) {
@@ -177,14 +178,33 @@ pub fn detect_room(floor: &Floor, p: Vec2) -> Result<Vec<NodeId>, RoomError> {
             }
             let ring = without_spikes(ring);
             let pts: Vec<Vec2> = ring.iter().filter_map(&pos).collect();
-            let area = signed_area(&pts);
-            if area > 1e-6 && contains(&pts, p) && best.as_ref().is_none_or(|(a, _)| area < *a) {
-                best = Some((area, ring));
+            if signed_area(&pts) > 1e-6 {
+                faces.push((ring, pts));
             }
         }
     }
+    faces
+}
+
+/// The boundary nodes (counter-clockwise) of the smallest closed region around `p`.
+pub fn detect_room(floor: &Floor, p: Vec2) -> Result<Vec<NodeId>, RoomError> {
+    let pos = |n: &NodeId| floor.nodes.get(n).map(|&q| Vec2::from(q));
+    let best = closed_faces(floor)
+        .into_iter()
+        .filter(|(_, pts)| contains(pts, p))
+        .map(|(ring, pts)| (signed_area(&pts), ring))
+        .min_by(|a, b| a.0.total_cmp(&b.0));
     if let Some((_, ring)) = best {
         return Ok(ring);
+    }
+    // open wall ends: nodes with one neighbour
+    let mut adj: BTreeMap<&NodeId, BTreeSet<&NodeId>> = BTreeMap::new();
+    for w in &floor.walls {
+        if pos(&w.from).is_none() || pos(&w.to).is_none() || w.from == w.to {
+            continue;
+        }
+        adj.entry(&w.from).or_default().insert(&w.to);
+        adj.entry(&w.to).or_default().insert(&w.from);
     }
     let mut gaps: Vec<&NodeId> = adj
         .iter()
@@ -233,6 +253,7 @@ mod label_tests {
             boundary,
             climate: None,
             occupancy: None,
+            outdoor: false,
         };
         (f, room)
     }

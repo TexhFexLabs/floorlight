@@ -14,6 +14,8 @@ pub struct RoomForm {
     pub room: RoomId,
     /// The name being typed.
     pub name: String,
+    /// Where the Outdoors switch was drawn (tests click it).
+    pub outdoor_rect: Option<egui::Rect>,
 }
 
 impl super::Editor {
@@ -24,7 +26,7 @@ impl super::Editor {
             f.floor.clone(),
             EntityTarget::RoomClimate(f.room.clone(), slot),
         );
-        self.open_picker(floor, assign, Target::Climate);
+        self.open_picker(floor, assign, Target::Climate(slot));
     }
 
     /// Opens the picker for the room's occupancy sensor (P7.3.2).
@@ -71,6 +73,7 @@ impl super::Editor {
         };
         let climate = room.climate.clone().unwrap_or_default();
         let (mut rename, mut close) = (false, false);
+        let mut outdoor = room.outdoor;
         let mut choose = None;
         let mut occupancy: Option<bool> = None;
         let mut clear = None;
@@ -86,6 +89,11 @@ impl super::Editor {
             ui.label(crate::ds::text::body(i18n.t("editor-room-name"), &t).color(t.dim));
             let r = crate::ds::widgets::TextField::new(&mut form.name).show(ui);
             rename |= r.lost_focus() && !form.name.trim().is_empty();
+            // an outdoor area: no roof, its own floor colour, counted apart (P9.4)
+            form::row(ui, &t, &i18n.t("editor-outdoor"), |ui| {
+                let r = crate::ds::widgets::Switch::new(&mut outdoor).show(ui);
+                form.outdoor_rect = Some(r.rect);
+            });
             crate::ds::surfaces::Section::separator(ui);
             let fixed = [
                 (
@@ -163,6 +171,13 @@ impl super::Editor {
                 floor: form.floor.clone(),
                 room: form.room.clone(),
                 name: form.name.trim().to_owned(),
+            });
+        }
+        if outdoor != room.outdoor {
+            self.pending.push(EditCommand::SetOutdoor {
+                floor: form.floor.clone(),
+                room: form.room.clone(),
+                outdoor,
             });
         }
         if let Some(slot) = clear {

@@ -274,6 +274,7 @@ pub fn context_bar(
                 if !compact {
                     ui.label(text::small(tip.as_ref(), &t));
                 }
+                // 5 mm wall-thickness input: exempt from the 2-decimal display rule (review N9)
                 let fmt = |v: f32| format!("{v:.3} m");
                 Stepper::new(&mut e.wall.thickness, 0.005, 0.05..=1.0, &fmt)
                     .show(ui)
@@ -412,6 +413,7 @@ pub fn tool_rail(
         (Tool::Door, Icon::DoorOpen, i18n.t("editor-tool-door")),
         (Tool::Window, Icon::AppWindow, i18n.t("editor-tool-window")),
         (Tool::Object, Icon::Box, i18n.t("editor-tool-object")),
+        (Tool::Area, Icon::Trees, i18n.t("editor-tool-area")),
     ];
     egui::Area::new(egui::Id::unique("editor-tool-rail"))
         .order(egui::Order::Middle)
@@ -439,7 +441,8 @@ pub fn tool_rail(
                     .selected(e.tool == *tool)
                     .show(&mut col);
                 state.tool_rects.push((*tool, r.rect));
-                if r.clicked() && e.tool != *tool {
+                // "Add object" again shows the whole library (F8)
+                if r.clicked() && (e.tool != *tool || *tool == Tool::Object) {
                     e.set_tool(*tool);
                 }
             }
@@ -453,6 +456,17 @@ impl Editor {
         if tool != Tool::Wall {
             self.wall.points.clear();
             self.wall.typed.clear();
+        }
+        if tool != Tool::Area {
+            self.area.cancel();
+        }
+        if tool == Tool::Object {
+            // "Add object" shows the whole library, not the last object's form (F8)
+            self.selection = None;
+            self.object_form = None;
+            self.opening_form = None;
+            self.room_form = None;
+            self.library_query.clear();
         }
         self.tool = tool;
     }
@@ -522,26 +536,31 @@ fn inspector_body(
         ui.label(text::small(i18n.message(msg), t).color(t.alert));
     }
     let anything = e.room_form.is_some() || e.selection.is_some() || e.tool == Tool::Object;
-    e.show_room_form(ui, i18n, house);
-    e.show_object_form(ui, i18n, house, dashboards);
-    e.show_opening_form(ui, i18n, house);
-    if matches!(e.selection, Some(Hit::Wall(_))) {
-        wall_fields(ui, i18n, e, house, t);
-    }
-    if let Some(Hit::Node(n)) = &e.selection
-        && let Some(&(x, y)) = house.floors.get(e.floor).and_then(|f| f.nodes.get(n))
-    {
-        ui.label(text::eyebrow(i18n.t("editor-node").as_ref(), t));
-        let xs = format!("{x:.2} m");
-        let ys = format!("{y:.2} m");
-        let lx = i18n.t("editor-x");
-        let ly = i18n.t("editor-y");
-        crate::ds::surfaces::KeyValueGrid::new(&[
-            (lx.as_ref(), xs.as_str(), true),
-            (ly.as_ref(), ys.as_str(), true),
-        ])
-        .columns(2)
-        .show(ui);
+    // F11: the inspector shows one thing — a selected object/opening/wall/node wins over a
+    // room form; the room form only appears when nothing else is selected.
+    if e.selection.is_some() {
+        e.show_object_form(ui, i18n, house, dashboards);
+        e.show_opening_form(ui, i18n, house);
+        if matches!(e.selection, Some(Hit::Wall(_))) {
+            wall_fields(ui, i18n, e, house, t);
+        }
+        if let Some(Hit::Node(n)) = &e.selection
+            && let Some(&(x, y)) = house.floors.get(e.floor).and_then(|f| f.nodes.get(n))
+        {
+            ui.label(text::eyebrow(i18n.t("editor-node").as_ref(), t));
+            let xs = format!("{x:.2} m");
+            let ys = format!("{y:.2} m");
+            let lx = i18n.t("editor-x");
+            let ly = i18n.t("editor-y");
+            crate::ds::surfaces::KeyValueGrid::new(&[
+                (lx.as_ref(), xs.as_str(), true),
+                (ly.as_ref(), ys.as_str(), true),
+            ])
+            .columns(2)
+            .show(ui);
+        }
+    } else {
+        e.show_room_form(ui, i18n, house);
     }
     e.show_library(ui, i18n);
     if !anything {
@@ -557,18 +576,25 @@ fn empty_state(ui: &mut Ui, i18n: &I18n, e: &Editor, house: &House, t: &crate::d
     ui.label(text::eyebrow(i18n.t("editor-inspector").as_ref(), t));
     ui.label(text::title(f.name.as_str(), t));
     let walls = f.walls.len().to_string();
-    let rooms = f.rooms.len().to_string();
+    // outdoor areas are counted apart (P9.3, ADR 0051)
+    let outdoor = f.rooms.iter().filter(|r| r.outdoor).count();
+    let rooms = (f.rooms.len() - outdoor).to_string();
+    let areas = outdoor.to_string();
     let objects = f.objects.len().to_string();
     let lw = i18n.t("editor-count-walls");
     let lr = i18n.t("editor-count-rooms");
+    let la = i18n.t("editor-count-outdoor");
     let lo = i18n.t("editor-count-objects");
-    crate::ds::surfaces::KeyValueGrid::new(&[
+    let cells = [
         (lw.as_ref(), walls.as_str(), true),
         (lr.as_ref(), rooms.as_str(), true),
         (lo.as_ref(), objects.as_str(), true),
-    ])
-    .columns(3)
-    .show(ui);
+        (la.as_ref(), areas.as_str(), true),
+    ];
+    let shown = if outdoor > 0 { 4 } else { 3 };
+    crate::ds::surfaces::KeyValueGrid::new(&cells[..shown])
+        .columns(if outdoor > 0 { 2 } else { 3 })
+        .show(ui);
     ui.add_space(t.space[1]);
     let hint = if e.scope == EditorScope::Full {
         i18n.t("editor-inspector-hint")
@@ -617,6 +643,7 @@ fn wall_fields(ui: &mut Ui, i18n: &I18n, e: &mut Editor, house: &House, t: &crat
                 .color(t.text),
         );
     });
+    // 5 mm wall-thickness input: exempt from the 2-decimal display rule (review N9)
     let fmt3 = |v: f32| format!("{v:.3} m");
     let fmt2 = |v: f32| format!("{v:.2} m");
     row(ui, "editor-thickness", &mut |ui| {

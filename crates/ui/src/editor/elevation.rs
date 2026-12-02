@@ -58,7 +58,7 @@ pub fn drag(r: Rect, kind: OpeningKind, grip: Grip, dx: f32, dy: f32, len: f32, 
     match grip {
         Grip::Body => {
             out.offset = snap(r.offset + dx).clamp(0.0, (len - r.width).max(0.0));
-            if kind == OpeningKind::Window {
+            if kind.is_window() {
                 out.sill = snap(r.sill + dy).clamp(0.0, (h - r.height).max(0.0));
             }
         }
@@ -184,6 +184,14 @@ impl Editor {
                         egui::Stroke::new(1.5, fill),
                         egui::StrokeKind::Inside,
                     );
+                    // centre mullion for double casement windows (review N2)
+                    if o.kind == OpeningKind::DoubleWindow {
+                        let cx = r.center().x;
+                        painter.line_segment(
+                            [egui::pos2(cx, r.top()), egui::pos2(cx, r.bottom())],
+                            egui::Stroke::new(1.5, fill),
+                        );
+                    }
                 }
                 if resp.drag_started()
                     && let Some(p) = resp.interact_pointer_pos()

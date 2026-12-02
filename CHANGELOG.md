@@ -7,6 +7,86 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] – 2026-12-02
+
+### Added
+
+- Outdoor areas (ADR 0051): a room can be marked **outdoor** (`outdoor: true` in the house
+  file) for a terrace or a balcony. It gets no roof and no ceiling, its floor uses the new
+  theme colour `outdoor_floor`, and it needs no walls. Objects, climate sensors, its tag and
+  the heatmap work as in any room. The title line and the editor count rooms and outdoor areas
+  apart; the list page shows them under **Outdoors**.
+- Editor: the **area tool** draws an outdoor area corner by corner (a click on the first
+  corner or Enter closes it, Esc cancels); the room inspector has an **Outdoors** switch.
+- Double casement windows (`kind: DoubleWindow`, requires floorlight 1.1+): a centre post
+  and two sashes hinged at the outer edges that swing open 90° left and right like French
+  doors (patio doors). Supports an optional second contact sensor (`contact_right`): one
+  sensor opens both sashes together, two sensors open left and right independently. The
+  opening inspector switches between **Door**, **Window** and **Double**; the plan and wall
+  elevation view show the centre post. Old house files are unchanged.
+- Themes: the optional colour key `outdoor_floor`; every built-in theme sets one, other
+  themes derive it from their `floor`.
+- Room lighting in the 3D view (ADR 0052): faces are lit by sky, ground and the real sun
+  (warmer and weaker when it is low, a calm moonlight at night); every lamp that is on lights
+  its own room in its colour and brightness, shaped by its kind (walls stop it, an open door
+  lets a little through); contact shadows (ambient occlusion) at quality High and Ultra.
+
+### Changed
+
+- Entity picker: 840 px wide (capped to the screen), combining the real device and entity
+  name (`Großes Fenster · Tür`) with the Home Assistant room/area and integration
+  (`Schlafzimmer · Matter`) on the first line and the technical entity id on the second;
+  search also matches room/area and integration. At least eight rows high; a **Suggested**
+  section lists what fits the object first (door and window contacts by device class for
+  doors and windows, lights and switches for lamps, media players for TVs and speakers, the
+  room climate slot's own sensor type by device class or unit, …), then all others, also
+  while searching. Lamps accept switches (a lamp on a smart plug).
+- Stations: **Bind station** picks a whole station in one click and shows all of its values
+  (diagnostics left out, weather order: temperature, humidity, pressure, wind). HydroNode
+  stations are listed first (found by their integration or their incident sensor; nothing
+  in HydroNode changes), then weather stations (a `weather.*` entity, or a device with
+  temperature, humidity and pressure or wind), then other devices, with a search. A
+  `weather.*` entity shows its current temperature, humidity, pressure and wind in the
+  station panel.
+- Editor: **Add object** always shows the whole library (it closes the selected object's
+  form, also when the tool is already active); the library has a search field at the top.
+- HA add-on: **Show in sidebar** is on by default on fresh installs. At its first start the
+  add-on sets its own `ingress_panel` through the Supervisor API once (marker
+  `/data/sidebar-panel-set`, with retries if the Supervisor is busy at boot), so a later
+  "off" stays off and existing pre-1.1 installs keep their setting; no `hassio_api` needed.
+- Wire protocol 3 (the theme palette gained `outdoor_floor` and an open list of named extra
+  colours for later ones): update the app and the hub together.
+- Editor: refused edits (a crossing outdoor area, crossing walls, …) are explained in German
+  and English; deleting an outdoor area also removes its own corner nodes.
+- Security hardening (hub & web): bounded concurrent TCP connections (`256`) and HTTP header
+  read timeout (`10 s`) against slowloris; `Referrer-Policy: no-referrer`,
+  `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and `X-Frame-Options: DENY` on
+  `/pair` (and `SAMEORIGIN` on HA ingress); `Sec-Fetch-Site` check on browser pairing POSTs;
+  `/index.html` redirected through cookie auth; `Cache-Control: no-store` on `GET /api/house`.
+
+### Fixed
+
+- HA panel: a tab left in the background no longer ends on a "401 Unauthorized" page. When Home
+  Assistant's panel session expires the web client keeps retrying instead of going to `/pair`,
+  reconnects immediately when the tab becomes visible again (including dropping a stale socket
+  after sleep), and after three consecutive failures reloads the HA page once (at most every two
+  minutes) so HA creates a new session. The ingress listener now also serves `GET /auth`.
+- Web panel clipboard & shortcuts (F13): the browser client now detects the host OS (so
+  macOS uses `⌘A / ⌘C / ⌘V / ⌘X / ⌘Z` and Windows/Linux use `Ctrl+…`), mirrors copied text
+  to the browser clipboard (`navigator.clipboard.writeText` with an `execCommand("copy")`
+  fallback), and receives real browser pastes via native DOM `paste` events (with an async
+  clipboard fallback for Safari).
+- Every shown value has at most two decimals (one shared formatter); the panel's sub line
+  showed raw sensor states such as `-1.3500000000238`.
+- Heatmap legend: outdoor areas get no dot and do not count as a source; the "no sensor yet"
+  hint sits under the value's name instead of running across it.
+- Entity picker: the list no longer shrinks to one row after a search is typed and cleared.
+- Editor & 3D picking: LED strip polylines and thin objects (strips, wall lamps, small
+  sensors) now have a 12 px minimum pick target so they are easy to click and tap, and a
+  selected strip highlights its polyline in the plan. Clicking or double-clicking an object
+  in the editor selects only that object and closes any open room form, so room and object
+  settings never stack in the inspector.
+
 ## [1.0.2] – 2026-12-02
 
 ### Fixed

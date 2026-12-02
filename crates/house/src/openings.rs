@@ -170,9 +170,15 @@ pub fn opening_pivots(floor: &Floor) -> Result<Vec<OpeningPivot>, GeometryError>
     for (fp, w) in fps.iter().zip(&floor.walls) {
         for h in wall_holes(fp, w, floor.wall_height(w))? {
             let o = h.opening;
-            let (t, closed) = match o.hinge {
-                Hinge::Left => (h.s, fp.dir),
-                Hinge::Right => (h.e, -fp.dir),
+            // double casement windows always hinge at both outer edges: sash 0 at `h.s`
+            // (left along `from -> to`), sash 1 at `h.e` (right), regardless of `hinge` (F14)
+            let (t, closed) = if o.kind == OpeningKind::DoubleWindow {
+                (h.s, fp.dir)
+            } else {
+                match o.hinge {
+                    Hinge::Left => (h.s, fp.dir),
+                    Hinge::Right => (h.e, -fp.dir),
+                }
             };
             out.push(OpeningPivot {
                 id: o.id.clone(),

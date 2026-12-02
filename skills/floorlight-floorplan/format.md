@@ -95,14 +95,15 @@ Opening(id: "d1", kind: Door, offset: 0.6, width: 0.9, sill: 0.0, height: 2.1, h
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `id` | string | yes | Unique on the floor (across all walls). |
-| `kind` | `Door` / `Window` | yes | |
+| `kind` | `Door` / `Window` / `DoubleWindow` | yes | `DoubleWindow` (floorlight 1.1+): a double casement window, a centre post and two sashes hinged at the outer edges that open left and right (to the `swing` side; `hinge` does not apply). |
 | `offset` | number ≥ 0 | yes | Distance along the wall centre line from the `from` node to the near edge of the opening. |
 | `width` | number > 0 | yes | |
 | `sill` | number ≥ 0 | yes | Height of the bottom edge above the floor. Doors `0.0`. |
 | `height` | number > 0 | yes | Height of the opening itself (not of its top edge). |
 | `hinge` | `Left` / `Right` | no (default `Left`) | `Left` = the hinge is at the end nearer `from` (at `offset`); `Right` = at `offset + width`. |
 | `swing` | `Inward` / `Outward` | no (default `Inward`) | `Inward` = towards the wall's left side seen from `from` to `to`. |
-| `contact` | `Some(Entity("binary_sensor..."))` | no | A door/window contact; the leaf swings open in 3D when it reports open. |
+| `contact` | `Some(Entity("binary_sensor..."))` | no | A door/window contact; the leaf swings open in 3D when it reports open. On a `DoubleWindow`, opens both sashes when `contact_right` is omitted, or only the left sash when `contact_right` is set. |
+| `contact_right` | `Some(Entity("binary_sensor..."))` | no | Optional second contact sensor for the right sash of a `DoubleWindow` (floorlight 1.1+). |
 
 Geometry rules (error: `opening `<id>` does not fit into its wall`):
 
@@ -116,7 +117,8 @@ Geometry rules (error: `opening `<id>` does not fit into its wall`):
 
 Typical sizes: interior door 0.8 × 2.0-2.1; entrance door 0.9-1.0 × 2.1; window sill 0.8-1.0,
 height 1.2-1.4; floor-to-ceiling window or balcony door sill 0.0, height 2.1-2.2 (as `Door`
-if it opens like a door, else `Window`).
+if it opens like a door, else `Window`). A wide window with two sashes and a centre post is a
+`DoubleWindow` (typically 1.2-1.8 wide).
 
 ## `Room`
 
@@ -131,11 +133,29 @@ Room(id: "r1", name: "Living", boundary: ["n1", "n2", "n5", "n6"])
 | `boundary` | list of node ids | yes | At least 3, every one must exist on this floor, in order around the room (do not repeat the first node at the end). Counter-clockwise preferred, like the editor. |
 | `climate` | `Some(RoomClimate(...))` | no | `RoomClimate(temperature: Some(Entity("sensor.x")), humidity: Some(Entity("sensor.y")), co2: Some(Entity(...)), values: [Entity(...), ...])`, every field optional. |
 | `occupancy` | `Some(Entity("binary_sensor..."))` | no | Someone is in the room. |
+| `outdoor` | bool | no | `true` for a terrace or a balcony (1.1.0): no roof or ceiling over it, its own floor colour, counted apart from the rooms. Default `false` (left out of the file). |
 
 The boundary should follow the wall **nodes** that enclose the room (the room floor is drawn
 on the node polygon; the walls cover its edges). Include every node on the way, also T-junction
 nodes, so the room polygon matches the walls. Every space that should have a visible floor
 (including hallways, bathrooms, storage) needs a room.
+
+An **outdoor room** (terrace, balcony) needs no walls: its boundary may use the house wall's
+nodes on one side and its own nodes elsewhere. A wall that only fences the terrace (a parapet)
+gets no roof over it; the house wall to the terrace stays a normal wall, so a door or a
+floor-to-ceiling window in it leads outside. A courtyard surrounded by indoor rooms on every
+side is still roofed in 1.1. Example, a 3 × 2.5 m terrace north of the
+bedroom's wall `d → e` in the worked example below (add the nodes `t1`, `t2` to `nodes`):
+
+```ron
+"t1": (7.0, 7.5),
+"t2": (4.0, 7.5),
+// ...
+Room(id: "r_terrace", name: "Terrace", boundary: ["e", "d", "t1", "t2"], outdoor: true),
+```
+
+The whole house with the terrace is [`example-terrace.ron`](example-terrace.ron) (a test checks
+that it loads and that these lines match it).
 
 ## `Object`
 
@@ -311,8 +331,8 @@ House(
                 ]),
                 Wall(id: "w_n1", from: "d", to: "e", thickness: 0.3, openings: []),
                 Wall(id: "w_n2", from: "e", to: "f", thickness: 0.3, openings: [
-                    // measured from e (x = 4.0): spans x = 2.8 … 1.2
-                    Opening(id: "win_living", kind: Window, offset: 1.2, width: 1.6, sill: 0.9, height: 1.3),
+                    // measured from e (x = 4.0): spans x = 2.8 … 1.2; two sashes with a centre post
+                    Opening(id: "win_living", kind: DoubleWindow, offset: 1.2, width: 1.6, sill: 0.9, height: 1.3),
                 ]),
                 Wall(id: "w_w", from: "f", to: "a", thickness: 0.3, openings: []),
                 // partition b → e; its left side is the living room, so Outward opens into the bedroom

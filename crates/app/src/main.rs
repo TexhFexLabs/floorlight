@@ -66,9 +66,11 @@ fn run(start: Instant) -> Result<(), String> {
             Default::default()
         });
     floorlight_app::args::apply_startup(&mut args, &device);
-    if addon.is_some() {
+    if let Some(a) = &addon {
         tracing::info!("running as the Home Assistant add-on");
         args.role = Role::Hub;
+        // "Show in sidebar" on by default, once (F9)
+        a.spawn_sidebar_panel();
     }
     floorlight_app::secret_store::set_prefer_keyring(device.keyring);
     let language = device

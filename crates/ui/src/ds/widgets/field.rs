@@ -97,3 +97,66 @@ impl<'a> TextField<'a> {
         resp
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// F13: with macOS set on the egui context, Cmd+A selects all, Copy emits `CopyText`,
+    /// and Paste replaces the selection cleanly in `TextField`.
+    #[test]
+    fn text_field_handles_macos_select_all_copy_and_paste() {
+        let ctx = egui::Context::default();
+        ctx.set_os(egui::os::OperatingSystem::Mac);
+        let mut text = "Wohnzimmer".to_owned();
+        let id = Id::unique("test-field");
+        let run = |events: Vec<egui::Event>, text: &mut String| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(400.0, 100.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let r = TextField::new(text).id(id).show(ui);
+                r.request_focus();
+            });
+            out.textures_delta.clear();
+            out
+        };
+        // Frame 1: focus the field
+        let _ = run(vec![], &mut text);
+        // Frame 2: Cmd+A selects all, Copy copies the whole string
+        let cmd = egui::Modifiers {
+            mac_cmd: true,
+            command: true,
+            ..Default::default()
+        };
+        let out = run(
+            vec![
+                egui::Event::Key {
+                    key: egui::Key::A,
+                    physical_key: Some(egui::Key::A),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: cmd,
+                },
+                egui::Event::Copy,
+            ],
+            &mut text,
+        );
+        assert!(
+            out.platform_output
+                .commands
+                .iter()
+                .any(|c| matches!(c, egui::OutputCommand::CopyText(s) if s == "Wohnzimmer")),
+            "expected CopyText(\"Wohnzimmer\"), got {:?}",
+            out.platform_output.commands
+        );
+        // Frame 3: Paste replaces the selected text
+        let _ = run(vec![egui::Event::Paste("Terrasse".into())], &mut text);
+        assert_eq!(text, "Terrasse");
+    }
+}

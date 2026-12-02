@@ -251,6 +251,7 @@ impl Builder {
             },
             swing: Swing::Inward,
             contact: None,
+            contact_right: None,
         };
         self.floors[fi].walls[wi].openings.push(opening);
     }
@@ -295,6 +296,7 @@ impl Builder {
             boundary,
             climate: None,
             occupancy: None,
+            outdoor: false,
         });
     }
 

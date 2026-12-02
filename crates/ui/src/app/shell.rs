@@ -2001,11 +2001,12 @@ impl Shell {
                 let Some(e) = &mut self.editor else {
                     return false;
                 };
-                e.tool = if e.tool == Tool::Wall {
+                // through `set_tool`, so a drawing in progress is dropped (review M4)
+                e.set_tool(if e.tool == Tool::Wall {
                     Tool::Select
                 } else {
                     Tool::Wall
-                };
+                });
                 true
             }
             Key::Char(c)
@@ -2032,6 +2033,23 @@ impl Shell {
                     let cursor = e.plan.screen_to_floor(h, vp);
                     let opts = e.snap_opts();
                     e.wall.enter(f, cursor, opts);
+                }
+                true
+            }
+            // the area tool (P9.4): Enter closes the area, Esc drops it (or the tool)
+            Key::Enter if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Area) => {
+                if let Some(e) = &mut self.editor {
+                    e.close_area(&self.scene.house);
+                }
+                true
+            }
+            Key::Escape if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Area) => {
+                if let Some(e) = &mut self.editor {
+                    if e.area.points.is_empty() {
+                        e.tool = Tool::Select;
+                    } else {
+                        e.area.cancel();
+                    }
                 }
                 true
             }
@@ -3175,6 +3193,10 @@ fn editor_gesture(
         (EditorView::Plan, Tool::Wall, Gesture::DoubleTap(_), Some(_)) => {
             return (true, editor.finish_chain(house));
         }
+        (EditorView::Plan, Tool::Area, Gesture::Tap(p), Some(_)) => {
+            editor.area_click(house, p, viewport);
+            return (true, None);
+        }
         (EditorView::Plan, Tool::Select, Gesture::DoubleTap(p), Some(_)) => {
             editor.double_click_room(house, p, viewport);
             return (true, None);
@@ -4051,11 +4073,17 @@ fn build_ui(
                 }
             }
             e.show_room_prompt(root.ctx(), &ui.i18n);
-            e.show_station_form(root.ctx(), &ui.i18n, app.entities());
+            e.show_station_form(root.ctx(), &ui.i18n, app.entities(), Some(&app.replica));
             e.show_floors(root.ctx(), &ui.i18n, house);
             e.show_wall_view(root.ctx(), &ui.i18n, house);
             e.show_triggers(root.ctx(), &ui.i18n, house, app.entities().map(|(_, l)| l));
-            e.show_picker(root.ctx(), &ui.i18n, app.entities(), app.entities_refused());
+            e.show_picker(
+                root.ctx(),
+                &ui.i18n,
+                app.entities(),
+                app.entities_refused(),
+                Some(&app.replica),
+            );
             if e.view == EditorView::Plan {
                 e.draw_plan(root, house, Vec2::new(vp.x, vp.y), background, plan_clip);
             }
@@ -4703,13 +4731,8 @@ fn panel_info(
     if let Some((_, _, r)) = room {
         sub.push(r.name.clone());
     }
-    let state_key = format!("panel-state-{}", st.state);
-    let state_word = i18n.t(&state_key);
-    sub.push(if state_word.starts_with("panel-state-") {
-        st.state.to_string()
-    } else {
-        state_word.into_owned()
-    });
+    // numbers through the shared formatter (F6: the terrace showed `-1.3500000000238`)
+    sub.push(crate::overlay::format::state_text(st, i18n));
     if let Some(floorlight_protocol::AttrValue::Num(b)) =
         floorlight_protocol::attr(&st.attributes, "brightness")
         && &*st.state == "on"

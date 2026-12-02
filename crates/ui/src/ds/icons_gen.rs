@@ -84,6 +84,7 @@ pub enum Icon {
     Tablet,
     Thermometer,
     Trash2,
+    Trees,
     TriangleAlert,
     Tv,
     Undo2,
@@ -96,7 +97,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 87] = [
+    pub const ALL: [Self; 88] = [
         Self::Activity,
         Self::AppWindow,
         Self::ArrowDown,
@@ -175,6 +176,7 @@ impl Icon {
         Self::Tablet,
         Self::Thermometer,
         Self::Trash2,
+        Self::Trees,
         Self::TriangleAlert,
         Self::Tv,
         Self::Undo2,
@@ -267,6 +269,7 @@ impl Icon {
             Self::Tablet => "tablet",
             Self::Thermometer => "thermometer",
             Self::Trash2 => "trash-2",
+            Self::Trees => "trees",
             Self::TriangleAlert => "triangle-alert",
             Self::Tv => "tv",
             Self::Undo2 => "undo-2",
@@ -360,6 +363,7 @@ impl Icon {
             Self::Tablet => TABLET,
             Self::Thermometer => THERMOMETER,
             Self::Trash2 => TRASH_2,
+            Self::Trees => TREES,
             Self::TriangleAlert => TRIANGLE_ALERT,
             Self::Tv => TV,
             Self::Undo2 => UNDO_2,
@@ -1752,6 +1756,25 @@ const TRASH_2: &[IconPath] = &[
     IconPath {
         closed: false,
         pts: &[[8.0, 6.0], [8.0, 4.0], [8.152, 3.235], [8.586, 2.586], [9.235, 2.152], [10.0, 2.0], [14.0, 2.0], [14.765, 2.152], [15.414, 2.586], [15.848, 3.235], [16.0, 4.0], [16.0, 6.0]],
+    },
+];
+
+const TREES: &[IconPath] = &[
+    IconPath {
+        closed: true,
+        pts: &[[10.0, 10.0], [10.0, 10.2], [10.89, 10.735], [11.544, 11.54], [11.885, 12.521], [11.871, 13.559], [11.504, 14.53], [10.828, 15.318], [9.924, 15.828], [8.9, 16.0], [5.0, 16.0], [3.993, 15.799], [3.114, 15.271], [2.463, 14.477], [2.118, 13.511], [2.119, 12.484], [2.466, 11.518], [3.119, 10.726], [4.0, 10.2], [4.0, 10.0], [4.181, 8.974], [4.702, 8.072], [5.5, 7.402], [6.479, 7.046], [7.521, 7.046], [8.5, 7.402], [9.298, 8.072], [9.819, 8.974]],
+    },
+    IconPath {
+        closed: false,
+        pts: &[[7.0, 16.0], [7.0, 22.0]],
+    },
+    IconPath {
+        closed: false,
+        pts: &[[13.0, 19.0], [13.0, 22.0]],
+    },
+    IconPath {
+        closed: false,
+        pts: &[[12.0, 19.0], [20.3, 19.0], [20.848, 18.827], [21.211, 18.381], [21.267, 17.809], [21.0, 17.3], [18.0, 14.0], [18.3, 14.0], [18.848, 13.827], [19.211, 13.381], [19.267, 12.809], [19.0, 12.3], [16.0, 9.0], [16.2, 9.0], [16.787, 8.872], [17.195, 8.43], [17.275, 7.834], [17.0, 7.3], [13.0, 3.0], [11.6, 4.5]],
     },
 ];
 

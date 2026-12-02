@@ -156,6 +156,7 @@ fn large_mesh_splits_into_u16_chunks() {
                 normal: [0.0, 0.0, 1.0],
                 material: 0,
                 slot: 0,
+                room: 0,
             });
             mesh.indices.push(t * 3 + k);
         }
@@ -352,6 +353,41 @@ fn glow_follows_staged_emissive() {
     for g in r.glow_instances() {
         assert_eq!(g.color, [on[0] * k, on[1] * k, on[2] * k, on[3]]);
     }
+}
+
+/// L2 (ADR 0052): the lamp lights follow the staged emissive, are uploaded with the other
+/// staged changes, and the quality caps them (32 at High, 8 at Low and Medium).
+#[test]
+fn lamp_lights_follow_state_and_quality() {
+    let gpu = common::gpu();
+    let h = house("bench");
+    let geo = build_geometry(&h).unwrap();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, (64, 64), palette);
+    let objects = object_instances(&h, &palette);
+    r.set_house(&gpu, &geo, &objects);
+    assert_eq!(r.lamp_lights_active(), 0, "every lamp off");
+    assert!(!r.has_pending_uploads());
+    let changes: Vec<_> = objects
+        .glows
+        .iter()
+        .map(|g| {
+            let mut inst = objects.instances[g.slot as usize];
+            inst.emissive = [1.0, 0.82, 0.48, 0.8];
+            (g.slot, inst)
+        })
+        .collect();
+    r.stage_instances(&changes);
+    assert!(r.has_pending_uploads(), "a light changed");
+    r.flush_uploads(&gpu);
+    assert!(!r.has_pending_uploads());
+    assert_eq!(r.lamp_lights_active(), 32, "40 lamps, capped at High");
+    r.set_quality(&gpu, QualitySettings::of(Quality::Medium));
+    r.flush_uploads(&gpu);
+    assert_eq!(r.lamp_lights_active(), 8);
+    r.set_quality(&gpu, QualitySettings::of(Quality::Low));
+    r.flush_uploads(&gpu);
+    assert_eq!(r.lamp_lights_active(), 8);
 }
 
 /// Preview 4: the editor's plan view draws no lamp glow.

@@ -167,8 +167,8 @@ fn openings_open() {
         let leaves = objects.leaves.clone();
         assert_eq!(leaves.len(), 3, "two doors and one window have contacts");
         for leaf in leaves {
-            let m = floorlight_house::leaf_model(&leaf.pivot, 1.0);
-            for (slot, part) in leaf.slots {
+            for (slot, sash, part) in leaf.slots {
+                let m = floorlight_house::sash_model(&leaf.pivot, 1.0, sash);
                 objects.instances[slot as usize].model = (m * part).to_cols_array_2d();
             }
         }
@@ -690,6 +690,7 @@ fn theme_palette(toml: &str) -> Palette {
         edge: get("edge"),
         emissive_off: [0.0; 4],
         glow: get("glow"),
+        outdoor_floor: get("outdoor_floor"),
     }
 }
 
@@ -977,6 +978,54 @@ fn ultra_demo() {
     check("ultra_demo", &gpu, &ultra);
 }
 
+/// L3 (ADR 0052): contact shadows at High: the half-resolution SSAO darkens the wall feet
+/// and the floor under the furniture against High without it; Medium has none.
+#[test]
+fn contact_shadows_at_high() {
+    let mut house = from_ron_str(include_str!("../../app/assets/demo.house.ron")).unwrap();
+    house.floors.truncate(1);
+    let geo = build_geometry(&house).unwrap();
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    r.set_house(&gpu, &geo, &object_instances(&house, &palette));
+    let roof = r.slot_layout().roof_slot(0);
+    r.set_slot_states(
+        &gpu,
+        &[(
+            roof,
+            floorlight_render::slots::SlotState {
+                visible: 0.0,
+                ..floorlight_render::slots::SlotState::NORMAL
+            },
+        )],
+    );
+    let (min, max) = bounds(&geo);
+    let camera = iso_camera(min, max, SIZE);
+    r.set_quality(&gpu, QualitySettings::of(Quality::Medium));
+    assert_eq!(r.ssao_runs(), None, "no contact shadows at Medium");
+    let mut no_ao = QualitySettings::of(Quality::High);
+    no_ao.ssao = false;
+    r.set_quality(&gpu, no_ao);
+    let without = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    r.set_quality(&gpu, QualitySettings::of(Quality::High));
+    let high = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    assert_eq!(r.ssao_runs(), Some(1));
+    assert_eq!(r.render_size(), SIZE, "no supersampling at High");
+    let darker = without
+        .pixels()
+        .zip(high.pixels())
+        .filter(|(a, b)| {
+            let sum = |p: &image::Rgba<u8>| p.0[..3].iter().map(|&c| u32::from(c)).sum::<u32>();
+            sum(b) + 6 < sum(a)
+        })
+        .count();
+    let brighter = brighter(&without, &high);
+    assert!(darker > 2000, "AO darkens the contacts: {darker} px");
+    assert_eq!(brighter, 0, "AO never brightens");
+    check("contact_shadows_high", &gpu, &high);
+}
+
 /// P8.10.2, P8.10.4: the catalogue objects of each group in a row, drawn through the mesh
 /// atlas (no walls, so nothing hides them).
 #[test]
@@ -1037,5 +1086,196 @@ fn catalogue_objects_per_group() {
             .count();
         assert!(drawn > 2000, "{group:?}: {drawn} pixels drawn");
         check(&format!("objects_{}", group.key()), &gpu, &img);
+    }
+}
+
+/// P9.2 (ADR 0051): the minimal house with a terrace in front of its door, in Obsidian.
+/// The terrace is an outdoor room without walls: its slab takes the theme's `outdoor_floor` (a greener
+/// ground tone than the room's floor), and the heatmap covers it like a room.
+#[test]
+fn outdoor_terrace() {
+    let mut house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+    let f = &mut house.floors[0];
+    f.nodes.insert("t1".into(), (5.0, -2.5));
+    f.nodes.insert("t2".into(), (0.0, -2.5));
+    let mut terrace = f.rooms[0].clone();
+    terrace.id = "terrace".into();
+    terrace.name = "Terrace".into();
+    terrace.boundary = ["t2", "t1", "n2", "n1"].map(Into::into).to_vec();
+    f.rooms.push(terrace);
+    let gpu = common::gpu();
+    let palette = theme_palette(include_str!("../../app/themes/obsidian.toml"));
+    let render = |house: &floorlight_house::House| {
+        let geo = build_geometry(house).unwrap();
+        let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+        r.set_house(&gpu, &geo, &object_instances(house, &palette));
+        let (lo, hi) = geo.floors[0]
+            .walls
+            .mesh
+            .positions
+            .iter()
+            .chain(&geo.floors[0].meshes.floor.positions)
+            .fold(
+                (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+                |(lo, hi), p| (lo.min(Vec3::from(*p)), hi.max(Vec3::from(*p))),
+            );
+        let camera = iso_camera(lo, hi, SIZE);
+        (render_offscreen(&gpu, &mut r, &camera, SIZE), r, camera)
+    };
+    let (indoor, _, _) = render(&house);
+    house.floors[0].rooms[1].outdoor = true;
+    let (img, mut r, camera) = render(&house);
+    sanity(&img);
+    // the terrace pixels turn greener; nothing gets redder
+    let greener = indoor
+        .pixels()
+        .zip(img.pixels())
+        .filter(|(a, b)| {
+            let [ar, ag, ab, _] = a.0.map(i32::from);
+            let [br, bg, bb, _] = b.0.map(i32::from);
+            (bg - ag) - ((br - ar) + (bb - ab)) / 2 > 2
+        })
+        .count();
+    assert!(greener > 2000, "greener pixels: {greener}");
+    check("outdoor_terrace", &gpu, &img);
+    // the heatmap tints the terrace too
+    let mut field = heat::HeatField::for_house(&house);
+    let scale = heat::HeatValue::Temperature.scale();
+    let fl = &house.floors[0];
+    field.set_room(0, &fl.rooms[1], &fl.nodes, Some(27.0), scale);
+    r.set_heat_field(&gpu, Some(&mut field));
+    let hot = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    assert!(
+        compare(&hot, &img).differing > 100,
+        "the terrace is hatched"
+    );
+}
+
+/// F7: a double casement window with a contact: two sash frames and the centre mullion;
+/// open, the sashes turn inward to the left and the right.
+#[test]
+fn double_window_open() {
+    let mut house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+    let w = &mut house.floors[0].walls[1].openings[0];
+    w.kind = floorlight_house::OpeningKind::DoubleWindow;
+    w.width = 1.4;
+    w.contact = Some(floorlight_house::Entity("binary_sensor.window".into()));
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let geo = build_geometry(&house).unwrap();
+    let mut objects = object_instances(&house, &palette);
+    let leaf = objects.leaves[0].clone();
+    assert_eq!(
+        leaf.slots.len(),
+        9,
+        "two frames of four bars and the mullion"
+    );
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    r.set_house(&gpu, &geo, &objects);
+    let (min, max) = bounds(&geo);
+    let camera = iso_camera(min, max, SIZE);
+    let closed = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    for (slot, sash, part) in leaf.slots {
+        let m = floorlight_house::sash_model(&leaf.pivot, 1.0, sash);
+        objects.instances[slot as usize].model = (m * part).to_cols_array_2d();
+    }
+    r.set_house(&gpu, &geo, &objects);
+    let open = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    sanity(&open);
+    assert!(compare(&open, &closed).differing > 200, "the sashes moved");
+    check("double_window_open", &gpu, &open);
+}
+
+/// L2 (ADR 0052): a ceiling lamp lights its own room, by night and by day; the
+/// neighbour room stays as it was, except for a small spill through the open door. The
+/// light follows the lamp's state. Asserted in code, so a regenerated snapshot cannot hide
+/// a light that leaks through a wall.
+#[test]
+fn lamp_light_stays_in_its_room() {
+    let house = from_ron_str(include_str!("../../house/tests/fixtures/two_rooms.ron")).unwrap();
+    let geo = build_geometry(&house).unwrap();
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    let objects = object_instances(&house, &palette);
+    r.set_house(&gpu, &geo, &objects);
+    let eye = Vec3::new(4.0, -5.0, 10.0);
+    let cam = CameraUniform::new(
+        look_at_view_proj(
+            eye,
+            Vec3::new(4.0, 2.5, 0.0),
+            45f32.to_radians(),
+            800.0 / 600.0,
+            0.1,
+            100.0,
+        ),
+        eye,
+        SIZE,
+    );
+    let sun = |el: f32| floorlight_protocol::SunState {
+        azimuth_deg: 200.0,
+        elevation_deg: el,
+        day: el > 0.0,
+    };
+    let lamp = objects.slots_of(&"ceiling".into()).unwrap().to_vec();
+    let set_lamp = |r: &mut Renderer, emissive: [f32; 4]| {
+        let changes: Vec<_> = lamp
+            .iter()
+            .filter(|(_, role)| *role == floorlight_house::PartRole::Emitter)
+            .map(|&(slot, _)| {
+                (
+                    slot,
+                    BlockInstance {
+                        emissive,
+                        ..r.instance(slot)
+                    },
+                )
+            })
+            .collect();
+        r.update_instances(&gpu, &changes);
+    };
+    // west floor away from the glow decal, east floor near the door and far from it (all
+    // in view over the south wall)
+    let (west, near_door, far_east) = (
+        Vec3::new(0.5, 4.4, 0.0),
+        Vec3::new(4.45, 3.65, 0.0),
+        Vec3::new(7.3, 2.6, 0.0),
+    );
+    for (name, el) in [("lamp_light_night", -20.0), ("lamp_light_day", 45.0)] {
+        let s = sun(el);
+        r.set_sun(&gpu, Some(sun_direction(&s, house.north_deg)), s.day);
+        set_lamp(&mut r, [0.0; 4]);
+        assert_eq!(r.lamp_lights_active(), 0);
+        let off = render_offscreen(&gpu, &mut r, &cam, SIZE);
+        set_lamp(&mut r, WARM_WHITE);
+        assert_eq!(r.lamp_lights_active(), 2, "the lamp and its door spill");
+        let on = render_offscreen(&gpu, &mut r, &cam, SIZE);
+        sanity(&on);
+        let at = |img: &RgbaImage, p| brightness_at(img, &cam, p);
+        eprintln!(
+            "{name}: west {} → {}, door {} → {}, east {} → {}",
+            at(&off, west),
+            at(&on, west),
+            at(&off, near_door),
+            at(&on, near_door),
+            at(&off, far_east),
+            at(&on, far_east)
+        );
+        assert!(
+            at(&on, west) > at(&off, west) + 20,
+            "{name}: the room is lit"
+        );
+        assert!(
+            at(&on, near_door) > at(&off, near_door),
+            "{name}: a spill through the door"
+        );
+        assert!(
+            at(&on, far_east).abs_diff(at(&off, far_east)) <= 1,
+            "{name}: the wall stops the light"
+        );
+        if el < 0.0 {
+            check("lamp_light_off_night", &gpu, &off);
+        }
+        check(&format!("{name}_on"), &gpu, &on);
     }
 }
