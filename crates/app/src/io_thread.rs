@@ -1492,6 +1492,12 @@ impl Io {
                     let _ = reply.send(code);
                 }
             }
+            HubEvent::GetHouse { reply } => {
+                let _ = reply.send(self.house.as_ref().map(|h| h.doc().to_owned()));
+            }
+            HubEvent::PutHouse { doc, reply } => {
+                let _ = reply.send(self.put_house(&doc));
+            }
             HubEvent::Msg { session, msg } => {
                 let up = self.fanout.on_client(&mut self.core, session, msg);
                 self.forward(up);
@@ -1500,6 +1506,32 @@ impl Io {
                 tracing::info!(session = session.0, "hub client disconnected");
                 self.end_login_of(session);
                 self.fanout.close(session);
+            }
+        }
+    }
+
+    /// `PUT /api/house` (P8.H.1): a valid house replaces the current one on top of its
+    /// revision, and every session gets it.
+    fn put_house(&mut self, doc: &str) -> Result<u64, floorlight_hub::server::HouseApiError> {
+        use floorlight_hub::server::HouseApiError;
+        let house = floorlight_house::model::from_ron_str(doc)
+            .map_err(|e| HouseApiError::Invalid(e.to_string()))?;
+        floorlight_house::build_geometry(&house)
+            .map_err(|e| HouseApiError::Invalid(e.to_string()))?;
+        let Some(h) = self.house.as_mut() else {
+            return Err(HouseApiError::Failed("this hub has no house file".into()));
+        };
+        match h.save(h.rev(), doc) {
+            SaveOutcome::Saved { rev } => {
+                tracing::info!(rev, "house replaced through the API");
+                self.fanout.house_replaced(rev, h.doc(), &self.core);
+                self.rebind_history();
+                Ok(rev)
+            }
+            SaveOutcome::Invalid { message } => Err(HouseApiError::Invalid(message.into())),
+            SaveOutcome::Failed { message } => Err(HouseApiError::Failed(message.into())),
+            SaveOutcome::Conflict { .. } => {
+                Err(HouseApiError::Failed("the house changed; try again".into()))
             }
         }
     }

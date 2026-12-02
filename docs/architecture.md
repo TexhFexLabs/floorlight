@@ -73,7 +73,7 @@ web:         UI ⇄ replica ⇄ (browser WebSocket) ⇄ hub ⇄ core host ⇄ Ho
 
 ## Protocol stability
 
-`PROTOCOL_VERSION` is 1. Until 1.0.0, new messages are appended at the end of `ClientMsg` and `ServerMsg`. **From 1.0.0 on the protocol is frozen**: any change to an existing message, or a reorder, needs a version bump. Clients refuse a hub with another major version and say so; the web client always matches because the hub serves it.
+`PROTOCOL_VERSION` is 2 (phase 8 changed the messages; ADR 0047 addendum 1). Until 1.0.0, new messages are appended at the end of `ClientMsg` and `ServerMsg`. **From 1.0.0 on the protocol is frozen**: any change to an existing message, or a reorder, needs a version bump. Clients refuse a hub with another major version and say so; the web client always matches because the hub serves it.
 
 The house file carries `schema`; a new schema needs a migration in `floorlight_house::model::migrate`, and every migration backs the file up first.
 

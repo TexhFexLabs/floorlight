@@ -1,8 +1,30 @@
-# Hub, clients and the web client
+# Standalone hub and the web client
 
-A **hub** owns the HA connection and the house. Native clients and browsers connect to it on port 7420 (`--port` changes it).
+A **hub** owns the HA connection and the house. Native clients and browsers connect to it on port 7420 (`--port` changes it). This guide sets up a hub on its own Linux box (setup 2 in [install.md](install.md)). On Home Assistant OS the [add-on](home-assistant-addon.md) is the easier way.
 
-## Start a hub
+## Install on Debian, Ubuntu or Raspberry Pi OS
+
+1. Download the `.deb` for your machine (`amd64` or `arm64`) from [GitHub Releases](https://github.com/TexhFexLabs/floorlight/releases) and install it:
+   ```sh
+   sudo apt install ./floorlight_*_amd64.deb
+   ```
+   It installs `floorlight` to `/usr/bin` and the units `floorlight-hub.service` and `floorlight-kiosk.service` (not enabled). On another distribution, unpack the tarball, copy `floorlight` to `/usr/local/bin` and `packaging/systemd/floorlight-hub.service` to `/etc/systemd/system/`.
+2. Create the user the service runs as, then start the hub:
+   ```sh
+   sudo useradd --create-home floorlight
+   sudo systemctl enable --now floorlight-hub.service
+   ```
+3. Read the one-time **admin pairing code** from the log:
+   ```sh
+   journalctl -u floorlight-hub
+   ```
+4. Pair your first device with that code as an admin: the Mac or Linux app, or a browser at `http://<hub-ip>:7420/` ([connect-devices.md](connect-devices.md)).
+5. On that device, open **Settings → Home Assistant**, enter the HA address (for example `http://homeassistant.local:8123`) and sign in, or paste a long-lived token ([home-assistant.md](home-assistant.md)). The token is stored on the hub only.
+6. Draw or import the house ([first-house.md](first-house.md)).
+
+The hub needs the network and its own home directory, nothing else; the unit is hardened accordingly. Its files are in `/home/floorlight/.config/floorlight/` ([install.md](install.md#where-files-live)).
+
+## Start a hub by hand
 
 ```sh
 floorlight --role hub          # headless, e.g. on a home server
@@ -15,30 +37,13 @@ On the first start the hub prints a one-time **admin** pairing code to its log. 
 floorlight hub pair --role viewer|controller|admin
 ```
 
-or in the app: **Settings → Devices → issue a code** (admins also reach it from the connection dot at the bottom of the rail and from the command palette, "Pair a device"). The code has a copy button, a live countdown of its 5 minutes and a QR code for phones.
+or in the app: **Settings → Devices → New pairing code**. Codes, roles, the fingerprint check and every kind of client: [connect-devices.md](connect-devices.md).
 
-| Role | May |
-|---|---|
-| viewer | look |
-| controller | look and switch |
-| admin | also edit the house and change settings |
+## The web client
 
-Codes are valid for 5 minutes. Devices can be listed and revoked in **Settings → Devices**.
+The hub serves the web client on the same port, 7420. Open `http://<hub-ip>:7420/` and pair with a code ([connect-devices.md](connect-devices.md#phone-and-tablet)). For HTTPS and access from outside your home, put the hub behind Tailscale or a reverse proxy: [remote-access.md](remote-access.md). Never expose the hub directly to the internet.
 
-## Native clients
-
-```sh
-floorlight pair --connect server:7420 --code 123456 --name laptop
-floorlight --role client --connect server:7420
-```
-
-`pair` shows the hub's certificate fingerprint; compare it with the one in the hub's log or settings. The client pins that certificate, so native traffic is always encrypted.
-
-## Browsers and phones
-
-Open `http://<hub>:7420/` (or `https://` when the hub has TLS, see below). Enter the pairing code on the page, or scan the QR code from **Settings → Devices**: it opens the pairing page with the code filled in. On a phone you can add the page to the home screen (PWA, needs HTTPS).
-
-Without HTTPS, browsers disable WebGPU and PWA install; the web client then uses WebGL2 and still works, just slower. For full speed and for access from outside your home, put the hub behind Tailscale or a reverse proxy: [remote-access.md](remote-access.md). Never expose the hub directly to the internet.
+The hub setting `web` (on by default) switches the browser client off; native clients are not affected.
 
 ## Settings: hub-wide and per device
 

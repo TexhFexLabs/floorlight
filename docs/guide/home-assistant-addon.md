@@ -2,7 +2,9 @@
 
 On **Home Assistant OS** (or Supervised) floorlight can run inside Home Assistant as an
 add-on (ADR 0048). The hub then runs next to HA, a **floorlight** entry appears in the
-sidebar, and you enter no HA address and no token.
+sidebar, and you enter no HA address and no token. This is the recommended setup (setup 1
+in [install.md](install.md)). The panel goes through Home Assistant, so it works wherever
+your HA works, including over Nabu Casa.
 
 ## Install
 
@@ -12,7 +14,9 @@ sidebar, and you enter no HA address and no token.
 3. Turn on **Show in sidebar** → **Start**.
 4. Open **floorlight** in the sidebar.
 5. On the first-run page ("Set up your house", shown to HA admins): **Draw the house** or
-   **Import a house**.
+   **Import a house** ([first-house.md](first-house.md)).
+
+![The first-run card: Draw the house or Import a house](../img/phase-8/addon-setup-card.png)
 
 ## Who may do what
 
@@ -27,10 +31,12 @@ HA user ids under the option **Admin users (fallback)**.
 
 The option **Port for apps** (on by default) opens port 7420 on your HA host.
 
-1. In the panel: **Settings → Devices → New code**, role **Admin** (or another role) →
-   copy the code.
-2. On the Mac, first start → **Connect to a hub** → `<HA host IP>:7420` → enter the code.
+1. In the panel: **Settings → Devices → New pairing code**, role **Admin** (or another
+   role) → copy the code.
+2. On the Mac, first start → **Connect to a hub** → `<ha-ip>:7420` → enter the code.
 3. Compare the certificate fingerprint with the one shown next to the code.
+
+Every device, step by step: [connect-devices.md](connect-devices.md).
 
 ## Options
 
@@ -57,4 +63,4 @@ They are part of Home Assistant backups and survive add-on updates.
   port only from the proxy and takes the user from the proxy's header; the panel needs no
   pairing.
 - Apps on port 7420 pair with a code exactly as with a standalone hub
-  ([Hub and web client](hub-and-web.md)).
+  ([Connect your devices](connect-devices.md)).

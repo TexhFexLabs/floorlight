@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Docs: the README and `docs/guide/install.md` explain the three setups (Home Assistant add-on
+  as the recommended way, standalone hub, hub with a display) with diagrams; new
+  `docs/guide/connect-devices.md` (browser and phone, macOS app, Linux app) and
+  `docs/guide/house-api.md` (P8.H.2).
+- AI skills in `skills/`: `floorlight-help` (setup and usage), `floorlight-floorplan` (a floor
+  plan picture → a house file, imported or uploaded through `/api/house`; its example is
+  checked by a test) and `floorlight-developer` (architecture, rules, recipes) (P8.H.3).
+- `GET/PUT /api/house` on the hub port: read the house with any paired device's token,
+  replace it with an admin token (validated, every app reloads at once); for scripts and the AI
+  floor-plan skill (P8.H.1).
 - The headless hub ends cleanly (exit 0) on SIGTERM/SIGINT; the add-on was killed after 10 s
   on every stop and update (P8.G.7). The add-on repository has a changelog for HA's update
   dialog (P8.G.8).

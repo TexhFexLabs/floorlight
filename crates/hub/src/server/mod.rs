@@ -117,11 +117,33 @@ pub enum HubEvent {
         user: String,
         reply: oneshot::Sender<Role>,
     },
+    /// `GET /api/house`: the current house file (P8.H.1); `None` without a house.
+    GetHouse {
+        reply: oneshot::Sender<Option<String>>,
+    },
+    /// `PUT /api/house` from an admin device: replace the house (P8.H.1). `Ok` carries
+    /// the new revision; every session gets the new house.
+    PutHouse {
+        doc: String,
+        reply: oneshot::Sender<Result<u64, HouseApiError>>,
+    },
     /// A decoded client message.
     Msg { session: SessionId, msg: ClientMsg },
     /// The connection ended.
     Closed { session: SessionId },
 }
+
+/// Why `PUT /api/house` refused a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HouseApiError {
+    /// It does not parse or its geometry is invalid (HTTP 400).
+    Invalid(String),
+    /// The hub could not store it, or has no house (HTTP 500).
+    Failed(String),
+}
+
+/// The largest house a `PUT /api/house` accepts (P8.H.1).
+pub const HOUSE_API_MAX: usize = 4 * 1024 * 1024;
 
 /// The connection tasks' side of the channel to the I/O loop.
 #[derive(Clone)]
@@ -141,6 +163,16 @@ impl HubHandle {
         self.ask(|reply| HubEvent::Auth { token, reply })
             .await
             .flatten()
+    }
+
+    async fn get_house(&self) -> Option<String> {
+        self.ask(|reply| HubEvent::GetHouse { reply })
+            .await
+            .flatten()
+    }
+
+    async fn put_house(&self, doc: String) -> Option<Result<u64, HouseApiError>> {
+        self.ask(|reply| HubEvent::PutHouse { doc, reply }).await
     }
 
     async fn ingress_role(&self, user: String) -> Option<Role> {
@@ -250,6 +282,12 @@ fn router(state: AppState) -> Router {
         .route("/pair", post(http::pair).get(http::pair_page))
         .route("/fonts/{name}", get(http::font))
         .route("/local/code", post(http::local_code))
+        .route(
+            "/api/house",
+            get(api_house_get)
+                .put(api_house_put)
+                .layer(axum::extract::DefaultBodyLimit::max(HOUSE_API_MAX)),
+        )
         .fallback(get(http::asset))
         .layer(axum::extract::DefaultBodyLimit::max(http::MAX_BODY))
         .with_state(state)
@@ -297,6 +335,72 @@ pub(crate) fn same_origin(origin: &HeaderValue, host: Option<&HeaderValue>, secu
         .strip_prefix(scheme)
         .and_then(|o| o.strip_prefix("://"))
         .is_some_and(|o| !host.is_empty() && o.eq_ignore_ascii_case(host))
+}
+
+/// `GET /api/house` with any device token: the house as RON text (P8.H.1). Bearer only,
+/// no cookie, so a page on another site cannot use a browser's pairing.
+async fn api_house_get(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    let Some(token) = bearer(&headers).map(str::to_owned) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            "send Authorization: Bearer <device token>",
+        )
+            .into_response();
+    };
+    if st.hub.authenticate(token).await.is_none() {
+        return (StatusCode::UNAUTHORIZED, "unknown or revoked device").into_response();
+    }
+    match st.hub.get_house().await {
+        Some(doc) => (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            doc,
+        )
+            .into_response(),
+        None => (StatusCode::NOT_FOUND, "this hub has no house").into_response(),
+    }
+}
+
+/// `PUT /api/house` with an admin device token: replace the house (P8.H.1).
+async fn api_house_put(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let Some(token) = bearer(&headers).map(str::to_owned) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            "send Authorization: Bearer <device token>",
+        )
+            .into_response();
+    };
+    match st.hub.authenticate(token).await {
+        None => return (StatusCode::UNAUTHORIZED, "unknown or revoked device").into_response(),
+        Some((_, role)) if role != Role::Admin => {
+            return (
+                StatusCode::FORBIDDEN,
+                "replacing the house needs an admin device",
+            )
+                .into_response();
+        }
+        Some(_) => {}
+    }
+    let Ok(doc) = String::from_utf8(body.to_vec()) else {
+        return (StatusCode::BAD_REQUEST, "the house file must be UTF-8 text").into_response();
+    };
+    match st.hub.put_house(doc).await {
+        Some(Ok(rev)) => (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "application/json")],
+            format!("{{\"rev\":{rev}}}"),
+        )
+            .into_response(),
+        Some(Err(HouseApiError::Invalid(m))) => (StatusCode::BAD_REQUEST, m).into_response(),
+        Some(Err(HouseApiError::Failed(m))) => {
+            (StatusCode::INTERNAL_SERVER_ERROR, m).into_response()
+        }
+        None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
 }
 
 /// The token from `Authorization: Bearer <token>`.

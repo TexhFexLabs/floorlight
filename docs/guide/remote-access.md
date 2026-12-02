@@ -2,6 +2,8 @@
 
 The hub serves the web client and the WebSocket on one port, **7420**, with TLS and plain HTTP on the same port. On the home LAN you can open `http://192.0.2.10:7420` directly. For anything else, put HTTPS in front of it. This guide shows two ways.
 
+With the [Home Assistant add-on](home-assistant-addon.md) you need none of this for the panel: it goes through Home Assistant, so HA's own remote access (Nabu Casa, or your own HTTPS for HA) covers it. This guide is for a [standalone hub](hub-and-web.md).
+
 All names and addresses below are placeholders: `hub.example.ts.net`, `floorlight.example.org`, `192.0.2.10`.
 
 ## Before you start
@@ -15,7 +17,7 @@ All names and addresses below are placeholders: `hub.example.ts.net`, `floorligh
    ```
 2. Run it as the hub: `floorlight --role hub` (headless) or `floorlight --role hub+app` (with its own window).
 3. Mint a pairing code on the hub machine: `floorlight hub pair --role controller` (or `viewer`, `admin`). It is valid for 5 minutes and works once.
-4. Open the hub in the browser. Without a pairing you land on `/pair`: enter the code and a name for the device. The browser then keeps a cookie (`fl_token`, HttpOnly, SameSite=Strict, 400 days). Revoke a browser in the editor under **Devices**; an open tab of a revoked browser goes back to `/pair`.
+4. Open the hub in the browser. Without a pairing you land on `/pair`: enter the code and a name for the device. The browser then keeps a cookie (`fl_token`, HttpOnly, SameSite=Strict, 400 days). Revoke a browser in **Settings → Devices**; an open tab of a revoked browser goes back to `/pair`.
 
 The hub setting `web` (on by default) switches the browser client off: with `web = false` the page, its files and the pairing form answer 404. Native clients are not affected.
 
