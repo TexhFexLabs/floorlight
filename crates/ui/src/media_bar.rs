@@ -57,6 +57,8 @@ pub struct MediaBar {
     pub popover: PillPopover,
     /// The volume slider's throttle and drag value.
     pub memory: crate::panel::PanelMemory,
+    /// The last seek, shown until HA reports a newer position (P8.G.2).
+    pub seek_anchor: Option<SeekAnchor>,
 }
 
 fn active(s: &EntityState) -> bool {
@@ -213,6 +215,67 @@ pub fn position_s(state: &EntityState, now_s: f64) -> Option<(f32, f32)> {
         pos
     };
     Some((pos.clamp(0.0, dur) as f32, dur as f32))
+}
+
+/// After a seek the pill keeps the target until HA reports a newer position (P8.G.2):
+/// Sonos often sends no `media_position` update after `media_seek`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeekAnchor {
+    pub id: EntityRef,
+    /// The target position and when it was asked for (Unix seconds).
+    pub pos_s: f64,
+    pub at_s: f64,
+    /// `media_position_updated_at` of the state at the seek.
+    pub base_updated: Option<f64>,
+}
+
+/// An anchor older than this gives way to HA's position.
+const SEEK_ANCHOR_S: f64 = 30.0;
+
+fn position_updated(state: &EntityState) -> Option<f64> {
+    attr(&state.attributes, "media_position_updated_at").and_then(epoch_s)
+}
+
+impl SeekAnchor {
+    pub fn new(id: &EntityRef, state: &EntityState, pos_s: f64, now_s: f64) -> Self {
+        Self {
+            id: id.clone(),
+            pos_s,
+            at_s: now_s,
+            base_updated: position_updated(state),
+        }
+    }
+
+    /// Whether the anchor still beats `state`: young, and HA has nothing newer.
+    pub fn holds(&self, state: &EntityState, now_s: f64) -> bool {
+        let newer = match (position_updated(state), self.base_updated) {
+            (Some(u), Some(b)) => u > b,
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        !newer && (0.0..SEEK_ANCHOR_S).contains(&(now_s - self.at_s))
+    }
+}
+
+/// [`position_s`] with a seek anchor for player `id`.
+pub fn position_with(
+    state: &EntityState,
+    now_s: f64,
+    anchor: Option<&SeekAnchor>,
+    id: &EntityRef,
+) -> Option<(f32, f32)> {
+    let (hs, dur) = position_s(state, now_s)?;
+    match anchor.filter(|a| a.id == *id && a.holds(state, now_s)) {
+        Some(a) => {
+            let pos = if is_playing(state) {
+                a.pos_s + (now_s - a.at_s)
+            } else {
+                a.pos_s
+            };
+            Some((pos.clamp(0.0, f64::from(dur)) as f32, dur))
+        }
+        None => Some((hs, dur)),
+    }
 }
 
 /// Whether the player can seek (`SEEK` in `supported_features`).
@@ -385,7 +448,14 @@ pub fn show(ctx: &egui::Context, bar: &mut MediaBar, c: PillCtx<'_>) -> Vec<Comm
             let has_group = !media::group_candidates(c.replica, &id).is_empty();
             let has_source = ctl.source
                 && matches!(attr(&state.attributes, "source_list"), Some(AttrValue::List(l)) if !l.is_empty());
-            let pos = position_s(&state, c.now_s);
+            if bar
+                .seek_anchor
+                .as_ref()
+                .is_some_and(|a| a.id != id || !a.holds(&state, c.now_s))
+            {
+                bar.seek_anchor = None;
+            }
+            let pos = position_with(&state, c.now_s, bar.seek_anchor.as_ref(), &id);
             let pos_w = match pos {
                 Some(_) if !compact => 150.0,
                 Some(_) => 80.0,
@@ -470,6 +540,12 @@ pub fn show(ctx: &egui::Context, bar: &mut MediaBar, c: PillCtx<'_>) -> Vec<Comm
                 {
                     let k = ((at.x - r.min.x) / r.width()).clamp(0.0, 1.0);
                     out.push(seek_command(&id, k * d));
+                    bar.seek_anchor = Some(SeekAnchor::new(
+                        &id,
+                        &state,
+                        f64::from(k * d).round(),
+                        c.now_s,
+                    ));
                 }
                 if !compact {
                     ui.label(egui::RichText::new(clock(d)).font(mono).color(t.faint));
@@ -714,6 +790,55 @@ mod tests {
         assert_eq!(position_s(&live, base), None, "no duration, no bar");
         assert_eq!(clock(83.0), "1:23");
         assert_eq!(clock(3725.0), "1:02:05");
+    }
+
+    /// P8.G.2: after a seek the pill shows the target and counts on from it until HA
+    /// reports a newer position (Sonos often sends none for a while); a newer report wins.
+    #[test]
+    fn seek_anchor_until_ha_reports() {
+        let at = "2026-12-01T10:00:00+00:00";
+        let base = parse_iso(at).unwrap();
+        let id = r("media_player.a");
+        let s = player(
+            "playing",
+            0.0,
+            vec![
+                ("media_duration", AttrValue::Num(225.0)),
+                ("media_position", AttrValue::Num(10.0)),
+                ("media_position_updated_at", AttrValue::Str(at.into())),
+            ],
+        );
+        let anchor = SeekAnchor::new(&id, &s, 60.0, base + 5.0);
+        // HA still has the old position: the anchor counts on from 60
+        assert_eq!(
+            position_with(&s, base + 8.0, Some(&anchor), &id),
+            Some((63.0, 225.0))
+        );
+        // another player ignores it
+        assert_eq!(
+            position_with(&s, base + 8.0, Some(&anchor), &r("media_player.b")),
+            Some((18.0, 225.0))
+        );
+        // HA reports a newer position: it wins
+        let mut newer = s.clone();
+        newer
+            .attributes
+            .retain(|(k, _)| &**k != "media_position_updated_at" && &**k != "media_position");
+        newer
+            .attributes
+            .push(("media_position".into(), AttrValue::Num(61.0)));
+        newer.attributes.push((
+            "media_position_updated_at".into(),
+            AttrValue::Str("2026-12-01T10:00:06+00:00".into()),
+        ));
+        newer.attributes.sort_by(|a, b| a.0.cmp(&b.0));
+        assert!(!anchor.holds(&newer, base + 8.0));
+        assert_eq!(
+            position_with(&newer, base + 8.0, Some(&anchor), &id),
+            Some((63.0, 225.0))
+        );
+        // an old anchor expires
+        assert!(!anchor.holds(&s, base + 5.0 + 31.0));
     }
 
     #[test]

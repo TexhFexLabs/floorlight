@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Media pill: after a tap or drag on the timeline the position jumps to the target and counts
+  on from there until Home Assistant reports a newer position (Sonos often sends none after a
+  seek) (P8.G.2).
 - Add-on: media cover art loads (the HTTP base of the Supervisor URL kept `/core`; before, HA
   answered 403) (P8.G.1).
 - Web client: after a hub update (an add-on update with the panel open) a protocol mismatch
