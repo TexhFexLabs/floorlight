@@ -131,11 +131,25 @@ Room(id: "r1", name: "Living", boundary: ["n1", "n2", "n5", "n6"])
 | `boundary` | list of node ids | yes | At least 3, every one must exist on this floor, in order around the room (do not repeat the first node at the end). Counter-clockwise preferred, like the editor. |
 | `climate` | `Some(RoomClimate(...))` | no | `RoomClimate(temperature: Some(Entity("sensor.x")), humidity: Some(Entity("sensor.y")), co2: Some(Entity(...)), values: [Entity(...), ...])`, every field optional. |
 | `occupancy` | `Some(Entity("binary_sensor..."))` | no | Someone is in the room. |
+| `outdoor` | bool | no | `true` for a terrace or a balcony (1.1.0): no roof or ceiling over it, its own floor colour, counted apart from the rooms. Default `false` (left out of the file). |
 
 The boundary should follow the wall **nodes** that enclose the room (the room floor is drawn
 on the node polygon; the walls cover its edges). Include every node on the way, also T-junction
 nodes, so the room polygon matches the walls. Every space that should have a visible floor
 (including hallways, bathrooms, storage) needs a room.
+
+An **outdoor room** (terrace, balcony) needs no walls: its boundary may use the house wall's
+nodes on one side and its own nodes elsewhere. A wall that only fences the terrace (a parapet)
+gets no roof over it; the house wall to the terrace stays a normal wall, so a door or a
+floor-to-ceiling window in it leads outside. Example, a 3 × 2.5 m terrace north of the
+bedroom's wall `d → e` in the worked example below (add the nodes `t1`, `t2` to `nodes`):
+
+```ron
+"t1": (7.0, 7.5),
+"t2": (4.0, 7.5),
+// ...
+Room(id: "r_terrace", name: "Terrace", boundary: ["e", "d", "t1", "t2"], outdoor: true),
+```
 
 ## `Object`
 

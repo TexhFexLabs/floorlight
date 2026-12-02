@@ -66,7 +66,8 @@ the **Edit** button with the touch PIN (set in the desktop editor: **Touch PIN â
 | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z | undo, redo |
 | Ctrl/Cmd+S | save |
 
-Tools (rail inside the stage): **Select**, **Wall (W)**, **Door**, **Window**, **Object**. The
+Tools (rail inside the stage): **Select**, **Wall (W)**, **Door**, **Window**, **Object**,
+**Outdoor area**. The
 **Inspector** on the right edits the selection.
 
 1. **Floors:** the **Floors** panel: **Add floor**, name, **Elevation**, **Height**. Roof for the
@@ -77,6 +78,11 @@ Tools (rail inside the stage): **Select**, **Wall (W)**, **Door**, **Window**, *
 3. **Rooms:** found from closed wall loops; double-click inside walls to make a room. Name it
    and bind climate sensors (**Temperature**, **Humidity**, **COâ‚‚**). "This region is not
    closed: the red circles mark open wall ends." means a gap in the walls.
+   **Outdoor areas** (terrace, balcony, 1.1.0): the **Outdoor area** tool clicks corners (snap
+   like wall ends); a click on the first corner or Enter closes it, Esc cancels. It needs no
+   walls, gets no roof and its own floor colour; the **Outdoors** switch in a room's inspector
+   turns any room into one and back. The title line counts them apart ("1 outdoor area"), the
+   list page lists them under **Outdoors**.
 4. **Doors and windows:** click a wall. Fields: **Offset**, **Width**, **Height**, **Sill**,
    **Hinge** (left/right), **Opens** (inward/outward), **Contact sensor** (the door then swings
    in 3D).

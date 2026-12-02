@@ -56,3 +56,4 @@ Markers: **[U]** Owner · **[C]** Claude (lead dev, open to objection) · **[P]*
 | 0048 | [Home Assistant add-on with ingress](0048-home-assistant-add-on.md) | Owner (add-on in 1.0, roles, settings, repo); Claude (mechanism, trust) | Accepted; extends 0030 and 0033 |
 | 0049 | [Auto quality on low-power iGPUs](0049-auto-quality-on-low-power-igpus.md) | Owner (no loss on good systems, 1024² shadows on weak iGPUs); Claude (measurements, detection) | Accepted; supersedes the shadow line of 0019 for low-power iGPUs |
 | 0050 | [`ui-anim` budget on low-power iGPUs](0050-ui-anim-budget-on-low-power-igpus.md) | Owner (option A: no dropped frame at 60 Hz on weak iGPUs); Claude (mechanism) | Accepted; supersedes the `ui-anim` line of 0042 for low-power iGPUs |
+| 0051 | [Outdoor areas (terrace)](0051-outdoor-areas.md) | Owner (option A: a room marked outdoors); Claude (O1–O6, mechanism) | Accepted; extends 0013 and 0041, protocol 3 |

@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Outdoor areas (ADR 0051): a room can be marked **outdoor** (`outdoor: true` in the house
+  file) for a terrace or a balcony. It gets no roof and no ceiling, its floor uses the new
+  theme colour `outdoor_floor`, and it needs no walls. Objects, climate sensors, its tag and
+  the heatmap work as in any room. The title line and the editor count rooms and outdoor areas
+  apart; the list page shows them under **Outdoors**.
+- Editor: the **area tool** draws an outdoor area corner by corner (a click on the first
+  corner or Enter closes it, Esc cancels); the room inspector has an **Outdoors** switch.
+- Themes: the optional colour key `outdoor_floor`; every built-in theme sets one, other
+  themes derive it from their `floor`.
+
+### Changed
+
+- Wire protocol 3 (the theme palette gained `outdoor_floor`): update the app and the hub
+  together.
+
 ## [1.0.2] – 2026-12-02
 
 ### Fixed

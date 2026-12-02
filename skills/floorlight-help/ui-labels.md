@@ -53,11 +53,11 @@ in the house yet: place it in the editor (E)."
 | Area | Labels |
 |---|---|
 | Views | **Plan**, **3D**, **Wall** (wall view) |
-| Tools | **Select**, **Wall (W)**, **Door**, **Window**, **Object** |
+| Tools | **Select**, **Wall (W)**, **Door**, **Window**, **Object**, **Outdoor area** |
 | Bar | **Undo (Ctrl+Z)**, **Redo (Ctrl+Shift+Z)**, **Save**, pill **Unsaved**, **More**, **Touch PIN …**, **Dashboards …**, **Import …** |
 | Inspector | **Inspector**, **Length**, **Thickness**, **Card** (**Always**, **When active**, **Never**) |
 | Opening | **Offset**, **Width**, **Height**, **Sill**, **Hinge** (**left**/**right**), **Opens** (**inward**/**outward**), **Contact sensor**, **Delete** |
-| Room | **Name**, **Temperature**, **Humidity**, **CO₂**, **Remove** |
+| Room | **Name**, **Outdoors** (switch), **Temperature**, **Humidity**, **CO₂**, **Remove**; new area prompt **New outdoor area**, default name **Outdoor area 1** |
 | Floors | **Floors**, **Add floor**, **Name**, **Elevation**, **Height**, **Move up**, **Move down**, roof **None** / **Flat** / **Gable**, **Pitch**, **Ridge direction**, **Overhang**, **Thickness** |
 | Object | **Library**, **x**, **y**, **z (above floor)**, **Rotation**, **Depth**, **Look**, **Entity** |
 | Library groups | **Basic**, **Living**, **Sleeping**, **Kitchen**, **Bath**, **Work**, **Lamps**, **Audio**, **Sensors**, **Devices** |
