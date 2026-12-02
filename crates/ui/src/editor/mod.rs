@@ -402,7 +402,7 @@ impl Editor {
     /// `SetOpening` when a field is released.
     pub fn show_opening_form(&mut self, ui: &mut egui::Ui, i18n: &crate::I18n, house: &House) {
         use floorlight_house::edit::OpeningPatch;
-        use floorlight_house::{Entity, Hinge, Swing};
+        use floorlight_house::{Entity, Hinge, OpeningKind, Swing};
         let Some(Hit::Opening(w, o)) = &self.selection else {
             self.opening_form = None;
             return;
@@ -441,6 +441,24 @@ impl Editor {
             &i18n.t("editor-opening-title"),
             &t,
         ));
+        if form.kind.is_window() {
+            // F7: a single sash or a double casement window
+            let (single, double) = (
+                i18n.t("editor-window-single"),
+                i18n.t("editor-window-double"),
+            );
+            commit |= form::choice(
+                ui,
+                &t,
+                &i18n.t("editor-window-kind"),
+                "opening-kind",
+                &mut form.kind,
+                &[
+                    (OpeningKind::Window, single.as_ref()),
+                    (OpeningKind::DoubleWindow, double.as_ref()),
+                ],
+            );
+        }
         commit |= form::number(
             ui,
             &t,
@@ -534,6 +552,7 @@ impl Editor {
                     sill: Some(form.sill),
                     hinge: Some(form.hinge),
                     swing: Some(form.swing),
+                    kind: Some(form.kind),
                     contact: Some(form.contact.clone()),
                 },
             });
@@ -793,6 +812,15 @@ impl Editor {
                         let o = across * k;
                         painter.line_segment([to_pos(s.start + o), to_pos(s.end + o)], line);
                     }
+                }
+                floorlight_house::OpeningKind::DoubleWindow => {
+                    // the glazing lines and the centre mullion across them (F7)
+                    for k in [-0.5, 0.0, 0.5] {
+                        let o = across * k;
+                        painter.line_segment([to_pos(s.start + o), to_pos(s.end + o)], line);
+                    }
+                    let mid = (s.start + s.end) / 2.0;
+                    painter.line_segment([to_pos(mid - across), to_pos(mid + across)], line);
                 }
             }
         }

@@ -8,6 +8,14 @@ const FORMAT: &str = include_str!("../../../skills/floorlight-floorplan/format.m
 fn skill_example_is_a_valid_house() {
     let house = floorlight_house::from_ron_str(EXAMPLE).unwrap_or_else(|e| panic!("{e}"));
     floorlight_house::build_geometry(&house).unwrap_or_else(|e| panic!("{e}"));
+    // F7: the example shows the double casement window
+    assert!(
+        house.floors[0]
+            .walls
+            .iter()
+            .flat_map(|w| &w.openings)
+            .any(|o| o.kind == floorlight_house::OpeningKind::DoubleWindow)
+    );
     assert!(
         FORMAT.contains(EXAMPLE.trim_end()),
         "format.md must show example.ron unchanged"

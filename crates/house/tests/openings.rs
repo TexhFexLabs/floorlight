@@ -328,6 +328,62 @@ fn window_sash_tilts_at_the_top() {
     assert!(top.distance(mid + Vec3::Z * 1.2) < 1e-3);
 }
 
+/// F7: a double casement window: two sashes of half the width, hinged at the outer edges,
+/// turning to the swing side (left one to the left, right one to the right), with a
+/// centre mullion that stays.
+#[test]
+fn double_window_sashes_open_left_and_right() {
+    let w = opening("w2", OpeningKind::DoubleWindow, 1.0, 1.2, 0.9, 1.2);
+    let p = opening_pivots(&wall_floor(vec![w])).unwrap()[0].clone();
+    assert_eq!(p.kind, OpeningKind::DoubleWindow);
+    let at = |sash: u8, open: f32, x: f32, z: f32| {
+        sash_model(&p, open, sash).transform_point3(Vec3::new(x, 0.0, z))
+    };
+    let mid = p.hinge_pos + p.closed_dir * 0.6;
+    let far = p.hinge_pos + p.closed_dir * 1.2;
+    // closed: both free edges meet in the middle
+    assert!(at(0, 0.0, 0.5, -0.5).distance(mid) < 1e-3);
+    assert!(at(1, 0.0, 0.5, -0.5).distance(mid) < 1e-3);
+    // open: each turns around its own outer hinge to the inward side
+    assert!(at(0, 1.0, -0.5, -0.5).distance(p.hinge_pos) < 1e-3);
+    assert!(at(1, 1.0, -0.5, -0.5).distance(far) < 1e-3);
+    let left = at(0, 1.0, 0.5, -0.5);
+    let right = at(1, 1.0, 0.5, -0.5);
+    assert!(left.distance(p.hinge_pos + p.inward * 0.6) < 1e-3, "{left}");
+    assert!(right.distance(far + p.inward * 0.6) < 1e-3, "{right}");
+    // the top is at the window's top
+    assert!((at(1, 0.5, 0.5, 0.5).z - (0.9 + 1.2)).abs() < 1e-3);
+    // the mullion (sash 2) never moves
+    assert!(at(2, 1.0, 0.0, -0.5).distance(mid) < 1e-3);
+    assert_eq!(at(2, 0.0, 0.0, 0.5), at(2, 1.0, 0.0, 0.5));
+    // every leaf matrix is a proper rotation (no mirrored faces)
+    for sash in 0..3 {
+        assert!(sash_model(&p, 0.7, sash).determinant() > 0.0, "{sash}");
+    }
+    // a single leaf's sash 0 is its leaf model
+    let d = opening("d", OpeningKind::Door, 1.0, 0.9, 0.0, 2.1);
+    let pd = opening_pivots(&wall_floor(vec![d])).unwrap()[0].clone();
+    assert_eq!(sash_model(&pd, 0.4, 0), leaf_model(&pd, 0.4));
+}
+
+#[test]
+fn double_window_parts_two_frames_and_a_mullion() {
+    let parts = leaf_parts(OpeningKind::DoubleWindow);
+    let count = |s: u8| parts.iter().filter(|(k, _)| *k == s).count();
+    assert_eq!((count(0), count(1), count(2)), (4, 4, 1));
+}
+
+/// F7: the new kind loads and saves by name; old files stay as they are.
+#[test]
+fn double_window_round_trips_in_ron() {
+    let k: OpeningKind = ron::from_str("DoubleWindow").unwrap();
+    assert_eq!(k, OpeningKind::DoubleWindow);
+    assert_eq!(ron::to_string(&OpeningKind::Window).unwrap(), "Window");
+    assert!(OpeningKind::DoubleWindow.is_window());
+    assert!(OpeningKind::Window.is_window());
+    assert!(!OpeningKind::Door.is_window());
+}
+
 #[test]
 fn leaf_parts_keep_windows_see_through() {
     let door = leaf_parts(OpeningKind::Door);
@@ -336,7 +392,7 @@ fn leaf_parts_keep_windows_see_through() {
     assert_eq!(window.len(), 4, "a window sash is a frame of four bars");
     // the frame leaves the middle of the sash open
     let centre = Vec3::ZERO;
-    for bar in window {
+    for (_, bar) in window {
         let inv = bar.inverse();
         let q = inv.transform_point3(centre);
         assert!(q.abs().max_element() > 0.5, "bar covers the centre");

@@ -22,6 +22,14 @@ pub const WINDOW_SASH_M: f32 = 0.06;
 /// A door turns around the vertical hinge axis toward the swing side; a window tilts
 /// around its sill, the top moving toward the swing side.
 pub fn leaf_model(p: &OpeningPivot, open: f32) -> Mat4 {
+    sash_model(p, open, 0)
+}
+
+/// The model of leaf `sash` of an opening (F7): doors and windows have one (sash 0, the
+/// same as [`leaf_model`]); a double window has its left sash 0 (hinged at the hinge end),
+/// its right sash 1 (hinged at the far end) and its fixed centre mullion 2, whose leaf
+/// space spans the whole opening. Leaf space as in [`leaf_model`].
+pub fn sash_model(p: &OpeningPivot, open: f32, sash: u8) -> Mat4 {
     let open = if open.is_finite() {
         open.clamp(0.0, 1.0)
     } else {
@@ -31,19 +39,39 @@ pub fn leaf_model(p: &OpeningPivot, open: f32) -> Mat4 {
         Swing::Inward => p.inward,
         Swing::Outward => -p.inward,
     };
-    let (x, y, z, centre) = match p.kind {
-        OpeningKind::Door => {
-            let a = (open * DOOR_OPEN_DEG).to_radians();
-            let d = p.closed_dir * a.cos() + side * a.sin();
-            let n = p.axis.cross(d);
+    // a leaf turning around a vertical hinge at `hinge`, closed along `closed`
+    let turn = |hinge: glam::Vec3, closed: glam::Vec3, width: f32, thick: f32| {
+        let a = (open * DOOR_OPEN_DEG).to_radians();
+        let d = closed * a.cos() + side * a.sin();
+        let n = p.axis.cross(d);
+        (
+            d * width,
+            n * thick,
+            p.axis * p.height,
+            hinge + d * (width / 2.0) + p.axis * (p.height / 2.0),
+        )
+    };
+    let (x, y, z, centre) = match (p.kind, sash) {
+        (OpeningKind::Door, _) => turn(p.hinge_pos, p.closed_dir, p.width, DOOR_LEAF_M),
+        (OpeningKind::DoubleWindow, 0) => {
+            turn(p.hinge_pos, p.closed_dir, p.width / 2.0, WINDOW_SASH_M)
+        }
+        (OpeningKind::DoubleWindow, 1) => turn(
+            p.hinge_pos + p.closed_dir * p.width,
+            -p.closed_dir,
+            p.width / 2.0,
+            WINDOW_SASH_M,
+        ),
+        (OpeningKind::DoubleWindow, _) => {
+            let n = p.axis.cross(p.closed_dir);
             (
-                d * p.width,
-                n * DOOR_LEAF_M,
+                p.closed_dir * p.width,
+                n * WINDOW_SASH_M,
                 p.axis * p.height,
-                p.hinge_pos + d * (p.width / 2.0) + p.axis * (p.height / 2.0),
+                p.hinge_pos + p.closed_dir * (p.width / 2.0) + p.axis * (p.height / 2.0),
             )
         }
-        OpeningKind::Window => {
+        (OpeningKind::Window, _) => {
             let a = (open * WINDOW_TILT_DEG).to_radians();
             let up = p.axis * a.cos() + side * a.sin();
             let n = up.cross(p.closed_dir);
@@ -63,23 +91,34 @@ pub fn leaf_model(p: &OpeningPivot, open: f32) -> Mat4 {
     )
 }
 
-/// The boxes a leaf is drawn with, in leaf space (unit cube → unit cube): a solid door
-/// leaf, or the four frame bars of a window sash so the window stays see-through.
-pub fn leaf_parts(kind: OpeningKind) -> Vec<Mat4> {
+/// The boxes a leaf is drawn with, each with its sash (see [`sash_model`]) and its
+/// transform in leaf space (unit cube → unit cube): a solid door leaf, the four frame bars
+/// of a window sash so the window stays see-through, or for a double window two such
+/// frames and the centre mullion.
+pub fn leaf_parts(kind: OpeningKind) -> Vec<(u8, Mat4)> {
     let bar = |min: [f32; 3], max: [f32; 3]| {
         let (min, max) = (glam::Vec3::from(min), glam::Vec3::from(max));
         Mat4::from_scale_rotation_translation(max - min, glam::Quat::IDENTITY, (min + max) / 2.0)
     };
+    let frame = |sash: u8| {
+        const F: f32 = 0.08;
+        [
+            bar([-0.5, -0.5, -0.5], [-0.5 + F, 0.5, 0.5]),
+            bar([0.5 - F, -0.5, -0.5], [0.5, 0.5, 0.5]),
+            bar([-0.5 + F, -0.5, -0.5], [0.5 - F, 0.5, -0.5 + F]),
+            bar([-0.5 + F, -0.5, 0.5 - F], [0.5 - F, 0.5, 0.5]),
+        ]
+        .map(|m| (sash, m))
+    };
     match kind {
-        OpeningKind::Door => vec![Mat4::IDENTITY],
-        OpeningKind::Window => {
-            const F: f32 = 0.08;
-            vec![
-                bar([-0.5, -0.5, -0.5], [-0.5 + F, 0.5, 0.5]),
-                bar([0.5 - F, -0.5, -0.5], [0.5, 0.5, 0.5]),
-                bar([-0.5 + F, -0.5, -0.5], [0.5 - F, 0.5, -0.5 + F]),
-                bar([-0.5 + F, -0.5, 0.5 - F], [0.5 - F, 0.5, 0.5]),
-            ]
+        OpeningKind::Door => vec![(0, Mat4::IDENTITY)],
+        OpeningKind::Window => frame(0).to_vec(),
+        OpeningKind::DoubleWindow => {
+            let mut v = frame(0).to_vec();
+            v.extend(frame(1));
+            // the mullion: a thin post in the middle of the whole opening
+            v.push((2, bar([-0.03, -0.5, -0.5], [0.03, 0.5, 0.5])));
+            v
         }
     }
 }

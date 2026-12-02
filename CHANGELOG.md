@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   apart; the list page shows them under **Outdoors**.
 - Editor: the **area tool** draws an outdoor area corner by corner (a click on the first
   corner or Enter closes it, Esc cancels); the room inspector has an **Outdoors** switch.
+- Double casement windows (`kind: DoubleWindow`): a centre post and two sashes hinged at
+  the outer edges that open left and right with a contact sensor. The window form in the
+  editor switches between **Single** and **Double**; the plan shows the centre post. Old
+  house files are unchanged.
 - Themes: the optional colour key `outdoor_floor`; every built-in theme sets one, other
   themes derive it from their `floor`.
 

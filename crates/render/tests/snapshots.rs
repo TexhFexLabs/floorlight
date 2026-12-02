@@ -167,8 +167,8 @@ fn openings_open() {
         let leaves = objects.leaves.clone();
         assert_eq!(leaves.len(), 3, "two doors and one window have contacts");
         for leaf in leaves {
-            let m = floorlight_house::leaf_model(&leaf.pivot, 1.0);
-            for (slot, part) in leaf.slots {
+            for (slot, sash, part) in leaf.slots {
+                let m = floorlight_house::sash_model(&leaf.pivot, 1.0, sash);
                 objects.instances[slot as usize].model = (m * part).to_cols_array_2d();
             }
         }
@@ -1101,4 +1101,39 @@ fn outdoor_terrace() {
         compare(&hot, &img).differing > 100,
         "the terrace is hatched"
     );
+}
+
+/// F7: a double casement window with a contact: two sash frames and the centre mullion;
+/// open, the sashes turn inward to the left and the right.
+#[test]
+fn double_window_open() {
+    let mut house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+    let w = &mut house.floors[0].walls[1].openings[0];
+    w.kind = floorlight_house::OpeningKind::DoubleWindow;
+    w.width = 1.4;
+    w.contact = Some(floorlight_house::Entity("binary_sensor.window".into()));
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let geo = build_geometry(&house).unwrap();
+    let mut objects = object_instances(&house, &palette);
+    let leaf = objects.leaves[0].clone();
+    assert_eq!(
+        leaf.slots.len(),
+        9,
+        "two frames of four bars and the mullion"
+    );
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    r.set_house(&gpu, &geo, &objects);
+    let (min, max) = bounds(&geo);
+    let camera = iso_camera(min, max, SIZE);
+    let closed = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    for (slot, sash, part) in leaf.slots {
+        let m = floorlight_house::sash_model(&leaf.pivot, 1.0, sash);
+        objects.instances[slot as usize].model = (m * part).to_cols_array_2d();
+    }
+    r.set_house(&gpu, &geo, &objects);
+    let open = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    sanity(&open);
+    assert!(compare(&open, &closed).differing > 200, "the sashes moved");
+    check("double_window_open", &gpu, &open);
 }

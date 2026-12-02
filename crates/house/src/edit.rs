@@ -230,6 +230,8 @@ pub struct OpeningPatch {
     pub sill: Option<f32>,
     pub hinge: Option<Hinge>,
     pub swing: Option<Swing>,
+    /// Window or double window (F7).
+    pub kind: Option<OpeningKind>,
     pub contact: Option<Option<Entity>>,
 }
 
@@ -237,6 +239,8 @@ pub struct OpeningPatch {
 pub const DOOR_DEFAULT: (f32, f32, f32) = (0.90, 2.10, 0.0);
 /// Window default size (width, height, sill) in metres.
 pub const WINDOW_DEFAULT: (f32, f32, f32) = (1.00, 1.20, 0.90);
+/// Double casement window default size (width, height, sill) in metres (F7).
+pub const DOUBLE_WINDOW_DEFAULT: (f32, f32, f32) = (1.40, 1.30, 0.90);
 
 /// A new opening with the default size and a fresh id (`d<k>` / `win<k>`, unique on the
 /// floor).
@@ -244,6 +248,7 @@ pub fn new_opening(floor: &Floor, kind: OpeningKind, offset: f32) -> Opening {
     let ((width, height, sill), prefix) = match kind {
         OpeningKind::Door => (DOOR_DEFAULT, "d"),
         OpeningKind::Window => (WINDOW_DEFAULT, "win"),
+        OpeningKind::DoubleWindow => (DOUBLE_WINDOW_DEFAULT, "win"),
     };
     let used = |s: &str| {
         floor
@@ -758,6 +763,7 @@ impl EditCommand {
                 o.sill = p.sill.unwrap_or(o.sill);
                 o.hinge = p.hinge.unwrap_or(o.hinge);
                 o.swing = p.swing.unwrap_or(o.swing);
+                o.kind = p.kind.unwrap_or(o.kind);
                 if let Some(c) = p.contact {
                     o.contact = c;
                 }

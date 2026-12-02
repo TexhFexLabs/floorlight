@@ -97,6 +97,28 @@ fn add_object_shows_the_full_library_with_search() {
     assert!(!all.iter().any(|s| s.contains("Sofa, 3 seats")), "{all:?}");
 }
 
+/// F7: a window's form offers single or double sashes; "Double" makes it a double
+/// casement window in the house.
+#[test]
+fn window_form_switches_to_a_double_window() {
+    let (mut shell, _s, mut host) = editor_shell();
+    shell.editor_mut_for_test().unwrap().selection =
+        Some(Hit::Opening(WallId::from("w2"), OpeningId::from("win1")));
+    shell.ui_pass_for_test(100, &mut host);
+    let out = shell.ui_pass_for_test(132, &mut host);
+    let double = text_pos(&out, "Double").expect("the sash choice");
+    click(&mut shell, &mut host, double, 200);
+    shell.ui_pass_for_test(260, &mut host);
+    let kind = shell.scene.house.floors[0].walls[1].openings[0].kind;
+    assert_eq!(kind, floorlight_house::OpeningKind::DoubleWindow);
+    // a door has no such choice
+    shell.editor_mut_for_test().unwrap().selection =
+        Some(Hit::Opening(WallId::from("w1"), OpeningId::from("d1")));
+    shell.ui_pass_for_test(300, &mut host);
+    let out = shell.ui_pass_for_test(332, &mut host);
+    assert!(text_pos(&out, "Double").is_none());
+}
+
 #[test]
 fn inspector_shows_selected_wall_fields() {
     let (mut shell, _s, mut host) = editor_shell();

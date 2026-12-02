@@ -95,7 +95,7 @@ Opening(id: "d1", kind: Door, offset: 0.6, width: 0.9, sill: 0.0, height: 2.1, h
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `id` | string | yes | Unique on the floor (across all walls). |
-| `kind` | `Door` / `Window` | yes | |
+| `kind` | `Door` / `Window` / `DoubleWindow` | yes | `DoubleWindow`: a double casement window, a centre post and two sashes hinged at the outer edges that open left and right (to the `swing` side; `hinge` does not apply). |
 | `offset` | number ≥ 0 | yes | Distance along the wall centre line from the `from` node to the near edge of the opening. |
 | `width` | number > 0 | yes | |
 | `sill` | number ≥ 0 | yes | Height of the bottom edge above the floor. Doors `0.0`. |
@@ -116,7 +116,8 @@ Geometry rules (error: `opening `<id>` does not fit into its wall`):
 
 Typical sizes: interior door 0.8 × 2.0-2.1; entrance door 0.9-1.0 × 2.1; window sill 0.8-1.0,
 height 1.2-1.4; floor-to-ceiling window or balcony door sill 0.0, height 2.1-2.2 (as `Door`
-if it opens like a door, else `Window`).
+if it opens like a door, else `Window`). A wide window with two sashes and a centre post is a
+`DoubleWindow` (typically 1.2-1.8 wide).
 
 ## `Room`
 
@@ -329,8 +330,8 @@ House(
                 ]),
                 Wall(id: "w_n1", from: "d", to: "e", thickness: 0.3, openings: []),
                 Wall(id: "w_n2", from: "e", to: "f", thickness: 0.3, openings: [
-                    // measured from e (x = 4.0): spans x = 2.8 … 1.2
-                    Opening(id: "win_living", kind: Window, offset: 1.2, width: 1.6, sill: 0.9, height: 1.3),
+                    // measured from e (x = 4.0): spans x = 2.8 … 1.2; two sashes with a centre post
+                    Opening(id: "win_living", kind: DoubleWindow, offset: 1.2, width: 1.6, sill: 0.9, height: 1.3),
                 ]),
                 Wall(id: "w_w", from: "f", to: "a", thickness: 0.3, openings: []),
                 // partition b → e; its left side is the living room, so Outward opens into the bedroom
