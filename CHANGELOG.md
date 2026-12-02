@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] – 2026-12-02
+
 ### Added
 
 - Outdoor areas (ADR 0051): a room can be marked **outdoor** (`outdoor: true` in the house
