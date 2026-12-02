@@ -295,6 +295,7 @@ impl Builder {
             boundary,
             climate: None,
             occupancy: None,
+            outdoor: false,
         });
     }
 

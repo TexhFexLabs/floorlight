@@ -50,6 +50,7 @@ fn l_floor() -> Floor {
             boundary: ids.iter().map(|i| NodeId::from(*i)).collect(),
             climate: None,
             occupancy: None,
+            outdoor: false,
         }],
         objects: vec![],
         measurements: vec![],

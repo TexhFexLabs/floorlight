@@ -222,6 +222,10 @@ pub struct Room {
     /// A `binary_sensor` that says someone is in the room (Aqara FP2 zones; P7.3.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occupancy: Option<Entity>,
+    /// An outdoor area (terrace, balcony; P9.1, ADR 0051): no roof or ceiling over it,
+    /// its own floor colour, counted apart from the rooms. Needs no walls.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub outdoor: bool,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, Default)]

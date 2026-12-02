@@ -635,6 +635,7 @@ impl EditCommand {
                     boundary: boundary.clone(),
                     climate: None,
                     occupancy: None,
+                    outdoor: false,
                 });
                 if *exterior {
                     let ext = exterior_walls(f);

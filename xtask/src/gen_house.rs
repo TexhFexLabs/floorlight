@@ -168,6 +168,7 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
                 ],
                 climate: None,
                 occupancy: None,
+                outdoor: false,
             });
         }
     }

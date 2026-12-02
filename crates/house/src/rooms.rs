@@ -233,6 +233,7 @@ mod label_tests {
             boundary,
             climate: None,
             occupancy: None,
+            outdoor: false,
         };
         (f, room)
     }
