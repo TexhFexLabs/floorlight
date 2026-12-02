@@ -293,15 +293,35 @@ impl Editor {
         }
         let t = crate::ds::tokens(ui.ctx());
         ui.label(crate::ds::text::eyebrow(&i18n.t("editor-library"), &t));
+        // F8: a search over the names and groups at the top
+        let search = i18n.t("editor-library-search");
+        crate::ds::widgets::TextField::new(&mut self.library_query)
+            .id(egui::Id::unique("library-query"))
+            .placeholder(&search)
+            .show(ui);
+        let needle = self.library_query.trim().to_lowercase();
+        let mut shown = 0;
         // P8.10.4: the catalogue by group
         for (group, kinds) in floorlight_house::edit::library_groups() {
+            let group_name = i18n.t(&format!("lib-group-{}", group.key())).into_owned();
+            let group_hit = group_name.to_lowercase().contains(&needle);
+            let kinds: Vec<_> = kinds
+                .into_iter()
+                .map(|k| {
+                    let label = i18n.t(&kind_key(&k)).into_owned();
+                    (k, label)
+                })
+                .filter(|(_, label)| {
+                    needle.is_empty() || group_hit || label.to_lowercase().contains(&needle)
+                })
+                .collect();
+            if kinds.is_empty() {
+                continue;
+            }
             ui.add_space(t.space[1]);
-            ui.label(
-                crate::ds::text::small(i18n.t(&format!("lib-group-{}", group.key())), &t)
-                    .color(t.dim),
-            );
-            for kind in kinds {
-                let label = i18n.t(&kind_key(&kind)).into_owned();
+            ui.label(crate::ds::text::small(group_name.as_str(), &t).color(t.dim));
+            for (kind, label) in kinds {
+                shown += 1;
                 let selected = self.object_kind == kind;
                 if crate::ds::widgets::MenuItem::new(&label)
                     .selected(selected)
@@ -311,6 +331,9 @@ impl Editor {
                     self.object_kind = kind;
                 }
             }
+        }
+        if shown == 0 {
+            ui.label(crate::ds::text::small(i18n.t("list-no-match").as_ref(), &t).color(t.dim));
         }
     }
 

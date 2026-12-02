@@ -58,6 +58,45 @@ fn tool_rail_selects_tool() {
     }
 }
 
+/// F8: "Add object" closes the selected object's form and shows the whole library, also
+/// when the tool is already active; a search field at the top filters it.
+#[test]
+fn add_object_shows_the_full_library_with_search() {
+    use floorlight_house::ObjectId;
+    let (mut shell, _s, mut host) = editor_shell();
+    shell.ui_pass_for_test(100, &mut host);
+    let r = shell
+        .ui
+        .editor_chrome
+        .tool_rect(Tool::Object)
+        .expect("object tool");
+    let mut t = 200;
+    for _ in 0..2 {
+        // an object is selected (as after placing one): its form fills the inspector
+        shell.editor_mut_for_test().unwrap().selection = Some(Hit::Object(ObjectId::from("lamp1")));
+        shell.ui_pass_for_test(t, &mut host);
+        tap(&mut shell, &mut host, r.center(), t + 16);
+        t += 100;
+        let e = shell.editor().unwrap();
+        assert_eq!(e.tool, Tool::Object);
+        assert_eq!(e.selection, None, "the object's form is closed");
+    }
+    let out = shell.ui_pass_for_test(t, &mut host);
+    let all = texts(&out);
+    for expected in ["LIBRARY", "Sofa, 3 seats"] {
+        assert!(
+            all.iter().any(|s| s.contains(expected)),
+            "missing {expected:?}: {all:?}"
+        );
+    }
+    // the search keeps only matches
+    shell.editor_mut_for_test().unwrap().library_query = "ceiling".into();
+    let out = shell.ui_pass_for_test(t + 32, &mut host);
+    let all = texts(&out);
+    assert!(all.iter().any(|s| s.contains("Ceiling lamp")), "{all:?}");
+    assert!(!all.iter().any(|s| s.contains("Sofa, 3 seats")), "{all:?}");
+}
+
 #[test]
 fn inspector_shows_selected_wall_fields() {
     let (mut shell, _s, mut host) = editor_shell();

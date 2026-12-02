@@ -440,7 +440,8 @@ pub fn tool_rail(
                     .selected(e.tool == *tool)
                     .show(&mut col);
                 state.tool_rects.push((*tool, r.rect));
-                if r.clicked() && e.tool != *tool {
+                // "Add object" again shows the whole library (F8)
+                if r.clicked() && (e.tool != *tool || *tool == Tool::Object) {
                     e.set_tool(*tool);
                 }
             }
@@ -457,6 +458,14 @@ impl Editor {
         }
         if tool != Tool::Area {
             self.area.cancel();
+        }
+        if tool == Tool::Object {
+            // "Add object" shows the whole library, not the last object's form (F8)
+            self.selection = None;
+            self.object_form = None;
+            self.opening_form = None;
+            self.room_form = None;
+            self.library_query.clear();
         }
         self.tool = tool;
     }

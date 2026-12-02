@@ -108,6 +108,8 @@ pub struct Editor {
     pub object_drag: Option<gizmo::ObjectDrag>,
     /// What the object tool places.
     pub object_kind: floorlight_house::ObjectKind,
+    /// The library's search (F8).
+    pub library_query: String,
     /// The properties form of the selected object.
     pub object_form: Option<(floorlight_house::ObjectId, gizmo::Transform)>,
     /// The LED strip whose polyline the wall tool is redrawing.
@@ -180,6 +182,7 @@ impl Editor {
             confirm_delete: None,
             object_drag: None,
             object_kind: floorlight_house::ObjectKind::Box,
+            library_query: String::new(),
             object_form: None,
             strip_for: None,
             picker: None,

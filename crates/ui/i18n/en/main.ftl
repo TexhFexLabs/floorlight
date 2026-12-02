@@ -251,6 +251,7 @@ editor-floor-delete-confirm = { $objects ->
 }
 editor-tool-object = Object
 editor-library = Library
+editor-library-search = Search objects
 editor-x = x
 editor-y = y
 editor-z = z (above floor)

@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   what fits the object first (door and window contacts by device class for doors and
   windows, lights and switches for lamps, media players for TVs and speakers, …), then all
   others, also while searching. Lamps accept switches (a lamp on a smart plug).
+- Editor: **Add object** always shows the whole library (it closes the selected object's
+  form, also when the tool is already active); the library has a search field at the top.
 - Wire protocol 3 (the theme palette gained `outdoor_floor` and an open list of named extra
   colours for later ones): update the app and the hub together.
 - Editor: refused edits (a crossing outdoor area, crossing walls, …) are explained in German
