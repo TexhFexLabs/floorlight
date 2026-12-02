@@ -4725,13 +4725,8 @@ fn panel_info(
     if let Some((_, _, r)) = room {
         sub.push(r.name.clone());
     }
-    let state_key = format!("panel-state-{}", st.state);
-    let state_word = i18n.t(&state_key);
-    sub.push(if state_word.starts_with("panel-state-") {
-        st.state.to_string()
-    } else {
-        state_word.into_owned()
-    });
+    // numbers through the shared formatter (F6: the terrace showed `-1.3500000000238`)
+    sub.push(crate::overlay::format::state_text(st, i18n));
     if let Some(floorlight_protocol::AttrValue::Num(b)) =
         floorlight_protocol::attr(&st.attributes, "brightness")
         && &*st.state == "on"

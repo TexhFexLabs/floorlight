@@ -175,14 +175,7 @@ pub fn legend_labels(value: HeatValue, lang: &str) -> [String; 3] {
     let (lo, hi) = value.scale();
     let fmt = |v: f32| {
         // the scales are whole numbers except a possible .5 middle
-        let mut s = if v.fract() == 0.0 {
-            format!("{v:.0}")
-        } else {
-            format!("{v:.1}")
-        };
-        if lang == "de" {
-            s = s.replace('.', ",");
-        }
+        let s = crate::overlay::format::number(f64::from(v), 1, true, lang);
         format!("{s} {}", unit(value))
     };
     [fmt(lo), fmt((lo + hi) / 2.0), fmt(hi)]

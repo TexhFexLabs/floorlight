@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Editor: refused edits (a crossing outdoor area, crossing walls, …) are explained in German
   and English; deleting an outdoor area also removes its own corner nodes.
 
+### Fixed
+
+- Every shown value has at most two decimals (one shared formatter); the panel's sub line
+  showed raw sensor states such as `-1.3500000000238`.
+
 ## [1.0.2] – 2026-12-02
 
 ### Fixed

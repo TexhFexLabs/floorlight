@@ -6,7 +6,6 @@
 //! our side (D16).
 
 use std::collections::HashMap;
-use std::fmt::Write as _;
 
 use floorlight_core::history::{Bucket, HistoryStore, MINUTES};
 use floorlight_protocol::EntityRef;
@@ -165,18 +164,8 @@ fn rebuild_points(buckets: &[Bucket], rect: egui::Rect, out: &mut Vec<egui::Pos2
 }
 
 fn fmt_axis(v: f32, lang: &str) -> String {
-    let mut s = String::new();
-    if v.abs() >= 100.0 {
-        let _ = write!(s, "{v:.0}");
-    } else {
-        let _ = write!(s, "{v:.1}");
-    }
-    if lang == "de"
-        && let Some(i) = s.find('.')
-    {
-        s.replace_range(i..=i, ",");
-    }
-    s
+    let decimals = if v.abs() >= 100.0 { 0 } else { 1 };
+    crate::overlay::format::number(f64::from(v), decimals, false, lang)
 }
 
 /// Draws a 24 h detail line chart with min/max band, avg curve and optional threshold lines.

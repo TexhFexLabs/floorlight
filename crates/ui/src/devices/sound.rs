@@ -46,13 +46,10 @@ pub fn select_command(id: &EntityRef, option: &str) -> Command {
     }
 }
 
-/// A number without a needless fraction: `2`, `-1.5`.
+/// A number without a needless fraction: `2`, `-1.5` (the shared formatter, F6; also the
+/// optimistic state, so always with a decimal point).
 pub fn format_number(v: f64) -> String {
-    if (v - v.round()).abs() < 1e-9 {
-        format!("{}", v.round() as i64)
-    } else {
-        format!("{v:.1}")
-    }
+    crate::overlay::format::number(v, 2, true, "en")
 }
 
 /// `v` on the entity's step grid within `min..=max`.
