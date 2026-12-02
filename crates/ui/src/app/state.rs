@@ -291,7 +291,8 @@ pub const SWING_MS: u32 = 300;
 #[derive(Debug)]
 struct LeafBinding {
     pivot: floorlight_house::OpeningPivot,
-    slots: Vec<(u32, glam::Mat4)>,
+    /// Each slot with its sash (double windows have two and a mullion, F7) and part.
+    slots: Vec<(u32, u8, glam::Mat4)>,
     /// The drawn open fraction while no tween runs.
     open: f32,
     tween: Option<Tween>,
@@ -306,8 +307,12 @@ impl LeafBinding {
         base: &[BlockInstance],
         changes: &mut Vec<(u32, BlockInstance)>,
     ) {
-        let m = floorlight_house::leaf_model(&self.pivot, open);
-        for &(slot, part) in &self.slots {
+        // at most three sashes: their models once each, no allocation (per frame while
+        // a tween runs)
+        let models: [glam::Mat4; 3] =
+            std::array::from_fn(|k| floorlight_house::sash_model(&self.pivot, open, k as u8));
+        for &(slot, sash, part) in &self.slots {
+            let m = models[usize::from(sash).min(2)];
             if let Some(b) = base.get(slot as usize) {
                 changes.push((
                     slot,
@@ -1262,7 +1267,11 @@ impl AppState {
 
     fn binding_at(&self, px: Vec2, viewport: Vec2) -> Option<usize> {
         let ray = self.camera.ray(px, viewport);
-        let (id, _) = self.picks.pick(&ray)?;
+        let (id, _) = self.picks.pick_near(
+            &ray,
+            self.camera.rad_per_px(viewport),
+            crate::editor::PICK_PX,
+        )?;
         self.binding_of.get(id).copied()
     }
 

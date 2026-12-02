@@ -791,7 +791,18 @@ impl ObjectList {
                         "{}\n{}{}",
                         r.name,
                         sub,
-                        r.state.map(|s| format!(" · {s}")).unwrap_or_default()
+                        r.state
+                            .map(|s| {
+                                // numbers through the shared formatter (F6)
+                                match s.trim().parse::<f64>() {
+                                    Ok(v) if v.is_finite() => format!(
+                                        " · {}",
+                                        crate::overlay::format::number(v, 2, true, i18n.lang())
+                                    ),
+                                    _ => format!(" · {s}"),
+                                }
+                            })
+                            .unwrap_or_default()
                     ))
                     .frame(false),
                 );

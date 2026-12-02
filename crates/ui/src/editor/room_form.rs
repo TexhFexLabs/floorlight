@@ -26,7 +26,7 @@ impl super::Editor {
             f.floor.clone(),
             EntityTarget::RoomClimate(f.room.clone(), slot),
         );
-        self.open_picker(floor, assign, Target::Climate);
+        self.open_picker(floor, assign, Target::Climate(slot));
     }
 
     /// Opens the picker for the room's occupancy sensor (P7.3.2).

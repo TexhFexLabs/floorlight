@@ -27,15 +27,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   apart; the list page shows them under **Outdoors**.
 - Editor: the **area tool** draws an outdoor area corner by corner (a click on the first
   corner or Enter closes it, Esc cancels); the room inspector has an **Outdoors** switch.
+- Double casement windows (`kind: DoubleWindow`, requires floorlight 1.1+): a centre post
+  and two sashes hinged at the outer edges that open left and right with a contact sensor.
+  The window form in the editor switches between **Single** and **Double**; the plan and
+  wall elevation view show the centre post. Old house files are unchanged.
 - Themes: the optional colour key `outdoor_floor`; every built-in theme sets one, other
   themes derive it from their `floor`.
 
 ### Changed
 
+- Entity picker: 720 px wide (capped to the screen), the name on its own line with the id,
+  device and integration under it, at least eight rows high; a **Suggested** section lists
+  what fits the object first (door and window contacts by device class for doors and
+  windows, lights and switches for lamps, media players for TVs and speakers, the room
+  climate slot's own sensor type by device class or unit, …), then all others, also while
+  searching. Lamps accept switches (a lamp on a smart plug).
+- Stations: **Bind station** picks a whole station in one click and shows all of its values
+  (diagnostics left out, weather order: temperature, humidity, pressure, wind). HydroNode
+  stations are listed first (found by their integration or their incident sensor; nothing
+  in HydroNode changes), then weather stations (a `weather.*` entity, or a device with
+  temperature, humidity and pressure or wind), then other devices, with a search. A
+  `weather.*` entity shows its current temperature, humidity, pressure and wind in the
+  station panel.
+- Editor: **Add object** always shows the whole library (it closes the selected object's
+  form, also when the tool is already active); the library has a search field at the top.
+- HA add-on: **Show in sidebar** is on by default on fresh installs. At its first start the
+  add-on sets its own `ingress_panel` through the Supervisor API once (marker
+  `/data/sidebar-panel-set`, with retries if the Supervisor is busy at boot), so a later
+  "off" stays off and existing pre-1.1 installs keep their setting; no `hassio_api` needed.
 - Wire protocol 3 (the theme palette gained `outdoor_floor` and an open list of named extra
   colours for later ones): update the app and the hub together.
 - Editor: refused edits (a crossing outdoor area, crossing walls, …) are explained in German
   and English; deleting an outdoor area also removes its own corner nodes.
+
+### Fixed
+
+- Every shown value has at most two decimals (one shared formatter); the panel's sub line
+  showed raw sensor states such as `-1.3500000000238`.
+- Heatmap legend: outdoor areas get no dot and do not count as a source; the "no sensor yet"
+  hint sits under the value's name instead of running across it.
+- Entity picker: the list no longer shrinks to one row after a search is typed and cleared.
+- Editor & 3D picking: LED strip polylines and thin objects (strips, wall lamps, small
+  sensors) now have a 12 px minimum pick target so they are easy to click and tap, and a
+  selected strip highlights its polyline in the plan. Clicking or double-clicking an object
+  in the editor selects only that object and closes any open room form, so room and object
+  settings never stack in the inspector.
 
 ## [1.0.2] – 2026-12-02
 

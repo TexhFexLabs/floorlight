@@ -11,7 +11,7 @@ your HA works, including over Nabu Casa.
 1. **Settings → Add-ons → Add-on store → ⋮ → Repositories**, paste
    `https://github.com/TexhFexLabs/floorlight-ha` and add it.
 2. Open **floorlight** in the store → **Install**.
-3. Turn on **Show in sidebar** → **Start**.
+3. **Start**. At its first start the add-on turns on **Show in sidebar** itself; turn it off on the add-on page if you prefer, it stays off.
 4. Open **floorlight** in the sidebar.
 5. On the first-run page ("Set up your house", shown to HA admins): **Draw the house** or
    **Import a house** ([first-house.md](first-house.md)).

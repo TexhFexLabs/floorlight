@@ -9,7 +9,7 @@ Assistant on its own and adds a **floorlight** entry to the sidebar.
 [![Open your Home Assistant instance and show the floorlight add-on.](https://my.home-assistant.io/badges/supervisor_addon.svg)](https://my.home-assistant.io/redirect/supervisor_addon/?addon=4ddba393_floorlight&repository_url=https%3A%2F%2Fgithub.com%2FTexhFexLabs%2Ffloorlight-ha)
 
 The button adds this repository to your Home Assistant and opens the add-on. Then:
-**Install** → turn on **Show in sidebar** → **Start** → open **floorlight** in the sidebar.
+**Install** → **Start** → open **floorlight** in the sidebar (the add-on turns on **Show in sidebar** itself at its first start).
 
 Or by hand: **Settings → Add-ons → Add-on store → ⋮ → Repositories**, add
 `https://github.com/TexhFexLabs/floorlight-ha`, then open **floorlight** in the store.

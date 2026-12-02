@@ -108,6 +108,8 @@ pub struct Editor {
     pub object_drag: Option<gizmo::ObjectDrag>,
     /// What the object tool places.
     pub object_kind: floorlight_house::ObjectKind,
+    /// The library's search (F8).
+    pub library_query: String,
     /// The properties form of the selected object.
     pub object_form: Option<(floorlight_house::ObjectId, gizmo::Transform)>,
     /// The LED strip whose polyline the wall tool is redrawing.
@@ -180,6 +182,7 @@ impl Editor {
             confirm_delete: None,
             object_drag: None,
             object_kind: floorlight_house::ObjectKind::Box,
+            library_query: String::new(),
             object_form: None,
             strip_for: None,
             picker: None,
@@ -225,6 +228,8 @@ impl Editor {
 
     /// Selects what is under `px` in the plan view (or clears the selection).
     pub fn select_at(&mut self, house: &House, px: Vec2, viewport: Vec2) {
+        // F11: selecting in the plan closes any open room form so the inspector shows one thing
+        self.room_form = None;
         let Some(f) = house.floors.get(self.floor) else {
             self.selection = None;
             return;
@@ -399,7 +404,7 @@ impl Editor {
     /// `SetOpening` when a field is released.
     pub fn show_opening_form(&mut self, ui: &mut egui::Ui, i18n: &crate::I18n, house: &House) {
         use floorlight_house::edit::OpeningPatch;
-        use floorlight_house::{Entity, Hinge, Swing};
+        use floorlight_house::{Entity, Hinge, OpeningKind, Swing};
         let Some(Hit::Opening(w, o)) = &self.selection else {
             self.opening_form = None;
             return;
@@ -438,6 +443,24 @@ impl Editor {
             &i18n.t("editor-opening-title"),
             &t,
         ));
+        if form.kind.is_window() {
+            // F7: a single sash or a double casement window
+            let (single, double) = (
+                i18n.t("editor-window-single"),
+                i18n.t("editor-window-double"),
+            );
+            commit |= form::choice(
+                ui,
+                &t,
+                &i18n.t("editor-window-kind"),
+                "opening-kind",
+                &mut form.kind,
+                &[
+                    (OpeningKind::Window, single.as_ref()),
+                    (OpeningKind::DoubleWindow, double.as_ref()),
+                ],
+            );
+        }
         commit |= form::number(
             ui,
             &t,
@@ -464,15 +487,18 @@ impl Editor {
         ] {
             *v = v.clamp(0.0, 10.0);
         }
-        let (left, right) = (i18n.t("editor-left"), i18n.t("editor-right"));
-        commit |= form::choice(
-            ui,
-            &t,
-            &i18n.t("editor-hinge"),
-            "opening-hinge",
-            &mut form.hinge,
-            &[(Hinge::Left, left.as_ref()), (Hinge::Right, right.as_ref())],
-        );
+        // double windows hinge at both outer edges, so `hinge` does not apply (review N1)
+        if form.kind != OpeningKind::DoubleWindow {
+            let (left, right) = (i18n.t("editor-left"), i18n.t("editor-right"));
+            commit |= form::choice(
+                ui,
+                &t,
+                &i18n.t("editor-hinge"),
+                "opening-hinge",
+                &mut form.hinge,
+                &[(Hinge::Left, left.as_ref()), (Hinge::Right, right.as_ref())],
+            );
+        }
         let (inward, outward) = (i18n.t("editor-inward"), i18n.t("editor-outward"));
         commit |= form::choice(
             ui,
@@ -531,6 +557,7 @@ impl Editor {
                     sill: Some(form.sill),
                     hinge: Some(form.hinge),
                     swing: Some(form.swing),
+                    kind: Some(form.kind),
                     contact: Some(form.contact.clone()),
                 },
             });
@@ -558,8 +585,8 @@ impl Editor {
         }
     }
 
-    /// A double click in the plan: detects the room around the point and asks for its
-    /// name, or reports the open wall ends.
+    /// A double click in the plan: if an object (or opening/node) is under the pointer it
+    /// wins over the room (F11); otherwise detects or opens the room around the point.
     pub fn double_click_room(&mut self, house: &House, px: Vec2, viewport: Vec2) {
         use floorlight_house::rooms::{RoomError, detect_room};
         let Some(f) = house.floors.get(self.floor) else {
@@ -567,7 +594,17 @@ impl Editor {
         };
         self.gaps.clear();
         let at = self.plan.screen_to_floor(px, viewport);
+        if let Some(hit) = hit_test(f, at, PICK_PX * self.plan.m_per_px)
+            && !matches!(hit, Hit::Wall(_))
+        {
+            self.selection = Some(hit);
+            self.room_form = None;
+            return;
+        }
         if let Some(r) = floorlight_house::rooms::room_at(f, at) {
+            self.selection = None;
+            self.object_form = None;
+            self.opening_form = None;
             self.room_form = Some(room_form::RoomForm {
                 floor: f.id.clone(),
                 room: r.id.clone(),
@@ -790,6 +827,15 @@ impl Editor {
                         let o = across * k;
                         painter.line_segment([to_pos(s.start + o), to_pos(s.end + o)], line);
                     }
+                }
+                floorlight_house::OpeningKind::DoubleWindow => {
+                    // the glazing lines and the centre mullion across them (F7)
+                    for k in [-0.5, 0.0, 0.5] {
+                        let o = across * k;
+                        painter.line_segment([to_pos(s.start + o), to_pos(s.end + o)], line);
+                    }
+                    let mid = (s.start + s.end) / 2.0;
+                    painter.line_segment([to_pos(mid - across), to_pos(mid + across)], line);
                 }
             }
         }

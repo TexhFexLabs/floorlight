@@ -30,7 +30,7 @@ flowchart LR
 
 1. In HA: **Settings → Add-ons → Add-on store → ⋮ → Repositories**, add `https://github.com/TexhFexLabs/floorlight-ha`.
 2. Open **floorlight** in the store → **Install**.
-3. Turn on **Show in sidebar** → **Start**.
+3. **Start**. At its first start the add-on turns on **Show in sidebar** itself; turn it off on the add-on page if you prefer, it stays off.
 4. Open **floorlight** in the HA sidebar.
 5. Set up the house: **Draw the house** or **Import a house** ([first-house.md](first-house.md)).
 

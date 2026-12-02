@@ -81,6 +81,40 @@ fn drag_moves_offset_in_one_step() {
     assert_eq!(h, minimal());
 }
 
+/// F7: a window becomes a double casement window and back (one undo step).
+#[test]
+fn window_kind_switches_to_double() {
+    let mut h = minimal();
+    let mut s = EditStack::new(UNDO_DEPTH);
+    s.apply(
+        &mut h,
+        EditCommand::SetOpening {
+            floor: eg(),
+            wall: w("w2"),
+            id: OpeningId::from("win1"),
+            patch: OpeningPatch {
+                kind: Some(OpeningKind::DoubleWindow),
+                ..OpeningPatch::default()
+            },
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        h.floors[0].walls[1].openings[0].kind,
+        OpeningKind::DoubleWindow
+    );
+    build_geometry(&h).unwrap();
+    let back = to_ron_string(&h);
+    assert!(back.contains("kind: DoubleWindow"), "{back}");
+    assert_eq!(from_ron_str(&back).unwrap(), h);
+    s.undo(&mut h);
+    assert_eq!(h, minimal());
+    // a new double window gets its own defaults
+    let o = new_opening(&h.floors[0], OpeningKind::DoubleWindow, 0.0);
+    assert_eq!((o.width, o.sill), (1.4, 0.9));
+    assert!(o.id.as_str().starts_with("win"));
+}
+
 #[test]
 fn overlapping_openings_are_rejected() {
     let mut h = minimal();

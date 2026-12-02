@@ -4073,11 +4073,17 @@ fn build_ui(
                 }
             }
             e.show_room_prompt(root.ctx(), &ui.i18n);
-            e.show_station_form(root.ctx(), &ui.i18n, app.entities());
+            e.show_station_form(root.ctx(), &ui.i18n, app.entities(), Some(&app.replica));
             e.show_floors(root.ctx(), &ui.i18n, house);
             e.show_wall_view(root.ctx(), &ui.i18n, house);
             e.show_triggers(root.ctx(), &ui.i18n, house, app.entities().map(|(_, l)| l));
-            e.show_picker(root.ctx(), &ui.i18n, app.entities(), app.entities_refused());
+            e.show_picker(
+                root.ctx(),
+                &ui.i18n,
+                app.entities(),
+                app.entities_refused(),
+                Some(&app.replica),
+            );
             if e.view == EditorView::Plan {
                 e.draw_plan(root, house, Vec2::new(vp.x, vp.y), background, plan_clip);
             }
@@ -4725,13 +4731,8 @@ fn panel_info(
     if let Some((_, _, r)) = room {
         sub.push(r.name.clone());
     }
-    let state_key = format!("panel-state-{}", st.state);
-    let state_word = i18n.t(&state_key);
-    sub.push(if state_word.starts_with("panel-state-") {
-        st.state.to_string()
-    } else {
-        state_word.into_owned()
-    });
+    // numbers through the shared formatter (F6: the terrace showed `-1.3500000000238`)
+    sub.push(crate::overlay::format::state_text(st, i18n));
     if let Some(floorlight_protocol::AttrValue::Num(b)) =
         floorlight_protocol::attr(&st.attributes, "brightness")
         && &*st.state == "on"

@@ -177,6 +177,16 @@ pub struct Wall {
 pub enum OpeningKind {
     Door,
     Window,
+    /// A double casement window (F7): a centre mullion and two sashes of half the width,
+    /// hinged at the outer edges, opening left and right to the swing side.
+    DoubleWindow,
+}
+
+impl OpeningKind {
+    /// A window of any kind (sill, glazing, the window tool).
+    pub fn is_window(self) -> bool {
+        matches!(self, Self::Window | Self::DoubleWindow)
+    }
 }
 
 /// Which wall end the hinge is on, seen along `from → to`.

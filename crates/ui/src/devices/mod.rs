@@ -148,13 +148,7 @@ impl Default for DeviceRegistry {
 /// The state in big light type (read-only kinds: contacts, generic entities).
 pub(crate) fn state_big(ui: &mut egui::Ui, ctx: &PanelCtx<'_>) {
     let t = crate::ds::tokens(ui.ctx());
-    let key = format!("panel-state-{}", ctx.state.state);
-    let word = ctx.i18n.t(&key);
-    let word = if word.starts_with("panel-state-") {
-        ctx.state.state.to_string()
-    } else {
-        word.into_owned()
-    };
+    let word = crate::overlay::format::state_text(ctx.state, ctx.i18n);
     ui.label(crate::ds::text::display(word, &t, true));
 }
 

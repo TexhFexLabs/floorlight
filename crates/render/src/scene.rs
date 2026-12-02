@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use bytemuck::{Pod, Zeroable};
 use floorlight_house::{
     Entity, HouseGeometry, Mesh, ObjectId, OpeningId, OpeningPivot, PartRole, PartSpace, Shape,
-    leaf_model, leaf_parts, object_parts, opening_pivots,
+    leaf_parts, object_parts, opening_pivots, sash_model,
 };
 use glam::{Mat4, Quat, Vec3};
 
@@ -161,9 +161,9 @@ pub struct SceneLeaf {
     pub id: OpeningId,
     pub contact: Entity,
     pub pivot: OpeningPivot,
-    /// Each slot with its part transform in leaf space: the instance model is
-    /// `leaf_model(pivot, open) * part`.
-    pub slots: Vec<(u32, Mat4)>,
+    /// Each slot with its sash and its part transform in leaf space: the instance model
+    /// is `sash_model(pivot, open, sash) * part`.
+    pub slots: Vec<(u32, u8, Mat4)>,
 }
 
 impl SceneObjects {
@@ -310,18 +310,18 @@ fn push_leaves(house: &floorlight_house::House, palette: &Palette, out: &mut Sce
             };
             // the wall's slot with the cap flag: the leaf drops with the cutaway (review M5)
             let leaf_slot = [layout.wall_slot(fi, wi as u32), 1, 0, 0];
-            let closed = leaf_model(pivot, 0.0);
             let slots = leaf_parts(o.kind)
                 .into_iter()
-                .map(|part| {
+                .map(|(sash, part)| {
                     let slot = out.instances.len() as u32;
+                    let closed = sash_model(pivot, 0.0, sash);
                     out.instances.push(BlockInstance {
                         model: (closed * part).to_cols_array_2d(),
                         color: palette.block,
                         emissive: palette.emissive_off,
                         slot: leaf_slot,
                     });
-                    (slot, part)
+                    (slot, sash, part)
                 })
                 .collect();
             out.leaves.push(SceneLeaf {
@@ -716,7 +716,7 @@ mod tests {
             .iter()
             .position(|w| w.openings.iter().any(|o| o.id.as_str() == "d1"))
             .unwrap() as u32;
-        for (slot, _) in &d1.slots {
+        for (slot, _, _) in &d1.slots {
             assert_eq!(
                 scene.instances[*slot as usize].slot,
                 [layout.wall_slot(0, wall), 1, 0, 0]
