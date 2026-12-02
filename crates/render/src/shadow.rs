@@ -65,8 +65,13 @@ pub struct LightUniform {
     pub view_proj: [[f32; 4]; 4],
     /// Toward the sun.
     pub dir: [f32; 4],
-    /// x: 1 = a sun is known, y: 1 = day, z: one shadow texel in uv, w: unused.
+    /// x: 1 = a sun is known, y: 1 = day, z: one shadow texel in uv, w: 1 = 16-tap PCF.
     pub params: [f32; 4],
+    /// The face light (L1, ADR 0052): hemisphere sky and ground, and the sun's colour ×
+    /// strength ([`crate::lighting::face_light`]). Only the main pass reads them.
+    pub sky: [f32; 4],
+    pub ground: [f32; 4],
+    pub sun: [f32; 4],
 }
 
 impl LightUniform {
@@ -75,6 +80,9 @@ impl LightUniform {
         view_proj: [[0.0; 4]; 4],
         dir: [0.0; 4],
         params: [0.0; 4],
+        sky: [0.0; 4],
+        ground: [0.0; 4],
+        sun: [0.0; 4],
     };
 }
 

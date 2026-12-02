@@ -1,5 +1,6 @@
 //! Quality presets (P5.3.2): MSAA, shadow map size, render scale and spot cones per
-//! device; Ultra adds supersampling, SSAO, soft shadows and smooth edges (ADR 0045).
+//! device; High adds contact shadows (half-resolution SSAO, ADR 0052); Ultra adds
+//! supersampling, soft shadows and smooth edges (ADR 0045).
 
 /// A device's quality level. `Auto` is resolved to `Low` or `High` before use.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -55,12 +56,16 @@ pub struct QualitySettings {
     pub cones: bool,
     /// Dual-Kawase backdrop blur behind glass panels (High only, ADR 0042, P8.2.2).
     pub backdrop_blur: bool,
-    /// Screen-space ambient occlusion (Ultra, ADR 0045).
+    /// Contact shadows: half-resolution screen-space ambient occlusion (High and Ultra;
+    /// ADR 0045, 0052). Never on the GL backend (WebGL2).
     pub ssao: bool,
     /// Shadow PCF taps: 9 (3 × 3) or 16 (Ultra).
     pub pcf_taps: u32,
     /// Anti-aliased feature edges about 1.25 px wide (Ultra).
     pub edge_quads: bool,
+    /// At most this many lamp lights at once (L2, ADR 0052): 8 at Low and Medium, 32 at
+    /// High and Ultra.
+    pub lamp_lights: u32,
 }
 
 impl QualitySettings {
@@ -76,6 +81,7 @@ impl QualitySettings {
                 ssao: false,
                 pcf_taps: 9,
                 edge_quads: false,
+                lamp_lights: 8,
             },
             Quality::Medium => Self {
                 msaa: 4,
@@ -86,6 +92,7 @@ impl QualitySettings {
                 ssao: false,
                 pcf_taps: 9,
                 edge_quads: false,
+                lamp_lights: 8,
             },
             Quality::High | Quality::Auto => Self {
                 msaa: 4,
@@ -93,13 +100,13 @@ impl QualitySettings {
                 scale: 1.0,
                 cones: true,
                 backdrop_blur: true,
-                ssao: false,
+                ssao: true,
                 pcf_taps: 9,
                 edge_quads: false,
+                lamp_lights: crate::lamps::MAX_LAMP_LIGHTS as u32,
             },
             Quality::Ultra => Self {
                 scale: 1.5,
-                ssao: true,
                 pcf_taps: 16,
                 edge_quads: true,
                 ..Self::of(Quality::High)
@@ -204,7 +211,10 @@ mod tests {
         assert_eq!(u.scale, 1.5);
         assert!(u.ssao && u.edge_quads);
         assert_eq!(u.pcf_taps, 16);
-        assert!(!h.ssao && !h.edge_quads);
+        assert!(
+            h.ssao && !h.edge_quads,
+            "High has contact shadows (ADR 0052)"
+        );
         assert_eq!(h.pcf_taps, 9);
         // HiDPI (scale factor >= 2): 1.25; other levels keep their scale
         assert_eq!(u.for_display(2.0).scale, 1.25);
@@ -256,9 +266,9 @@ mod tests {
                 assert_ne!(auto_level(backend, name), Quality::Ultra);
             }
         }
-        // Auto's presets never carry Ultra's parts either
+        // Auto's presets never carry Ultra's parts either (the contact shadows are High's)
         let a = QualitySettings::auto(Quality::Auto, "Apple M4 Pro");
-        assert!(!a.ssao && !a.edge_quads && a.scale <= 1.0);
+        assert!(!a.edge_quads && a.scale <= 1.0 && a.pcf_taps == 9);
     }
 
     #[test]
@@ -312,7 +322,7 @@ mod tests {
 
     #[test]
     fn presets_match_the_table() {
-        let q = |msaa, shadow, scale, cones, backdrop_blur| QualitySettings {
+        let q = |msaa, shadow, scale, cones, backdrop_blur, lamp_lights| QualitySettings {
             msaa,
             shadow,
             scale,
@@ -321,19 +331,34 @@ mod tests {
             ssao: false,
             pcf_taps: 9,
             edge_quads: false,
+            lamp_lights,
         };
         assert_eq!(
             QualitySettings::of(Quality::Low),
-            q(1, 1024, 0.75, false, false)
+            q(1, 1024, 0.75, false, false, 8)
         );
         assert_eq!(
             QualitySettings::of(Quality::Medium),
-            q(4, 1024, 1.0, true, false)
+            q(4, 1024, 1.0, true, false, 8)
         );
         assert_eq!(
             QualitySettings::of(Quality::High),
-            q(4, 2048, 1.0, true, true)
+            QualitySettings {
+                ssao: true,
+                ..q(4, 2048, 1.0, true, true, 32)
+            }
         );
+        assert_eq!(QualitySettings::of(Quality::Ultra).lamp_lights, 32);
+    }
+
+    /// L3 (ADR 0052): contact shadows at High and Ultra, off at Low and Medium.
+    #[test]
+    fn contact_shadows_at_high_and_ultra_only() {
+        assert!(QualitySettings::of(Quality::High).ssao);
+        assert!(QualitySettings::of(Quality::Ultra).ssao);
+        assert!(QualitySettings::of(Quality::Auto).ssao);
+        assert!(!QualitySettings::of(Quality::Medium).ssao);
+        assert!(!QualitySettings::of(Quality::Low).ssao);
     }
 
     /// P8.2.2: backdrop blur is enabled only at High quality.

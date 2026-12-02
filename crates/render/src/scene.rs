@@ -17,8 +17,9 @@ pub struct BlockInstance {
     pub model: [[f32; 4]; 4],
     pub color: [f32; 4],
     pub emissive: [f32; 4],
-    /// `[slot, cap, 0, 0]`: the object follows the slot's state (its floor's; a door leaf
-    /// uses its wall's slot with `cap = 1` so it drops with the cutaway).
+    /// `[slot, cap, room, 0]`: the object follows the slot's state (its floor's; a door
+    /// leaf uses its wall's slot with `cap = 1` so it drops with the cutaway); `room` is the
+    /// room key whose lamps light it (L2, [`crate::lamps::room_key`]).
     pub slot: [u32; 4],
 }
 
@@ -102,6 +103,8 @@ pub struct MeshVertex {
     pub material: u32,
     /// The slot of its wall or floor (slot texture, P2.3.1).
     pub slot: u32,
+    /// The room key it faces (L2, [`crate::lamps::room_key`]): lamp light stays in it.
+    pub room: u32,
 }
 
 pub const MATERIAL_WALL: u32 = 0;
@@ -139,6 +142,8 @@ pub struct SceneObjects {
     pub leaves: Vec<SceneLeaf>,
     /// The glow of every lamp emitter (P5.1.1).
     pub glows: Vec<crate::glow::GlowSource>,
+    /// The light of every lamp emitter and its door spills (L2, ADR 0052).
+    pub lamps: Vec<crate::lamps::LampSource>,
     /// Every `PartRole::Moving` part (blind slabs, fan blades; P7.1.1, P7.1.2).
     pub movers: Vec<SceneMover>,
 }
@@ -209,9 +214,14 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
     // object unit space has its base at z 0; the object model centres the cube
     let base = Mat4::from_translation(Vec3::new(0.0, 0.0, -0.5));
     let layout = crate::slots::SlotLayout::of_house(house);
+    let offsets = crate::lamps::room_offsets(house);
     for (fi, f) in house.floors.iter().enumerate() {
         let floor = Mat4::from_translation(Vec3::new(0.0, 0.0, f.elevation));
-        let floor_slot = [layout.floor_slot(fi), 0, 0, 0];
+        let floor_slot = layout.floor_slot(fi);
+        let room_at = |m: &Mat4| {
+            let c = m.w_axis.truncate().truncate();
+            crate::lamps::room_key(offsets[fi], crate::lamps::room_index_at(f, c))
+        };
         for o in &f.objects {
             parts.clear();
             object_parts(o, &mut parts);
@@ -225,11 +235,18 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
                     PartSpace::Unit => model * base * p.local,
                     PartSpace::Floor => floor * p.local,
                 };
+                // an object in unit space is in the room of its centre, a strip segment
+                // in the room of its own
+                let room = room_at(if p.space == PartSpace::Unit {
+                    &model
+                } else {
+                    &m
+                });
                 let inst = BlockInstance {
                     model: m.to_cols_array_2d(),
                     color: palette.block,
                     emissive: palette.emissive_off,
-                    slot: floor_slot,
+                    slot: [floor_slot, 0, room, 0],
                 };
                 if p.space == PartSpace::Floor {
                     picks.push((o.id.clone(), m));
@@ -272,6 +289,9 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
     let mut glows = Vec::new();
     crate::glow::glow_sources(house, &out, &mut glows);
     out.glows = glows;
+    let mut lamps = Vec::new();
+    crate::lamps::lamp_sources(house, &out, &mut lamps);
+    out.lamps = lamps;
     out
 }
 
@@ -340,12 +360,13 @@ pub struct SceneMesh {
     pub indices: Vec<u32>,
 }
 
-/// Appends `m`; `material` and `slot_of` map each vertex's tag.
+/// Appends `m`; `material` and `slot_of` map each vertex's tag, `room_of` its index.
 fn push(
     out: &mut SceneMesh,
     m: &Mesh,
     material: impl Fn(u32) -> u32,
     slot_of: impl Fn(u32) -> u32,
+    room_of: impl Fn(usize) -> u32,
 ) {
     let base = u32::try_from(out.vertices.len()).expect("scene exceeds u32 vertices");
     out.vertices.extend(
@@ -360,6 +381,7 @@ fn push(
                     normal: *n,
                     material: material(tag),
                     slot: slot_of(tag),
+                    room: room_of(i),
                 }
             }),
     );
@@ -372,12 +394,17 @@ pub fn scene_mesh(geo: &HouseGeometry) -> SceneMesh {
         indices: Vec::new(),
     };
     let layout = crate::slots::SlotLayout::of(geo);
+    let mut offset = 0;
     for (fi, f) in geo.floors.iter().enumerate() {
+        let key = |rooms: &[u32], i: usize| {
+            crate::lamps::room_key(offset, rooms.get(i).copied().unwrap_or(u32::MAX))
+        };
         push(
             &mut out,
             &f.walls.mesh,
             |_| MATERIAL_WALL,
             |tag| layout.slot_of_tag(fi, tag),
+            |i| key(&f.wall_rooms, i),
         );
         push(
             &mut out,
@@ -390,14 +417,17 @@ pub fn scene_mesh(geo: &HouseGeometry) -> SceneMesh {
                 }
             },
             |_| layout.floor_slot(fi),
+            |i| key(&f.floor_rooms, i),
         );
-        // roofs look like walls, in their own slot (P7.6.1)
+        // roofs look like walls, in their own slot (P7.6.1); no lamp lights them
         push(
             &mut out,
             &f.meshes.roof,
             |_| MATERIAL_WALL,
             |_| layout.roof_slot(fi),
+            |_| crate::lamps::ROOM_UNLIT,
         );
+        offset += f.room_count;
     }
     out
 }
@@ -414,6 +444,7 @@ pub fn shadow_only_mesh(geo: &HouseGeometry) -> SceneMesh {
             &f.meshes.ceiling_shadow_only,
             |_| MATERIAL_FLOOR,
             |_| 0,
+            |_| crate::lamps::ROOM_UNLIT,
         );
     }
     out

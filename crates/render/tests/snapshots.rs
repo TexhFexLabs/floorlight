@@ -978,6 +978,54 @@ fn ultra_demo() {
     check("ultra_demo", &gpu, &ultra);
 }
 
+/// L3 (ADR 0052): contact shadows at High: the half-resolution SSAO darkens the wall feet
+/// and the floor under the furniture against High without it; Medium has none.
+#[test]
+fn contact_shadows_at_high() {
+    let mut house = from_ron_str(include_str!("../../app/assets/demo.house.ron")).unwrap();
+    house.floors.truncate(1);
+    let geo = build_geometry(&house).unwrap();
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    r.set_house(&gpu, &geo, &object_instances(&house, &palette));
+    let roof = r.slot_layout().roof_slot(0);
+    r.set_slot_states(
+        &gpu,
+        &[(
+            roof,
+            floorlight_render::slots::SlotState {
+                visible: 0.0,
+                ..floorlight_render::slots::SlotState::NORMAL
+            },
+        )],
+    );
+    let (min, max) = bounds(&geo);
+    let camera = iso_camera(min, max, SIZE);
+    r.set_quality(&gpu, QualitySettings::of(Quality::Medium));
+    assert_eq!(r.ssao_runs(), None, "no contact shadows at Medium");
+    let mut no_ao = QualitySettings::of(Quality::High);
+    no_ao.ssao = false;
+    r.set_quality(&gpu, no_ao);
+    let without = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    r.set_quality(&gpu, QualitySettings::of(Quality::High));
+    let high = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    assert_eq!(r.ssao_runs(), Some(1));
+    assert_eq!(r.render_size(), SIZE, "no supersampling at High");
+    let darker = without
+        .pixels()
+        .zip(high.pixels())
+        .filter(|(a, b)| {
+            let sum = |p: &image::Rgba<u8>| p.0[..3].iter().map(|&c| u32::from(c)).sum::<u32>();
+            sum(b) + 6 < sum(a)
+        })
+        .count();
+    let brighter = brighter(&without, &high);
+    assert!(darker > 2000, "AO darkens the contacts: {darker} px");
+    assert_eq!(brighter, 0, "AO never brightens");
+    check("contact_shadows_high", &gpu, &high);
+}
+
 /// P8.10.2, P8.10.4: the catalogue objects of each group in a row, drawn through the mesh
 /// atlas (no walls, so nothing hides them).
 #[test]
@@ -1136,4 +1184,98 @@ fn double_window_open() {
     sanity(&open);
     assert!(compare(&open, &closed).differing > 200, "the sashes moved");
     check("double_window_open", &gpu, &open);
+}
+
+/// L2 (ADR 0052): a ceiling lamp lights its own room, by night and by day; the
+/// neighbour room stays as it was, except for a small spill through the open door. The
+/// light follows the lamp's state. Asserted in code, so a regenerated snapshot cannot hide
+/// a light that leaks through a wall.
+#[test]
+fn lamp_light_stays_in_its_room() {
+    let house = from_ron_str(include_str!("../../house/tests/fixtures/two_rooms.ron")).unwrap();
+    let geo = build_geometry(&house).unwrap();
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    let objects = object_instances(&house, &palette);
+    r.set_house(&gpu, &geo, &objects);
+    let eye = Vec3::new(4.0, -5.0, 10.0);
+    let cam = CameraUniform::new(
+        look_at_view_proj(
+            eye,
+            Vec3::new(4.0, 2.5, 0.0),
+            45f32.to_radians(),
+            800.0 / 600.0,
+            0.1,
+            100.0,
+        ),
+        eye,
+        SIZE,
+    );
+    let sun = |el: f32| floorlight_protocol::SunState {
+        azimuth_deg: 200.0,
+        elevation_deg: el,
+        day: el > 0.0,
+    };
+    let lamp = objects.slots_of(&"ceiling".into()).unwrap().to_vec();
+    let set_lamp = |r: &mut Renderer, emissive: [f32; 4]| {
+        let changes: Vec<_> = lamp
+            .iter()
+            .filter(|(_, role)| *role == floorlight_house::PartRole::Emitter)
+            .map(|&(slot, _)| {
+                (
+                    slot,
+                    BlockInstance {
+                        emissive,
+                        ..r.instance(slot)
+                    },
+                )
+            })
+            .collect();
+        r.update_instances(&gpu, &changes);
+    };
+    // west floor away from the glow decal, east floor near the door and far from it (all
+    // in view over the south wall)
+    let (west, near_door, far_east) = (
+        Vec3::new(0.5, 4.4, 0.0),
+        Vec3::new(4.45, 3.65, 0.0),
+        Vec3::new(7.3, 2.6, 0.0),
+    );
+    for (name, el) in [("lamp_light_night", -20.0), ("lamp_light_day", 45.0)] {
+        let s = sun(el);
+        r.set_sun(&gpu, Some(sun_direction(&s, house.north_deg)), s.day);
+        set_lamp(&mut r, [0.0; 4]);
+        assert_eq!(r.lamp_lights_active(), 0);
+        let off = render_offscreen(&gpu, &mut r, &cam, SIZE);
+        set_lamp(&mut r, WARM_WHITE);
+        assert_eq!(r.lamp_lights_active(), 2, "the lamp and its door spill");
+        let on = render_offscreen(&gpu, &mut r, &cam, SIZE);
+        sanity(&on);
+        let at = |img: &RgbaImage, p| brightness_at(img, &cam, p);
+        eprintln!(
+            "{name}: west {} → {}, door {} → {}, east {} → {}",
+            at(&off, west),
+            at(&on, west),
+            at(&off, near_door),
+            at(&on, near_door),
+            at(&off, far_east),
+            at(&on, far_east)
+        );
+        assert!(
+            at(&on, west) > at(&off, west) + 20,
+            "{name}: the room is lit"
+        );
+        assert!(
+            at(&on, near_door) > at(&off, near_door),
+            "{name}: a spill through the door"
+        );
+        assert!(
+            at(&on, far_east).abs_diff(at(&off, far_east)) <= 1,
+            "{name}: the wall stops the light"
+        );
+        if el < 0.0 {
+            check("lamp_light_off_night", &gpu, &off);
+        }
+        check(&format!("{name}_on"), &gpu, &on);
+    }
 }

@@ -57,6 +57,11 @@ pub trait DeviceKind: Send + Sync {
     fn matches(&self, domain: &str, state: &EntityState, object: &ObjectKind) -> bool;
     /// The look for `state`.
     fn visual(&self, state: &EntityState) -> VisualState;
+    /// The look for `state` on an `object`; [`Self::visual`] unless the object changes it
+    /// (a lamp on a switch lights like a lamp, ADR 0052).
+    fn visual_on(&self, state: &EntityState, _object: &ObjectKind) -> VisualState {
+        self.visual(state)
+    }
     /// The command a tap sends, relative to the replica's current view.
     fn on_tap(&self, replica: &Replica, id: &EntityRef) -> Option<Command>;
     /// A tap asks for confirmation first (used by locks and covers, phase 7+).

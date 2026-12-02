@@ -11,7 +11,7 @@ The owner wants a "Ultra" graphics mode for strong desktops (the Mac). High is t
 - [U] A new level `Quality::Ultra`, selectable by hand in Settings → This device → Display. `Auto` never picks it. It is hidden on the web client and in kiosk mode.
 - [U] Ultra = High plus:
   - **supersampling:** render scale 1.5 (1.25 on HiDPI, see below). The scene target is capped so that no side exceeds 4096 (ADR 0035), and the scale drops to fit.
-  - **ambient occlusion:** a half-resolution SSAO pass (8 samples, a 4×4 blur) that darkens corners, wall feet and the floor under furniture. It is drawn only on scene frames, so the scene cache (ADR 0042) keeps UI-only frames cheap.
+  - **ambient occlusion:** a half-resolution SSAO pass (8 samples, a 4×4 blur) that darkens corners, wall feet and the floor under furniture. It is drawn only on scene frames, so the scene cache (ADR 0042) keeps UI-only frames cheap. *Since [0052](0052-room-lighting.md) it runs at High too, with a bilateral blur.*
   - **soft shadows:** a 16-tap PCF kernel on the existing 2048 shadow map (no bigger map, so the content limit of ADR 0035 holds).
   - **smooth edges:** feature edges drawn as screen-space quads with AA, about 1.25 px wide, instead of 1-px lines.
 - [C] **Scale on HiDPI:** the factor applies to the physical surface size. It is 1.5 on a display with a scale factor below 2, and 1.25 on one with a scale factor of 2 or more (the pixels are already dense, so more buys little). Then the cap applies: no side above 4096. Example: a 1440×900 logical window on a Retina Mac is 2880×1800 physical; × 1.25 gives 3600×2250, under the cap.

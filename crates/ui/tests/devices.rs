@@ -51,6 +51,28 @@ fn lamp_objects_resolve_to_light() {
     assert_eq!(reg.resolve(None, "light", &st("on"), &lamp).id(), "light");
 }
 
+/// L2 (ADR 0052): a lamp on a smart plug (a lamp object bound to a `switch`) is a light
+/// source too: on = warm white at full brightness (what the lamp light reads from the
+/// emissive), off = no light. Other objects on a switch keep the accent.
+#[test]
+fn a_lamp_on_a_switch_lights_warm_white() {
+    let reg = DeviceRegistry::builtin();
+    let lamp = ObjectKind::Lamp(LampKind::FloorLamp);
+    for domain in ["switch", "input_boolean"] {
+        let k = reg.resolve(None, domain, &st("on"), &lamp);
+        assert_eq!(k.id(), "switch", "still a switch (icon, panel)");
+        let on = k.visual_on(&st("on"), &lamp);
+        assert_eq!(on.emissive, [1.0, 0.82, 0.48, 1.0], "{domain}");
+        assert_eq!(k.visual_on(&st("off"), &lamp).emissive[3], 0.0);
+    }
+    let plain = reg.resolve(None, "switch", &st("on"), &ObjectKind::Box);
+    assert_eq!(
+        plain.visual_on(&st("on"), &ObjectKind::Box),
+        plain.visual(&st("on")),
+        "a plug without a lamp keeps its accent"
+    );
+}
+
 #[test]
 fn unknown_explicit_falls_back() {
     let reg = DeviceRegistry::builtin();

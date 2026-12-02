@@ -1782,12 +1782,12 @@ impl AppState {
                     }
                 };
                 let b = &self.bindings[bi];
-                // removed: back to the uploaded look
+                // removed: back to the uploaded look; a lamp on a switch lights (ADR 0052)
                 let visual = view
                     .map(|v| {
                         self.registry
                             .resolve(b.explicit, id.domain(), v, &b.object)
-                            .visual(v)
+                            .visual_on(v, &b.object)
                     })
                     .unwrap_or_default();
                 for slot in b.lit_parts() {
@@ -2313,6 +2313,38 @@ mod tests {
         app.frame(0, 16.0, &mut changes);
         assert_eq!(changes.len(), 1, "the lamp's initial state is uploaded");
         (app, s, c, house)
+    }
+
+    /// ADR 0052: a lamp on a smart plug (`switch`) is uploaded warm white at full
+    /// brightness while on, so the renderer lights its room; off it is dark again.
+    #[test]
+    fn a_lamp_on_a_switch_is_uploaded_as_a_light() {
+        let (mut app, s, c) = setup();
+        let mut house =
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
+                .unwrap();
+        house.floors[0].objects[0].entity = Some(floorlight_house::Entity("switch.plug".into()));
+        let instances = floorlight_render::object_instances(
+            &house,
+            &floorlight_render::Palette::blueprint_dark_placeholder(),
+        );
+        app.set_scene(&house, &instances);
+        s.send(ServerMsg::ConnectionState(ConnectionState::Connected))
+            .unwrap();
+        s.send(ServerMsg::Snapshot {
+            entities: vec![state("switch.plug", "on")],
+        })
+        .unwrap();
+        app.on_server_msgs(&c, 0);
+        let mut changes = Vec::new();
+        app.frame(0, 16.0, &mut changes);
+        assert!(!changes.is_empty());
+        assert!(
+            changes
+                .iter()
+                .any(|(_, i)| i.emissive == [1.0, 0.82, 0.48, 1.0]),
+            "{changes:?}"
+        );
     }
 
     fn lamp_px(app: &AppState, house: &floorlight_house::House) -> Vec2 {

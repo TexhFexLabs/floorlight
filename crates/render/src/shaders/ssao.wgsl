@@ -1,6 +1,6 @@
-// Screen-space ambient occlusion for quality Ultra (ADR 0045, P8.9.6): a half-resolution
-// AO term from the scene's (multisampled) depth, a 4 × 4 box blur, and a multiply onto the
-// resolved scene colour. Self-contained: it does not include common.wgsl.
+// Screen-space ambient occlusion, the contact shadows of High and Ultra (ADR 0045, 0052):
+// a half-resolution AO term from the scene's (multisampled) depth, a 4 × 4 bilateral blur,
+// and a multiply onto the resolved scene colour. Self-contained: no common.wgsl.
 
 struct Ssao {
     view_proj: mat4x4<f32>,
@@ -66,7 +66,8 @@ fn ign(p: vec2<f32>) -> f32 {
 fn fs_ao(in: VsOut) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.clip.xy * 2.0);
     if (depth_at(px) >= 1.0) {
-        return vec4<f32>(1.0);
+        // the background: no AO, far away
+        return vec4<f32>(1.0, 1e4, 0.0, 1.0);
     }
     let p = world_at(px);
     var n = normalize(cross(world_at(px + vec2<i32>(1, 0)) - p, world_at(px + vec2<i32>(0, 1)) - p));
@@ -101,23 +102,31 @@ fn fs_ao(in: VsOut) -> @location(0) vec4<f32> {
         occ += select(0.0, range, closer);
     }
     let ao = clamp(1.0 - u.params.z * occ / 8.0, 0.0, 1.0);
-    return vec4<f32>(ao, ao, ao, 1.0);
+    return vec4<f32>(ao, distance(u.eye.xyz, p), 0.0, 1.0);
 }
 
-// A 4 × 4 box blur over the AO texture.
+// A 4 × 4 bilateral blur over the AO texture: taps whose eye distance differs from the
+// centre's by more than a few percent count less, so the AO stays on its own surface.
 @fragment
 fn fs_blur(in: VsOut) -> @location(0) vec4<f32> {
     let dims = vec2<i32>(textureDimensions(src_tex));
     let c = vec2<i32>(in.clip.xy);
+    let centre = textureLoad(src_tex, clamp(c, vec2<i32>(0), dims - vec2<i32>(1)), 0);
+    let tol = 0.03 * centre.g + 0.02;
     var sum = 0.0;
+    var wsum = 0.0;
     for (var y = -2; y < 2; y++) {
         for (var x = -2; x < 2; x++) {
             let q = clamp(c + vec2<i32>(x, y), vec2<i32>(0), dims - vec2<i32>(1));
-            sum += textureLoad(src_tex, q, 0).r;
+            let s = textureLoad(src_tex, q, 0);
+            let t = (s.g - centre.g) / tol;
+            let w = 1.0 / (1.0 + t * t);
+            sum += s.r * w;
+            wsum += w;
         }
     }
-    let ao = sum / 16.0;
-    return vec4<f32>(ao, ao, ao, 1.0);
+    let ao = sum / max(wsum, 1e-4);
+    return vec4<f32>(ao, centre.g, 0.0, 1.0);
 }
 
 // The blurred AO, bilinear upsampled; the pipeline multiplies it onto the scene colour.
