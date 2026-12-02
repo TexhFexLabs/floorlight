@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Add-on: media cover art loads (the HTTP base of the Supervisor URL kept `/core`; before, HA
+  answered 403) (P8.G.1).
 - Web client: after a hub update (an add-on update with the panel open) a protocol mismatch
   loads the page again, which fetches the matching client; at most once a minute, else the
   hub's message stays (found at the rc.6 re-check, P8.F.9).
