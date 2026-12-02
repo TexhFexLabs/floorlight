@@ -15,6 +15,13 @@
 //!   "ours".
 //! - **overlays** (P4.1.1): `OverlaySet::update` with one overlay per object of the bench
 //!   house (selection, projection, fade and collision layout). This must be exactly zero.
+//! - **blur** (review M5): `Renderer::blur_backdrop` under the 3D view's glass after every
+//!   scene frame (quality High). It records four wgpu passes; their allocations are
+//!   wgpu's (one blit pass costs the same kind), printed, and must not grow.
+//! - **UI-only** (review M5): after every scene frame one frame from the scene cache, as
+//!   `ui-anim` draws it: `blur_backdrop` (skipped: nothing changed) and `present`, no
+//!   `render`. The skip must not allocate, the scene is not rendered again, and wgpu's
+//!   count per frame must not grow.
 
 use std::time::Instant;
 
@@ -198,6 +205,17 @@ fn steady_orbit_render_path_zero_alloc() {
     let mut markers = 0usize;
     let mut overlay_allocs = 0u64;
     let mut overlay_shown = 0usize;
+    // the 3D view's glass, as the bench lays it out (preview 5)
+    let glass = floorlight_app::bench::chrome_glass(SIZE);
+    let mut blur_runs = 0u32;
+    let mut blur_allocs = 0u64;
+    let mut ui_only_frames = 0u32;
+    let mut ui_only_skip_allocs = 0u64;
+    let mut ui_only_total = 0u64;
+    let mut present_allocs = 0u64;
+    // wgpu's share per blur run and per UI-only frame: (min, max) over the measured frames
+    let mut blur_range = (u64::MAX, 0u64);
+    let mut ui_range = (u64::MAX, 0u64);
     let start = Instant::now();
 
     // the kiosk's idle machine runs on every input (phase 6 review I7): part of "ours"
@@ -282,20 +300,75 @@ fn steady_orbit_render_path_zero_alloc() {
         renderer.flush_uploads(&gpu);
         let cmd = renderer.render(&gpu, &camera);
         let mut enc = gpu.device.create_command_encoder(&Default::default());
+        let l0 = blocks();
+        let blurred = renderer.blur_backdrop(&mut enc, &glass);
+        let l1 = blocks();
         renderer.present(&mut enc, &view);
         shadow_frames += u32::from(measure && renderer.last_frame_rendered_shadow());
         gpu.queue.submit([cmd, enc.finish()]);
         let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
         let b2 = blocks();
+        // --- a UI-only frame from the scene cache (the `ui-anim` path)
+        let renders = renderer.scene_renders();
+        let u0 = blocks();
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        let s0 = blocks();
+        let skipped = !renderer.blur_backdrop(&mut enc, &glass);
+        let s1 = blocks();
+        renderer.present(&mut enc, &view);
+        let s2 = blocks();
+        gpu.queue.submit([enc.finish()]);
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        let u1 = blocks();
+        assert!(skipped, "an unchanged scene is not blurred again");
+        assert_eq!(
+            renderer.scene_renders(),
+            renders,
+            "UI-only: no scene render"
+        );
         if measure {
             ours += b1 - b0;
             frame_total += b2 - b0 - (o1 - o0);
             overlay_allocs += o1 - o0;
+            blur_runs += u32::from(blurred);
+            blur_allocs += l1 - l0;
+            ui_only_frames += 1;
+            ui_only_skip_allocs += s1 - s0;
+            present_allocs += s2 - s1;
+            ui_only_total += u1 - u0;
+            blur_range = (blur_range.0.min(l1 - l0), blur_range.1.max(l1 - l0));
+            ui_range = (ui_range.0.min(u1 - u0), ui_range.1.max(u1 - u0));
         }
     }
     eprintln!(
         "300 frames: {ours} allocations in floorlight code, {frame_total} including wgpu ({:.1} per frame)",
         frame_total as f64 / 300.0
+    );
+    eprintln!(
+        "blur: {blur_runs} runs, {blur_allocs} allocations; UI-only: {ui_only_frames} frames, \
+         {ui_only_skip_allocs} in the skipped blur, {ui_only_total} including wgpu ({:.1} per frame); \
+         one blit pass: {present_allocs}",
+        ui_only_total as f64 / f64::from(ui_only_frames.max(1))
+    );
+    assert_eq!(
+        blur_runs, 300,
+        "the backdrop was blurred after every scene frame"
+    );
+    // the blur records four wgpu passes and nothing of its own: the count is wgpu's pass
+    // recording (ADR 0036: measured, must not grow). Equal on every run on Metal; a
+    // driver's occasional pool growth may add a few, so the bound is 2x the smallest.
+    assert!(
+        blur_range.1 <= 2 * blur_range.0.max(1),
+        "blur allocations grow: {blur_range:?}"
+    );
+    assert!(
+        ui_range.1 <= 2 * ui_range.0.max(1),
+        "UI-only allocations grow: {ui_range:?}"
+    );
+    assert_eq!(ui_only_frames, 300);
+    assert_eq!(
+        ui_only_skip_allocs, 0,
+        "a UI-only frame's blur check must not allocate"
     );
     assert!(swings > 0, "the door swing ran");
     assert!(spins > 200, "the fan spun: {spins}");

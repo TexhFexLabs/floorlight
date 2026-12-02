@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- The zero-allocation test covers the backdrop blur under the glass and UI-only frames from the
+  scene cache (P8.F.5, review M5).
 - Viewer role: the quick access chips, the media pill, the trigger bar and the panel controls are
   shown disabled, and a command from a viewer is not sent and flips nothing; the scene is not
   greyed (P8.F.6, review M6). The info card has only navigation actions and stays as it is.
