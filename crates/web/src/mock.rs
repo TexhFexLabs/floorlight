@@ -64,6 +64,7 @@ impl MockCore {
                 ServerMsg::Welcome {
                     role: Role::Admin,
                     house_rev: self.house_rev,
+                    device: None,
                 },
                 ServerMsg::ConnectionState(ConnectionState::Connected),
                 self.snapshot(),
@@ -105,6 +106,9 @@ impl MockCore {
                         name: id.id.as_str().into(),
                         device: None,
                         device_id: None,
+                        platform: None,
+                        category: None,
+                        hidden: false,
                     })
                     .collect(),
             }],

@@ -2,8 +2,12 @@
 conn-connecting = Verbinde mit Home Assistant …
 conn-reconnecting = Verbindung verloren. Neuer Versuch ({ $attempt }) …
 conn-cert-changed = Das Zertifikat des Hubs hat sich geändert. Bitte dieses Gerät neu koppeln (floorlight pair).
-conn-auth-failed = Home Assistant hat den Zugang abgelehnt. Melde dich unter Einstellungen ➡ Home Assistant neu an.
+conn-auth-failed = Home Assistant hat den Zugang abgelehnt. Melde dich unter Einstellungen → Home Assistant neu an.
 conn-disconnected = Keine Verbindung zu Home Assistant.
+conn-note-paused = Bedienung pausiert
+conn-retry-in = in { $s } s
+conn-open-settings = Einstellungen öffnen
+conn-repair = Neu koppeln
 
 # Debug-HUD (F3)
 hud-fps = FPS
@@ -15,6 +19,50 @@ hud-backend = Grafik
 # detail panel
 panel-state = Zustand
 panel-close = Schließen
+panel-kind-light = Lampe
+panel-kind-switch = Schalter
+panel-kind-onoff = Gerät
+panel-kind-contact = Kontakt
+panel-kind-cover = Rollladen
+panel-kind-climate = Klima
+panel-kind-fan = Ventilator
+panel-kind-lock = Schloss
+panel-kind-media = Medien
+panel-kind-trigger = Auslöser
+panel-kind-generic = Sensor
+panel-position = { $kind } { $pos } von { $total }
+panel-in-room = Im Raum · { $room }
+panel-changed-now = Gerade geändert
+panel-changed-min = { $n ->
+    [one] Geändert vor 1 Min.
+   *[other] Geändert vor { $n } Min.
+}
+panel-changed-h = { $n ->
+    [one] Geändert vor 1 Std.
+   *[other] Geändert vor { $n } Std.
+}
+panel-changed-d = { $n ->
+    [one] Geändert vor 1 Tag
+   *[other] Geändert vor { $n } Tagen
+}
+panel-next = Nächstes
+panel-prev = Vorheriges
+panel-cap-dimmable = dimmbar
+panel-cap-color-temp = Farbtemperatur
+panel-cap-color = Farbe
+panel-state-on = An
+panel-state-off = Aus
+panel-state-open = Offen
+panel-state-closed = Geschlossen
+panel-state-unavailable = Nicht verfügbar
+panel-state-playing = Spielt
+panel-state-paused = Pausiert
+panel-state-idle = Bereit
+panel-state-standby = Standby
+panel-hint-tap = Tippen auf das Objekt im Modell schaltet auch
+panel-kelvin-warm = warm { $k } K
+panel-kelvin-cold = kalt { $k } K
+panel-color-custom = Eigene Farbe
 panel-gone = Diese Entität ist nicht mehr verfügbar.
 panel-last-changed = Zuletzt geändert { $time }
 panel-turn-on = Einschalten
@@ -22,7 +70,19 @@ panel-turn-off = Ausschalten
 panel-group = Gruppe
 panel-remote = Fernbedienung
 panel-volume = Lautstärke
+panel-sound = Klang
 panel-source = Quelle
+media-pill-group = Gruppe
+media-pill-source = Quelle
+panel-media-previous = Zurück
+panel-media-next = Weiter
+panel-media-play-pause = Wiedergabe / Pause
+panel-remote-up = Hoch
+panel-remote-down = Runter
+panel-remote-left = Links
+panel-remote-right = Rechts
+panel-remote-menu = Menü
+panel-remote-home = Home
 panel-brightness = Helligkeit
 panel-color-temp = Farbtemperatur
 panel-color = Farbe
@@ -33,6 +93,22 @@ editor-title = Editor
 editor-view-plan = Grundriss
 editor-view-3d = 3D-Vorschau
 editor-keys = E schließen · Tab Grundriss/3D · Strg+Z rückgängig · Strg+Umschalt+Z wiederholen
+editor-view-3d-short = 3D
+editor-view-wall = Wand
+editor-wall-view-needs-wall = Wähle zuerst eine Wand, um ihre Wandansicht zu öffnen.
+editor-undo = Rückgängig (Strg+Z)
+editor-redo = Wiederholen (Strg+Umschalt+Z)
+editor-save = Speichern
+editor-unsaved-pill = Ungespeichert
+editor-inspector = Inspektor
+editor-inspector-hint = Wähle eine Wand, eine Tür, ein Fenster oder ein Objekt, um es zu bearbeiten. Doppelklick zwischen Wänden legt einen Raum an.
+editor-inspector-hint-touch = Wähle ein Objekt, um es zu verschieben, zu drehen oder zuzuordnen.
+editor-count-walls = Wände
+editor-count-rooms = Räume
+editor-count-objects = Objekte
+editor-wall = Wand
+editor-node = Ecke
+editor-length = Länge
 editor-tool-select = Auswahl
 editor-tool-wall = Wand (W)
 editor-thickness = Dicke
@@ -41,10 +117,71 @@ editor-overlay-always = Immer
 editor-overlay-when-active = Wenn aktiv
 editor-overlay-never = Nie
 station-panel-title = Station
+station-incidents = { $n ->
+    [one] { $n } offener Vorfall
+   *[other] { $n } offene Vorfälle
+}
+overlay-media-playing = Spielt
+overlay-media-paused = Pausiert
+overlay-media-idle = Bereit
+overlay-media-off = Aus
+overlay-server-offline = Offline
+card-status-ok = OK
+card-status-warn = Warnung
+card-status-crit = Kritisch
+card-status-offline = Offline
+card-delta-hour = { $delta } in 1 h
+card-source-data = Datenquelle
+card-kind-door = Tür
+card-kind-window = Fenster
+card-open-for = Offen seit
+card-open-dashboard = Dashboard öffnen
+card-details = Details
+card-hide = Ausblenden
+search-group-rooms = Räume
+search-group-objects = Objekte
+search-group-entities = Entitäten
+search-group-pages = Seiten
+search-group-actions = Aktionen
+search-empty = Nichts gefunden
+search-kind-room = Raum
+search-kind-page = Seite
+search-kind-action = Aktion
+search-home-view = Startansicht
+alerts-title = Hinweise
+alerts-empty = Keine Hinweise
+alerts-hide = Auf diesem Gerät ausblenden
+alert-open = { $n ->
+    [one] { $name } offen seit 1 Min.
+   *[other] { $name } offen seit { $n } Min.
+}
+alert-unavailable = { $n ->
+    [one] { $name } nicht erreichbar seit 1 Min.
+   *[other] { $name } nicht erreichbar seit { $n } Min.
+}
+alert-battery = { $name }: Batterie { $v } %
+alert-threshold = { $server }: { $name } { $value }
+alert-service-down = { $server }: { $name } ausgefallen
+alert-sev-notice = Hinweis
+alert-sev-warning = Warnung
+alert-sev-critical = Kritisch
+chrome-alerts = { $all ->
+    [one] 1 Hinweis
+   *[other] { $all } Hinweise
+}{ $warn ->
+    [0] {""}
+    [one] , 1 Warnung
+   *[other] , { $warn } Warnungen
+}
+overlay-open-for = { $n ->
+    [one] Offen seit 1 Min.
+   *[other] Offen seit { $n } Min.
+}
 station-title = Station binden
 station-bind = Station binden …
 station-device = Gerät
 station-manual = Keine Geräteliste (der Token ist kein Admin): Werte auswählen
+station-up = Nach oben
 station-order = Angezeigt, in dieser Reihenfolge
 editor-remote = Fernbedienung
 editor-room-form-title = Raum
@@ -52,6 +189,7 @@ editor-room-name = Name
 editor-climate-temperature = Temperatur
 editor-climate-humidity = Luftfeuchte
 editor-climate-co2 = CO₂
+editor-clear = Entfernen
 editor-climate-value = Wert
 editor-climate-add-value = + Wert
 editor-room-title = Neuer Raum
@@ -77,6 +215,8 @@ editor-contact = Kontaktsensor
 editor-delete = Löschen
 opening-needs-wall = Klicke auf eine Wand, um die Öffnung zu setzen.
 floors-all = Alle
+floors-up = Nach oben
+floors-down = Nach unten
 floors-title = Etagen
 floors-name = Name
 floors-elevation = Höhenlage
@@ -106,15 +246,74 @@ editor-yaw = Drehung
 editor-depth = Tiefe
 obj-box = Quader
 obj-cylinder = Zylinder
-obj-preset-sofa = Sofa
-obj-preset-bed = Bett
-obj-preset-table = Tisch
-obj-preset-kitchen = Küche
-obj-preset-cabinet = Schrank
+obj-preset-sofa_2 = Sofa, 2-Sitzer
+obj-preset-sofa_3 = Sofa, 3-Sitzer
+obj-preset-sofa_l_left = Ecksofa, Liege links
+obj-preset-sofa_l_right = Ecksofa, Liege rechts
+obj-preset-sofa_u = Wohnlandschaft U
+obj-preset-armchair = Sessel
+obj-preset-coffee_table = Couchtisch
+obj-preset-tv_lowboard = TV-Lowboard
 obj-preset-tv = Fernseher
-obj-preset-speaker = Lautsprecher
-obj-preset-soundbar = Soundbar
+obj-preset-rug = Teppich
+obj-preset-plant = Pflanze
+obj-preset-bed_single = Einzelbett
+obj-preset-bed_double = Doppelbett
+obj-preset-bed_box = Boxspringbett
+obj-preset-nightstand = Nachttisch
+obj-preset-wardrobe = Kleiderschrank
+obj-preset-kitchen_run = Küchenzeile
+obj-preset-kitchen_l = L-Küche
+obj-preset-kitchen_island = Kochinsel
+obj-preset-fridge = Kühlschrank
+obj-preset-hob = Kochfeld
+obj-preset-sink = Spüle
+obj-preset-dining_table = Esstisch
+obj-preset-dining_table_round = Esstisch rund
+obj-preset-chair = Stuhl
+obj-preset-bathtub = Badewanne
+obj-preset-shower = Dusche
+obj-preset-toilet = WC
+obj-preset-washbasin = Waschtisch
+obj-preset-desk = Schreibtisch
+obj-preset-office_chair = Bürostuhl
+obj-preset-shelf = Regal
 obj-preset-server = Server / Rack
+obj-preset-pendant = Pendelleuchte
+obj-preset-ceiling_panel = Deckenpanel
+obj-preset-spot = Spot
+obj-preset-floor_lamp_slim = Stehlampe, schmal
+obj-preset-table_globe = Tischkugel
+obj-preset-light_bar = Lichtleiste
+obj-preset-light_strip = Lichtstreifen
+obj-preset-table_lamp_bloom = Tischlampe, Blüte
+obj-preset-speaker_compact = Lautsprecher kompakt
+obj-preset-speaker_tall = Standlautsprecher
+obj-preset-speaker_wide = Lautsprecher breit
+obj-preset-soundbar = Soundbar
+obj-preset-subwoofer = Subwoofer
+obj-preset-speaker_portable = Lautsprecher mobil
+obj-preset-sensor_temp = Temperatursensor
+obj-preset-sensor_motion = Bewegungsmelder
+obj-preset-contact = Kontakt
+obj-preset-smoke = Rauchmelder
+obj-preset-thermostat = Thermostat
+obj-preset-blind = Rollo
+obj-preset-garage_door = Garagentor
+obj-preset-fan = Ventilator
+obj-preset-lock = Schloss
+lib-group-basic = Grundformen
+lib-group-living = Wohnen
+lib-group-sleeping = Schlafen
+lib-group-kitchen = Küche
+lib-group-bath = Bad
+lib-group-work = Arbeiten
+lib-group-lamps = Lampen
+lib-group-audio = Audio
+lib-group-sensors = Sensoren
+lib-group-devices = Geräte
+editor-look = Aussehen
+editor-look-default = Standard der Art
 obj-lamp-ceiling = Deckenlampe
 obj-lamp-pendant = Pendelleuchte
 obj-lamp-floor = Stehlampe
@@ -179,7 +378,9 @@ devices-none = Noch kein Gerät gekoppelt.
 devices-revoke = Entziehen
 devices-revoke-confirm = Wirklich entziehen
 devices-new-code = Neuer Kopplungscode für:
-devices-code-valid = Für ein Gerät mit der Rolle { $role }; { $min } Min. gültig. Gib ihn auf dem neuen Gerät ein.
+devices-code-for = Für ein Gerät mit der Rolle { $role }. Gib ihn auf dem neuen Gerät ein.
+devices-copy = Code kopieren
+devices-pair = Gerät koppeln
 devices-just-now = gerade eben
 devices-min-ago = { $n ->
     [one] vor 1 Minute
@@ -218,6 +419,11 @@ hub-settings-port-hint = Ein neuer Port gilt nach einem Neustart des Hubs.
 hub-settings-house = Aktives Haus
 hub-settings-house-other = (eine Datei außerhalb des Häuser-Ordners)
 hub-settings-house-hint = Alle Geräte zeigen das gewählte Haus sofort.
+hub-settings-section-themes = Themes
+hub-settings-theme-mode-hint = Automatisch wechselt bei Sonnenauf- und -untergang.
+hub-settings-section-server = Server
+hub-settings-web-hint = Liefert den Web-Client im Browser aus.
+hub-settings-section-access = Home-Assistant-Zugang
 hub-settings-save = Speichern
 hub-settings-bad-port = Der Port muss eine Zahl von 1 bis 65535 sein.
 hub-settings-new-token = Neues Zugriffstoken
@@ -233,6 +439,35 @@ pairing-pair = Koppeln
 protocol-mismatch = Der Hub spricht eine andere Protokollversion: { $error }. Aktualisiere floorlight auf diesem Gerät oder auf dem Hub.
 tab-3d = 3D
 tab-dashboard = Dashboard
+dash-eyebrow = { $n ->
+    [one] Server-Dashboard · 1 Server
+   *[other] Server-Dashboards · { $n } Server
+}
+dash-live = Live
+dash-warnings = { $n ->
+    [one] 1 Warnung · { $what }
+   *[other] { $n } Warnungen · { $what }
+}
+dash-thresholds = Schwellwerte
+dash-cpu-24h = CPU · 24 h
+dash-legend = Mittel · Min–Max
+dash-legend-warn = Mittel · Min–Max · Warnung { $v }
+dash-storage = Speicher pro Mount
+dash-warn-at = Warnung ab { $v }
+dash-services = Dienste
+dash-services-note = { $up } laufen · { $down } gestoppt
+dash-col-service = Dienst
+dash-col-status = Status
+dash-col-uptime = Laufzeit
+dash-svc-up = Läuft
+dash-svc-down = Gestoppt
+dash-svc-unknown = Unbekannt
+dash-network = Netz
+dash-received = Empfangen
+dash-sent = Gesendet
+dash-load-sub = 1 / 5 / 15 Min.
+dash-uptime-sub = seit letztem Neustart
+dash-footer = Verlauf im RAM · 1-Minuten-Auflösung · Quelle: { $source }
 dash-empty = Noch keine Server eingerichtet. Füge im Editor unter Dashboards einen hinzu.
 dash-no-tiles = Keine Kacheln für diesen Server eingerichtet.
 dash-no-history = Noch kein 24-h-Verlauf vorhanden.
@@ -265,6 +500,7 @@ settings-quality-auto = Automatisch
 settings-quality-low = Niedrig
 settings-quality-medium = Mittel
 settings-quality-high = Hoch
+settings-quality-ultra = Ultra
 hud-quality = Qualität
 
 # sensor objects (P5.F.2)
@@ -276,18 +512,40 @@ heat-no-sources-humidity = Kein Raum hat einen Feuchtesensor. Stelle ein Sensor-
 heat-no-sources-co2 = Kein Raum hat einen CO₂-Sensor. Stelle ein Sensor-Objekt in einen Raum oder binde einen in den Raumeinstellungen.
 
 # object list (P5.F.5)
+list-eyebrow = { $n ->
+    [one] Objekte · 1 Objekt
+   *[other] Objekte · { $n } Objekte
+}
+first-run-title = Willkommen bei floorlight
+first-run-hint = Noch kein Haus und kein Home Assistant. Wähle, wie es losgeht.
+first-run-hub = Mit einem Hub verbinden
+first-run-hub-hint = Dieses Gerät zeigt das Haus eines floorlight-Hubs im Netz.
+first-run-ha = Home Assistant verbinden
+first-run-ha-hint = Mit Adresse und Anmeldung; die Geräte erscheinen danach im Editor.
+first-run-import = Haus importieren
+first-run-import-hint = Ein Sweet-Home-3D-Plan oder ein floorlight-Haus (.ron). Eine Sicherungsdatei (.floorlight) kommt unter Einstellungen → Sicherungsdatei.
+first-run-setup-title = Richte dein Haus ein
+first-run-setup-hint = Home Assistant ist verbunden. Zeichne das Haus oder importiere einen Plan; die Geräte kommen aus Home Assistant.
+first-run-draw = Haus zeichnen
+first-run-draw-hint = Räume, Wände und Öffnungen im Editor, danach die Geräte platzieren.
+list-title = Liste
+list-unplaced = Nicht platziert
+list-show-3d = In 3D zeigen
+list-no-room = Ohne Raum
+list-device-unplaced-pill = Nicht platziert
 list-objects = Objekte
 list-filter = Suchen …
 list-empty = Noch keine Objekte. Platziere Geräte im Editor (E).
 list-no-match = Nichts gefunden.
-list-button = ☰ Objekte
+list-button = Objekte
+list-loading = Lädt die Home-Assistant-Entitäten …
 list-admin-only = Nur ein Admin-Gerät kann die Home-Assistant-Entitäten laden.
 list-no-devices = Home Assistant hat seine Geräteliste nicht geschickt; wähle die Entitäten direkt.
 panel-entity-missing = { $entity } ist in Home Assistant nicht verfügbar.
 
 # settings window (P6.1.1)
 settings-title = Einstellungen
-settings-button = ⚙ Einstellungen
+settings-button = Einstellungen
 settings-tab-device = Dieses Gerät
 settings-tab-ha = Home Assistant
 settings-tab-hub = Hub
@@ -306,8 +564,24 @@ settings-markers = Markierungen
 settings-label-distance = Raumnamen ab
 settings-default-view = Startansicht
 settings-default-view-home = Startansicht des Hauses
+settings-bottom-bars = Leisten unten
+settings-media-bar = Medienleiste
+settings-media-bar-hint = Der Player unten in der 3D-Ansicht, solange etwas läuft.
+settings-media-pin = Fester Player
+settings-media-pin-hint = Diesen Player immer zeigen, solange er spielt oder pausiert.
+settings-media-pin-auto = Automatisch (zuletzt gestartet)
+hub-settings-quick = Schnellzugriff
+hub-settings-quick-hint = Die Chips unten in der 3D-Ansicht auf jedem Gerät, das der Hub-Liste folgt (1–10: Schalter, Szenen, Skripte, Tasten, Auswahlen).
+settings-quick = Schnellzugriff
+settings-quick-hint = Die Chips unten in der 3D-Ansicht.
+settings-quick-hub = Hub-Liste
+settings-quick-hidden = Ausgeblendet
+settings-quick-own = Eigene Liste
+quick-add = Hinzufügen …
+quick-remove = Entfernen
+quick-full = Zehn Einträge: einen entfernen, um einen hinzuzufügen.
 settings-osk = Bildschirmtastatur
-settings-osk-auto = Automatisch (Kiosk und Touch)
+settings-osk-auto = Automatisch
 settings-osk-always = Immer
 settings-osk-never = Nie
 settings-startup = Start
@@ -318,6 +592,50 @@ settings-kiosk-home = Zurück zur Startansicht nach
 settings-kiosk-dim = Dimmen nach
 settings-kiosk-dim-level = Gedimmte Helligkeit
 settings-kiosk-night = Bildschirm nachts aus (von-bis)
+settings-group-local = Lokal
+settings-group-hub = Hub-weit · Admin
+settings-tab-device-hint = Gilt nur für dieses Gerät. Andere Geräte am Hub behalten ihre eigenen Werte.
+settings-tab-ha-hint = Die Verbindung des Hubs zu Home Assistant.
+settings-tab-hub-hint = Gilt für alle Geräte am Hub.
+settings-tab-devices-hint = Gekoppelte Geräte und neue Kopplungscodes.
+settings-tab-backups-hint = Automatische Sicherungen des Hauses.
+settings-tab-bundle-hint = Haus, Einstellungen und Themes als eine Datei.
+settings-section-display = Darstellung
+settings-section-input = Eingabe & Sicherheit
+settings-language-hint = System folgt der Spracheinstellung des Geräts.
+settings-quality-hint = Automatisch passt Schatten und Kantenglättung an die Bildrate an.
+settings-markers-hint = Welche Geräte-Overlays über dem Modell schweben.
+settings-label-distance-hint = Kameraabstand, ab dem Raumnamen eingeblendet werden.
+settings-motion = Bewegung
+settings-motion-hint = Wie stark die Oberfläche animiert; bei Qualität Niedrig immer reduziert.
+settings-motion-subtle = Dezent
+settings-motion-expressive = Ausdrucksstark
+settings-motion-reduced = Reduziert
+settings-default-view-hint = Wohin die Kamera beim Start und im Kiosk zurückkehrt.
+settings-osk-hint = Automatisch zeigt sie im Kiosk-Modus und bei Touch-Bedienung.
+settings-device-name = Gerätename
+settings-device-name-hint = Leer: der Rechnername.
+settings-kiosk-night-hint = Von–bis, zum Beispiel 22:00-06:00; leer: nie.
+settings-version-mismatch-hint = Bitte App und Hub auf dieselbe Version bringen.
+settings-dirty = Ungespeicherte Änderungen
+settings-discard = Verwerfen
+settings-leave-title = Ohne Speichern verlassen?
+settings-leave-body = Die Änderungen auf dieser Seite sind noch nicht gespeichert.
+settings-leave = Verlassen
+settings-stay = Bleiben
+hub-settings-alerts = Benachrichtigungen
+hub-settings-alert-open = Tür oder Fenster offen ab
+hub-settings-alert-unavailable = Nicht erreichbar ab
+hub-settings-alert-battery = Batterie unter
+settings-ha-connected = Verbunden
+settings-ha-addon = Über das Home-Assistant-Add-on (Supervisor). Keine Anmeldung nötig.
+settings-ha-connecting = Verbindet …
+settings-ha-auth-failed = Anmeldung abgelehnt
+settings-ha-offline = Nicht verbunden
+settings-ha-info = { $n ->
+    [one] HA { $version } · 1 Entität
+   *[other] HA { $version } · { $n } Entitäten
+}
 settings-save = Speichern
 settings-restart = Jetzt neu starten
 settings-restart-needed = Die neue Startrolle gilt nach einem Neustart.
@@ -386,6 +704,9 @@ ha-login-failed-no-login = Keine Anmeldung wartet auf einen Code.
 settings-keyring = Geheimnisse
 settings-keyring-hint = Home-Assistant-Token im Schlüsselbund des Systems ablegen
 # on-screen keyboard (P6.3.1)
+osk-shift = Umschalt
+osk-backspace = Rücktaste
+osk-enter = Eingabe
 osk-space = Leerzeichen
 osk-close = Tastatur schließen
 
@@ -466,3 +787,47 @@ elevation-open = Wandansicht
 elevation-title = Wandansicht
 elevation-hint = Tür oder Fenster ziehen zum Verschieben, die rechte Kante für die Breite, die obere Kante für die Höhe.
 tap-confirm-run = Ausführen
+
+## Phase 8 navigation and shell
+nav-3d = 3D-Ansicht
+nav-dashboard = Dashboard
+nav-list = Liste
+nav-editor = Editor
+nav-theme = Theme
+nav-settings = Einstellungen
+nav-search-hint = Geräte, Räume und Entitäten suchen
+nav-ha-label = Home Assistant
+nav-conn-connected = Mit Home Assistant verbunden
+nav-theme-dark = Dunkel
+nav-theme-light = Hell
+nav-theme-all = Einstellungen → Hub
+nav-role-admin = Admin
+nav-role-controller = Steuerung
+nav-role-viewer = Ansicht
+nav-version-mismatch = Hub { $hub } / { $client }
+editor-leave-title = Ungespeicherte Änderungen
+editor-leave-body = Änderungen vor dem Verlassen des Editors speichern?
+editor-leave-save = Speichern und verlassen
+editor-leave-discard = Verwerfen
+
+## Phase 8 3D view chrome
+chrome-floor-head = Etage
+chrome-walls-head = Wände
+chrome-walls-auto = Auto
+chrome-all-floors = Alle Etagen
+chrome-rooms-count = { $count ->
+    [1] 1 Raum
+   *[other] { $count } Räume
+}
+chrome-live = Live
+chrome-offline = Offline
+chrome-lamps-on = { $on } von { $total } Lampen an
+chrome-tool-zoom-in = Hineinzoomen
+chrome-tool-zoom-out = Herauszoomen
+chrome-tool-north = Norden
+chrome-tool-home = Startansicht
+chrome-tool-walls = Wände
+chrome-tool-layers = Ebenen
+chrome-sun-status = Sonne · Azimut { $az }° · Höhe { $alt }°
+chrome-hint = Tippen schaltet · lange drücken öffnet Details
+editor-more = Mehr

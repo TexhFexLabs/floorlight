@@ -1,0 +1,25 @@
+# Graphit Lime (built-in, ADR 0041). Values from docs/design/mockups/theme.js; colours are
+# sRGB hex, floorlight converts them to linear. The first nine keys are the core set;
+# the rest are optional and derived when missing.
+name = "Graphit Lime"
+dark = true
+
+[colors]
+background = "#0a0b09"
+wall = "#cfd6c0"
+floor = "#151812"
+block = "#7d8670"
+edge = "#e6f5c4"
+accent = "#c8f169"
+text = "#eef0e8"
+panel = "#151712"
+warn = "#f5b83d"
+surface = "#0e100c"
+card = "#1c1f18"
+dim = "#9fa494"
+faint = "#636856"
+on_accent = "#11160a"
+ok = "#a3e635"
+alert = "#ef5a3c"
+info = "#8ec5ff"
+glow = "#ffe2a3"

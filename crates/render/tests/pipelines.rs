@@ -55,8 +55,10 @@ fn bench_house_draw_calls_at_most_8() {
         Vec3::new(14.0, 12.0, 0.0),
         size,
     );
-    let cmd = r.render(&gpu, &view, &cam);
-    gpu.queue.submit([cmd]);
+    let cmd = r.render(&gpu, &cam);
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    r.present(&mut enc, &view);
+    gpu.queue.submit([cmd, enc.finish()]);
     let calls = r.draw_calls_last_frame();
     eprintln!("draw calls: {calls}, gpu bytes: {}", gpu.mem.total());
     assert!((3..=8).contains(&calls), "{calls}");
@@ -312,8 +314,10 @@ fn draw_calls(gpu: &GpuContext, r: &mut Renderer, size: (u32, u32)) -> u32 {
     let tex = target(gpu, size);
     let view = tex.create_view(&Default::default());
     let cam = camera(Vec3::new(-6.0, -6.0, 10.0), Vec3::new(3.0, 2.0, 0.0), size);
-    let cmd = r.render(gpu, &view, &cam);
-    gpu.queue.submit([cmd]);
+    let cmd = r.render(gpu, &cam);
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    r.present(&mut enc, &view);
+    gpu.queue.submit([cmd, enc.finish()]);
     r.draw_calls_last_frame()
 }
 
@@ -348,6 +352,28 @@ fn glow_follows_staged_emissive() {
     for g in r.glow_instances() {
         assert_eq!(g.color, [on[0] * k, on[1] * k, on[2] * k, on[3]]);
     }
+}
+
+/// Preview 4: the editor's plan view draws no lamp glow.
+#[test]
+fn glow_can_be_switched_off() {
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let size = (64, 64);
+    let h = house("devices");
+    let geo = build_geometry(&h).unwrap();
+    let objects = object_instances(&h, &palette);
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
+    r.set_house(&gpu, &geo, &objects);
+    let with = draw_calls(&gpu, &mut r, size);
+    r.set_glow(false);
+    assert_eq!(
+        draw_calls(&gpu, &mut r, size),
+        with - 2,
+        "no quads, no cones"
+    );
+    r.set_glow(true);
+    assert_eq!(draw_calls(&gpu, &mut r, size), with);
 }
 
 #[test]
@@ -557,6 +583,7 @@ fn set_palette_recolours_the_next_frame() {
         text: [0.0; 4],
         panel: [1.0; 4],
         warn: [0.0; 4],
+        ..Default::default()
     });
     assert_eq!(light.background, [0.9, 0.92, 0.95, 1.0]);
     assert_eq!(light.emissive_off, [0.0; 4]);
@@ -625,4 +652,191 @@ fn msaa_falls_back_when_unsupported() {
         floorlight_render::gpu::supported_msaa(&gpu.adapter, OFFSCREEN_FORMAT, 4)
     );
     assert_eq!(r.render_size(), (64, 64));
+}
+
+fn readback_rgba(gpu: &GpuContext, tex: &wgpu::Texture, size: (u32, u32)) -> Vec<u8> {
+    let row = size.0 * 4;
+    let padded =
+        row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("readback"),
+        size: u64::from(padded) * u64::from(size.1),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buf,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded),
+                rows_per_image: Some(size.1),
+            },
+        },
+        wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
+    );
+    gpu.queue.submit([enc.finish()]);
+    let slice = buf.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |r| r.unwrap());
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let data = slice.get_mapped_range().unwrap();
+    let mut out = Vec::with_capacity((row * size.1) as usize);
+    for y in 0..size.1 as usize {
+        let start = y * padded as usize;
+        out.extend_from_slice(&data[start..start + row as usize]);
+    }
+    drop(data);
+    buf.unmap();
+    out
+}
+
+/// P8.2.1: blitting the cached scene texture onto the target matches the scene texture
+/// directly within 1 LSB per channel, and increments `scene_renders` only on `render`.
+#[test]
+fn present_matches_direct_render() {
+    let gpu = common::gpu();
+    let h = house("minimal");
+    let geo = build_geometry(&h).unwrap();
+    let palette = Palette::blueprint_dark_placeholder();
+    let size = (160, 120);
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
+    r.set_house(&gpu, &geo, &object_instances(&h, &palette));
+    let cam = camera(Vec3::new(-6.0, -6.0, 10.0), Vec3::new(3.0, 2.0, 0.0), size);
+    assert_eq!(r.scene_renders(), 0);
+    let cmd = r.render(&gpu, &cam);
+    assert_eq!(r.scene_renders(), 1);
+    let tex = target(&gpu, size);
+    let view = tex.create_view(&Default::default());
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    r.present(&mut enc, &view);
+    gpu.queue.submit([cmd, enc.finish()]);
+    assert_eq!(r.scene_renders(), 1, "present does not re-render the scene");
+
+    let direct = readback_rgba(&gpu, r.scene_texture(), size);
+    let blitted = readback_rgba(&gpu, &tex, size);
+    assert_eq!(direct.len(), blitted.len());
+    let max_diff = direct
+        .iter()
+        .zip(&blitted)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap_or(0);
+    assert!(
+        max_diff <= 1,
+        "present differed from direct render by {max_diff}"
+    );
+}
+
+/// P8.2.2, preview 5: the blur runs only where glass is (`blur_backdrop` with the glass
+/// regions), only when the scene or the regions changed, and never below High.
+#[test]
+fn blur_runs_only_where_and_when_glass_needs_it() {
+    let gpu = common::gpu();
+    let h = house("minimal");
+    let geo = build_geometry(&h).unwrap();
+    let palette = Palette::blueprint_dark_placeholder();
+    let size = (200, 120);
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, palette);
+    r.set_house(&gpu, &geo, &object_instances(&h, &palette));
+    r.set_quality(&gpu, QualitySettings::of(Quality::High));
+    assert!(r.backdrop_view().is_some());
+    assert_eq!(r.blur_runs(), 0);
+
+    let cam = camera(Vec3::new(-6.0, -6.0, 10.0), Vec3::new(3.0, 2.0, 0.0), size);
+    let tex = target(&gpu, size);
+    let view = tex.create_view(&Default::default());
+    let frame = |r: &mut Renderer, scene: bool, regions: &BlurRegions| {
+        let cmd = scene.then(|| r.render(&gpu, &cam));
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        let ran = r.blur_backdrop(&mut enc, regions);
+        r.present(&mut enc, &view);
+        gpu.queue.submit(cmd.into_iter().chain([enc.finish()]));
+        ran
+    };
+    let none = BlurRegions::default();
+    let mut panel = BlurRegions::default();
+    panel.push([10.0, 10.0, 80.0, 100.0]);
+    let mut moved = BlurRegions::default();
+    moved.push([20.0, 10.0, 90.0, 100.0]);
+
+    assert!(!frame(&mut r, true, &none), "no glass on screen: no blur");
+    assert_eq!(r.blur_runs(), 0);
+    assert!(frame(&mut r, false, &panel), "glass appears: blur once");
+    assert!(
+        !frame(&mut r, false, &panel),
+        "same glass, same scene: reuse"
+    );
+    assert!(frame(&mut r, false, &moved), "the glass moved");
+    assert!(frame(&mut r, true, &moved), "the scene changed");
+    assert_eq!(r.blur_runs(), 3);
+
+    // a new display scale (e.g. the window moved to a Retina screen) blurs again
+    r.set_backdrop_scale(&gpu, 2.0);
+    assert!(frame(&mut r, false, &moved), "the blur radius changed");
+    r.set_backdrop_scale(&gpu, 2.0);
+    assert!(!frame(&mut r, false, &moved), "same scale: reuse");
+    assert_eq!(r.blur_runs(), 4);
+
+    // Medium drops the blur chain.
+    let rev_before = r.backdrop_revision();
+    r.set_quality(&gpu, QualitySettings::of(Quality::Medium));
+    assert!(r.backdrop_view().is_none());
+    assert!(r.backdrop_revision() > rev_before);
+    assert!(!frame(&mut r, true, &panel), "Medium quality does not blur");
+    assert_eq!(r.blur_runs(), 4);
+}
+
+/// Review focus 5 (P8.2.2): blur with a window larger than 4096 px or render scale < 1
+/// stays within ADR 0035 and matches the scaled scene dimensions.
+#[test]
+fn blur_chain_respects_texture_cap_and_scale() {
+    let gpu = common::gpu();
+    let max_dim = gpu.device.limits().max_texture_dimension_2d;
+    assert!(max_dim <= MAX_SURFACE_DIMENSION);
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, (5120, 2880), palette);
+    r.set_quality(&gpu, QualitySettings::of(Quality::High));
+    let (rw, rh) = r.render_size();
+    assert!(rw <= max_dim && rh <= max_dim, "render_size {rw}x{rh}");
+    let levels = r.blur_level_sizes().expect("blur enabled at High");
+    for (w, h) in levels {
+        assert!(
+            w >= 1 && h >= 1 && w <= max_dim && h <= max_dim,
+            "level {w}x{h} exceeds {max_dim}"
+        );
+    }
+    assert_eq!(levels[0], ((rw / 2).max(1), (rh / 2).max(1)));
+    assert_eq!(
+        levels[1],
+        ((levels[0].0 / 2).max(1), (levels[0].1 / 2).max(1))
+    );
+
+    // Render scale < 1 with blur on: pyramid follows the scaled scene size.
+    r.resize(&gpu, (800, 600));
+    r.set_quality(
+        &gpu,
+        QualitySettings {
+            scale: 0.75,
+            backdrop_blur: true,
+            ..QualitySettings::of(Quality::High)
+        },
+    );
+    assert_eq!(r.render_size(), (600, 450));
+    assert_eq!(
+        r.blur_level_sizes(),
+        Some([(300, 225), (150, 112), (75, 56)])
+    );
 }

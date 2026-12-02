@@ -14,6 +14,11 @@ pub struct Asset {
 
 include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
 
+/// An embedded file's bytes (uncompressed).
+pub fn raw(path: &str) -> Option<&'static [u8]> {
+    ASSETS.iter().find(|a| a.path == path).map(|a| a.raw)
+}
+
 /// Whether this hub carries the web client.
 pub fn embedded() -> bool {
     ASSETS.iter().any(|a| a.path == "index.html")

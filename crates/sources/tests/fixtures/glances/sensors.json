@@ -1,0 +1,6 @@
+[
+  {"label": "acpitz 1", "unit": "C", "value": 27, "warning": null, "critical": null, "type": "temperature_core", "key": "label"},
+  {"label": "Package id 0", "unit": "C", "value": 61, "warning": 105, "critical": 105, "type": "temperature_core", "key": "label"},
+  {"label": "Core 0", "unit": "C", "value": 58, "warning": 105, "critical": 105, "type": "temperature_core", "key": "label"},
+  {"label": "nvme0", "unit": "C", "value": 39, "warning": 84, "critical": 84, "type": "temperature_core", "key": "label"}
+]

@@ -145,7 +145,8 @@ fn hello_is_answered_with_welcome_before_snapshot() {
                 ServerMsg::Hello { error: None, .. },
                 ServerMsg::Welcome {
                     role: Role::Viewer,
-                    house_rev: 7
+                    house_rev: 7,
+                    device: None,
                 },
                 ServerMsg::HubInfo { .. },
                 ServerMsg::House { rev: 7, .. },
@@ -322,7 +323,8 @@ fn local_lane_is_admin() {
     assert!(
         got.contains(&ServerMsg::Welcome {
             role: Role::Admin,
-            house_rev: 0
+            house_rev: 0,
+            device: None,
         }),
         "{got:?}"
     );
@@ -359,8 +361,10 @@ fn full_queue_resyncs() {
             &got[..],
             [
                 ServerMsg::ConnectionState(ConnectionState::Connected),
-                ServerMsg::Snapshot { entities }
-            ] if entities.len() == 2
+                ServerMsg::Snapshot { entities },
+                // current state like the snapshot (P8.5.1)
+                ServerMsg::Alerts(alerts),
+            ] if entities.len() == 2 && alerts.is_empty()
         ),
         "{got:?}"
     );
@@ -398,7 +402,14 @@ fn version_mismatch_closes() {
     let q = Queue::new(16);
     let s = f.open(Role::Admin, Lane::Remote(Box::new(q.clone())));
     assert_eq!(
-        f.on_client(&mut core, s, ClientMsg::Hello { version: 2 }),
+        // a client from before phase 8 (protocol 1)
+        f.on_client(
+            &mut core,
+            s,
+            ClientMsg::Hello {
+                version: PROTOCOL_VERSION - 1
+            }
+        ),
         None
     );
     let got = q.drain();
@@ -696,6 +707,7 @@ fn theme(name: &str) -> floorlight_protocol::theme::ThemeSpec {
         text: [0.0; 4],
         panel: [0.0; 4],
         warn: [0.0; 4],
+        ..Default::default()
     };
     floorlight_protocol::theme::ThemeSpec {
         mode: floorlight_protocol::theme::ThemeMode::Auto,
@@ -758,4 +770,70 @@ fn house_replaced_reaches_every_session() {
             "{got:?}"
         );
     }
+}
+
+/// P8.3.3: `Welcome` carries the paired device's identity so clients can show their name.
+#[test]
+fn welcome_carries_device() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let q = Queue::new(16);
+    let s = f.open(Role::Controller, Lane::Remote(Box::new(q.clone())));
+    let dev = floorlight_protocol::DeviceInfo {
+        id: floorlight_protocol::DeviceId(7),
+        name: "Wanddisplay Flur".into(),
+        role: Role::Controller,
+        paired_ms: 1_700_000_000_000,
+        last_seen_ms: 1_700_000_123_000,
+    };
+    f.set_device_info(s, dev.clone());
+    f.on_client(&mut core, s, hello());
+    let mut rep = floorlight_core::Replica::new();
+    for m in q.drain() {
+        rep.apply(&m, 0);
+    }
+    assert_eq!(rep.this_device(), Some(&dev));
+    assert_eq!(rep.role(), Some(Role::Controller));
+}
+
+fn quick(ids: &[&str]) -> Vec<floorlight_protocol::EntityRef> {
+    ids.iter()
+        .map(|i| floorlight_protocol::EntityRef::new(floorlight_protocol::SourceId(0), i))
+        .collect()
+}
+
+/// P8.11.2 (ADR 0047): the hub's quick list reaches every role on hello, not only admins.
+#[test]
+fn quick_list_reaches_viewer_and_controller() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    f.set_house(1, "(house)");
+    f.set_quick(quick(&["light.a", "scene.movie"]), &core);
+    for role in [Role::Viewer, Role::Controller] {
+        let q = Queue::new(16);
+        let s = f.open(role, Lane::Remote(Box::new(q.clone())));
+        f.on_client(&mut core, s, hello());
+        let got = q.drain();
+        assert!(
+            got.contains(&ServerMsg::QuickList(quick(&["light.a", "scene.movie"]))),
+            "{role:?}: {got:?}"
+        );
+    }
+}
+
+/// P8.11.2: a changed list goes out to every greeted session again; an empty one too.
+#[test]
+fn quick_list_resent_on_change() {
+    let mut core = connected_core();
+    let mut f = Fanout::new();
+    let (_a, qa) = remote(&mut f, &mut core, Role::Admin, 16);
+    let (_v, qv) = remote(&mut f, &mut core, Role::Viewer, 16);
+    qa.drain();
+    qv.drain();
+    f.set_quick(quick(&["switch.fan"]), &core);
+    for q in [&qa, &qv] {
+        assert_eq!(q.drain(), [ServerMsg::QuickList(quick(&["switch.fan"]))]);
+    }
+    f.set_quick(Vec::new(), &core);
+    assert_eq!(qv.drain(), [ServerMsg::QuickList(Vec::new())]);
 }

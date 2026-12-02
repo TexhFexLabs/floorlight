@@ -58,6 +58,7 @@ struct Shared {
     /// The login flow (P6.2.1).
     auth: Mutex<AuthState>,
     users: Vec<crate::scenario::MockUser>,
+    auth_list: Vec<(String, bool)>,
     access_ttl_s: u64,
 }
 
@@ -243,6 +244,7 @@ impl MockHa {
             history_requests: Mutex::new(Vec::new()),
             auth: Mutex::new(AuthState::default()),
             users: scenario.users,
+            auth_list: scenario.auth_list,
             access_ttl_s: scenario.access_ttl_s,
         });
 
@@ -792,6 +794,23 @@ fn handle(
         }
         "config/device_registry/list" => {
             conn.send_json(json!({"id": id, "type": "result", "success": true, "result": []}));
+        }
+        "config/auth/list" if shared.auth_list.is_empty() => conn.send_json(json!({
+            "id": id, "type": "result", "success": false,
+            "error": {"code": "unauthorized", "message": "Unauthorized"}
+        })),
+        "config/auth/list" => {
+            let list: Vec<Value> = shared
+                .auth_list
+                .iter()
+                .map(|(uid, admin)| {
+                    json!({
+                        "id": uid, "name": uid, "is_owner": false, "system_generated": false,
+                        "group_ids": [if *admin { "system-admin" } else { "system-users" }],
+                    })
+                })
+                .collect();
+            conn.send_json(json!({"id": id, "type": "result", "success": true, "result": list}));
         }
         _ => conn.send_json(json!({
             "id": id, "type": "result", "success": false,

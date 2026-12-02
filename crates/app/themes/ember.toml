@@ -1,0 +1,25 @@
+# Ember (built-in, ADR 0041). Values from docs/design/mockups/theme.js; colours are
+# sRGB hex, floorlight converts them to linear. The first nine keys are the core set;
+# the rest are optional and derived when missing.
+name = "Ember"
+dark = true
+
+[colors]
+background = "#090706"
+wall = "#e3d3c4"
+floor = "#18120e"
+block = "#8f7a68"
+edge = "#ffd7b5"
+accent = "#ff8a3d"
+text = "#f3ece6"
+panel = "#15110e"
+warn = "#ffb547"
+surface = "#0e0b09"
+card = "#1c1713"
+dim = "#a99b90"
+faint = "#6b5f56"
+on_accent = "#1a0c03"
+ok = "#6ad08f"
+alert = "#ff5a4a"
+info = "#8fb8ff"
+glow = "#ffb46b"

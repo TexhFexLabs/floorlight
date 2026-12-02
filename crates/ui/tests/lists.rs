@@ -170,6 +170,9 @@ fn device_combo_falls_back_to_entities() {
         name: id.into(),
         device: None,
         device_id: None,
+        platform: None,
+        category: None,
+        hidden: false,
     };
     let list = vec![
         info("sensor.zima_processor_use"),
@@ -188,6 +191,9 @@ fn info(id: &str, name: &str, device: Option<&str>) -> floorlight_protocol::Enti
         name: name.into(),
         device: device.map(Into::into),
         device_id: device.map(|d| format!("dev-{d}").into()),
+        platform: None,
+        category: None,
+        hidden: false,
     }
 }
 
@@ -234,6 +240,7 @@ fn devices_tab_asks_for_the_entity_list_once() {
         .send(ServerMsg::Welcome {
             role: floorlight_protocol::Role::Admin,
             house_rev: 1,
+            device: None,
         })
         .unwrap();
     shell.wake(5, &mut host);
@@ -332,4 +339,153 @@ fn click_device_with_object_selected_assigns() {
         }
     }
     assert_eq!(action, Some(ListAction::Assign(eref("light.kitchen"))));
+}
+
+// --- P8.6.4: the list page
+
+fn list_page() -> (
+    floorlight_ui::app::shell::Shell,
+    floorlight_core::ServerEnd,
+    FakeHost,
+) {
+    let (mut shell, server, mut host) = shell_with(
+        minimal_house(),
+        (1440, 900),
+        vec![(
+            eref("light.demo"),
+            state("on", &[("friendly_name", "Floor lamp")]),
+        )],
+        "en",
+    );
+    server
+        .send(ServerMsg::Welcome {
+            role: floorlight_protocol::Role::Admin,
+            house_rev: 1,
+            device: None,
+        })
+        .unwrap();
+    shell.wake(5, &mut host);
+    shell.set_page(floorlight_ui::app::page::Page::List, &mut host);
+    settle(&mut shell, &mut host);
+    (shell, server, host)
+}
+
+#[test]
+fn show_in_3d_switches_page_and_opens_panel() {
+    let (mut shell, _s, mut host) = list_page();
+    shell.ui_pass_for_test(40, &mut host);
+    let out = shell.ui_pass_for_test(56, &mut host);
+    // the button on the lamp's row
+    let lamp = text_pos(&out, "Floor lamp").unwrap_or_else(|| panic!("{:?}", texts(&out)));
+    let at = shell
+        .ui
+        .objects
+        .row_rect("lamp1")
+        .map(|r| egui::pos2(r.max.x - 50.0, lamp.y))
+        .expect("the lamp row");
+    click(&mut shell, &mut host, at, 80);
+    shell.ui_pass_for_test(120, &mut host);
+    assert_eq!(shell.ui.page, floorlight_ui::app::page::Page::Scene3d);
+    assert_eq!(
+        shell.ui.panel.as_ref().map(|p| p.object.as_str()),
+        Some("lamp1")
+    );
+}
+
+#[test]
+fn unplaced_tab_lists_unbound() {
+    let (mut shell, server, mut host) = list_page();
+    drain(&server);
+    shell.ui.objects.tab = floorlight_ui::lists::ListTab::Unplaced;
+    shell.ui_pass_for_test(20, &mut host);
+    shell.ui_pass_for_test(24, &mut host);
+    let req = drain(&server)
+        .into_iter()
+        .find_map(|m| match m {
+            floorlight_protocol::ClientMsg::ListEntities { req } => Some(req),
+            _ => None,
+        })
+        .expect("the tab asks for the entity list");
+    server
+        .send(ServerMsg::EntityList {
+            req,
+            source: floorlight_protocol::ListSource::Registry,
+            entities: vec![
+                info("light.demo", "Floor lamp", Some("Hue lamp")),
+                info("switch.fan", "Ceiling fan", None),
+            ],
+        })
+        .unwrap();
+    shell.wake(30, &mut host);
+    shell.ui_pass_for_test(40, &mut host);
+    let out = shell.ui_pass_for_test(56, &mut host);
+    let t = texts(&out);
+    assert!(t.iter().any(|x| x == "Ceiling fan"), "{t:?}");
+    assert!(!t.iter().any(|x| x == "Hue lamp"), "placed: {t:?}");
+}
+
+#[test]
+fn inline_switch_toggles() {
+    let (mut shell, server, mut host) = list_page();
+    shell.ui_pass_for_test(40, &mut host);
+    shell.ui_pass_for_test(56, &mut host);
+    drain(&server);
+    let sw = shell
+        .ui
+        .objects
+        .switch_rect("lamp1")
+        .expect("the lamp's switch");
+    click(&mut shell, &mut host, sw.center(), 80);
+    shell.ui_pass_for_test(120, &mut host);
+    let sent: Vec<String> = drain(&server)
+        .into_iter()
+        .filter_map(|m| match m {
+            floorlight_protocol::ClientMsg::Command {
+                cmd: floorlight_protocol::Command::CallService { service, .. },
+                ..
+            } => Some(service.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, ["turn_off"]);
+    assert_eq!(
+        shell.ui.page,
+        floorlight_ui::app::page::Page::List,
+        "the switch does not leave the page"
+    );
+}
+
+/// Preview 3: "Show in 3D" frames the object's room (the object in the middle), not a
+/// close-up of the object.
+#[test]
+fn show_in_3d_frames_the_room() {
+    let (mut shell, _s, mut host) = shell_with(minimal_house(), (1440, 900), vec![], "en");
+    settle(&mut shell, &mut host);
+    let house = minimal_house();
+    let lamp = floorlight_house::ObjectId("lamp1".into());
+    assert!(shell.state.focus_object(&house, &lamp));
+    for t in 0..60 {
+        shell.ui_pass_for_test(100 + t * 16, &mut host);
+        shell.timer(100 + t * 16, &mut host);
+    }
+    let pose = shell.state.camera.pose();
+    let room = &house.floors[0].rooms[0];
+    let pts: Vec<(f32, f32)> = room
+        .boundary
+        .iter()
+        .map(|n| house.floors[0].nodes[n])
+        .collect();
+    let w = pts.iter().map(|p| p.0).fold(f32::MIN, f32::max)
+        - pts.iter().map(|p| p.0).fold(f32::MAX, f32::min);
+    let d = pts.iter().map(|p| p.1).fold(f32::MIN, f32::max)
+        - pts.iter().map(|p| p.1).fold(f32::MAX, f32::min);
+    assert!(
+        pose.distance >= w.max(d) * 1.5,
+        "room {w}×{d}, distance {}",
+        pose.distance
+    );
+    assert!(
+        (pose.target.x - 4.2).abs() < 0.2 && (pose.target.y - 3.2).abs() < 0.2,
+        "{pose:?}"
+    );
 }

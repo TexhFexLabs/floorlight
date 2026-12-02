@@ -86,6 +86,51 @@ pub enum Input<'a> {
         end_unix_s: i64,
         now_ms: u64,
     },
+    /// The HA user list (`config/auth/list`, P8.13.1): who is an administrator, for the
+    /// add-on's ingress roles (ADR 0048). One request at a time.
+    AuthList {
+        now_ms: u64,
+    },
+}
+
+/// One HA user of `config/auth/list`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HaUser {
+    pub id: Box<str>,
+    /// The owner or a member of `system-admin`.
+    pub admin: bool,
+}
+
+/// The users without system users, or the HA error code.
+pub type AuthListResult = Result<Vec<HaUser>, Box<str>>;
+
+/// The users of a `config/auth/list` result; system-generated users are left out.
+fn auth_users(result: &serde_json::Value) -> Vec<HaUser> {
+    result
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|u| {
+            !u.get("system_generated")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+        })
+        .filter_map(|u| {
+            let id = u.get("id")?.as_str()?;
+            let owner = u
+                .get("is_owner")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let group = u
+                .get("group_ids")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|g| g.iter().any(|g| g.as_str() == Some("system-admin")));
+            Some(HaUser {
+                id: id.into(),
+                admin: owner || group,
+            })
+        })
+        .collect()
 }
 
 /// A history answer: per entity its numeric points `(unix s, value)`, or the HA error.
@@ -149,6 +194,10 @@ pub struct Outputs {
     pub events: Vec<floorlight_protocol::HaEvent>,
     /// The answer to `Input::History` (P4.4.2).
     pub history: Option<(u32, HistoryResult)>,
+    /// Home Assistant version reported by `auth_ok` (P8.3.3).
+    pub ha_version: Option<Box<str>>,
+    /// The answer to `Input::AuthList` (P8.13.1).
+    pub auth_list: Option<AuthListResult>,
 }
 
 impl Outputs {
@@ -159,11 +208,13 @@ impl Outputs {
         self.results.clear();
         self.events.clear();
         self.history = None;
+        self.ha_version = None;
         self.state = None;
         self.open_socket_at_ms = None;
         self.close_socket = false;
         self.core_config = None;
         self.entity_list = None;
+        self.auth_list = None;
     }
 }
 
@@ -225,6 +276,9 @@ fn registry_infos(
                         name: name.into(),
                         device: device.map(Into::into),
                         device_id: device_id.map(Into::into),
+                        platform: str_of(e, "platform").map(Into::into),
+                        category: str_of(e, "entity_category").map(Into::into),
+                        hidden: e.get("hidden_by").is_some_and(|h| !h.is_null()),
                     })
                 })
                 .collect()
@@ -244,9 +298,13 @@ pub struct HaClient {
     in_flight: Vec<(u32, CommandId)>,
     registry: Option<RegistryReq>,
     history: Option<HistoryReq>,
+    /// The HA id of the pending `config/auth/list`.
+    auth_list: Option<u32>,
     last_ping_ms: u64,
     missed_pongs: u32,
     opened_ms: u64,
+    /// Version reported by the latest `auth_ok` (P8.3.3).
+    ha_version: Option<Box<str>>,
 }
 
 impl HaClient {
@@ -262,10 +320,17 @@ impl HaClient {
             in_flight: Vec::new(),
             registry: None,
             history: None,
+            auth_list: None,
             last_ping_ms: 0,
             missed_pongs: 0,
             opened_ms: 0,
+            ha_version: None,
         }
+    }
+
+    /// Home Assistant version reported by `auth_ok`, if any (P8.3.3).
+    pub fn ha_version(&self) -> Option<&str> {
+        self.ha_version.as_deref()
     }
 
     /// Requests the first socket.
@@ -311,6 +376,15 @@ impl HaClient {
                 end_unix_s,
                 now_ms,
             } => self.on_history(req, entities, start_unix_s, end_unix_s, now_ms, out),
+            Input::AuthList { now_ms: _ } => {
+                if self.phase != Phase::Connected {
+                    out.auth_list = Some(Err("not_connected".into()));
+                } else {
+                    let id = self.alloc_id();
+                    out.send.push(wire::auth_list(id));
+                    self.auth_list = Some(id);
+                }
+            }
         }
     }
 
@@ -321,7 +395,7 @@ impl HaClient {
                     out.send.push(wire::auth(self.cfg.token.expose()));
                 }
             }
-            Incoming::AuthOk { .. } => {
+            Incoming::AuthOk { ha_version } => {
                 self.phase = Phase::Connected;
                 self.backoff.reset();
                 self.attempt = 0;
@@ -329,6 +403,10 @@ impl HaClient {
                 self.awaiting_snapshot = true;
                 self.last_ping_ms = now_ms;
                 self.missed_pongs = 0;
+                if !ha_version.is_empty() {
+                    self.ha_version = Some(ha_version.clone());
+                    out.ha_version = Some(ha_version);
+                }
                 out.send.push(wire::subscribe_entities(SUBSCRIBE_ID));
                 out.send.push(wire::get_config(GET_CONFIG_ID));
                 for (i, t) in SUBSCRIBED_EVENTS.iter().enumerate() {
@@ -378,7 +456,16 @@ impl HaClient {
                 result,
                 error,
             } => {
-                if let Some(h) = self.history.as_ref().filter(|h| h.ha_id == id) {
+                if self.auth_list == Some(id) {
+                    self.auth_list = None;
+                    out.auth_list = Some(if success {
+                        Ok(auth_users(
+                            result.as_ref().unwrap_or(&serde_json::Value::Null),
+                        ))
+                    } else {
+                        Err(error.map_or_else(|| "unknown".into(), |e| e.code))
+                    });
+                } else if let Some(h) = self.history.as_ref().filter(|h| h.ha_id == id) {
                     let r = if success {
                         Ok(history_rows(
                             result.as_ref().unwrap_or(&serde_json::Value::Null),
@@ -445,6 +532,9 @@ impl HaClient {
     fn on_closed(&mut self, now_ms: u64, out: &mut Outputs) {
         if let Some(h) = self.history.take() {
             out.history = Some((h.req, Err("disconnected".into())));
+        }
+        if self.auth_list.take().is_some() {
+            out.auth_list = Some(Err("disconnected".into()));
         }
         for (_, cmd) in self.in_flight.drain(..) {
             out.results.push((
@@ -879,6 +969,58 @@ mod tests {
         assert!(sent(&out)[0]["id"].as_u64().unwrap() > ha_id);
     }
 
+    /// P8.13.1 (ADR 0048): the HA user list for the ingress roles; admins are the owner
+    /// and members of `system-admin`, system users are left out.
+    #[test]
+    fn auth_list_maps_admins() {
+        let mut c = connected(0);
+        let out = input(&mut c, Input::AuthList { now_ms: 5 });
+        let msg = &sent(&out)[0];
+        assert_eq!(msg["type"], "config/auth/list");
+        let id = msg["id"].as_u64().unwrap();
+        let out = text(
+            &mut c,
+            json!({"id":id,"type":"result","success":true,"result":[
+                {"id":"a1","name":"Felix","is_owner":true,"system_generated":false,"group_ids":["system-admin"]},
+                {"id":"u2","name":"Kid","is_owner":false,"system_generated":false,"group_ids":["system-users"]},
+                {"id":"a3","name":"Other admin","is_owner":false,"system_generated":false,"group_ids":["system-admin"]},
+                {"id":"s4","name":"Supervisor","is_owner":false,"system_generated":true,"group_ids":["system-admin"]}
+            ]}),
+            6,
+        );
+        let users = out.auth_list.clone().unwrap().unwrap();
+        assert_eq!(
+            users,
+            vec![
+                HaUser {
+                    id: "a1".into(),
+                    admin: true
+                },
+                HaUser {
+                    id: "u2".into(),
+                    admin: false
+                },
+                HaUser {
+                    id: "a3".into(),
+                    admin: true
+                },
+            ]
+        );
+        // refused (the token may not read the list): the error code
+        let out = input(&mut c, Input::AuthList { now_ms: 7 });
+        let id = sent(&out)[0]["id"].as_u64().unwrap();
+        let out = text(
+            &mut c,
+            json!({"id":id,"type":"result","success":false,"error":{"code":"unauthorized","message":"no"}}),
+            8,
+        );
+        assert_eq!(out.auth_list, Some(Err("unauthorized".into())));
+        // not connected: answered at once
+        let mut down = client();
+        let out = input(&mut down, Input::AuthList { now_ms: 0 });
+        assert_eq!(out.auth_list, Some(Err("not_connected".into())));
+    }
+
     #[test]
     fn command_error_result() {
         let mut c = connected(0);
@@ -939,8 +1081,9 @@ mod tests {
         let out = text(
             &mut c,
             json!({"id":ents,"type":"result","success":true,"result":[
-                {"entity_id":"light.a","name":null,"original_name":"Ceiling","device_id":"dev1"},
-                {"entity_id":"switch.b","name":"Coffee","original_name":"Plug","device_id":null}
+                {"entity_id":"light.a","name":null,"original_name":"Ceiling","device_id":"dev1","platform":"hue"},
+                {"entity_id":"switch.b","name":"Coffee","original_name":"Plug","device_id":null,
+                 "platform":"sonos","entity_category":"config","hidden_by":"user"}
             ]}),
             30,
         );
@@ -954,6 +1097,13 @@ mod tests {
         assert_eq!(list[0].device.as_deref(), Some("Living hue"));
         assert_eq!(&*list[1].name, "Coffee");
         assert_eq!(list[1].device, None);
+        // P8.G.4/P8.G.5: the integration, the category and hidden entities
+        assert_eq!(list[0].platform.as_deref(), Some("hue"));
+        assert_eq!(list[0].category, None);
+        assert!(!list[0].hidden);
+        assert_eq!(list[1].platform.as_deref(), Some("sonos"));
+        assert_eq!(list[1].category.as_deref(), Some("config"));
+        assert!(list[1].hidden);
     }
 
     /// P4.3.2: the HydroNode events are subscribed on every new session and decoded.

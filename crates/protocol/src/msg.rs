@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::entity::{Attributes, EntityDiff, EntityRef, EntityState};
 
 /// Bumped on every incompatible change to [`ServerMsg`] or [`ClientMsg`].
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 2;
 
 /// The largest file a client uploads in one message (`ClientMsg::ImportBundle`): the
 /// hub's 16 MiB message limit minus room for the frame itself (phase 6 review I1).
@@ -109,7 +109,7 @@ pub struct HubSettings {
     pub ha_url: Option<Box<str>>,
     /// The theme mode: `"auto"` (default), `"dark"` or `"light"` (P5.3.1).
     pub theme: Option<Box<str>>,
-    /// The dark and the light theme by name (`None`: Blueprint dark / light).
+    /// The dark and the light theme by name (`None`: Obsidian / Papier).
     #[serde(default)]
     pub theme_dark: Option<Box<str>>,
     #[serde(default)]
@@ -130,6 +130,46 @@ pub struct HubSettings {
     /// Read-only: the file stems of every house in the houses folder, sorted.
     #[serde(default)]
     pub houses: Vec<Box<str>>,
+    /// The alert thresholds (`hub.toml` `[alerts]`, P8.5.1/P8.6.3, ADR 0043).
+    #[serde(default)]
+    pub alerts: AlertThresholds,
+    /// The quick access default list (`hub.toml` `[quick]`, P8.11.2, ADR 0047).
+    #[serde(default)]
+    pub quick: Vec<EntityRef>,
+    /// The hub runs as the Home Assistant add-on and reaches HA through the Supervisor:
+    /// no URL, token or sign-in to show (P8.G.3). Read-only for clients.
+    #[serde(default)]
+    pub addon: bool,
+}
+
+/// When the core's alert rules fire (ADR 0043), editable by admins in Settings → Hub.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertThresholds {
+    /// Minutes a door, window or garage may stay open.
+    pub open_min: u32,
+    /// Minutes a bound entity may stay unavailable.
+    pub unavailable_min: u32,
+    /// Battery percentage below which a battery alerts.
+    pub battery_pct: u32,
+}
+
+impl Default for AlertThresholds {
+    fn default() -> Self {
+        Self {
+            open_min: 10,
+            unavailable_min: 2,
+            battery_pct: 15,
+        }
+    }
+}
+
+impl AlertThresholds {
+    /// Within the ranges Settings offers (1–1440 min, 1–100 %).
+    pub fn is_valid(&self) -> bool {
+        (1..=1440).contains(&self.open_min)
+            && (1..=1440).contains(&self.unavailable_min)
+            && (1..=100).contains(&self.battery_pct)
+    }
 }
 
 /// A paired device on the hub.
@@ -272,6 +312,8 @@ pub enum ServerMsg {
     Welcome {
         role: Role,
         house_rev: u64,
+        /// The connecting client's own paired device info on remote hub sessions (P8.3.3).
+        device: Option<DeviceInfo>,
     },
     /// The current house document (RON), after `Welcome`, on `GetHouse` and on every new
     /// revision saved by another session.
@@ -371,6 +413,91 @@ pub enum ServerMsg {
     /// A house switch (`ClientMsg::SelectHouse`) was refused (P7.6.3), to the asking
     /// session; the served house is unchanged.
     HouseRefused(Notice),
+    /// Home Assistant version and entity count from the core host (P8.3.3).
+    HaInfo {
+        version: Box<str>,
+        entity_count: u32,
+    },
+    /// The current alerts (P8.5.1, ADR 0043), the whole list, sent only when it changed
+    /// (and in the greeting while it is not empty). Most severe first.
+    Alerts(Vec<Alert>),
+    /// The hub's quick access list (P8.11.2, ADR 0047), to every role: after the welcome
+    /// while it is not empty, and whenever an admin changes it.
+    QuickList(Vec<EntityRef>),
+    /// The answer to [`ClientMsg::GetDeviceControls`] (P8.G.5): the sound and setup
+    /// entities of `of`'s HA device, sorted by name; empty when there are none or the
+    /// registry is not available.
+    DeviceControls {
+        of: EntityRef,
+        controls: Vec<EntityRef>,
+    },
+}
+
+/// The domains a quick access chip may show (ADR 0047): toggles, runs and modes.
+pub const QUICK_DOMAINS: [&str; 9] = [
+    "switch",
+    "light",
+    "input_boolean",
+    "fan",
+    "scene",
+    "script",
+    "button",
+    "select",
+    "input_select",
+];
+
+/// At most this many quick access entries.
+pub const QUICK_MAX: usize = 10;
+
+/// Checks a quick access list: allowed domains only, at most [`QUICK_MAX`] entries.
+pub fn check_quick(list: &[EntityRef]) -> Result<(), &'static str> {
+    if list.len() > QUICK_MAX {
+        return Err("quick access takes at most 10 entries");
+    }
+    if list.iter().any(|e| !QUICK_DOMAINS.contains(&e.domain())) {
+        return Err("quick access takes toggles, scenes, scripts, buttons and selects only");
+    }
+    Ok(())
+}
+
+/// How serious an alert is (ADR 0043).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum AlertSeverity {
+    Notice,
+    Warning,
+    Critical,
+}
+
+/// Which rule raised an alert (ADR 0043).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AlertRule {
+    /// A door, window or garage has been open longer than the threshold.
+    Open,
+    /// A dashboard tile crossed its warn or crit value.
+    Threshold,
+    /// A bound entity has been unavailable longer than the threshold.
+    Unavailable,
+    /// A bound battery is below the threshold.
+    Battery,
+}
+
+/// One alert computed by the core host (P8.5.1, ADR 0043).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Alert {
+    /// Stable while the condition lasts; a new episode (re-opened door, higher severity)
+    /// gets a new key, so a hidden alert comes back.
+    pub key: Box<str>,
+    pub severity: AlertSeverity,
+    pub rule: AlertRule,
+    pub entity: EntityRef,
+    /// The house object the entity belongs to, if any (a click flies there).
+    pub object: Option<Box<str>>,
+    /// The dashboard server of a threshold alert (a click opens its page).
+    pub server: Option<Box<str>>,
+    /// When the condition began, Unix milliseconds.
+    pub since_ms: u64,
+    /// The value behind a threshold or battery alert.
+    pub value: Option<f32>,
 }
 
 /// Where the sun stands (P5.2.1): azimuth clockwise from geographic north, elevation above
@@ -402,6 +529,16 @@ pub struct EntityInfo {
     /// The HA device id (registry only; `None` on the state-list fallback). A station
     /// widget binds every entity of one device (P4.3.1).
     pub device_id: Option<Box<str>>,
+    /// The integration (`sonos`, `alexa_devices`, …; registry only). The picker shows
+    /// it, so a voice-assistant twin is not taken for the player (P8.G.4).
+    #[serde(default)]
+    pub platform: Option<Box<str>>,
+    /// HA's `entity_category` (`config`, `diagnostic`; registry only, P8.G.5).
+    #[serde(default)]
+    pub category: Option<Box<str>>,
+    /// Hidden in HA (`hidden_by`; registry only, P8.G.5).
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 /// Client → core/hub. `Hello` is frozen like [`ServerMsg::Hello`].
@@ -497,6 +634,11 @@ pub enum ClientMsg {
     /// session gets the new house as a new revision; `hub.toml` remembers it.
     SelectHouse {
         stem: Box<str>,
+    },
+    /// The `config` `number`/`switch`/`select` entities of `of`'s HA device (a player's
+    /// sound settings, P8.G.5). Every role may ask; changing them is a `Command`.
+    GetDeviceControls {
+        of: EntityRef,
     },
 }
 
@@ -616,6 +758,7 @@ mod tests {
             text: [0.9; 4],
             panel: [0.0; 4],
             warn: [1.0; 4],
+            ..Default::default()
         }
     }
 
@@ -686,6 +829,7 @@ mod tests {
             ServerMsg::Welcome {
                 role: Role::Controller,
                 house_rev: 3,
+                device: None,
             },
             ServerMsg::House {
                 rev: 2,
@@ -712,6 +856,8 @@ mod tests {
                 },
             },
             ServerMsg::HubSettings(HubSettings {
+                addon: false,
+                quick: Vec::new(),
                 ha_url: Some("ws://ha:8123/api/websocket".into()),
                 theme: None,
                 theme_dark: None,
@@ -722,6 +868,7 @@ mod tests {
                 credentials_allowed: false,
                 house: Some("home".into()),
                 houses: vec!["flat".into(), "home".into()],
+                alerts: Default::default(),
             }),
             ServerMsg::HouseRefused(Notice::new("house-unknown").arg("name", "attic")),
             ServerMsg::CredentialsResult {
@@ -760,6 +907,8 @@ mod tests {
             ClientMsg::GetHouse,
             ClientMsg::GetHubSettings,
             ClientMsg::SetHubSettings(HubSettings {
+                addon: false,
+                quick: Vec::new(),
                 ha_url: None,
                 theme: Some("dark".into()),
                 theme_dark: Some("Night".into()),
@@ -770,6 +919,7 @@ mod tests {
                 credentials_allowed: true,
                 house: None,
                 houses: vec![],
+                alerts: Default::default(),
             }),
             ClientMsg::SelectHouse {
                 stem: "flat".into(),
@@ -848,7 +998,72 @@ mod tests {
     }
 
     #[test]
-    fn version_is_one() {
-        assert_eq!(PROTOCOL_VERSION, 1);
+    /// 2 since phase 8 (owner, 2026-12-02): the redesign changed `Welcome`, `HaInfo`,
+    /// the hub settings and more; a 1.0.0-rc client and hub must refuse each other.
+    fn version_is_two() {
+        assert_eq!(PROTOCOL_VERSION, 2);
+    }
+
+    /// P8.3.3: `HaInfo` and `Welcome` with `device` round-trip through postcard.
+    #[test]
+    fn postcard_roundtrip_new_messages() {
+        let msgs = [
+            ServerMsg::Welcome {
+                role: Role::Admin,
+                house_rev: 7,
+                device: Some(DeviceInfo {
+                    id: DeviceId(4),
+                    name: "Wanddisplay Flur".into(),
+                    role: Role::Admin,
+                    paired_ms: 1_700_000_000_000,
+                    last_seen_ms: 1_700_000_500_000,
+                }),
+            },
+            ServerMsg::HaInfo {
+                version: "2026.11.0".into(),
+                entity_count: 214,
+            },
+            ServerMsg::Alerts(vec![Alert {
+                key: "open:binary_sensor.door:1700000000000".into(),
+                severity: AlertSeverity::Notice,
+                rule: AlertRule::Open,
+                entity: EntityRef::new(crate::SourceId(0), "binary_sensor.door"),
+                object: Some("door".into()),
+                server: None,
+                since_ms: 1_700_000_000_000,
+                value: None,
+            }]),
+        ];
+        for msg in msgs {
+            let bytes = encode(&msg);
+            assert_eq!(decode::<ServerMsg>(&bytes).unwrap(), msg);
+        }
+    }
+
+    fn quick_refs(ids: &[&str]) -> Vec<EntityRef> {
+        ids.iter()
+            .map(|i| EntityRef::new(crate::SourceId(0), i))
+            .collect()
+    }
+
+    /// P8.11.2 (ADR 0047): toggles, runs and modes only.
+    #[test]
+    fn quick_rejects_unsupported_domain() {
+        assert!(check_quick(&quick_refs(&["light.a", "scene.b", "input_select.mode"])).is_ok());
+        assert!(check_quick(&quick_refs(&["sensor.t"])).is_err());
+        assert!(check_quick(&quick_refs(&["media_player.tv"])).is_err());
+    }
+
+    #[test]
+    fn quick_max_10() {
+        let ten: Vec<String> = (0..10).map(|i| format!("switch.s{i}")).collect();
+        let ten: Vec<&str> = ten.iter().map(String::as_str).collect();
+        assert!(check_quick(&quick_refs(&ten)).is_ok());
+        let mut eleven = ten.clone();
+        eleven.push("switch.extra");
+        assert!(check_quick(&quick_refs(&eleven)).is_err());
+        // the list reaches the wire and back
+        let msg = ServerMsg::QuickList(quick_refs(&ten));
+        assert_eq!(decode::<ServerMsg>(&encode(&msg)).unwrap(), msg);
     }
 }

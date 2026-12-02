@@ -12,8 +12,9 @@ use std::process::Command;
 const BUNDLE_ID: &str = "io.github.texhfexlabs.floorlight";
 const VERSION_SLOT: &str = "@VERSION@";
 
-/// The template with every `@VERSION@` replaced; fails if the template has none or
-/// another bundle id (macOS keys settings and the keychain to it).
+/// The template with every `@VERSION@` replaced by the numeric core of `version` (Apple
+/// wants period-separated integers, so `1.0.0-rc.1` becomes `1.0.0`); fails if the
+/// template has none or another bundle id (macOS keys settings and the keychain to it).
 pub fn info_plist(template: &str, version: &str) -> Result<String, String> {
     if !template.contains(VERSION_SLOT) {
         return Err(format!("Info.plist template has no {VERSION_SLOT}"));
@@ -23,7 +24,8 @@ pub fn info_plist(template: &str, version: &str) -> Result<String, String> {
             "Info.plist template lacks the bundle id {BUNDLE_ID}"
         ));
     }
-    Ok(template.replace(VERSION_SLOT, version))
+    let core = version.split(['-', '+']).next().unwrap_or(version);
+    Ok(template.replace(VERSION_SLOT, core))
 }
 
 /// Builds `out_dir/floorlight.app` from the binary; replaces an older bundle.
@@ -133,6 +135,14 @@ mod tests {
         assert!(!plist.contains(VERSION_SLOT));
         assert!(info_plist("<plist/>", "1.0.0").is_err());
         assert!(info_plist("<string>@VERSION@</string>", "1.0.0").is_err());
+    }
+
+    #[test]
+    fn prerelease_keeps_the_bundle_version_numeric() {
+        // Apple wants period-separated integers there (P8.R.3: `1.0.0-rc.1`)
+        let plist = info_plist(&template(), "1.0.0-rc.1").unwrap();
+        assert_eq!(value(&plist, "CFBundleShortVersionString"), Some("1.0.0"));
+        assert_eq!(value(&plist, "CFBundleVersion"), Some("1.0.0"));
     }
 
     #[test]

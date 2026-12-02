@@ -1,0 +1,26 @@
+# Terminal (built-in, ADR 0041). Values from docs/design/mockups/theme.js; colours are
+# sRGB hex, floorlight converts them to linear. The first nine keys are the core set;
+# the rest are optional and derived when missing.
+name = "Terminal"
+dark = true
+font = "mono"
+
+[colors]
+background = "#030504"
+wall = "#bfe8cf"
+floor = "#0b130e"
+block = "#5f7d6a"
+edge = "#9ff0c0"
+accent = "#34d27b"
+text = "#e3f2e7"
+panel = "#0a0f0c"
+warn = "#e8b339"
+surface = "#060907"
+card = "#0f1611"
+dim = "#8fa898"
+faint = "#566b5d"
+on_accent = "#03140a"
+ok = "#34d27b"
+alert = "#ff5d5d"
+info = "#6fc3ff"
+glow = "#d8ffb0"

@@ -1,7 +1,9 @@
 //! The house editor (P2.2): plan view, selection, undoable edits.
 
+pub mod chrome;
 pub mod elevation;
 pub mod floors;
+pub mod form;
 pub use floors::{RoofChoice, roof_of_choice, top_floor};
 mod triggers;
 pub use triggers::trigger_candidates;
@@ -39,6 +41,19 @@ pub enum EditorView {
     Plan,
     /// The live 3D view of the edited house.
     Preview3d,
+}
+
+/// The placement ghost (P8.12.1, D37).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ghost {
+    /// The object tool's footprint: centre, width × depth, yaw in degrees.
+    Object { at: Vec2, size: Vec2, yaw: f32 },
+    /// The door or window tool's opening: its wall, offset and width.
+    Opening {
+        wall: floorlight_house::WallId,
+        offset: f32,
+        width: f32,
+    },
 }
 
 /// Editor state; the house itself belongs to the app.
@@ -100,6 +115,8 @@ pub struct Editor {
     /// The house has edits that are not saved yet.
     pub dirty: bool,
     pub scope: EditorScope,
+    /// The plan still has to be fitted into the free stage (the first frame knows it).
+    pub needs_fit: bool,
 }
 
 /// The name prompt for a detected room.
@@ -163,7 +180,21 @@ impl Editor {
             picker: None,
             dirty: false,
             scope: EditorScope::Full,
+            needs_fit: true,
         }
+    }
+
+    /// Fits the edited floor into `stage` (logical px) of a `viewport`-sized screen: the
+    /// floor's middle lands in the stage's middle.
+    pub fn fit_to_stage(&mut self, house: &House, stage: egui::Rect, viewport: Vec2) {
+        self.needs_fit = false;
+        let Some(b) = floor_bounds(house, self.floor) else {
+            return;
+        };
+        let size = Vec2::new(stage.width(), stage.height()).max(Vec2::splat(100.0));
+        self.plan.fit(b, size);
+        let mid = Vec2::new(stage.center().x, stage.center().y) - viewport / 2.0;
+        self.plan.center -= Vec2::new(mid.x, -mid.y) * self.plan.m_per_px;
     }
 
     /// Snapping options for the current zoom.
@@ -197,13 +228,15 @@ impl Editor {
         self.selection = hit_test(f, p, PICK_PX * self.plan.m_per_px);
     }
 
-    /// A tap with the door or window tool: an opening on the wall under the pointer.
-    pub fn place_opening(
-        &mut self,
+    /// The opening the door or window tool would place at `px`: the wall under the
+    /// pointer and the new opening on it. `Err(())` off every wall. The click and the
+    /// ghost both use it (P8.12.1, D37).
+    fn opening_at(
+        &self,
         house: &House,
         px: Vec2,
         viewport: Vec2,
-    ) -> Option<EditCommand> {
+    ) -> Option<Result<(floorlight_house::WallId, floorlight_house::Opening), ()>> {
         use floorlight_house::OpeningKind;
         use floorlight_house::edit::{new_opening, opening_offset_at};
         let kind = match self.tool {
@@ -215,18 +248,88 @@ impl Editor {
         let p = self.plan.screen_to_floor(px, viewport);
         let wall = match hit_test(f, p, PICK_PX * self.plan.m_per_px) {
             Some(Hit::Wall(w) | Hit::Opening(w, _)) => w,
-            _ => {
-                self.message = Some("opening-needs-wall".into());
-                return None;
-            }
+            _ => return Some(Err(())),
         };
         let mut opening = new_opening(f, kind, 0.0);
         opening.offset = opening_offset_at(f, &wall, p, opening.width)?;
-        Some(EditCommand::AddOpening {
-            floor: f.id.clone(),
-            wall,
-            opening,
-        })
+        Some(Ok((wall, opening)))
+    }
+
+    /// A tap with the door or window tool: an opening on the wall under the pointer.
+    pub fn place_opening(
+        &mut self,
+        house: &House,
+        px: Vec2,
+        viewport: Vec2,
+    ) -> Option<EditCommand> {
+        let floor = house.floors.get(self.floor)?.id.clone();
+        match self.opening_at(house, px, viewport)? {
+            Ok((wall, opening)) => Some(EditCommand::AddOpening {
+                floor,
+                wall,
+                opening,
+            }),
+            Err(()) => {
+                self.message = Some("opening-needs-wall".into());
+                None
+            }
+        }
+    }
+
+    /// Where the object tool would place at `px`: the floor point, grid-snapped when snap
+    /// is on, at 1 cm (the click and the ghost both use it).
+    pub(crate) fn object_point(&self, px: Vec2, viewport: Vec2) -> Vec2 {
+        let mut p = self.plan.screen_to_floor(px, viewport);
+        if self.snap_enabled && self.grid_m > 0.0 {
+            p = (p / self.grid_m).round() * self.grid_m;
+        }
+        Vec2::new(gizmo::round_cm(p.x), gizmo::round_cm(p.y))
+    }
+
+    /// The placement ghost under the pointer (P8.12.1, D37): the object tool's footprint
+    /// or the door / window tool's opening on the nearest wall, exactly where a click
+    /// would place it. `None` without a placement tool or a pointer.
+    pub fn ghost(&self, house: &House, viewport: Vec2) -> Option<Ghost> {
+        let px = self.hover?;
+        match self.tool {
+            tools::Tool::Object => {
+                house.floors.get(self.floor)?;
+                let o = floorlight_house::edit::new_object(
+                    house,
+                    self.floor,
+                    self.object_kind.clone(),
+                    (0.0, 0.0),
+                );
+                Some(Ghost::Object {
+                    at: self.object_point(px, viewport),
+                    size: Vec2::new(o.size.0, o.size.1),
+                    yaw: o.yaw,
+                })
+            }
+            tools::Tool::Door | tools::Tool::Window => {
+                let (wall, o) = self.opening_at(house, px, viewport)?.ok()?;
+                Some(Ghost::Opening {
+                    wall,
+                    offset: o.offset,
+                    width: o.width,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Esc or a right click with a placement tool: the ghost goes, the select tool comes
+    /// back. Returns whether a placement tool was active.
+    pub fn drop_placement(&mut self) -> bool {
+        if matches!(
+            self.tool,
+            tools::Tool::Object | tools::Tool::Door | tools::Tool::Window
+        ) {
+            self.tool = tools::Tool::Select;
+            true
+        } else {
+            false
+        }
     }
 
     /// A drag in the plan with the select tool: starts or continues moving the selected
@@ -287,9 +390,9 @@ impl Editor {
         })
     }
 
-    /// The properties form of the selected opening; changes queue a `SetOpening` when a
-    /// field is released.
-    pub fn show_opening_form(&mut self, ctx: &egui::Context, i18n: &crate::I18n, house: &House) {
+    /// The properties form of the selected opening (in the inspector); changes queue a
+    /// `SetOpening` when a field is released.
+    pub fn show_opening_form(&mut self, ui: &mut egui::Ui, i18n: &crate::I18n, house: &House) {
         use floorlight_house::edit::OpeningPatch;
         use floorlight_house::{Entity, Hinge, Swing};
         let Some(Hit::Opening(w, o)) = &self.selection else {
@@ -319,78 +422,82 @@ impl Editor {
         let floor = f.id.clone();
         let (wall, form) = self.opening_form.as_mut().expect("set above");
         let mut commit = false;
-        let mut delete = false;
         let mut choose_contact = false;
         let mut contact = form
             .contact
             .as_ref()
             .map(|e| e.0.to_string())
             .unwrap_or_default();
-        egui::Window::new(i18n.t("editor-opening-title"))
-            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 48.0))
-            .resizable(false)
-            .collapsible(false)
-            .show(ctx, |ui| {
-                let field = |ui: &mut egui::Ui, label: &str, v: &mut f32| {
-                    ui.label(label);
-                    let r = ui.add(
-                        egui::DragValue::new(v)
-                            .speed(0.01)
-                            .range(0.0..=10.0)
-                            .fixed_decimals(2)
-                            .suffix(" m"),
-                    );
-                    ui.end_row();
-                    r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged())
-                };
-                egui::Grid::new("opening-form")
-                    .num_columns(2)
-                    .show(ui, |ui| {
-                        commit |= field(ui, &i18n.t("editor-offset"), &mut form.offset);
-                        commit |= field(ui, &i18n.t("editor-width"), &mut form.width);
-                        commit |= field(ui, &i18n.t("editor-height"), &mut form.height);
-                        commit |= field(ui, &i18n.t("editor-sill"), &mut form.sill);
-                        ui.label(i18n.t("editor-hinge"));
-                        ui.horizontal(|ui| {
-                            commit |= ui
-                                .radio_value(&mut form.hinge, Hinge::Left, i18n.t("editor-left"))
-                                .clicked();
-                            commit |= ui
-                                .radio_value(&mut form.hinge, Hinge::Right, i18n.t("editor-right"))
-                                .clicked();
-                        });
-                        ui.end_row();
-                        ui.label(i18n.t("editor-swing"));
-                        ui.horizontal(|ui| {
-                            commit |= ui
-                                .radio_value(
-                                    &mut form.swing,
-                                    Swing::Inward,
-                                    i18n.t("editor-inward"),
-                                )
-                                .clicked();
-                            commit |= ui
-                                .radio_value(
-                                    &mut form.swing,
-                                    Swing::Outward,
-                                    i18n.t("editor-outward"),
-                                )
-                                .clicked();
-                        });
-                        ui.end_row();
-                        ui.label(i18n.t("editor-contact"));
-                        ui.horizontal(|ui| {
-                            let r = ui.add(
-                                egui::TextEdit::singleline(&mut contact)
-                                    .hint_text("binary_sensor.…"), // i18n-ok: an example value
-                            );
-                            commit |= r.lost_focus();
-                            choose_contact = ui.button(i18n.t("picker-choose")).clicked();
-                        });
-                        ui.end_row();
-                    });
-                delete = ui.button(i18n.t("editor-delete")).clicked();
-            });
+        let t = crate::ds::tokens(ui.ctx());
+        ui.label(crate::ds::text::eyebrow(
+            &i18n.t("editor-opening-title"),
+            &t,
+        ));
+        commit |= form::number(
+            ui,
+            &t,
+            &i18n.t("editor-offset"),
+            &mut form.offset,
+            " m",
+            0.01,
+        );
+        commit |= form::number(ui, &t, &i18n.t("editor-width"), &mut form.width, " m", 0.01);
+        commit |= form::number(
+            ui,
+            &t,
+            &i18n.t("editor-height"),
+            &mut form.height,
+            " m",
+            0.01,
+        );
+        commit |= form::number(ui, &t, &i18n.t("editor-sill"), &mut form.sill, " m", 0.01);
+        for v in [
+            &mut form.offset,
+            &mut form.width,
+            &mut form.height,
+            &mut form.sill,
+        ] {
+            *v = v.clamp(0.0, 10.0);
+        }
+        let (left, right) = (i18n.t("editor-left"), i18n.t("editor-right"));
+        commit |= form::choice(
+            ui,
+            &t,
+            &i18n.t("editor-hinge"),
+            "opening-hinge",
+            &mut form.hinge,
+            &[(Hinge::Left, left.as_ref()), (Hinge::Right, right.as_ref())],
+        );
+        let (inward, outward) = (i18n.t("editor-inward"), i18n.t("editor-outward"));
+        commit |= form::choice(
+            ui,
+            &t,
+            &i18n.t("editor-swing"),
+            "opening-swing",
+            &mut form.swing,
+            &[
+                (Swing::Inward, inward.as_ref()),
+                (Swing::Outward, outward.as_ref()),
+            ],
+        );
+        ui.add_space(t.space[1]);
+        form::row(ui, &t, &i18n.t("editor-contact"), |ui| {
+            choose_contact = crate::ds::widgets::Button::new(&i18n.t("picker-choose"))
+                .size(crate::ds::widgets::ButtonSize::S)
+                .show(ui)
+                .clicked();
+        });
+        commit |= crate::ds::widgets::TextField::new(&mut contact)
+            .mono()
+            .placeholder("binary_sensor.…") // i18n-ok: an example value
+            .show(ui)
+            .lost_focus();
+        ui.add_space(t.space[1]);
+        let delete = form::action(
+            ui,
+            &i18n.t("editor-delete"),
+            crate::ds::widgets::ButtonKind::Danger,
+        );
         let contact = contact.trim();
         form.contact = (!contact.is_empty()).then(|| Entity(contact.into()));
         if choose_contact {
@@ -489,17 +596,27 @@ impl Editor {
         args.set("number", p.number);
         let default = i18n.t_args("editor-room-default", Some(&args)).into_owned();
         let (mut ok, mut cancel) = (false, false);
-        egui::Window::new(i18n.t("editor-room-title"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        let title = i18n.t("editor-room-title");
+        crate::ds::surfaces::Dialog::new("room-prompt", &title)
+            .width(300.0)
             .show(ctx, |ui| {
-                let r = ui.add(egui::TextEdit::singleline(&mut p.name).hint_text(&default));
+                let r = crate::ds::widgets::TextField::new(&mut p.name)
+                    .id(egui::Id::unique("room-prompt-name"))
+                    .placeholder(&default)
+                    .show(ui);
                 r.request_focus();
                 ok |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 ui.horizontal(|ui| {
-                    ok |= ui.button(i18n.t("editor-ok")).clicked();
-                    cancel |= ui.button(i18n.t("editor-cancel")).clicked();
+                    ok |= form::action(
+                        ui,
+                        &i18n.t("editor-ok"),
+                        crate::ds::widgets::ButtonKind::Primary,
+                    );
+                    cancel |= form::action(
+                        ui,
+                        &i18n.t("editor-cancel"),
+                        crate::ds::widgets::ButtonKind::Ghost,
+                    );
                 });
             });
         if cancel {
@@ -575,8 +692,8 @@ impl Editor {
         let px = |m: f32| m / self.plan.m_per_px;
         let [r, g, b, _] = background;
         let gap = egui::Color32::from(egui::Rgba::from_rgb(r, g, b));
-        let tk = crate::style::tokens(painter.ctx());
-        let line = egui::Stroke::new(1.5, crate::style::mix(tk.text_main, tk.info, 0.35));
+        let tk = crate::ds::tokens(painter.ctx());
+        let line = egui::Stroke::new(1.5, tk.dim);
         let mut symbols = Vec::new();
         symbols::opening_symbols(f, &mut symbols);
         for s in &symbols {
@@ -621,9 +738,20 @@ impl Editor {
     /// Draws the plan overlay: grid, door and window symbols, nodes, the selection and the
     /// last error. `background` is the scene's clear colour (linear RGBA); openings are cut
     /// out of the walls with it.
-    pub fn draw_plan(&self, ui: &egui::Ui, house: &House, viewport: Vec2, background: [f32; 4]) {
-        let tk = crate::style::tokens(ui.ctx());
-        let painter = ui.ctx().layer_painter(egui::LayerId::background());
+    pub fn draw_plan(
+        &self,
+        ui: &egui::Ui,
+        house: &House,
+        viewport: Vec2,
+        background: [f32; 4],
+        stage: egui::Rect,
+    ) {
+        let tk = crate::ds::tokens(ui.ctx());
+        // the overlay stays on the stage, never over the header or the context bar
+        let painter = ui
+            .ctx()
+            .layer_painter(egui::LayerId::background())
+            .with_clip_rect(stage);
         let to_pos = |p: Vec2| {
             let s = self.plan.floor_to_screen(p, viewport);
             egui::pos2(s.x, s.y)
@@ -636,8 +764,9 @@ impl Editor {
             let max = self
                 .plan
                 .screen_to_floor(Vec2::new(viewport.x, 0.0), viewport);
-            let thin = egui::Stroke::new(1.0, tk.info.gamma_multiply(0.1));
-            let thick = egui::Stroke::new(1.0, tk.info.gamma_multiply(0.24));
+            // the design's plan grid: hairlines in `line`, every metre in `line2` (§5.6)
+            let thin = egui::Stroke::new(1.0, tk.line);
+            let thick = egui::Stroke::new(1.0, tk.line2);
             let lines = |lo: f32, hi: f32| {
                 let first = (lo / self.grid_m).floor() as i64;
                 let last = (hi / self.grid_m).ceil() as i64;
@@ -664,7 +793,7 @@ impl Editor {
         let Some(f) = house.floors.get(self.floor) else {
             return;
         };
-        let accent = tk.warn;
+        let accent = tk.accent;
         self.draw_openings(&painter, f, viewport, background);
         for g in &self.gaps {
             if let Some(&p) = f.nodes.get(g) {
@@ -678,11 +807,7 @@ impl Editor {
         for (id, &p) in &f.nodes {
             let selected = self.selection == Some(Hit::Node(id.clone()));
             let r = if selected { 6.0 } else { 3.0 };
-            let c = if selected {
-                accent
-            } else {
-                crate::style::mix(tk.text_main, tk.info, 0.35)
-            };
+            let c = if selected { accent } else { tk.dim };
             painter.circle_filled(to_pos(Vec2::from(p)), r, c);
         }
         // the wall being drawn, the live segment and its length
@@ -700,14 +825,14 @@ impl Editor {
                 let label = if self.wall.typed.is_empty() {
                     format!("{:.2} m", a.distance(b))
                 } else {
-                    format!("{} m ↩", self.wall.typed)
+                    format!("{} m · Enter", self.wall.typed)
                 };
                 painter.text(
                     mid + egui::vec2(8.0, -8.0),
                     egui::Align2::LEFT_BOTTOM,
                     label,
-                    egui::FontId::proportional(14.0),
-                    tk.text_main,
+                    crate::ds::text::font(crate::ds::text::Weight::Mono, 12.0),
+                    tk.text,
                 );
             } else {
                 let s = floorlight_house::snap::snap(f, cursor, None, self.snap_opts());
@@ -727,25 +852,38 @@ impl Editor {
         {
             painter.line_segment(seg, egui::Stroke::new(5.0, accent.gamma_multiply(0.6)));
         }
-        if matches!(self.tool, tools::Tool::Door | tools::Tool::Window)
-            && let Some(hover) = self.hover
-        {
-            let p = self.plan.screen_to_floor(hover, viewport);
-            if let Some(Hit::Wall(w) | Hit::Opening(w, _)) =
-                hit_test(f, p, PICK_PX * self.plan.m_per_px)
-                && let Some(wall) = f.walls.iter().find(|x| x.id == w)
-            {
-                let width = if self.tool == tools::Tool::Door {
-                    0.9
-                } else {
-                    1.0
-                };
-                if let Some(off) = floorlight_house::edit::opening_offset_at(f, &w, p, width)
-                    && let Some(seg) = along(wall, off, off + width)
+        // the placement ghost, exactly where a click would place (P8.12.1, D37)
+        match self.ghost(house, viewport) {
+            Some(Ghost::Opening {
+                wall,
+                offset,
+                width,
+            }) => {
+                if let Some(w) = f.walls.iter().find(|x| x.id == wall)
+                    && let Some(seg) = along(w, offset, offset + width)
                 {
                     painter.line_segment(seg, egui::Stroke::new(5.0, accent.gamma_multiply(0.5)));
                 }
             }
+            Some(Ghost::Object { at, size, yaw }) => {
+                let (s, c) = yaw.to_radians().sin_cos();
+                let corner = |x: f32, y: f32| {
+                    let v = Vec2::new(x * size.x / 2.0, y * size.y / 2.0);
+                    to_pos(at + Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c))
+                };
+                let pts = vec![
+                    corner(-1.0, -1.0),
+                    corner(1.0, -1.0),
+                    corner(1.0, 1.0),
+                    corner(-1.0, 1.0),
+                ];
+                painter.add(egui::Shape::convex_polygon(
+                    pts,
+                    accent.gamma_multiply(0.25),
+                    egui::Stroke::new(1.5, accent.gamma_multiply(0.5)),
+                ));
+            }
+            None => {}
         }
         self.draw_gizmo(&painter, house, viewport);
         match &self.selection {
@@ -754,6 +892,8 @@ impl Editor {
                     && let Some(op) = wall.openings.iter().find(|x| &x.id == o)
                     && let Some(seg) = along(wall, op.offset, op.offset + op.width)
                 {
+                    // a halo in the background colour: the accent shows on dark walls too
+                    painter.line_segment(seg, egui::Stroke::new(9.0, tk.bg));
                     painter.line_segment(seg, egui::Stroke::new(5.0, accent));
                 }
             }
@@ -761,10 +901,9 @@ impl Editor {
                 if let Some(w) = f.walls.iter().find(|x| &x.id == w)
                     && let (Some(&a), Some(&b)) = (f.nodes.get(&w.from), f.nodes.get(&w.to))
                 {
-                    painter.line_segment(
-                        [to_pos(Vec2::from(a)), to_pos(Vec2::from(b))],
-                        egui::Stroke::new(3.0, accent),
-                    );
+                    let seg = [to_pos(Vec2::from(a)), to_pos(Vec2::from(b))];
+                    painter.line_segment(seg, egui::Stroke::new(7.0, tk.bg));
+                    painter.line_segment(seg, egui::Stroke::new(3.0, accent));
                 }
             }
             _ => {}

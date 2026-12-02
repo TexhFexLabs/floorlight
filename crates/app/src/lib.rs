@@ -1,5 +1,7 @@
 //! floorlight native binary: roles, event loop, I/O thread, config.
 
+pub mod addon;
+pub mod alerts_host;
 pub mod args;
 pub mod artwork;
 pub mod backlight;
@@ -7,6 +9,7 @@ pub mod bench;
 pub mod bundle;
 pub mod config;
 pub mod credentials;
+pub mod demo;
 pub mod file_browser;
 pub mod ha_auth;
 pub mod history_host;
@@ -16,6 +19,7 @@ pub mod hub_client;
 pub mod import;
 pub mod io_thread;
 pub mod local_time;
+pub mod macos_window;
 pub mod mem;
 pub mod paths;
 pub mod restart;

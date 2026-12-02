@@ -78,7 +78,9 @@ pub struct Artwork {
     running: usize,
 }
 
-/// The HTTP origin of an HA WebSocket URL: `ws` → `http`, `wss` → `https`, path dropped.
+/// The HTTP base of an HA WebSocket URL: `ws` → `http`, `wss` → `https`, and the path
+/// up to `/api/websocket` (or `/websocket`, the Supervisor's `/core` proxy in the add-on,
+/// P8.G.1) kept, so `/api/…` paths can be appended.
 pub fn http_base(ws_url: &str) -> Option<String> {
     let (scheme, rest) = ws_url.split_once("://")?;
     let scheme = match scheme {
@@ -86,11 +88,22 @@ pub fn http_base(ws_url: &str) -> Option<String> {
         "wss" => "https",
         _ => return None,
     };
-    let host = rest
-        .split(['/', '?', '#'])
-        .next()
-        .filter(|h| !h.is_empty())?;
-    Some(format!("{scheme}://{host}"))
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    if host.is_empty() {
+        return None;
+    }
+    let path = path.trim_end_matches('/');
+    let prefix = path
+        .strip_suffix("api/websocket")
+        .or_else(|| path.strip_suffix("websocket"))
+        .unwrap_or(path)
+        .trim_end_matches('/');
+    Some(if prefix.is_empty() {
+        format!("{scheme}://{host}")
+    } else {
+        format!("{scheme}://{host}/{prefix}")
+    })
 }
 
 fn agent(ca_pem: Option<&[u8]>) -> ureq::Agent {
@@ -366,5 +379,16 @@ mod tests {
         );
         assert_eq!(http_base(""), None);
         assert_eq!(http_base("http://x/api"), None);
+        // P8.G.1: the add-on reaches HA through the Supervisor's `/core` proxy; the
+        // picture path must go there too, not to the Supervisor's own API (HTTP 403)
+        assert_eq!(
+            http_base("ws://supervisor/core/websocket").as_deref(),
+            Some("http://supervisor/core")
+        );
+        // a reverse proxy under a path keeps it
+        assert_eq!(
+            http_base("wss://home.example/ha/api/websocket").as_deref(),
+            Some("https://home.example/ha")
+        );
     }
 }

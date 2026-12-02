@@ -33,11 +33,15 @@ fn main() -> ExitCode {
 }
 
 fn init_logging() {
-    let level = match std::env::var("FLOORLIGHT_LOG").as_deref() {
-        Ok("trace") => tracing::Level::TRACE,
-        Ok("debug") => tracing::Level::DEBUG,
-        Ok("warn") => tracing::Level::WARN,
-        Ok("error") => tracing::Level::ERROR,
+    // the add-on's configuration tab sets the level when FLOORLIGHT_LOG is not set (P8.13.1)
+    let level = std::env::var("FLOORLIGHT_LOG")
+        .ok()
+        .or_else(|| floorlight_app::addon::AddonEnv::from_env().map(|a| a.options.log_level));
+    let level = match level.as_deref() {
+        Some("trace") => tracing::Level::TRACE,
+        Some("debug") => tracing::Level::DEBUG,
+        Some("warn" | "warning") => tracing::Level::WARN,
+        Some("error") => tracing::Level::ERROR,
         _ => tracing::Level::INFO,
     };
     tracing_subscriber::fmt()
@@ -48,7 +52,12 @@ fn init_logging() {
 
 fn run(start: Instant) -> Result<(), String> {
     let mut args = parse_args(std::env::args().skip(1))?;
-    let paths = Paths::resolve().map_err(|e| e.to_string())?;
+    // the Home Assistant add-on (P8.13.1, ADR 0048): a headless hub with its files in /data
+    let addon = floorlight_app::addon::AddonEnv::from_env();
+    let paths = match &addon {
+        Some(a) => a.paths(),
+        None => Paths::resolve().map_err(|e| e.to_string())?,
+    };
     // per-device settings (P6.1.1): the stored startup role, language and more
     let device = floorlight_app::config::DeviceConfig::load(&paths.config_file())
         .map(|c| c.device_settings())
@@ -57,6 +66,10 @@ fn run(start: Instant) -> Result<(), String> {
             Default::default()
         });
     floorlight_app::args::apply_startup(&mut args, &device);
+    if addon.is_some() {
+        tracing::info!("running as the Home Assistant add-on");
+        args.role = Role::Hub;
+    }
     floorlight_app::secret_store::set_prefer_keyring(device.keyring);
     let language = device
         .language
@@ -134,13 +147,22 @@ fn run(start: Instant) -> Result<(), String> {
     if args.role == Role::Client {
         return run_client(&args, &paths, language, start);
     }
+    // `--demo` (P8.0.2): its own house, hub.toml, devices and settings below the cache dir
+    let paths = if args.demo {
+        let demo = floorlight_app::demo::paths(&paths);
+        floorlight_app::demo::prepare(&demo)?;
+        tracing::info!(dir = %demo.config_dir.display(), "demo mode");
+        demo
+    } else {
+        paths
+    };
     // hub-wide settings live in hub.toml on the core host (P3.1.5)
     let unix_s = floorlight_app::hub_cli::unix_ms() / 1000;
     split_settings(&paths.config_file(), &paths.hub_config_file(), unix_s)
         .map_err(|e| e.to_string())?;
     let hub_cfg = HubConfig::load(&paths.hub_config_file()).map_err(|e| e.to_string())?;
     if args.role == Role::Hub {
-        return run_headless_hub(&args, &paths, hub_cfg);
+        return run_headless_hub(&args, &paths, hub_cfg, addon.as_ref());
     }
 
     // the core host owns the house file (plan D2) and holds the lock that keeps
@@ -154,12 +176,13 @@ fn run(start: Instant) -> Result<(), String> {
     let geometry = floorlight_house::build_geometry(&house)
         .map_err(|e| format!("cannot build house geometry: {e}"))?;
     let bounds = floorlight_ui::app::state::bounds_or_default(&house);
-    let cfg = ha_config(&args, &paths, &hub_cfg)?;
+    let cfg = ha_or_demo(&args, &paths, &hub_cfg, None)?;
     let role = args.role;
+    let demo = args.demo;
     let start_io = |server, wake, house| -> Result<IoThread, String> {
         let hub = if role.serves() {
             // `_core_lock` above already holds hub/lock
-            Some(bind_hub(&args, &paths, &hub_cfg, None)?)
+            Some(bind_hub(&args, &paths, &hub_cfg, None, None)?)
         } else {
             None
         };
@@ -168,6 +191,7 @@ fn run(start: Instant) -> Result<(), String> {
             hub,
             house: Some(house),
             settings: Some(host_files(&paths, hub_cfg.clone())),
+            demo: demo.then(|| floorlight_app::demo::source(floorlight_app::hub_cli::unix_ms())),
         };
         IoThread::spawn_with(cfg.clone(), parts, wake).map_err(|e| e.to_string())
     };
@@ -243,12 +267,20 @@ fn run(start: Instant) -> Result<(), String> {
             ui.hub = args.role.serves();
             ui.kiosk = args.kiosk;
             ui.start_in_editor = args.import.is_some();
+            if args.gallery {
+                let mut g = floorlight_ui::ds::gallery::Gallery::default();
+                if args.gallery_objects {
+                    g.set_page(floorlight_ui::ds::gallery::GalleryPage::Objects);
+                }
+                ui.gallery = Some(g);
+            }
             ui
         },
         NativeOptions {
             house_path,
             config_path: paths.config_file(),
             kiosk: args.kiosk,
+            window_size: args.size,
             pairing: None,
             process: process_info(&args),
         },
@@ -374,6 +406,7 @@ fn run_client(
             house_path: paths.houses_dir.join("hub.ron"),
             config_path: paths.config_file(),
             kiosk: args.kiosk,
+            window_size: args.size,
             pairing,
             process: process_info(args),
         },
@@ -431,9 +464,11 @@ fn remote_bench_link(
                 cli_secret: String::new(),
                 tls: Some(cert),
                 lock: None,
+                ingress: None,
             }),
             house: Some(house),
             settings: None,
+            demo: None,
         },
         IoWake::new(),
     )
@@ -509,6 +544,22 @@ fn open_house(
     }
 }
 
+/// No Home Assistant in the demo (P8.0.2), else [`ha_config`].
+fn ha_or_demo(
+    args: &floorlight_app::args::Args,
+    paths: &Paths,
+    hub: &HubConfig,
+    addon: Option<&floorlight_app::addon::AddonEnv>,
+) -> Result<IoConfig, String> {
+    if args.demo {
+        return Ok(IoConfig::without_ha());
+    }
+    if let Some(a) = addon {
+        return Ok(a.io_config());
+    }
+    ha_config(args, paths, hub)
+}
+
 /// The Home Assistant connection from `--ha-url` (or `FLOORLIGHT_HA_URL`) and
 /// `credentials.toml`; without a URL the core runs without Home Assistant.
 fn ha_config(
@@ -566,7 +617,20 @@ fn bind_hub(
     paths: &Paths,
     hub: &HubConfig,
     lock: Option<std::fs::File>,
+    addon: Option<&floorlight_app::addon::AddonEnv>,
 ) -> Result<HubListen, String> {
+    let bind_addr = addon.map_or("0.0.0.0", floorlight_app::addon::AddonEnv::hub_bind_addr);
+    // the add-on's ingress port, open to the Supervisor proxy only (P8.13.2)
+    let ingress = match addon {
+        Some(a) => Some(floorlight_app::io_thread::IngressListen {
+            listener: std::net::TcpListener::bind(("0.0.0.0", a.ingress_port)).map_err(|e| {
+                format!("cannot listen on the ingress port {}: {e}", a.ingress_port)
+            })?,
+            proxy: floorlight_hub::server::SUPERVISOR_PROXY,
+            admin_users: a.options.admin_users.clone(),
+        }),
+        None => None,
+    };
     let port = args
         .port
         .or(hub.port)
@@ -581,7 +645,7 @@ fn bind_hub(
     }
     .map_err(|e| e.to_string())?;
     let fingerprint = cert.fingerprint();
-    let listener = std::net::TcpListener::bind(("0.0.0.0", port))
+    let listener = std::net::TcpListener::bind((bind_addr, port))
         .map_err(|e| format!("cannot listen on port {port}: {e}"))?;
     tracing::info!(
         port,
@@ -603,6 +667,7 @@ fn bind_hub(
         cli_secret,
         tls: Some(cert),
         lock,
+        ingress,
     })
 }
 
@@ -612,9 +677,12 @@ fn run_headless_hub(
     args: &floorlight_app::args::Args,
     paths: &Paths,
     hub_cfg: HubConfig,
+    addon: Option<&floorlight_app::addon::AddonEnv>,
 ) -> Result<(), String> {
+    // before the hub listens: a stop that arrives early still ends cleanly
+    exit_on_stop_signal();
     let house = open_house(args, paths, &hub_cfg)?;
-    let cfg = ha_config(args, paths, &hub_cfg)?;
+    let cfg = ha_or_demo(args, paths, &hub_cfg, addon)?;
     let parts = IoParts {
         local: None,
         hub: Some(bind_hub(
@@ -622,16 +690,60 @@ fn run_headless_hub(
             paths,
             &hub_cfg,
             Some(floorlight_app::import::hold_hub_lock(&paths.hub_dir())?),
+            addon,
         )?),
         house: Some(house),
         settings: Some(host_files(paths, hub_cfg)),
+        demo: args
+            .demo
+            .then(|| floorlight_app::demo::source(floorlight_app::hub_cli::unix_ms())),
     };
     let io = IoThread::spawn_with(cfg, parts, IoWake::new()).map_err(|e| e.to_string())?;
     io.join();
     Ok(())
 }
 
-/// What the settings show about this process (P6.1.1).
+/// Ends the process with code 0 on SIGTERM or SIGINT. In the add-on container the hub is
+/// PID 1, which ignores SIGTERM without a handler, so the Supervisor killed it after 10 s
+/// on every stop and update (exit 137). Everything the hub stores is written when it
+/// changes, so nothing is left to flush. Returns once the handlers are installed.
+fn exit_on_stop_signal() {
+    #[cfg(unix)]
+    {
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
+        std::thread::Builder::new()
+            .name("signals".into())
+            .spawn(move || {
+                use tokio::signal::unix::{SignalKind, signal};
+                let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                    .enable_io()
+                    .build()
+                else {
+                    return;
+                };
+                rt.block_on(async {
+                    let (Ok(mut term), Ok(mut int)) = (
+                        signal(SignalKind::terminate()),
+                        signal(SignalKind::interrupt()),
+                    ) else {
+                        return;
+                    };
+                    let _ = ready_tx.send(());
+                    tokio::select! {
+                        _ = term.recv() => {}
+                        _ = int.recv() => {}
+                    }
+                    tracing::info!("stop signal; the hub ends");
+                    std::process::exit(0);
+                });
+            })
+            .ok();
+        // the handlers are in place (or could not be installed) before the hub listens
+        let _ = ready_rx.recv_timeout(std::time::Duration::from_secs(2));
+    }
+}
+
+/// What the settings show about this process (P6.1.1, P8.3.3).
 fn process_info(args: &floorlight_app::args::Args) -> floorlight_ui::app::settings::ProcessInfo {
     floorlight_ui::app::settings::ProcessInfo {
         role: floorlight_app::args::process_role(args.role),
@@ -641,7 +753,35 @@ fn process_info(args: &floorlight_app::args::Args) -> floorlight_ui::app::settin
         system_language: ui_language(),
         keyring: floorlight_app::secret_store::KEYRING_BUILT,
         pair_base: floorlight_app::args::pair_base(args),
+        hostname: system_hostname(),
     }
+}
+
+/// Hostname fallback for `DeviceSettings.device_name` (P8.3.3, D22).
+fn system_hostname() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("scutil")
+            .args(["--get", "ComputerName"])
+            .output()
+            && out.status.success()
+        {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            if !s.is_empty() {
+                return s;
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(s) = std::fs::read_to_string("/etc/hostname") {
+            let s = s.trim().to_owned();
+            if !s.is_empty() {
+                return s;
+            }
+        }
+    }
+    "floorlight".into()
 }
 
 /// The system's UI language: `FLOORLIGHT_LANG`, else the POSIX locale (`LC_ALL`,

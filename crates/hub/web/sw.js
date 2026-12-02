@@ -11,9 +11,13 @@
 // `cargo xtask web-build` replaces BUILD with the build's script hash, so every release
 // has its own cache and a new worker; `activate` deletes the caches of older builds, so
 // the old wasm files do not pile up (review M12).
+//
+// Paths are relative to the worker's scope: `/` on the hub's own port, the ingress prefix
+// inside Home Assistant (P8.13.3).
 const BUILD = "{{BUILD}}";
 const CACHE = `floorlight-${BUILD}`;
 const HASHED = /-[0-9a-f]{16}\.(js|wasm)$/;
+const ROOT = new URL(self.registration.scope).pathname;
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) =>
@@ -31,7 +35,7 @@ self.addEventListener("activate", (e) =>
 
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname === "/ws") {
+  if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname === ROOT + "ws") {
     return;
   }
   if (HASHED.test(url.pathname)) {
@@ -46,17 +50,17 @@ self.addEventListener("fetch", (e) => {
     );
     return;
   }
-  if (url.pathname === "/") {
+  if (url.pathname === ROOT) {
     e.respondWith(
       fetch(e.request)
         .then((res) => {
           if (res.ok && !res.redirected) {
             const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put("/", copy));
+            caches.open(CACHE).then((c) => c.put(ROOT, copy));
           }
           return res;
         })
-        .catch(() => caches.match("/").then((r) => r || Response.error()))
+        .catch(() => caches.match(ROOT).then((r) => r || Response.error()))
     );
     return;
   }

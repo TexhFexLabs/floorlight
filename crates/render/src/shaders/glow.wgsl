@@ -31,9 +31,20 @@ fn hidden() -> GlowOut {
     return out;
 }
 
-// The glow colour after the floor's dim factor and the disconnect greying.
+const GLOW_GAIN: f32 = 0.6;
+
+// The glow colour after theme glow tinting (P8.2.3), the floor's dim factor and the
+// disconnect greying. Neutral / warm-white lamps use the theme's `glow` colour;
+// saturated RGB lamps keep their real hue.
 fn glow_strength(g: GlowIn, st: vec4<f32>) -> vec3<f32> {
-    return g.color.rgb * st.z * (1.0 - colors.params.x);
+    let k = max(g.color.a * GLOW_GAIN, 1e-4);
+    let rgb = g.color.rgb / k;
+    let cmax = max(max(rgb.r, rgb.g), rgb.b);
+    let cmin = min(min(rgb.r, rgb.g), rgb.b);
+    let sat = select(0.0, (cmax - cmin) / cmax, cmax > 1e-4);
+    let w = smoothstep(0.85, 0.55, sat);
+    let tinted = mix(g.color.rgb, colors.glow.rgb * g.color.a * GLOW_GAIN, w);
+    return tinted * st.z * (1.0 - colors.params.x);
 }
 
 @vertex

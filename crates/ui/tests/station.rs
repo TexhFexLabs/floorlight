@@ -21,6 +21,9 @@ fn info(id: &str, name: &str, device: Option<(&str, &str)>) -> EntityInfo {
         name: name.into(),
         device: device.map(|(_, n)| n.into()),
         device_id: device.map(|(d, _)| d.into()),
+        platform: None,
+        category: None,
+        hidden: false,
     }
 }
 
@@ -153,6 +156,7 @@ fn outdoor_station_is_placed_outside_the_walls() {
         points: vec![],
         remote: None,
         station: Some(binding(&["sensor.wind"])),
+        look: None,
         server: None,
         targets: vec![],
     });
@@ -163,4 +167,79 @@ fn outdoor_station_is_placed_outside_the_walls() {
             .any(|(_, w)| w.entities().contains(&r("sensor.wind"))),
         "the station gets an overlay"
     );
+}
+
+/// P8.4.4: the station's panel uses the panel frame: a KPI tile per bound value (the
+/// number and its unit apart), under the "Station" title.
+#[test]
+fn station_panel_shows_kpi_tiles_in_the_panel_frame() {
+    use floorlight_ui::I18n;
+    use floorlight_ui::overlay::station::station_body;
+    use floorlight_ui::panel::{DetailPanel, PanelInfo, PanelLayout};
+    use floorlight_ui::profiles::ProfileRegistry;
+    fn walk(s: &egui::Shape, out: &mut Vec<String>) {
+        match s {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let rep = replica(vec![
+        (
+            "sensor.temp",
+            st(
+                "12.34",
+                vec![
+                    ("device_class", AttrValue::Str("temperature".into())),
+                    ("friendly_name", AttrValue::Str("Temperature".into())),
+                ],
+            ),
+        ),
+        (
+            "sensor.wind",
+            st(
+                "3.5",
+                vec![
+                    ("unit_of_measurement", AttrValue::Str("m/s".into())),
+                    ("friendly_name", AttrValue::Str("Wind".into())),
+                ],
+            ),
+        ),
+    ]);
+    let b = binding(&["sensor.wind", "sensor.temp"]);
+    let profiles = ProfileRegistry::builtin();
+    let i18n = I18n::new("en");
+    let ctx = egui::Context::default();
+    let mut panel = DetailPanel::new("station".into());
+    let mut texts = Vec::new();
+    // past the panel slide and the KPI count-up (300 ms, P8.8.3)
+    for i in 0..12 {
+        let raw = egui::RawInput {
+            time: Some(f64::from(i) * 0.033),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1440.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        let mut full = ctx.run_ui(raw, |ui| {
+            panel.show_custom(
+                ui,
+                PanelLayout::Side,
+                "Station",
+                &PanelInfo::default(),
+                &i18n,
+                &mut |ui| station_body(ui, &i18n, &rep, &b, &profiles),
+            );
+        });
+        full.textures_delta.clear();
+        texts.clear();
+        for c in &full.shapes {
+            walk(&c.shape, &mut texts);
+        }
+    }
+    // KPI labels are plain text since preview 6 (the mockup), no longer caps eyebrows
+    for want in ["Station", "Wind", "3.5", "m/s", "Temperature", "12.3", "°C"] {
+        assert!(texts.iter().any(|x| x == want), "{want}: {texts:?}");
+    }
 }

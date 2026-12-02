@@ -1,5 +1,5 @@
 # 0017. Visual style and themes
-- Status: Proposed (pending owner approval)
+- Status: Proposed (pending owner approval); theme bullet superseded by [0041](0041-themes-v2.md)
 - Date: 2026-11-28
 - Decided by: Owner (themes); style direction from SPEC §1 (no marker)
 

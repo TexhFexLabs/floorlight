@@ -35,6 +35,9 @@ fn info(id: &str, name: &str) -> EntityInfo {
         name: name.into(),
         device: Some("ZimaBoard".into()),
         device_id: Some("dev-zima".into()),
+        platform: None,
+        category: None,
+        hidden: false,
     }
 }
 
@@ -73,6 +76,10 @@ impl Waker for NoWake {
 #[derive(Default)]
 struct FakeHost {
     redraws: u32,
+    /// Raw egui events for the next pass (P8.6.2 tests).
+    events: Vec<egui::Event>,
+    /// The screen size egui sees; `None` keeps egui's default.
+    size: Option<(f32, f32)>,
 }
 
 impl Host for FakeHost {
@@ -84,7 +91,13 @@ impl Host for FakeHost {
         None
     }
     fn egui_input(&mut self) -> egui::RawInput {
-        egui::RawInput::default()
+        egui::RawInput {
+            screen_rect: self
+                .size
+                .map(|(w, h)| egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
+            events: std::mem::take(&mut self.events),
+            ..Default::default()
+        }
     }
     fn egui_output(&mut self, _: egui::PlatformOutput) {}
     fn save_conflict(&mut self, _: &str) -> Result<String, String> {
@@ -203,6 +216,47 @@ fn auto_tiles_map_system_monitor() {
     assert_eq!(tiles[4].label.as_deref(), Some("Disk /"));
     assert_eq!(tiles[5].label.as_deref(), Some("Disk /data"));
     assert_eq!(tiles[9].entities.len(), 2);
+}
+
+/// P8.6.1: the Glances source's entity names map to the same tiles.
+#[test]
+fn auto_tiles_map_glances() {
+    let entities = vec![
+        info("sensor.zima_cpu", "zima CPU"),
+        info("sensor.zima_load_1m", "zima load"),
+        info("sensor.zima_cpu_temp", "zima CPU temperature"),
+        info("sensor.zima_mem", "zima memory"),
+        info("sensor.zima_fs_root", "zima /"),
+        info("sensor.zima_fs_mnt_user", "zima /mnt/user"),
+        info("sensor.zima_network_in_enp2s0", "zima network in (enp2s0)"),
+        info(
+            "sensor.zima_network_out_enp2s0",
+            "zima network out (enp2s0)",
+        ),
+        info("sensor.zima_uptime", "zima uptime"),
+        info("sensor.zima_system", "zima system"),
+        info("binary_sensor.zima_homeassistant", "homeassistant"),
+    ];
+    let tiles = auto_tiles(&entities);
+    let metrics: Vec<Metric> = tiles.iter().map(|t| t.metric).collect();
+    assert_eq!(
+        metrics,
+        vec![
+            Metric::CpuPercent,
+            Metric::Load,
+            Metric::Temperature,
+            Metric::RamPercent,
+            Metric::Disk,
+            Metric::Disk,
+            Metric::NetRx,
+            Metric::NetTx,
+            Metric::Uptime,
+            Metric::Services,
+        ]
+    );
+    assert_eq!(tiles[0].entities, vec![eref("sensor.zima_cpu")]);
+    assert_eq!(tiles[4].label.as_deref(), Some("Disk /"));
+    assert_eq!(tiles[5].label.as_deref(), Some("Disk /mnt/user"));
 }
 
 #[test]
@@ -501,4 +555,139 @@ fn dashboard_page_idle_schedules_nothing() {
     shell.wake(100, &mut host);
     assert_eq!(host.redraws, before);
     assert_eq!(shell.next_wake_ms(), None);
+}
+
+// --- P8.6.2: the dashboard page in the design's layout
+
+fn page_texts(out: &egui::FullOutput) -> Vec<(String, egui::Pos2)> {
+    fn walk(s: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+        match s {
+            egui::Shape::Text(t) => out.push((
+                t.galley.text().to_owned(),
+                t.visual_bounding_rect().center(),
+            )),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut v = Vec::new();
+    for c in &out.shapes {
+        walk(&c.shape, &mut v);
+    }
+    v
+}
+
+fn dash_pass(shell: &mut Shell, host: &mut FakeHost, now: u64) -> Vec<(String, egui::Pos2)> {
+    shell.ui_pass_for_test(now, host);
+    page_texts(&shell.ui_pass_for_test(now + 16, host))
+}
+
+fn click_text(shell: &mut Shell, host: &mut FakeHost, label: &str, now: u64) {
+    let t = dash_pass(shell, host, now);
+    let at = t
+        .iter()
+        .find(|(x, _)| x == label)
+        .unwrap_or_else(|| panic!("{label}: {:?}", t.iter().map(|x| &x.0).collect::<Vec<_>>()))
+        .1;
+    for pressed in [true, false] {
+        host.events.push(egui::Event::PointerMoved(at));
+        host.events.push(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        });
+        shell.ui_pass_for_test(now + 40, host);
+    }
+}
+
+/// A KPI whose entity has no state is left out; the others show.
+#[test]
+fn tiles_without_data_hidden() {
+    let (mut shell, server, mut host) = headless_shell();
+    shell.set_window((1440, 900), 1.0);
+    host.size = Some((1440.0, 900.0));
+    shell.set_page(Page::Dashboard, &mut host);
+    // the NAS has a CPU tile only; ZimaBoard has CPU + RAM, RAM without a state now
+    server
+        .send(ServerMsg::EntityDelta(vec![EntityDiff::Remove {
+            id: eref("sensor.zima_memory_use_percent"),
+        }]))
+        .unwrap();
+    shell.wake(10, &mut host);
+    let t: Vec<String> = dash_pass(&mut shell, &mut host, 20)
+        .into_iter()
+        .map(|x| x.0)
+        .collect();
+    assert!(t.iter().any(|x| x == "CPU"), "{t:?}");
+    assert!(!t.iter().any(|x| x == "RAM"), "{t:?}");
+}
+
+#[test]
+fn server_tabs_switch() {
+    let (mut shell, _server, mut host) = headless_shell();
+    shell.set_window((1440, 900), 1.0);
+    host.size = Some((1440.0, 900.0));
+    shell.set_page(Page::Dashboard, &mut host);
+    assert_eq!(shell.ui.dashboard.selected, 0);
+    click_text(&mut shell, &mut host, "NAS", 20);
+    assert_eq!(shell.ui.dashboard.selected, 1);
+    let t: Vec<String> = dash_pass(&mut shell, &mut host, 200)
+        .into_iter()
+        .map(|x| x.0)
+        .collect();
+    assert!(t.iter().any(|x| x == "NAS"), "the NAS is the title now");
+}
+
+#[test]
+fn thresholds_button_opens_setup() {
+    let (mut shell, server, mut host) = headless_shell();
+    server
+        .send(ServerMsg::Welcome {
+            role: floorlight_protocol::Role::Admin,
+            house_rev: 1,
+            device: None,
+        })
+        .unwrap();
+    shell.wake(5, &mut host);
+    shell.set_window((1440, 900), 1.0);
+    host.size = Some((1440.0, 900.0));
+    shell.set_page(Page::Dashboard, &mut host);
+    click_text(&mut shell, &mut host, "Thresholds", 20);
+    shell.ui_pass_for_test(120, &mut host);
+    assert!(shell.ui.dashboard_setup.open);
+}
+
+#[test]
+fn services_table_sorted_by_status_then_name() {
+    use floorlight_ui::dashboard::view::{ServiceStatus, service_rows};
+    let replica = replica_with(&[
+        ("binary_sensor.zima_web", "on", None),
+        ("binary_sensor.zima_db", "off", None),
+        ("binary_sensor.zima_app", "on", None),
+        ("binary_sensor.zima_cache", "unavailable", None),
+    ]);
+    let tile = Tile::new(
+        Metric::Services,
+        vec![
+            eref("binary_sensor.zima_web"),
+            eref("binary_sensor.zima_db"),
+            eref("binary_sensor.zima_app"),
+            eref("binary_sensor.zima_cache"),
+        ],
+    );
+    let rows = service_rows(&tile, &replica);
+    let got: Vec<(&str, ServiceStatus)> = rows
+        .iter()
+        .map(|r| (r.entity.id.as_str(), r.status))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("binary_sensor.zima_db", ServiceStatus::Down),
+            ("binary_sensor.zima_cache", ServiceStatus::Unknown),
+            ("binary_sensor.zima_app", ServiceStatus::Up),
+            ("binary_sensor.zima_web", ServiceStatus::Up),
+        ]
+    );
 }

@@ -422,3 +422,54 @@ fn denied_registry_falls_back_to_states() {
     assert_eq!(source, ListSource::States);
     assert_eq!(entities.len(), 3);
 }
+
+/// P8.3.3: HA's version from `auth_ok` and entity count reach the replica via `HaInfo`.
+#[test]
+fn ha_version_reaches_replica() {
+    let mock = MockHa::start(scenario());
+    let (_io, client) = start(&mock, "mock-token");
+    let mut replica = Replica::new();
+    wait_for(
+        &client,
+        Some(&mut replica),
+        T,
+        |m| matches!(m, ServerMsg::HaInfo { entity_count, .. } if *entity_count == 3),
+    )
+    .expect("HaInfo with entity_count == 3");
+    let info = replica.ha_info().expect("replica ha_info");
+    assert_eq!(&*info.version, "2026.11.0");
+    assert_eq!(info.entity_count, 3);
+}
+
+/// P8.13.1: the add-on's HA connection (Supervisor token on the proxy's
+/// `/core/websocket` path) reaches a connected session.
+#[test]
+fn addon_connects_through_supervisor_path() {
+    let mock = MockHa::start(Scenario {
+        token: "supervisor-token".into(),
+        ..scenario()
+    });
+    let addon = floorlight_app::addon::AddonEnv::detect(
+        |k| (k == "SUPERVISOR_TOKEN").then(|| "supervisor-token".to_owned()),
+        std::path::Path::new("/data"),
+        |_| None,
+    )
+    .expect("add-on mode");
+    let mut cfg = addon.io_config();
+    assert_eq!(cfg.ha_url, floorlight_app::addon::SUPERVISOR_WS);
+    // the same path on the mock's port instead of the `supervisor` host
+    cfg.ha_url = mock.url.replace("/api/websocket", "/core/websocket");
+    let wake = IoWake::new();
+    let (server, client) = in_proc_pair(wake.clone(), Arc::new(NoWake), IN_PROC_CAPACITY);
+    let _io = IoThread::spawn(cfg, server, wake).expect("io thread");
+    client
+        .send(ClientMsg::Hello {
+            version: PROTOCOL_VERSION,
+        })
+        .unwrap();
+    assert!(
+        wait_for(&client, None, T, |m| *m
+            == ServerMsg::ConnectionState(ConnectionState::Connected))
+        .is_some()
+    );
+}

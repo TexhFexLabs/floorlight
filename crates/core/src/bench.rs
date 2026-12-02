@@ -43,6 +43,18 @@ pub struct BenchReport {
     /// The quality level the run used (P5.3.2).
     #[serde(default)]
     pub quality: Option<String>,
+    /// How often the 3D scene was rendered during the measured window (`ui-anim`, P8.2.1).
+    #[serde(default)]
+    pub scene_renders: Option<u64>,
+    /// `ui-anim`: p95 of the CPU part of a frame (egui layout, tessellation, encoding)
+    /// before the GPU work is submitted. Report only (preview 5).
+    #[serde(default)]
+    pub ui_cpu_p95_ms: Option<f32>,
+    /// The adapter is a low-power iGPU (`floorlight_render::low_power_igpu`, ADR 0049);
+    /// `ui-anim` is judged against its own limit then (ADR 0050). `None` in reports from
+    /// before ADR 0050.
+    #[serde(default)]
+    pub low_power_igpu: Option<bool>,
 }
 
 #[cfg(test)]

@@ -20,6 +20,8 @@ pub struct FrameNeeds {
     pub leaves_moved: bool,
     /// A visible fan spins: draw again at the spin frame rate (30 FPS, P7.1.2).
     pub spinning: bool,
+    /// Something in the 3D scene changed this frame (scene cache, P8.2.1).
+    pub scene: bool,
 }
 
 /// What a gesture did.
@@ -146,6 +148,8 @@ pub struct AppState {
     credentials_result: Option<(bool, Option<Box<str>>)>,
     /// The hub refused our protocol version (client role).
     protocol_error: Option<Box<str>>,
+    /// Players whose sound settings were asked for on this connection (P8.G.5).
+    controls_asked: Vec<floorlight_protocol::EntityRef>,
     /// Artwork answers until the shell turns them into textures (P4.2.1).
     artwork_inbox: Vec<(u64, (u16, u16), Vec<u8>)>,
     /// A new sun the shell has not applied to the renderer yet (P5.2.2).
@@ -407,6 +411,7 @@ impl AppState {
             hub_settings: None,
             credentials_result: None,
             protocol_error: None,
+            controls_asked: Vec::new(),
             slots_of: HashMap::new(),
             base: Vec::new(),
             entity_of_key: HashMap::new(),
@@ -532,6 +537,23 @@ impl AppState {
     }
 
     /// Asks the core for every entity (for the editor's picker).
+    /// Asks the hub once per connection for a media player's sound settings (P8.G.5).
+    pub fn ask_device_controls(&mut self, id: &floorlight_protocol::EntityRef, end: &ClientEnd) {
+        if !self.controls_enabled() {
+            self.controls_asked.clear();
+            return;
+        }
+        if self.controls_asked.contains(id) || self.replica.device_controls(id).is_some() {
+            return;
+        }
+        self.controls_asked.push(id.clone());
+        if let Err(e) =
+            end.send(floorlight_protocol::ClientMsg::GetDeviceControls { of: id.clone() })
+        {
+            tracing::warn!(error = %e, "device controls request could not be queued");
+        }
+    }
+
     pub fn request_entities(&mut self, end: &ClientEnd) {
         self.entity_req = self.entity_req.wrapping_add(1);
         self.entities_refused = false;
@@ -650,8 +672,8 @@ impl AppState {
         self.entities_refused
     }
 
-    /// Flies to the object `id` (the object list, P5.F.5): the same framing as a room
-    /// focus, around the object's bounds. `false` when the object is unknown.
+    /// Flies to the object `id` (the object list, P5.F.5): its room framed around it, the
+    /// object in the middle (preview 3). `false` when the object is unknown.
     pub fn focus_object(
         &mut self,
         house: &floorlight_house::House,
@@ -666,16 +688,103 @@ impl AppState {
         };
         let centre = glam::Vec3::new(o.pos.0, o.pos.1, f.elevation + o.pos.2 + o.size.2 * 0.5);
         let size = o.size.0.max(o.size.1).max(o.size.2).max(1.0);
+        // the object's room around it, as a double tap frames a room (preview 3); without
+        // a room, a view of a few metres around the object
+        let room_size =
+            floorlight_house::rooms::room_at(f, Vec2::new(o.pos.0, o.pos.1)).and_then(|r| {
+                let pts: Vec<Vec2> = r
+                    .boundary
+                    .iter()
+                    .filter_map(|n| f.nodes.get(n))
+                    .map(|p| Vec2::new(p.0, p.1))
+                    .collect();
+                let lo = pts.iter().copied().reduce(Vec2::min)?;
+                let hi = pts.iter().copied().reduce(Vec2::max)?;
+                Some((hi - lo).max_element())
+            });
+        let distance = match room_size {
+            Some(s) => (s.max(size) * 1.6).max(6.0),
+            None => (size * 4.0).max(8.0),
+        };
         if self.focus_return.is_none() {
             self.focus_return = Some(self.camera.pose());
         }
         self.camera.animate_to(floorlight_render::CameraPose {
             target: centre,
             yaw_deg: self.camera.yaw_deg,
-            pitch_deg: 50.0,
-            distance: (size * 4.0).max(4.0),
+            pitch_deg: 58.0,
+            distance,
         });
         true
+    }
+
+    /// Flies to room `room` of floor `floor` (the command palette, P8.5.3), framed like a
+    /// double tap on it. `false` when it does not exist.
+    pub fn focus_room(
+        &mut self,
+        house: &floorlight_house::House,
+        floor: usize,
+        room: usize,
+    ) -> bool {
+        let Some(f) = house.floors.get(floor) else {
+            return false;
+        };
+        let Some(r) = f.rooms.get(room) else {
+            return false;
+        };
+        let pts: Vec<Vec2> = r
+            .boundary
+            .iter()
+            .filter_map(|n| f.nodes.get(n))
+            .map(|p| Vec2::new(p.0, p.1))
+            .collect();
+        if pts.is_empty() {
+            return false;
+        }
+        let lo = pts.iter().fold(Vec2::splat(f32::MAX), |a, p| a.min(*p));
+        let hi = pts.iter().fold(Vec2::splat(f32::MIN), |a, p| a.max(*p));
+        let size = (hi - lo).max_element().max(1.0);
+        if self.focus_return.is_none() {
+            self.focus_return = Some(self.camera.pose());
+        }
+        self.camera.animate_to(floorlight_render::CameraPose {
+            target: ((lo + hi) / 2.0).extend(f.elevation),
+            yaw_deg: self.camera.yaw_deg,
+            pitch_deg: 60.0,
+            distance: size * 1.6,
+        });
+        true
+    }
+
+    /// Flies to the door or window opening `id` (an alert, P8.5.2) and returns its
+    /// contact entity; `None` when no opening with a contact has that id.
+    pub fn focus_opening(
+        &mut self,
+        house: &floorlight_house::House,
+        id: &str,
+    ) -> Option<floorlight_protocol::EntityRef> {
+        let (f, w, o) = house.floors.iter().find_map(|f| {
+            f.walls.iter().find_map(|w| {
+                w.openings
+                    .iter()
+                    .find(|o| o.id.as_str() == id)
+                    .map(|o| (f, w, o))
+            })
+        })?;
+        let contact = o.contact.as_ref()?.to_ref();
+        let (a, b) = (f.nodes.get(&w.from)?, f.nodes.get(&w.to)?);
+        let (a, b) = (glam::Vec2::new(a.0, a.1), glam::Vec2::new(b.0, b.1));
+        let p = a + (b - a).normalize_or_zero() * (o.offset + o.width * 0.5);
+        if self.focus_return.is_none() {
+            self.focus_return = Some(self.camera.pose());
+        }
+        self.camera.animate_to(floorlight_render::CameraPose {
+            target: glam::Vec3::new(p.x, p.y, f.elevation + o.sill + o.height * 0.5),
+            yaw_deg: self.camera.yaw_deg,
+            pitch_deg: 50.0,
+            distance: 6.0,
+        });
+        Some(contact)
     }
 
     /// A double tap: flies to the room under `px`, or back to where it came from when the
@@ -1021,6 +1130,13 @@ impl AppState {
     /// draws only there.
     pub fn floor_shown(&self, i: usize) -> bool {
         !self.exploded && self.scene_vis_buf.get(i).is_none_or(|v| v.visible)
+    }
+
+    /// Floor `i`'s view lift ("All" lifts the upper floors, ADR 0044), or `None` when
+    /// [`AppState::floor_shown`] is false.
+    pub fn floor_lift(&self, i: usize) -> Option<f32> {
+        self.floor_shown(i)
+            .then(|| self.scene_vis_buf.get(i).map_or(0.0, |v| v.z_offset))
     }
 
     /// Binds the entities of every overlay (P4.1.2); call when the set is rebuilt.
@@ -1512,21 +1628,87 @@ impl AppState {
         ))
     }
 
+    /// The objects with a panel of `current`'s device kind on the visible floors, in
+    /// reading order: floor, then room name, then display name (P8.4.1).
+    pub fn kind_list(&self, house: &floorlight_house::House, current: &ObjectId) -> Vec<ObjectId> {
+        let Some((_, _, kind)) = self.panel_target(current) else {
+            return Vec::new();
+        };
+        let want = kind.id();
+        let mut list: Vec<(usize, String, String, ObjectId)> = Vec::new();
+        for (fi, f) in house.floors.iter().enumerate() {
+            if self.active_floor.is_some_and(|a| a != fi) {
+                continue;
+            }
+            for o in &f.objects {
+                let Some((id, st, k)) = self.panel_target(&o.id) else {
+                    continue;
+                };
+                if k.id() != want {
+                    continue;
+                }
+                let room = floorlight_house::rooms::room_at(f, glam::Vec2::new(o.pos.0, o.pos.1))
+                    .map(|r| r.name.to_lowercase())
+                    .unwrap_or_default();
+                let name = crate::panel::display_name(id, st).to_lowercase();
+                list.push((fi, room, name, o.id.clone()));
+            }
+        }
+        list.sort();
+        list.into_iter().map(|(_, _, _, id)| id).collect()
+    }
+
+    /// The next (`dir` > 0) or previous object of `current`'s kind, wrapping around.
+    pub fn kind_cycle(
+        &self,
+        house: &floorlight_house::House,
+        current: &ObjectId,
+        dir: i8,
+    ) -> Option<ObjectId> {
+        let list = self.kind_list(house, current);
+        let i = list.iter().position(|o| o == current)?;
+        let n = list.len();
+        let j = if dir >= 0 {
+            (i + 1) % n
+        } else {
+            (i + n - 1) % n
+        };
+        (j != i).then(|| list[j].clone())
+    }
+
+    /// `current`'s 1-based position among its kind and the count ("Lamp 1 of 9").
+    pub fn kind_position(
+        &self,
+        house: &floorlight_house::House,
+        current: &ObjectId,
+    ) -> Option<(usize, usize)> {
+        let list = self.kind_list(house, current);
+        let i = list.iter().position(|o| o == current)?;
+        Some((i + 1, list.len()))
+    }
+
     /// Taps, panels and commands work only while connected (SPEC §9: no command queue).
     pub fn controls_enabled(&self) -> bool {
         self.replica.connection() == floorlight_protocol::ConnectionState::Connected
     }
 
+    /// Commands may go out: connected, and the role is not `viewer` (review M6). Unlike
+    /// [`AppState::controls_enabled`] this does not grey the scene or close panels; a
+    /// viewer sees the command surfaces disabled.
+    pub fn can_command(&self) -> bool {
+        self.controls_enabled() && self.replica.role() != Some(floorlight_protocol::Role::Viewer)
+    }
+
     /// Sends a command: the optimistic state is in the replica at once (so the next frame
     /// shows it), the command goes to the core. Returns `true` (a frame is needed); `false`
-    /// and nothing is sent while disconnected.
+    /// and nothing is sent (no optimistic flip) while disconnected or for a viewer.
     pub fn send_command(
         &mut self,
         cmd: floorlight_protocol::Command,
         end: &ClientEnd,
         now_ms: u64,
     ) -> bool {
-        if !self.controls_enabled() {
+        if !self.can_command() {
             return false;
         }
         let msg = self.replica.command(cmd, now_ms);
@@ -1548,6 +1730,7 @@ impl AppState {
         dt_ms: f32,
         changes: &mut Vec<(u32, BlockInstance)>,
     ) -> FrameNeeds {
+        let changes_before = changes.len();
         self.replica.tick(now_ms);
         self.collect_dirty(now_ms);
         self.policy.frame_drawn(now_ms);
@@ -1669,10 +1852,13 @@ impl AppState {
         }
         self.dirty.clear();
         changes.sort_unstable_by_key(|(slot, _)| *slot);
+        let cam_moved = self.camera.update(dt_ms);
+        let scene = cam_moved || animating || leaves_moved || changes.len() > changes_before;
         FrameNeeds {
-            keep_animating: self.camera.update(dt_ms) | animating,
+            keep_animating: cam_moved | animating,
             leaves_moved,
             spinning,
+            scene,
         }
     }
 }
@@ -1876,6 +2062,37 @@ mod tests {
     }
 
     const VP: Vec2 = Vec2::new(800.0, 600.0);
+
+    /// P8.G.5: a player's sound settings are asked for once per connection, and not again
+    /// once the hub answered.
+    #[test]
+    fn device_controls_asked_once() {
+        use floorlight_protocol::{ClientMsg, EntityRef, SourceId};
+        let (mut app, s, c) = setup();
+        let tv = EntityRef::new(SourceId(0), "media_player.tv");
+        let asks = |s: &ServerEnd| {
+            std::iter::from_fn(|| s.try_recv())
+                .filter(|m| matches!(m, ClientMsg::GetDeviceControls { .. }))
+                .count()
+        };
+        app.ask_device_controls(&tv, &c);
+        assert_eq!(asks(&s), 0, "not while disconnected");
+        s.send(ServerMsg::ConnectionState(
+            floorlight_protocol::ConnectionState::Connected,
+        ))
+        .unwrap();
+        app.on_server_msgs(&c, 0);
+        app.ask_device_controls(&tv, &c);
+        app.ask_device_controls(&tv, &c);
+        assert_eq!(asks(&s), 1);
+        s.send(ServerMsg::DeviceControls {
+            of: tv.clone(),
+            controls: vec![],
+        })
+        .unwrap();
+        app.on_server_msgs(&c, 0);
+        assert_eq!(app.replica.device_controls(&tv), Some(&[][..]));
+    }
 
     fn sun(az: f32, day: bool) -> ServerMsg {
         ServerMsg::Sun(Some(floorlight_protocol::SunState {
@@ -2554,6 +2771,9 @@ mod tests {
             name: "A".into(),
             device: None,
             device_id: None,
+            platform: None,
+            category: None,
+            hidden: false,
         }];
         // an answer to an older request is ignored
         s.send(ServerMsg::EntityList {
@@ -2835,15 +3055,16 @@ mod tests {
         app.set_scene(&house, &objects);
         app.set_floors(&house);
         assert_eq!(app.active_floor(), None);
-        // a point on the upper floor's floor (z = 2.6)
-        let p = glam::Vec3::new(1.0, 1.0, 2.6);
+        // a point on the upper floor's floor, lifted in "All" (ADR 0044)
+        let z = 2.6 + floorlight_render::views::ALL_FLOORS_GAP_M;
+        let p = glam::Vec3::new(1.0, 1.0, z);
         let px = project(app.camera.view_proj(VP), p, VP).unwrap();
         assert!(app.on_gesture(Gesture::DoubleTap(px), VP, &c, 0).redraw);
         for _ in 0..40 {
             app.camera.update(16.0);
         }
         assert!(
-            (app.camera.pose().target.z - 2.6).abs() < 1e-3,
+            (app.camera.pose().target.z - z).abs() < 1e-3,
             "{:?}",
             app.camera.pose()
         );

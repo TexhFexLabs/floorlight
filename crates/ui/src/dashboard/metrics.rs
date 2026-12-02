@@ -33,7 +33,9 @@ fn after_token<'a>(object_id: &'a str, needle: &str) -> Option<&'a str> {
 /// Extracts a mount label such as `/` or `/data` from a disk sensor's object id and name.
 fn disk_mount(object_id: &str, name: &str) -> Option<String> {
     let rest = after_token(object_id, "disk_use_percent")
-        .or_else(|| after_token(object_id, "disk_usage"))?;
+        .or_else(|| after_token(object_id, "disk_usage"))
+        // Glances: `<server>_fs_<mount>` (P8.6.1)
+        .or_else(|| after_token(object_id, "fs"))?;
     // only match full token (empty or `_...`)
     if !rest.is_empty() && !rest.starts_with('_') {
         return None;
@@ -102,7 +104,10 @@ pub fn auto_tiles(entities: &[EntityInfo]) -> Vec<Tile> {
         }
 
         if cpu.is_none()
-            && (ends_with_token(&obj_lc, "processor_use") || name_lc.contains("processor use"))
+            && (ends_with_token(&obj_lc, "processor_use")
+                || name_lc.contains("processor use")
+                // Glances: `<server>_cpu` (P8.6.1)
+                || ends_with_token(&obj_lc, "cpu"))
         {
             cpu = Some(info.id.clone());
         } else if load_1m.is_none() && ends_with_token(&obj_lc, "load_1m") {
@@ -119,7 +124,9 @@ pub fn auto_tiles(entities: &[EntityInfo]) -> Vec<Tile> {
         } else if ram.is_none()
             && (ends_with_token(&obj_lc, "memory_use_percent")
                 || ends_with_token(&obj_lc, "memory_usage")
-                || ends_with_token(&obj_lc, "memory_usage_percent"))
+                || ends_with_token(&obj_lc, "memory_usage_percent")
+                // Glances: `<server>_mem` (P8.6.1)
+                || ends_with_token(&obj_lc, "mem"))
         {
             ram = Some(info.id.clone());
         } else if let Some(mount) = disk_mount(&obj_lc, &info.name) {

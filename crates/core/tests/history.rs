@@ -144,6 +144,7 @@ fn replica_mirror_follows_deltas() {
         &ServerMsg::Welcome {
             role: Role::Admin,
             house_rev: 0,
+            device: None,
         },
         0,
     );

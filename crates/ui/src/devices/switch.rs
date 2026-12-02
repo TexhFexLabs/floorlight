@@ -5,7 +5,7 @@ use floorlight_house::ObjectKind;
 use floorlight_protocol::{Command, EntityRef, EntityState};
 
 use super::generic::ONOFF_ACCENT;
-use super::{DeviceKind, PanelCtx, state_line};
+use super::{DeviceKind, PanelCtx};
 
 pub struct Switch;
 
@@ -27,7 +27,6 @@ impl DeviceKind for Switch {
     }
 
     fn panel(&self, ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) -> Vec<Command> {
-        state_line(ui, ctx);
-        Vec::new()
+        super::onoff_card(ui, ctx)
     }
 }

@@ -5,11 +5,17 @@
 //! candidates (visibility, marker density, floor, distance, zoom), projects them and hands
 //! them to the [`layout::OverlayLayout`] solver, which fades them with distance and hides
 //! the lower priority one of two overlapping overlays, with a hysteresis against flicker.
-//! [`draw_overlays`] then paints the placements with egui.
+//! [`draw_overlays`] then paints the lamp markers and the placements with egui.
+//!
+//! Device overlays are callouts (P8.2.4): a pill above the anchor on a leader line, placed
+//! to the right of the anchor or, when that is blocked, mirrored to its left.
 
 pub mod artwork;
+pub mod callout;
 pub mod climate;
+pub mod contact;
 pub mod format;
+pub mod lamps;
 pub mod layout;
 pub mod media;
 pub mod room;
@@ -23,22 +29,24 @@ use floorlight_core::Replica;
 use floorlight_house::{House, ObjectId, OverlayVisibility};
 use floorlight_protocol::{Command, EntityRef};
 use floorlight_render::OrbitCamera;
-use floorlight_render::views::{FloorView, FloorVisual, floor_states_into};
+use floorlight_render::views::{
+    FloorView, FloorVisual, HIDDEN_ALPHA, HIDDEN_SCALE, Slabs, floor_states_into,
+};
 use glam::{Vec2, Vec3};
 
 pub use layout::{Candidate, HYSTERESIS_PX, OverlayLayout, Placement};
 
 use crate::{DeviceRegistry, I18n};
 
-/// Overlays farther than this from the camera are hidden (plan D5).
-pub const OVERLAY_MAX_DIST_M: f32 = 30.0;
+/// Overlays farther than this from the camera are hidden (phase 4 plan D5; raised from 30
+/// to 50 m in phase 8, D25: the design's whole-house home view sits about 25 m away).
+pub const OVERLAY_MAX_DIST_M: f32 = 50.0;
 
-/// Room labels float this far above their floor.
-pub const ROOM_LABEL_LIFT_M: f32 = 0.05;
 /// Media cards float this far above their object.
 pub const MEDIA_CARD_LIFT_M: f32 = 0.2;
-/// Climate badges float this far above their floor.
-pub const CLIMATE_BADGE_LIFT_M: f32 = 0.25;
+
+/// Text along a wall steeper than this on screen stands upright instead (radians, 65°).
+pub const MAX_WALL_TEXT_ANGLE: f32 = 1.13;
 
 /// Stable per house: the index in the [`OverlaySet`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -110,6 +118,14 @@ pub struct OverlayCtx<'a> {
     pub enabled: bool,
     /// From the distance fade.
     pub alpha: f32,
+    /// The projected anchor (a callout's leader starts here).
+    pub anchor: egui::Pos2,
+    /// The screen angle the overlay lies at (radians; the room tag along its wall, U38).
+    pub angle: f32,
+    /// The callout sits on the mirrored side of its anchor.
+    pub mirrored: bool,
+    /// The object of the open detail panel (its lamp gets the accent ring).
+    pub selected: Option<&'a ObjectId>,
     pub memory: &'a mut OverlayMemory,
     /// Commands the widget's controls produced this frame.
     pub commands: &'a mut Vec<Command>,
@@ -117,8 +133,15 @@ pub struct OverlayCtx<'a> {
     pub open_panel: &'a mut Option<ObjectId>,
     /// Set to open a server's dashboard page (P4.4.4).
     pub open_dashboard: &'a mut Option<Box<str>>,
+    /// Set to open the floating info card (P8.4.4).
+    pub open_card: &'a mut Option<crate::info_card::InfoTarget>,
+    /// Wall-clock time (ms since the Unix epoch), for "open for 4 min".
+    pub unix_ms: u64,
     /// Media artwork textures (P4.2.1).
     pub artwork: &'a mut artwork::ArtworkCache,
+    /// Overlays paint only here: the stage without the docked detail panel or sheet, so
+    /// they stay behind it (preview 4).
+    pub clip: egui::Rect,
 }
 
 /// One kind of overlay.
@@ -155,6 +178,37 @@ pub trait OverlayWidget: Send + Sync {
     fn has_content(&self, _replica: &Replica) -> bool {
         true
     }
+    /// A callout sits above its anchor on a leader line and may mirror to the other side
+    /// on collision; other overlays are centred on the anchor.
+    fn callout(&self) -> bool {
+        false
+    }
+    /// Where the overlay stands for a camera at `eye` (the room tag moves to the back
+    /// corner, B6); [`OverlayWidget::anchor`] by default. Must not allocate.
+    fn anchor_at(&self, _eye: Vec3) -> Vec3 {
+        self.anchor()
+    }
+    /// A line in the world to lie along (the room tag on its back wall, U38): the overlay
+    /// is drawn at its middle, turned to its screen angle. `None`: upright at
+    /// [`OverlayWidget::anchor_at`]. Must not allocate.
+    fn wall_line(&self, _eye: Vec3) -> Option<(Vec3, Vec3)> {
+        None
+    }
+    /// The house object this overlay belongs to, if any: its open panel brings a faded
+    /// overlay back to full strength (ADR 0044).
+    fn object(&self) -> Option<&ObjectId> {
+        None
+    }
+}
+
+/// `(alpha factor, scale)` of a marker: faded and smaller while it is under a higher
+/// floor's slab, full on hover, selection or an open panel (ADR 0044).
+pub fn emphasis(hidden: bool, hovered: bool, selected: bool) -> (f32, f32) {
+    if hidden && !hovered && !selected {
+        (HIDDEN_ALPHA, HIDDEN_SCALE)
+    } else {
+        (1.0, 1.0)
+    }
 }
 
 /// The view state the selection rules depend on.
@@ -175,8 +229,19 @@ pub struct OverlaySet {
     /// (elevation, height) per floor, for the exploded offsets.
     floors: Vec<(f32, f32)>,
     visuals: Vec<FloorVisual>,
+    /// The room slabs, for the hidden-marker test (ADR 0044).
+    slabs: Slabs,
+    /// Per widget: under a higher floor's slab in the last update.
+    hidden: Vec<bool>,
+    /// Per widget: the screen angle it lies at (0 = upright; U38).
+    angles: Vec<f32>,
+    /// The walls are low (all low, or the exploded view): room tags stand upright in
+    /// their corner instead of lying along a wall.
+    walls_low: bool,
     cands: Vec<Candidate>,
     layout: OverlayLayout,
+    lamps: Vec<lamps::LampMarker>,
+    lamps_shown: Vec<lamps::ShownLamp>,
 }
 
 impl OverlaySet {
@@ -202,27 +267,27 @@ impl OverlaySet {
         let climate = crate::climate::effective_climate(house, replica.unwrap_or(&empty));
         for (fi, f) in house.floors.iter().enumerate() {
             for (ri, r) in f.rooms.iter().enumerate() {
-                let Some(p) = floorlight_house::rooms::label_point(f, r) else {
+                let pts: Vec<glam::Vec2> = r
+                    .boundary
+                    .iter()
+                    .filter_map(|n| f.nodes.get(n).map(|&(x, y)| glam::Vec2::new(x, y)))
+                    .collect();
+                let Some(corners) = room::RoomCorners::new(&pts, f.elevation + room::TAG_LIFT_M)
+                else {
                     continue;
                 };
-                widgets.push(Box::new(room::RoomLabel {
-                    anchor: Vec3::new(p.x, p.y, f.elevation + ROOM_LABEL_LIFT_M),
-                    floor: fi,
-                    name: r.name.clone(),
-                }));
-                if let Some(b) = climate
+                // one tag per room: with values when it has sensors (B6)
+                let badge = climate
                     .iter()
                     .find(|c| c.floor == fi && c.room == ri)
-                    .and_then(|c| {
-                        climate::ClimateBadge::new(
-                            Vec3::new(p.x, p.y, f.elevation + CLIMATE_BADGE_LIFT_M),
-                            fi,
-                            &r.name,
-                            c,
-                        )
-                    })
-                {
-                    widgets.push(Box::new(b));
+                    .and_then(|c| climate::ClimateBadge::new(corners.clone(), fi, &r.name, c));
+                match badge {
+                    Some(b) => widgets.push(Box::new(b)),
+                    None => widgets.push(Box::new(room::RoomLabel {
+                        corners,
+                        floor: fi,
+                        name: r.name.clone(),
+                    })),
                 }
             }
         }
@@ -288,6 +353,26 @@ impl OverlaySet {
                 )));
             }
         }
+        // door and window contacts, while open (P8.4.4)
+        for (fi, f) in house.floors.iter().enumerate() {
+            for w in &f.walls {
+                let (Some(a), Some(b)) = (f.nodes.get(&w.from), f.nodes.get(&w.to)) else {
+                    continue;
+                };
+                let (a, b) = (glam::Vec2::new(a.0, a.1), glam::Vec2::new(b.0, b.1));
+                let dir = (b - a).normalize_or_zero();
+                for o in &w.openings {
+                    let Some(c) = &o.contact else { continue };
+                    let p = a + dir * (o.offset + o.width * 0.5);
+                    widgets.push(Box::new(contact::ContactCallout::new(
+                        Vec3::new(p.x, p.y, f.elevation + o.sill + o.height),
+                        fi,
+                        o.kind == floorlight_house::OpeningKind::Door,
+                        c.to_ref(),
+                    )));
+                }
+            }
+        }
         // server object mini overlays (P4.4.4)
         for (fi, f) in house.floors.iter().enumerate() {
             for o in &f.objects {
@@ -322,7 +407,10 @@ impl OverlaySet {
     /// A set with the given widgets (tests and custom builds).
     pub fn with_widgets(house: &House, widgets: Vec<Box<dyn OverlayWidget>>) -> Self {
         let n = widgets.len();
+        let lamps = lamps::from_house(house);
         Self {
+            lamps_shown: Vec::with_capacity(lamps.len()),
+            lamps,
             widgets,
             floors: house
                 .floors
@@ -330,6 +418,10 @@ impl OverlaySet {
                 .map(|f| (f.elevation, f.height))
                 .collect(),
             visuals: Vec::with_capacity(house.floors.len()),
+            slabs: Slabs::from_house(house),
+            hidden: vec![false; n],
+            angles: vec![0.0; n],
+            walls_low: false,
             cands: Vec::with_capacity(n),
             layout: OverlayLayout::new(),
         }
@@ -399,50 +491,152 @@ impl OverlaySet {
     ) -> &[Placement] {
         let view_proj = camera.view_proj(viewport);
         let eye = camera.eye();
-        if view.exploded {
-            floor_states_into(&self.floors, FloorView::Exploded, &mut self.visuals);
+        let fv = if view.exploded {
+            FloorView::Exploded
         } else {
-            self.visuals.clear();
-        }
+            FloorView::Normal {
+                active: view.active_floor,
+            }
+        };
+        floor_states_into(&self.floors, fv, &mut self.visuals);
         self.cands.clear();
+        self.hidden.fill(false);
+        self.angles.fill(0.0);
         for (i, w) in self.widgets.iter().enumerate() {
             let w = w.as_ref();
             if !Self::selected(w, &view) {
                 continue;
             }
             let lift = self.visuals.get(w.floor()).map_or(0.0, |v| v.z_offset);
-            let anchor = w.anchor() + Vec3::Z * lift;
+            let mut anchor = w.anchor_at(eye) + Vec3::Z * lift;
+            // along the back wall when it stands and reads well (U38)
+            if !self.walls_low
+                && !view.exploded
+                && let Some((a, b)) = w.wall_line(eye)
+            {
+                let (a, b) = (a + Vec3::Z * lift, b + Vec3::Z * lift);
+                let project = |p| crate::app::state::project(view_proj, p, viewport);
+                if let (Some(pa), Some(pb)) = (project(a), project(b)) {
+                    let d = pb - pa;
+                    let mut ang = d.y.atan2(d.x);
+                    if ang > std::f32::consts::FRAC_PI_2 {
+                        ang -= std::f32::consts::PI;
+                    } else if ang < -std::f32::consts::FRAC_PI_2 {
+                        ang += std::f32::consts::PI;
+                    }
+                    // a wall seen almost end-on would set the text on its side
+                    if ang.abs() <= MAX_WALL_TEXT_ANGLE && d.length() > 40.0 {
+                        anchor = (a + b) * 0.5;
+                        self.angles[i] = ang;
+                    }
+                }
+            }
             let dist = anchor.distance(eye);
             if dist.is_nan() || dist >= view.max_dist {
                 continue;
             }
-            if w.needs_zoom() && dist > view.label_dist {
+            // zoomed in = near the overlay's home (the room's middle for a tag in its
+            // back corner)
+            if w.needs_zoom() && (w.anchor() + Vec3::Z * lift).distance(eye) > view.label_dist {
                 continue;
             }
-            let Some(centre) = crate::app::state::project(view_proj, anchor, viewport) else {
+            let Some(at) = crate::app::state::project(view_proj, anchor, viewport) else {
                 continue;
             };
             let s = w.size_hint();
             let size = Vec2::new(s.x, s.y);
+            let (centre, alts) = if w.callout() {
+                (
+                    callout::centre(at, size, false),
+                    [Some(callout::centre(at, size, true))],
+                )
+            } else {
+                (at, [None])
+            };
             // entirely off screen
             let (min, max) = (centre - size * 0.5, centre + size * 0.5);
             if max.x < 0.0 || max.y < 0.0 || min.x > viewport.x || min.y > viewport.y {
                 continue;
             }
+            self.hidden[i] = self.slabs.occluded(eye, anchor, w.floor(), &self.visuals);
             self.cands.push(Candidate {
                 id: OverlayId(i as u32),
+                anchor: at,
                 centre,
+                alts,
                 size,
                 priority: w.priority(),
                 dist,
             });
         }
+        self.update_lamps(view_proj, eye, viewport, &view);
         self.layout.solve(&self.cands, view.max_dist)
+    }
+
+    /// Projects the lamp markers: none with density None, only lit ones with Important,
+    /// on the floors the overlays use.
+    fn update_lamps(
+        &mut self,
+        view_proj: glam::Mat4,
+        eye: Vec3,
+        viewport: Vec2,
+        view: &OverlayView<'_>,
+    ) {
+        self.lamps_shown.clear();
+        if view.density == MarkerDensity::None {
+            return;
+        }
+        for (index, l) in self.lamps.iter().enumerate() {
+            if !view.exploded && view.active_floor.is_some_and(|a| a != l.floor) {
+                continue;
+            }
+            if view.density == MarkerDensity::Important && lamps::lit(view.replica, l).is_none() {
+                continue;
+            }
+            let lift = Vec3::Z * self.visuals.get(l.floor).map_or(0.0, |v| v.z_offset);
+            let top = l.top + lift;
+            if top.distance(eye) >= view.max_dist {
+                continue;
+            }
+            let project = |p: Vec3| crate::app::state::project(view_proj, p, viewport);
+            let (Some(t), Some(f)) = (project(top), project(l.foot + lift)) else {
+                continue;
+            };
+            if t.x < 0.0 || t.y < 0.0 || t.x > viewport.x || t.y > viewport.y {
+                continue;
+            }
+            self.lamps_shown.push(lamps::ShownLamp {
+                index,
+                top: t,
+                foot: f,
+                hidden: self.slabs.occluded(eye, top, l.floor, &self.visuals),
+            });
+        }
+    }
+
+    /// The lamp markers of the last [`OverlaySet::update`].
+    pub fn lamps_shown(&self) -> &[lamps::ShownLamp] {
+        &self.lamps_shown
     }
 
     /// The placements of the last [`OverlaySet::update`].
     pub fn shown(&self) -> &[Placement] {
         self.layout.placed()
+    }
+
+    /// The screen angle overlay `id` lies at (radians, 0 = upright).
+    pub fn angle(&self, id: OverlayId) -> f32 {
+        self.angles.get(id.0 as usize).copied().unwrap_or(0.0)
+    }
+
+    /// Room tags stand upright in their corner while the walls are low (U38).
+    pub fn set_walls_low(&mut self, low: bool) {
+        self.walls_low = low;
+    }
+
+    /// Whether the overlay was under a higher floor's slab in the last update.
+    pub fn is_hidden(&self, id: OverlayId) -> bool {
+        self.hidden.get(id.0 as usize).copied().unwrap_or(false)
     }
 }
 
@@ -451,25 +645,82 @@ pub fn area_id(id: OverlayId) -> egui::Id {
     egui::Id::unique(("overlay", id.0))
 }
 
+/// The egui id of the overlay underlay: lamp markers, callout leaders and anchor dots.
+/// An area created before every callout, never interactive, so it stays under them
+/// (preview 5: a plain painter layer is drawn after all areas and covered callout text).
+pub fn underlay_id() -> egui::Id {
+    egui::Id::unique("overlay-underlay")
+}
+
+/// The painter of the overlay underlay (see [`underlay_id`]).
+pub fn underlay_painter(ctx: &egui::Context) -> egui::Painter {
+    ctx.layer_painter(egui::LayerId::new(egui::Order::Background, underlay_id()))
+}
+
 /// Paints the shown overlays behind every panel and dialog (`Order::Background`).
 pub fn draw_overlays(ctx: &egui::Context, set: &OverlaySet, octx: &mut OverlayCtx<'_>) {
+    let clip = octx.clip;
+    egui::Area::new(underlay_id())
+        .order(egui::Order::Background)
+        .fixed_pos(clip.min)
+        .interactable(false)
+        .fade_in(false)
+        .show(ctx, |ui| {
+            if !set.lamps_shown.is_empty() {
+                let t = crate::ds::tokens(ctx);
+                lamps::paint(
+                    &ui.painter().with_clip_rect(clip),
+                    &set.lamps,
+                    &set.lamps_shown,
+                    octx.replica,
+                    octx.selected,
+                    ui.ctx().pointer_hover_pos(),
+                    &t,
+                );
+            }
+        });
+    let pointer = ctx.pointer_hover_pos();
     for p in set.shown() {
         let w = set.widget(p.id);
+        let rect =
+            egui::Rect::from_min_max(egui::pos2(p.min.x, p.min.y), egui::pos2(p.max.x, p.max.y));
+        let hovered = pointer.is_some_and(|q| rect.contains(q));
+        let selected = w.object().is_some_and(|o| octx.selected == Some(o));
+        let (fade, scale) = emphasis(set.is_hidden(p.id), hovered, selected);
         octx.id = p.id;
-        octx.alpha = p.alpha;
+        octx.angle = set.angle(p.id);
+        octx.alpha = p.alpha * fade;
+        octx.anchor = egui::pos2(p.anchor.x, p.anchor.y);
+        octx.mirrored = p.mirrored;
         let size = egui::vec2(p.max.x - p.min.x, p.max.y - p.min.y);
         egui::Area::new(area_id(p.id))
             .order(egui::Order::Background)
             .fixed_pos(egui::pos2(p.min.x, p.min.y))
             .constrain(false)
+            // only callouts have controls; a label or badge on top must not swallow a
+            // click meant for a callout under it (P8.4.4)
+            .interactable(w.callout())
             // the distance fade is the only fade: egui's fade-in would cost frames each
             // time an overlay appears
             .fade_in(false)
             .show(ctx, |ui| {
-                ui.multiply_opacity(p.alpha);
+                ui.set_clip_rect(ui.clip_rect().intersect(octx.clip));
+                ui.multiply_opacity(p.alpha * fade);
                 ui.set_max_size(size);
                 w.ui(ui, octx);
             });
+        if scale != 1.0 {
+            // smaller around the anchor; input keeps the full rect, so hovering the
+            // faded overlay anywhere brings it back (ADR 0044)
+            let a = octx.anchor.to_vec2();
+            let t = egui::emath::TSTransform::from_translation(a)
+                * egui::emath::TSTransform::from_scaling(scale)
+                * egui::emath::TSTransform::from_translation(-a);
+            ctx.transform_layer_shapes(
+                egui::LayerId::new(egui::Order::Background, area_id(p.id)),
+                t,
+            );
+        }
     }
 }
 
@@ -541,6 +792,7 @@ mod tests {
         let mut commands = Vec::new();
         let mut open = None;
         let mut open_dash = None;
+        let mut open_card = None;
         let mut art = artwork::ArtworkCache::default();
         let before = DRAWN.load(Ordering::Relaxed);
         let raw = egui::RawInput {
@@ -562,11 +814,18 @@ mod tests {
                     now_ms: 0,
                     enabled: true,
                     alpha: 1.0,
+                    anchor: egui::Pos2::ZERO,
+                    angle: 0.0,
+                    mirrored: false,
+                    selected: None,
                     memory: &mut memory,
                     commands: &mut commands,
                     open_panel: &mut open,
                     open_dashboard: &mut open_dash,
+                    open_card: &mut open_card,
+                    unix_ms: 0,
                     artwork: &mut art,
+                    clip: egui::Rect::EVERYTHING,
                 };
                 draw_overlays(root.ctx(), &set, &mut octx);
             });
@@ -574,12 +833,131 @@ mod tests {
             out = Some(full);
         }
         assert_eq!(DRAWN.load(Ordering::Relaxed) - before, PASSES);
-        assert!(ctx.memory(|m| m.area_rect(area_id(OverlayId(0)))).is_some());
+        let rect = ctx.memory(|m| m.area_rect(area_id(OverlayId(0))));
+        assert!(rect.is_some());
+        // P8.4.4: a label without controls never takes the pointer from a callout under it
+        assert_ne!(
+            ctx.layer_id_at(rect.unwrap().center()).map(|l| l.id),
+            Some(area_id(OverlayId(0)))
+        );
         let delay = out.unwrap().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         assert!(
             delay > std::time::Duration::from_secs(1),
             "overlays must not keep egui repainting: {delay:?}"
         );
+    }
+
+    /// A widget at a fixed anchor on a fixed floor.
+    struct At(Vec3, usize);
+    impl OverlayWidget for At {
+        fn anchor(&self) -> Vec3 {
+            self.0
+        }
+        fn priority(&self) -> u8 {
+            1
+        }
+        fn importance(&self, _: &Replica) -> Importance {
+            Importance::Important
+        }
+        fn size_hint(&self) -> egui::Vec2 {
+            egui::vec2(40.0, 20.0)
+        }
+        fn ui(&self, _: &mut egui::Ui, _: &mut OverlayCtx<'_>) {}
+        fn floor(&self) -> usize {
+            self.1
+        }
+        fn entities(&self) -> &[EntityRef] {
+            &[]
+        }
+    }
+
+    #[test]
+    fn hidden_marker_full_on_hover() {
+        use floorlight_render::views::{HIDDEN_ALPHA, HIDDEN_SCALE};
+        assert_eq!(emphasis(true, false, false), (HIDDEN_ALPHA, HIDDEN_SCALE));
+        assert_eq!(emphasis(true, true, false), (1.0, 1.0), "hover");
+        assert_eq!(emphasis(true, false, true), (1.0, 1.0), "selected or open");
+        assert_eq!(emphasis(false, false, false), (1.0, 1.0));
+    }
+
+    /// ADR 0044: a ground-floor marker under the upper floor's slab fades in "All" and in
+    /// the exploded view alike; with only the ground floor active it does not.
+    #[test]
+    fn exploded_uses_same_fade() {
+        let house =
+            floorlight_house::from_ron_str(include_str!("../../../app/assets/demo.house.ron"))
+                .unwrap();
+        let up = &house.floors[1];
+        let p = floorlight_house::rooms::label_point(up, &up.rooms[0]).unwrap();
+        let ground = house.floors[0].elevation + 1.0;
+        let mut set =
+            OverlaySet::with_widgets(&house, vec![Box::new(At(Vec3::new(p.x, p.y, ground), 0))]);
+        let mut camera = OrbitCamera::framing(crate::app::state::house_bounds(&house).unwrap());
+        camera.target = Vec3::new(p.x, p.y, ground);
+        camera.pitch_deg = 80.0;
+        let replica = Replica::new();
+        let mut hidden = |active_floor, exploded| {
+            let shown = set
+                .update(
+                    &camera,
+                    Vec2::new(800.0, 600.0),
+                    OverlayView {
+                        replica: &replica,
+                        density: MarkerDensity::All,
+                        active_floor,
+                        exploded,
+                        max_dist: OVERLAY_MAX_DIST_M,
+                        label_dist: 12.0,
+                    },
+                )
+                .len();
+            assert_eq!(shown, 1);
+            set.is_hidden(OverlayId(0))
+        };
+        assert!(hidden(None, false), "all floors");
+        assert!(hidden(None, true), "exploded");
+        assert!(!hidden(Some(0), false), "ground floor only");
+    }
+
+    /// U38: a room tag is drawn along its back wall: the overlay set keeps the wall's
+    /// screen angle (readable, within ±90°); with the walls low it stands upright in the
+    /// corner (angle 0).
+    #[test]
+    fn wall_tag_angle_follows_the_wall() {
+        let house = house();
+        let f = &house.floors[0];
+        let pts: Vec<glam::Vec2> = f.rooms[0]
+            .boundary
+            .iter()
+            .map(|n| glam::Vec2::from(f.nodes[n]))
+            .collect();
+        let tag = room::RoomLabel {
+            corners: room::RoomCorners::new(&pts, room::TAG_LIFT_M).unwrap(),
+            floor: 0,
+            name: "Living".into(),
+        };
+        let mut set = OverlaySet::with_widgets(&house, vec![Box::new(tag)]);
+        let mut camera = OrbitCamera::framing(crate::app::state::house_bounds(&house).unwrap());
+        camera.distance = 8.0;
+        let replica = Replica::new();
+        let view = OverlayView {
+            replica: &replica,
+            density: MarkerDensity::All,
+            active_floor: None,
+            exploded: false,
+            max_dist: OVERLAY_MAX_DIST_M,
+            label_dist: 50.0,
+        };
+        set.update(&camera, Vec2::new(800.0, 600.0), view);
+        let a = set.angle(OverlayId(0));
+        assert!(a.abs() > 0.05, "tilted along the wall: {a}");
+        assert!(
+            a.abs() <= std::f32::consts::FRAC_PI_2 + 1e-4,
+            "readable: {a}"
+        );
+        set.set_walls_low(true);
+        set.update(&camera, Vec2::new(800.0, 600.0), view);
+        assert_eq!(set.angle(OverlayId(0)), 0.0, "upright in the corner");
     }
 
     #[test]

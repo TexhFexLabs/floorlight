@@ -266,7 +266,10 @@ async fn pair_page_prefills_a_six_digit_code_only() {
             page.contains("name=\"code\"") && page.contains("value=\"\""),
             "{bad}: {page}"
         );
-        assert!(!page.contains("script"), "{bad}");
+        // the page's own auto-advance script (P8.6.5) is the only one; nothing from the
+        // request reaches the page
+        assert_eq!(page.matches("<script").count(), 1, "{bad}");
+        assert!(!page.contains("value=\"<"), "{bad}");
     }
 }
 

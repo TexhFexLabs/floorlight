@@ -121,7 +121,7 @@ pub fn panel_lines(replica: &Replica, b: &StationBinding) -> Vec<String> {
         let summary = attr_map(&e.data, "summary").and_then(text).unwrap_or("");
         let sev = attr_map(&e.data, "severity").and_then(text).unwrap_or("");
         out.push(
-            format!("⚫ live {}: {sev} {summary}", e.event_type)
+            format!("Live {}: {sev} {summary}", e.event_type)
                 .trim_end()
                 .to_owned(),
         );
@@ -139,7 +139,7 @@ pub fn panel_lines(replica: &Replica, b: &StationBinding) -> Vec<String> {
         out.extend(
             list_text(a("recommendations"))
                 .into_iter()
-                .map(|r| format!("➡ {r}")),
+                .map(|r| format!("→ {r}")),
         );
         if let Some(t) = a("generated_at").and_then(text) {
             out.push(format!("({t})"));
@@ -151,7 +151,7 @@ pub fn panel_lines(replica: &Replica, b: &StationBinding) -> Vec<String> {
         for i in list {
             let f = |k| attr_map(i, k).and_then(text).unwrap_or("–");
             out.push(format!(
-                "⚠ {} · {} · {} · {}",
+                "! {} · {} · {} · {}",
                 f("sensor_name"),
                 f("category"),
                 f("severity"),
@@ -185,8 +185,31 @@ impl WidgetProfile for HydroNode {
         }
     }
     fn panel(&self, ui: &mut egui::Ui, ctx: &mut ProfileCtx<'_>) {
-        for line in panel_lines(ctx.replica, ctx.binding) {
-            ui.label(line);
+        let t = crate::ds::tokens(ui.ctx());
+        let lines = panel_lines(ctx.replica, ctx.binding);
+        if lines.is_empty() {
+            return;
+        }
+        ui.label(crate::ds::text::small("HydroNode", &t).color(t.dim));
+        ui.add_space(t.space[1]);
+        for line in lines {
+            // incidents start with "! " (see `panel_lines`)
+            match line.strip_prefix("! ") {
+                Some(rest) => {
+                    ui.horizontal(|ui| {
+                        crate::ds::icon::show(
+                            ui,
+                            crate::ds::icon::Icon::TriangleAlert,
+                            13.0,
+                            t.warn,
+                        );
+                        ui.label(crate::ds::text::small(rest, &t));
+                    });
+                }
+                None => {
+                    ui.label(crate::ds::text::small(line, &t).color(t.dim));
+                }
+            }
         }
     }
     fn events(&self) -> &'static [&'static str] {

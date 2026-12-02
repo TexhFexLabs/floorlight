@@ -125,7 +125,11 @@ fn version_mismatch_is_answered_then_closed() {
     let mock = mock();
     let hub = start(&mock, false);
     let mut c = MockHubClient::connect(&hub.url, Some(&hub.viewer.token)).unwrap();
-    c.send(&ClientMsg::Hello { version: 2 }).unwrap();
+    // an app from before phase 8 (protocol 1) against this hub
+    c.send(&ClientMsg::Hello {
+        version: PROTOCOL_VERSION - 1,
+    })
+    .unwrap();
     let got = c.recv().unwrap();
     assert!(
         matches!(got, ServerMsg::Hello { error: Some(_), .. }),

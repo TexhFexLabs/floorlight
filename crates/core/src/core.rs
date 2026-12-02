@@ -18,6 +18,36 @@ pub enum Upstream {
     ListEntities(u32),
 }
 
+/// The `ListEntities` request id the core uses for its own registry fetch (P8.G.5); a
+/// hub numbers client requests from 1 up, so they never meet it.
+pub const INTERNAL_LIST_REQ: u32 = u32::MAX;
+
+/// The sound and setup entities of `of`'s HA device in a registry list (P8.G.5):
+/// `config` `number`/`switch`/`select`, not hidden, sorted by name.
+pub fn device_controls(
+    registry: &[EntityInfo],
+    of: &floorlight_protocol::EntityRef,
+) -> Vec<floorlight_protocol::EntityRef> {
+    let Some(dev) = registry
+        .iter()
+        .find(|e| e.id == *of)
+        .and_then(|e| e.device_id.as_deref())
+    else {
+        return Vec::new();
+    };
+    let mut v: Vec<&EntityInfo> = registry
+        .iter()
+        .filter(|e| {
+            e.device_id.as_deref() == Some(dev)
+                && e.category.as_deref() == Some("config")
+                && !e.hidden
+                && matches!(e.id.domain(), "number" | "switch" | "select")
+        })
+        .collect();
+    v.sort_by(|a, b| a.name.cmp(&b.name));
+    v.into_iter().map(|e| e.id.clone()).collect()
+}
+
 /// What the upstream client produced for one input, at protocol level.
 #[derive(Debug, Clone, Copy)]
 pub struct HaEvents<'a> {
@@ -50,6 +80,16 @@ pub struct Core {
     sun: crate::sun::SunTracker,
     /// Display names of the extra sources (P7.8.2), for the picker list.
     source_names: Vec<(floorlight_protocol::SourceId, Box<str>)>,
+    /// Home Assistant version from `auth_ok` (P8.3.3).
+    ha_version: Option<Box<str>>,
+    /// The `(version, entity_count)` last sent in `ServerMsg::HaInfo`.
+    last_ha_info: Option<(Box<str>, u32)>,
+    /// Alerts (P8.5.1, ADR 0043) and what their rules watch.
+    alerts: crate::alerts::Alerts,
+    alert_bindings: crate::alerts::AlertBindings,
+    /// The last HA registry list (P8.G.5), and players waiting for it.
+    registry: Option<Vec<EntityInfo>>,
+    controls_waiting: Vec<floorlight_protocol::EntityRef>,
 }
 
 impl Default for Core {
@@ -67,7 +107,82 @@ impl Core {
             changed: Vec::new(),
             sun: crate::sun::SunTracker::new(),
             source_names: Vec::new(),
+            ha_version: None,
+            last_ha_info: None,
+            alerts: crate::alerts::Alerts::new(crate::alerts::AlertConfig::default()),
+            alert_bindings: crate::alerts::AlertBindings::default(),
+            registry: None,
+            controls_waiting: Vec::new(),
         }
+    }
+
+    /// What the alert rules watch (rebuilt by the host when the house or the dashboards
+    /// change); re-evaluates at once.
+    pub fn set_alert_bindings(
+        &mut self,
+        b: crate::alerts::AlertBindings,
+        unix_ms: u64,
+        out: &mut Vec<ServerMsg>,
+    ) {
+        self.alert_bindings = b;
+        self.evaluate_alerts(unix_ms, out);
+    }
+
+    /// New thresholds (`hub.toml` `[alerts]`) and bindings together; re-evaluates once.
+    pub fn configure_alerts(
+        &mut self,
+        cfg: crate::alerts::AlertConfig,
+        b: crate::alerts::AlertBindings,
+        unix_ms: u64,
+        out: &mut Vec<ServerMsg>,
+    ) {
+        self.alerts.set_config(cfg);
+        self.set_alert_bindings(b, unix_ms, out);
+    }
+
+    /// Re-evaluates the alert rules (after entity changes and every
+    /// [`crate::alerts::ALERT_TICK_MS`]); appends `ServerMsg::Alerts` only when the list
+    /// changed.
+    pub fn evaluate_alerts(&mut self, unix_ms: u64, out: &mut Vec<ServerMsg>) {
+        if self
+            .alerts
+            .evaluate(&self.cache, &self.alert_bindings, unix_ms)
+        {
+            out.push(ServerMsg::Alerts(self.alerts.list().to_vec()));
+        }
+    }
+
+    /// The current alerts, most severe first.
+    pub fn alerts(&self) -> &[floorlight_protocol::Alert] {
+        self.alerts.list()
+    }
+
+    /// Records the HA version reported by `auth_ok` (P8.3.3) and broadcasts `HaInfo`.
+    pub fn set_ha_version(&mut self, version: &str, out: &mut Vec<ServerMsg>) {
+        if version.is_empty() {
+            return;
+        }
+        self.ha_version = Some(version.into());
+        self.emit_ha_info(out);
+    }
+
+    fn emit_ha_info(&mut self, out: &mut Vec<ServerMsg>) {
+        let Some(version) = &self.ha_version else {
+            return;
+        };
+        let count = u32::try_from(self.cache.len()).unwrap_or(u32::MAX);
+        if self
+            .last_ha_info
+            .as_ref()
+            .is_some_and(|(v, c)| v == version && *c == count)
+        {
+            return;
+        }
+        self.last_ha_info = Some((version.clone(), count));
+        out.push(ServerMsg::HaInfo {
+            version: version.clone(),
+            entity_count: count,
+        });
     }
 
     /// Recomputes the sun (call every [`crate::sun::SUN_TICK_MS`] and right after a new
@@ -151,6 +266,7 @@ impl Core {
                 outcome: outcome.clone(),
             });
         }
+        self.emit_ha_info(out);
     }
 
     /// Applies what another upstream source produced (a second HA instance or a poll data
@@ -252,6 +368,20 @@ impl Core {
             }
             ClientMsg::Command { id, cmd } => Some(Upstream::Command(id, cmd)),
             ClientMsg::ListEntities { req } => Some(Upstream::ListEntities(req)),
+            ClientMsg::GetDeviceControls { of } => {
+                if let Some(reg) = &self.registry {
+                    out.push(ServerMsg::DeviceControls {
+                        controls: device_controls(reg, &of),
+                        of,
+                    });
+                    return None;
+                }
+                let first = self.controls_waiting.is_empty();
+                if !self.controls_waiting.contains(&of) {
+                    self.controls_waiting.push(of);
+                }
+                first.then_some(Upstream::ListEntities(INTERNAL_LIST_REQ))
+            }
             ClientMsg::SaveHouse { .. }
             | ClientMsg::GetHouse
             | ClientMsg::GetArtwork { .. }
@@ -286,11 +416,26 @@ impl Core {
     /// The upstream answer to a `ListEntities` request: the registry list, or — when the
     /// registry is not allowed or failed — every known entity with its friendly name.
     pub fn on_entity_list(
-        &self,
+        &mut self,
         req: u32,
         result: Result<Vec<EntityInfo>, Box<str>>,
         out: &mut Vec<ServerMsg>,
     ) {
+        // every registry list refreshes the cache for the device controls (P8.G.5)
+        if let Ok(list) = &result {
+            self.registry = Some(list.clone());
+        }
+        for of in std::mem::take(&mut self.controls_waiting) {
+            let controls = self
+                .registry
+                .as_deref()
+                .map(|r| device_controls(r, &of))
+                .unwrap_or_default();
+            out.push(ServerMsg::DeviceControls { of, controls });
+        }
+        if req == INTERNAL_LIST_REQ {
+            return;
+        }
         let (source, entities) = match result {
             Ok(mut list) => {
                 // the other sources' entities, named by their source (review I1)
@@ -311,6 +456,9 @@ impl Core {
                         },
                         device,
                         device_id: None,
+                        platform: None,
+                        category: None,
+                        hidden: false,
                     });
                 }
                 (ListSource::Registry, list)
@@ -328,6 +476,9 @@ impl Core {
                         },
                         device: None,
                         device_id: None,
+                        platform: None,
+                        category: None,
+                        hidden: false,
                     })
                     .collect();
                 (ListSource::States, list)
@@ -364,10 +515,19 @@ impl Core {
         if let Some(s) = self.sun() {
             out.push(ServerMsg::Sun(Some(s)));
         }
+        if let Some(version) = &self.ha_version {
+            out.push(ServerMsg::HaInfo {
+                version: version.clone(),
+                entity_count: u32::try_from(self.cache.len()).unwrap_or(u32::MAX),
+            });
+        }
         if self.connection == ConnectionState::Connected || !self.cache.is_empty() {
             out.push(ServerMsg::Snapshot {
                 entities: self.snapshot(),
             });
+        }
+        if !self.alerts.list().is_empty() {
+            out.push(ServerMsg::Alerts(self.alerts.list().to_vec()));
         }
     }
 }
@@ -377,6 +537,54 @@ mod tests {
     use floorlight_protocol::{EntityRef, EntityState, SourceId};
 
     use super::*;
+
+    /// P8.5.1: the core sends the alert list once when it changes, and the greeting of a
+    /// new client carries it.
+    #[test]
+    fn alerts_flow_to_clients_once_and_in_the_greeting() {
+        let mut core = Core::new();
+        let mut out = Vec::new();
+        let door = EntityRef::new(SourceId(0), "binary_sensor.front");
+        core.on_ha(
+            HaEvents {
+                diffs: &[EntityDiff::Add {
+                    id: door.clone(),
+                    state: EntityState {
+                        state: "on".into(),
+                        attributes: Vec::new(),
+                        last_changed: 1_000.0,
+                        last_updated: 1_000.0,
+                    },
+                }],
+                snapshot_complete: true,
+                results: &[],
+                state: None,
+                events: &[],
+                location: None,
+            },
+            &mut out,
+        );
+        out.clear();
+        let now = 1_000_000 + 11 * 60_000;
+        core.set_alert_bindings(
+            crate::alerts::AlertBindings {
+                watched: vec![crate::alerts::AlertWatch {
+                    entity: door,
+                    object: Some("front".into()),
+                    opening: true,
+                }],
+                tiles: Vec::new(),
+            },
+            now,
+            &mut out,
+        );
+        assert!(matches!(&out[..], [ServerMsg::Alerts(l)] if l.len() == 1));
+        out.clear();
+        core.evaluate_alerts(now + 30_000, &mut out);
+        assert!(out.is_empty(), "unchanged: nothing sent");
+        core.welcome(&mut out);
+        assert!(matches!(out.last(), Some(ServerMsg::Alerts(l)) if l.len() == 1));
+    }
     use crate::Replica;
 
     fn r(id: &str) -> EntityRef {
@@ -752,6 +960,9 @@ mod tests {
             name: "Ceiling".into(),
             device: Some("Hue".into()),
             device_id: None,
+            platform: None,
+            category: None,
+            hidden: false,
         };
         let mut out = Vec::new();
         c.on_entity_list(1, Ok(vec![info.clone()]), &mut out);
@@ -801,5 +1012,89 @@ mod tests {
         assert_eq!(fwd, cmd);
         assert_eq!(id, CommandId(1));
         assert!(out.is_empty());
+    }
+
+    /// P8.G.5: a player's sound settings are the config `number`/`switch`/`select`
+    /// entities of its HA device, not hidden. Asked before the registry is known, the
+    /// core fetches it once and answers when it arrives; after that, at once.
+    #[test]
+    fn device_controls_from_the_registry() {
+        let mut c = connected_core();
+        let e = |id: &str, name: &str, dev: &str, cat: Option<&str>, hidden: bool| EntityInfo {
+            id: r(id),
+            name: name.into(),
+            device: None,
+            device_id: Some(dev.into()),
+            platform: Some("sonos".into()),
+            category: cat.map(Into::into),
+            hidden,
+        };
+        let list = vec![
+            e("media_player.tv", "TV", "arc", None, false),
+            e("number.arc_treble", "Treble", "arc", Some("config"), false),
+            e("number.arc_bass", "Bass", "arc", Some("config"), false),
+            e(
+                "switch.arc_night",
+                "Night sound",
+                "arc",
+                Some("config"),
+                false,
+            ),
+            e(
+                "switch.arc_light",
+                "Status light",
+                "arc",
+                Some("config"),
+                true,
+            ),
+            e(
+                "sensor.arc_format",
+                "Audio format",
+                "arc",
+                Some("diagnostic"),
+                false,
+            ),
+            e("button.arc_cancel", "Cancel", "arc", Some("config"), false),
+            e("number.move_bass", "Bass", "move", Some("config"), false),
+        ];
+        let ask = ClientMsg::GetDeviceControls {
+            of: r("media_player.tv"),
+        };
+        let mut out = Vec::new();
+        let up = c.on_client(ask.clone(), &mut out);
+        assert!(out.is_empty());
+        let Some(Upstream::ListEntities(req)) = up else {
+            panic!("{up:?}")
+        };
+        // a second ask while waiting does not fetch again
+        assert_eq!(c.on_client(ask.clone(), &mut out), None);
+        c.on_entity_list(req, Ok(list), &mut out);
+        let want = ServerMsg::DeviceControls {
+            of: r("media_player.tv"),
+            controls: vec![
+                r("number.arc_bass"),
+                r("switch.arc_night"),
+                r("number.arc_treble"),
+            ],
+        };
+        assert_eq!(
+            out,
+            vec![want.clone()],
+            "no EntityList for the internal fetch"
+        );
+        // cached: answered at once
+        let mut out = Vec::new();
+        assert_eq!(c.on_client(ask, &mut out), None);
+        assert_eq!(out, vec![want]);
+        // an entity without a device has none
+        let mut out = Vec::new();
+        c.on_client(ClientMsg::GetDeviceControls { of: r("light.x") }, &mut out);
+        assert_eq!(
+            out,
+            vec![ServerMsg::DeviceControls {
+                of: r("light.x"),
+                controls: vec![]
+            }]
+        );
     }
 }

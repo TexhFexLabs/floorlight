@@ -258,6 +258,25 @@ mod tests {
         }
     }
 
+    /// dpkg-shlibdeps on the amd64 runner cannot see the arm64 libc, so `$auto` left the
+    /// arm64 `.deb` without `Depends` (rc.4). The `arm64` variant names it explicitly,
+    /// keeps the package name, and the release job uses it for aarch64.
+    #[test]
+    fn arm64_deb_variant_depends_on_libc() {
+        let app = root().join("crates/app");
+        let doc: toml::Table =
+            toml::from_str(&std::fs::read_to_string(app.join("Cargo.toml")).unwrap()).unwrap();
+        let variant = &doc["package"]["metadata"]["deb"]["variants"]["arm64"];
+        assert_eq!(variant["name"].as_str(), Some("floorlight"));
+        assert_eq!(variant["depends"].as_str(), Some("libc6 (>= 2.31)"));
+        let release =
+            std::fs::read_to_string(root().join(".github/workflows/release.yml")).unwrap();
+        assert!(
+            release.contains("deb-variant: arm64") && release.contains("matrix.deb-variant"),
+            "release.yml must build the aarch64 .deb with --variant arm64"
+        );
+    }
+
     #[test]
     fn missing_binary_is_an_error() {
         let err = write_tarball(

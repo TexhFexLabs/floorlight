@@ -41,7 +41,7 @@ pub struct HubConfig {
     /// The theme mode: `auto` (default), `dark` or `light` (P5.3.1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
-    /// The dark and the light theme by name (default: the built-in Blueprint themes).
+    /// The dark and the light theme by name (default: Obsidian and Papier, ADR 0041).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme_dark: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -68,9 +68,95 @@ pub struct HubConfig {
     /// More Home Assistant instances and data sources (`[[sources]]`, P7.8.2, P7.5).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<crate::sources::SourceConfig>,
+    /// Alert thresholds (`[alerts]`, P8.5.1, ADR 0043).
+    #[serde(default, skip_serializing_if = "AlertsConfig::is_default")]
+    pub alerts: AlertsConfig,
+    /// The quick access default list (`[quick]`, P8.11.2, ADR 0047).
+    #[serde(default, skip_serializing_if = "QuickConfig::is_empty")]
+    pub quick: QuickConfig,
     /// Keys this version does not know; kept on save.
     #[serde(flatten)]
     pub extra: toml::Table,
+}
+
+/// `[quick]` in `hub.toml` (P8.11.2, ADR 0047): the quick access default list.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct QuickConfig {
+    #[serde(default)]
+    pub entities: Vec<String>,
+}
+
+impl QuickConfig {
+    fn is_empty(&self) -> bool {
+        self.entities.is_empty()
+    }
+
+    /// The list as entity refs (`<source>:<id>`, a plain id is Home Assistant's source 0;
+    /// review M1); entries a hand edit made invalid are dropped.
+    pub fn refs(&self) -> Vec<floorlight_protocol::EntityRef> {
+        let all: Vec<_> = self
+            .entities
+            .iter()
+            .filter_map(|e| floorlight_protocol::EntityRef::from_stored(e))
+            .filter(|e| floorlight_protocol::msg::QUICK_DOMAINS.contains(&e.domain()))
+            .collect();
+        all.into_iter()
+            .take(floorlight_protocol::msg::QUICK_MAX)
+            .collect()
+    }
+}
+
+/// `[alerts]` in `hub.toml` (P8.5.1, ADR 0043): when the core's alert rules fire.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AlertsConfig {
+    /// Minutes a door, window or garage may stay open.
+    pub open_min: u32,
+    /// Minutes a bound entity may stay unavailable.
+    pub unavailable_min: u32,
+    /// Battery percentage below which a battery alerts.
+    pub battery_pct: f32,
+}
+
+impl Default for AlertsConfig {
+    fn default() -> Self {
+        let d = floorlight_core::alerts::AlertConfig::default();
+        Self {
+            open_min: d.open_min,
+            unavailable_min: d.unavailable_min,
+            battery_pct: d.battery_pct,
+        }
+    }
+}
+
+impl AlertsConfig {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Within the ranges the settings accept (review M8: `hub.toml` may be edited by hand).
+    pub fn clamped(self) -> Self {
+        let d = Self::default();
+        Self {
+            open_min: self.open_min.clamp(1, 1440),
+            unavailable_min: self.unavailable_min.clamp(1, 1440),
+            battery_pct: if self.battery_pct.is_finite() {
+                self.battery_pct.round().clamp(1.0, 100.0)
+            } else {
+                d.battery_pct
+            },
+        }
+    }
+
+    /// The core's form.
+    pub fn to_core(self) -> floorlight_core::alerts::AlertConfig {
+        let c = self.clamped();
+        floorlight_core::alerts::AlertConfig {
+            open_min: c.open_min,
+            unavailable_min: c.unavailable_min,
+            battery_pct: c.battery_pct,
+        }
+    }
 }
 
 /// Device settings; the whole file is kept as a table so unknown keys survive a save.
@@ -171,6 +257,8 @@ impl HubConfig {
         credentials_allowed: bool,
     ) -> floorlight_protocol::HubSettings {
         floorlight_protocol::HubSettings {
+            addon: false,
+            quick: self.quick.refs(),
             ha_url: self.ha_url.as_deref().map(Into::into),
             theme: self.theme.as_deref().map(Into::into),
             theme_dark: self.theme_dark.as_deref().map(Into::into),
@@ -182,6 +270,14 @@ impl HubConfig {
             // filled in by the core host, which knows the served house (P7.6.3)
             house: None,
             houses: Vec::new(),
+            alerts: {
+                let a = self.alerts.clamped();
+                floorlight_protocol::AlertThresholds {
+                    open_min: a.open_min,
+                    unavailable_min: a.unavailable_min,
+                    battery_pct: a.battery_pct as u32,
+                }
+            },
         }
     }
 
@@ -199,6 +295,18 @@ impl HubConfig {
         if s.port == 0 {
             return Err("the port must be 1–65535".into());
         }
+        if !s.alerts.is_valid() {
+            return Err("alert thresholds out of range".into());
+        }
+        floorlight_protocol::msg::check_quick(&s.quick)?;
+        self.quick = QuickConfig {
+            entities: s.quick.iter().map(|e| e.to_stored()).collect(),
+        };
+        self.alerts = AlertsConfig {
+            open_min: s.alerts.open_min,
+            unavailable_min: s.alerts.unavailable_min,
+            battery_pct: s.alerts.battery_pct as f32,
+        };
         self.theme = s.theme.as_deref().map(Into::into);
         self.theme_dark = s.theme_dark.as_deref().map(Into::into);
         self.theme_light = s.theme_light.as_deref().map(Into::into);
@@ -319,6 +427,10 @@ impl DeviceConfig {
                 toml::Value::String(p.quality.as_str().into()),
             );
             t.insert("roof".into(), toml::Value::Boolean(p.roof));
+            t.insert(
+                "motion".into(),
+                toml::Value::String(p.motion.as_str().into()),
+            );
         }
     }
 
@@ -360,6 +472,20 @@ impl DeviceConfig {
                 .get("keyring")
                 .and_then(toml::Value::as_bool)
                 .unwrap_or(false);
+            s.device_name = text(d, "name").filter(|n| !n.trim().is_empty());
+            // `quick = "hub" | "hidden" | ["light.a", …]` (P8.11.2, ADR 0047)
+            s.quick = match d.get("quick") {
+                Some(toml::Value::Array(a)) => floorlight_ui::quick_bar::QuickChoice::parse(
+                    &a.iter()
+                        .filter_map(|v| v.as_str())
+                        .collect::<Vec<_>>()
+                        .join(","),
+                ),
+                Some(toml::Value::String(t)) if t == "hidden" => {
+                    floorlight_ui::quick_bar::QuickChoice::Hidden
+                }
+                _ => floorlight_ui::quick_bar::QuickChoice::Hub,
+            };
         }
         if let Some(k) = self.section("kiosk") {
             let secs = |key: &str, dflt: u32| {
@@ -380,6 +506,18 @@ impl DeviceConfig {
                 }
             }
         }
+        if let Some(m) = self.section("media") {
+            use floorlight_ui::app::settings::media_ref;
+            s.media.show = m.get("show").and_then(toml::Value::as_bool).unwrap_or(true);
+            s.media.pin = text(m, "pin")
+                .filter(|p| !p.is_empty())
+                .map(|p| media_ref(&p));
+            s.media.extra = m
+                .get("extra")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str()).map(media_ref).collect())
+                .unwrap_or_default();
+        }
         if s.validate().is_err() {
             tracing::warn!("ignoring invalid kiosk timings in config.toml");
             s.kiosk = Default::default();
@@ -399,13 +537,52 @@ impl DeviceConfig {
                 t.remove(k);
             }
         };
+        let m = self.section_mut("media");
+        m.insert("show".into(), toml::Value::Boolean(s.media.show));
+        put(m, "pin", s.media.pin.as_ref().map(|p| p.id.as_str()));
+        m.insert(
+            "extra".into(),
+            toml::Value::Array(
+                s.media
+                    .extra
+                    .iter()
+                    .map(|e| toml::Value::String(e.id.as_str().into()))
+                    .collect(),
+            ),
+        );
         let d = self.section_mut("device");
         put(d, "language", s.language.as_deref());
         put(d, "default_view", s.default_view.as_deref());
         put(d, "role", s.startup_role.map(|r| r.as_str()));
         put(d, "hub", s.startup_hub.as_deref());
         put(d, "osk", Some(s.osk.as_str()));
+        match &s.quick {
+            floorlight_ui::quick_bar::QuickChoice::Hub => {
+                d.remove("quick");
+            }
+            floorlight_ui::quick_bar::QuickChoice::Hidden => {
+                d.insert("quick".into(), toml::Value::String("hidden".into()));
+            }
+            floorlight_ui::quick_bar::QuickChoice::List(l) => {
+                d.insert(
+                    "quick".into(),
+                    toml::Value::Array(
+                        l.iter()
+                            .map(|e| toml::Value::String(e.to_stored()))
+                            .collect(),
+                    ),
+                );
+            }
+        }
         d.insert("keyring".into(), toml::Value::Boolean(s.keyring));
+        put(
+            d,
+            "name",
+            s.device_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty()),
+        );
         let k = self.section_mut("kiosk");
         k.insert(
             "idle_home_s".into(),
@@ -530,6 +707,82 @@ mod tests {
         assert!(h.settings(true, false).has_token);
     }
 
+    /// P8.11.2: `[quick]` round-trips through the hub settings; a bad list is refused.
+    #[test]
+    fn quick_section_round_trips() {
+        let mut hub: HubConfig =
+            toml::from_str("[quick]\nentities = [\"light.a\", \"sensor.no\"]\n").unwrap();
+        let s = hub.settings(false, false);
+        assert_eq!(s.quick.len(), 1, "a hand-edited sensor is dropped");
+        let mut change = s.clone();
+        change.quick.push(floorlight_protocol::EntityRef::new(
+            floorlight_protocol::SourceId(0),
+            "scene.movie",
+        ));
+        hub.apply(&change).unwrap();
+        assert_eq!(hub.quick.entities, ["light.a", "scene.movie"]);
+        assert!(toml::to_string(&hub).unwrap().contains("[quick]"));
+        change.quick.push(floorlight_protocol::EntityRef::new(
+            floorlight_protocol::SourceId(0),
+            "sensor.t",
+        ));
+        assert!(hub.apply(&change).is_err());
+    }
+
+    /// Review M1: an entry of a second Home Assistant (source 1) keeps its source through
+    /// a save and a reload; old plain ids stay source 0.
+    #[test]
+    fn quick_keeps_the_source() {
+        use floorlight_protocol::{EntityRef, SourceId};
+        let mut hub: HubConfig = toml::from_str("[quick]\nentities = [\"light.a\"]\n").unwrap();
+        let mut change = hub.settings(false, false);
+        change
+            .quick
+            .push(EntityRef::new(SourceId(1), "switch.office_fan"));
+        hub.apply(&change).unwrap();
+        let text = toml::to_string(&hub).unwrap();
+        let reloaded: HubConfig = toml::from_str(&text).unwrap();
+        assert_eq!(
+            reloaded.settings(false, false).quick,
+            [
+                EntityRef::new(SourceId(0), "light.a"),
+                EntityRef::new(SourceId(1), "switch.office_fan"),
+            ]
+        );
+    }
+
+    /// Review M8: out-of-range values in a hand-edited `hub.toml` are clamped, so the
+    /// settings the UI sends back are valid and a save goes through.
+    #[test]
+    fn hand_edited_alerts_are_clamped() {
+        let mut hub: HubConfig =
+            toml::from_str("[alerts]\nopen_min = 0\nbattery_pct = nan\n").unwrap();
+        let s = hub.settings(false, true);
+        assert!(s.alerts.is_valid(), "{:?}", s.alerts);
+        assert!(hub.apply(&s).is_ok());
+        let core = AlertsConfig {
+            open_min: 0,
+            unavailable_min: 5000,
+            battery_pct: 250.0,
+        }
+        .to_core();
+        assert_eq!(
+            (core.open_min, core.unavailable_min, core.battery_pct),
+            (1, 1440, 100.0)
+        );
+    }
+
+    #[test]
+    fn alerts_section_defaults_and_overrides() {
+        let hub: HubConfig = toml::from_str("[alerts]\nopen_min = 5\n").unwrap();
+        assert_eq!(hub.alerts.open_min, 5);
+        assert_eq!(hub.alerts.unavailable_min, 2);
+        assert_eq!(hub.alerts.battery_pct, 15.0);
+        let none: HubConfig = toml::from_str("").unwrap();
+        assert!(none.alerts.is_default());
+        assert!(!toml::to_string(&none).unwrap().contains("[alerts]"));
+    }
+
     #[test]
     fn missing_file_is_empty() {
         let c = DeviceConfig::load(&tempdir("missing").join("config.toml")).unwrap();
@@ -573,6 +826,51 @@ mod tests {
         assert_eq!(mode, 0o600, "{mode:o}");
     }
 
+    /// P8.11.1: the media pill settings survive a save and a load.
+    #[test]
+    fn media_settings_round_trip() {
+        use floorlight_ui::app::settings::{DeviceSettings, media_ref};
+        let path = tempdir("media").join("config.toml");
+        let mut c = DeviceConfig::load(&path).unwrap();
+        assert!(c.device_settings().media.show, "shown by default");
+        let mut s = DeviceSettings::default();
+        s.media.show = false;
+        s.media.pin = Some(media_ref("media_player.sonos"));
+        s.media.extra = vec![
+            media_ref("media_player.phone"),
+            media_ref("media_player.tv"),
+        ];
+        c.set_device_settings(&s);
+        c.save(&path).unwrap();
+        let back = DeviceConfig::load(&path).unwrap().device_settings();
+        assert_eq!(back.media, s.media);
+        for q in [
+            floorlight_ui::quick_bar::QuickChoice::Hidden,
+            floorlight_ui::quick_bar::QuickChoice::List(vec![media_ref("light.a")]),
+            // review M1: a second Home Assistant's entry keeps its source
+            floorlight_ui::quick_bar::QuickChoice::List(vec![
+                media_ref("light.a"),
+                floorlight_protocol::EntityRef::new(
+                    floorlight_protocol::SourceId(1),
+                    "switch.office_fan",
+                ),
+            ]),
+            floorlight_ui::quick_bar::QuickChoice::Hub,
+        ] {
+            let mut s2 = s.clone();
+            s2.quick = q;
+            c.set_device_settings(&s2);
+            c.save(&path).unwrap();
+            assert_eq!(
+                DeviceConfig::load(&path).unwrap().device_settings().quick,
+                s2.quick
+            );
+            assert_eq!(DeviceSettings::parse_pairs(&s2.to_pairs()).quick, s2.quick);
+        }
+        // the web client's pairs too
+        assert_eq!(DeviceSettings::parse_pairs(&s.to_pairs()).media, s.media);
+    }
+
     #[test]
     fn viewer_prefs_round_trip() {
         use floorlight_ui::app::DevicePrefs;
@@ -586,6 +884,7 @@ mod tests {
             heatmap: Some(floorlight_render::heat::HeatValue::Humidity),
             quality: floorlight_render::Quality::Low,
             roof: false,
+            motion: floorlight_ui::ds::MotionMode::Reduced,
         };
         c.set_touch_pin(Some("sha256$00$11"));
         c.set_prefs(&p);

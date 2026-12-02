@@ -111,6 +111,32 @@ struct Offscreen {
     /// The orbit scenarios fix the sun; the others follow the core's (P5.2.2).
     fixed_sun: bool,
     north_deg: f32,
+    /// The 3D view's glass (bottom bar, tool column, callouts): the blur runs under it
+    /// on every scene frame, as in the app (preview 5).
+    glass: floorlight_render::BlurRegions,
+}
+
+/// The glass of the 3D view at `size` (window px), laid out like the desktop shell: the
+/// floating bar at the bottom, the tool column on the right and five callouts.
+pub fn chrome_glass(size: (u32, u32)) -> floorlight_render::BlurRegions {
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    let mut g = floorlight_render::BlurRegions::default();
+    // floating bar (floor, heatmap, walls), centred, 20 px above the bottom
+    g.push([w / 2.0 - 410.0, h - 66.0, w / 2.0 + 410.0, h - 20.0]);
+    // tool column: six 36 px buttons with 8 px gaps
+    g.push([w - 56.0, 120.0, w - 20.0, 120.0 + 6.0 * 44.0]);
+    // five callouts across the stage
+    for (fx, fy) in [
+        (0.30, 0.30),
+        (0.55, 0.22),
+        (0.70, 0.45),
+        (0.40, 0.55),
+        (0.60, 0.70),
+    ] {
+        let (x, y) = (w * fx, h * fy);
+        g.push([x, y, x + 190.0, y + 34.0]);
+    }
+    g
 }
 
 impl Offscreen {
@@ -135,8 +161,11 @@ impl Offscreen {
         self.renderer.update_instances(&self.gpu, &self.changes);
         self.renderer.set_slot_states(&self.gpu, &self.slot_changes);
         let camera = state.camera.uniform(self.size);
-        let cmd = self.renderer.render(&self.gpu, &self.view, &camera);
-        self.gpu.queue.submit([cmd]);
+        let cmd = self.renderer.render(&self.gpu, &camera);
+        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+        self.renderer.blur_backdrop(&mut enc, &self.glass);
+        self.renderer.present(&mut enc, &self.view);
+        self.gpu.queue.submit([cmd, enc.finish()]);
         let _ = self.gpu.device.poll(wgpu::PollType::wait_indefinitely());
         (
             t0.elapsed().as_secs_f32() * 1000.0,
@@ -161,9 +190,16 @@ pub fn run_bench(
     let now_ms = || u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     let now_us = || u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
 
+    // ADR 0045: Ultra's budget is for a 1440 × 900 logical window on a 2× (Retina) screen
+    let size = if scenario == BenchScenario::OrbitUltra {
+        ULTRA_SIZE
+    } else {
+        size
+    };
     let gpu = pollster_block_on(GpuContext::headless(GpuOptions::default()))
         .map_err(|e| e.to_string())?;
     let backend = format!("{:?} {}", gpu.info.backend, gpu.info.name);
+    let low_power_igpu = floorlight_render::low_power_igpu(&gpu.info.name);
     let mut renderer = Renderer::new(
         &gpu,
         OFFSCREEN_FORMAT,
@@ -171,12 +207,41 @@ pub fn run_bench(
         Palette::blueprint_dark_placeholder(),
     );
     let level = match timing.quality {
+        _ if scenario == BenchScenario::OrbitUltra => floorlight_render::Quality::Ultra,
         floorlight_render::Quality::Auto => {
             floorlight_render::auto_level(gpu.info.backend, &gpu.info.name)
         }
         q => q,
     };
-    renderer.set_quality(&gpu, floorlight_render::QualitySettings::of(level));
+    // as the app: Auto tunes its level to the adapter (ADR 0049)
+    let mut settings = if timing.quality == floorlight_render::Quality::Auto
+        && scenario != BenchScenario::OrbitUltra
+    {
+        floorlight_render::QualitySettings::auto(level, &gpu.info.name)
+    } else {
+        floorlight_render::QualitySettings::of(level)
+    };
+    if scenario == BenchScenario::OrbitUltra {
+        settings = settings.for_display(2.0);
+    }
+    // a bench-only experiment knob to split the cost of a level (preview 5 performance):
+    // `shadow1024`, `noblur`, `nomsaa`, and for `ui-anim` `noblit`, `noegui`, `nopanel`
+    // (P8.14.2), comma-separated
+    let tweak = std::env::var("FLOORLIGHT_BENCH_TWEAK").unwrap_or_default();
+    let tweaked = |k: &str| tweak.split(',').any(|t| t.trim() == k);
+    if !tweak.is_empty() {
+        let t = &tweak;
+        for k in t.split(',') {
+            match k.trim() {
+                "shadow1024" => settings.shadow = 1024,
+                "noblur" => settings.backdrop_blur = false,
+                "nomsaa" => settings.msaa = 1,
+                _ => {}
+            }
+        }
+        tracing::info!(tweak = %t, ?settings, "bench tweak");
+    }
+    renderer.set_quality(&gpu, settings);
     let objects = object_instances(house, renderer.palette());
     renderer.set_house(&gpu, geometry, &objects);
     state.set_scene(house, &objects);
@@ -209,6 +274,7 @@ pub fn run_bench(
         slot_changes: Vec::with_capacity(256),
         fixed_sun: false,
         north_deg: house.north_deg,
+        glass: chrome_glass(size),
     };
     let viewport = Vec2::new(size.0 as f32, size.1 as f32);
 
@@ -226,6 +292,8 @@ pub fn run_bench(
         resolution: size,
         startup_ms,
         quality: Some(level.as_str().into()),
+        // the ADR 0049 class picks the ui-anim limit (ADR 0050)
+        low_power_igpu: Some(low_power_igpu),
         ..BenchReport::default()
     };
 
@@ -283,6 +351,12 @@ pub fn run_bench(
                     distance: IDLE_LIVE_DISTANCE_M,
                     ..pose
                 });
+                // a room tag stands in the back corner as seen from there (B6)
+                let at = w.anchor_at(state.camera.eye());
+                state.camera.set_pose(floorlight_render::CameraPose {
+                    target: at,
+                    ..state.camera.pose()
+                });
             }
             let prefs = floorlight_ui::app::DevicePrefs::default();
             let mut layout = |state: &mut AppState| {
@@ -328,7 +402,7 @@ pub fn run_bench(
                 .map(|(a, b)| ((b.saturating_sub(a)) as f64 / (wall_s * 1000.0) * 100.0) as f32);
             frame_count += idle_frames;
         }
-        BenchScenario::Orbit | BenchScenario::OrbitLit => {
+        BenchScenario::Orbit | BenchScenario::OrbitLit | BenchScenario::OrbitUltra => {
             if scenario == BenchScenario::OrbitLit
                 && !off
                     .renderer
@@ -441,6 +515,204 @@ pub fn run_bench(
             report.ws_to_present_p95_ms = p95(&probe.ws_to_present);
             report.tap_to_confirmed_p95_ms = probe.confirmed_p95();
         }
+        BenchScenario::UiAnim => {
+            // P8.2.1 (D24): static scene rendered once; pointer sweeps the tool column at
+            // 60 Hz and the detail panel opens/closes every 1 s; every frame is blit + egui.
+            let egui_ctx = egui::Context::default();
+            floorlight_ui::ds::apply(
+                &egui_ctx,
+                &floorlight_ui::ds::Tokens::fallback(),
+                egui::Visuals::dark(),
+            );
+            let mut egui_renderer = egui_wgpu::Renderer::new(
+                &off.gpu.device,
+                OFFSCREEN_FORMAT,
+                egui_wgpu::RendererOptions::default(),
+            );
+            // the glass samples the blurred backdrop at High, as in the app (preview 5)
+            if let Some(view) = off.renderer.backdrop_view() {
+                let id = egui_renderer.register_native_texture(
+                    &off.gpu.device,
+                    view,
+                    wgpu::FilterMode::Linear,
+                );
+                floorlight_ui::ds::surfaces::set_backdrop(
+                    &egui_ctx,
+                    floorlight_ui::ds::surfaces::BackdropTex(Some(id)),
+                );
+            }
+            let mut glass = Vec::new();
+            let mut regions = floorlight_render::BlurRegions::default();
+            let i18n = floorlight_ui::I18n::new("en");
+            let first_obj = house
+                .floors
+                .iter()
+                .flat_map(|f| f.objects.iter())
+                .find(|o| o.entity.is_some());
+            let mut panel = first_obj.map(|o| floorlight_ui::DetailPanel::new(o.id.clone()));
+            // the media pill is painted every frame too (P8.11.1): while a player plays, the
+            // app adds one such UI-only frame per second (ADR 0047)
+            let mut media = floorlight_ui::media_bar::MediaBar::default();
+            let camera = state.camera.uniform(size);
+
+            let scene_before = off.renderer.scene_renders();
+            let cmd = off.renderer.render(&off.gpu, &camera);
+            off.gpu.queue.submit([cmd]);
+            let _ = off.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+
+            frames.reset();
+            let mut cpu = FrameStats::new();
+            let t0 = Instant::now();
+            while t0.elapsed() < timing.orbit {
+                let elapsed = t0.elapsed();
+                let t_s = elapsed.as_secs_f32();
+                let phase = (t_s * std::f32::consts::TAU * 1.0).sin() * 0.5 + 0.5;
+                let px = (size.0 as f32 - 36.0).max(8.0);
+                let py = 72.0 + phase * 240.0;
+                let show_panel =
+                    !tweaked("nopanel") && (elapsed.as_millis() / 1_000).is_multiple_of(2);
+
+                let frame_t0 = Instant::now();
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(size.0 as f32, size.1 as f32),
+                    )),
+                    time: Some(elapsed.as_secs_f64()),
+                    events: vec![egui::Event::PointerMoved(egui::pos2(px, py))],
+                    ..Default::default()
+                };
+                let mut full = egui_ctx.run_ui(raw, |ui| {
+                    use floorlight_ui::ds::icon::Icon;
+                    egui::Area::new(egui::Id::unique("bench-tools"))
+                        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-16.0, 64.0))
+                        .show(ui.ctx(), |ui| {
+                            ui.vertical(|ui| {
+                                for icon in [
+                                    Icon::Plus,
+                                    Icon::Minus,
+                                    Icon::Compass,
+                                    Icon::House,
+                                    Icon::PanelsTopLeft,
+                                    Icon::Layers,
+                                ] {
+                                    let _ = floorlight_ui::ds::widgets::IconButton::new(icon)
+                                        .glass()
+                                        .show(ui);
+                                }
+                            });
+                        });
+                    let _ = floorlight_ui::media_bar::show(
+                        ui.ctx(),
+                        &mut media,
+                        floorlight_ui::media_bar::PillCtx {
+                            replica: &state.replica,
+                            house,
+                            i18n: &i18n,
+                            free: egui::Rect::from_min_size(
+                                egui::pos2(64.0, 56.0),
+                                egui::vec2(size.0 as f32 - 64.0, size.1 as f32 - 56.0),
+                            ),
+                            artwork: None,
+                            now_s: std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map_or(0.0, |d| d.as_secs_f64()),
+                            now_ms: now_ms(),
+                            dimmed: false,
+                            beside: 0.0,
+                            commands: true,
+                        },
+                    );
+                    if show_panel && let Some(p) = panel.as_mut() {
+                        let target = state.panel_target(&p.object).map(|(id, st, kind)| {
+                            floorlight_ui::PanelTarget {
+                                id,
+                                state: st,
+                                kind,
+                                artwork: None,
+                                replica: Some(&state.replica),
+                                object_remote: None,
+                            }
+                        });
+                        let _ = p.show(
+                            ui,
+                            floorlight_ui::PanelLayout::Side,
+                            target,
+                            &Default::default(),
+                            &i18n,
+                            now_ms(),
+                            true,
+                        );
+                    }
+                });
+                let prims = egui_ctx.tessellate(full.shapes, full.pixels_per_point);
+                let screen = egui_wgpu::ScreenDescriptor {
+                    size_in_pixels: [size.0, size.1],
+                    pixels_per_point: full.pixels_per_point,
+                };
+                for (id, deltas) in &full.textures_delta.set {
+                    for d in deltas {
+                        egui_renderer.update_texture(&off.gpu.device, &off.gpu.queue, *id, d);
+                    }
+                }
+                let mut enc = off.gpu.device.create_command_encoder(&Default::default());
+                let mut cmds = egui_renderer.update_buffers(
+                    &off.gpu.device,
+                    &off.gpu.queue,
+                    &mut enc,
+                    &prims,
+                    &screen,
+                );
+                floorlight_ui::ds::surfaces::glass_rects(&egui_ctx, &mut glass);
+                regions.clear();
+                for r in &glass {
+                    regions.push([r.min.x, r.min.y, r.max.x, r.max.y]);
+                }
+                off.renderer.blur_backdrop(&mut enc, &regions);
+                if !tweaked("noblit") {
+                    off.renderer.present(&mut enc, &off.view);
+                }
+                if !tweaked("noegui") {
+                    let mut pass = enc
+                        .begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("ui-anim egui"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: &off.view,
+                                depth_slice: None,
+                                resolve_target: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Load,
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        })
+                        .forget_lifetime();
+                    egui_renderer.render(&mut pass, &prims, &screen);
+                }
+                for id in &full.textures_delta.free {
+                    egui_renderer.free_texture(id);
+                }
+                full.textures_delta.clear();
+                cmds.push(enc.finish());
+                cpu.record_ms(frame_t0.elapsed().as_secs_f32() * 1000.0);
+                off.gpu.queue.submit(cmds);
+                let _ = off.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+                frames.record_ms(frame_t0.elapsed().as_secs_f32() * 1000.0);
+                frame_count += 1;
+            }
+            let rendered = off.renderer.scene_renders() - scene_before;
+            if rendered != 1 {
+                return Err(format!(
+                    "ui-anim rendered the 3D scene {rendered} times, expected 1"
+                ));
+            }
+            report.scene_renders = Some(rendered);
+            report.ui_cpu_p95_ms = Some(cpu.p95());
+        }
     }
 
     report.frames = frame_count;
@@ -477,6 +749,9 @@ fn check_confirm(
     }
 }
 
+/// `orbit-ultra`'s render size: 1440 × 900 logical at 2× (ADR 0045).
+pub const ULTRA_SIZE: (u32, u32) = (2880, 1800);
+
 pub fn scenario_name(s: BenchScenario) -> &'static str {
     match s {
         BenchScenario::Idle => "idle",
@@ -485,6 +760,8 @@ pub fn scenario_name(s: BenchScenario) -> &'static str {
         BenchScenario::OrbitLit => "orbit-lit",
         BenchScenario::Toggle => "toggle",
         BenchScenario::Startup => "startup",
+        BenchScenario::UiAnim => "ui-anim",
+        BenchScenario::OrbitUltra => "orbit-ultra",
     }
 }
 
@@ -519,9 +796,10 @@ mod tests {
         let house =
             floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
                 .unwrap();
-        // the floor lamp's head covers 75–100 % of its 1.6 m height
+        // the floor lamp wears its slim look (P8.10.4): the lit tube covers 12–98 % of its
+        // 1.6 m height
         let c = first_lamp_centre(&house).unwrap();
-        assert!((c - Vec3::new(4.2, 3.2, 1.4)).length() < 1e-5, "{c}");
+        assert!((c - Vec3::new(4.2, 3.2, 0.88)).length() < 1e-5, "{c}");
     }
 
     #[test]

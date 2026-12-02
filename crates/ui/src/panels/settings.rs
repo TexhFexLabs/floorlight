@@ -26,6 +26,26 @@ pub enum Tab {
 }
 
 impl Tab {
+    /// Every tab, in the side navigation's order.
+    pub const ALL: [Tab; 6] = [
+        Tab::Device,
+        Tab::HomeAssistant,
+        Tab::Hub,
+        Tab::Devices,
+        Tab::Backups,
+        Tab::Bundle,
+    ];
+
+    /// Only admins see this tab.
+    pub fn admin_only(self) -> bool {
+        self != Tab::Device
+    }
+
+    /// The Fluent key of the tab's name.
+    pub fn label_key(self) -> &'static str {
+        self.key()
+    }
+
     fn key(self) -> &'static str {
         match self {
             Self::Device => "settings-tab-device",
@@ -91,6 +111,8 @@ pub enum HubStatus {
 /// What the window shows besides its own draft.
 pub struct SettingsView<'a> {
     pub info: &'a ProcessInfo,
+    /// Kiosk mode: no Ultra quality (ADR 0045).
+    pub kiosk: bool,
     /// The session may change hub-wide settings.
     pub admin: bool,
     /// Paired devices exist on this core host (hub roles and clients of a hub).
@@ -115,7 +137,16 @@ pub struct SettingsView<'a> {
     pub secure: bool,
     /// The saved views of the house (for the default view).
     pub views: &'a [String],
+    /// Home Assistant's connection, version and entity count (the status card, P8.6.3).
+    pub ha_connection: ConnectionState,
+    pub ha_info: Option<(&'a str, u32)>,
+    /// The built-in palettes, for the theme cards' previews (preview 3).
+    pub palettes: &'a [floorlight_protocol::theme::ThemePalette],
     pub unix_ms: u64,
+    /// Every media player HA knows, with its name (the media pill's pin and extras).
+    pub players: &'a [(floorlight_protocol::EntityRef, String)],
+    /// Every entity a quick access chip can show, with its name (P8.11.2).
+    pub quick: &'a [(floorlight_protocol::EntityRef, String)],
 }
 
 /// The window's state.
@@ -142,6 +173,18 @@ pub struct SettingsPanel {
     login_user: String,
     login_password: String,
     login_code: String,
+    /// The default view's menu is open (P8.6.3).
+    view_menu: bool,
+    /// The media pill's pin menu is open (P8.11.1).
+    media_pin_open: bool,
+    /// "Restart now" was pressed.
+    restart_request: bool,
+    /// The house menu of the hub tab is open.
+    house_menu: bool,
+    /// Phone (P8.8.1): a tab's page is shown, not the list of tabs.
+    pub phone_detail: bool,
+    /// The next `open_with` shows the phone list (the tab bar's Settings).
+    pub phone_list: bool,
 }
 
 impl SettingsPanel {
@@ -149,6 +192,8 @@ impl SettingsPanel {
     pub fn open_with(&mut self, tab: Tab, current: DeviceSettings) {
         self.open = true;
         self.tab = tab;
+        // the tab bar opens the list; a link to a tab (the header, a banner) its page
+        self.phone_detail = !std::mem::take(&mut self.phone_list);
         self.night_text = format_night(current.kiosk.night);
         self.draft = Some(current.clone());
         self.stored = Some(current);
@@ -189,6 +234,286 @@ impl SettingsPanel {
         t
     }
 
+    /// The device form or the hub form has unsaved edits (the leave prompt; review M3).
+    pub fn is_dirty(&self) -> bool {
+        self.device_dirty() || self.hub.is_dirty()
+    }
+
+    /// The device form differs from what is stored (the unsaved-changes bar).
+    pub fn device_dirty(&self) -> bool {
+        let Some(d) = self.draft.as_ref() else {
+            return false;
+        };
+        let mut candidate = d.clone();
+        if let Ok(n) = parse_night(&self.night_text) {
+            candidate.kiosk.night = n;
+        } else {
+            return true;
+        }
+        self.stored.as_ref() != Some(&candidate)
+    }
+
+    /// Drops the changes of both forms (leaving without saving).
+    pub fn discard(&mut self) {
+        self.discard_device();
+        self.hub.discard();
+    }
+
+    /// Drops the device form's changes (the unsaved-changes bar).
+    pub fn discard_device(&mut self) {
+        if let Some(s) = self.stored.clone() {
+            self.night_text = format_night(s.kiosk.night);
+            self.draft = Some(s);
+        }
+        self.error = None;
+    }
+
+    /// The device form as settings to store, or the validation error (shown on the form).
+    fn save_candidate(&mut self) -> Option<SettingsAction> {
+        let mut candidate = self.draft.clone()?;
+        match parse_night(&self.night_text).and_then(|n| {
+            candidate.kiosk.night = n;
+            candidate.validate()
+        }) {
+            Ok(()) => Some(SettingsAction::SaveDevice(candidate)),
+            Err(e) => {
+                self.error = Some(e);
+                None
+            }
+        }
+    }
+
+    /// Draws the settings as a full page (P8.3.1, D10; the design's layout in P8.6.3): the
+    /// side navigation, the tab's title and hint, its sections, and the unsaved-changes bar.
+    pub fn show_page(
+        &mut self,
+        root: &mut egui::Ui,
+        i18n: &I18n,
+        v: SettingsView<'_>,
+    ) -> Option<SettingsAction> {
+        use crate::ds::icon::Icon;
+        use crate::ds::nav::{SideGroup, SideItem, SideNav};
+        let tabs = Self::tabs(v.admin, v.hub);
+        if !tabs.contains(&self.tab) {
+            self.tab = Tab::Device;
+        }
+        self.hub.sync(v.hub_settings);
+        let t = crate::ds::tokens(root.ctx());
+        let mut action = None;
+        let devices_badge = v.devices.map(|d| d.len().to_string());
+        let backups_badge = v.backups.map(|b| b.len().to_string());
+        let label = |tab: Tab| i18n.t(tab.key()).into_owned();
+        let labels: Vec<(Tab, String)> = Tab::ALL.iter().map(|&x| (x, label(x))).collect();
+        let name_of = |tab: Tab| {
+            labels
+                .iter()
+                .find(|(x, _)| *x == tab)
+                .map_or("", |(_, l)| l.as_str())
+        };
+        let local = [SideItem {
+            id: Tab::Device,
+            icon: Icon::Monitor,
+            label: name_of(Tab::Device),
+            badge: None,
+        }];
+        let hub_items: Vec<SideItem<'_, Tab>> = tabs
+            .iter()
+            .filter(|x| **x != Tab::Device)
+            .map(|&x| SideItem {
+                id: x,
+                icon: match x {
+                    Tab::HomeAssistant => Icon::House,
+                    Tab::Hub => Icon::Server,
+                    Tab::Devices => Icon::Smartphone,
+                    Tab::Backups => Icon::History,
+                    _ => Icon::FileArchive,
+                },
+                label: name_of(x),
+                badge: match x {
+                    Tab::Devices => devices_badge.as_deref(),
+                    Tab::Backups => backups_badge.as_deref(),
+                    _ => None,
+                },
+            })
+            .collect();
+        let g_local = i18n.t("settings-group-local");
+        let g_hub = i18n.t("settings-group-hub");
+        let mut groups = vec![SideGroup {
+            title: &g_local,
+            items: &local,
+        }];
+        if !hub_items.is_empty() {
+            groups.push(SideGroup {
+                title: &g_hub,
+                items: &hub_items,
+            });
+        }
+        let title = self
+            .stored
+            .as_ref()
+            .and_then(|s| s.device_name.clone())
+            .unwrap_or_else(|| v.info.hostname.clone());
+        let eyebrow = i18n.t("settings-title");
+        let mut pick = None;
+        let phone = crate::ds::layout::Breakpoint::of(root.ctx().content_rect().size())
+            == crate::ds::layout::Breakpoint::Phone;
+        let (mx, my) = if phone { (16, 12) } else { (28, 22) };
+        let mut back = false;
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(t.bg).inner_margin(egui::Margin {
+                left: mx,
+                right: mx,
+                top: my,
+                bottom: 16,
+            }))
+            .show(root, |ui| {
+                ui.scope_builder(
+                    egui::UiBuilder::new().scope_id(egui::Id::unique("settings-page-body")),
+                    |ui| {
+                        let wide = ui.available_width() >= 900.0;
+                        let content =
+                            |ui: &mut egui::Ui,
+                             this: &mut Self,
+                             action: &mut Option<SettingsAction>| {
+                                egui::ScrollArea::vertical()
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        ui.set_max_width(ui.available_width().min(880.0));
+                                        ui.label(
+                                            egui::RichText::new(name_of(this.tab))
+                                                .font(crate::ds::text::font(
+                                                    crate::ds::text::Weight::Regular,
+                                                    t.size.section,
+                                                ))
+                                                .color(t.text),
+                                        );
+                                        let hint_key = format!("{}-hint", this.tab.key());
+                                        let hint = i18n.t(&hint_key);
+                                        if !hint.ends_with("-hint") {
+                                            ui.label(
+                                                crate::ds::text::small(hint.as_ref(), &t)
+                                                    .color(t.dim),
+                                            );
+                                        }
+                                        ui.add_space(t.space[4]);
+                                        if let Some(a) = this.tab_body(ui, i18n, &v) {
+                                            *action = Some(a);
+                                        }
+                                        // room for the unsaved-changes bar
+                                        ui.add_space(72.0);
+                                    });
+                            };
+                        if phone && !self.phone_detail {
+                            // phone: the list of tabs first (spec §4.5)
+                            egui::ScrollArea::vertical()
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    pick = SideNav::new(&eyebrow, &title, &groups, None).show(ui);
+                                });
+                        } else if phone {
+                            if crate::ds::widgets::Button::new(&eyebrow)
+                                .icon(Icon::ChevronLeft)
+                                .kind(crate::ds::widgets::ButtonKind::Ghost)
+                                .size(crate::ds::widgets::ButtonSize::S)
+                                .show(ui)
+                                .clicked()
+                            {
+                                back = true;
+                            }
+                            ui.add_space(t.space[1]);
+                            content(ui, self, &mut action);
+                        } else if wide {
+                            ui.horizontal_top(|ui| {
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(240.0, ui.available_height()),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        ui.set_width(240.0);
+                                        pick =
+                                            SideNav::new(&eyebrow, &title, &groups, Some(self.tab))
+                                                .show(ui);
+                                    },
+                                );
+                                ui.add_space(40.0);
+                                ui.vertical(|ui| content(ui, self, &mut action));
+                            });
+                        } else {
+                            let opts: Vec<(Tab, &str)> =
+                                tabs.iter().map(|&x| (x, name_of(x))).collect();
+                            let mut tab = self.tab;
+                            ui.horizontal_wrapped(|ui| {
+                                if crate::ds::widgets::Segmented::new(
+                                    "settings-tabs",
+                                    &mut tab,
+                                    &opts,
+                                )
+                                .show(ui)
+                                .changed()
+                                {
+                                    pick = Some(tab);
+                                }
+                            });
+                            ui.add_space(t.space[3]);
+                            content(ui, self, &mut action);
+                        }
+                    },
+                );
+            });
+        if back {
+            self.phone_detail = false;
+        }
+        if let Some(tab) = pick {
+            if phone {
+                self.phone_detail = true;
+            }
+            if tab != self.tab {
+                self.tab = tab;
+                if tab == Tab::Backups {
+                    action = Some(SettingsAction::RefreshBackups);
+                }
+            }
+        }
+        // the unsaved-changes bar, floating at the bottom of the page
+        if self.tab == Tab::Device {
+            let dirty = self.device_dirty();
+            let screen = root.ctx().content_rect();
+            let w = 560.0_f32.min(screen.width() - 32.0);
+            let mut bar = crate::ds::surfaces::DirtyAction::None;
+            if dirty {
+                egui::Area::new(egui::Id::unique("settings-dirty-bar"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(egui::pos2(
+                        screen.center().x - w / 2.0 + 32.0,
+                        screen.max.y - 72.0,
+                    ))
+                    .fade_in(false)
+                    .show(root.ctx(), |ui| {
+                        ui.set_width(w);
+                        bar = crate::ds::surfaces::DirtyBar::new(
+                            true,
+                            &i18n.t("settings-dirty"),
+                            &i18n.t("settings-discard"),
+                            &i18n.t("settings-save"),
+                        )
+                        .show(ui);
+                    });
+            }
+            match bar {
+                crate::ds::surfaces::DirtyAction::Save => {
+                    if let Some(a) = self.save_candidate() {
+                        action = Some(a);
+                    }
+                }
+                crate::ds::surfaces::DirtyAction::Discard => self.discard_device(),
+                crate::ds::surfaces::DirtyAction::None => {}
+            }
+        }
+        if std::mem::take(&mut self.restart_request) {
+            action = Some(SettingsAction::Restart);
+        }
+        action
+    }
+
     pub fn show(
         &mut self,
         ctx: &egui::Context,
@@ -215,95 +540,7 @@ impl SettingsPanel {
             .max_width((screen.width() - 32.0).max(280.0))
             .max_height((screen.height() - 48.0).max(240.0))
             .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for t in &tabs {
-                        let b = egui::Button::selectable(self.tab == *t, i18n.t(t.key()))
-                            .min_size(egui::vec2(44.0, 36.0));
-                        if ui.add(b).clicked() && self.tab != *t {
-                            self.tab = *t;
-                            if *t == Tab::Backups {
-                                action = Some(SettingsAction::RefreshBackups);
-                            }
-                        }
-                    }
-                });
-                ui.separator();
-                let footer = self.tab == Tab::Device;
-                // save and its error sit above the form: always visible, whatever scrolls
-                if footer {
-                    if let Some(a) = self.device_footer(ui, i18n, &v) {
-                        action = Some(a);
-                    }
-                    ui.separator();
-                }
-                egui::ScrollArea::vertical()
-                    .max_height(if footer {
-                        // the tabs and the footer keep their room on small screens
-                        (screen.height() * 0.55)
-                            .min(screen.height() - 260.0)
-                            .max(100.0)
-                    } else {
-                        (screen.height() - 140.0).max(120.0)
-                    })
-                    .show(ui, |ui| match self.tab {
-                        Tab::Device => self.device_tab(ui, i18n, &v),
-                        Tab::HomeAssistant | Tab::Hub => {
-                            if self.tab == Tab::HomeAssistant
-                                && let Some(a) = self.login_form(ui, i18n, &v)
-                            {
-                                action = Some(a);
-                            }
-                            if let Some(s) = v.hub_settings
-                                && self.tab == Tab::Hub
-                                && let Some(a) =
-                                    super::hub_settings::house_picker(ui, i18n, s, v.house_error)
-                            {
-                                action = Some(SettingsAction::Hub(a));
-                            }
-                            if v.hub_settings.is_none() {
-                                ui.label(i18n.t("devices-loading"));
-                            } else if let Some(a) = self.hub.body(ui, i18n, v.themes) {
-                                action = Some(SettingsAction::Hub(a));
-                            }
-                            if self.tab == Tab::Hub {
-                                ui.separator();
-                                if ui.button(i18n.t("settings-import-theme")).clicked() {
-                                    action = Some(SettingsAction::ImportTheme);
-                                }
-                                match v.theme_result {
-                                    Some(Ok(())) => {
-                                        ui.label(i18n.t("settings-theme-imported"));
-                                    }
-                                    Some(Err(e)) => {
-                                        ui.colored_label(
-                                            ui.visuals().error_fg_color,
-                                            i18n.notice(e),
-                                        );
-                                    }
-                                    None => {}
-                                }
-                            }
-                        }
-                        Tab::Bundle => action = self.bundle_tab(ui, i18n, &v),
-                        Tab::Backups => {
-                            if let Some(a) = self.backups_tab(ui, i18n, &v) {
-                                action = Some(a);
-                            }
-                        }
-                        Tab::Devices => {
-                            action = self
-                                .devices
-                                .body(
-                                    ui,
-                                    i18n,
-                                    v.devices,
-                                    v.pair_code,
-                                    v.unix_ms,
-                                    v.info.pair_base.as_deref(),
-                                )
-                                .map(SettingsAction::Devices);
-                        }
-                    });
+                action = self.show_body(ui, i18n, &v, &tabs, Some(screen.height()));
             });
         if !open {
             self.open = false;
@@ -312,205 +549,627 @@ impl SettingsPanel {
         action
     }
 
-    fn device_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n, v: &SettingsView<'_>) {
-        // role and hub status (owner feedback 2026-11-29)
-        egui::Grid::new("settings-role")
-            .num_columns(2)
-            .show(ui, |ui| {
-                ui.label(i18n.t("settings-role"));
-                ui.label(i18n.t(v.info.role.key()));
-                ui.end_row();
-                if let Some(h) = &v.info.hub {
-                    ui.label(i18n.t("settings-hub"));
-                    ui.label(h.as_str());
-                    ui.end_row();
-                }
-                if v.hub_status != HubStatus::NotAClient {
-                    ui.label(i18n.t("settings-hub-status"));
-                    let (key, color) = match &v.hub_status {
-                        HubStatus::Reachable { .. } => {
-                            ("settings-hub-reachable", ui.visuals().selection.bg_fill)
-                        }
-                        _ => ("settings-hub-unreachable", ui.visuals().error_fg_color),
-                    };
-                    ui.colored_label(color, i18n.t(key));
-                    ui.end_row();
-                }
-                ui.label(i18n.t("settings-version"));
-                let mut args = crate::FluentArgs::new();
-                args.set("app", v.info.version);
-                match &v.hub_status {
-                    HubStatus::Reachable { version: Some(h) } if &**h != v.info.version => {
-                        args.set("hub", h.to_string());
-                        ui.colored_label(
-                            ui.visuals().warn_fg_color,
-                            i18n.t_args("settings-version-mismatch", Some(&args)),
-                        );
-                    }
-                    _ => {
-                        ui.label(i18n.t_args("settings-version-app", Some(&args)));
+    fn show_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        v: &SettingsView<'_>,
+        tabs: &[Tab],
+        window_h: Option<f32>,
+    ) -> Option<SettingsAction> {
+        let mut action = None;
+        ui.horizontal_wrapped(|ui| {
+            for t in tabs {
+                let b = egui::Button::selectable(self.tab == *t, i18n.t(t.key()))
+                    .min_size(egui::vec2(44.0, 36.0));
+                if ui.add(b).clicked() && self.tab != *t {
+                    self.tab = *t;
+                    if *t == Tab::Backups {
+                        action = Some(SettingsAction::RefreshBackups);
                     }
                 }
-                ui.end_row();
-            });
+            }
+        });
         ui.separator();
+        let footer = self.tab == Tab::Device;
+        // save and its error sit above the form: always visible, whatever scrolls
+        if footer {
+            if let Some(a) = self.device_footer(ui, i18n, v) {
+                action = Some(a);
+            }
+            ui.separator();
+        }
+        let mut scroll = egui::ScrollArea::vertical();
+        if let Some(h) = window_h {
+            scroll = scroll.max_height(if footer {
+                // the tabs and the footer keep their room on small screens
+                (h * 0.55).min(h - 260.0).max(100.0)
+            } else {
+                (h - 140.0).max(120.0)
+            });
+        }
+        scroll.show(ui, |ui| {
+            if let Some(a) = self.tab_body(ui, i18n, v) {
+                action = Some(a);
+            }
+        });
+        action
+    }
+
+    /// The content of the current tab.
+    fn tab_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        v: &SettingsView<'_>,
+    ) -> Option<SettingsAction> {
+        let mut action = None;
+        match self.tab {
+            Tab::Device => self.device_tab(ui, i18n, v),
+            Tab::HomeAssistant => {
+                self.ha_status(ui, i18n, v);
+                // the add-on reaches HA through the Supervisor: nothing to sign in (P8.G.3)
+                let addon = v.hub_settings.is_some_and(|h| h.addon);
+                if !addon && let Some(a) = self.login_form(ui, i18n, v) {
+                    action = Some(a);
+                }
+                if !addon
+                    && v.hub_settings.is_some()
+                    && let Some(a) = self.hub.body_part(
+                        ui,
+                        i18n,
+                        v.themes,
+                        v.palettes,
+                        v.quick,
+                        super::hub_settings::HubPart::Access,
+                    )
+                {
+                    action = Some(SettingsAction::Hub(a));
+                }
+            }
+            Tab::Hub => {
+                if let Some(s) = v.hub_settings
+                    && let Some(a) = super::hub_settings::house_picker(
+                        ui,
+                        i18n,
+                        s,
+                        v.house_error,
+                        &mut self.house_menu,
+                    )
+                {
+                    action = Some(SettingsAction::Hub(a));
+                }
+                if v.hub_settings.is_none() {
+                    ui.label(i18n.t("devices-loading"));
+                } else if let Some(a) = self.hub.body_part(
+                    ui,
+                    i18n,
+                    v.themes,
+                    v.palettes,
+                    v.quick,
+                    super::hub_settings::HubPart::Hub,
+                ) {
+                    action = Some(SettingsAction::Hub(a));
+                }
+                let t = crate::ds::tokens(ui.ctx());
+                ui.add_space(t.space[3]);
+                ui.horizontal(|ui| {
+                    if crate::ds::widgets::Button::new(&i18n.t("settings-import-theme"))
+                        .kind(crate::ds::widgets::ButtonKind::Secondary)
+                        .icon(crate::ds::icon::Icon::Upload)
+                        .show(ui)
+                        .clicked()
+                    {
+                        action = Some(SettingsAction::ImportTheme);
+                    }
+                    match v.theme_result {
+                        Some(Ok(())) => {
+                            ui.label(
+                                crate::ds::text::small(
+                                    i18n.t("settings-theme-imported").as_ref(),
+                                    &t,
+                                )
+                                .color(t.ok),
+                            );
+                        }
+                        Some(Err(e)) => {
+                            ui.label(crate::ds::text::small(i18n.notice(e), &t).color(t.alert));
+                        }
+                        None => {}
+                    }
+                });
+            }
+            Tab::Bundle => action = self.bundle_tab(ui, i18n, v),
+            Tab::Backups => {
+                if let Some(a) = self.backups_tab(ui, i18n, v) {
+                    action = Some(a);
+                }
+            }
+            Tab::Devices => {
+                action = self
+                    .devices
+                    .body(
+                        ui,
+                        i18n,
+                        v.devices,
+                        v.pair_code,
+                        v.unix_ms,
+                        v.info.pair_base.as_deref(),
+                    )
+                    .map(SettingsAction::Devices);
+            }
+        }
+        action
+    }
+
+    fn device_tab(&mut self, ui: &mut egui::Ui, i18n: &I18n, v: &SettingsView<'_>) {
+        use crate::ds::layout::row;
+        use crate::ds::surfaces::{KeyValueGrid, Section};
+        use crate::ds::widgets::{Segmented, Slider, Stepper, Switch, TextField};
+        let t = crate::ds::tokens(ui.ctx());
+        // role, hub status, version, hub address (the mockup's info grid)
+        let role = i18n.t(v.info.role.key()).into_owned();
+        let mut args = crate::FluentArgs::new();
+        args.set("app", v.info.version);
+        let (version, mismatch) = match &v.hub_status {
+            HubStatus::Reachable { version: Some(h) } if &**h != v.info.version => {
+                args.set("hub", h.to_string());
+                (
+                    i18n.t_args("settings-version-mismatch", Some(&args))
+                        .into_owned(),
+                    true,
+                )
+            }
+            _ => (format!("floorlight {}", v.info.version), false),
+        };
+        let status = match &v.hub_status {
+            HubStatus::NotAClient => None,
+            HubStatus::Reachable { .. } => Some(i18n.t("settings-hub-reachable").into_owned()),
+            HubStatus::Unreachable(_) => Some(i18n.t("settings-hub-unreachable").into_owned()),
+        };
+        let l_role = i18n.t("settings-role");
+        let l_status = i18n.t("settings-hub-status");
+        let l_version = i18n.t("settings-version");
+        let l_hub = i18n.t("settings-hub");
+        let mut items: Vec<(&str, &str, bool)> = vec![(&l_role, &role, false)];
+        if let Some(st) = &status {
+            items.push((&l_status, st, false));
+        }
+        items.push((&l_version, &version, false));
+        if let Some(h) = &v.info.hub {
+            items.push((&l_hub, h.as_str(), true));
+        }
+        crate::ds::surfaces::Card::new().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            KeyValueGrid::new(&items).columns(4).show(ui);
+        });
+        if mismatch {
+            ui.label(text_warn(&i18n.t("settings-version-mismatch-hint"), &t));
+        }
+        // a refused save: at the top, where it is seen whatever scrolled
+        if let Some(e) = self.error {
+            ui.add_space(t.space[2]);
+            crate::ds::surfaces::Banner::new(
+                crate::ds::surfaces::BannerKind::Alert,
+                i18n.t(e.key()).as_ref(),
+            )
+            .show(ui);
+        }
+        ui.add_space(t.space[4]);
         let Some(d) = self.draft.as_mut() else {
             ui.label(i18n.t("devices-loading"));
             return;
         };
-        egui::Grid::new("settings-device")
-            .num_columns(2)
-            .show(ui, |ui| {
-                ui.label(i18n.t("settings-language"));
-                let system = i18n.t("settings-language-system").into_owned();
-                let name = |l: &str| match l {
-                    "de" => "Deutsch",
-                    _ => "English",
-                };
-                egui::ComboBox::from_id_salt("settings-language")
-                    .selected_text(
-                        d.language
-                            .as_deref()
-                            .map_or(system.clone(), |l| name(l).to_owned()),
-                    )
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut d.language, None, system.clone());
-                        for l in crate::i18n::LANGUAGES {
-                            ui.selectable_value(&mut d.language, Some(l.to_owned()), name(l));
+
+        // --- Display
+        Section::new(&i18n.t("settings-section-display")).show(ui, |ui| {
+            let system = i18n.t("settings-language-system");
+            let mut lang = match d.language.as_deref() {
+                Some("de") => 1usize,
+                Some(_) => 2,
+                None => 0,
+            };
+            row(
+                ui,
+                &i18n.t("settings-language"),
+                Some(&i18n.t("settings-language-hint")),
+                |ui| {
+                    let opts = [(0usize, system.as_ref()), (1, "Deutsch"), (2, "English")];
+                    if Segmented::new("set-lang", &mut lang, &opts)
+                        .show(ui)
+                        .changed()
+                    {
+                        d.language = match lang {
+                            1 => Some("de".into()),
+                            2 => Some("en".into()),
+                            _ => None,
+                        };
+                    }
+                },
+            );
+            Section::separator(ui);
+            row(
+                ui,
+                &i18n.t("settings-quality"),
+                Some(&i18n.t("settings-quality-hint")),
+                |ui| {
+                    let choices = quality_choices(cfg!(target_arch = "wasm32"), v.kiosk);
+                    let labels: Vec<String> = choices
+                        .iter()
+                        .map(|q| {
+                            i18n.t(&format!("settings-quality-{}", q.as_str()))
+                                .into_owned()
+                        })
+                        .collect();
+                    let opts: Vec<(floorlight_render::Quality, &str)> = choices
+                        .iter()
+                        .zip(&labels)
+                        .map(|(q, l)| (*q, l.as_str()))
+                        .collect();
+                    Segmented::new("set-quality", &mut d.prefs.quality, &opts).show(ui);
+                },
+            );
+            Section::separator(ui);
+            row(
+                ui,
+                &i18n.t("settings-markers"),
+                Some(&i18n.t("settings-markers-hint")),
+                |ui| {
+                    let labels = [
+                        i18n.t(density_key(MarkerDensity::All)),
+                        i18n.t(density_key(MarkerDensity::Important)),
+                        i18n.t(density_key(MarkerDensity::None)),
+                    ];
+                    let opts = [
+                        (MarkerDensity::All, labels[0].as_ref()),
+                        (MarkerDensity::Important, labels[1].as_ref()),
+                        (MarkerDensity::None, labels[2].as_ref()),
+                    ];
+                    Segmented::new("set-markers", &mut d.prefs.marker_density, &opts).show(ui);
+                },
+            );
+            Section::separator(ui);
+            row(
+                ui,
+                &i18n.t("settings-label-distance"),
+                Some(&i18n.t("settings-label-distance-hint")),
+                |ui| {
+                    let (lo, hi) = crate::app::host::ROOM_LABEL_DIST_RANGE_M;
+                    Slider::new(&mut d.prefs.room_label_dist_m, lo..=hi)
+                        .suffix(" m")
+                        .width(220.0)
+                        .show(ui);
+                },
+            );
+            Section::separator(ui);
+            row(
+                ui,
+                &i18n.t("settings-motion"),
+                Some(&i18n.t("settings-motion-hint")),
+                |ui| {
+                    use crate::ds::MotionMode;
+                    let labels = [
+                        i18n.t("settings-motion-subtle"),
+                        i18n.t("settings-motion-expressive"),
+                        i18n.t("settings-motion-reduced"),
+                    ];
+                    let opts = [
+                        (MotionMode::Subtle, labels[0].as_ref()),
+                        (MotionMode::Expressive, labels[1].as_ref()),
+                        (MotionMode::Reduced, labels[2].as_ref()),
+                    ];
+                    Segmented::new("set-motion", &mut d.prefs.motion, &opts).show(ui);
+                },
+            );
+            Section::separator(ui);
+            row(
+                ui,
+                &i18n.t("settings-default-view"),
+                Some(&i18n.t("settings-default-view-hint")),
+                |ui| {
+                    let home = i18n.t("settings-default-view-home").into_owned();
+                    let current = d.default_view.clone().unwrap_or_else(|| home.clone());
+                    let mut names: Vec<String> = vec![home.clone()];
+                    names.extend(v.views.iter().cloned());
+                    if let Some(i) = select_menu(
+                        ui,
+                        "set-default-view",
+                        &current,
+                        &names,
+                        &mut self.view_menu,
+                    ) {
+                        d.default_view = (i > 0).then(|| names[i].clone());
+                    }
+                },
+            );
+        });
+        ui.add_space(t.space[4]);
+
+        // --- Input & security
+        Section::new(&i18n.t("settings-section-input")).show(ui, |ui| {
+            row(
+                ui,
+                &i18n.t("settings-osk"),
+                Some(&i18n.t("settings-osk-hint")),
+                |ui| {
+                    let labels = [
+                        i18n.t(osk_key(OskMode::Auto)),
+                        i18n.t(osk_key(OskMode::Always)),
+                        i18n.t(osk_key(OskMode::Never)),
+                    ];
+                    let opts = [
+                        (OskMode::Auto, labels[0].as_ref()),
+                        (OskMode::Always, labels[1].as_ref()),
+                        (OskMode::Never, labels[2].as_ref()),
+                    ];
+                    Segmented::new("set-osk", &mut d.osk, &opts).show(ui);
+                },
+            );
+            if v.info.keyring {
+                Section::separator(ui);
+                row(
+                    ui,
+                    &i18n.t("settings-keyring"),
+                    Some(&i18n.t("settings-keyring-hint")),
+                    |ui| {
+                        Switch::new(&mut d.keyring).show(ui);
+                    },
+                );
+            }
+        });
+        ui.add_space(t.space[4]);
+
+        // --- Bottom bars (P8.11.1, design §11.4)
+        Section::new(&i18n.t("settings-bottom-bars")).show(ui, |ui| {
+            row(
+                ui,
+                &i18n.t("settings-media-bar"),
+                Some(&i18n.t("settings-media-bar-hint")),
+                |ui| {
+                    Switch::new(&mut d.media.show).show(ui);
+                },
+            );
+            Section::separator(ui);
+            row(
+                ui,
+                &i18n.t("settings-quick"),
+                Some(&i18n.t("settings-quick-hint")),
+                |ui| {
+                    use crate::quick_bar::QuickChoice;
+                    let mut pick = match d.quick {
+                        QuickChoice::Hub => 0u8,
+                        QuickChoice::Hidden => 1,
+                        QuickChoice::List(_) => 2,
+                    };
+                    let labels = [
+                        i18n.t("settings-quick-hub"),
+                        i18n.t("settings-quick-hidden"),
+                        i18n.t("settings-quick-own"),
+                    ];
+                    let opts = [
+                        (0u8, labels[0].as_ref()),
+                        (1, labels[1].as_ref()),
+                        (2, labels[2].as_ref()),
+                    ];
+                    if Segmented::new("set-quick", &mut pick, &opts)
+                        .show(ui)
+                        .changed()
+                    {
+                        d.quick = match pick {
+                            0 => QuickChoice::Hub,
+                            1 => QuickChoice::Hidden,
+                            _ => QuickChoice::List(Vec::new()),
+                        };
+                    }
+                },
+            );
+            if let crate::quick_bar::QuickChoice::List(list) = &mut d.quick {
+                crate::quick_bar::list_editor(ui, "device", list, v.quick, i18n);
+            }
+            if d.media.show && !v.players.is_empty() {
+                Section::separator(ui);
+                let auto = i18n.t("settings-media-pin-auto").into_owned();
+                let names: Vec<String> = std::iter::once(auto)
+                    .chain(v.players.iter().map(|(_, n)| n.clone()))
+                    .collect();
+                let at = d
+                    .media
+                    .pin
+                    .as_ref()
+                    .and_then(|p| v.players.iter().position(|(e, _)| e == p))
+                    .map_or(0, |i| i + 1);
+                row(
+                    ui,
+                    &i18n.t("settings-media-pin"),
+                    Some(&i18n.t("settings-media-pin-hint")),
+                    |ui| {
+                        if let Some(i) = select_menu(
+                            ui,
+                            "set-media-pin",
+                            &names[at],
+                            &names,
+                            &mut self.media_pin_open,
+                        ) {
+                            d.media.pin = (i > 0).then(|| v.players[i - 1].0.clone());
                         }
-                    });
-                ui.end_row();
-                ui.label(i18n.t("settings-quality"));
-                let qkey =
-                    |q: floorlight_render::Quality| format!("settings-quality-{}", q.as_str());
-                egui::ComboBox::from_id_salt("settings-quality")
-                    .selected_text(i18n.t(&qkey(d.prefs.quality)).into_owned())
-                    .show_ui(ui, |ui| {
-                        use floorlight_render::Quality;
-                        for q in [Quality::Auto, Quality::High, Quality::Medium, Quality::Low] {
-                            let label = i18n.t(&qkey(q)).into_owned();
-                            ui.selectable_value(&mut d.prefs.quality, q, label);
+                    },
+                );
+            }
+        });
+        ui.add_space(t.space[4]);
+
+        // --- Start
+        Section::new(&i18n.t("settings-startup")).show(ui, |ui| {
+            if v.info.restart_supported {
+                row(
+                    ui,
+                    &i18n.t("settings-startup-role"),
+                    Some(&i18n.t("settings-restart-needed")),
+                    |ui| {
+                        let roles = [
+                            ProcessRole::Standalone,
+                            ProcessRole::HubApp,
+                            ProcessRole::Hub,
+                            ProcessRole::Client,
+                        ];
+                        let labels: Vec<String> =
+                            roles.iter().map(|r| i18n.t(r.key()).into_owned()).collect();
+                        let opts: Vec<(ProcessRole, &str)> = roles
+                            .iter()
+                            .copied()
+                            .zip(labels.iter().map(String::as_str))
+                            .collect();
+                        let mut role = d.startup_role.unwrap_or_default();
+                        if Segmented::new("set-role", &mut role, &opts)
+                            .show(ui)
+                            .changed()
+                        {
+                            d.startup_role = Some(role);
                         }
-                    });
-                ui.end_row();
-                ui.label(i18n.t("settings-markers"));
-                egui::ComboBox::from_id_salt("settings-markers")
-                    .selected_text(i18n.t(density_key(d.prefs.marker_density)))
-                    .show_ui(ui, |ui| {
-                        for m in [
-                            MarkerDensity::All,
-                            MarkerDensity::Important,
-                            MarkerDensity::None,
-                        ] {
-                            ui.selectable_value(
-                                &mut d.prefs.marker_density,
-                                m,
-                                i18n.t(density_key(m)),
-                            );
-                        }
-                    });
-                ui.end_row();
-                ui.label(i18n.t("settings-label-distance"));
-                let (lo, hi) = crate::app::host::ROOM_LABEL_DIST_RANGE_M;
-                ui.add(egui::Slider::new(&mut d.prefs.room_label_dist_m, lo..=hi).suffix(" m"));
-                ui.end_row();
-                ui.label(i18n.t("settings-default-view"));
-                let home = i18n.t("settings-default-view-home").into_owned();
-                egui::ComboBox::from_id_salt("settings-default-view")
-                    .selected_text(d.default_view.clone().unwrap_or_else(|| home.clone()))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut d.default_view, None, home.clone());
-                        for name in v.views {
-                            ui.selectable_value(
-                                &mut d.default_view,
-                                Some(name.clone()),
-                                name.as_str(),
-                            );
-                        }
-                    });
-                ui.end_row();
-                if v.info.keyring {
-                    ui.label(i18n.t("settings-keyring"));
-                    ui.checkbox(&mut d.keyring, i18n.t("settings-keyring-hint"));
-                    ui.end_row();
-                }
-                ui.label(i18n.t("settings-osk"));
-                egui::ComboBox::from_id_salt("settings-osk")
-                    .selected_text(i18n.t(osk_key(d.osk)))
-                    .show_ui(ui, |ui| {
-                        for m in [OskMode::Auto, OskMode::Always, OskMode::Never] {
-                            ui.selectable_value(&mut d.osk, m, i18n.t(osk_key(m)));
-                        }
-                    });
-                ui.end_row();
-            });
-        if v.info.restart_supported {
-            ui.separator();
-            crate::style::section(ui, &i18n.t("settings-startup"));
-            egui::Grid::new("settings-startup")
-                .num_columns(2)
-                .show(ui, |ui| {
-                    ui.label(i18n.t("settings-startup-role"));
-                    let current = d.startup_role.unwrap_or_default();
-                    egui::ComboBox::from_id_salt("settings-startup-role")
-                        .selected_text(i18n.t(current.key()))
-                        .show_ui(ui, |ui| {
-                            for r in [
-                                ProcessRole::Standalone,
-                                ProcessRole::HubApp,
-                                ProcessRole::Hub,
-                                ProcessRole::Client,
-                            ] {
-                                ui.selectable_value(&mut d.startup_role, Some(r), i18n.t(r.key()));
-                            }
-                        });
-                    ui.end_row();
-                    if d.startup_role == Some(ProcessRole::Client) {
-                        ui.label(i18n.t("settings-startup-hub"));
+                    },
+                );
+                if d.startup_role == Some(ProcessRole::Client) {
+                    Section::separator(ui);
+                    row(ui, &i18n.t("settings-startup-hub"), None, |ui| {
                         let mut text = d.startup_hub.clone().unwrap_or_default();
-                        if ui
-                            .add(egui::TextEdit::singleline(&mut text).hint_text("server:7420")) // i18n-ok: an example value
+                        if TextField::new(&mut text)
+                            .mono()
+                            .placeholder("server:7420") // i18n-ok: an example value
+                            .width(220.0)
+                            .show(ui)
                             .changed()
                         {
                             d.startup_hub =
                                 (!text.trim().is_empty()).then(|| text.trim().to_owned());
                         }
-                        ui.end_row();
+                    });
+                }
+                Section::separator(ui);
+            }
+            row(
+                ui,
+                &i18n.t("settings-device-name"),
+                Some(&i18n.t("settings-device-name-hint")),
+                |ui| {
+                    let mut text = d.device_name.clone().unwrap_or_default();
+                    if TextField::new(&mut text)
+                        .placeholder(&v.info.hostname)
+                        .width(220.0)
+                        .show(ui)
+                        .changed()
+                    {
+                        d.device_name = (!text.trim().is_empty()).then(|| text.trim().to_owned());
                     }
-                });
-        }
-        ui.separator();
-        crate::style::section(ui, &i18n.t("settings-kiosk"));
-        egui::Grid::new("settings-kiosk")
-            .num_columns(2)
-            .show(ui, |ui| {
-                ui.label(i18n.t("settings-kiosk-home"));
-                ui.add(
-                    egui::DragValue::new(&mut d.kiosk.idle_home_s)
-                        .range(10..=3600)
-                        .suffix(" s"),
-                );
-                ui.end_row();
-                ui.label(i18n.t("settings-kiosk-dim"));
-                ui.add(
-                    egui::DragValue::new(&mut d.kiosk.dim_s)
-                        .range(20..=7200)
-                        .suffix(" s"),
-                );
-                ui.end_row();
-                ui.label(i18n.t("settings-kiosk-dim-level"));
-                let mut pct = (d.kiosk.dim_level * 100.0).round() as u32;
-                if ui
-                    .add(egui::Slider::new(&mut pct, 5..=100).suffix(" %"))
+                },
+            );
+        });
+        ui.add_space(t.space[4]);
+
+        // --- Kiosk
+        Section::new(&i18n.t("settings-kiosk")).show(ui, |ui| {
+            let secs = |v: f32| format!("{v:.0} s");
+            row(ui, &i18n.t("settings-kiosk-home"), None, |ui| {
+                let mut x = d.kiosk.idle_home_s as f32;
+                if Stepper::new(&mut x, 10.0, 10.0..=3600.0, &secs)
+                    .show(ui)
                     .changed()
                 {
-                    d.kiosk.dim_level = pct as f32 / 100.0;
+                    d.kiosk.idle_home_s = x.round() as u32;
                 }
-                ui.end_row();
-                ui.label(i18n.t("settings-kiosk-night"));
-                ui.add(egui::TextEdit::singleline(&mut self.night_text).hint_text("22:00-06:00"));
-                ui.end_row();
             });
+            Section::separator(ui);
+            row(ui, &i18n.t("settings-kiosk-dim"), None, |ui| {
+                let mut x = d.kiosk.dim_s as f32;
+                if Stepper::new(&mut x, 10.0, 20.0..=7200.0, &secs)
+                    .show(ui)
+                    .changed()
+                {
+                    d.kiosk.dim_s = x.round() as u32;
+                }
+            });
+            Section::separator(ui);
+            row(ui, &i18n.t("settings-kiosk-dim-level"), None, |ui| {
+                let mut pct = (d.kiosk.dim_level * 100.0).round();
+                if Slider::new(&mut pct, 5.0..=100.0)
+                    .suffix(" %")
+                    .width(220.0)
+                    .show(ui)
+                    .changed()
+                {
+                    d.kiosk.dim_level = pct / 100.0;
+                }
+            });
+            Section::separator(ui);
+            row(
+                ui,
+                &i18n.t("settings-kiosk-night"),
+                Some(&i18n.t("settings-kiosk-night-hint")),
+                |ui| {
+                    TextField::new(&mut self.night_text)
+                        .mono()
+                        .placeholder("22:00-06:00")
+                        .width(160.0)
+                        .show(ui);
+                },
+            );
+        });
+        if self.restart_needed && v.info.restart_supported {
+            ui.add_space(t.space[3]);
+            ui.horizontal(|ui| {
+                ui.label(crate::ds::text::small(
+                    i18n.t("settings-restart-needed").as_ref(),
+                    &t,
+                ));
+                if crate::ds::widgets::Button::new(&i18n.t("settings-restart"))
+                    .kind(crate::ds::widgets::ButtonKind::Secondary)
+                    .size(crate::ds::widgets::ButtonSize::S)
+                    .show(ui)
+                    .clicked()
+                {
+                    self.restart_request = true;
+                }
+            });
+        }
+    }
+
+    /// The Home Assistant status card: connection, URL, version and entity count.
+    fn ha_status(&mut self, ui: &mut egui::Ui, i18n: &I18n, v: &SettingsView<'_>) {
+        let t = crate::ds::tokens(ui.ctx());
+        let (key, color) = match v.ha_connection {
+            ConnectionState::Connected => ("settings-ha-connected", t.ok),
+            ConnectionState::AuthFailed => ("settings-ha-auth-failed", t.alert),
+            ConnectionState::Connecting | ConnectionState::Reconnecting { .. } => {
+                ("settings-ha-connecting", t.warn)
+            }
+            _ => ("settings-ha-offline", t.alert),
+        };
+        crate::ds::surfaces::Card::new().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                crate::ds::surfaces::StatusDot::new(color).show(ui);
+                ui.label(crate::ds::text::title(i18n.t(key).as_ref(), &t));
+            });
+            if v.hub_settings.is_some_and(|h| h.addon) {
+                ui.label(
+                    crate::ds::text::small(i18n.t("settings-ha-addon").as_ref(), &t).color(t.dim),
+                );
+            } else if let Some(url) = v.hub_settings.and_then(|h| h.ha_url.as_deref()) {
+                ui.label(crate::ds::text::mono(url, &t).color(t.dim));
+            }
+            if let Some((version, count)) = v.ha_info {
+                let mut args = crate::FluentArgs::new();
+                args.set("version", version.to_owned());
+                args.set("n", i64::from(count));
+                ui.label(
+                    crate::ds::text::small(
+                        i18n.t_args("settings-ha-info", Some(&args)).as_ref(),
+                        &t,
+                    )
+                    .color(t.dim),
+                );
+            }
+        });
+        ui.add_space(t.space[4]);
     }
 
     fn login_form(
@@ -519,12 +1178,23 @@ impl SettingsPanel {
         i18n: &I18n,
         v: &SettingsView<'_>,
     ) -> Option<SettingsAction> {
+        use crate::ds::layout::row;
+        use crate::ds::surfaces::Section;
+        use crate::ds::widgets::{Button, ButtonKind, TextField};
         use floorlight_protocol::HaLoginState;
+        let t = crate::ds::tokens(ui.ctx());
         let mut action = None;
-        crate::style::section(ui, &i18n.t("ha-login-title"));
         if !v.secure {
-            ui.weak(i18n.t("ha-login-failed-insecure-transport"));
-            ui.separator();
+            Section::new(&i18n.t("ha-login-title")).show(ui, |ui| {
+                ui.label(
+                    crate::ds::text::small(
+                        i18n.t("ha-login-failed-insecure-transport").as_ref(),
+                        &t,
+                    )
+                    .color(t.warn),
+                );
+            });
+            ui.add_space(t.space[4]);
             return None;
         }
         if self.login_url.is_empty()
@@ -532,76 +1202,108 @@ impl SettingsPanel {
         {
             self.login_url = u.to_owned();
         }
-        match v.ha_login {
+        Section::new(&i18n.t("ha-login-title")).show(ui, |ui| match v.ha_login {
             Some(HaLoginState::NeedMfa { module }) => {
                 let mut args = crate::FluentArgs::new();
                 args.set("module", module.to_string());
-                ui.label(i18n.t_args("ha-login-mfa", Some(&args)));
+                ui.label(crate::ds::text::body(
+                    i18n.t_args("ha-login-mfa", Some(&args)).as_ref(),
+                    &t,
+                ));
                 if v.ha_login_wrong_code {
-                    crate::style::error_label(ui, i18n.t("ha-login-failed-invalid-code"));
+                    ui.label(
+                        crate::ds::text::small(i18n.t("ha-login-failed-invalid-code").as_ref(), &t)
+                            .color(t.alert),
+                    );
                 }
-                ui.add(egui::TextEdit::singleline(&mut self.login_code).hint_text("123456"));
+                TextField::new(&mut self.login_code)
+                    .mono()
+                    .placeholder("123456")
+                    .width(160.0)
+                    .show(ui);
                 ui.horizontal(|ui| {
+                    let ready = !self.login_code.trim().is_empty();
                     if ui
-                        .add_enabled(
-                            !self.login_code.trim().is_empty(),
-                            egui::Button::new(i18n.t("ha-login-confirm")),
-                        )
+                        .add_enabled_ui(ready, |ui| {
+                            Button::new(&i18n.t("ha-login-confirm"))
+                                .kind(ButtonKind::Primary)
+                                .show(ui)
+                        })
+                        .inner
                         .clicked()
                     {
                         action = Some(SettingsAction::HaLoginMfa(std::mem::take(
                             &mut self.login_code,
                         )));
                     }
-                    if ui.button(i18n.t("editor-cancel")).clicked() {
+                    if Button::new(&i18n.t("editor-cancel"))
+                        .kind(ButtonKind::Ghost)
+                        .show(ui)
+                        .clicked()
+                    {
                         self.login_code.clear();
                         action = Some(SettingsAction::HaLoginCancel);
                     }
                 });
             }
             state => {
-                egui::Grid::new("ha-login").num_columns(2).show(ui, |ui| {
-                    ui.label(i18n.t("hub-settings-ha-url"));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.login_url)
-                            .hint_text("ws://homeassistant.local:8123/api/websocket"), // i18n-ok: an example value
-                    );
-                    ui.end_row();
-                    ui.label(i18n.t("ha-login-user"));
-                    ui.text_edit_singleline(&mut self.login_user);
-                    ui.end_row();
-                    ui.label(i18n.t("ha-login-password"));
-                    ui.add(egui::TextEdit::singleline(&mut self.login_password).password(true));
-                    ui.end_row();
+                row(ui, &i18n.t("hub-settings-ha-url"), None, |ui| {
+                    TextField::new(&mut self.login_url)
+                        .mono()
+                        .placeholder("ws://homeassistant.local:8123/api/websocket") // i18n-ok: an example value
+                        .width(320.0)
+                        .show(ui);
+                });
+                crate::ds::surfaces::Section::separator(ui);
+                row(ui, &i18n.t("ha-login-user"), None, |ui| {
+                    TextField::new(&mut self.login_user).width(220.0).show(ui);
+                });
+                crate::ds::surfaces::Section::separator(ui);
+                row(ui, &i18n.t("ha-login-password"), None, |ui| {
+                    TextField::new(&mut self.login_password)
+                        .password()
+                        .width(220.0)
+                        .show(ui);
                 });
                 let ready = !self.login_url.trim().is_empty()
                     && !self.login_user.trim().is_empty()
                     && !self.login_password.is_empty();
-                if ui
-                    .add_enabled(ready, egui::Button::new(i18n.t("ha-login-sign-in")))
-                    .clicked()
-                {
-                    action = Some(SettingsAction::HaLogin {
-                        url: self.login_url.trim().to_owned(),
-                        username: self.login_user.trim().to_owned(),
-                        password: std::mem::take(&mut self.login_password),
-                    });
-                }
-                match state {
-                    Some(HaLoginState::Done) => {
-                        ui.label(i18n.t("ha-login-done"));
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled_ui(ready, |ui| {
+                            Button::new(&i18n.t("ha-login-sign-in"))
+                                .kind(ButtonKind::Primary)
+                                .show(ui)
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        action = Some(SettingsAction::HaLogin {
+                            url: self.login_url.trim().to_owned(),
+                            username: self.login_user.trim().to_owned(),
+                            password: std::mem::take(&mut self.login_password),
+                        });
                     }
-                    Some(HaLoginState::Failed { code }) => {
-                        let key = format!("ha-login-failed-{code}");
-                        let text = i18n.t(&key).into_owned();
-                        ui.colored_label(ui.visuals().error_fg_color, text);
+                    match state {
+                        Some(HaLoginState::Done) => {
+                            ui.label(
+                                crate::ds::text::small(i18n.t("ha-login-done").as_ref(), &t)
+                                    .color(t.ok),
+                            );
+                        }
+                        Some(HaLoginState::Failed { code }) => {
+                            let key = format!("ha-login-failed-{code}");
+                            ui.label(
+                                crate::ds::text::small(i18n.t(&key).as_ref(), &t).color(t.alert),
+                            );
+                        }
+                        _ => {}
                     }
-                    _ => {}
-                }
+                });
             }
-        }
-        ui.weak(i18n.t("ha-login-or-token"));
-        ui.separator();
+        });
+        ui.label(crate::ds::text::small(i18n.t("ha-login-or-token").as_ref(), &t).color(t.faint));
+        ui.add_space(t.space[4]);
         action
     }
 
@@ -611,44 +1313,86 @@ impl SettingsPanel {
         i18n: &I18n,
         v: &SettingsView<'_>,
     ) -> Option<SettingsAction> {
+        use crate::ds::widgets::{Button, ButtonKind, ButtonSize};
+        let t = crate::ds::tokens(ui.ctx());
         let mut action = None;
-        ui.weak(i18n.t("backups-hint"));
         if let Some(e) = v.restore_error {
-            crate::style::error_label(ui, i18n.notice(e));
+            crate::ds::surfaces::Banner::new(
+                crate::ds::surfaces::BannerKind::Alert,
+                &i18n.notice(e),
+            )
+            .show(ui);
+            ui.add_space(t.space[2]);
         }
         let Some(list) = v.backups else {
-            ui.label(i18n.t("devices-loading"));
+            ui.label(crate::ds::text::small(i18n.t("devices-loading").as_ref(), &t).color(t.dim));
             return None;
         };
         if list.is_empty() {
-            ui.label(i18n.t("backups-none"));
+            crate::ds::surfaces::EmptyState::new(
+                crate::ds::icon::Icon::History,
+                i18n.t("backups-none").as_ref(),
+                i18n.t("backups-hint").as_ref(),
+            )
+            .show(ui);
             return None;
         }
-        egui::Grid::new("backups-grid")
-            .striped(true)
-            .show(ui, |ui| {
-                for b in list {
-                    ui.label(format_utc(b.unix_ms));
-                    ui.label(i18n.t(match b.kind {
-                        floorlight_protocol::BackupKind::Rolling => "backups-kind-rolling",
-                        floorlight_protocol::BackupKind::Daily => "backups-kind-daily",
-                        floorlight_protocol::BackupKind::Migration => "backups-kind-migration",
-                    }));
-                    ui.weak(format!("{} KiB", b.bytes.div_ceil(1024)));
-                    if self.confirm_restore.as_deref() == Some(&*b.name) {
-                        if ui.button(i18n.t("backups-restore-confirm")).clicked() {
-                            action = Some(SettingsAction::RestoreBackup(b.name.to_string()));
-                            self.confirm_restore = None;
-                        }
-                        if ui.button(i18n.t("editor-cancel")).clicked() {
-                            self.confirm_restore = None;
-                        }
-                    } else if ui.button(i18n.t("backups-restore")).clicked() {
-                        self.confirm_restore = Some(b.name.to_string());
-                    }
-                    ui.end_row();
+        crate::ds::surfaces::Card::new().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for (i, b) in list.iter().enumerate() {
+                if i > 0 {
+                    crate::ds::surfaces::Section::separator(ui);
                 }
-            });
+                ui.horizontal(|ui| {
+                    ui.set_min_height(t.touch(36.0));
+                    ui.label(crate::ds::text::mono(format_utc(b.unix_ms), &t));
+                    ui.add_space(t.space[2]);
+                    let (key, c) = match b.kind {
+                        floorlight_protocol::BackupKind::Rolling => ("backups-kind-rolling", t.dim),
+                        floorlight_protocol::BackupKind::Daily => ("backups-kind-daily", t.info),
+                        floorlight_protocol::BackupKind::Migration => {
+                            ("backups-kind-migration", t.warn)
+                        }
+                    };
+                    crate::ds::surfaces::Pill::new(&i18n.t(key), c).show(ui);
+                    ui.add_space(t.space[2]);
+                    ui.label(
+                        crate::ds::text::small(format!("{} KiB", b.bytes.div_ceil(1024)), &t)
+                            .color(t.dim),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if self.confirm_restore.as_deref() == Some(&*b.name) {
+                            if Button::new(&i18n.t("editor-cancel"))
+                                .kind(ButtonKind::Ghost)
+                                .size(ButtonSize::S)
+                                .show(ui)
+                                .clicked()
+                            {
+                                self.confirm_restore = None;
+                            }
+                            if Button::new(&i18n.t("backups-restore-confirm"))
+                                .kind(ButtonKind::Danger)
+                                .size(ButtonSize::S)
+                                .show(ui)
+                                .clicked()
+                            {
+                                action = Some(SettingsAction::RestoreBackup(b.name.to_string()));
+                                self.confirm_restore = None;
+                            }
+                        } else if Button::new(&i18n.t("backups-restore"))
+                            .kind(ButtonKind::Secondary)
+                            .size(ButtonSize::S)
+                            .show(ui)
+                            .clicked()
+                        {
+                            self.confirm_restore = Some(b.name.to_string());
+                        }
+                    });
+                });
+            }
+        });
+        ui.add_space(t.space[2]);
+        ui.label(crate::ds::text::small(i18n.t("backups-hint").as_ref(), &t).color(t.faint));
         action
     }
 
@@ -658,40 +1402,63 @@ impl SettingsPanel {
         i18n: &I18n,
         v: &SettingsView<'_>,
     ) -> Option<SettingsAction> {
+        use crate::ds::surfaces::Section;
+        use crate::ds::widgets::{Button, ButtonKind, Checkbox};
+        let t = crate::ds::tokens(ui.ctx());
         let mut action = None;
-        crate::style::section(ui, &i18n.t("bundle-export"));
-        ui.checkbox(
-            &mut self.export_secrets,
-            i18n.t("bundle-include-credentials"),
-        );
-        if self.export_secrets {
-            ui.colored_label(ui.visuals().warn_fg_color, i18n.t("bundle-secrets-warning"));
-            if !v.secure {
-                ui.weak(i18n.t("bundle-secrets-insecure"));
+        Section::new(&i18n.t("bundle-export")).show(ui, |ui| {
+            Checkbox::new(
+                &mut self.export_secrets,
+                &i18n.t("bundle-include-credentials"),
+            )
+            .show(ui);
+            if self.export_secrets {
+                ui.label(
+                    crate::ds::text::small(i18n.t("bundle-secrets-warning").as_ref(), &t)
+                        .color(t.warn),
+                );
+                if !v.secure {
+                    ui.label(
+                        crate::ds::text::small(i18n.t("bundle-secrets-insecure").as_ref(), &t)
+                            .color(t.dim),
+                    );
+                }
             }
-        }
-        if ui.button(i18n.t("bundle-export-button")).clicked() {
-            action = Some(SettingsAction::ExportBundle {
-                with_secrets: self.export_secrets,
-            });
-        }
-        ui.separator();
-        crate::style::section(ui, &i18n.t("bundle-import"));
-        match v.bundle_preview {
+            if Button::new(&i18n.t("bundle-export-button"))
+                .kind(ButtonKind::Secondary)
+                .icon(crate::ds::icon::Icon::Download)
+                .show(ui)
+                .clicked()
+            {
+                action = Some(SettingsAction::ExportBundle {
+                    with_secrets: self.export_secrets,
+                });
+            }
+        });
+        ui.add_space(t.space[4]);
+        Section::new(&i18n.t("bundle-import")).show(ui, |ui| match v.bundle_preview {
             None => {
-                if ui.button(i18n.t("bundle-import-button")).clicked() {
+                if Button::new(&i18n.t("bundle-import-button"))
+                    .kind(ButtonKind::Secondary)
+                    .icon(crate::ds::icon::Icon::Upload)
+                    .show(ui)
+                    .clicked()
+                {
                     action = Some(SettingsAction::ImportBundle);
                 }
             }
             Some(d) => {
                 let mut args = crate::FluentArgs::new();
                 args.set("version", d.app_version.to_string());
-                ui.label(i18n.t_args("bundle-from-version", Some(&args)));
+                ui.label(crate::ds::text::body(
+                    i18n.t_args("bundle-from-version", Some(&args)).as_ref(),
+                    &t,
+                ));
                 let list = |ui: &mut egui::Ui, key: &str, items: &[Box<str>]| {
                     if !items.is_empty() {
-                        ui.label(i18n.t(key));
+                        ui.label(crate::ds::text::eyebrow(i18n.t(key).as_ref(), &t));
                         for it in items {
-                            ui.label(format!("  • {it}"));
+                            ui.label(crate::ds::text::mono(format!("· {it}"), &t));
                         }
                     }
                 };
@@ -700,34 +1467,43 @@ impl SettingsPanel {
                 list(ui, "bundle-themes-kept", &d.themes_kept);
                 list(ui, "bundle-config-changes", &d.config_changes);
                 if d.has_credentials {
-                    ui.checkbox(
+                    Checkbox::new(
                         &mut self.import_secrets,
-                        i18n.t("bundle-include-credentials"),
-                    );
+                        &i18n.t("bundle-include-credentials"),
+                    )
+                    .show(ui);
                     if self.import_secrets && !v.secure {
-                        ui.weak(i18n.t("bundle-secrets-insecure"));
+                        ui.label(
+                            crate::ds::text::small(i18n.t("bundle-secrets-insecure").as_ref(), &t)
+                                .color(t.dim),
+                        );
                     }
                 }
                 ui.horizontal(|ui| {
-                    if ui.button(i18n.t("bundle-apply")).clicked() {
+                    if Button::new(&i18n.t("bundle-apply"))
+                        .kind(ButtonKind::Primary)
+                        .show(ui)
+                        .clicked()
+                    {
                         action = Some(SettingsAction::ApplyBundle {
                             with_secrets: d.has_credentials && self.import_secrets,
                         });
                     }
-                    if ui.button(i18n.t("editor-cancel")).clicked() {
+                    if Button::new(&i18n.t("editor-cancel"))
+                        .kind(ButtonKind::Ghost)
+                        .show(ui)
+                        .clicked()
+                    {
                         action = Some(SettingsAction::CancelBundle);
                     }
                 });
             }
-        }
+        });
         if let Some((ok, notes)) = v.bundle_result {
-            let color = if *ok {
-                ui.visuals().text_color()
-            } else {
-                ui.visuals().error_fg_color
-            };
+            ui.add_space(t.space[2]);
+            let color = if *ok { t.text } else { t.alert };
             for n in notes {
-                ui.colored_label(color, i18n.notice(n));
+                ui.label(crate::ds::text::small(i18n.notice(n), &t).color(color));
             }
         }
         action
@@ -808,4 +1584,79 @@ pub fn format_utc(unix_ms: u64) -> String {
         s % 86_400 / 3600,
         s % 3600 / 60
     )
+}
+
+/// A warning-coloured small text.
+fn text_warn(s: &str, t: &crate::ds::Tokens) -> egui::RichText {
+    crate::ds::text::small(s, t).color(t.warn)
+}
+
+/// A select field with a popover list of `names`; returns the picked index.
+pub(crate) fn select_menu(
+    ui: &mut egui::Ui,
+    id: &str,
+    current: &str,
+    names: &[String],
+    open: &mut bool,
+) -> Option<usize> {
+    use crate::ds::widgets::{MenuItem, Select};
+    let w = 240.0_f32.min(ui.available_width());
+    let r = ui
+        .allocate_ui(egui::vec2(w, 40.0), |ui| {
+            ui.set_width(w);
+            Select::new(current).open(*open).show(ui)
+        })
+        .inner;
+    if r.clicked() {
+        *open = !*open;
+    }
+    let mut pick = None;
+    crate::ds::surfaces::Popover::new(id, r.rect)
+        .width(w)
+        .show(ui.ctx(), open, |ui| {
+            for (i, n) in names.iter().enumerate() {
+                if MenuItem::new(n).selected(n == current).show(ui).clicked() {
+                    pick = Some(i);
+                }
+            }
+        });
+    if pick.is_some() {
+        *open = false;
+    }
+    pick
+}
+
+/// The quality levels a device offers, Auto first. Ultra only on a desktop: not on the
+/// web client (`web`) and not in kiosk mode (ADR 0045).
+pub fn quality_choices(web: bool, kiosk: bool) -> &'static [floorlight_render::Quality] {
+    use floorlight_render::Quality::*;
+    if web || kiosk {
+        &[Auto, High, Medium, Low]
+    } else {
+        &[Auto, Ultra, High, Medium, Low]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ADR 0045: Ultra is offered on desktops only, never on the web client or a kiosk.
+    #[test]
+    fn ultra_hidden_on_web_and_kiosk() {
+        use floorlight_render::Quality;
+        assert!(quality_choices(false, false).contains(&Quality::Ultra));
+        assert!(
+            !quality_choices(true, false).contains(&Quality::Ultra),
+            "web"
+        );
+        assert!(
+            !quality_choices(false, true).contains(&Quality::Ultra),
+            "kiosk"
+        );
+        for c in [quality_choices(true, true), quality_choices(false, false)] {
+            assert_eq!(c[0], Quality::Auto);
+            assert!(c.contains(&Quality::Low) && c.contains(&Quality::High));
+        }
+    }
 }

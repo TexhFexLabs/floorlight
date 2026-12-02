@@ -1,0 +1,59 @@
+House(
+    schema: 1,
+    name: "Two-room flat",
+    north_deg: 0.0,
+    units: Metric,
+    floors: [
+        Floor(
+            id: "eg",
+            name: "Ground floor",
+            elevation: 0.0,
+            height: 2.6,
+            nodes: {
+                "a": (0.0, 0.0),
+                "b": (4.0, 0.0),
+                "c": (7.0, 0.0),
+                "d": (7.0, 5.0),
+                "e": (4.0, 5.0),
+                "f": (0.0, 5.0),
+            },
+            walls: [
+                // outer walls run counter-clockwise, so their left side (Inward) is inside
+                Wall(id: "w_s1", from: "a", to: "b", thickness: 0.3, openings: [
+                    // entrance: 0.6 m from corner a, hinge at the a side, opens into the flat
+                    Opening(id: "d_entry", kind: Door, offset: 0.6, width: 0.9, sill: 0.0, height: 2.1, hinge: Left, swing: Inward),
+                ]),
+                // split at b, because the partition meets the outer wall there
+                Wall(id: "w_s2", from: "b", to: "c", thickness: 0.3, openings: []),
+                Wall(id: "w_e", from: "c", to: "d", thickness: 0.3, openings: [
+                    Opening(id: "win_bed", kind: Window, offset: 1.8, width: 1.4, sill: 0.9, height: 1.3),
+                ]),
+                Wall(id: "w_n1", from: "d", to: "e", thickness: 0.3, openings: []),
+                Wall(id: "w_n2", from: "e", to: "f", thickness: 0.3, openings: [
+                    // measured from e (x = 4.0): spans x = 2.8 … 1.2
+                    Opening(id: "win_living", kind: Window, offset: 1.2, width: 1.6, sill: 0.9, height: 1.3),
+                ]),
+                Wall(id: "w_w", from: "f", to: "a", thickness: 0.3, openings: []),
+                // partition b → e; its left side is the living room, so Outward opens into the bedroom
+                Wall(id: "w_mid", from: "b", to: "e", thickness: 0.12, openings: [
+                    Opening(id: "d_bed", kind: Door, offset: 2.0, width: 0.8, sill: 0.0, height: 2.0, hinge: Left, swing: Outward),
+                ]),
+            ],
+            rooms: [
+                Room(id: "r_living", name: "Living", boundary: ["a", "b", "e", "f"]),
+                Room(id: "r_bed", name: "Bedroom", boundary: ["b", "c", "d", "e"]),
+            ],
+            objects: [
+                // ceiling lamp: z = floor height - lamp height
+                Object(id: "lamp_living", kind: Lamp(Ceiling), pos: (2.0, 2.5, 2.5), yaw: 0.0, size: (0.4, 0.4, 0.1),
+                       entity: Some(Entity("light.example"))),
+                // sofa, back against the west wall: inner face at x = 0.15, depth 0.95, 5 cm gap
+                // → x = 0.15 + 0.05 + 0.475 ≈ 0.68; yaw 90 turns the back (+Y) to -X
+                Object(id: "sofa_living", kind: Preset("sofa_3"), pos: (0.68, 2.6, 0.0), yaw: 90.0, size: (2.3, 0.95, 0.82)),
+            ],
+        ),
+    ],
+    views: [
+        View(name: "Home", floor: "eg", target: (3.5, 2.5, 0.0), yaw: 45.0, pitch: 55.0, dist: 11.0, home: true),
+    ],
+)

@@ -229,6 +229,47 @@ fn cutaway_four_angles() {
     }
 }
 
+/// P8.9.1 (ADR 0044): one wall of a corner lowered, its neighbour high. The high wall's
+/// end cap closes the cut, so the corner is not see-through.
+#[test]
+fn corner_low_high() {
+    use floorlight_render::slots::SlotState;
+    use floorlight_render::views::wall_infos;
+    let path = format!(
+        "{}/../../examples/houses/minimal.ron",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let house = from_ron_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let geo = build_geometry(&house).unwrap();
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    r.set_house(&gpu, &geo, &object_instances(&house, &palette));
+    let walls = wall_infos(&house, r.slot_layout());
+    // every other wall low: each lowered wall meets a high one at its corners
+    let states: Vec<(u32, SlotState)> = walls
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            (
+                w.slot,
+                SlotState {
+                    cap_z: if i % 2 == 0 { 0.12 } else { 1.0 },
+                    ..SlotState::NORMAL
+                },
+            )
+        })
+        .collect();
+    r.set_slot_states(&gpu, &states);
+    let (min, max) = bounds(&geo);
+    let mut cam = OrbitCamera::framing(Aabb { min, max });
+    cam.pitch_deg = 35.0;
+    cam.yaw_deg = 225.0;
+    let img = render_offscreen(&gpu, &mut r, &cam.uniform(SIZE), SIZE);
+    sanity(&img);
+    check("corner_low_high", &gpu, &img);
+}
+
 /// P2.3.2: the bench house with the upper floor active (ground dimmed) and exploded.
 #[test]
 fn floor_views() {
@@ -294,9 +335,11 @@ fn floor_views() {
     }
 }
 
-/// P4.1.4: the minimal house split into two rooms at 17 °C (west) and 27 °C (east).
+/// P4.1.4, P8.9.5 (owner's choice A1 after the halftone): the minimal house split into
+/// two rooms at 17 °C (west) and 27 °C (east). The floors get faint diagonal hairlines in
+/// the ramp colour, denser the warmer; nothing else.
 #[test]
-fn heatmap_temperature() {
+fn heat_hatch_two_rooms() {
     let mut house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
     let f = &mut house.floors[0];
     f.nodes.insert("h1".into(), (2.5, 0.0));
@@ -321,17 +364,28 @@ fn heatmap_temperature() {
     field.set_room(0, &fl.rooms[1], &fl.nodes, Some(27.0), scale);
     r.set_heat_field(&gpu, Some(&mut field));
     let img = render_offscreen(&gpu, &mut r, &camera, SIZE);
-    // the floors are tinted: cold blue and hot red both appear
-    let (mut blue, mut red) = (0, 0);
+    // cold blue and warm red lines both appear (by the colour change, as the plain floor
+    // is bluish already); the warm room's lines are denser, so more of it is tinted
+    let (mut blue, mut red, mut strongest) = (0, 0, 0);
     for (a, b) in plain.pixels().zip(img.pixels()) {
-        if a != b {
-            let [r, _, bl, _] = b.0.map(i32::from);
-            blue += u32::from(bl > r + 40);
-            red += u32::from(r > bl + 40);
-        }
+        let [ar, ag, ab, _] = a.0.map(i32::from);
+        let [br, bg, bb, _] = b.0.map(i32::from);
+        let (dr, db) = (br - ar, bb - ab);
+        blue += u32::from(db > dr + 12);
+        red += u32::from(dr > db + 12);
+        strongest = strongest.max(dr.abs().max(db.abs()).max((bg - ag).abs()));
     }
-    assert!(blue > 500 && red > 500, "blue {blue}, red {red}");
-    check("heatmap_temperature", &gpu, &img);
+    assert!(blue > 100 && red > 100, "blue {blue}, red {red}");
+    assert!(
+        red as f32 > 1.3 * blue as f32,
+        "warm lines are denser: blue {blue}, red {red}"
+    );
+    // subtle: no pixel changes by much (the halftone dots changed some by ~170)
+    assert!(
+        strongest < 90,
+        "too strong: a channel changed by {strongest}"
+    );
+    check("heat_hatch_two_rooms", &gpu, &img);
     // off again: back to the plain look
     r.set_heat_field(&gpu, None);
     let off = render_offscreen(&gpu, &mut r, &camera, SIZE);
@@ -443,10 +497,10 @@ fn glow_cutaway() {
     for (i, f) in fl.iter().enumerate() {
         states.push((
             layout.floor_slot(i),
-            SlotState {
+            floorlight_render::slots::SlotState {
                 z_offset: f.z_offset,
                 dim: f.dim,
-                ..SlotState::NORMAL
+                ..floorlight_render::slots::SlotState::NORMAL
             },
         ));
     }
@@ -462,10 +516,10 @@ fn glow_cutaway() {
         &gpu,
         &[(
             upper,
-            SlotState {
+            floorlight_render::slots::SlotState {
                 z_offset: fl.last().unwrap().z_offset,
                 visible: 0.0,
-                ..SlotState::NORMAL
+                ..floorlight_render::slots::SlotState::NORMAL
             },
         )],
     );
@@ -635,6 +689,7 @@ fn theme_palette(toml: &str) -> Palette {
         block: get("block"),
         edge: get("edge"),
         emissive_off: [0.0; 4],
+        glow: get("glow"),
     }
 }
 
@@ -647,11 +702,11 @@ fn themes_dark_and_light() {
     for (name, palette) in [
         (
             "theme_dark_house",
-            theme_palette(include_str!("../../app/themes/blueprint-dark.toml")),
+            theme_palette(include_str!("../../app/themes/obsidian.toml")),
         ),
         (
             "theme_light_house",
-            theme_palette(include_str!("../../app/themes/blueprint-light.toml")),
+            theme_palette(include_str!("../../app/themes/papier.toml")),
         ),
     ] {
         let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
@@ -682,7 +737,6 @@ fn themes_dark_and_light() {
 /// low, exploded) the picture is the roof-less house again.
 #[test]
 fn gable_roof() {
-    use floorlight_render::slots::SlotState;
     let mut house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
     house.floors[0].roof = Some(floorlight_house::Roof {
         kind: floorlight_house::RoofKind::Gable {
@@ -719,9 +773,9 @@ fn gable_roof() {
         &gpu,
         &[(
             roof,
-            SlotState {
+            floorlight_render::slots::SlotState {
                 visible: 0.0,
-                ..SlotState::NORMAL
+                ..floorlight_render::slots::SlotState::NORMAL
             },
         )],
     );
@@ -741,4 +795,247 @@ fn gable_roof() {
     let plain = render_offscreen(&gpu, &mut r, &camera, SIZE);
     let c = compare(&plain, &open);
     assert!(c.passes(), "{} of {} pixels differ", c.differing, c.total);
+}
+
+fn readback_tex(gpu: &GpuContext, tex: &wgpu::Texture, size: (u32, u32)) -> RgbaImage {
+    let row = size.0 * 4;
+    let padded =
+        row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("blur readback"),
+        size: u64::from(padded) * u64::from(size.1),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buf,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded),
+                rows_per_image: Some(size.1),
+            },
+        },
+        wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
+    );
+    gpu.queue.submit([enc.finish()]);
+    let slice = buf.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |r| r.unwrap());
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let data = slice.get_mapped_range().unwrap();
+    let mut pixels = Vec::with_capacity((row * size.1) as usize);
+    for y in 0..size.1 as usize {
+        let start = y * padded as usize;
+        pixels.extend_from_slice(&data[start..start + row as usize]);
+    }
+    drop(data);
+    buf.unmap();
+    RgbaImage::from_raw(size.0, size.1, pixels).unwrap()
+}
+
+/// P8.2.2: bench house with a blurred glass panel composited over its left third using the
+/// dual-Kawase ¼-size backdrop texture.
+#[test]
+fn glass_blur_bench_house() {
+    let house = from_ron_str(include_str!("../../../examples/houses/bench.ron")).unwrap();
+    let geo = build_geometry(&house).unwrap();
+    let gpu = common::gpu();
+    let palette = theme_palette(include_str!("../../app/themes/obsidian.toml"));
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    r.set_quality(&gpu, QualitySettings::of(Quality::High));
+    let mut objects = object_instances(&house, &palette);
+    light_lamps(&house, &mut objects, |_| WARM_WHITE);
+    r.set_house(&gpu, &geo, &objects);
+    let (min, max) = bounds(&geo);
+    let sharp = render_offscreen(&gpu, &mut r, &iso_camera(min, max, SIZE), SIZE);
+    // the glass panel's region (window px) asks for the blur under it (preview 5)
+    let (px0, py0, px1, py1) = (180u32, 80u32, 460u32, 520u32);
+    let mut regions = BlurRegions::default();
+    regions.push([px0 as f32, py0 as f32, px1 as f32, py1 as f32]);
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    assert!(r.blur_backdrop(&mut enc, &regions));
+    gpu.queue.submit([enc.finish()]);
+    assert_eq!(r.blur_runs(), 1);
+    let blur_size = r.backdrop_size().expect("backdrop enabled at High");
+    let blurred = readback_tex(&gpu, r.backdrop_texture().unwrap(), blur_size);
+
+    // Composite a simulated glass panel over the centre-left of the sharp bench house
+    // (mirroring `ds::surfaces::glass::paint_glass`: blurred backdrop + 55 % dark glass tint).
+    let mut img = sharp.clone();
+    let tint = [17.0f32, 17.0, 19.0];
+    let alpha = 0.55f32;
+    let mut sharp_grad = 0u64;
+    let mut blur_grad = 0u64;
+    for y in py0..py1 {
+        for x in px0..px1 {
+            let u = (x as f32 + 0.5) / SIZE.0 as f32 * blur_size.0 as f32 - 0.5;
+            let v = (y as f32 + 0.5) / SIZE.1 as f32 * blur_size.1 as f32 - 0.5;
+            let x0 = (u.floor().max(0.0) as u32).min(blur_size.0 - 1);
+            let y0 = (v.floor().max(0.0) as u32).min(blur_size.1 - 1);
+            let x1 = (x0 + 1).min(blur_size.0 - 1);
+            let y1 = (y0 + 1).min(blur_size.1 - 1);
+            let fx = (u - u.floor()).clamp(0.0, 1.0);
+            let fy = (v - v.floor()).clamp(0.0, 1.0);
+            let p00 = blurred.get_pixel(x0, y0).0;
+            let p10 = blurred.get_pixel(x1, y0).0;
+            let p01 = blurred.get_pixel(x0, y1).0;
+            let p11 = blurred.get_pixel(x1, y1).0;
+            let mut out = [0u8; 4];
+            for c in 0..3 {
+                let top = f32::from(p00[c]) * (1.0 - fx) + f32::from(p10[c]) * fx;
+                let bot = f32::from(p01[c]) * (1.0 - fx) + f32::from(p11[c]) * fx;
+                let b = top * (1.0 - fy) + bot * fy;
+                out[c] = (b * (1.0 - alpha) + tint[c] * alpha).round() as u8;
+            }
+            out[3] = 255;
+            if x == px0 || x + 1 == px1 || y == py0 || y + 1 == py1 {
+                out = [55, 55, 62, 255];
+            }
+            img.put_pixel(x, y, image::Rgba(out));
+            if x > px0 + 1 && x + 2 < px1 {
+                let s0 = sharp.get_pixel(x, y).0;
+                let s1 = sharp.get_pixel(x - 1, y).0;
+                let b0 = img.get_pixel(x, y).0;
+                let b1 = img.get_pixel(x - 1, y).0;
+                for c in 0..3 {
+                    sharp_grad += u64::from(s0[c].abs_diff(s1[c]));
+                    blur_grad += u64::from(b0[c].abs_diff(b1[c]));
+                }
+            }
+        }
+    }
+    assert!(
+        blur_grad * 3 < sharp_grad,
+        "glass panel must visibly blur edges ({blur_grad} vs {sharp_grad})"
+    );
+    check("glass_blur_bench_house", &gpu, &img);
+}
+
+/// ADR 0045 (P8.9.6): Ultra on the demo house: supersampled, ambient occlusion, soft
+/// shadows and smooth edges. The AO darkens the scene against Ultra without it; the
+/// reference is
+/// Metal only (lavapipe renders it too, but slowly).
+#[test]
+fn ultra_demo() {
+    // the furnished ground floor, open from above
+    let mut house = from_ron_str(include_str!("../../app/assets/demo.house.ron")).unwrap();
+    house.floors.truncate(1);
+    let geo = build_geometry(&house).unwrap();
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    r.set_house(&gpu, &geo, &object_instances(&house, &palette));
+    let roof = r.slot_layout().roof_slot(0);
+    r.set_slot_states(
+        &gpu,
+        &[(
+            roof,
+            floorlight_render::slots::SlotState {
+                visible: 0.0,
+                ..floorlight_render::slots::SlotState::NORMAL
+            },
+        )],
+    );
+    let (min, max) = bounds(&geo);
+    let camera = iso_camera(min, max, SIZE);
+    // Ultra without its AO, to see what the AO alone does
+    let mut no_ao = QualitySettings::of(Quality::Ultra);
+    no_ao.ssao = false;
+    r.set_quality(&gpu, no_ao);
+    assert_eq!(r.ssao_runs(), None, "no SSAO");
+    let without = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    r.set_quality(&gpu, QualitySettings::of(Quality::Ultra));
+    let ultra = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    assert_eq!(r.ssao_runs(), Some(1));
+    assert_eq!(r.render_size(), (1200, 900), "supersampled 1.5×");
+    assert_eq!((ultra.width(), ultra.height()), SIZE);
+    let luma = |img: &RgbaImage| -> f64 {
+        img.pixels()
+            .map(|p| f64::from(p.0[0]) + f64::from(p.0[1]) + f64::from(p.0[2]))
+            .sum::<f64>()
+            / img.pixels().len() as f64
+    };
+    assert!(
+        luma(&ultra) < luma(&without) - 0.5,
+        "AO darkens: without {:.2}, with {:.2}",
+        luma(&without),
+        luma(&ultra)
+    );
+    check("ultra_demo", &gpu, &ultra);
+}
+
+/// P8.10.2, P8.10.4: the catalogue objects of each group in a row, drawn through the mesh
+/// atlas (no walls, so nothing hides them).
+#[test]
+fn catalogue_objects_per_group() {
+    use floorlight_house::presets::{Group, catalogue};
+    let path = format!(
+        "{}/../../examples/houses/minimal.ron",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let base = from_ron_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let template = base.floors[0].objects[1].clone();
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    for group in Group::CATALOGUE {
+        let mut house = base.clone();
+        let f = &mut house.floors[0];
+        f.walls.clear();
+        f.objects.clear();
+        // rows of at most six objects, front to back
+        let (mut x, mut y, mut depth) = (0.0, 0.0, 0.0f32);
+        for (i, p) in catalogue().filter(|p| p.group == *group).enumerate() {
+            if i > 0 && i % 6 == 0 {
+                (x, y) = (0.0, y + depth + 0.4);
+                depth = 0.0;
+            }
+            let (w, d, h) = p.default_size;
+            let mut o = template.clone();
+            o.id = p.id.into();
+            o.kind = floorlight_house::ObjectKind::Preset(p.id.into());
+            o.pos = (x + w / 2.0, y + d / 2.0, 0.0);
+            o.size = (w, d, h);
+            x += w + (w * 0.4).clamp(0.05, 0.4);
+            depth = depth.max(d);
+            f.objects.push(o);
+        }
+        let geo = build_geometry(&house).unwrap();
+        let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+        r.set_house(&gpu, &geo, &object_instances(&house, &palette));
+        let (min, max) = house.floors[0].objects.iter().fold(
+            (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+            |(lo, hi), o| {
+                let (c, s) = (Vec3::from(o.pos), Vec3::from(o.size));
+                (
+                    lo.min(c - Vec3::new(s.x / 2.0, s.y / 2.0, 0.0)),
+                    hi.max(c + Vec3::new(s.x / 2.0, s.y / 2.0, s.z)),
+                )
+            },
+        );
+        let mut cam = OrbitCamera::framing(Aabb { min, max });
+        cam.pitch_deg = 30.0;
+        cam.yaw_deg = 70.0;
+        cam.distance *= 0.75;
+        let img = render_offscreen(&gpu, &mut r, &cam.uniform(SIZE), SIZE);
+        let bg = img.get_pixel(0, 0).0;
+        let drawn = img
+            .pixels()
+            .filter(|p| p.0.iter().zip(bg.iter()).any(|(a, b)| a.abs_diff(*b) > 30))
+            .count();
+        assert!(drawn > 2000, "{group:?}: {drawn} pixels drawn");
+        check(&format!("objects_{}", group.key()), &gpu, &img);
+    }
 }

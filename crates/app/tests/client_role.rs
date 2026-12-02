@@ -226,8 +226,9 @@ fn major_mismatch_is_a_clear_error() {
                     } => {
                         let o = &mut outlets[session.0 as usize - 1];
                         let _ = o.try_send(ServerMsg::Hello {
-                            version: 2,
-                            error: Some("this hub speaks protocol 2".into()),
+                            // a newer hub than this app
+                            version: PROTOCOL_VERSION + 1,
+                            error: Some("this hub speaks a newer protocol".into()),
                         });
                     }
                     _ => {}
@@ -258,7 +259,7 @@ fn major_mismatch_is_a_clear_error() {
         }
         matches!(m, ServerMsg::ConnectionState(ConnectionState::Disconnected))
     }));
-    assert_eq!(text.as_deref(), Some("this hub speaks protocol 2"));
+    assert_eq!(text.as_deref(), Some("this hub speaks a newer protocol"));
     std::thread::sleep(Duration::from_millis(2500));
     assert_eq!(
         opens.load(std::sync::atomic::Ordering::SeqCst),

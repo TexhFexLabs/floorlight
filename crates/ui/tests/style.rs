@@ -4,7 +4,8 @@ mod common;
 
 use common::*;
 
-/// No colour literal outside `style.rs`, except lines marked `// style-ok: <reason>`.
+/// No colour literal outside `style.rs` and the design system (`src/ds/`), except lines
+/// marked `// style-ok: <reason>`.
 #[test]
 fn no_colour_literals_outside_style() {
     fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -30,7 +31,11 @@ fn no_colour_literals_outside_style() {
         "Color32::from_black_alpha",
     ];
     let mut bad = Vec::new();
-    for f in files.iter().filter(|f| !f.ends_with("style.rs")) {
+    let in_ds = |f: &std::path::Path| f.components().any(|c| c.as_os_str() == "ds");
+    for f in files
+        .iter()
+        .filter(|f| !f.ends_with("style.rs") && !in_ds(f))
+    {
         let text = std::fs::read_to_string(f).unwrap();
         let code = text.split("#[cfg(test)]").next().unwrap_or("");
         for (n, l) in code.lines().enumerate() {
@@ -42,22 +47,47 @@ fn no_colour_literals_outside_style() {
     assert!(bad.is_empty(), "colour literals: {bad:#?}");
 }
 
-/// The viewer chrome's buttons are at least egui's interact height from the tokens
-/// (32 px) at 800×480.
+/// The viewer chrome's buttons and rail items are at least egui's interact height from the
+/// tokens (32 px) at 800×480.
 #[test]
 fn chrome_buttons_are_tall_enough() {
-    let (mut shell, _s, mut host) = shell_with(minimal_house(), (800, 480), vec![], "en");
-    shell.ui.settings_request = Some(floorlight_ui::panels::settings::Tab::Device);
+    use floorlight_ui::app::page::NavTarget;
+    let (mut shell, _s, mut host) = shell_with(two_floor_house(), (800, 480), vec![], "en");
     settle(&mut shell, &mut host);
-    // the chrome buttons
-    for id in [
-        "settings-button",
-        "list-button",
-        "wall-toggle",
-        "view-menus",
-        "views-menu",
+    for target in [
+        NavTarget::Scene3d,
+        NavTarget::Dashboard,
+        NavTarget::List,
+        NavTarget::Theme,
+        NavTarget::Settings,
     ] {
-        let r = area_rect(&shell, id).unwrap_or_else(|| panic!("{id}"));
-        assert!(r.height() >= 32.0, "{id}: {r:?}");
+        let r = shell
+            .ui
+            .nav_rect(target)
+            .unwrap_or_else(|| panic!("{target:?}"));
+        assert!(r.height() >= 32.0, "{target:?}: {r:?}");
     }
+    use floorlight_ui::scene_chrome::SceneTool;
+    for tool in [
+        SceneTool::ZoomIn,
+        SceneTool::ZoomOut,
+        SceneTool::North,
+        SceneTool::Home,
+        SceneTool::Walls,
+        SceneTool::Heatmap,
+        SceneTool::Layers,
+    ] {
+        let r = shell
+            .ui
+            .scene_chrome
+            .tool_rect(tool)
+            .unwrap_or_else(|| panic!("{tool:?}"));
+        assert!(r.height() >= 32.0, "{tool:?}: {r:?}");
+    }
+    let stack = shell
+        .ui
+        .scene_chrome
+        .floor_stack_rect()
+        .expect("floor stack rect");
+    assert!(stack.height() >= 32.0, "stack: {stack:?}");
 }

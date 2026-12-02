@@ -17,6 +17,32 @@ use crate::shadow::{
 };
 use crate::slots::{self, SlotState};
 
+/// Premix factor for vertical wall faces (`mix(background, wall, WALL_SIDE_MIX)` in sRGB,
+/// as the mockup's fill opacity; D16, preview 2).
+pub const WALL_SIDE_MIX: f32 = 0.18;
+
+fn to_srgb(l: f32) -> f32 {
+    if l <= 0.003_130_8 {
+        l * 12.92
+    } else {
+        1.055 * l.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn to_linear(s: f32) -> f32 {
+    if s <= 0.040_45 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// `mix(a, b, t)` of two linear colours, done in sRGB and returned linear.
+fn mix_srgb(a: f32, b: f32, t: f32) -> f32 {
+    let (a, b) = (to_srgb(a), to_srgb(b));
+    to_linear(a + (b - a) * t)
+}
+
 /// Colours used by the shaders (second uniform).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -33,10 +59,20 @@ struct ColorsUniform {
     heat: [f32; 4],
     /// The floor slot of each heat layer (8 floors).
     heat_slots: [[u32; 4]; 2],
+    /// Premixed vertical wall face colour: `mix(background, wall, 0.18)` in sRGB (D16).
+    wall_side: [f32; 4],
+    /// Theme lamp glow colour (P8.2.3).
+    glow: [f32; 4],
 }
 
 impl From<&Palette> for ColorsUniform {
     fn from(p: &Palette) -> Self {
+        let wall_side = [
+            mix_srgb(p.background[0], p.wall[0], WALL_SIDE_MIX),
+            mix_srgb(p.background[1], p.wall[1], WALL_SIDE_MIX),
+            mix_srgb(p.background[2], p.wall[2], WALL_SIDE_MIX),
+            1.0,
+        ];
         Self {
             wall: p.wall,
             floor: p.floor,
@@ -45,6 +81,8 @@ impl From<&Palette> for ColorsUniform {
             background: p.background,
             heat: [0.0; 4],
             heat_slots: [[u32::MAX; 4]; 2],
+            wall_side,
+            glow: p.glow,
         }
     }
 }
@@ -148,10 +186,12 @@ pub struct Renderer {
     wall_pipeline: wgpu::RenderPipeline,
     block_pipeline: wgpu::RenderPipeline,
     edge_pipeline: wgpu::RenderPipeline,
-    cube: ShapeMesh,
-    cylinder: ShapeMesh,
-    /// Instances `0..cylinder_start` are cubes, the rest cylinders.
-    cylinder_start: u32,
+    /// Every part shape in one buffer pair (P8.10.1, D34).
+    atlas: crate::atlas::Atlas,
+    /// The scene's shape groups (instance range per shape).
+    groups: Vec<(floorlight_house::Shape, std::ops::Range<u32>)>,
+    /// `groups` resolved against the atlas at the current level of detail.
+    draws: Vec<(std::ops::Range<u32>, crate::atlas::AtlasRange)>,
     instances: Vec<BlockInstance>,
     instance_buf: Option<TrackedBuffer>,
     /// Staged but not yet written instances: the inclusive range of changed indices.
@@ -161,15 +201,31 @@ pub struct Renderer {
     chunks: Vec<MeshChunk>,
     edges: Option<(TrackedBuffer, u32)>,
     glow: GlowPass,
+    grid: crate::grid::GridPass,
     shadow: ShadowPass,
     /// The shared pipeline layout (pipelines are rebuilt on an MSAA change).
     layout: wgpu::PipelineLayout,
     quality: crate::quality::QualitySettings,
     /// The window size; the scene is drawn at `render_size()`.
     window: (u32, u32),
+    max_dim: u32,
     blit: Blit,
-    scaled: Option<Scaled>,
+    /// The cached 3D scene colour texture (render-scale aware) and its blit bind group (P8.2.1).
+    scene: SceneTarget,
+    /// Optional dual-Kawase backdrop blur chain (High quality only, P8.2.2).
+    blur: Option<crate::blur::BlurChain>,
+    /// Ultra's ambient occlusion (ADR 0045).
+    ssao: Option<crate::ssao::SsaoPass>,
+    blur_runs: u64,
+    /// The scene render and the regions the backdrop was last blurred for.
+    last_blur: Option<(u64, crate::blur::BlurRegions)>,
+    /// The regions in scene pixels (reused, no allocation).
+    blur_scratch: crate::blur::BlurRegions,
+    /// The display scale for the blur radius ([`Self::set_backdrop_scale`]).
+    backdrop_scale: f32,
+    backdrop_rev: u64,
     targets: Targets,
+    scene_renders: u64,
     draw_calls: u32,
 }
 
@@ -191,6 +247,8 @@ struct ShadowPass {
     dirty: bool,
     renders: u64,
     last: bool,
+    /// 16-tap PCF (Ultra, ADR 0045).
+    pcf16: bool,
 }
 
 impl ShadowPass {
@@ -316,6 +374,7 @@ impl ShadowPass {
             dirty: true,
             renders: 0,
             last: false,
+            pcf16: false,
         }
     }
 
@@ -328,7 +387,7 @@ impl ShadowPass {
                     1.0,
                     if self.day { 1.0 } else { 0.0 },
                     1.0 / self.map.size as f32,
-                    0.0,
+                    if self.pcf16 { 1.0 } else { 0.0 },
                 ],
             },
             None => LightUniform::NONE,
@@ -404,6 +463,8 @@ struct GlowPass {
     /// Staged but not yet written glows: the inclusive range.
     pending: Option<(u32, u32)>,
     cones: bool,
+    /// Off in the editor's plan view.
+    enabled: bool,
 }
 
 /// Grows an inclusive range to contain `i`.
@@ -421,7 +482,7 @@ fn shader(gpu: &GpuContext, label: &str, body: &str) -> wgpu::ShaderModule {
 }
 
 /// Unit cube (−0.5…0.5): 24 vertices with face normals, 36 u16 indices, CCW outward.
-fn unit_cube() -> (Vec<[f32; 6]>, Vec<u16>) {
+pub(crate) fn unit_cube() -> (Vec<[f32; 6]>, Vec<u16>) {
     let mut m = Mesh::default();
     let h = 0.5;
     let v = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
@@ -468,7 +529,7 @@ pub const CYLINDER_SEGMENTS: u16 = 16;
 
 /// Unit cylinder around +Z (radius 0.5, z −0.5…0.5): smooth sides and flat caps, u16
 /// indices, CCW outward.
-fn unit_cylinder(segments: u16) -> (Vec<[f32; 6]>, Vec<u16>) {
+pub(crate) fn unit_cylinder(segments: u16) -> (Vec<[f32; 6]>, Vec<u16>) {
     let mut v: Vec<[f32; 6]> = Vec::new();
     let mut i: Vec<u16> = Vec::new();
     let ring = |k: u16| {
@@ -636,35 +697,6 @@ fn make_bind_group(
     })
 }
 
-/// A shape mesh for instanced blocks.
-struct ShapeMesh {
-    vertices: TrackedBuffer,
-    indices: TrackedBuffer,
-    count: u32,
-}
-
-impl ShapeMesh {
-    fn new(gpu: &GpuContext, label: &str, (v, i): (Vec<[f32; 6]>, Vec<u16>)) -> Self {
-        Self {
-            vertices: TrackedBuffer::with_data(
-                &gpu.device,
-                label,
-                wgpu::BufferUsages::VERTEX,
-                bytemuck::cast_slice(&v),
-                &gpu.mem,
-            ),
-            indices: TrackedBuffer::with_data(
-                &gpu.device,
-                label,
-                wgpu::BufferUsages::INDEX,
-                bytemuck::cast_slice(&i),
-                &gpu.mem,
-            ),
-            count: i.len() as u32,
-        }
-    }
-}
-
 const MESH_ATTRS: [wgpu::VertexAttribute; 4] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32, 3 => Uint32];
 const CUBE_ATTRS: [wgpu::VertexAttribute; 2] =
@@ -795,6 +827,7 @@ impl GlowPass {
             buf: None,
             pending: None,
             cones: true,
+            enabled: true,
         }
     }
 
@@ -860,6 +893,9 @@ impl GlowPass {
         let Some(buf) = &self.buf else {
             return 0;
         };
+        if !self.enabled {
+            return 0;
+        }
         let n = self.instances.len() as u32;
         let split = self.cone_start.min(n);
         let mut calls = 0;
@@ -887,6 +923,8 @@ struct PipelineSpec<'a> {
     body: &'a str,
     buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
     cull: Option<wgpu::Face>,
+    blend: Option<wgpu::BlendState>,
+    depth_write: bool,
 }
 
 fn pipeline(
@@ -913,7 +951,7 @@ fn pipeline(
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
+                depth_write_enabled: Some(spec.depth_write),
                 depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: Default::default(),
                 bias: Default::default(),
@@ -928,7 +966,7 @@ fn pipeline(
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: None,
+                    blend: spec.blend,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
@@ -942,6 +980,7 @@ fn make_targets(
     format: wgpu::TextureFormat,
     msaa: u32,
     size: (u32, u32),
+    sampled_depth: bool,
 ) -> Targets {
     let extent = wgpu::Extent3d {
         width: size.0.max(1),
@@ -966,9 +1005,31 @@ fn make_targets(
         let view = t.texture.create_view(&Default::default());
         (t, view)
     };
+    let depth = if sampled_depth {
+        // SSAO reads the depth (Ultra, ADR 0045)
+        let t = TrackedTexture::new(
+            &gpu.device,
+            &wgpu::TextureDescriptor {
+                label: Some("depth"),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: msaa,
+                dimension: wgpu::TextureDimension::D2,
+                format: DEPTH_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            &gpu.mem,
+        );
+        let view = t.texture.create_view(&Default::default());
+        (t, view)
+    } else {
+        tex("depth", DEPTH_FORMAT)
+    };
     Targets {
         msaa_color: (msaa > 1).then(|| tex("msaa colour", format)),
-        depth: tex("depth", DEPTH_FORMAT),
+        depth,
     }
 }
 
@@ -1013,6 +1074,8 @@ fn scene_pipelines(
             body: include_str!("shaders/walls.wgsl"),
             buffers: &[Some(mesh_layout)],
             cull: Some(wgpu::Face::Back),
+            blend: None,
+            depth_write: true,
         },
     );
     let block_pipeline = pipeline(
@@ -1025,6 +1088,8 @@ fn scene_pipelines(
             body: include_str!("shaders/blocks.wgsl"),
             buffers: &[Some(cube_layout), Some(instance_layout)],
             cull: Some(wgpu::Face::Back),
+            blend: None,
+            depth_write: true,
         },
     );
     let edge_pipeline = pipeline(
@@ -1037,6 +1102,8 @@ fn scene_pipelines(
             body: include_str!("shaders/edges.wgsl"),
             buffers: &[Some(edge_layout)],
             cull: None,
+            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+            depth_write: false,
         },
     );
     (wall_pipeline, block_pipeline, edge_pipeline)
@@ -1128,17 +1195,59 @@ impl Blit {
     }
 }
 
-/// The scene drawn at a lower resolution (render scale < 1) and its blit bind group.
-struct Scaled {
-    _texture: TrackedTexture,
+/// The cached 3D scene colour texture (at `render_size()`) and its blit bind group (P8.2.1).
+struct SceneTarget {
+    texture: TrackedTexture,
     view: wgpu::TextureView,
     bind_group: wgpu::BindGroup,
 }
 
-/// The size the scene is drawn at: the window scaled, at least 1 × 1.
-fn scaled_size(window: (u32, u32), scale: f32) -> (u32, u32) {
-    let f = |v: u32| ((v as f32 * scale).round() as u32).clamp(1, v.max(1));
-    (f(window.0), f(window.1))
+fn make_scene_target(
+    gpu: &GpuContext,
+    blit: &Blit,
+    format: wgpu::TextureFormat,
+    size: (u32, u32),
+) -> SceneTarget {
+    let texture = TrackedTexture::new(
+        &gpu.device,
+        &wgpu::TextureDescriptor {
+            label: Some("scene"),
+            size: wgpu::Extent3d {
+                width: size.0.max(1),
+                height: size.1.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        },
+        &gpu.mem,
+    );
+    let view = texture.texture.create_view(&Default::default());
+    let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("blit"),
+        layout: &blit.bgl,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(&blit.sampler),
+            },
+        ],
+    });
+    SceneTarget {
+        texture,
+        view,
+        bind_group,
+    }
 }
 
 impl Renderer {
@@ -1262,8 +1371,20 @@ impl Renderer {
         let (wall_pipeline, block_pipeline, edge_pipeline) =
             scene_pipelines(gpu, &layout, color_format, msaa);
         let glow = GlowPass::new(gpu, &layout, color_format, msaa);
-        let cube = ShapeMesh::new(gpu, "cube", unit_cube());
-        let cylinder = ShapeMesh::new(gpu, "cylinder", unit_cylinder(CYLINDER_SEGMENTS));
+        let grid = crate::grid::GridPass::new(gpu, &bgl, color_format, msaa, &palette);
+        let atlas = crate::atlas::Atlas::new(gpu, &floorlight_house::presets::kit_shapes());
+        let blit = Blit::new(gpu, color_format);
+        let max_dim = gpu.device.limits().max_texture_dimension_2d;
+        let quality = crate::quality::QualitySettings {
+            msaa,
+            ..crate::quality::QualitySettings::of(crate::quality::Quality::High)
+        };
+        let render_sz = crate::quality::scene_size_within(size, quality.scale, max_dim);
+        let scene = make_scene_target(gpu, &blit, color_format, render_sz);
+        let blur = quality
+            .backdrop_blur
+            .then(|| crate::blur::BlurChain::new(gpu, color_format, render_sz, &scene.view));
+        let backdrop_rev = u64::from(blur.is_some());
         Self {
             color_format,
             msaa,
@@ -1281,9 +1402,9 @@ impl Renderer {
             wall_pipeline,
             block_pipeline,
             edge_pipeline,
-            cube,
-            cylinder,
-            cylinder_start: 0,
+            atlas,
+            groups: Vec::new(),
+            draws: Vec::new(),
             instances: Vec::new(),
             instance_buf: None,
             pending_instances: None,
@@ -1291,16 +1412,23 @@ impl Renderer {
             chunks: Vec::new(),
             edges: None,
             glow,
+            grid,
             shadow,
             layout,
-            quality: crate::quality::QualitySettings {
-                msaa,
-                ..crate::quality::QualitySettings::of(crate::quality::Quality::High)
-            },
+            quality,
             window: size,
-            blit: Blit::new(gpu, color_format),
-            scaled: None,
-            targets: make_targets(gpu, color_format, msaa, size),
+            max_dim,
+            blit,
+            scene,
+            blur,
+            blur_runs: 0,
+            last_blur: None,
+            blur_scratch: Default::default(),
+            backdrop_scale: 1.0,
+            ssao: None,
+            backdrop_rev,
+            targets: make_targets(gpu, color_format, msaa, render_sz, false),
+            scene_renders: 0,
             draw_calls: 0,
         }
     }
@@ -1310,9 +1438,9 @@ impl Renderer {
         self.window
     }
 
-    /// The size the scene is drawn at (the window times the render scale, P5.3.2).
+    /// The size the scene is drawn at (capped to ADR 0035, then scaled; P5.3.2, P8.2.2).
     pub fn render_size(&self) -> (u32, u32) {
-        scaled_size(self.window, self.quality.scale)
+        crate::quality::scene_size_within(self.window, self.quality.scale, self.max_dim)
     }
 
     /// The shadow map size of the current preset.
@@ -1335,6 +1463,12 @@ impl Renderer {
                 scene_pipelines(gpu, &self.layout, self.color_format, msaa);
             self.glow
                 .rebuild(gpu, &self.layout, self.color_format, msaa);
+            self.grid.rebuild(gpu, self.color_format, msaa);
+        }
+        let pcf16 = q.pcf_taps >= 16;
+        if pcf16 != self.shadow.pcf16 {
+            self.shadow.pcf16 = pcf16;
+            self.shadow.write_light(gpu);
         }
         if q.shadow != self.shadow.size {
             self.shadow.size = q.shadow;
@@ -1347,53 +1481,46 @@ impl Renderer {
         }
         self.glow.cones = q.cones;
         self.quality = q;
+        self.resolve_draws();
         self.remake_targets(gpu);
     }
 
     fn remake_targets(&mut self, gpu: &GpuContext) {
         let size = self.render_size();
-        self.targets = make_targets(gpu, self.color_format, self.msaa, size);
-        self.scaled = (size != self.window).then(|| {
-            let texture = TrackedTexture::new(
-                &gpu.device,
-                &wgpu::TextureDescriptor {
-                    label: Some("scaled scene"),
-                    size: wgpu::Extent3d {
-                        width: size.0,
-                        height: size.1,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: self.color_format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                },
-                &gpu.mem,
-            );
-            let view = texture.texture.create_view(&Default::default());
-            let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("blit"),
-                layout: &self.blit.bgl,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.blit.sampler),
-                    },
-                ],
-            });
-            Scaled {
-                _texture: texture,
-                view,
-                bind_group,
+        // SSAO needs a multisampled depth it can read (Ultra; MSAA 1 has no SSAO)
+        let ssao = self.quality.ssao && self.msaa > 1;
+        self.targets = make_targets(gpu, self.color_format, self.msaa, size, ssao);
+        if ssao {
+            match &mut self.ssao {
+                Some(s) => s.resize(gpu, &self.targets.depth.1, size),
+                None => {
+                    self.ssao = Some(crate::ssao::SsaoPass::new(
+                        gpu,
+                        self.color_format,
+                        &self.targets.depth.1,
+                        size,
+                    ))
+                }
             }
-        });
+        } else {
+            self.ssao = None;
+        }
+        self.scene = make_scene_target(gpu, &self.blit, self.color_format, size);
+        self.last_blur = None;
+        if self.quality.backdrop_blur {
+            match &mut self.blur {
+                Some(b) => b.resize(gpu, size, &self.scene.view),
+                None => {
+                    let mut b =
+                        crate::blur::BlurChain::new(gpu, self.color_format, size, &self.scene.view);
+                    b.set_scale(gpu, self.backdrop_scale);
+                    self.blur = Some(b);
+                }
+            }
+            self.backdrop_rev += 1;
+        } else if self.blur.take().is_some() {
+            self.backdrop_rev += 1;
+        }
     }
 
     pub fn msaa(&self) -> u32 {
@@ -1420,6 +1547,17 @@ impl Renderer {
             std::mem::offset_of!(ColorsUniform, background) as u64,
             bytemuck::bytes_of(&c.background),
         );
+        gpu.queue.write_buffer(
+            &self.colors.buffer,
+            std::mem::offset_of!(ColorsUniform, wall_side) as u64,
+            bytemuck::cast_slice(&[c.wall_side, c.glow]),
+        );
+        self.grid.set_palette(gpu, &palette);
+    }
+
+    /// Moves the ground grid to the active floor's elevation (P8.2.3, D15).
+    pub fn set_grid_elevation(&mut self, gpu: &GpuContext, elevation: f32) {
+        self.grid.set_elevation(gpu, elevation, &self.palette);
     }
 
     /// Recreates the render targets. A 0 × 0 size (minimised window) is ignored and the
@@ -1446,6 +1584,13 @@ impl Renderer {
         };
         self.shadow.dirty = true;
         self.shadow.write_light(gpu);
+        let grid_elev = geo
+            .floors
+            .first()
+            .and_then(|f| f.meshes.floor.positions.first().map(|p| p[2]))
+            .unwrap_or(0.0);
+        self.grid
+            .set_scene(gpu, self.shadow.bounds, grid_elev, &self.palette);
         self.slot_layout = crate::slots::SlotLayout::of(geo);
         self.slots = SlotTexture::new(gpu, self.slot_layout.len());
         self.rebind(gpu);
@@ -1475,7 +1620,8 @@ impl Renderer {
         });
         self.instances = objects.instances.clone();
         self.pending_instances = None;
-        self.cylinder_start = objects.cylinder_start;
+        self.groups = objects.groups.clone();
+        self.resolve_draws();
         self.instance_buf = (!self.instances.is_empty()).then(|| {
             TrackedBuffer::with_data(
                 &gpu.device,
@@ -1523,6 +1669,11 @@ impl Renderer {
     /// Draws spot cones or not (quality presets, P5.3.2).
     pub fn set_cones(&mut self, on: bool) {
         self.glow.cones = on;
+    }
+
+    /// Draws the lamp glow or not (the editor's plan view has none, preview 4).
+    pub fn set_glow(&mut self, on: bool) {
+        self.glow.enabled = on;
     }
 
     /// Number of glow instances (quads and cones).
@@ -1690,16 +1841,14 @@ impl Renderer {
         }
     }
 
-    /// Records one frame into `target` (which must have this renderer's colour format and
-    /// size).
-    pub fn render(
-        &mut self,
-        gpu: &GpuContext,
-        target: &wgpu::TextureView,
-        camera: &CameraUniform,
-    ) -> wgpu::CommandBuffer {
+    /// Records one 3D scene pass into the cached scene texture (P8.2.1). Follow with
+    /// [`Renderer::present`] to blit onto the surface (UI-only frames call `present` alone).
+    pub fn render(&mut self, gpu: &GpuContext, camera: &CameraUniform) -> wgpu::CommandBuffer {
+        // viewport.w: Ultra's smooth edges (ADR 0045)
+        let mut cam = *camera;
+        cam.viewport[3] = if self.quality.edge_quads { 1.0 } else { 0.0 };
         gpu.queue
-            .write_buffer(&self.globals.buffer, 0, bytemuck::bytes_of(camera));
+            .write_buffer(&self.globals.buffer, 0, bytemuck::bytes_of(&cam));
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1712,8 +1861,7 @@ impl Renderer {
             self.shadow.renders += 1;
         }
         let [r, g, b, a] = self.palette.background.map(f64::from);
-        // at a render scale below 1 the scene goes into the scaled texture first
-        let scene_target = self.scaled.as_ref().map_or(target, |s| &s.view);
+        let scene_target = &self.scene.view;
         let (view, resolve) = match &self.targets.msaa_color {
             Some((_, msaa_view)) => (msaa_view, Some(scene_target)),
             None => (scene_target, None),
@@ -1735,7 +1883,12 @@ impl Renderer {
                     view: &self.targets.depth.1,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Discard,
+                        // SSAO reads it after the pass (Ultra)
+                        store: if self.ssao.is_some() {
+                            wgpu::StoreOp::Store
+                        } else {
+                            wgpu::StoreOp::Discard
+                        },
                     }),
                     stencil_ops: None,
                 }),
@@ -1744,6 +1897,8 @@ impl Renderer {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.bind_group, &[]);
+            self.grid.draw(&mut pass);
+            calls += 1;
             pass.set_pipeline(&self.wall_pipeline);
             for c in &self.chunks {
                 pass.set_vertex_buffer(0, c.vertices.buffer.slice(..));
@@ -1754,17 +1909,7 @@ impl Renderer {
             if let Some(buf) = &self.instance_buf {
                 pass.set_pipeline(&self.block_pipeline);
                 pass.set_vertex_buffer(1, buf.buffer.slice(..));
-                let n = self.instances.len() as u32;
-                let split = self.cylinder_start.min(n);
-                for (mesh, range) in [(&self.cube, 0..split), (&self.cylinder, split..n)] {
-                    if range.is_empty() {
-                        continue;
-                    }
-                    pass.set_vertex_buffer(0, mesh.vertices.buffer.slice(..));
-                    pass.set_index_buffer(mesh.indices.buffer.slice(..), wgpu::IndexFormat::Uint16);
-                    pass.draw_indexed(0..mesh.count, 0, range);
-                    calls += 1;
-                }
+                calls += self.draw_parts(&mut pass);
             }
             if let Some((buf, count)) = &self.edges {
                 pass.set_pipeline(&self.edge_pipeline);
@@ -1774,29 +1919,135 @@ impl Renderer {
             }
             calls += self.glow.draw(&mut pass);
         }
-        if let Some(scaled) = &self.scaled {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("blit"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&self.blit.pipeline);
-            pass.set_bind_group(0, &scaled.bind_group, &[]);
-            pass.draw(0..3, 0..1);
+        if let Some(ssao) = &mut self.ssao {
+            ssao.record(
+                gpu,
+                &mut encoder,
+                &self.scene.view,
+                glam::Mat4::from_cols_array_2d(&cam.view_proj),
+                glam::Vec4::from(cam.eye).truncate(),
+            );
+            calls += 3;
         }
         self.draw_calls = calls;
+        self.scene_renders += 1;
         encoder.finish()
+    }
+
+    /// Blurs the cached scene under the glass `regions` (window pixels) into the backdrop
+    /// texture (P8.2.2, preview 5). Runs only at High, only with glass on screen, and only
+    /// when the scene was rendered or the regions changed since the last run; returns
+    /// whether it ran. Record it before the UI pass that samples the backdrop.
+    pub fn blur_backdrop(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        regions: &crate::blur::BlurRegions,
+    ) -> bool {
+        if self.blur.is_none()
+            || regions.is_empty()
+            || self.last_blur == Some((self.scene_renders, *regions))
+        {
+            return false;
+        }
+        // window pixels → scene texture pixels (fit and render scale)
+        let scene = self.render_size();
+        let sx = scene.0 as f32 / self.window.0.max(1) as f32;
+        let sy = scene.1 as f32 / self.window.1.max(1) as f32;
+        self.blur_scratch.clear();
+        for r in regions.iter() {
+            self.blur_scratch
+                .push([r[0] * sx, r[1] * sy, r[2] * sx, r[3] * sy]);
+        }
+        if let Some(blur) = &mut self.blur {
+            blur.record(encoder, &self.blur_scratch, scene);
+        }
+        self.blur_runs += 1;
+        self.last_blur = Some((self.scene_renders, *regions));
+        true
+    }
+
+    /// The display scale the backdrop blur radius follows (points, not pixels; preview 5).
+    /// A change blurs again on the next [`Self::blur_backdrop`].
+    pub fn set_backdrop_scale(&mut self, gpu: &GpuContext, pixels_per_point: f32) {
+        self.backdrop_scale = pixels_per_point;
+        if let Some(b) = &mut self.blur
+            && b.set_scale(gpu, pixels_per_point)
+        {
+            self.last_blur = None;
+        }
+    }
+
+    /// Blits the cached 3D scene onto `target` with a full-screen triangle (P8.2.1).
+    pub fn present(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("blit"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.blit.pipeline);
+        pass.set_bind_group(0, &self.scene.bind_group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    /// How often Ultra's SSAO ran; `None` while it is off (ADR 0045).
+    pub fn ssao_runs(&self) -> Option<u64> {
+        self.ssao.as_ref().map(|s| s.runs())
+    }
+
+    /// How often the 3D scene was rendered into the scene cache (P8.2.1).
+    pub fn scene_renders(&self) -> u64 {
+        self.scene_renders
+    }
+
+    /// The cached scene colour view (input for the backdrop blur chain, P8.2.2).
+    pub fn scene_view(&self) -> &wgpu::TextureView {
+        &self.scene.view
+    }
+
+    /// The cached scene texture (tests and readback).
+    pub fn scene_texture(&self) -> &wgpu::Texture {
+        &self.scene.texture.texture
+    }
+
+    /// The ¼-size blurred backdrop view when quality enables backdrop blur (P8.2.2).
+    pub fn backdrop_view(&self) -> Option<&wgpu::TextureView> {
+        self.blur.as_ref().map(crate::blur::BlurChain::view)
+    }
+
+    /// The ¼-size blurred backdrop texture (tests and snapshots, P8.2.2).
+    pub fn backdrop_texture(&self) -> Option<&wgpu::Texture> {
+        self.blur.as_ref().map(crate::blur::BlurChain::texture)
+    }
+
+    /// The ¼-size blurred backdrop dimensions, if enabled (P8.2.2).
+    pub fn backdrop_size(&self) -> Option<(u32, u32)> {
+        self.blur.as_ref().map(crate::blur::BlurChain::size)
+    }
+
+    /// The `(half, quarter, eighth)` blur pyramid sizes, if enabled (P8.2.2).
+    pub fn blur_level_sizes(&self) -> Option<[(u32, u32); 3]> {
+        self.blur.as_ref().map(crate::blur::BlurChain::level_sizes)
+    }
+
+    /// Bumps whenever the backdrop texture view is created, resized or removed (P8.2.2).
+    pub fn backdrop_revision(&self) -> u64 {
+        self.backdrop_rev
+    }
+
+    /// How often the dual-Kawase blur chain ran (see [`Self::blur_backdrop`]).
+    pub fn blur_runs(&self) -> u64 {
+        self.blur_runs
     }
 
     /// The depth-only pass from the sun: walls, floors, ceiling slabs and blocks.
@@ -1826,15 +2077,53 @@ impl Renderer {
         if let Some(buf) = &self.instance_buf {
             pass.set_pipeline(&self.shadow.block_pipeline);
             pass.set_vertex_buffer(1, buf.buffer.slice(..));
-            let n = self.instances.len() as u32;
-            let split = self.cylinder_start.min(n);
-            for (mesh, range) in [(&self.cube, 0..split), (&self.cylinder, split..n)] {
-                if range.is_empty() {
-                    continue;
+            self.draw_parts(&mut pass);
+        }
+    }
+
+    /// Draws every shape group from the atlas (vertex buffer 1 holds the instances);
+    /// returns the draw calls. The vertex buffer is bound at each shape's offset, as
+    /// WebGL2 has no base vertex.
+    fn draw_parts(&self, pass: &mut wgpu::RenderPass<'_>) -> u32 {
+        let n = self.instances.len() as u32;
+        pass.set_index_buffer(
+            self.atlas.indices.buffer.slice(..),
+            wgpu::IndexFormat::Uint16,
+        );
+        let mut calls = 0;
+        for (range, r) in &self.draws {
+            let range = range.start.min(n)..range.end.min(n);
+            if range.is_empty() {
+                continue;
+            }
+            pass.set_vertex_buffer(0, self.atlas.vertices.buffer.slice(r.vertex_offset..));
+            pass.draw_indexed(r.indices(), 0, range);
+            calls += 1;
+        }
+        calls
+    }
+
+    /// The level of detail of the part shapes: Low only at quality Low (scale below 1).
+    fn lod(&self) -> floorlight_house::shapes::Lod {
+        if self.quality.scale < 1.0 {
+            floorlight_house::shapes::Lod::Low
+        } else {
+            floorlight_house::shapes::Lod::High
+        }
+    }
+
+    /// Resolves the scene's shape groups against the atlas; a kit shape missing from the
+    /// atlas is skipped with a warning (never per frame: on a new house or level).
+    fn resolve_draws(&mut self) {
+        let lod = self.lod();
+        self.draws.clear();
+        for (shape, range) in &self.groups {
+            match self.atlas.range(*shape, lod) {
+                Some(r) => self.draws.push((range.clone(), r)),
+                None if !range.is_empty() => {
+                    tracing::warn!(?shape, "a kit shape is not in the mesh atlas; not drawn")
                 }
-                pass.set_vertex_buffer(0, mesh.vertices.buffer.slice(..));
-                pass.set_index_buffer(mesh.indices.buffer.slice(..), wgpu::IndexFormat::Uint16);
-                pass.draw_indexed(0..mesh.count, 0, range);
+                None => {}
             }
         }
     }
@@ -1865,5 +2154,35 @@ mod tests {
             let p = Vec3::from_slice(&vert[..3]);
             assert!(p.truncate().length() <= 0.5 + 1e-5 && p.z.abs() <= 0.5 + 1e-6);
         }
+    }
+
+    /// P8.2.3 (D16), preview 2: vertical wall faces are premixed as the mockup's
+    /// `fill-opacity` does, in sRGB: `srgb(side) = mix(srgb(bg), srgb(wall), 0.18)`. A
+    /// linear-space mix looked about 44 % bright instead of 18 %.
+    #[test]
+    fn wall_side_is_premixed() {
+        fn srgb(l: f32) -> f32 {
+            if l <= 0.003_130_8 {
+                l * 12.92
+            } else {
+                1.055 * l.powf(1.0 / 2.4) - 0.055
+            }
+        }
+        let p = Palette {
+            background: [0.0, 0.0, 0.0, 1.0],
+            wall: [1.0, 0.5, 0.25, 1.0],
+            ..Palette::blueprint_dark_placeholder()
+        };
+        let u = ColorsUniform::from(&p);
+        for c in 0..3 {
+            let want = 0.18 * srgb(p.wall[c]);
+            assert!(
+                (srgb(u.wall_side[c]) - want).abs() < 1e-4,
+                "{c}: {:?}",
+                u.wall_side
+            );
+        }
+        assert_eq!(u.wall_side[3], 1.0);
+        assert_eq!(u.glow, p.glow);
     }
 }

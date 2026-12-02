@@ -85,12 +85,15 @@ pub fn leaf_parts(kind: OpeningKind) -> Vec<Mat4> {
 }
 
 /// The mesh a part is drawn with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shape {
     /// The unit cube (−0.5…0.5).
     Cube,
     /// A unit cylinder around +Z (radius 0.5, z −0.5…0.5).
     Cylinder,
+    /// A shape of the kit (P8.10.1, D34), also in the unit cube. It must be listed in
+    /// [`crate::presets::kit_shapes`], which the renderer's mesh atlas is built from.
+    Kit(&'static crate::shapes::ShapeDef),
 }
 
 /// What a part shows.
@@ -140,6 +143,16 @@ fn boxed(min: [f32; 3], max: [f32; 3], shape: Shape, role: PartRole) -> Part {
     }
 }
 
+/// A preset part in object unit space (its kit shape and turn, P8.10.2).
+fn preset_part(b: &crate::presets::PresetBox) -> Part {
+    Part {
+        local: b.local(),
+        shape: b.shape,
+        role: b.role,
+        space: PartSpace::Unit,
+    }
+}
+
 /// One emitter box per segment of an LED strip polyline (floor coordinates): as long as
 /// the segment, `size.0` wide and `size.2` high, its base at `pos.2`.
 fn strip_segments(o: &Object, out: &mut Vec<Part>) {
@@ -170,6 +183,20 @@ fn strip_segments(o: &Object, out: &mut Vec<Part>) {
 pub fn object_parts(o: &Object, out: &mut Vec<Part>) {
     use PartRole::{Body, Emitter};
     use Shape::{Cube, Cylinder};
+    // a lamp, sensor or server dressed in a catalogue look (P8.10.4, ADR 0046); an LED
+    // strip with a polyline keeps its segments
+    let strip = matches!(o.kind, ObjectKind::Lamp(LampKind::LedStrip)) && !o.points.is_empty();
+    if !strip
+        && let Some(p) = o
+            .look
+            .as_deref()
+            .filter(|l| crate::presets::look_fits(&o.kind, l))
+            .or_else(|| crate::presets::default_look(&o.kind))
+            .and_then(crate::presets::preset)
+    {
+        out.extend(p.parts.iter().map(preset_part));
+        return;
+    }
     match &o.kind {
         ObjectKind::Cylinder => out.push(boxed([-0.5, -0.5, 0.0], [0.5, 0.5, 1.0], Cylinder, Body)),
         ObjectKind::Lamp(kind) => match kind {
@@ -203,13 +230,16 @@ pub fn object_parts(o: &Object, out: &mut Vec<Part>) {
             }
         },
         ObjectKind::Preset(id) => match crate::presets::preset(id) {
-            Some(p) => out.extend(p.parts.iter().map(|b| boxed(b.min, b.max, Cube, b.role))),
+            Some(p) => out.extend(p.parts.iter().map(preset_part)),
             // an unknown preset (from a newer build) is drawn as one box
             None => out.push(boxed([-0.5, -0.5, 0.0], [0.5, 0.5, 1.0], Cube, Body)),
         },
         ObjectKind::Server => {
             let p = crate::presets::preset("server").expect("built-in preset");
-            out.extend(p.parts.iter().map(|b| boxed(b.min, b.max, Cube, Body)));
+            out.extend(p.parts.iter().map(|b| Part {
+                role: Body,
+                ..preset_part(b)
+            }));
         }
         _ => out.push(boxed([-0.5, -0.5, 0.0], [0.5, 0.5, 1.0], Cube, Body)),
     }
@@ -236,6 +266,7 @@ mod tests {
             points: Vec::new(),
             remote: None,
             station: None,
+            look: None,
             server: None,
             targets: Vec::new(),
         }
@@ -287,7 +318,7 @@ mod tests {
 
     #[test]
     fn plain_objects_are_one_body() {
-        for kind in [ObjectKind::Box, ObjectKind::Sensor(SensorKind::Climate)] {
+        for kind in [ObjectKind::Box, ObjectKind::Sensor(SensorKind::Generic)] {
             let p = parts(kind.clone());
             assert_eq!(p.len(), 1, "{kind:?}");
             assert_eq!(p[0].role, PartRole::Body);
@@ -326,17 +357,11 @@ mod tests {
         }
         let ceiling = parts(ObjectKind::Lamp(LampKind::Ceiling));
         assert_eq!(ceiling[0].shape, Shape::Cylinder);
+        // P8.10.4: a pendant wears its catalogue look by default
         let pendant = parts(ObjectKind::Lamp(LampKind::Pendant));
-        assert_eq!(
-            pendant
-                .iter()
-                .map(|p| (p.shape, p.role))
-                .collect::<Vec<_>>(),
-            [
-                (Shape::Cube, PartRole::Body),
-                (Shape::Cylinder, PartRole::Emitter)
-            ]
-        );
+        let look = crate::presets::preset("pendant").unwrap();
+        assert_eq!(pendant.len(), look.parts.len());
+        assert_eq!(pendant.last().map(|p| p.role), Some(PartRole::Emitter));
     }
 
     #[test]

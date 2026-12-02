@@ -54,8 +54,8 @@ enum Motion {
     },
 }
 
-/// How long a camera flight takes (ease-out).
-pub const FLY_MS: f32 = 400.0;
+/// How long a camera flight takes by default (ease-in-out; design spec §4.4).
+pub const FLY_MS: f32 = 450.0;
 
 /// Where a camera looks from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,6 +81,12 @@ pub struct OrbitCamera {
     pending: (f32, f32, Vec3),
     /// Velocities per ms: (yaw°, pitch°, pan).
     velocity: (f32, f32, Vec3),
+    /// How long a flight takes; 0 cuts (motion Reduced).
+    fly_ms: f32,
+    /// Maps the view into the free stage after projection: `[x shift, y shift, scale]` in
+    /// NDC (design §5.2: the stage beside a docked panel; preview 6: below a kiosk's title).
+    stage: [f32; 3],
+    stage_target: [f32; 3],
 }
 
 impl OrbitCamera {
@@ -105,6 +111,9 @@ impl OrbitCamera {
             motion: Motion::Idle,
             pending: (0.0, 0.0, Vec3::ZERO),
             velocity: (0.0, 0.0, Vec3::ZERO),
+            fly_ms: FLY_MS,
+            stage: Self::FULL_STAGE,
+            stage_target: Self::FULL_STAGE,
         };
         cam.distance = cam.fit_distance();
         cam
@@ -168,7 +177,13 @@ impl OrbitCamera {
         self.motion = Motion::Idle;
     }
 
-    /// Flies to a pose over [`FLY_MS`] (yaw along the shorter arc); any gesture cancels.
+    /// Sets the flight time in ms (the UI's motion mode); 0 makes [`Self::animate_to`] cut.
+    pub fn set_fly_ms(&mut self, ms: f32) {
+        self.fly_ms = ms.max(0.0);
+    }
+
+    /// Flies to a pose over the flight time (yaw along the shorter arc, ease-in-out); any
+    /// gesture cancels. With a flight time of 0 the next update cuts to the pose.
     pub fn animate_to(&mut self, to: CameraPose) {
         let to = CameraPose {
             pitch_deg: to.pitch_deg.clamp(Self::PITCH_MIN_DEG, Self::PITCH_MAX_DEG),
@@ -181,6 +196,33 @@ impl OrbitCamera {
             to,
             elapsed_ms: 0.0,
         };
+    }
+
+    /// The destination pose if flying, otherwise the current pose.
+    fn target_pose(&self) -> CameraPose {
+        match self.motion {
+            Motion::Flying { to, .. } => to,
+            _ => self.pose(),
+        }
+    }
+
+    /// Animated zoom step for the 3D tool column (`dir > 0` zooms in by 0.8× distance,
+    /// `dir < 0` zooms out by 1.25× distance; P8.3.2).
+    pub fn zoom_step(&mut self, dir: i8) {
+        if dir == 0 {
+            return;
+        }
+        let factor = if dir > 0 { 0.8 } else { 1.25 };
+        let mut to = self.target_pose();
+        to.distance = (to.distance * factor).clamp(self.min_distance(), self.max_distance());
+        self.animate_to(to);
+    }
+
+    /// Animates the camera's yaw back to 0° (north; P8.3.2).
+    pub fn face_north(&mut self) {
+        let mut to = self.target_pose();
+        to.yaw_deg = 0.0;
+        self.animate_to(to);
     }
 
     /// A pointer is down on the scene: stop coasting.
@@ -272,9 +314,75 @@ impl OrbitCamera {
         };
     }
 
+    /// Time constant of the stage easing (it settles in about 6 τ).
+    const SHIFT_TAU_MS: f32 = 60.0;
+    /// The whole screen: no shift, scale 1.
+    pub const FULL_STAGE: [f32; 3] = [0.0, 0.0, 1.0];
+
+    /// Shifts the projection horizontally by `ndc` (0 = centred; `p / width` centres the
+    /// model in the stage right of a docked panel `p` px wide). Same as
+    /// [`Self::set_stage_target`] with no vertical shift and scale 1.
+    pub fn set_shift_target(&mut self, ndc: f32) -> bool {
+        self.set_stage_target([ndc, 0.0, 1.0])
+    }
+
+    /// Maps the projected view into a stage: NDC' = scale · NDC + (x, y). It eases there in
+    /// [`Self::update`], or cuts with reduced motion. Returns whether the target changed.
+    pub fn set_stage_target(&mut self, stage: [f32; 3]) -> bool {
+        let stage = [
+            stage[0].clamp(-1.0, 1.0),
+            stage[1].clamp(-1.0, 1.0),
+            stage[2].clamp(0.25, 1.0),
+        ];
+        if stage
+            .iter()
+            .zip(&self.stage_target)
+            .all(|(a, b)| (a - b).abs() < 1e-4)
+        {
+            return false;
+        }
+        self.stage_target = stage;
+        true
+    }
+
+    /// Where the stage mapping eases to.
+    pub fn stage_target(&self) -> [f32; 3] {
+        self.stage_target
+    }
+
+    /// The current horizontal lens shift in NDC.
+    pub fn shift(&self) -> f32 {
+        self.stage[0]
+    }
+
+    fn update_shift(&mut self, dt: f32) -> bool {
+        if self.stage == self.stage_target {
+            return false;
+        }
+        let close = self
+            .stage
+            .iter()
+            .zip(&self.stage_target)
+            .all(|(a, b)| (a - b).abs() < 1e-3);
+        if self.fly_ms <= 0.0 || close {
+            self.stage = self.stage_target;
+        } else {
+            let k = 1.0 - (-dt / Self::SHIFT_TAU_MS).exp();
+            for (v, t) in self.stage.iter_mut().zip(self.stage_target) {
+                *v += (t - *v) * k;
+            }
+        }
+        true
+    }
+
     /// Advances inertia. Returns `true` while the camera still moves (keep redrawing).
     pub fn update(&mut self, dt_ms: f32) -> bool {
         let dt = dt_ms.max(1e-3);
+        let shifted = self.update_shift(dt);
+        self.update_motion(dt) | shifted
+    }
+
+    fn update_motion(&mut self, dt: f32) -> bool {
         match self.motion {
             Motion::Idle => false,
             Motion::Dragging => {
@@ -293,13 +401,17 @@ impl OrbitCamera {
                 elapsed_ms,
             } => {
                 let elapsed = elapsed_ms + dt;
-                let t = crate::anim::ease_out_cubic(elapsed / FLY_MS);
+                let t = if self.fly_ms <= 0.0 {
+                    1.0
+                } else {
+                    crate::anim::ease_in_out_cubic(elapsed / self.fly_ms)
+                };
                 let dyaw = (to.yaw_deg - from.yaw_deg + 180.0).rem_euclid(360.0) - 180.0;
                 self.target = from.target.lerp(to.target, t);
                 self.yaw_deg = (from.yaw_deg + dyaw * t).rem_euclid(360.0);
                 self.pitch_deg = from.pitch_deg + (to.pitch_deg - from.pitch_deg) * t;
                 self.distance = from.distance + (to.distance - from.distance) * t;
-                if elapsed >= FLY_MS {
+                if elapsed >= self.fly_ms {
                     self.motion = Motion::Idle;
                 } else {
                     self.motion = Motion::Flying {
@@ -331,7 +443,7 @@ impl OrbitCamera {
     }
 
     pub fn is_moving(&self) -> bool {
-        self.motion != Motion::Idle
+        self.motion != Motion::Idle || self.stage != self.stage_target
     }
 
     fn near_far(&self) -> (f32, f32) {
@@ -344,14 +456,22 @@ impl OrbitCamera {
     pub fn view_proj(&self, viewport: Vec2) -> Mat4 {
         let (near, far) = self.near_far();
         let aspect = viewport.x.max(1.0) / viewport.y.max(1.0);
-        look_at_view_proj(
+        let vp = look_at_view_proj(
             self.eye(),
             self.target,
             Self::FOV_Y_DEG.to_radians(),
             aspect,
             near,
             far,
-        )
+        );
+        if self.stage == Self::FULL_STAGE {
+            vp
+        } else {
+            let [x, y, k] = self.stage;
+            Mat4::from_translation(Vec3::new(x, y, 0.0))
+                * Mat4::from_scale(Vec3::new(k, k, 1.0))
+                * vp
+        }
     }
 
     pub fn uniform(&self, size: (u32, u32)) -> CameraUniform {
@@ -391,7 +511,7 @@ mod tests {
     }
 
     #[test]
-    fn animate_to_reaches_pose_in_400ms() {
+    fn animate_to_reaches_pose_in_fly_ms() {
         let mut c = flying();
         let to = CameraPose {
             target: Vec3::new(2.0, 3.0, 0.0),
@@ -414,6 +534,38 @@ mod tests {
         assert!(p.target.distance(to.target) < 1e-4);
         assert!((p.yaw_deg - 120.0).abs() < 1e-3 && (p.pitch_deg - 60.0).abs() < 1e-3);
         assert!((p.distance - 6.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn fly_eases_in_and_out() {
+        let mut c = flying();
+        let from = c.pose();
+        c.animate_to(CameraPose {
+            distance: from.distance + 10.0,
+            ..from
+        });
+        let mut d = vec![from.distance];
+        while c.update(16.0) {
+            d.push(c.distance);
+        }
+        let steps: Vec<f32> = d.windows(2).map(|w| w[1] - w[0]).collect();
+        let mid = steps[steps.len() / 2];
+        assert!(steps[0] < mid * 0.3, "slow start: {steps:?}");
+        assert!(*steps.last().unwrap() < mid * 0.3, "slow end: {steps:?}");
+    }
+
+    #[test]
+    fn zero_fly_time_cuts() {
+        let mut c = flying();
+        c.set_fly_ms(0.0);
+        let to = CameraPose {
+            yaw_deg: 120.0,
+            ..c.pose()
+        };
+        c.animate_to(to);
+        assert!(c.update(16.0), "one frame draws the cut");
+        assert!((c.yaw_deg - 120.0).abs() < 1e-3);
+        assert!(!c.update(16.0), "then idle");
     }
 
     #[test]
@@ -614,5 +766,75 @@ mod tests {
         let right = c.ray(Vec2::new(799.0, 300.0), VP);
         let screen_right = mid.dir.cross(Vec3::Z).normalize();
         assert!(right.dir.dot(screen_right) > 0.0);
+    }
+
+    /// Design §5.2: with the detail panel docked, the stage shifts so the model centres in
+    /// the free area; the target lands right of the centre and rays still hit it.
+    #[test]
+    fn stage_shift_moves_the_target_right_and_eases() {
+        let mut c = cam();
+        assert!(!c.set_shift_target(0.0), "no change");
+        assert!(c.set_shift_target(0.4));
+        assert!(c.is_moving(), "the shift eases in");
+        let mut frames = 0;
+        while c.update(16.0) {
+            frames += 1;
+            assert!(frames < 60, "the shift settles");
+        }
+        assert!(frames > 3, "it animates, not cuts");
+        let clip = c.view_proj(VP) * c.target.extend(1.0);
+        assert!((clip.x / clip.w - 0.4).abs() < 1e-3, "{}", clip.x / clip.w);
+        let px = Vec2::new(VP.x * 0.7, VP.y * 0.5);
+        let r = c.ray(px, VP);
+        let to_target = (c.target - r.origin).normalize();
+        assert!(r.dir.dot(to_target) > 0.9999);
+
+        // reduced motion cuts
+        c.set_fly_ms(0.0);
+        assert!(c.set_shift_target(0.0));
+        c.update(16.0);
+        assert!(!c.is_moving());
+        let clip = c.view_proj(VP) * c.target.extend(1.0);
+        assert!((clip.x / clip.w).abs() < 1e-3);
+
+        // a smaller stage below the title: the target moves down and the view shrinks
+        assert!(c.set_stage_target([0.1, -0.2, 0.7]));
+        c.update(16.0);
+        let clip = c.view_proj(VP) * c.target.extend(1.0);
+        assert!((clip.x / clip.w - 0.1).abs() < 1e-3);
+        assert!((clip.y / clip.w + 0.2).abs() < 1e-3);
+        let px = Vec2::new(VP.x * 0.55, VP.y * 0.6);
+        let r = c.ray(px, VP);
+        assert!(r.dir.dot((c.target - r.origin).normalize()) > 0.9999);
+    }
+
+    #[test]
+    fn zoom_step_animates_distance() {
+        let mut c = cam();
+        let d0 = c.distance;
+        c.zoom_step(1);
+        while c.update(16.0) {}
+        assert!(
+            (c.distance - d0 * 0.8).abs() < 1e-3,
+            "{} vs {}",
+            c.distance,
+            d0 * 0.8
+        );
+        c.zoom_step(-1);
+        while c.update(16.0) {}
+        assert!((c.distance - d0).abs() < 1e-3, "{} vs {}", c.distance, d0);
+    }
+
+    #[test]
+    fn face_north_animates_yaw_to_zero() {
+        let mut c = cam();
+        c.yaw_deg = 120.0;
+        c.face_north();
+        while c.update(16.0) {}
+        assert!(
+            c.yaw_deg.abs() < 1e-3 || (c.yaw_deg - 360.0).abs() < 1e-3,
+            "yaw={}",
+            c.yaw_deg
+        );
     }
 }

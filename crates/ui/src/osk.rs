@@ -8,6 +8,8 @@
 
 use crate::I18n;
 use crate::app::settings::OskMode;
+use crate::ds::icon::Icon;
+use crate::ds::widgets::{Key, KeyKind};
 
 /// The keys shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +66,11 @@ pub struct Osk {
     injected: bool,
     /// The last frame showed it.
     pub open: bool,
+    /// Where the icon keys were drawn last: shift, backspace, enter, close (tests find
+    /// them here, they have no text).
+    icon_keys: [egui::Rect; 4],
+    /// Every key's rect in the last frame (touch-size tests).
+    key_rects: Vec<egui::Rect>,
 }
 
 impl Default for Osk {
@@ -74,6 +81,8 @@ impl Default for Osk {
             pending: Vec::new(),
             target: None,
             rect: egui::Rect::NOTHING,
+            icon_keys: [egui::Rect::NOTHING; 4],
+            key_rects: Vec::new(),
             dismissed: None,
             injected: false,
             open: false,
@@ -115,10 +124,24 @@ impl Osk {
         }
     }
 
-    /// Moves the queued key presses into `raw` (before `run_ui`).
-    pub fn inject(&mut self, raw: &mut egui::RawInput) {
-        self.injected = !self.pending.is_empty();
-        raw.events.append(&mut self.pending);
+    /// Moves the queued key presses into `raw` (before `run_ui`) once the target field has
+    /// focus. If a key tap caused the field to surrender focus on the previous frame, keeps
+    /// the queue for one frame while [`Osk::begin_frame`] restores focus and asks for a
+    /// repaint.
+    pub fn inject(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if self.pending.is_empty() {
+            self.injected = false;
+            return;
+        }
+        let focused = self
+            .target
+            .is_some_and(|id| ctx.memory(|m| m.has_focus(id)));
+        if focused {
+            self.injected = true;
+            raw.events.append(&mut self.pending);
+        } else {
+            self.injected = true;
+        }
     }
 
     /// Call after the frame's widgets: follows the focused text field.
@@ -138,7 +161,13 @@ impl Osk {
                 self.target = None;
                 self.dismissed = None;
             }
-            _ => {}
+            _ => {
+                // Keep the target field focused across OSK taps so injected text arrives
+                // on the very next frame (egui promotes request_focus at end_pass).
+                if let Some(id) = self.target {
+                    ctx.memory_mut(|m| m.request_focus(id));
+                }
+            }
         }
     }
 
@@ -195,7 +224,7 @@ impl Osk {
         if self.layout != Layout::Symbols {
             self.layout = default_layout(i18n.lang());
         }
-        let screen = root.max_rect();
+        let screen = root.available_rect_before_wrap();
         let rows = match self.layout {
             Layout::Qwertz => QWERTZ,
             Layout::Qwerty => QWERTY,
@@ -207,19 +236,43 @@ impl Osk {
         let key_h =
             ((screen.height() * MAX_HEIGHT_SHARE - 16.0 - gap * 3.0) / 4.0).clamp(KEY_MIN, 64.0);
         let mut acts = Vec::new();
+        let t = crate::ds::tokens(root.ctx());
+        self.key_rects.clear();
+        let shift_name = i18n.t("osk-shift");
+        let back_name = i18n.t("osk-backspace");
+        let enter_name = i18n.t("osk-enter");
+        let close_name = i18n.t("osk-close");
         let resp = egui::Panel::bottom("on-screen-keyboard")
             .resizable(false)
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(t.panel)
+                    .inner_margin(egui::Margin::same(8)),
+            )
             .show(root, |ui| {
+                let top = ui.max_rect().min.y - 8.0;
+                ui.painter().hline(
+                    ui.max_rect().expand(8.0).x_range(),
+                    top + 0.5,
+                    egui::Stroke::new(1.0, t.line),
+                );
                 ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
                 let size = egui::vec2(key_w, key_h);
+                let keys = &mut self.key_rects;
+                let mut key = |ui: &mut egui::Ui, k: Key<'_>| {
+                    let r = k.show(ui);
+                    keys.push(r.rect);
+                    r
+                };
                 for (r, row) in rows.iter().enumerate() {
                     ui.horizontal(|ui| {
                         if r == 2 && self.layout != Layout::Symbols {
-                            let label = if self.shift { "⬆" } else { "⏶" };
-                            if ui
-                                .add(egui::Button::new(label).min_size(size).selected(self.shift))
-                                .clicked()
-                            {
+                            let k =
+                                Key::icon(Icon::ArrowUp, &shift_name, size).selected(self.shift);
+                            let r = key(ui, k);
+                            self.icon_keys[0] = r.rect;
+                            if r.clicked() {
                                 acts.push(KeyAct::Shift);
                             }
                         }
@@ -229,42 +282,44 @@ impl Osk {
                             } else {
                                 c.to_string()
                             };
-                            if ui.add(egui::Button::new(shown).min_size(size)).clicked() {
+                            if key(ui, Key::new(&shown, size)).clicked() {
                                 acts.push(KeyAct::Char(c));
                             }
                         }
-                        if r == 2 && ui.add(egui::Button::new("⬅").min_size(size)).clicked() {
-                            acts.push(KeyAct::Backspace);
+                        if r == 2 {
+                            let r = key(ui, Key::icon(Icon::Delete, &back_name, size));
+                            self.icon_keys[1] = r.rect;
+                            if r.clicked() {
+                                acts.push(KeyAct::Backspace);
+                            }
                         }
                     });
                 }
                 ui.horizontal(|ui| {
                     let switch = if self.layout == Layout::Symbols {
-                        "ABC"
+                        "ABC" // i18n-ok: a key cap
                     } else {
-                        "?123"
+                        "?123" // i18n-ok: a key cap
                     };
-                    if ui.add(egui::Button::new(switch).min_size(size)).clicked() {
+                    if key(ui, Key::new(switch, size).kind(KeyKind::Function)).clicked() {
                         acts.push(KeyAct::Switch);
                     }
                     let space_w = (key_w * 5.0 + gap * 4.0).min(screen.width() * 0.5);
-                    if ui
-                        .add(
-                            egui::Button::new(i18n.t("osk-space"))
-                                .min_size(egui::vec2(space_w, key_h)),
-                        )
-                        .clicked()
-                    {
+                    let space = i18n.t("osk-space");
+                    if key(ui, Key::new(&space, egui::vec2(space_w, key_h))).clicked() {
                         acts.push(KeyAct::Space);
                     }
-                    if ui.add(egui::Button::new("↩").min_size(size)).clicked() {
+                    let k =
+                        Key::icon(Icon::CornerDownLeft, &enter_name, size).kind(KeyKind::Accent);
+                    let r = key(ui, k);
+                    self.icon_keys[2] = r.rect;
+                    if r.clicked() {
                         acts.push(KeyAct::Enter);
                     }
-                    if ui
-                        .add(egui::Button::new("✖").min_size(size))
-                        .on_hover_text(i18n.t("osk-close"))
-                        .clicked()
-                    {
+                    let r = key(ui, Key::icon(Icon::X, &close_name, size))
+                        .on_hover_text(close_name.as_ref());
+                    self.icon_keys[3] = r.rect;
+                    if r.clicked() {
                         acts.push(KeyAct::Close);
                     }
                 });
@@ -340,7 +395,7 @@ mod tests {
                 events: std::mem::take(&mut self.events),
                 ..Default::default()
             };
-            self.osk.inject(&mut raw);
+            self.osk.inject(&self.ctx, &mut raw);
             let i18n = I18n::new(lang);
             let mut out = self.ctx.run_ui(raw, |ui| {
                 self.osk.begin_frame(ui.ctx());
@@ -378,6 +433,12 @@ mod tests {
 
         /// The centre of the key labelled `label` in the last frame.
         fn key(&self, label: &str) -> egui::Pos2 {
+            let icon = ["shift", "backspace", "enter", "close"]
+                .iter()
+                .position(|k| *k == label);
+            if let Some(i) = icon {
+                return self.osk.icon_keys[i].center();
+            }
             fn walk(s: &egui::Shape, label: &str, found: &mut Option<egui::Pos2>) {
                 match s {
                     egui::Shape::Text(t) if t.galley.text() == label => {
@@ -419,7 +480,7 @@ mod tests {
     fn shift_is_one_shot_and_backspace_works() {
         let mut r = Rig::new();
         r.focus_field("en");
-        let p = r.key("⏶");
+        let p = r.key("shift");
         r.click(p, "en");
         let p = r.key("A");
         r.click(p, "en");
@@ -427,7 +488,7 @@ mod tests {
         r.click(p, "en");
         r.frame("en");
         assert_eq!(r.text, "Ab");
-        let p = r.key("⬅");
+        let p = r.key("backspace");
         r.click(p, "en");
         r.frame("en");
         assert_eq!(r.text, "A");
@@ -461,6 +522,18 @@ mod tests {
     }
 
     #[test]
+    fn osk_keys_are_44_at_touch() {
+        for lang in ["de", "en"] {
+            let mut r = Rig::new();
+            r.focus_field(lang);
+            assert!(r.osk.key_rects.len() >= 30, "{}", r.osk.key_rects.len());
+            for k in &r.osk.key_rects {
+                assert!(k.width() >= 44.0 && k.height() >= 44.0, "{lang}: {k:?}");
+            }
+        }
+    }
+
+    #[test]
     fn keys_fit_at_800x480() {
         let mut r = Rig::new();
         r.focus_field("de");
@@ -476,7 +549,7 @@ mod tests {
     fn enter_closes_and_a_press_elsewhere_forgets_the_field() {
         let mut r = Rig::new();
         r.focus_field("en");
-        let p = r.key("↩");
+        let p = r.key("enter");
         r.click(p, "en");
         r.frame("en");
         assert!(!r.osk.open);

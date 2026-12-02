@@ -54,8 +54,8 @@ impl super::Editor {
         });
     }
 
-    /// Draws the room form; changes are queued in `pending`.
-    pub fn show_room_form(&mut self, ctx: &egui::Context, i18n: &I18n, house: &House) {
+    /// Draws the room form (in the inspector); changes are queued in `pending`.
+    pub fn show_room_form(&mut self, ui: &mut egui::Ui, i18n: &I18n, house: &House) {
         let Some(form) = &mut self.room_form else {
             return;
         };
@@ -74,69 +74,90 @@ impl super::Editor {
         let mut choose = None;
         let mut occupancy: Option<bool> = None;
         let mut clear = None;
-        egui::Window::new(i18n.t("editor-room-form-title"))
-            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 48.0))
-            .resizable(false)
-            .collapsible(false)
-            .show(ctx, |ui| {
-                egui::Grid::new("room-form").num_columns(3).show(ui, |ui| {
-                    ui.label(i18n.t("editor-room-name"));
-                    let r = ui.text_edit_singleline(&mut form.name);
-                    rename |= r.lost_focus() && !form.name.trim().is_empty();
-                    ui.end_row();
-                    let fixed = [
-                        (
-                            "editor-climate-temperature",
-                            &climate.temperature,
-                            ClimateSlot::Temperature,
-                        ),
-                        (
-                            "editor-climate-humidity",
-                            &climate.humidity,
-                            ClimateSlot::Humidity,
-                        ),
-                        ("editor-climate-co2", &climate.co2, ClimateSlot::Co2),
-                    ];
-                    for (key, e, slot) in fixed {
-                        ui.label(i18n.t(key));
-                        ui.label(e.as_ref().map_or("–", |e| e.0.as_ref()));
-                        ui.horizontal(|ui| {
-                            if ui.button(i18n.t("picker-choose")).clicked() {
-                                choose = Some(slot);
-                            }
-                            if e.is_some() && ui.small_button("×").clicked() {
-                                clear = Some(slot);
-                            }
-                        });
-                        ui.end_row();
-                    }
-                    ui.label(i18n.t("editor-occupancy"));
-                    ui.label(room.occupancy.as_ref().map_or("–", |e| e.0.as_ref()));
-                    ui.horizontal(|ui| {
-                        if ui.button(i18n.t("picker-choose")).clicked() {
-                            occupancy = Some(true);
-                        }
-                        if room.occupancy.is_some() && ui.small_button("×").clicked() {
-                            occupancy = Some(false);
-                        }
-                    });
-                    ui.end_row();
-                    for (i, e) in climate.values.iter().enumerate() {
-                        ui.label(i18n.t("editor-climate-value"));
-                        ui.label(e.0.as_ref());
-                        if ui.small_button("×").clicked() {
-                            clear = Some(ClimateSlot::Value(i));
-                        }
-                        ui.end_row();
-                    }
-                });
-                ui.horizontal(|ui| {
-                    if ui.button(i18n.t("editor-climate-add-value")).clicked() {
-                        choose = Some(ClimateSlot::Value(climate.values.len()));
-                    }
-                    close = ui.button(i18n.t("editor-ok")).clicked();
-                });
+        let t = crate::ds::tokens(ui.ctx());
+        ui.label(crate::ds::text::eyebrow(
+            &i18n.t("editor-room-form-title"),
+            &t,
+        ));
+        {
+            use super::form;
+            let choose_l = i18n.t("picker-choose");
+            let clear_l = i18n.t("editor-clear");
+            ui.label(crate::ds::text::body(i18n.t("editor-room-name"), &t).color(t.dim));
+            let r = crate::ds::widgets::TextField::new(&mut form.name).show(ui);
+            rename |= r.lost_focus() && !form.name.trim().is_empty();
+            crate::ds::surfaces::Section::separator(ui);
+            let fixed = [
+                (
+                    "editor-climate-temperature",
+                    &climate.temperature,
+                    ClimateSlot::Temperature,
+                ),
+                (
+                    "editor-climate-humidity",
+                    &climate.humidity,
+                    ClimateSlot::Humidity,
+                ),
+                ("editor-climate-co2", &climate.co2, ClimateSlot::Co2),
+            ];
+            for (key, e, slot) in fixed {
+                let (c, x) = form::entity_slot(
+                    ui,
+                    &t,
+                    &i18n.t(key),
+                    e.as_ref().map(|e| e.0.as_ref()),
+                    &choose_l,
+                    &clear_l,
+                );
+                if c {
+                    choose = Some(slot);
+                }
+                if x {
+                    clear = Some(slot);
+                }
+            }
+            let (c, x) = form::entity_slot(
+                ui,
+                &t,
+                &i18n.t("editor-occupancy"),
+                room.occupancy.as_ref().map(|e| e.0.as_ref()),
+                &choose_l,
+                &clear_l,
+            );
+            if c {
+                occupancy = Some(true);
+            } else if x {
+                occupancy = Some(false);
+            }
+            for (i, e) in climate.values.iter().enumerate() {
+                let (_, x) = form::entity_slot(
+                    ui,
+                    &t,
+                    &i18n.t("editor-climate-value"),
+                    Some(e.0.as_ref()),
+                    "",
+                    &clear_l,
+                );
+                if x {
+                    clear = Some(ClimateSlot::Value(i));
+                }
+            }
+            ui.add_space(t.space[1]);
+            ui.horizontal(|ui| {
+                if form::action(
+                    ui,
+                    &i18n.t("editor-climate-add-value"),
+                    crate::ds::widgets::ButtonKind::Secondary,
+                ) {
+                    choose = Some(ClimateSlot::Value(climate.values.len()));
+                }
+                close = form::action(
+                    ui,
+                    &i18n.t("editor-ok"),
+                    crate::ds::widgets::ButtonKind::Primary,
+                );
             });
+        }
         if rename && form.name.trim() != room.name {
             self.pending.push(EditCommand::RenameRoom {
                 floor: form.floor.clone(),

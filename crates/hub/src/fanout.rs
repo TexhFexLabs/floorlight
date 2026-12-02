@@ -160,6 +160,8 @@ struct Session {
     outlet: Out,
     /// The paired device behind a remote session (closed when it is revoked).
     device: Option<DeviceId>,
+    /// Full device info for remote sessions (sent in `Welcome`, P8.3.3).
+    device_info: Option<floorlight_protocol::DeviceInfo>,
     transport: Transport,
     /// Answered `Hello`: receives broadcasts.
     greeted: bool,
@@ -173,6 +175,7 @@ struct Session {
     /// The newest `Dashboards` dropped while desynced (P4.4.3).
     lost_dash: Option<ServerMsg>,
     lost_theme: Option<ServerMsg>,
+    lost_quick: Option<ServerMsg>,
 }
 
 /// A request in flight upstream: the hub-wide id and who asked under which id.
@@ -196,6 +199,8 @@ pub struct Fanout {
     dashboards: Option<floorlight_protocol::dash::Dashboards>,
     /// The themes (P5.3.1), sent after `Dashboards` on hello.
     theme: Option<floorlight_protocol::theme::ThemeSpec>,
+    /// The quick access list (P8.11.2), sent after the themes on hello while not empty.
+    quick: Vec<floorlight_protocol::EntityRef>,
     scratch: Vec<ServerMsg>,
     gone: Vec<SessionId>,
 }
@@ -214,6 +219,7 @@ fn covered(msg: &ServerMsg) -> bool {
             | ServerMsg::EntityDelta(_)
             | ServerMsg::ConnectionState(_)
             | ServerMsg::Sun(_)
+            | ServerMsg::Alerts(_)
     )
 }
 
@@ -236,6 +242,7 @@ impl Session {
                 | ServerMsg::SaveResult { .. }
                 | ServerMsg::Dashboards(_)
                 | ServerMsg::Theme(_)
+                | ServerMsg::QuickList(_)
         )
         .then(|| msg.clone());
         match self.outlet.try_send(msg) {
@@ -261,6 +268,7 @@ impl Session {
             ServerMsg::SaveResult { .. } => self.lost_reply = Some(msg),
             ServerMsg::Dashboards(_) => self.lost_dash = Some(msg),
             ServerMsg::Theme(_) => self.lost_theme = Some(msg),
+            ServerMsg::QuickList(_) => self.lost_quick = Some(msg),
             _ => {}
         }
     }
@@ -290,11 +298,21 @@ impl Session {
                 Err(SendError::Closed) => return Err(()),
             }
         }
+        // so are the alerts (P8.5.1): the whole list, even when it is empty now
+        match self
+            .outlet
+            .try_send(ServerMsg::Alerts(core.alerts().to_vec()))
+        {
+            Ok(()) => {}
+            Err(SendError::Full) => return Ok(false),
+            Err(SendError::Closed) => return Err(()),
+        }
         for slot in [
             &mut self.lost_house,
             &mut self.lost_reply,
             &mut self.lost_dash,
             &mut self.lost_theme,
+            &mut self.lost_quick,
         ] {
             if let Some(msg) = slot.take() {
                 match self.outlet.try_send(msg.clone()) {
@@ -323,6 +341,7 @@ impl Fanout {
             house: None,
             dashboards: None,
             theme: None,
+            quick: Vec::new(),
             scratch: Vec::new(),
             gone: Vec::new(),
         }
@@ -346,6 +365,14 @@ impl Fanout {
     pub fn set_theme(&mut self, t: floorlight_protocol::theme::ThemeSpec, core: &Core) {
         self.theme = Some(t.clone());
         self.broadcast(ServerMsg::Theme(Box::new(t)), core);
+        self.close_gone();
+    }
+
+    /// Stores the quick access list and sends it to every greeted session (P8.11.2, ADR
+    /// 0047): every role gets it, unlike the admin-only hub settings.
+    pub fn set_quick(&mut self, list: Vec<floorlight_protocol::EntityRef>, core: &Core) {
+        self.quick.clone_from(&list);
+        self.broadcast(ServerMsg::QuickList(list), core);
         self.close_gone();
     }
 
@@ -414,6 +441,7 @@ impl Fanout {
             role,
             outlet,
             device: None,
+            device_info: None,
             transport,
             greeted: false,
             desynced: false,
@@ -421,6 +449,7 @@ impl Fanout {
             lost_reply: None,
             lost_dash: None,
             lost_theme: None,
+            lost_quick: None,
         });
         id
     }
@@ -436,6 +465,14 @@ impl Fanout {
     pub fn bind_device(&mut self, s: SessionId, device: DeviceId) {
         if let Some(i) = self.index(s) {
             self.sessions[i].device = Some(device);
+        }
+    }
+
+    /// Records the paired device's identity so `Welcome` carries it (P8.3.3).
+    pub fn set_device_info(&mut self, s: SessionId, info: floorlight_protocol::DeviceInfo) {
+        if let Some(i) = self.index(s) {
+            self.sessions[i].device = Some(info.id);
+            self.sessions[i].device_info = Some(info);
         }
     }
 
@@ -656,6 +693,7 @@ impl Fanout {
                 let welcome = ServerMsg::Welcome {
                     role,
                     house_rev: self.house_rev(),
+                    device: self.sessions[i].device_info.clone(),
                 };
                 if let Some(i) = self.index(s) {
                     self.reply(i, welcome, core);
@@ -676,6 +714,11 @@ impl Fanout {
                 let theme = self.theme.clone().map(|t| ServerMsg::Theme(Box::new(t)));
                 if let (Some(m), Some(i)) = (theme, self.index(s)) {
                     self.reply(i, m, core);
+                }
+                if !self.quick.is_empty()
+                    && let Some(i) = self.index(s)
+                {
+                    self.reply(i, ServerMsg::QuickList(self.quick.clone()), core);
                 }
             }
         }
@@ -735,6 +778,7 @@ impl Fanout {
                 | ServerMsg::History(_)
                 | ServerMsg::Dashboards(_)
                 | ServerMsg::Theme(_)
+                | ServerMsg::QuickList(_)
                 | ServerMsg::Heartbeat => {
                     tracing::debug!("a per-session reply without a session; dropped");
                 }

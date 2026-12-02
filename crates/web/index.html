@@ -6,11 +6,18 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#10141a">
   <title>floorlight</title>
-  <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" href="/icons/icon-192.png">
-  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
   <style>
     html, body { margin: 0; height: 100%; background: #10141a; overflow: hidden; }
+    /* the safe area, read by the app on resize (D23) */
+    body {
+      --fl-safe-top: env(safe-area-inset-top, 0px);
+      --fl-safe-right: env(safe-area-inset-right, 0px);
+      --fl-safe-bottom: env(safe-area-inset-bottom, 0px);
+      --fl-safe-left: env(safe-area-inset-left, 0px);
+    }
     /* winit sizes the canvas buffer from its CSS size (ResizeObserver) */
     #floorlight { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; outline: none; }
   </style>
@@ -22,7 +29,7 @@
     await init();
     start("floorlight");
     if (window.isSecureContext && "serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch((e) => console.warn("service worker:", e));
+      navigator.serviceWorker.register("sw.js").catch((e) => console.warn("service worker:", e));
     }
   </script>
 </body>

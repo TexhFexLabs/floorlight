@@ -484,6 +484,41 @@ fn poll_once(
                 )
                 .map_err(e)?,
             );
+            // network, load, uptime, sensors and the system line (P8.6.1, D21) are extras:
+            // a missing plugin or an unreadable body never fails the poll
+            let optional = |path: &str| fetch(agent, &format!("{b}/api/4/{path}")).ok();
+            let mut extra = |r: Result<Vec<EntityDiff>, floorlight_sources::SourceError>,
+                             what: &str| match r {
+                Ok(d) => all.extend(d),
+                Err(err) => {
+                    tracing::debug!(source = source.0, what, error = %err, "Glances extra skipped")
+                }
+            };
+            if let Some(body) = optional("network") {
+                extra(
+                    glances::parse_network(source, server, &body, now),
+                    "network",
+                );
+            }
+            if let Some(body) = optional("load") {
+                extra(glances::parse_load(source, server, &body, now), "load");
+            }
+            if let Some(body) = optional("uptime") {
+                extra(glances::parse_uptime(source, server, &body, now), "uptime");
+            }
+            if let Some(body) = optional("sensors") {
+                extra(
+                    glances::parse_sensors(source, server, &body, now),
+                    "sensors",
+                );
+            }
+            if let Some(body) = optional("system") {
+                let core = optional("core");
+                extra(
+                    glances::parse_system(source, server, &body, core.as_deref(), now),
+                    "system",
+                );
+            }
             // containers are optional in Glances (no Docker) and their shape changes between
             // versions: a missing or unreadable list never fails the poll (review M5)
             if let Ok(body) = fetch(agent, &format!("{b}/api/4/containers")) {

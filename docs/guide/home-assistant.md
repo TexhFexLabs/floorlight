@@ -4,7 +4,7 @@ Only the core host (standalone or hub) talks to Home Assistant. Clients and brow
 
 ## Sign in
 
-⚙ **Settings → Home Assistant**:
+**Settings → Home Assistant** (rail, or the tab bar on a phone):
 
 1. Enter the address of your HA, e.g. `http://homeassistant.local:8123` or your Nabu Casa URL.
 2. Sign in with your HA username and password. If your account uses two-factor authentication, floorlight asks for the code.

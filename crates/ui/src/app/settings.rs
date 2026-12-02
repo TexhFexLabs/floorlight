@@ -65,6 +65,8 @@ pub struct ProcessInfo {
     pub keyring: bool,
     /// Where a phone reaches the hub's pairing page (`http://host:port`, P6.6.3).
     pub pair_base: Option<String>,
+    /// This machine's hostname fallback when `DeviceSettings.device_name` is `None` (D22).
+    pub hostname: String,
 }
 
 impl Default for ProcessInfo {
@@ -77,6 +79,7 @@ impl Default for ProcessInfo {
             system_language: "en",
             keyring: false,
             pair_base: None,
+            hostname: "floorlight".into(),
         }
     }
 }
@@ -205,6 +208,11 @@ pub fn valid_hub_address(s: &str) -> bool {
     }
 }
 
+/// A media player id from the settings (HA's source).
+pub fn media_ref(id: &str) -> floorlight_protocol::EntityRef {
+    floorlight_protocol::EntityRef::new(floorlight_protocol::SourceId(0), id.trim())
+}
+
 /// Everything this device stores about itself.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct DeviceSettings {
@@ -221,6 +229,59 @@ pub struct DeviceSettings {
     pub osk: OskMode,
     /// Keep HA secrets in the system keyring (P6.2.2).
     pub keyring: bool,
+    /// Custom device display name for standalone/hub (`None` = system hostname, P8.3.3 D22).
+    pub device_name: Option<String>,
+    /// The media pill (P8.11.1): shown, pinned player, extra players.
+    pub media: crate::media_bar::MediaBarSettings,
+    /// The quick access pill (P8.11.2): the hub's list, hidden, or an own list.
+    pub quick: crate::quick_bar::QuickChoice,
+}
+
+/// Resolves the device name shown in the header (P8.3.3, U13, D22):
+/// - remote clients (native client / web) use the hub's paired `DeviceInfo.name` from `Welcome`;
+/// - standalone and hub use `DeviceSettings.device_name`, falling back to `ProcessInfo.hostname`.
+pub fn effective_device_name<'a>(
+    settings: &'a DeviceSettings,
+    info: &'a ProcessInfo,
+    replica: &'a floorlight_core::Replica,
+) -> &'a str {
+    if matches!(info.role, ProcessRole::Client | ProcessRole::Web)
+        && let Some(d) = replica.this_device()
+        && !d.name.trim().is_empty()
+    {
+        return d.name.trim();
+    }
+    if let Some(name) = settings
+        .device_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return name;
+    }
+    if !info.hostname.trim().is_empty() {
+        return info.hostname.trim();
+    }
+    "floorlight"
+}
+
+/// One or two uppercase initials for the header avatar (e.g. "Wanddisplay Flur" → "WF").
+pub fn initials(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().filter(|w| !w.is_empty()).collect();
+    match words.as_slice() {
+        [] => "FL".into(),
+        [one] => one
+            .chars()
+            .take(2)
+            .flat_map(char::to_uppercase)
+            .collect::<String>(),
+        [first, second, ..] => first
+            .chars()
+            .take(1)
+            .chain(second.chars().take(1))
+            .flat_map(char::to_uppercase)
+            .collect::<String>(),
+    }
 }
 
 impl DeviceSettings {
@@ -269,6 +330,16 @@ impl DeviceSettings {
                 "language" if crate::i18n::LANGUAGES.contains(&v) => s.language = Some(v.into()),
                 "osk" => s.osk = OskMode::parse(v).unwrap_or_default(),
                 "default_view" if !v.is_empty() => s.default_view = Some(v.into()),
+                "media_bar" => s.media.show = v != "false",
+                "quick" => s.quick = crate::quick_bar::QuickChoice::parse(v),
+                "media_pin" if !v.is_empty() => s.media.pin = Some(media_ref(v)),
+                "media_extra" => {
+                    s.media.extra = v
+                        .split(',')
+                        .filter(|e| !e.is_empty())
+                        .map(media_ref)
+                        .collect();
+                }
                 _ => {}
             }
         }
@@ -288,6 +359,18 @@ impl DeviceSettings {
             // `;` and `=` would break the format
             out.push_str(";default_view=");
             out.extend(v.chars().filter(|c| !matches!(c, ';' | '=')));
+        }
+        out.push_str(&format!(";media_bar={}", self.media.show));
+        out.push_str(";quick=");
+        out.push_str(&self.quick.to_text());
+        if let Some(p) = &self.media.pin {
+            out.push_str(";media_pin=");
+            out.push_str(p.id.as_str());
+        }
+        if !self.media.extra.is_empty() {
+            let list: Vec<&str> = self.media.extra.iter().map(|e| e.id.as_str()).collect();
+            out.push_str(";media_extra=");
+            out.push_str(&list.join(","));
         }
         out
     }
@@ -363,5 +446,55 @@ mod tests {
         assert_eq!(back.osk, OskMode::Always);
         assert_eq!(back.default_view.as_deref(), Some("Kitchenx"));
         assert_eq!(back.prefs, s.prefs);
+    }
+
+    #[test]
+    fn effective_device_name_follows_role_and_fallback() {
+        use floorlight_protocol::{DeviceId, DeviceInfo, Role, ServerMsg};
+
+        let mut settings = ok();
+        let mut info = ProcessInfo {
+            role: ProcessRole::Standalone,
+            hostname: "MacBook Pro".into(),
+            ..ProcessInfo::default()
+        };
+        let mut replica = floorlight_core::Replica::new();
+        assert_eq!(
+            effective_device_name(&settings, &info, &replica),
+            "MacBook Pro"
+        );
+
+        settings.device_name = Some("Wohnzimmer Hub".into());
+        assert_eq!(
+            effective_device_name(&settings, &info, &replica),
+            "Wohnzimmer Hub"
+        );
+
+        info.role = ProcessRole::Client;
+        replica.apply(
+            &ServerMsg::Welcome {
+                role: Role::Admin,
+                house_rev: 1,
+                device: Some(DeviceInfo {
+                    id: DeviceId(1),
+                    name: "Wanddisplay Flur".into(),
+                    role: Role::Admin,
+                    paired_ms: 0,
+                    last_seen_ms: 0,
+                }),
+            },
+            0,
+        );
+        assert_eq!(
+            effective_device_name(&settings, &info, &replica),
+            "Wanddisplay Flur"
+        );
+    }
+
+    #[test]
+    fn initials_extracts_up_to_two_letters() {
+        assert_eq!(initials("Wanddisplay Flur"), "WF");
+        assert_eq!(initials("MacBook"), "MA");
+        assert_eq!(initials("   "), "FL");
     }
 }

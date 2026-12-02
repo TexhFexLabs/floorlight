@@ -321,3 +321,87 @@ fn edges_carry_their_wall_tag() {
         .expect("a top edge along w1");
     assert_eq!(*top_w1.1, 0);
 }
+
+/// Triangles of `tag` that are vertical and lie on the vertical plane through `p`–`q`
+/// (an end cap across that line).
+fn cap_tris(m: &Mesh, tag: u32, p: Vec2, q: Vec2) -> usize {
+    let d = (q - p).normalize();
+    let on = |v: Vec3| {
+        let r = v.truncate() - p;
+        r.perp_dot(d).abs() < 1e-4 && (-1e-4..=(q - p).length() + 1e-4).contains(&r.dot(d))
+    };
+    m.indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .filter(|t| {
+            let [a, b, c] = t.map(|i| Vec3::from(m.positions[i as usize]));
+            let n = (b - a).cross(c - a);
+            m.wall_index[t[0] as usize] == tag
+                && n.length_squared() > 1e-12
+                && n.z.abs() < 1e-4
+                && on(a)
+                && on(b)
+                && on(c)
+        })
+        .count()
+}
+
+/// Two walls meeting at a right angle at (0, 0): w0 along +x, w1 along +y, 0.2 thick.
+fn corner_floor() -> Floor {
+    Floor {
+        id: FloorId::from("f"),
+        name: "f".into(),
+        elevation: 0.0,
+        height: 2.5,
+        nodes: node_map(&[("o", (0.0, 0.0)), ("x", (3.0, 0.0)), ("y", (0.0, 3.0))]),
+        walls: vec![wall("w0", "o", "x", vec![]), wall("w1", "o", "y", vec![])],
+        rooms: vec![],
+        objects: vec![],
+        measurements: vec![],
+        roof: None,
+    }
+}
+
+/// P8.9.1 (ADR 0044, D29): both walls of a mitre close their end, so a lowered neighbour
+/// no longer shows the inside of the high wall.
+#[test]
+fn mitre_has_end_cap() {
+    let m = build_wall_mesh(&corner_floor()).unwrap().mesh;
+    // the mitre runs from the outer corner (-0.1, -0.1) to the inner one (0.1, 0.1)
+    let (p, q) = (Vec2::new(-0.1, -0.1), Vec2::new(0.1, 0.1));
+    assert!(cap_tris(&m, 0, p, q) >= 2, "w0 caps its mitre");
+    assert!(cap_tris(&m, 1, p, q) >= 2, "w1 caps its mitre");
+}
+
+#[test]
+fn free_end_has_end_cap() {
+    let m = build_wall_mesh(&corner_floor()).unwrap().mesh;
+    assert!(cap_tris(&m, 0, Vec2::new(3.0, -0.1), Vec2::new(3.0, 0.1)) >= 2);
+    assert!(cap_tris(&m, 1, Vec2::new(-0.1, 3.0), Vec2::new(0.1, 3.0)) >= 2);
+}
+
+/// The caps carry their own wall's slot tag, so a cut wall's cap is lowered with it and
+/// the high wall's cap stays up.
+#[test]
+fn cap_follows_wall_slot() {
+    let m = build_wall_mesh(&corner_floor()).unwrap().mesh;
+    let (p, q) = (Vec2::new(-0.1, -0.1), Vec2::new(0.1, 0.1));
+    let total: usize = (0..2).map(|t| cap_tris(&m, t, p, q)).sum();
+    assert_eq!(cap_tris(&m, u32::MAX, p, q), 0);
+    assert!(total >= 4);
+}
+
+/// The caps add no outline: with both walls high the mitre on top stays without a line.
+#[test]
+fn caps_add_no_edge_on_the_mitre() {
+    let (g, _) = build_floor_geometry(&corner_floor()).unwrap();
+    let mitre_top = |e: &[Vec3; 2]| {
+        e.iter()
+            .all(|v| (v.x - v.y).abs() < 1e-4 && (v.z - 2.5).abs() < 1e-4)
+    };
+    assert!(
+        !g.edges.iter().any(mitre_top),
+        "no line across the top of the corner"
+    );
+}

@@ -37,7 +37,11 @@ jobs:
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "floorlight $GITHUB_REF_NAME" --notes "See CHANGELOG.md."
+        # a release candidate (`v1.0.0-rc.1`, P8.R.3) becomes a draft pre-release
+        run: |
+          pre=""
+          case "$GITHUB_REF_NAME" in *-rc.*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" --draft $pre --verify-tag --title "floorlight $GITHUB_REF_NAME" --notes "See CHANGELOG.md."
 
   linux:
     needs: draft
@@ -48,10 +52,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # both through cross: its images have an old glibc, so the binaries run on
+          # Debian 12/13 and in the add-on image (ubuntu-latest has glibc 2.43; seen at
+          # 1.0.0-rc.2)
           - target: x86_64-unknown-linux-gnu
-            cargo: cargo
+            cargo: cross
           - target: aarch64-unknown-linux-gnu
             cargo: cross
+            # explicit Depends (see [package.metadata.deb.variants.arm64])
+            deb-variant: arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: rustup toolchain install
@@ -70,7 +79,13 @@ jobs:
         run: ${{ matrix.cargo }} build --release --locked --target ${{ matrix.target }} -p floorlight-app --features web
       - run: cargo xtask size-check target/${{ matrix.target }}/release/floorlight
       - run: cargo xtask dist --target ${{ matrix.target }} --bin target/${{ matrix.target }}/release/floorlight
-      - run: cargo deb -p floorlight-app --no-build --no-strip --target ${{ matrix.target }} --output target/dist/
+      - run: cargo deb -p floorlight-app --no-build --no-strip --target ${{ matrix.target }} ${{ matrix.deb-variant && format('--variant {0}', matrix.deb-variant) || '' }} --output target/dist/
+      - name: Check the control file (Depends must not be empty)
+        run: |
+          for f in target/dist/*.deb; do
+            dpkg-deb -f "$f" Package Architecture Depends
+            test -n "$(dpkg-deb -f "$f" Depends)"
+          done
       - name: Upload to the draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -99,3 +114,60 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" target/dist/*.tar.gz target/dist/*.zip --clobber
+
+  # The Home Assistant add-on images (P8.13.4, ADR 0048, plan D40): one image per HA
+  # architecture from the Linux release binaries above, pushed to GHCR as
+  # floorlight-addon-<ha-arch>:<version>. No extra actions: the runner's docker and buildx.
+  # No RUN step runs on the target architecture, so the arm64 image builds without
+  # emulation.
+  addon:
+    needs: linux
+    runs-on: ubuntu-latest
+    permissions:
+      # a draft release is visible only to tokens that may write contents
+      contents: write
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            platform: linux/amd64
+            docker_arch: amd64
+            ha_arch: amd64
+          - target: aarch64-unknown-linux-gnu
+            platform: linux/arm64
+            docker_arch: arm64
+            ha_arch: aarch64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: The release binary of this architecture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          gh release download "$GITHUB_REF_NAME" --pattern "floorlight-${version}-${{ matrix.target }}.tar.gz" --dir target/addon
+          tar -xzf "target/addon/floorlight-${version}-${{ matrix.target }}.tar.gz" -C target/addon
+          bin=$(find target/addon -type f -name floorlight -perm -u+x | head -n 1)
+          test -n "$bin" || { echo "no floorlight binary in the tarball"; exit 1; }
+          cp "$bin" "deploy/addon/floorlight-${{ matrix.docker_arch }}"
+      - name: Build and push the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          image="ghcr.io/texhfexlabs/floorlight-addon-${{ matrix.ha_arch }}:${version}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker buildx build --platform "${{ matrix.platform }}" \
+            --build-arg "VERSION=${version}" \
+            --tag "$image" --load deploy/addon
+          # the binary must load in the image (glibc, libraries; phase 8 review I3); the
+          # runner is amd64, so only that image can run here
+          if [ "${{ matrix.docker_arch }}" = amd64 ]; then
+            out=$(docker run --rm --entrypoint ldd "$image" /usr/bin/floorlight)
+            echo "$out"
+            if echo "$out" | grep -q "not found"; then echo "the binary does not load in the image"; exit 1; fi
+            docker run --rm --entrypoint test "$image" -s /etc/ssl/certs/ca-certificates.crt
+          fi
+          docker push "$image"
+          echo "pushed $image"

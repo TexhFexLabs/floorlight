@@ -21,22 +21,21 @@ use floorlight_render::{GpuContext, Palette, Renderer, fit_surface, object_insta
 use glam::Vec2;
 
 use super::host::{DevicePrefs, Host, SetPinError};
+use super::page::{NavTarget, Page};
 use super::state::{
     AcquireAction, AcquireStatus, AppState, SurfaceAction, acquire_action, next_wake_ms,
     surface_action,
 };
 use super::touch_lock::{TouchLock, Unlock};
 use super::touch_ui::TouchRequest;
-use crate::editor::floors::floor_switcher;
 use crate::editor::tools::Tool;
 use crate::editor::{Editor, EditorScope, EditorView};
 use crate::overlay::{
-    MarkerDensity, OVERLAY_MAX_DIST_M, OverlayCtx, OverlayId, OverlayMemory, OverlaySet,
-    OverlayView, draw_overlays,
+    OVERLAY_MAX_DIST_M, OverlayCtx, OverlayId, OverlayMemory, OverlaySet, OverlayView,
+    draw_overlays,
 };
 use crate::{
-    DebugHud, Gesture, GestureRecognizer, I18n, PanelLayout, PanelOutput, PanelTarget,
-    PointerEvent, connection_banner,
+    DebugHud, Gesture, GestureRecognizer, I18n, PanelLayout, PanelOutput, PanelTarget, PointerEvent,
 };
 
 /// The house the shell shows, already turned into geometry.
@@ -54,13 +53,69 @@ struct Gfx {
     gpu: GpuContext,
     renderer: Renderer,
     egui: egui_wgpu::Renderer,
+    /// Registered egui texture for the blurred backdrop (`None` below quality High, P8.2.2).
+    backdrop: Option<egui::TextureId>,
+    backdrop_rev: u64,
+    /// This frame's glass rects and the regions the blur covers (reused, preview 5).
+    glass: Vec<egui::Rect>,
+    blur_regions: floorlight_render::BlurRegions,
 }
 
 /// What the 2D layer shows; owned by the shell, read by the egui pass.
 pub struct UiState {
     pub i18n: I18n,
+    /// The safe-area insets (the web client on a phone, D23).
+    pub insets: Insets,
+    /// Active top-level page (P8.3.1, D9).
+    pub page: Page,
+    /// Page navigation requested by the rail, header, or tab bar this frame.
+    pub page_request: Option<Page>,
+    /// Target page waiting for the user's answer on unsaved editor changes (P8.3.1).
+    pub leave_editor_prompt: Option<Page>,
+    /// Target page waiting while the settings form has unsaved changes (P8.6.3).
+    pub leave_settings_prompt: Option<Page>,
+    /// What the user chose in the leave-editor prompt this frame.
+    pub leave_editor_action: Option<LeaveEditorAction>,
+    /// Whether the rail's theme switcher popover is open.
+    pub theme_popover_open: bool,
+    /// The connection dot's popover (P8.12.3).
+    pub conn_popover_open: bool,
+    /// Theme name picked from the rail popover this frame (applied live).
+    pub theme_pick_request: Option<String>,
+    /// Whether the header's house picker popover is open.
+    pub house_popover_open: bool,
+    /// Active theme's display name (for highlighting in the theme popover).
+    pub active_theme_name: Option<String>,
+    /// Cached built-in palettes for theme swatches and instant local preview.
+    pub builtin_palettes: Vec<floorlight_protocol::theme::ThemePalette>,
+    /// Custom device name from device settings (for the header identity block, P8.3.3).
+    pub device_name_setting: Option<String>,
+    /// Window-system chrome inside the content area (the macOS traffic lights, P8.12.2).
+    pub window_chrome: crate::app::host::ChromeInsets,
+    /// Last frame's header widgets (the window drag area, P8.12.2).
+    header_out: crate::ds::nav::HeaderOut,
+    /// Last frame's rail/tab-bar item rects (popover anchoring and tests).
+    nav_rects: Vec<(NavTarget, egui::Rect)>,
+    /// Last frame's navigation rail rect (`None` on Phone).
+    pub rail_rect: Option<egui::Rect>,
+    /// Last frame's phone bottom tab-bar rect (`Some` on Phone only).
+    pub tab_bar_rect: Option<egui::Rect>,
+    /// Last frame's header bar rect.
+    pub header_rect: Option<egui::Rect>,
+    /// Last frame's theme popover row rects (tests).
+    theme_popover_rects: Vec<(String, egui::Rect)>,
     /// The open detail panel, if any.
     pub panel: Option<crate::DetailPanel>,
+    /// The floating info card at the top right of the 3D stage (P8.4.4).
+    pub info_card: Option<crate::info_card::InfoTarget>,
+    /// Where the info card was drawn last frame.
+    pub info_card_rect: Option<egui::Rect>,
+    /// Where the detail panel was drawn last frame (P8.4.1).
+    pub panel_rect: Option<egui::Rect>,
+    /// How the camera maps its view into the free stage (design §5.2, preview 6).
+    pub stage: [f32; 3],
+    /// The panel's next button last frame (tests).
+    pub panel_next_rect: Option<egui::Rect>,
     /// "Disconnected" hint at this logical position, until this time (ms).
     pub blocked_hint: Option<(Vec2, u64)>,
     /// A tap that asks first (locks, garage doors; P7.1.1, P7.1.3): the prompt is open.
@@ -111,8 +166,20 @@ pub struct UiState {
     pub dashboard_setup: crate::dashboard::setup::DashboardSetup,
     pub dashboard_setup_action: Option<crate::dashboard::setup::DashboardSetupAction>,
     pub hud: DebugHud,
+    /// `--gallery` / `?gallery=1` (P8.1.9): the component gallery replaces the UI.
+    pub gallery: Option<crate::ds::gallery::Gallery>,
     /// Places the screen furniture (phase 6 plan, Task 5.F.1).
     pub chrome: crate::chrome::Chrome,
+    /// 3D view chrome state (title block, tool column, layers popover, bottom bar; P8.3.2).
+    pub scene_chrome: crate::scene_chrome::SceneChromeState,
+    /// The editor shell's last-frame rects (P8.7.1).
+    pub editor_chrome: crate::editor::chrome::EditorChromeState,
+    /// Undo (`false`) or redo (`true`) asked for by the editor's context bar.
+    pub editor_undo: Option<bool>,
+    /// Save asked for by the editor's context bar.
+    pub editor_save: bool,
+    /// Camera action requested by the 3D tool column this frame (P8.3.2).
+    pub camera_action: Option<crate::scene_chrome::CameraAction>,
     /// The settings window (P6.1.1).
     pub settings: crate::panels::settings::SettingsPanel,
     /// What the settings window asked for this frame.
@@ -127,12 +194,26 @@ pub struct UiState {
     pub osk: crate::osk::Osk,
     /// This device's keyboard preference (from its settings).
     pub osk_mode: crate::app::settings::OskMode,
+    /// The media pill at the bottom of the stage (P8.11.1).
+    pub media_bar: crate::media_bar::MediaBar,
+    /// The quick access pill (P8.11.2).
+    pub quick_bar: crate::quick_bar::QuickBar,
     /// The last pointer input was a touch (D9).
     pub last_touch: bool,
     /// The object list on the left (P5.F.5).
     pub objects: crate::lists::ObjectList,
     /// What the object list asked for this frame.
     pub list_action: Option<crate::lists::ListAction>,
+    /// The bell's list and the alerts hidden on this device (P8.5.2).
+    pub alerts: crate::alerts_ui::AlertsUi,
+    /// Where the bell was drawn last frame.
+    pub bell_rect: Option<egui::Rect>,
+    /// A clicked alert, handled after the frame.
+    pub alert_action: Option<crate::alerts_ui::AlertAction>,
+    /// The command palette (P8.5.3), its index and the result the user ran.
+    pub palette: crate::ds::nav::palette::PaletteState,
+    pub search: crate::search::SearchIndex,
+    pub palette_pick: Option<crate::search::Target>,
     /// The root UI's rect left free by panels in the last frame (the 3D view's part).
     pub egui_free_rect: Option<egui::Rect>,
     pub stats: FrameStats,
@@ -143,11 +224,42 @@ pub struct UiState {
     pub stats_prev: FrameStats,
 }
 
+/// User choice in the unsaved-editor-changes prompt (P8.3.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeaveEditorAction {
+    SaveAndLeave(Page),
+    DiscardAndLeave(Page),
+}
+
 impl UiState {
     pub fn new(i18n: I18n) -> Self {
         Self {
             i18n,
+            page: Page::Scene3d,
+            page_request: None,
+            leave_editor_prompt: None,
+            leave_settings_prompt: None,
+            leave_editor_action: None,
+            theme_popover_open: false,
+            conn_popover_open: false,
+            theme_pick_request: None,
+            house_popover_open: false,
+            active_theme_name: Some("Obsidian".into()),
+            builtin_palettes: crate::ds::gallery::builtin_palettes(),
+            device_name_setting: None,
+            window_chrome: crate::app::host::ChromeInsets::default(),
+            header_out: crate::ds::nav::HeaderOut::default(),
+            nav_rects: Vec::new(),
+            rail_rect: None,
+            tab_bar_rect: None,
+            header_rect: None,
+            theme_popover_rects: Vec::new(),
             panel: None,
+            info_card: None,
+            info_card_rect: None,
+            panel_rect: None,
+            stage: [0.0, 0.0, 1.0],
+            panel_next_rect: None,
             blocked_hint: None,
             confirm: None,
             confirm_done: None,
@@ -176,17 +288,32 @@ impl UiState {
             view_save: None,
             view_save_done: None,
             hud: DebugHud::default(),
+            gallery: None,
             chrome: crate::chrome::Chrome::default(),
+            scene_chrome: crate::scene_chrome::SceneChromeState::default(),
+            insets: Insets::default(),
+            editor_chrome: Default::default(),
+            editor_undo: None,
+            editor_save: false,
+            camera_action: None,
             objects: crate::lists::ObjectList::default(),
             dim_alpha: 0.0,
             osk: Default::default(),
             osk_mode: Default::default(),
+            media_bar: Default::default(),
+            quick_bar: Default::default(),
             last_touch: false,
             settings: Default::default(),
             settings_action: None,
             settings_request: None,
             process: Default::default(),
             list_action: None,
+            alerts: Default::default(),
+            bell_rect: None,
+            alert_action: None,
+            palette: Default::default(),
+            search: Default::default(),
+            palette_pick: None,
             egui_free_rect: None,
             stats: FrameStats::new(),
             stats_window: None,
@@ -216,6 +343,22 @@ impl UiState {
         } else {
             &self.stats
         }
+    }
+
+    /// Screen rect of a rail or phone tab-bar item from the last UI pass (tests & popovers).
+    pub fn nav_rect(&self, target: NavTarget) -> Option<egui::Rect> {
+        self.nav_rects
+            .iter()
+            .find(|(t, _)| *t == target)
+            .map(|(_, r)| *r)
+    }
+
+    /// Screen rect of a theme row inside the rail theme popover from the last UI pass (tests).
+    pub fn theme_popover_rect(&self, name: &str) -> Option<egui::Rect> {
+        self.theme_popover_rects
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, r)| *r)
     }
 }
 
@@ -315,6 +458,8 @@ pub struct Shell {
     pending_bundle: Option<Vec<u8>>,
     /// The object whose panel asked for history last (P5.F.2).
     history_panel: Option<floorlight_house::ObjectId>,
+    /// The info card whose history was last requested (P8.4.4).
+    history_card: Option<crate::info_card::InfoTarget>,
     palette: Palette,
     /// The house's overlays (P4.1.1), rebuilt with the scene.
     overlays: OverlaySet,
@@ -330,6 +475,16 @@ pub struct Shell {
     artwork: crate::overlay::artwork::ArtworkCache,
     /// `replica.dashboards_rev()` when `overlays` were last built (P4.4.4).
     overlays_dash_rev: u32,
+    /// The cached 3D scene texture needs a fresh render (P8.2.1).
+    scene_dirty: bool,
+    /// The camera uniform last rendered into the scene cache (P8.2.1).
+    last_camera: Option<floorlight_render::CameraUniform>,
+    /// The desaturation value last rendered into the scene cache (P8.2.1).
+    last_desaturation: f32,
+    /// Scene render counter when running without a GPU (tests, P8.2.1).
+    scene_renders_no_gfx: u64,
+    /// Whether the most recent frame rendered the 3D scene (tests, P8.2.1).
+    last_frame_rendered_scene: bool,
 }
 
 impl Shell {
@@ -337,9 +492,9 @@ impl Shell {
     /// greets the core host at once.
     pub fn new(state: AppState, client: ClientEnd, scene: Scene, ui: UiState) -> Self {
         let egui_ctx = egui::Context::default();
-        crate::style::apply(
+        crate::ds::apply(
             &egui_ctx,
-            &crate::style::Tokens::fallback(),
+            &crate::ds::Tokens::fallback(),
             egui::Visuals::dark(),
         );
         let mut shell = Self {
@@ -374,6 +529,7 @@ impl Shell {
             redraw: false,
             route: PointerRoute::default(),
             history_panel: None,
+            history_card: None,
             pending_bundle: None,
             idle: None,
             idle_effects: Vec::new(),
@@ -390,6 +546,11 @@ impl Shell {
             heat_stale: true,
             artwork: Default::default(),
             overlays_dash_rev: 0,
+            scene_dirty: true,
+            last_camera: None,
+            last_desaturation: -1.0,
+            scene_renders_no_gfx: 0,
+            last_frame_rendered_scene: false,
         };
         shell.bind_scene();
         if let Err(e) = shell.client.send(ClientMsg::Hello {
@@ -398,6 +559,21 @@ impl Shell {
             tracing::warn!(error = %e, "cannot greet the core");
         }
         shell
+    }
+
+    /// Where the window system draws into the content area (P8.12.2); the rail head and
+    /// the header leave that space free from the next frame on.
+    pub fn set_chrome_insets(&mut self, insets: crate::app::host::ChromeInsets) {
+        if self.ui.window_chrome != insets {
+            self.ui.window_chrome = insets;
+            self.ui.header_out = crate::ds::nav::HeaderOut::default();
+        }
+    }
+
+    /// Whether a press at `p` (logical px) lands on the empty header, so the host should
+    /// drag the window (macOS title bar, D38). Always `false` without window chrome.
+    pub fn window_drag_at(&self, p: egui::Pos2) -> bool {
+        self.ui.window_chrome.traffic_lights.is_some() && self.ui.header_out.drag_at(p)
     }
 
     /// The egui context (hosts build their input state from it).
@@ -413,6 +589,32 @@ impl Shell {
     /// The editor, if it is open.
     pub fn editor(&self) -> Option<&Editor> {
         self.editor.as_ref()
+    }
+
+    /// The open editor, mutable (tests, P8.7.1).
+    #[doc(hidden)]
+    pub fn editor_mut_for_test(&mut self) -> Option<&mut Editor> {
+        self.editor.as_mut()
+    }
+
+    /// Marks the open editor as having unsaved edits (tests, P8.3.1).
+    #[doc(hidden)]
+    pub fn mark_editor_dirty_for_test(&mut self) {
+        if let Some(e) = &mut self.editor {
+            e.dirty = true;
+        }
+    }
+
+    /// How often the 3D scene was rendered (P8.2.1).
+    pub fn scene_renders(&self) -> u64 {
+        self.gfx
+            .as_ref()
+            .map_or(self.scene_renders_no_gfx, |g| g.renderer.scene_renders())
+    }
+
+    /// Whether the last frame rendered the 3D scene (rather than reusing the scene cache).
+    pub fn last_frame_rendered_scene(&self) -> bool {
+        self.last_frame_rendered_scene
     }
 
     /// Sets up the surface and the renderers once the host has a window and a device.
@@ -478,14 +680,23 @@ impl Shell {
             gpu,
             renderer,
             egui,
+            backdrop: None,
+            backdrop_rev: 0,
+            glass: Vec::new(),
+            blur_regions: Default::default(),
         });
         // a new renderer starts at its defaults: apply the quality preference again
         self.quality_pref = None;
+        self.scene_dirty = true;
+        self.last_camera = None;
+        self.last_desaturation = -1.0;
         self.request_redraw();
         if std::mem::take(&mut self.ui.start_in_editor) {
             let mut e = Editor::new(&self.scene.house, self.viewport());
             e.dirty = true;
             self.editor = Some(e);
+            self.ui.page = Page::Editor;
+            self.ui.dashboard.switch_page(Page::Editor);
         }
         self.flush(host);
     }
@@ -576,8 +787,11 @@ impl Shell {
             match e {
                 KioskEffect::GoHome => {
                     self.ui.panel = None;
+                    self.ui.info_card = None;
                     self.ui.settings.open = false;
                     self.ui.objects.open = false;
+                    self.ui.page = Page::Scene3d;
+                    self.ui.dashboard.switch_page(Page::Scene3d);
                     let house = &self.scene.house;
                     let pose = self
                         .default_view
@@ -622,6 +836,7 @@ impl Shell {
                 g.config.height = h;
                 g.surface.configure(&g.gpu.device, &g.config);
                 g.renderer.resize(&g.gpu, (w, h));
+                self.scene_dirty = true;
                 self.redraw = true;
             }
         }
@@ -630,6 +845,14 @@ impl Shell {
 
     pub fn set_scale(&mut self, scale: f64) {
         self.scale = scale;
+    }
+
+    /// The screen edges the chrome keeps clear of (a phone's notch and home bar, D23).
+    pub fn set_insets(&mut self, insets: Insets) {
+        if self.ui.insets != insets {
+            self.ui.insets = insets;
+            self.request_redraw();
+        }
     }
 
     /// The window's physical size and scale before graphics exist (tests, and hosts
@@ -680,9 +903,13 @@ impl Shell {
         self.last_frame_ms = Some(now_ms);
         let FramePrep {
             needs,
-            viewport,
             show_overlays,
             prefs,
+            camera,
+            grey,
+            heat_upload,
+            sun,
+            ..
         } = self.prepare_frame(now_ms, dt_ms, host);
         let mut new_prefs = prefs;
         let mut overlay_open = None;
@@ -694,6 +921,13 @@ impl Shell {
                 floorlight_render::Quality::Auto => {
                     floorlight_render::auto_level(g.gpu.info.backend, &g.gpu.info.name)
                 }
+                // Ultra is desktop-only (ADR 0045): a config naming it on the web or a
+                // kiosk gets High
+                floorlight_render::Quality::Ultra
+                    if cfg!(target_arch = "wasm32") || self.ui.kiosk =>
+                {
+                    floorlight_render::Quality::High
+                }
                 q => q,
             };
             self.auto_quality = (prefs.quality == floorlight_render::Quality::Auto)
@@ -702,15 +936,54 @@ impl Shell {
         }
         if let Some(level) = self.quality_step.take() {
             tracing::info!(quality = level.as_str(), "quality");
-            g.renderer
-                .set_quality(&g.gpu, floorlight_render::QualitySettings::of(level));
+            // Auto tunes its levels to the adapter (ADR 0049); a hand-picked level does not
+            let settings = if self.auto_quality.is_some() {
+                floorlight_render::QualitySettings::auto(level, &g.gpu.info.name)
+            } else {
+                floorlight_render::QualitySettings::of(level)
+            }
+            // Ultra supersamples less on HiDPI screens (ADR 0045)
+            .for_display(self.egui_ctx.pixels_per_point());
+            g.renderer.set_quality(&g.gpu, settings);
             self.ui.hud.quality = level.as_str();
         }
-        if self.heat.take_upload() {
+        // register, update or drop the blurred backdrop texture with egui (P8.2.2, D13)
+        let b_rev = g.renderer.backdrop_revision();
+        if b_rev != g.backdrop_rev {
+            g.backdrop_rev = b_rev;
+            match (g.backdrop, g.renderer.backdrop_view()) {
+                (Some(id), Some(view)) => {
+                    g.egui.update_egui_texture_from_wgpu_texture(
+                        &g.gpu.device,
+                        view,
+                        wgpu::FilterMode::Linear,
+                        id,
+                    );
+                }
+                (None, Some(view)) => {
+                    let id = g.egui.register_native_texture(
+                        &g.gpu.device,
+                        view,
+                        wgpu::FilterMode::Linear,
+                    );
+                    g.backdrop = Some(id);
+                }
+                (Some(id), None) => {
+                    g.egui.free_texture(&id);
+                    g.backdrop = None;
+                }
+                (None, None) => {}
+            }
+            crate::ds::surfaces::set_backdrop(
+                &self.egui_ctx,
+                crate::ds::surfaces::BackdropTex(g.backdrop),
+            );
+        }
+        if heat_upload {
             g.renderer.set_heat_field(&g.gpu, self.heat.field_mut());
         }
         // the sun (P5.2.2): shading, and the shadow map follows moving leaves
-        if let Some(sun) = self.state.take_sun() {
+        if let Some(sun) = sun {
             apply_sun(&mut g.renderer, &g.gpu, &self.scene.house, sun);
         }
         if needs.leaves_moved {
@@ -718,12 +991,20 @@ impl Shell {
         }
         g.renderer.update_instances(&g.gpu, &self.changes);
         g.renderer.set_slot_states(&g.gpu, &self.slot_changes);
+        let grid_elev = self
+            .state
+            .active_floor()
+            .and_then(|i| self.scene.house.floors.get(i))
+            .or_else(|| self.scene.house.floors.first())
+            .map_or(0.0, |f| f.elevation);
+        g.renderer.set_grid_elevation(&g.gpu, grid_elev);
+        // the editor's plan is calm: no lamp glow (preview 4)
+        let plan_view = self
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.view == EditorView::Plan);
+        g.renderer.set_glow(!plan_view);
         // greyed out while disconnected (P2.1.6); a no-op unless the state changed
-        let grey = if self.state.controls_enabled() {
-            0.0
-        } else {
-            1.0
-        };
         g.renderer.set_desaturation(&g.gpu, grey);
         let (status, texture) = match g.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) => (AcquireStatus::Success, Some(t)),
@@ -743,17 +1024,16 @@ impl Shell {
                     format: Some(g.gpu.color_format),
                     ..Default::default()
                 });
-                let size = (g.config.width, g.config.height);
-                let camera = match &self.editor {
-                    Some(e) if e.view == EditorView::Plan => {
-                        let f = self.scene.house.floors.get(e.floor);
-                        let (elev, top) =
-                            f.map_or((0.0, 3.0), |f| (f.elevation, f.elevation + f.height));
-                        e.plan.uniform(viewport, size, elev, top)
-                    }
-                    _ => self.state.camera.uniform(size),
+                let scene = if needs.scene {
+                    let cmd = g.renderer.render(&g.gpu, &camera);
+                    self.scene_dirty = false;
+                    self.last_camera = Some(camera);
+                    self.last_desaturation = grey;
+                    Some(cmd)
+                } else {
+                    None
                 };
-                let scene = g.renderer.render(&g.gpu, &view, &camera);
+                self.last_frame_rendered_scene = needs.scene;
                 let (egui_cmds, repaint, panel) = draw_egui(
                     g,
                     &self.egui_ctx,
@@ -762,6 +1042,7 @@ impl Shell {
                     EguiFrame {
                         app: &self.state,
                         house: &self.scene.house,
+                        house_rev: self.scene.rev,
                         editor: self.editor.as_mut(),
                         now_ms,
                         overlays: show_overlays.then_some(&self.overlays),
@@ -772,13 +1053,14 @@ impl Shell {
                         prefs: &mut new_prefs,
                         artwork: &mut self.artwork,
                         heat_sources: self.heat.sources(),
+                        heat_rooms: self.heat.values(),
                         presence: show_overlays.then_some(&mut self.presence),
                     },
                     self.window_size,
                     host,
                 );
                 panel_out = panel;
-                g.gpu.queue.submit(std::iter::once(scene).chain(egui_cmds));
+                g.gpu.queue.submit(scene.into_iter().chain(egui_cmds));
                 self.egui_repaint_at =
                     repaint.map(|d| now_ms + u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
                 host.pre_present();
@@ -793,11 +1075,13 @@ impl Shell {
                 }
             }
             (AcquireAction::Reconfigure, _) => {
+                self.scene_dirty |= needs.scene;
                 self.surface_retries += 1;
                 g.surface.configure(&g.gpu.device, &g.config);
                 self.redraw = true;
             }
             (AcquireAction::Recreate, _) => {
+                self.scene_dirty |= needs.scene;
                 self.surface_retries += 1;
                 match host.recreate_surface(&g.gpu.instance) {
                     Some(s) => {
@@ -809,6 +1093,7 @@ impl Shell {
                 }
             }
             (action, _) => {
+                self.scene_dirty |= needs.scene;
                 tracing::debug!(?status, ?action, "frame skipped");
             }
         }
@@ -827,10 +1112,22 @@ impl Shell {
     /// and overlay layout.
     fn prepare_frame(&mut self, now_ms: u64, dt_ms: f32, host: &mut dyn Host) -> FramePrep {
         if self.prefs.is_none() {
-            // the first frame: this device's keyboard preference too (P6.3.1)
-            self.ui.osk_mode = host.device_settings().osk;
+            // the first frame: this device's keyboard preference and identity too (P6.3.1, P8.3.3)
+            let d = host.device_settings();
+            self.ui.osk_mode = d.osk;
+            self.ui.media_bar.settings = d.media.clone();
+            self.ui.quick_bar.choice = d.quick.clone();
+            self.ui.device_name_setting = d.device_name;
+            self.ui.process = host.process_info();
         }
         let prefs = *self.prefs.get_or_insert_with(|| host.prefs());
+        // the motion preference applies at once, in every frame path (P8.6.3)
+        let motion = crate::ds::motion::effective(prefs.motion, prefs.quality);
+        crate::ds::set_motion(&self.egui_ctx, motion);
+        // camera flights follow it too: 450 ms ease-in-out, a cut when Reduced (P8.8.3)
+        self.state
+            .camera
+            .set_fly_ms(crate::ds::motion::fly_ms(motion));
         // the heatmap follows the preference; its rooms follow their sensors (never per
         // frame: only when a bound value changed)
         if self.sensor_kinds_changed() {
@@ -854,11 +1151,18 @@ impl Shell {
             );
         }
         // a theme switch (P5.3.1): new themes, a new mode or a day/night flip under Auto
-        if let Some(theme) = self.state.take_theme() {
+        let theme_changed = if let Some(theme) = self.state.take_theme() {
             self.apply_theme(&theme);
-        }
+            true
+        } else {
+            false
+        };
+        let heat_upload = self.heat.take_upload();
+        let sun = self.state.take_sun();
         self.changes.clear();
-        let needs = self.state.frame(now_ms, dt_ms, &mut self.changes);
+        // the stage beside the docked panel, from the last UI pass (design §5.2)
+        self.state.camera.set_stage_target(self.ui.stage);
+        let mut needs = self.state.frame(now_ms, dt_ms, &mut self.changes);
         self.slot_changes.clear();
         // the editor's plan view shows every wall at full height
         let plan = self
@@ -882,10 +1186,42 @@ impl Shell {
         self.spin_wake_at = needs.spinning.then_some(now_ms + SPIN_FRAME_MS);
 
         let viewport = self.viewport();
-        let show_overlays = self.editor.is_none() && !self.ui.dashboard.is_open();
+        let size = self.gfx.as_ref().map_or(
+            (self.window_size.0.max(1), self.window_size.1.max(1)),
+            |g| (g.config.width, g.config.height),
+        );
+        let camera = match &self.editor {
+            Some(e) if e.view == EditorView::Plan => {
+                let f = self.scene.house.floors.get(e.floor);
+                let (elev, top) = f.map_or((0.0, 3.0), |f| (f.elevation, f.elevation + f.height));
+                e.plan.uniform(viewport, size, elev, top)
+            }
+            _ => self.state.camera.uniform(size),
+        };
+        let grey = if self.state.controls_enabled() {
+            0.0
+        } else {
+            1.0
+        };
+        let quality_changed =
+            self.quality_pref != Some(prefs.quality) || self.quality_step.is_some();
+        needs.scene |= self.scene_dirty
+            || theme_changed
+            || heat_upload
+            || sun.is_some()
+            || !self.slot_changes.is_empty()
+            || walls
+            || self.last_camera.as_ref() != Some(&camera)
+            || (grey - self.last_desaturation).abs() > f32::EPSILON
+            || quality_changed;
+
+        let show_overlays = self.editor.is_none() && self.ui.page == Page::Scene3d;
         // presence is drawn with the overlays only (review M2)
         self.state.set_presence_drawn(show_overlays);
         if show_overlays {
+            // room tags lie along their back wall unless the walls are low (U38)
+            self.overlays
+                .set_walls_low(self.ui.wall_mode == floorlight_render::views::WallMode::AllLow);
             self.overlays.update(
                 &self.state.camera,
                 viewport,
@@ -915,9 +1251,13 @@ impl Shell {
         }
         FramePrep {
             needs,
-            viewport,
+            _viewport: viewport,
             show_overlays,
             prefs,
+            camera,
+            grey,
+            heat_upload,
+            sun,
         }
     }
 
@@ -954,14 +1294,44 @@ impl Shell {
         }
         self.state
             .panel_shown(self.ui.panel.as_ref().map(|p| &p.object));
+        if let Some(target) = self.ui.palette_pick.take() {
+            self.run_palette(target, now_ms, host);
+        }
+        match self.ui.alert_action.take() {
+            Some(crate::alerts_ui::AlertAction::Dashboard(server)) => {
+                self.open_dashboard(&server, host);
+            }
+            Some(crate::alerts_ui::AlertAction::Object(id)) => {
+                if self.ui.page != Page::Scene3d {
+                    self.navigate_to(Page::Scene3d, now_ms, host);
+                }
+                let object = floorlight_house::ObjectId(id.clone());
+                if self.state.focus_object(&self.scene.house, &object) {
+                    self.ui.panel = Some(crate::DetailPanel::new(object));
+                } else if let Some(contact) = self.state.focus_opening(&self.scene.house, &id) {
+                    // a door or window: its info card (P8.4.4)
+                    self.ui.info_card = Some(crate::info_card::InfoTarget::Contact(contact));
+                }
+                self.request_redraw();
+            }
+            None => {}
+        }
         match self.ui.list_action.take() {
             Some(crate::lists::ListAction::Focus(id)) => {
+                if self.ui.page == Page::List {
+                    self.navigate_to(Page::Scene3d, now_ms, host);
+                }
                 self.state.focus_object(&self.scene.house, &id);
                 self.ui.panel = Some(crate::DetailPanel::new(id));
                 self.request_redraw();
             }
             Some(crate::lists::ListAction::RequestEntities) => {
                 self.state.request_entities(&self.client);
+            }
+            Some(crate::lists::ListAction::Toggle(e)) => {
+                // the list's inline switch (P8.6.4)
+                self.palette_toggle(&e, now_ms);
+                self.request_redraw();
             }
             Some(crate::lists::ListAction::Assign(entity)) => {
                 let house = &self.scene.house;
@@ -980,6 +1350,7 @@ impl Shell {
             None => {}
         }
         self.request_panel_history();
+        self.request_card_history();
         let pending: Vec<_> = self
             .editor
             .as_mut()
@@ -988,12 +1359,59 @@ impl Shell {
         for cmd in pending {
             self.apply_edit(cmd);
         }
+        if let Some(redo) = self.ui.editor_undo.take() {
+            self.editor_undo(redo);
+        }
+        if std::mem::take(&mut self.ui.editor_save) && self.editor.is_some() {
+            self.save_house();
+            self.request_redraw();
+        }
         if std::mem::take(&mut self.ui.import_request) {
             host.pick_import();
             self.request_redraw();
         }
         if let Some(result) = host.take_import() {
             self.adopt_import(result, now_ms);
+        }
+        if let Some(target) = self.ui.page_request.take() {
+            self.navigate_to(target, now_ms, host);
+        }
+        // an open media player's panel wants its sound settings (P8.G.5)
+        if let Some(p) = &self.ui.panel
+            && let Some((id, _, kind)) = self.state.panel_target(&p.object)
+            && kind.id() == "media"
+        {
+            let id = id.clone();
+            self.state.ask_device_controls(&id, &self.client);
+        }
+        if let Some(action) = self.ui.leave_editor_action.take() {
+            match action {
+                LeaveEditorAction::SaveAndLeave(target) => {
+                    self.save_house();
+                    self.editor = None;
+                    self.touch_lock.lock();
+                    self.ui.leave_editor_prompt = None;
+                    self.navigate_to(target, now_ms, host);
+                }
+                LeaveEditorAction::DiscardAndLeave(target) => {
+                    let mut touched = Vec::new();
+                    if let Some(e) = &mut self.editor {
+                        while let Some(floors) = e.undo(&mut self.scene.house) {
+                            touched.extend(floors);
+                        }
+                    }
+                    if !touched.is_empty() {
+                        self.rebuild_scene(&touched);
+                    }
+                    self.editor = None;
+                    self.touch_lock.lock();
+                    self.ui.leave_editor_prompt = None;
+                    self.navigate_to(target, now_ms, host);
+                }
+            }
+        }
+        if let Some(theme_name) = self.ui.theme_pick_request.take() {
+            self.apply_theme_pick(&theme_name);
         }
         self.settings_actions(host);
         if let Some(a) = self.ui.devices_action.take() {
@@ -1038,6 +1456,26 @@ impl Shell {
             }
         }
         self.sync_dashboard();
+        if let Some(cam) = self.ui.camera_action.take() {
+            use crate::scene_chrome::CameraAction;
+            match cam {
+                CameraAction::ZoomIn => self.state.camera.zoom_step(1),
+                CameraAction::ZoomOut => self.state.camera.zoom_step(-1),
+                CameraAction::North => self.state.camera.face_north(),
+                CameraAction::Home => {
+                    let floor = self.state.active_floor().unwrap_or(0);
+                    let pose =
+                        super::state::home_pose(&self.scene.house, floor).unwrap_or_else(|| {
+                            floorlight_render::OrbitCamera::framing(
+                                super::state::bounds_or_default(&self.scene.house),
+                            )
+                            .pose()
+                        });
+                    self.state.camera.animate_to(pose);
+                }
+            }
+            self.request_redraw();
+        }
         if let Some(i) = self.ui.view_choice.take()
             && let Some(v) = self.scene.house.views.get(i)
         {
@@ -1098,10 +1536,22 @@ impl Shell {
         let dt_ms = 1000.0 / 60.0;
         self.last_frame_ms = Some(now_ms);
         let FramePrep {
+            needs,
             show_overlays,
             prefs,
+            camera,
+            grey,
             ..
         } = self.prepare_frame(now_ms, dt_ms, host);
+        self.quality_pref = Some(prefs.quality);
+        self.quality_step = None;
+        if needs.scene {
+            self.scene_dirty = false;
+            self.last_camera = Some(camera);
+            self.last_desaturation = grey;
+            self.scene_renders_no_gfx += 1;
+        }
+        self.last_frame_rendered_scene = needs.scene;
         let mut new_prefs = prefs;
         let mut overlay_open = None;
         let mut overlay_dashboard = None;
@@ -1119,6 +1569,7 @@ impl Shell {
             EguiFrame {
                 app: &self.state,
                 house: &self.scene.house,
+                house_rev: self.scene.rev,
                 editor: self.editor.as_mut(),
                 now_ms,
                 overlays: show_overlays.then_some(&self.overlays),
@@ -1129,6 +1580,7 @@ impl Shell {
                 prefs: &mut new_prefs,
                 artwork: &mut self.artwork,
                 heat_sources: self.heat.sources(),
+                heat_rooms: self.heat.values(),
                 presence: show_overlays.then_some(&mut self.presence),
             },
             info,
@@ -1153,6 +1605,10 @@ impl Shell {
         if let Some(tab) = self.ui.settings_request.take() {
             self.ui.process = host.process_info();
             self.ui.settings.open_with(tab, host.device_settings());
+            if self.ui.page != Page::Editor {
+                self.ui.page = Page::Settings(tab);
+                self.ui.dashboard.switch_page(Page::Settings(tab));
+            }
             if self.state.replica.role() == Some(floorlight_protocol::Role::Admin) {
                 self.ui.hub_settings_action =
                     Some(crate::panels::hub_settings::HubSettingsAction::Refresh);
@@ -1175,6 +1631,9 @@ impl Shell {
                             }
                             self.prefs = Some(s.prefs);
                             self.ui.osk_mode = s.osk;
+                            self.ui.media_bar.settings = s.media.clone();
+                            self.ui.quick_bar.choice = s.quick.clone();
+                            self.ui.device_name_setting = s.device_name.clone();
                             self.ui.settings.saved(s);
                         }
                         Err(e) => {
@@ -1341,8 +1800,40 @@ impl Shell {
         changed
     }
 
-    /// Asks the core host once for the 24 h history of a sensor whose panel just opened
-    /// (phase 6 plan, Task 5.F.2).
+    /// Asks the core host once for the history of the server tiles whose info card just
+    /// opened, for its sparkline and the change in the last hour (P8.4.4).
+    fn request_card_history(&mut self) {
+        if self.ui.info_card == self.history_card {
+            return;
+        }
+        self.history_card = self.ui.info_card.clone();
+        let Some(crate::info_card::InfoTarget::Server(id)) = &self.history_card else {
+            return;
+        };
+        let entities: Vec<floorlight_protocol::EntityRef> = self
+            .state
+            .replica
+            .dashboards()
+            .and_then(|d| d.server(id))
+            .map(|s| {
+                s.tiles
+                    .iter()
+                    .flat_map(|t| t.entities.first())
+                    .filter(|e| e.domain() == "sensor")
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !entities.is_empty()
+            && let Err(err) = self.client.send(ClientMsg::GetHistory { entities })
+        {
+            tracing::warn!(error = %err, "history request could not be queued");
+        }
+    }
+
+    /// Asks the core host once for the 24 h history of a panel that just opened: the
+    /// object's own sensor (phase 6 plan, Task 5.F.2) and its room's sensors (the
+    /// sparklines of "In the room", design §5.2).
     fn request_panel_history(&mut self) {
         let open = self.ui.panel.as_ref().map(|p| p.object.clone());
         if open == self.history_panel {
@@ -1352,20 +1843,9 @@ impl Shell {
         let Some(id) = &self.history_panel else {
             return;
         };
-        let entity = self
-            .scene
-            .house
-            .floors
-            .iter()
-            .flat_map(|f| &f.objects)
-            .find(|o| &o.id == id)
-            .and_then(|o| o.entity.as_ref())
-            .map(floorlight_house::Entity::to_ref)
-            .filter(|e| e.domain() == "sensor");
-        if let Some(e) = entity
-            && let Err(err) = self
-                .client
-                .send(ClientMsg::GetHistory { entities: vec![e] })
+        let entities = panel_history_entities(&self.scene.house, &self.state.replica, id);
+        if !entities.is_empty()
+            && let Err(err) = self.client.send(ClientMsg::GetHistory { entities })
         {
             tracing::warn!(error = %err, "history request could not be queued");
         }
@@ -1395,6 +1875,8 @@ impl Shell {
                 .dashboard
                 .open_server(&server_id, self.state.replica.dashboards())
         {
+            self.ui.page = Page::Dashboard;
+            self.ui.settings.open = false;
             redraw = true;
         }
         if Some(prefs) != self.prefs {
@@ -1412,6 +1894,15 @@ impl Shell {
         let mut redraw = out.close;
         if out.close {
             self.ui.panel = None;
+        }
+        // prev / next through the same kind (P8.4.1)
+        if let (Some(dir), Some(p)) = (out.step, self.ui.panel.as_ref())
+            && let Some(next) = self.state.kind_cycle(&self.scene.house, &p.object, dir)
+        {
+            let mut panel = crate::DetailPanel::new(next);
+            panel.sheet = p.sheet;
+            self.ui.panel = Some(panel);
+            redraw = true;
         }
         for cmd in out.commands {
             redraw |= self.state.send_command(cmd, &self.client, now_ms);
@@ -1444,10 +1935,21 @@ impl Shell {
         if self.kiosk_activity(Activity::Key, now_ms, host) {
             return true;
         }
+        let command = self.modifiers.ctrl || self.modifiers.logo;
         let used = if key == Key::F3 && !repeat {
             self.ui.hud.visible = !self.ui.hud.visible;
             true
-        } else if key == Key::Escape && self.ui.panel.take().is_some() {
+        } else if matches!(key, Key::Char(c) if c.eq_ignore_ascii_case("k")) && command {
+            // ⌘K / Ctrl+K: the command palette (P8.5.3)
+            self.ui.palette.toggle();
+            true
+        } else if key == Key::Escape && self.ui.palette.open {
+            self.ui.palette.close();
+            true
+        } else if key == Key::Escape
+            && (self.ui.panel.take().is_some() || self.ui.info_card.take().is_some())
+        {
+            // Escape closes the detail panel first, then the info card (P8.4.4)
             true
         } else {
             !consumed && self.editor_key(key, now_ms, host)
@@ -1477,11 +1979,16 @@ impl Shell {
                         }
                         self.editor = None;
                         self.touch_lock.lock();
+                        self.ui.page = Page::Scene3d;
+                        self.ui.dashboard.switch_page(Page::Scene3d);
                     }
                     EditorKey::OpenFull => {
                         // the picker needs the entity list
                         self.state.request_entities(&self.client);
                         self.editor = Some(Editor::new(&self.scene.house, self.viewport()));
+                        self.ui.page = Page::Editor;
+                        self.ui.dashboard.switch_page(Page::Editor);
+                        self.ui.settings.open = false;
                     }
                     EditorKey::OpenPad => {
                         self.touch_request(TouchRequest::OpenPad, now_ms, host);
@@ -1528,6 +2035,17 @@ impl Shell {
                 }
                 true
             }
+            // Esc drops the placement ghost (P8.12.1)
+            Key::Escape
+                if self.editor.as_ref().is_some_and(|e| {
+                    matches!(e.tool, Tool::Object | Tool::Door | Tool::Window)
+                }) =>
+            {
+                if let Some(e) = &mut self.editor {
+                    e.drop_placement();
+                }
+                true
+            }
             Key::Escape if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Wall) => {
                 let edit = self.editor.as_mut().and_then(|e| {
                     let cmd = e.finish_chain(&self.scene.house);
@@ -1548,22 +2066,31 @@ impl Shell {
                 true
             }
             Key::Char(c) if c.eq_ignore_ascii_case("z") && command => {
-                let Some(e) = &mut self.editor else {
+                if self.editor.is_none() {
                     return false;
-                };
-                let touched = if self.modifiers.shift {
-                    e.redo(&mut self.scene.house)
-                } else {
-                    e.undo(&mut self.scene.house)
-                };
-                if let Some(floors) = touched {
-                    e.clamp_floor(&self.scene.house);
-                    self.rebuild_scene(&floors);
                 }
+                self.editor_undo(self.modifiers.shift);
                 true
             }
             _ => false,
         }
+    }
+
+    /// Undoes (or with `redo`, redoes) the editor's last edit.
+    fn editor_undo(&mut self, redo: bool) {
+        let Some(e) = &mut self.editor else {
+            return;
+        };
+        let touched = if redo {
+            e.redo(&mut self.scene.house)
+        } else {
+            e.undo(&mut self.scene.house)
+        };
+        if let Some(floors) = touched {
+            e.clamp_floor(&self.scene.house);
+            self.rebuild_scene(&floors);
+        }
+        self.request_redraw();
     }
 
     /// Replaces the house with an imported one, opens it in the editor (unsaved) and shows
@@ -1586,11 +2113,16 @@ impl Shell {
                 if self.ui.kiosk {
                     // no editor on a kiosk (review I3): the imported house is saved at once
                     self.editor = None;
+                    self.ui.page = Page::Scene3d;
+                    self.ui.dashboard.switch_page(Page::Scene3d);
                     self.save_house();
                 } else {
                     let mut e = Editor::new(&self.scene.house, self.viewport());
                     e.dirty = true;
                     self.editor = Some(e);
+                    self.ui.page = Page::Editor;
+                    self.ui.dashboard.switch_page(Page::Editor);
+                    self.ui.settings.open = false;
                 }
                 let r = &imp.report;
                 let skipped: u32 = r.skipped.values().sum();
@@ -1646,6 +2178,9 @@ impl Shell {
                         let mut e = Editor::new(&self.scene.house, self.viewport());
                         e.scope = EditorScope::Touch;
                         self.editor = Some(e);
+                        self.ui.page = Page::Editor;
+                        self.ui.dashboard.switch_page(Page::Editor);
+                        self.ui.settings.open = false;
                     }
                     _ => {
                         self.ui.pin_entry = Some(String::new());
@@ -1684,6 +2219,8 @@ impl Shell {
             }
             self.editor = None;
             self.touch_lock.lock();
+            self.ui.page = Page::Scene3d;
+            self.ui.dashboard.switch_page(Page::Scene3d);
             self.request_redraw();
         }
     }
@@ -1736,22 +2273,205 @@ impl Shell {
         }
     }
 
-    /// Switches between the 3D scene and the dashboard page (P4.4.3).
-    pub fn set_page(&mut self, page: crate::dashboard::Page, host: &mut dyn Host) {
-        if self.ui.dashboard.switch_page(page) {
-            self.sync_dashboard();
-            self.request_redraw();
+    /// Navigates to `target`, guarding unsaved editor changes and syncing editor/settings
+    /// state (P8.3.1, D9).
+    fn navigate_to(&mut self, target: Page, now_ms: u64, host: &mut dyn Host) {
+        if self.ui.page == target {
+            return;
         }
+        // Settings → Settings (the header's HA chip, a banner link) only switches the tab,
+        // so unsaved edits stay (review M2).
+        if let (Page::Settings(_), Page::Settings(tab)) = (self.ui.page, target) {
+            self.ui.settings.tab = tab;
+            self.ui.settings.phone_detail = !std::mem::take(&mut self.ui.settings.phone_list);
+            self.ui.page = target;
+            self.ui.dashboard.switch_page(target);
+            self.request_redraw();
+            return;
+        }
+        // Leaving the settings with unsaved changes asks first (P8.6.3).
+        if matches!(self.ui.page, Page::Settings(_))
+            && !matches!(target, Page::Settings(_))
+            && self.ui.settings.is_dirty()
+        {
+            self.ui.leave_settings_prompt = Some(target);
+            self.request_redraw();
+            return;
+        }
+        // Leaving a dirty editor asks first (P8.3.1, D9).
+        if self.ui.page == Page::Editor && target != Page::Editor {
+            if self.editor.as_ref().is_some_and(|e| e.dirty) {
+                self.ui.leave_editor_prompt = Some(target);
+                self.request_redraw();
+                return;
+            }
+            self.editor = None;
+            self.touch_lock.lock();
+        }
+        if target == Page::Editor {
+            let admin = self.state.replica.role() == Some(floorlight_protocol::Role::Admin);
+            if !admin || (self.ui.kiosk && !self.ui.touch_editor) {
+                return;
+            }
+            if self.editor.is_none() {
+                if self.ui.kiosk && self.ui.touch_editor {
+                    self.touch_request(TouchRequest::OpenPad, now_ms, host);
+                    return;
+                }
+                self.state.request_entities(&self.client);
+                self.editor = Some(Editor::new(&self.scene.house, self.viewport()));
+            }
+        }
+        self.ui.page = target;
+        self.ui.dashboard.switch_page(target);
+        match target {
+            Page::Settings(tab) => {
+                self.ui.process = host.process_info();
+                self.ui.settings.open_with(tab, host.device_settings());
+                if self.state.replica.role() == Some(floorlight_protocol::Role::Admin) {
+                    self.ui.hub_settings_action =
+                        Some(crate::panels::hub_settings::HubSettingsAction::Refresh);
+                    if self.ui.hub {
+                        self.ui.devices_action =
+                            Some(crate::panels::devices::DevicesAction::Refresh);
+                    }
+                }
+            }
+            _ => {
+                self.ui.settings.open = false;
+            }
+        }
+        if target != Page::Scene3d {
+            self.ui.panel = None;
+            self.ui.info_card = None;
+        }
+        self.sync_dashboard();
+        self.request_redraw();
+    }
+
+    /// Switches the active theme immediately from the rail popover (P8.3.1).
+    /// Admins also persist the pick to the hub when hub settings are loaded.
+    fn apply_theme_pick(&mut self, name: &str) {
+        let found = self
+            .ui
+            .builtin_palettes
+            .iter()
+            .find(|p| p.name.as_ref() == name)
+            .cloned()
+            .or_else(|| {
+                let spec = self.state.replica.theme()?;
+                if spec.dark.name.as_ref() == name {
+                    Some(spec.dark.clone())
+                } else if spec.light.name.as_ref() == name {
+                    Some(spec.light.clone())
+                } else {
+                    None
+                }
+            });
+        let dark = if let Some(pal) = found {
+            let dark = pal.dark;
+            self.apply_theme(&pal);
+            self.request_redraw();
+            Some(dark)
+        } else {
+            self.state
+                .replica
+                .theme()
+                .and_then(|s| s.available.iter().find(|e| e.name.as_ref() == name))
+                .map(|e| e.dark)
+        };
+        if let Some(dark) = dark
+            && self.state.replica.role() == Some(floorlight_protocol::Role::Admin)
+            && let Some(cur) = self.state.hub_settings()
+        {
+            let mut next = cur.clone();
+            next.theme = Some(if dark { "dark" } else { "light" }.into());
+            if dark {
+                next.theme_dark = Some(name.into());
+            } else {
+                next.theme_light = Some(name.into());
+            }
+            self.send(ClientMsg::SetHubSettings(next));
+        }
+    }
+
+    /// Switches between top-level pages (P4.4.3, P8.3.1).
+    pub fn set_page(&mut self, page: Page, host: &mut dyn Host) {
+        let now = self.last_frame_ms.unwrap_or(0);
+        self.navigate_to(page, now, host);
         self.flush(host);
     }
 
     /// Opens the dashboard page on the given server id (P4.4.4).
+    /// Runs a command palette result (P8.5.3): rooms fly, switchable objects and entities
+    /// toggle, other objects fly and open their panel, pages navigate.
+    fn run_palette(&mut self, target: crate::search::Target, now_ms: u64, host: &mut dyn Host) {
+        use crate::search::Target;
+        let to_scene = |shell: &mut Self, host: &mut dyn Host| {
+            if shell.ui.page != Page::Scene3d {
+                shell.navigate_to(Page::Scene3d, now_ms, host);
+            }
+        };
+        match target {
+            Target::Room { floor, room } => {
+                to_scene(self, host);
+                self.state.focus_room(&self.scene.house, floor, room);
+            }
+            Target::Object(id) => {
+                let entity = self
+                    .scene
+                    .house
+                    .floors
+                    .iter()
+                    .flat_map(|f| &f.objects)
+                    .find(|o| o.id == id)
+                    .and_then(|o| o.entity.as_ref())
+                    .map(floorlight_house::Entity::to_ref);
+                match entity.filter(crate::search::switchable) {
+                    Some(e) => self.palette_toggle(&e, now_ms),
+                    None => {
+                        to_scene(self, host);
+                        self.state.focus_object(&self.scene.house, &id);
+                        self.ui.panel = Some(crate::DetailPanel::new(id));
+                    }
+                }
+            }
+            Target::Entity(e) => {
+                if crate::search::switchable(&e) {
+                    self.palette_toggle(&e, now_ms);
+                }
+            }
+            Target::Page(p) => self.navigate_to(p, now_ms, host),
+            Target::Dashboard(id) => self.open_dashboard(&id, host),
+            Target::HomeView => {
+                to_scene(self, host);
+                self.ui.camera_action = Some(crate::scene_chrome::CameraAction::Home);
+            }
+            Target::PairDevice => {
+                self.navigate_to(
+                    Page::Settings(crate::panels::settings::Tab::Devices),
+                    now_ms,
+                    host,
+                );
+            }
+        }
+        self.request_redraw();
+    }
+
+    fn palette_toggle(&mut self, e: &floorlight_protocol::EntityRef, now_ms: u64) {
+        if let Some(cmd) = floorlight_core::toggle(&self.state.replica, e) {
+            self.state.send_command(cmd, &self.client, now_ms);
+        }
+    }
+
     pub fn open_dashboard(&mut self, server_id: &str, host: &mut dyn Host) {
         if self
             .ui
             .dashboard
             .open_server(server_id, self.state.replica.dashboards())
         {
+            self.ui.page = Page::Dashboard;
+            self.ui.settings.open = false;
             self.sync_dashboard();
             self.request_redraw();
         }
@@ -1925,6 +2645,7 @@ impl Shell {
             let sun = self.state.replica.sun();
             apply_sun(&mut g.renderer, &g.gpu, &self.scene.house, sun);
         }
+        self.scene_dirty = true;
         self.request_redraw();
     }
 
@@ -1932,11 +2653,13 @@ impl Shell {
     /// block colour and the known entity states are re-applied in the next frame.
     fn apply_theme(&mut self, theme: &floorlight_protocol::theme::ThemePalette) {
         tracing::info!(theme = %theme.name, "theme");
+        self.ui.active_theme_name = Some(theme.name.to_string());
         self.palette = Palette::from(theme);
-        // design tokens from the palette (P6.6.1)
-        crate::style::apply(
+        let cur = crate::ds::tokens(&self.egui_ctx);
+        // design tokens from the palette (P6.6.1, P8.1.2)
+        crate::ds::apply(
             &self.egui_ctx,
-            &crate::style::Tokens::from_palette(theme),
+            &crate::ds::Tokens::from_palette(theme, cur.density, cur.motion),
             super::theme::visuals(theme),
         );
         let objects = self.bind_scene();
@@ -1946,6 +2669,7 @@ impl Shell {
             let sun = self.state.replica.sun();
             apply_sun(&mut g.renderer, &g.gpu, &self.scene.house, sun);
         }
+        self.scene_dirty = true;
     }
 
     /// Binds the house's objects, walls and floors to the state (no GPU needed: the
@@ -2099,6 +2823,8 @@ impl Shell {
                     .dashboard
                     .open_server(&server_id, self.state.replica.dashboards())
             {
+                self.ui.page = Page::Dashboard;
+                self.ui.settings.open = false;
                 self.sync_dashboard();
                 redraw = true;
             }
@@ -2175,81 +2901,6 @@ impl Shell {
     }
 }
 
-/// The cutaway toggle at the top right: auto, all high, all low.
-fn wall_toggle(
-    ctx: &egui::Context,
-    chrome: &mut crate::chrome::Chrome,
-    i18n: &I18n,
-    mode: &mut floorlight_render::views::WallMode,
-    exploded: &mut bool,
-    prefs: &mut DevicePrefs,
-) {
-    use floorlight_render::views::WallMode;
-    chrome.show(ctx, crate::chrome::Slot::TopRight, "wall-toggle", |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for (m, key) in [
-                    (WallMode::Auto, "walls-auto"),
-                    (WallMode::AllHigh, "walls-high"),
-                    (WallMode::AllLow, "walls-low"),
-                ] {
-                    let b = egui::Button::selectable(*mode == m, i18n.t(key))
-                        .min_size(egui::vec2(40.0, 32.0));
-                    if ui.add(b).clicked() {
-                        *mode = m;
-                    }
-                }
-                ui.separator();
-                let b = egui::Button::selectable(*exploded, i18n.t("view-exploded"))
-                    .min_size(egui::vec2(40.0, 32.0));
-                if ui.add(b).clicked() {
-                    *exploded = !*exploded;
-                }
-            });
-        });
-    });
-    // overlay markers and the heatmap in a second row: one row does not fit a phone
-    chrome.show(ctx, crate::chrome::Slot::TopRight, "view-menus", |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.menu_button(i18n.t("markers-title"), |ui| {
-                    for (d, key) in [
-                        (MarkerDensity::None, "markers-none"),
-                        (MarkerDensity::Important, "markers-important"),
-                        (MarkerDensity::All, "markers-all"),
-                    ] {
-                        if ui.radio(prefs.marker_density == d, i18n.t(key)).clicked() {
-                            prefs.marker_density = d;
-                            ui.close();
-                        }
-                    }
-                });
-                if let Some(v) = crate::heat::heat_menu(ui, i18n, prefs.heatmap) {
-                    prefs.heatmap = v;
-                }
-                // roofs show only with every wall high (P7.6.1)
-                ui.toggle_value(&mut prefs.roof, i18n.t("view-roof"))
-                    .on_hover_text(i18n.t("view-roof-hint"));
-                ui.menu_button(i18n.t("settings-quality"), |ui| {
-                    use floorlight_render::Quality;
-                    for (q, key) in [
-                        (Quality::Auto, "settings-quality-auto"),
-                        (Quality::Low, "settings-quality-low"),
-                        (Quality::Medium, "settings-quality-medium"),
-                        (Quality::High, "settings-quality-high"),
-                    ] {
-                        if ui.radio(prefs.quality == q, i18n.t(key)).clicked() {
-                            prefs.quality = q;
-                            ui.close();
-                        }
-                    }
-                });
-            });
-        });
-    });
-}
-
-/// The saved views of the house, top left; returns the one picked.
 /// The house's scenes, scripts and buttons as a row at the top (P7.1.4). Returns the one
 /// clicked this frame.
 fn trigger_bar(
@@ -2261,7 +2912,7 @@ fn trigger_bar(
     if house.triggers.is_empty() {
         return None;
     }
-    let enabled = app.controls_enabled();
+    let enabled = app.can_command();
     let mut clicked = None;
     chrome.show(ctx, crate::chrome::Slot::TopCenter, "trigger-bar", |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -2281,36 +2932,6 @@ fn trigger_bar(
         });
     });
     clicked
-}
-
-fn views_menu(
-    ctx: &egui::Context,
-    chrome: &mut crate::chrome::Chrome,
-    i18n: &I18n,
-    house: &House,
-) -> Option<usize> {
-    if house.views.is_empty() {
-        return None;
-    }
-    let mut choice = None;
-    chrome.show(ctx, crate::chrome::Slot::TopLeft, "views-menu", |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.menu_button(i18n.t("views-title"), |ui| {
-                for (i, v) in house.views.iter().enumerate() {
-                    let label = if v.home {
-                        format!("🏠 {}", v.name)
-                    } else {
-                        v.name.clone()
-                    };
-                    if ui.button(label).clicked() {
-                        choice = Some(i);
-                        ui.close();
-                    }
-                }
-            });
-        });
-    });
-    choice
 }
 
 /// Whether the current house must be saved before another one replaces it (an import):
@@ -2376,6 +2997,99 @@ pub fn over_egui(layer: Option<egui::LayerId>, free: Option<egui::Rect>, pos: eg
     }
 }
 
+/// Safe-area insets in logical px (D23): the browser's `env(safe-area-inset-*)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Insets {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+}
+
+/// Where overlays may paint: the screen without the docked detail panel (left of the
+/// stage: everything right of it) or the bottom sheet (everything above it).
+fn overlay_clip(screen: egui::Rect, panel: Option<egui::Rect>) -> egui::Rect {
+    let mut clip = screen;
+    if let Some(r) = panel {
+        if r.width() > screen.width() * 0.6 {
+            clip.max.y = clip.max.y.min(r.min.y);
+        } else {
+            clip.min.x = clip.min.x.max(r.max.x);
+        }
+    }
+    clip
+}
+
+/// How the camera maps its view into the free stage, `[x, y, scale]` in NDC (see
+/// `OrbitCamera::set_stage_target`). A docked side panel shifts the model into the stage
+/// right of it (design §5.2; a bottom sheet keeps it centred, same rule as
+/// [`overlay_clip`]). On a short screen `short` is the stage between the title block and
+/// the bottom chrome, and the view is scaled into it (preview 6, kiosk 800×480).
+fn stage_map(screen: egui::Rect, panel: Option<egui::Rect>, short: Option<egui::Rect>) -> [f32; 3] {
+    let (w, h) = (screen.width(), screen.height());
+    if w <= 0.0 || h <= 0.0 {
+        return [0.0, 0.0, 1.0];
+    }
+    let side = panel.filter(|r| r.width() <= w * 0.6);
+    let short = short.map(|mut st| {
+        if let Some(p) = side {
+            st.min.x = st.min.x.max(p.max.x);
+        }
+        st
+    });
+    if let Some(st) = short.filter(|r| r.width() > 0.0 && r.height() > 0.0) {
+        let k = (st.height() / h).min(st.width() / w).min(1.0);
+        let c = st.center() - screen.min.to_vec2();
+        return [c.x / w * 2.0 - 1.0, 1.0 - c.y / h * 2.0, k];
+    }
+    match side {
+        Some(r) => [((r.max.x - screen.min.x) / w).clamp(0.0, 0.8), 0.0, 1.0],
+        None => [0.0, 0.0, 1.0],
+    }
+}
+
+/// The sensors whose history a panel for `object` shows: its own sensor entity, then the
+/// effective climate sensors of the room it stands in (design §5.2).
+fn panel_history_entities(
+    house: &floorlight_house::House,
+    replica: &floorlight_core::Replica,
+    object: &floorlight_house::ObjectId,
+) -> Vec<floorlight_protocol::EntityRef> {
+    let mut out: Vec<floorlight_protocol::EntityRef> = Vec::new();
+    let Some((fi, o)) = house
+        .floors
+        .iter()
+        .enumerate()
+        .find_map(|(fi, f)| f.objects.iter().find(|o| &o.id == object).map(|o| (fi, o)))
+    else {
+        return out;
+    };
+    if let Some(e) = o.entity.as_ref().map(floorlight_house::Entity::to_ref)
+        && e.domain() == "sensor"
+    {
+        out.push(e);
+    }
+    let f = &house.floors[fi];
+    let room = floorlight_house::rooms::room_at(f, glam::Vec2::new(o.pos.0, o.pos.1))
+        .and_then(|r| f.rooms.iter().position(|x| x.id == r.id));
+    if let Some(ri) = room
+        && let Some(c) = crate::climate::effective_climate(house, replica)
+            .into_iter()
+            .find(|c| c.floor == fi && c.room == ri)
+    {
+        for e in [c.temperature, c.humidity, c.co2]
+            .into_iter()
+            .flatten()
+            .chain(c.values)
+        {
+            if e.domain() == "sensor" && !out.contains(&e) {
+                out.push(e);
+            }
+        }
+    }
+    out
+}
+
 /// What the `E` key does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditorKey {
@@ -2401,9 +3115,13 @@ pub fn editor_key_action(open: bool, touch_editor: bool, kiosk: bool) -> EditorK
 /// The result of [`Shell::prepare_frame`].
 struct FramePrep {
     needs: super::state::FrameNeeds,
-    viewport: Vec2,
+    _viewport: Vec2,
     show_overlays: bool,
     prefs: DevicePrefs,
+    camera: floorlight_render::CameraUniform,
+    grey: f32,
+    heat_upload: bool,
+    sun: Option<Option<floorlight_protocol::SunState>>,
 }
 
 /// Host and GPU facts the 2D layer shows.
@@ -2417,6 +3135,8 @@ struct UiInfo {
 struct EguiFrame<'a> {
     app: &'a AppState,
     house: &'a House,
+    /// The served house revision (the palette's index key, P8.5.3).
+    house_rev: u64,
     editor: Option<&'a mut Editor>,
     now_ms: u64,
     /// `None` in the editor.
@@ -2427,8 +3147,10 @@ struct EguiFrame<'a> {
     overlay_dashboard: &'a mut Option<Box<str>>,
     prefs: &'a mut DevicePrefs,
     artwork: &'a mut crate::overlay::artwork::ArtworkCache,
-    /// Rooms that feed the heatmap's value (the legend explains an empty one).
+    /// Rooms that feed the heatmap's value (the mini scale explains an empty one).
     heat_sources: usize,
+    /// `(floor, room, value 0..=1)` of the rooms with a heat value (the mini scale's dots).
+    heat_rooms: &'a [(usize, usize, f32)],
     /// Presence markers and occupied rooms; `None` in the editor and on the dashboard.
     presence: Option<&'a mut crate::presence::Presence>,
 }
@@ -2455,6 +3177,16 @@ fn editor_gesture(
         }
         (EditorView::Plan, Tool::Select, Gesture::DoubleTap(p), Some(_)) => {
             editor.double_click_room(house, p, viewport);
+            return (true, None);
+        }
+        // a right click (or long press) drops the placement ghost (P8.12.1)
+        (
+            EditorView::Plan,
+            Tool::Object | Tool::Door | Tool::Window,
+            Gesture::LongPress(_),
+            Some(_),
+        ) => {
+            editor.drop_placement();
             return (true, None);
         }
         (EditorView::Plan, Tool::Door | Tool::Window, Gesture::Tap(p), Some(_)) => {
@@ -2497,87 +3229,6 @@ fn editor_gesture(
     (true, None)
 }
 
-/// What the editor bar asked for this frame.
-#[derive(Default)]
-struct BarClicks {
-    touch_pin: bool,
-    save_view: bool,
-    import: bool,
-    devices: bool,
-    settings: bool,
-    dashboards: bool,
-    /// ☰ Objects / Devices (P7.6.4).
-    list: bool,
-    /// Open the wall view of this wall (P7.6.2).
-    wall_view: Option<floorlight_house::WallId>,
-}
-
-/// The editor's top bar: tools, mode, the wall thickness and the last error.
-fn editor_bar(root: &mut egui::Ui, i18n: &I18n, e: &mut Editor, hub: bool, pin: bool) -> BarClicks {
-    let mut clicks = BarClicks::default();
-    let full = e.scope == EditorScope::Full;
-    egui::Panel::top("editor-bar").show(root, |ui| {
-        ui.horizontal(|ui| {
-            ui.strong(i18n.t("editor-title"));
-            if !full {
-                if let Some(msg) = &e.message {
-                    crate::style::error_label(ui, msg.as_str());
-                }
-                return;
-            }
-            if e.dirty {
-                ui.label(egui::RichText::new(i18n.t("editor-unsaved")).italics())
-                    .on_hover_text(i18n.t("editor-save-hint"));
-            }
-            ui.selectable_value(&mut e.tool, Tool::Select, i18n.t("editor-tool-select"));
-            ui.selectable_value(&mut e.tool, Tool::Wall, i18n.t("editor-tool-wall"));
-            ui.selectable_value(&mut e.tool, Tool::Door, i18n.t("editor-tool-door"));
-            ui.selectable_value(&mut e.tool, Tool::Window, i18n.t("editor-tool-window"));
-            ui.selectable_value(&mut e.tool, Tool::Object, i18n.t("editor-tool-object"));
-            ui.toggle_value(&mut e.floors_open, i18n.t("floors-title"));
-            ui.toggle_value(&mut e.triggers_open, i18n.t("triggers-title"));
-            clicks.list = ui.button(i18n.t("list-button")).clicked();
-            if let Some(
-                floorlight_house::edit::Hit::Wall(w) | floorlight_house::edit::Hit::Opening(w, _),
-            ) = &e.selection
-                && ui.button(i18n.t("elevation-open")).clicked()
-            {
-                clicks.wall_view = Some(w.clone());
-            }
-            clicks.touch_pin = pin && ui.button(i18n.t("editor-touch-pin")).clicked();
-            clicks.import = ui.button(i18n.t("import-button")).clicked();
-            clicks.devices = hub && ui.button(i18n.t("devices-button")).clicked();
-            clicks.settings = hub && ui.button(i18n.t("hub-settings-button")).clicked();
-            clicks.dashboards = ui.button(i18n.t("dash-setup-button")).clicked();
-            if e.view == EditorView::Preview3d && ui.button(i18n.t("views-save")).clicked() {
-                clicks.save_view = true;
-            }
-            if e.tool == Tool::Wall {
-                ui.label(i18n.t("editor-thickness"));
-                ui.add(
-                    egui::DragValue::new(&mut e.wall.thickness)
-                        .range(0.05..=1.0)
-                        .speed(0.005)
-                        .fixed_decimals(3)
-                        .suffix(" m"),
-                );
-            }
-            let view = match e.view {
-                EditorView::Plan => "editor-view-plan",
-                EditorView::Preview3d => "editor-view-3d",
-            };
-            ui.label(i18n.t(view));
-            ui.weak(i18n.t("editor-keys"));
-            if let Some(msg) = &e.message {
-                // editor messages are Fluent keys or error texts (P6.4.1)
-                let text = i18n.message(msg);
-                crate::style::error_label(ui, text);
-            }
-        });
-    });
-    clicks
-}
-
 /// Shows `text` at the top centre until `until`; returns `false` once it has expired.
 fn timed_notice(ctx: &egui::Context, id: &str, y: f32, text: &str, now: u64, until: u64) -> bool {
     if now >= until {
@@ -2618,6 +3269,7 @@ fn build_ui(
     let EguiFrame {
         app,
         house,
+        house_rev,
         mut editor,
         now_ms,
         overlays,
@@ -2628,23 +3280,39 @@ fn build_ui(
         prefs,
         artwork,
         heat_sources,
+        heat_rooms,
         mut presence,
     } = frame;
     let mut raw = raw;
-    ui.osk.inject(&mut raw);
+    ui.osk.inject(ctx, &mut raw);
     let mut full = ctx.run_ui(raw, |root| {
         ui.osk.begin_frame(root.ctx());
+        if let Some(g) = ui.gallery.as_mut() {
+            g.show(root);
+            ui.osk.show(root, &ui.i18n, ui.kiosk);
+            ui.osk.end_frame(root.ctx());
+            return;
+        }
+        let bp = crate::ds::layout::Breakpoint::of(root.ctx().content_rect().size());
+        let density = crate::ds::layout::Density::of(ui.kiosk, bp, ui.last_touch);
+        crate::ds::set_density(root.ctx(), density);
+        let tk = crate::ds::tokens(root.ctx());
+        let admin = app.replica.role() == Some(floorlight_protocol::Role::Admin);
+        let show_editor = admin && (!ui.kiosk || ui.touch_editor);
+
+        // overlays stay behind the docked detail panel or sheet (last frame's rect)
+        let overlay_clip = overlay_clip(root.ctx().content_rect(), ui.panel_rect);
         // presence under the overlays (P7.3.1, P7.3.2)
         if let Some(p) = presence.as_deref_mut() {
             let vp = root.ctx().content_rect().size();
             let view_proj = app.camera.view_proj(Vec2::new(vp.x, vp.y));
-            let tokens = crate::style::tokens(root.ctx());
             p.draw(
                 root.ctx(),
                 &app.replica,
                 view_proj,
-                &|f| app.floor_shown(f),
-                &tokens,
+                &|f| app.floor_lift(f),
+                &tk,
+                overlay_clip,
             );
         }
         // behind everything else (Order::Background), after the 3D pass
@@ -2656,79 +3324,589 @@ fn build_ui(
                 now_ms,
                 enabled: connection == ConnectionState::Connected,
                 alpha: 1.0,
+                anchor: egui::Pos2::ZERO,
+                angle: 0.0,
+                mirrored: false,
+                selected: ui.panel.as_ref().map(|p| &p.object),
                 memory: overlay_memory,
                 commands: overlay_cmds,
-                open_panel: overlay_open,
-                open_dashboard: overlay_dashboard,
+                open_panel: &mut *overlay_open,
+                open_dashboard: &mut *overlay_dashboard,
+                open_card: &mut ui.info_card,
+                unix_ms,
                 artwork,
+                clip: overlay_clip,
             };
             draw_overlays(root.ctx(), set, &mut octx);
         }
-        connection_banner(root, &ui.i18n, connection);
+
+        // the safe area first: the chrome sits inside it (D23)
+        let ins = ui.insets;
+        let edge = egui::Frame::NONE.fill(tk.bg);
+        if ins.top > 0.0 {
+            egui::Panel::top("safe-top")
+                .frame(edge)
+                .show_separator_line(false)
+                .resizable(false)
+                .exact_size(ins.top)
+                .show(root, |_| {});
+        }
+        if ins.bottom > 0.0 {
+            egui::Panel::bottom("safe-bottom")
+                .frame(edge)
+                .show_separator_line(false)
+                .resizable(false)
+                .exact_size(ins.bottom)
+                .show(root, |_| {});
+        }
+        if ins.left > 0.0 {
+            egui::Panel::left("safe-left")
+                .frame(edge)
+                .show_separator_line(false)
+                .resizable(false)
+                .exact_size(ins.left)
+                .show(root, |_| {});
+        }
+        if ins.right > 0.0 {
+            egui::Panel::right("safe-right")
+                .frame(edge)
+                .show_separator_line(false)
+                .resizable(false)
+                .exact_size(ins.right)
+                .show(root, |_| {});
+        }
+        // Shell navigation chrome: left rail (Desktop/Compact) or bottom tab bar (Phone) + top header (P8.3.1)
+        ui.nav_rects.clear();
+        ui.rail_rect = None;
+        ui.tab_bar_rect = None;
+        ui.header_rect = None;
+        let (conn_col, conn_tip) = match connection {
+            ConnectionState::Connected => (tk.ok, ui.i18n.t("nav-conn-connected")),
+            ConnectionState::Connecting | ConnectionState::Reconnecting { .. } => {
+                (tk.warn, ui.i18n.t("conn-connecting"))
+            }
+            ConnectionState::AuthFailed => (tk.alert, ui.i18n.t("conn-auth-failed")),
+            ConnectionState::CertificateChanged => (tk.alert, ui.i18n.t("conn-cert-changed")),
+            ConnectionState::Disconnected => (tk.alert, ui.i18n.t("conn-disconnected")),
+        };
+        let l_3d = ui.i18n.t("nav-3d");
+        let l_dash = ui.i18n.t("nav-dashboard");
+        let l_list = ui.i18n.t("nav-list");
+        let l_editor = ui.i18n.t("nav-editor");
+        let l_theme = ui.i18n.t("nav-theme");
+        let l_settings = ui.i18n.t("nav-settings");
+        let active_nav = ui.page.nav_target();
+        let mut clicked_nav = None;
+        let header_h = if bp == crate::ds::layout::Breakpoint::Desktop {
+            crate::ds::nav::Header::HEIGHT_DESKTOP
+        } else {
+            crate::ds::nav::Header::HEIGHT_COMPACT
+        };
+        if bp == crate::ds::layout::Breakpoint::Phone {
+            let tab_items = [
+                crate::ds::nav::NavItem {
+                    id: NavTarget::Scene3d,
+                    icon: crate::ds::icon::Icon::Box,
+                    label: l_3d.as_ref(),
+                },
+                crate::ds::nav::NavItem {
+                    id: NavTarget::Dashboard,
+                    icon: crate::ds::icon::Icon::LayoutGrid,
+                    label: l_dash.as_ref(),
+                },
+                crate::ds::nav::NavItem {
+                    id: NavTarget::List,
+                    icon: crate::ds::icon::Icon::List,
+                    label: l_list.as_ref(),
+                },
+                crate::ds::nav::NavItem {
+                    id: NavTarget::Settings,
+                    icon: crate::ds::icon::Icon::SlidersHorizontal,
+                    label: l_settings.as_ref(),
+                },
+            ];
+            egui::Panel::bottom("fl-tab-bar")
+                .frame(egui::Frame::NONE)
+                .show_separator_line(false)
+                .resizable(false)
+                .exact_size(crate::ds::nav::TabBar::<NavTarget>::HEIGHT)
+                .show(root, |area| {
+                    let r = area.max_rect();
+                    ui.tab_bar_rect = Some(r);
+                    clicked_nav = crate::ds::nav::TabBar::new(&tab_items, Some(active_nav))
+                        .show_with_rects(area, r, &mut ui.nav_rects);
+                });
+        } else {
+            let rail_w = if bp == crate::ds::layout::Breakpoint::Desktop {
+                crate::ds::nav::NavRail::<NavTarget>::WIDTH_DESKTOP
+            } else {
+                crate::ds::nav::NavRail::<NavTarget>::WIDTH_COMPACT
+            };
+            let mut top_items = vec![
+                crate::ds::nav::NavItem {
+                    id: NavTarget::Scene3d,
+                    icon: crate::ds::icon::Icon::Box,
+                    label: l_3d.as_ref(),
+                },
+                crate::ds::nav::NavItem {
+                    id: NavTarget::Dashboard,
+                    icon: crate::ds::icon::Icon::LayoutGrid,
+                    label: l_dash.as_ref(),
+                },
+                crate::ds::nav::NavItem {
+                    id: NavTarget::List,
+                    icon: crate::ds::icon::Icon::List,
+                    label: l_list.as_ref(),
+                },
+            ];
+            if show_editor {
+                top_items.push(crate::ds::nav::NavItem {
+                    id: NavTarget::Editor,
+                    icon: crate::ds::icon::Icon::PencilRuler,
+                    label: l_editor.as_ref(),
+                });
+            }
+            let bottom_items = [
+                crate::ds::nav::NavItem {
+                    id: NavTarget::Theme,
+                    icon: crate::ds::icon::Icon::Sun,
+                    label: l_theme.as_ref(),
+                },
+                crate::ds::nav::NavItem {
+                    id: NavTarget::Settings,
+                    icon: crate::ds::icon::Icon::SlidersHorizontal,
+                    label: l_settings.as_ref(),
+                },
+            ];
+            egui::Panel::left("fl-nav-rail")
+                .frame(egui::Frame::NONE)
+                .show_separator_line(false)
+                .resizable(false)
+                .exact_size(rail_w)
+                .show(root, |area| {
+                    let r = area.max_rect();
+                    ui.rail_rect = Some(r);
+                    let head = if ui.window_chrome.traffic_lights.is_some() {
+                        header_h
+                    } else {
+                        0.0
+                    };
+                    clicked_nav =
+                        crate::ds::nav::NavRail::new(&top_items, &bottom_items, Some(active_nav))
+                            .head(head)
+                            .logo(NavTarget::Scene3d)
+                            .status(conn_col, conn_tip.as_ref())
+                            .status_click(NavTarget::Connection)
+                            .show_with_rects(area, r, &mut ui.nav_rects);
+                });
+        }
+        match clicked_nav {
+            Some(NavTarget::Scene3d) => ui.page_request = Some(Page::Scene3d),
+            Some(NavTarget::Dashboard) => ui.page_request = Some(Page::Dashboard),
+            Some(NavTarget::List) => ui.page_request = Some(Page::List),
+            Some(NavTarget::Editor) => ui.page_request = Some(Page::Editor),
+            Some(NavTarget::Settings) => {
+                // the tab bar opens the phone's list of tabs (P8.8.1)
+                ui.settings.phone_list = true;
+                ui.page_request = Some(Page::Settings(ui.settings.tab));
+            }
+            Some(NavTarget::Theme) => ui.theme_popover_open = !ui.theme_popover_open,
+            Some(NavTarget::Connection) => ui.conn_popover_open = !ui.conn_popover_open,
+            None => {}
+        }
+
+        // Top header bar (P8.3.1, P8.3.3)
+        let device_settings_stub = crate::app::settings::DeviceSettings {
+            device_name: ui.device_name_setting.clone(),
+            ..Default::default()
+        };
+        let device_name = crate::app::settings::effective_device_name(
+            &device_settings_stub,
+            &ui.process,
+            &app.replica,
+        );
+        let initials = crate::app::settings::initials(device_name);
+        let proc_role = ui.i18n.t(ui.process.role.key());
+        let role_line = match app.replica.role() {
+            Some(floorlight_protocol::Role::Admin) => {
+                format!("{proc_role} · {}", ui.i18n.t("nav-role-admin"))
+            }
+            Some(floorlight_protocol::Role::Controller) => {
+                format!("{proc_role} · {}", ui.i18n.t("nav-role-controller"))
+            }
+            Some(floorlight_protocol::Role::Viewer) => {
+                format!("{proc_role} · {}", ui.i18n.t("nav-role-viewer"))
+            }
+            None => proc_role.into_owned(),
+        };
+        let version_mismatch = app.replica.hub_version().and_then(|hub_v| {
+            (hub_v != ui.process.version).then(|| {
+                let mut args = crate::FluentArgs::new();
+                args.set("hub", hub_v.to_owned());
+                args.set("client", ui.process.version.to_owned());
+                ui.i18n
+                    .t_args("nav-version-mismatch", Some(&args))
+                    .into_owned()
+            })
+        });
+        let house_label = if house.name.trim().is_empty() {
+            "floorlight"
+        } else {
+            house.name.as_str()
+        };
+        let page_label = ui.i18n.t(ui.page.label_key());
+        let search_hint = ui.i18n.t("nav-search-hint");
+        let ha_label = ui.i18n.t("nav-ha-label");
+        let shortcut = if cfg!(target_os = "macos") {
+            "Cmd K"
+        } else {
+            "Ctrl K"
+        };
+        let mut header_out = crate::ds::nav::HeaderOut::default();
+        egui::Panel::top("fl-header")
+            .frame(egui::Frame::NONE)
+            .show_separator_line(false)
+            .resizable(false)
+            .exact_size(header_h)
+            .show(root, |area| {
+                let r = area.max_rect();
+                ui.header_rect = Some(r);
+                header_out = crate::ds::nav::Header {
+                    house: house_label,
+                    page: page_label.as_ref(),
+                    search_hint: search_hint.as_ref(),
+                    shortcut,
+                    ha_label: ha_label.as_ref(),
+                    ha_status: conn_col,
+                    notices: crate::alerts_ui::badge_count(app.replica.alerts(), &ui.alerts),
+                    initials: &initials,
+                    device: device_name,
+                    role: &role_line,
+                    version_mismatch: version_mismatch.as_deref(),
+                    traffic_lights: ui.window_chrome.traffic_lights,
+                }
+                .show(area, r);
+            });
+        ui.header_out = header_out;
+        // the command palette (P8.5.3): the header's search field opens it too
+        if header_out.search && !ui.palette.open {
+            ui.palette.open();
+        }
+        if ui.palette.open {
+            ui.search
+                .ensure(house_rev, house, &app.replica, &ui.i18n, admin);
+            if let Some(i) =
+                crate::ds::nav::palette::show(root.ctx(), &mut ui.palette, &ui.search, &ui.i18n)
+            {
+                ui.palette_pick = ui.search.item(i).map(|it| it.target.clone());
+            }
+        }
+        // the bell and its list (P8.5.2)
+        ui.alerts.prune(app.replica.alerts());
+        ui.bell_rect =
+            (header_out.bell_rect != egui::Rect::NOTHING).then_some(header_out.bell_rect);
+        if header_out.bell {
+            ui.alerts.open = !ui.alerts.open;
+        }
+        if ui.alerts.open
+            && let Some(anchor) = ui.bell_rect
+            && let Some(a) = crate::alerts_ui::show(
+                &mut ui.alerts,
+                root.ctx(),
+                anchor,
+                &app.replica,
+                &ui.i18n,
+                unix_ms,
+            )
+        {
+            ui.alert_action = Some(a);
+        }
+        if header_out.house && admin {
+            ui.house_popover_open = !ui.house_popover_open;
+            if ui.house_popover_open && app.hub_settings().is_none() {
+                ui.hub_settings_action =
+                    Some(crate::panels::hub_settings::HubSettingsAction::Refresh);
+            }
+        }
+        if header_out.ha {
+            ui.page_request = Some(Page::Settings(if admin {
+                crate::panels::settings::Tab::HomeAssistant
+            } else {
+                crate::panels::settings::Tab::Device
+            }));
+        }
+        // Theme popover anchored to the rail's Theme button (P8.3.1)
+        if let Some(theme_anchor) = ui.nav_rect(NavTarget::Theme) {
+            let t_title = ui.i18n.t("nav-theme");
+            let t_dark = ui.i18n.t("nav-theme-dark");
+            let t_light = ui.i18n.t("nav-theme-light");
+            let t_all = ui.i18n.t("nav-theme-all");
+            let avail = app.replica.theme().map_or(&[][..], |t| &t.available[..]);
+            let pout = crate::ds::nav::ThemePopover {
+                anchor: theme_anchor,
+                available: avail,
+                palettes: &ui.builtin_palettes,
+                active_name: ui.active_theme_name.as_deref(),
+                title: t_title.as_ref(),
+                dark_label: t_dark.as_ref(),
+                light_label: t_light.as_ref(),
+                all_themes_label: admin.then_some(t_all.as_ref()),
+            }
+            .show(
+                root.ctx(),
+                &mut ui.theme_popover_open,
+                &mut ui.theme_popover_rects,
+            );
+            if let Some(name) = pout.picked {
+                ui.theme_pick_request = Some(name);
+            }
+            if pout.open_hub_settings {
+                ui.page_request = Some(Page::Settings(crate::panels::settings::Tab::Hub));
+            }
+        }
+        // The connection dot's popover: the state and, for admins, "Pair a device" (P8.12.3)
+        if ui.conn_popover_open
+            && let Some(anchor) = ui.nav_rect(NavTarget::Connection)
+        {
+            let mut pair = false;
+            crate::ds::surfaces::Popover::new("rail-connection", anchor)
+                .width(220.0)
+                .show(root.ctx(), &mut ui.conn_popover_open, |area| {
+                    area.horizontal(|area| {
+                        let (r, _) =
+                            area.allocate_exact_size(egui::vec2(10.0, 16.0), egui::Sense::hover());
+                        crate::ds::surfaces::StatusDot::paint(
+                            area.painter(),
+                            r.center(),
+                            8.0,
+                            conn_col,
+                        );
+                        area.label(crate::ds::text::small(conn_tip.as_ref(), &tk).color(tk.text));
+                    });
+                    if admin {
+                        area.add_space(tk.space[2]);
+                        pair = crate::ds::widgets::Button::new(&ui.i18n.t("devices-pair"))
+                            .kind(crate::ds::widgets::ButtonKind::Secondary)
+                            .size(crate::ds::widgets::ButtonSize::S)
+                            .icon(crate::ds::icon::Icon::Smartphone)
+                            .show(area)
+                            .clicked();
+                    }
+                });
+            if pair {
+                ui.conn_popover_open = false;
+                ui.page_request = Some(Page::Settings(crate::panels::settings::Tab::Devices));
+            }
+        }
+        // House picker popover in the header breadcrumb (P7.6.3 / P8.3.1, admin only)
+        if ui.house_popover_open && admin {
+            let mut close_house = false;
+            crate::ds::surfaces::Popover::new("header-house-picker", header_out.house_rect)
+                .width(220.0)
+                .show(root.ctx(), &mut ui.house_popover_open, |area| {
+                    if let Some(hs) = app.hub_settings()
+                        && !hs.houses.is_empty()
+                    {
+                        for stem in &hs.houses {
+                            let active = hs.house.as_deref() == Some(stem.as_ref());
+                            let resp = area.add_sized(
+                                [area.available_width(), 32.0],
+                                egui::Button::selectable(active, stem.as_ref()),
+                            );
+                            if resp.clicked() {
+                                if !active {
+                                    ui.hub_settings_action = Some(
+                                        crate::panels::hub_settings::HubSettingsAction::SelectHouse(
+                                            stem.to_string(),
+                                        ),
+                                    );
+                                }
+                                close_house = true;
+                            }
+                        }
+                    } else {
+                        area.label(crate::ds::text::small(house_label, &tk));
+                    }
+                });
+            if close_house {
+                ui.house_popover_open = false;
+            }
+        }
+
+        // the stage: right of the rail, between the header and the phone tab bar
+        let mut stage = root.ctx().content_rect();
+        if let Some(r) = ui.rail_rect {
+            stage.min.x = stage.min.x.max(r.max.x);
+        }
+        if let Some(r) = ui.header_rect {
+            stage.min.y = stage.min.y.max(r.max.y);
+        }
+        if let Some(r) = ui.tab_bar_rect {
+            stage.max.y = stage.max.y.min(r.min.y);
+        }
+        if let Some(tab) =
+            crate::hud::connection_banner_in(root.ctx(), stage, &ui.i18n, connection, admin)
+        {
+            ui.page_request = Some(Page::Settings(tab));
+        }
         host.host_ui(root.ctx(), &ui.i18n);
         // panels first: the free rect (pointer routing, chrome) must exclude them, or a
         // drag on a panel's slider orbits the camera (P5.F.4)
         // a station has no single entity: its own panel (P4.3.1)
-        let station = ui.panel.as_ref().and_then(|p| {
-            house
-                .floors
-                .iter()
-                .flat_map(|f| &f.objects)
-                .find(|o| o.id == p.object)
-                .and_then(|o| o.station.as_ref())
-        });
-        if let Some(b) = station {
-            let profiles = crate::profiles::ProfileRegistry::builtin();
-            if crate::overlay::station::station_panel(
-                root.ctx(),
-                &ui.i18n,
-                &app.replica,
-                b,
-                &profiles,
-            ) {
-                ui.panel = None;
-            }
-        } else if let Some(panel) = &mut ui.panel {
-            let size = root.max_rect().size();
-            let remote = house
-                .floors
-                .iter()
-                .flat_map(|f| &f.objects)
-                .find(|o| o.id == panel.object)
-                .and_then(|o| o.remote.as_ref())
-                .map(floorlight_house::Entity::to_ref);
-            let target = app
-                .panel_target(&panel.object)
-                .map(|(id, state, kind)| PanelTarget {
-                    id,
-                    state,
-                    kind,
-                    artwork: (kind.id() == "media")
-                        .then(|| artwork.lookup(&app.replica, id))
-                        .flatten(),
-                    replica: Some(&app.replica),
-                    object_remote: remote.as_ref(),
-                });
-            panel.missing = target
-                .is_none()
-                .then(|| {
-                    house
-                        .floors
+        ui.panel_rect = None;
+        ui.panel_next_rect = None;
+        if ui.page == Page::Scene3d {
+            let station = ui.panel.as_ref().and_then(|p| {
+                house.floors.iter().enumerate().find_map(|(fi, f)| {
+                    f.objects
                         .iter()
-                        .flat_map(|f| &f.objects)
-                        .find(|o| o.id == panel.object)
-                        .and_then(|o| o.entity.as_ref())
-                        .map(|e| e.0.to_string())
+                        .find(|o| o.id == p.object)
+                        .and_then(|o| o.station.as_ref().map(|b| (fi, o, b)))
                 })
-                .flatten();
-            panel_out = Some(panel.show(
-                root,
-                PanelLayout::for_size(size.x, size.y),
-                target,
-                &ui.i18n,
-                now_ms,
-                connection == ConnectionState::Connected,
-            ));
+            });
+            if let (Some((fi, o, b)), Some(panel)) = (station, ui.panel.as_mut()) {
+                // the station in the panel frame (P8.4.4): KPI tiles and the profile
+                let profiles = crate::profiles::ProfileRegistry::builtin();
+                let size = root.max_rect().size();
+                let mut info = crate::panel::PanelInfo {
+                    icon: Some(crate::ds::icon::Icon::Activity),
+                    sub: floorlight_house::rooms::room_at(
+                        &house.floors[fi],
+                        glam::Vec2::new(o.pos.0, o.pos.1),
+                    )
+                    .map(|r| r.name.clone())
+                    .unwrap_or_default(),
+                    top: ui.scene_chrome.title_rect.map(|r| r.max.y + 20.0),
+                    ..Default::default()
+                };
+                if let Some(p) = profiles.resolve(b) {
+                    info.chips.push(p.id().to_owned());
+                }
+                let title = ui.i18n.t("station-panel-title").into_owned();
+                let (i18n, replica) = (&ui.i18n, &app.replica);
+                let out = panel.show_custom(
+                    root,
+                    PanelLayout::for_size(size.x, size.y),
+                    &title,
+                    &info,
+                    i18n,
+                    &mut |ui| {
+                        crate::overlay::station::station_body(ui, i18n, replica, b, &profiles)
+                    },
+                );
+                ui.panel_rect = Some(out.rect);
+                if out.close {
+                    ui.panel = None;
+                }
+            } else if let Some(panel) = &mut ui.panel {
+                let size = root.max_rect().size();
+                let remote = house
+                    .floors
+                    .iter()
+                    .flat_map(|f| &f.objects)
+                    .find(|o| o.id == panel.object)
+                    .and_then(|o| o.remote.as_ref())
+                    .map(floorlight_house::Entity::to_ref);
+                let target = app
+                    .panel_target(&panel.object)
+                    .map(|(id, state, kind)| PanelTarget {
+                        id,
+                        state,
+                        kind,
+                        artwork: (kind.id() == "media")
+                            .then(|| artwork.lookup(&app.replica, id))
+                            .flatten(),
+                        replica: Some(&app.replica),
+                        object_remote: remote.as_ref(),
+                    });
+                panel.missing = target
+                    .is_none()
+                    .then(|| {
+                        house
+                            .floors
+                            .iter()
+                            .flat_map(|f| &f.objects)
+                            .find(|o| o.id == panel.object)
+                            .and_then(|o| o.entity.as_ref())
+                            .map(|e| e.0.to_string())
+                    })
+                    .flatten();
+                let mut info = panel_info(app, house, &panel.object, &ui.i18n, unix_ms);
+                info.top = ui.scene_chrome.title_rect.map(|r| r.max.y + 20.0);
+                let out = panel.show(
+                    root,
+                    PanelLayout::for_size(size.x, size.y),
+                    target,
+                    &info,
+                    &ui.i18n,
+                    now_ms,
+                    // a viewer sees the controls disabled (review M6)
+                    connection == ConnectionState::Connected && app.can_command(),
+                );
+                ui.panel_rect = Some(out.rect);
+                ui.panel_next_rect = out.next_rect;
+                panel_out = Some(out);
+            }
+        }
+        // the model centres in the stage beside the docked panel (design §5.2)
+        let screen = root.ctx().content_rect();
+        let stage_mapping = if ui.page == Page::Scene3d {
+            // short screens: between the title block and the bottom pills (preview 6)
+            let short = (!crate::scene_chrome::shows_display_title(screen.size())).then(|| {
+                let top = ui
+                    .scene_chrome
+                    .title_rect
+                    .map_or(screen.min.y + 120.0, |r| r.max.y + 8.0);
+                let left = ui.rail_rect.map_or(screen.min.x, |r| r.max.x);
+                egui::Rect::from_min_max(
+                    egui::pos2(left, top),
+                    egui::pos2(screen.max.x, screen.max.y - 72.0),
+                )
+            });
+            stage_map(screen, ui.panel_rect, short)
+        } else {
+            [0.0, 0.0, 1.0]
+        };
+        ui.stage = stage_mapping;
+        if stage_mapping
+            .iter()
+            .zip(app.camera.stage_target())
+            .any(|(a, b)| (a - b).abs() > 1e-4)
+        {
+            root.ctx().request_repaint();
+        }
+        // the floating info card, left of the tool column (P8.4.4)
+        ui.info_card_rect = None;
+        if ui.page == Page::Scene3d
+            && let Some(target) = ui.info_card.clone()
+        {
+            match crate::info_card::card_model(&target, &app.replica, house, &ui.i18n, unix_ms) {
+                Some(card) => {
+                    let screen = root.ctx().content_rect();
+                    let top_right = ui
+                        .scene_chrome
+                        .tool_rect(crate::scene_chrome::SceneTool::ZoomIn)
+                        .map_or(egui::pos2(screen.max.x - 72.0, screen.min.y + 72.0), |r| {
+                            egui::pos2(r.min.x - 16.0, r.min.y)
+                        });
+                    let out = crate::info_card::show(root.ctx(), top_right, &card, &ui.i18n);
+                    ui.info_card_rect = out.rect;
+                    match out.action {
+                        Some(crate::info_card::CardAction::OpenDashboard(id)) => {
+                            *overlay_dashboard = Some(id);
+                            ui.info_card = None;
+                        }
+                        Some(crate::info_card::CardAction::OpenPanel(o)) => {
+                            *overlay_open = Some(o);
+                        }
+                        None => {}
+                    }
+                    if out.close {
+                        ui.info_card = None;
+                    }
+                }
+                None => ui.info_card = None,
+            }
         }
         // the on-screen keyboard is a panel too (P6.3.1)
         let want_osk = crate::osk::Osk::wanted(
@@ -2739,8 +3917,8 @@ fn build_ui(
             ui.osk.target().is_some(),
         );
         ui.osk.show(root, &ui.i18n, want_osk);
-        // the object list (P5.F.5); in the full editor its devices tab assigns to the
-        // selected object (P7.6.4)
+        // the object list sidebar (kept for editor P7.6.4 and legacy side-panel callers;
+        // full page lives on Page::List)
         let full_editor = editor
             .as_ref()
             .is_some_and(|e| e.scope == EditorScope::Full);
@@ -2749,8 +3927,8 @@ fn build_ui(
             .filter(|_| full_editor)
             .and_then(|e| e.selected_object(house))
             .map(|o| (o.id.as_str(), &o.kind));
-        if (editor.is_none() || full_editor)
-            && !ui.dashboard.is_open()
+        if matches!(ui.page, Page::Scene3d | Page::Editor)
+            && (editor.is_none() || full_editor)
             && let Some(a) = ui.objects.show(
                 root,
                 &ui.i18n,
@@ -2765,20 +3943,72 @@ fn build_ui(
         {
             ui.list_action = Some(a);
         }
-        ui.egui_free_rect = Some(root.available_rect_before_wrap());
-        ui.chrome.begin(root.available_rect_before_wrap());
+        // a bottom sheet covers the stage's lower part: the chrome stays above it (P8.4.1)
+        let mut free_now = root.available_rect_before_wrap();
+        if let Some(r) = ui.panel_rect
+            && r.max.y >= free_now.max.y - 0.5
+            && r.width() >= free_now.width() - 0.5
+        {
+            free_now.max.y = free_now.max.y.min(r.min.y).max(free_now.min.y);
+        }
+        ui.egui_free_rect = Some(free_now);
+        ui.chrome.begin(free_now);
+        let build_settings_view = || match (ui.process.role, app.replica.hub_link()) {
+            (crate::app::settings::ProcessRole::Client, Some(ConnectionState::Connected))
+            | (crate::app::settings::ProcessRole::Web, _) => {
+                crate::panels::settings::HubStatus::Reachable {
+                    version: app.replica.hub_version().map(Into::into),
+                }
+            }
+            (crate::app::settings::ProcessRole::Client, Some(s)) => {
+                crate::panels::settings::HubStatus::Unreachable(s)
+            }
+            (crate::app::settings::ProcessRole::Client, None) => {
+                crate::panels::settings::HubStatus::Unreachable(ConnectionState::Connecting)
+            }
+            _ => crate::panels::settings::HubStatus::NotAClient,
+        };
         if let Some(e) = editor.as_mut() {
             let vp = root.max_rect().size();
+            // the editor shell (P8.7.1): context bar, inspector, tool rail
             // the touch editor and its PIN are native only (plan, Task 3.3.1)
-            let clicks = editor_bar(root, &ui.i18n, e, ui.hub, !cfg!(target_arch = "wasm32"));
-            ui.egui_free_rect = Some(root.available_rect_before_wrap());
-            // the editor's buttons open the settings window on their tab (P6.1.1)
-            if clicks.settings {
-                ui.settings_request = Some(crate::panels::settings::Tab::Hub);
+            let clicks = crate::editor::chrome::context_bar(
+                root,
+                &mut ui.editor_chrome,
+                &ui.i18n,
+                e,
+                house,
+                !cfg!(target_arch = "wasm32"),
+            );
+            crate::editor::chrome::inspector(
+                root,
+                &mut ui.editor_chrome,
+                &ui.i18n,
+                e,
+                house,
+                app.replica.dashboards(),
+                bp,
+            );
+            let stage = root.available_rect_before_wrap();
+            ui.egui_free_rect = Some(stage);
+            crate::editor::chrome::tool_rail(root.ctx(), &mut ui.editor_chrome, &ui.i18n, e, stage);
+            crate::editor::chrome::keys_hint(root.ctx(), &ui.i18n, stage);
+            if e.needs_fit {
+                // free stage: right of the tool rail, left of the inspector
+                let free = egui::Rect::from_min_max(
+                    egui::pos2(stage.min.x + 80.0, stage.min.y + 16.0),
+                    egui::pos2(stage.max.x - 16.0, stage.max.y - 32.0),
+                );
+                e.fit_to_stage(house, free, Vec2::new(vp.x, vp.y));
             }
+            let plan_clip = stage;
             ui.import_request |= clicks.import;
-            if clicks.devices {
-                ui.settings_request = Some(crate::panels::settings::Tab::Devices);
+            if clicks.undo || clicks.redo {
+                ui.editor_undo = Some(clicks.redo);
+            }
+            ui.editor_save |= clicks.save;
+            if let Some(i) = clicks.floor {
+                ui.floor_request = Some(Some(i));
             }
             if clicks.dashboards {
                 ui.dashboard_setup_action = Some(ui.dashboard_setup.open(app.replica.dashboards()));
@@ -2789,26 +4019,29 @@ fn build_ui(
             if clicks.list {
                 ui.objects.open = !ui.objects.open;
             }
-            if let Some(w) = clicks.wall_view.clone() {
-                e.open_wall_view(house, w);
-            }
             if clicks.save_view {
                 ui.view_save = Some((String::new(), false));
             }
             if let Some((name, home)) = &mut ui.view_save {
                 let mut done = false;
                 let mut cancel = false;
-                egui::Window::new(ui.i18n.t("views-save"))
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                let title = ui.i18n.t("views-save");
+                crate::ds::surfaces::Dialog::new("view-save", &title)
+                    .width(300.0)
                     .show(root.ctx(), |w| {
-                        w.text_edit_singleline(name);
-                        w.checkbox(home, ui.i18n.t("views-home"));
+                        use crate::ds::widgets::{Button, ButtonKind, Checkbox, TextField};
+                        TextField::new(name).show(w);
+                        Checkbox::new(home, &ui.i18n.t("views-home")).show(w);
                         w.horizontal(|w| {
-                            done = w.button(ui.i18n.t("editor-ok")).clicked()
+                            done = Button::new(&ui.i18n.t("editor-ok"))
+                                .kind(ButtonKind::Primary)
+                                .show(w)
+                                .clicked()
                                 && !name.trim().is_empty();
-                            cancel = w.button(ui.i18n.t("editor-cancel")).clicked();
+                            cancel = Button::new(&ui.i18n.t("editor-cancel"))
+                                .kind(ButtonKind::Ghost)
+                                .show(w)
+                                .clicked();
                         });
                     });
                 if done {
@@ -2818,147 +4051,344 @@ fn build_ui(
                 }
             }
             e.show_room_prompt(root.ctx(), &ui.i18n);
-            e.show_room_form(root.ctx(), &ui.i18n, house);
             e.show_station_form(root.ctx(), &ui.i18n, app.entities());
-            e.show_opening_form(root.ctx(), &ui.i18n, house);
             e.show_floors(root.ctx(), &ui.i18n, house);
             e.show_wall_view(root.ctx(), &ui.i18n, house);
             e.show_triggers(root.ctx(), &ui.i18n, house, app.entities().map(|(_, l)| l));
-            e.show_library(root.ctx(), &ui.i18n);
-            e.show_object_form(root.ctx(), &ui.i18n, house, app.replica.dashboards());
             e.show_picker(root.ctx(), &ui.i18n, app.entities(), app.entities_refused());
-            if let Some(Some(i)) = floor_switcher(
-                root.ctx(),
-                &mut ui.chrome,
-                &ui.i18n,
-                house,
-                Some(e.floor),
-                false,
-            ) {
-                ui.floor_request = Some(Some(i));
-            }
             if e.view == EditorView::Plan {
-                e.draw_plan(root, house, Vec2::new(vp.x, vp.y), background);
+                e.draw_plan(root, house, Vec2::new(vp.x, vp.y), background, plan_clip);
+            }
+            // In the editor, settings opened from the editor bar stay a modal window
+            if ui.settings.open {
+                let hub_status = build_settings_view();
+                let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
+                let players = crate::media_bar::players(&app.replica);
+                let quick = crate::quick_bar::candidates(&app.replica);
+                let view = crate::panels::settings::SettingsView {
+                    players: &players,
+                    quick: &quick,
+                    info: &ui.process,
+                    kiosk: ui.kiosk,
+                    admin,
+                    hub: ui.hub,
+                    hub_settings: app.hub_settings(),
+                    hub_status,
+                    themes: app.replica.theme().map_or(&[][..], |t| &t.available[..]),
+                    devices: app.devices(),
+                    pair_code: app.pair_code(),
+                    theme_result: app.theme_imported(),
+                    backups: app.backups(),
+                    ha_login: app.ha_login(),
+                    ha_login_wrong_code: app.ha_login_wrong_code(),
+                    bundle_preview: app.bundle_preview(),
+                    bundle_result: app.bundle_result(),
+                    restore_error: app.restore_error(),
+                    house_error: app.house_error(),
+                    secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),
+                    views: &views,
+                    unix_ms,
+                    ha_connection: app.replica.connection(),
+                    ha_info: app.replica.ha_info().map(|h| (&*h.version, h.entity_count)),
+                    palettes: &ui.builtin_palettes,
+                };
+                if let Some(a) = ui.settings.show(root.ctx(), &ui.i18n, view) {
+                    ui.settings_action = Some(a);
+                }
             }
         } else {
-            ui.dashboard
-                .show_tab_bar_in(root.ctx(), &mut ui.chrome, &ui.i18n);
-            if ui.dashboard.is_open() {
-                ui.egui_free_rect = None;
-                let now_unix_s = (unix_ms > 0).then_some((unix_ms / 1_000) as i64);
-                ui.dashboard
-                    .show_page(root, &ui.i18n, &app.replica, now_unix_s);
-            } else {
-                if let Some(choice) = floor_switcher(
-                    root.ctx(),
-                    &mut ui.chrome,
-                    &ui.i18n,
-                    house,
-                    app.active_floor(),
-                    true,
-                ) {
-                    ui.floor_request = Some(choice);
+            match ui.page {
+                Page::Dashboard => {
+                    ui.egui_free_rect = None;
+                    let now_unix_s = (unix_ms > 0).then_some((unix_ms / 1_000) as i64);
+                    ui.dashboard
+                        .show_page(root, &ui.i18n, &app.replica, now_unix_s, admin);
+                    // "Thresholds" opens the dashboard setup (P8.6.2)
+                    if std::mem::take(&mut ui.dashboard.setup_request) {
+                        ui.settings_action =
+                            Some(crate::panels::settings::SettingsAction::Dashboards);
+                    }
                 }
-                let label = ui.i18n.t("settings-button");
-                let gear = ui
-                    .chrome
-                    .show(
-                        root.ctx(),
-                        crate::chrome::Slot::TopRight,
-                        "settings-button",
-                        |area| area.button(label.as_ref()).clicked(),
-                    )
-                    .inner;
-                if gear {
-                    ui.settings_request = Some(crate::panels::settings::Tab::Device);
-                }
-                wall_toggle(
-                    root.ctx(),
-                    &mut ui.chrome,
-                    &ui.i18n,
-                    &mut ui.wall_mode,
-                    &mut ui.exploded,
-                    prefs,
-                );
-                if let Some(v) = prefs.heatmap {
-                    crate::heat::legend(root.ctx(), &mut ui.chrome, &ui.i18n, v, heat_sources);
-                }
-                if !ui.objects.open {
-                    let label = ui.i18n.t("list-button");
-                    ui.chrome.show(
-                        root.ctx(),
-                        crate::chrome::Slot::TopLeft,
-                        "list-button",
-                        |area| {
-                            if area.button(label.as_ref()).clicked() {
-                                ui.objects.open = true;
-                            }
+                Page::List => {
+                    ui.egui_free_rect = None;
+                    if let Some(a) = ui.objects.show_page(
+                        root,
+                        &ui.i18n,
+                        house,
+                        &app.replica,
+                        crate::lists::DeviceSource {
+                            entities: app.entities().map(|(_, l)| l),
+                            refused: app.entities_refused(),
+                            assign_to: None,
                         },
-                    );
+                    ) {
+                        ui.list_action = Some(a);
+                    }
                 }
-                ui.view_choice = views_menu(root.ctx(), &mut ui.chrome, &ui.i18n, house);
-                if let Some(t) = trigger_bar(root.ctx(), &mut ui.chrome, app, house) {
-                    ui.trigger_request = Some(t);
+                Page::Settings(_) => {
+                    ui.egui_free_rect = None;
+                    let hub_status = build_settings_view();
+                    let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
+                    let players = crate::media_bar::players(&app.replica);
+                    let quick = crate::quick_bar::candidates(&app.replica);
+                    let view = crate::panels::settings::SettingsView {
+                        players: &players,
+                        quick: &quick,
+                        info: &ui.process,
+                        kiosk: ui.kiosk,
+                        admin,
+                        hub: ui.hub,
+                        hub_settings: app.hub_settings(),
+                        hub_status,
+                        themes: app.replica.theme().map_or(&[][..], |t| &t.available[..]),
+                        devices: app.devices(),
+                        pair_code: app.pair_code(),
+                        theme_result: app.theme_imported(),
+                        backups: app.backups(),
+                        ha_login: app.ha_login(),
+                        ha_login_wrong_code: app.ha_login_wrong_code(),
+                        bundle_preview: app.bundle_preview(),
+                        bundle_result: app.bundle_result(),
+                        restore_error: app.restore_error(),
+                        house_error: app.house_error(),
+                        secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),
+                        views: &views,
+                        unix_ms,
+                        ha_connection: app.replica.connection(),
+                        ha_info: app.replica.ha_info().map(|h| (&*h.version, h.entity_count)),
+                        palettes: &ui.builtin_palettes,
+                    };
+                    if let Some(a) = ui.settings.show_page(root, &ui.i18n, view) {
+                        ui.settings_action = Some(a);
+                    }
+                    ui.page = Page::Settings(ui.settings.tab);
                 }
-                if viewer_import_allowed(ui.touch_editor) {
-                    ui.chrome.show(
-                        root.ctx(),
-                        crate::chrome::Slot::TopLeft,
-                        "viewer-import",
-                        |area| {
-                            if area.button(ui.i18n.t("import-button")).clicked() {
-                                ui.import_request = true;
+                Page::Scene3d | Page::Editor => {
+                    // no house and no Home Assistant: the welcome card (P8.6.5); connected
+                    // admin with no house yet: draw or import (P8.R.4)
+                    if ui.page == Page::Scene3d
+                        && editor.is_none()
+                        && let Some(mode) = crate::first_run::first_run(house, &app.replica)
+                        && let Some(p) = crate::first_run::show(root.ctx(), stage, &ui.i18n, mode)
+                    {
+                        use crate::first_run::FirstRunPick;
+                        match p {
+                            FirstRunPick::Hub => {
+                                ui.page_request =
+                                    Some(Page::Settings(crate::panels::settings::Tab::Device));
                             }
+                            FirstRunPick::HomeAssistant => {
+                                ui.page_request = Some(Page::Settings(if admin {
+                                    crate::panels::settings::Tab::HomeAssistant
+                                } else {
+                                    crate::panels::settings::Tab::Device
+                                }));
+                            }
+                            FirstRunPick::Import => ui.import_request = true,
+                            FirstRunPick::Draw => ui.page_request = Some(Page::Editor),
+                        }
+                    }
+                    let free = ui.chrome.free();
+                    let chrome_out = crate::scene_chrome::show(
+                        root.ctx(),
+                        &mut ui.scene_chrome,
+                        crate::scene_chrome::SceneChromeCtx {
+                            free,
+                            stage,
+                            house,
+                            replica: &app.replica,
+                            i18n: &ui.i18n,
+                            active_floor: app.active_floor(),
+                            connection,
+                            sun: app.replica.sun(),
+                            allow_import: viewer_import_allowed(ui.touch_editor),
+                            alerts: {
+                                let (all, warn) =
+                                    crate::alerts_ui::counts(app.replica.alerts(), &ui.alerts);
+                                (
+                                    all,
+                                    warn,
+                                    crate::alerts_ui::worst_color(
+                                        app.replica.alerts(),
+                                        &ui.alerts,
+                                        &tk,
+                                    ),
+                                )
+                            },
+                            heat: prefs.heatmap.map(|value| crate::heat::MiniScale {
+                                value,
+                                rooms: heat_rooms,
+                                sources: heat_sources,
+                            }),
+                            kiosk: ui.kiosk,
                         },
+                        &mut ui.wall_mode,
+                        &mut ui.exploded,
+                        prefs,
                     );
-                }
-                if ui.touch_editor && ui.pin_entry.is_none() {
-                    ui.touch_request =
-                        super::touch_ui::edit_button(root.ctx(), &mut ui.chrome, &ui.i18n);
+                    if let Some(cam) = chrome_out.camera {
+                        ui.camera_action = Some(cam);
+                    }
+                    if let Some(choice) = chrome_out.floor {
+                        ui.floor_request = Some(choice);
+                    }
+                    ui.view_choice = chrome_out.view;
+                    if chrome_out.import {
+                        ui.import_request = true;
+                    }
+                    // the media pill at the bottom centre (P8.11.1, ADR 0047)
+                    if editor.is_none() {
+                        let art = ui
+                            .media_bar
+                            .shown
+                            .as_ref()
+                            .and_then(|id| artwork.lookup(&app.replica, id));
+                        overlay_cmds.extend(crate::media_bar::show(
+                            root.ctx(),
+                            &mut ui.media_bar,
+                            crate::media_bar::PillCtx {
+                                replica: &app.replica,
+                                house,
+                                i18n: &ui.i18n,
+                                free,
+                                artwork: art,
+                                now_s: unix_ms as f64 / 1000.0,
+                                now_ms,
+                                dimmed: ui.dim_alpha > 0.0,
+                                beside: crate::quick_bar::wanted_width(
+                                    root.ctx(),
+                                    &ui.quick_bar,
+                                    &app.replica,
+                                )
+                                .unwrap_or(0.0),
+                                commands: app.can_command(),
+                            },
+                        ));
+                        overlay_cmds.extend(crate::quick_bar::show(
+                            root.ctx(),
+                            &mut ui.quick_bar,
+                            crate::quick_bar::QuickCtx {
+                                replica: &app.replica,
+                                free,
+                                media: ui.media_bar.rect,
+                                now_ms,
+                                commands: app.can_command(),
+                            },
+                        ));
+                    } else {
+                        ui.media_bar.rect = None;
+                        ui.quick_bar.rect = None;
+                    }
+                    // the bottom bar is gone (P8.9.4): HUD, heat legend and the touch edit
+                    // button stack from the stage's bottom left
+                    ui.chrome.begin(free);
+                    // the hovered dot of the heatmap's mini scale outlines its room (D32)
+                    if let Some((f, r)) = ui.scene_chrome.heat_hover
+                        && let Some(lift) = app.floor_lift(f)
+                    {
+                        let vp = root.ctx().content_rect().size();
+                        crate::heat::paint_room_outline(
+                            root.ctx(),
+                            house,
+                            f,
+                            r,
+                            lift,
+                            app.camera.view_proj(Vec2::new(vp.x, vp.y)),
+                            &tk,
+                            free,
+                        );
+                    }
+                    if let Some(t) = trigger_bar(root.ctx(), &mut ui.chrome, app, house) {
+                        ui.trigger_request = Some(t);
+                    }
+                    if ui.touch_editor && ui.pin_entry.is_none() {
+                        ui.touch_request =
+                            super::touch_ui::edit_button(root.ctx(), &mut ui.chrome, &ui.i18n);
+                    }
                 }
             }
         }
-        {
-            let admin = app.replica.role() == Some(floorlight_protocol::Role::Admin);
-            let hub_status = match (ui.process.role, app.replica.hub_link()) {
-                (crate::app::settings::ProcessRole::Client, Some(ConnectionState::Connected))
-                | (crate::app::settings::ProcessRole::Web, _) => {
-                    crate::panels::settings::HubStatus::Reachable {
-                        version: app.replica.hub_version().map(Into::into),
-                    }
-                }
-                (crate::app::settings::ProcessRole::Client, Some(s)) => {
-                    crate::panels::settings::HubStatus::Unreachable(s)
-                }
-                (crate::app::settings::ProcessRole::Client, None) => {
-                    crate::panels::settings::HubStatus::Unreachable(ConnectionState::Connecting)
-                }
-                _ => crate::panels::settings::HubStatus::NotAClient,
-            };
-            let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
-            let view = crate::panels::settings::SettingsView {
-                info: &ui.process,
-                admin,
-                hub: ui.hub,
-                hub_settings: app.hub_settings(),
-                hub_status,
-                themes: app.replica.theme().map_or(&[][..], |t| &t.available[..]),
-                devices: app.devices(),
-                pair_code: app.pair_code(),
-                theme_result: app.theme_imported(),
-                backups: app.backups(),
-                ha_login: app.ha_login(),
-                ha_login_wrong_code: app.ha_login_wrong_code(),
-                bundle_preview: app.bundle_preview(),
-                bundle_result: app.bundle_result(),
-                restore_error: app.restore_error(),
-                house_error: app.house_error(),
-                secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),
-                views: &views,
-                unix_ms,
-            };
-            if let Some(a) = ui.settings.show(root.ctx(), &ui.i18n, view) {
-                ui.settings_action = Some(a);
+        // Unsaved settings prompt when navigating away from the settings (P8.6.3)
+        if let Some(target) = ui.leave_settings_prompt {
+            let mut close = false;
+            let title = ui.i18n.t("settings-leave-title");
+            let body = ui.i18n.t("settings-leave-body");
+            let leave = ui.i18n.t("settings-leave");
+            let stay = ui.i18n.t("settings-stay");
+            let screen = root.ctx().content_rect();
+            let w = 420.0_f32.min(screen.width() - 32.0);
+            crate::ds::surfaces::GlassPanel::new("settings-leave-prompt")
+                .rect(egui::Rect::from_center_size(
+                    screen.center(),
+                    egui::vec2(w, 170.0),
+                ))
+                .show(root.ctx(), |p| {
+                    p.label(crate::ds::text::title(title.as_ref(), &tk));
+                    p.label(crate::ds::text::small(body.as_ref(), &tk).color(tk.dim));
+                    p.add_space(tk.space[3]);
+                    p.horizontal(|p| {
+                        if crate::ds::widgets::Button::new(leave.as_ref())
+                            .kind(crate::ds::widgets::ButtonKind::Danger)
+                            .show(p)
+                            .clicked()
+                        {
+                            ui.settings.discard();
+                            ui.page_request = Some(target);
+                            close = true;
+                        }
+                        if crate::ds::widgets::Button::new(stay.as_ref())
+                            .kind(crate::ds::widgets::ButtonKind::Ghost)
+                            .show(p)
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                });
+            if close {
+                ui.leave_settings_prompt = None;
+            }
+        }
+        // Unsaved editor changes prompt when navigating away from Page::Editor (P8.3.1, D9)
+        if let Some(target) = ui.leave_editor_prompt {
+            let mut cancel = false;
+            let title = ui.i18n.t("editor-leave-title");
+            let body = ui.i18n.t("editor-leave-body");
+            let save_lbl = ui.i18n.t("editor-leave-save");
+            let discard_lbl = ui.i18n.t("editor-leave-discard");
+            let cancel_lbl = ui.i18n.t("editor-cancel");
+            crate::ds::surfaces::Dialog::new("editor-leave-prompt", &title)
+                .width(360.0)
+                .show(root.ctx(), |w| {
+                    w.label(crate::ds::text::body(body.as_ref(), &tk));
+                    w.add_space(tk.space[2]);
+                    w.horizontal(|w| {
+                        if crate::ds::widgets::Button::new(save_lbl.as_ref())
+                            .kind(crate::ds::widgets::ButtonKind::Primary)
+                            .show(w)
+                            .clicked()
+                        {
+                            ui.leave_editor_action = Some(LeaveEditorAction::SaveAndLeave(target));
+                        }
+                        if crate::ds::widgets::Button::new(discard_lbl.as_ref())
+                            .kind(crate::ds::widgets::ButtonKind::Danger)
+                            .show(w)
+                            .clicked()
+                        {
+                            ui.leave_editor_action =
+                                Some(LeaveEditorAction::DiscardAndLeave(target));
+                        }
+                        if crate::ds::widgets::Button::new(cancel_lbl.as_ref())
+                            .kind(crate::ds::widgets::ButtonKind::Ghost)
+                            .show(w)
+                            .clicked()
+                        {
+                            cancel = true;
+                        }
+                    });
+                });
+            if cancel {
+                ui.leave_editor_prompt = None;
             }
         }
         // from the editor bar or the settings' hub tab
@@ -3131,6 +4561,19 @@ fn draw_egui(
         &primitives,
         &screen,
     );
+    // blur the scene only under this frame's glass, before egui samples it (preview 5)
+    crate::ds::surfaces::glass_rects(ctx, &mut g.glass);
+    g.blur_regions.clear();
+    let px = screen.pixels_per_point;
+    for r in &g.glass {
+        g.blur_regions
+            .push([r.min.x * px, r.min.y * px, r.max.x * px, r.max.y * px]);
+    }
+    // the blur radius is in points: as soft on a Retina screen as at 1× (preview 5)
+    g.renderer.set_backdrop_scale(&g.gpu, px);
+    g.renderer.blur_backdrop(&mut encoder, &g.blur_regions);
+    // blit the cached 3D scene onto the surface before egui paints over it (P8.2.1)
+    g.renderer.present(&mut encoder, view);
     {
         let mut pass = encoder
             .begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -3204,6 +4647,143 @@ fn sensor_kinds(
         .collect()
 }
 
+/// The detail panel's frame content for `object` (P8.4.1): kind icon and position, sub
+/// line, chips, the room's sensors and "changed … ago".
+fn panel_info(
+    app: &AppState,
+    house: &floorlight_house::House,
+    object: &floorlight_house::ObjectId,
+    i18n: &I18n,
+    unix_ms: u64,
+) -> crate::panel::PanelInfo {
+    use crate::ds::icon::Icon;
+    use crate::overlay::format::{ValueKind, format_value};
+    let mut info = crate::panel::PanelInfo::default();
+    let Some((id, st, kind)) = app.panel_target(object) else {
+        return info;
+    };
+    info.icon = Some(match kind.id() {
+        "light" => Icon::Lightbulb,
+        "switch" | "onoff" => Icon::Power,
+        "contact" => Icon::DoorOpen,
+        "cover" => Icon::Blinds,
+        "climate" => Icon::Thermometer,
+        "fan" => Icon::Fan,
+        "lock" => Icon::Lock,
+        "media" => Icon::Tv,
+        "trigger" => Icon::Play,
+        _ => Icon::Activity,
+    });
+    if let Some((n, total)) = app.kind_position(house, object) {
+        let key = format!("panel-kind-{}", kind.id());
+        let mut args = crate::FluentArgs::new();
+        args.set("kind", i18n.t(&key).into_owned());
+        args.set("pos", n as i64);
+        args.set("total", total as i64);
+        info.position = Some(i18n.t_args("panel-position", Some(&args)).into_owned());
+    }
+    // the room the object stands in
+    let (floor, obj) = house
+        .floors
+        .iter()
+        .enumerate()
+        .find_map(|(fi, f)| f.objects.iter().find(|o| &o.id == object).map(|o| (fi, o)))
+        .unzip();
+    let room = floor.zip(obj).and_then(|(fi, o)| {
+        let f = &house.floors[fi];
+        floorlight_house::rooms::room_at(f, glam::Vec2::new(o.pos.0, o.pos.1)).and_then(|r| {
+            f.rooms
+                .iter()
+                .position(|x| x.id == r.id)
+                .map(|ri| (fi, ri, r))
+        })
+    });
+    // sub line: room · state (· brightness)
+    let mut sub: Vec<String> = Vec::new();
+    if let Some((_, _, r)) = room {
+        sub.push(r.name.clone());
+    }
+    let state_key = format!("panel-state-{}", st.state);
+    let state_word = i18n.t(&state_key);
+    sub.push(if state_word.starts_with("panel-state-") {
+        st.state.to_string()
+    } else {
+        state_word.into_owned()
+    });
+    if let Some(floorlight_protocol::AttrValue::Num(b)) =
+        floorlight_protocol::attr(&st.attributes, "brightness")
+        && &*st.state == "on"
+    {
+        sub.push(format!("{:.0} %", b / 2.55));
+    }
+    info.sub = sub.join(" · ");
+    // chips: the entity id, then light capabilities
+    info.chips.push(id.id.as_str().to_owned());
+    if kind.id() == "light" {
+        let c = crate::devices::light_controls(st);
+        if c.brightness {
+            info.chips.push(i18n.t("panel-cap-dimmable").into_owned());
+        }
+        if c.color_temp.is_some() {
+            info.chips.push(i18n.t("panel-cap-color-temp").into_owned());
+        }
+        if c.wheel {
+            info.chips.push(i18n.t("panel-cap-color").into_owned());
+        }
+    }
+    // the room's bound sensors (the effective room climate, P5.F.3)
+    if let Some((fi, ri, r)) = room {
+        let climate = crate::climate::effective_climate(house, &app.replica);
+        if let Some(c) = climate.iter().find(|c| c.floor == fi && c.room == ri) {
+            let mut rows = Vec::new();
+            let fixed = [
+                (&c.temperature, ValueKind::Temperature, "heat-temperature"),
+                (&c.humidity, ValueKind::Humidity, "heat-humidity"),
+                (&c.co2, ValueKind::Co2, "heat-co2"),
+            ];
+            let extra = c.values.iter().map(|e| (e, ValueKind::Generic));
+            let all = fixed
+                .iter()
+                .filter_map(|(e, k, key)| e.as_ref().map(|e| (e, *k, Some(*key))))
+                .chain(extra.map(|(e, k)| (e, k, None)));
+            for (e, k, key) in all {
+                let Some(s) = app.replica.view(e) else {
+                    continue;
+                };
+                let mut value = String::new();
+                format_value(&mut value, s, k, i18n.lang());
+                let name = crate::panel::display_name(e, s).to_owned();
+                let label = key.map_or_else(|| name.clone(), |k| i18n.t(k).into_owned());
+                let history = app.replica.history();
+                let spark = history
+                    .series(e)
+                    .map(|sid| {
+                        let (_, it) = history.buckets(sid);
+                        let v: Vec<f32> = it.map(|b| b.avg).filter(|v| v.is_finite()).collect();
+                        let from = v.len().saturating_sub(60);
+                        v[from..].to_vec()
+                    })
+                    .unwrap_or_default();
+                rows.push(crate::panel::RoomRow {
+                    label,
+                    sub: name,
+                    value,
+                    spark,
+                });
+            }
+            let mut args = crate::FluentArgs::new();
+            args.set("room", r.name.clone());
+            info.room = Some((i18n.t_args("panel-in-room", Some(&args)).into_owned(), rows));
+        }
+    }
+    info.changed = crate::panel::changed_ago(i18n, st.last_changed, unix_ms);
+    // the on/off card carries the tap hint for lights and switches (P8.4.2)
+    if kind.id() == "media" {
+        info.hint = Some(i18n.t("panel-hint-tap").into_owned());
+    }
+    info
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -3214,6 +4794,57 @@ mod tests {
     use super::*;
     use crate::PointerButton;
     use crate::app::state::{first_lamp_centre, house_bounds, project};
+
+    /// Design §5.2 "In the room": opening a panel asks for the 24 h history of the room's
+    /// sensors (their sparklines) next to the object's own sensor; a lamp in a room
+    /// without sensors asks for nothing.
+    #[test]
+    fn panel_history_covers_the_rooms_sensors() {
+        let mut house =
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let replica = floorlight_core::Replica::new();
+        let lamp: floorlight_house::ObjectId = house.floors[0].objects[0].id.clone();
+        assert!(panel_history_entities(&house, &replica, &lamp).is_empty());
+        house.floors[0].rooms[0].climate = Some(floorlight_house::model::RoomClimate {
+            temperature: Some(floorlight_house::Entity("sensor.living_t".into())),
+            humidity: Some(floorlight_house::Entity("sensor.living_h".into())),
+            ..Default::default()
+        });
+        let got: Vec<String> = panel_history_entities(&house, &replica, &lamp)
+            .iter()
+            .map(|e| e.id.as_str().to_owned())
+            .collect();
+        assert_eq!(got, ["sensor.living_t", "sensor.living_h"]);
+    }
+
+    /// Design §5.2: a docked side panel shifts the stage so the model centres right of it;
+    /// a bottom sheet or no panel keeps it centred.
+    #[test]
+    fn stage_shift_centres_the_model_beside_a_docked_panel() {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 900.0));
+        assert_eq!(stage_map(screen, None, None), [0.0, 0.0, 1.0]);
+        let side = egui::Rect::from_min_max(egui::pos2(84.0, 196.0), egui::pos2(414.0, 880.0));
+        let [x, y, k] = stage_map(screen, Some(side), None);
+        assert!((x - 414.0 / 1440.0).abs() < 1e-6 && y == 0.0 && k == 1.0);
+        let sheet = egui::Rect::from_min_max(egui::pos2(0.0, 500.0), egui::pos2(1440.0, 900.0));
+        assert_eq!(stage_map(screen, Some(sheet), None), [0.0, 0.0, 1.0]);
+
+        // preview 6: a kiosk at 800×480 fits the model between the title and the pills
+        let kiosk = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 480.0));
+        let stage = egui::Rect::from_min_max(egui::pos2(56.0, 140.0), egui::pos2(800.0, 420.0));
+        let [x, y, k] = stage_map(kiosk, None, Some(stage));
+        assert!((k - 280.0 / 480.0).abs() < 1e-5, "{k}");
+        assert!((x - (428.0 / 800.0 * 2.0 - 1.0)).abs() < 1e-5, "{x}");
+        assert!((y - (1.0 - 280.0 / 480.0 * 2.0)).abs() < 1e-5, "{y}");
+
+        // review M11: a short desktop window with a docked panel uses the stage right of it
+        let short = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 580.0));
+        let stage = egui::Rect::from_min_max(egui::pos2(64.0, 140.0), egui::pos2(1440.0, 508.0));
+        let panel = egui::Rect::from_min_max(egui::pos2(84.0, 150.0), egui::pos2(414.0, 560.0));
+        let [x, _, _] = stage_map(short, Some(panel), Some(stage));
+        assert!((x - (927.0 / 1440.0 * 2.0 - 1.0)).abs() < 1e-5, "{x}");
+    }
 
     struct NoWake;
     impl Waker for NoWake {
@@ -3466,5 +5097,142 @@ mod tests {
             !viewer_import_allowed(true),
             "touch editor: only through the PIN"
         );
+    }
+
+    fn minimal_shell() -> (floorlight_core::ServerEnd, Shell, FakeHost) {
+        let (server, client) = in_proc_pair(Arc::new(NoWake), Arc::new(NoWake), 16);
+        let house =
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let geometry = floorlight_house::build_geometry(&house).unwrap();
+        let state = AppState::new(floorlight_render::OrbitCamera::framing(
+            house_bounds(&house).unwrap(),
+        ));
+        let mut shell = Shell::new(
+            state,
+            client,
+            Scene {
+                house,
+                geometry,
+                rev: 1,
+            },
+            UiState::new(I18n::new("en")),
+        );
+        let mut host = FakeHost::default();
+        shell.set_window((1280, 720), 1.0);
+        // Settle the initial frame and any initial wall cutaway animation.
+        for i in 0..30 {
+            shell.ui_pass_for_test(i * 33, &mut host);
+        }
+        (server, shell, host)
+    }
+
+    /// P8.2.1: moving the pointer over the UI without dragging does not re-render the 3D scene.
+    #[test]
+    fn hover_does_not_render_scene() {
+        let (_server, mut shell, mut host) = minimal_shell();
+        let before = shell.scene_renders();
+        assert!(before >= 1);
+        shell.cursor_moved(Vec2::new(1240.0, 120.0), 2_000, &mut host);
+        shell.ui_pass_for_test(2_016, &mut host);
+        assert!(
+            !shell.last_frame_rendered_scene(),
+            "hover must reuse the scene cache"
+        );
+        assert_eq!(shell.scene_renders(), before);
+    }
+
+    /// P8.2.1: opening the detail panel when the stage is static does not re-render the scene.
+    #[test]
+    fn panel_open_does_not_render_scene_when_stage_static() {
+        let (_server, mut shell, mut host) = minimal_shell();
+        let lamp_id = shell.scene.house.floors[0].objects[0].id.clone();
+        let before = shell.scene_renders();
+        shell.ui.panel = Some(crate::DetailPanel::new(lamp_id));
+        shell.ui_pass_for_test(2_000, &mut host);
+        assert!(
+            !shell.last_frame_rendered_scene(),
+            "panel open must reuse the scene cache"
+        );
+        assert_eq!(shell.scene_renders(), before);
+    }
+
+    /// Circles with an accent stroke of the selected lamp's ring width.
+    fn accent_rings(ctx: &egui::Context, out: &egui::FullOutput) -> usize {
+        fn walk(s: &egui::Shape, accent: egui::Color32, n: &mut usize) {
+            match s {
+                egui::Shape::Circle(c)
+                    if c.stroke.color == accent
+                        && (c.stroke.width - crate::overlay::lamps::SELECTED_RING_PX).abs()
+                            < 0.01 =>
+                {
+                    *n += 1
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, accent, n)),
+                _ => {}
+            }
+        }
+        let accent = crate::ds::tokens(ctx).accent;
+        let mut n = 0;
+        for c in &out.shapes {
+            walk(&c.shape, accent, &mut n);
+        }
+        n
+    }
+
+    /// Preview 5: lamp markers, callout leaders and anchor dots lie under every callout
+    /// pill (they were painted on top and covered callout text).
+    #[test]
+    fn markers_and_anchors_lie_under_the_callouts() {
+        let (_server, mut shell, mut host) = minimal_shell();
+        for i in 0..3 {
+            shell.ui_pass_for_test(2_000 + i * 16, &mut host);
+        }
+        let order: Vec<egui::LayerId> = shell.egui_ctx().memory(|m| m.layer_ids().collect());
+        let under = egui::LayerId::new(egui::Order::Background, crate::overlay::underlay_id());
+        let at = order
+            .iter()
+            .position(|l| *l == under)
+            .expect("the underlay is an area");
+        let callouts: Vec<usize> = shell
+            .overlays
+            .shown()
+            .iter()
+            .map(|p| {
+                let id = egui::LayerId::new(egui::Order::Background, crate::overlay::area_id(p.id));
+                order
+                    .iter()
+                    .position(|l| *l == id)
+                    .expect("shown overlay has an area")
+            })
+            .collect();
+        assert!(!callouts.is_empty(), "the minimal house shows overlays");
+        assert!(callouts.iter().all(|c| *c > at), "{at} vs {callouts:?}");
+    }
+
+    /// P8.2.4: lamps are marked with a dot; the selected one gets the accent ring.
+    #[test]
+    fn selected_lamp_has_accent_ring() {
+        let (_server, mut shell, mut host) = minimal_shell();
+        let out = shell.ui_pass_for_test(2_000, &mut host);
+        assert_eq!(accent_rings(shell.egui_ctx(), &out), 0, "nothing selected");
+        let lamp_id = shell.scene.house.floors[0].objects[0].id.clone();
+        shell.ui.panel = Some(crate::DetailPanel::new(lamp_id));
+        let out = shell.ui_pass_for_test(2_033, &mut host);
+        assert_eq!(accent_rings(shell.egui_ctx(), &out), 1, "the lamp's ring");
+    }
+
+    /// P8.2.1: orbiting the camera triggers a fresh 3D scene render.
+    #[test]
+    fn camera_move_renders_scene() {
+        let (_server, mut shell, mut host) = minimal_shell();
+        let before = shell.scene_renders();
+        shell.state.camera.orbit(40.0, 0.0);
+        shell.ui_pass_for_test(2_000, &mut host);
+        assert!(
+            shell.last_frame_rendered_scene(),
+            "camera move must render the scene"
+        );
+        assert_eq!(shell.scene_renders(), before + 1);
     }
 }

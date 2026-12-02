@@ -82,10 +82,53 @@ impl EntityPicker {
                 Some((rank, i))
             })
             .collect();
-        ranked.sort_by_key(|&(rank, i)| (rank, i));
+        // a voice assistant's twin of a speaker goes after the real players (P8.G.4)
+        ranked.sort_by_key(|&(rank, i)| (rank, is_voice_twin(&items[i]), i));
         ranked.truncate(MAX_RESULTS);
         ranked.into_iter().map(|(_, i)| i).collect()
     }
+}
+
+/// Integrations whose `media_player` is a voice assistant inside a speaker (Alexa in a
+/// Sonos), not the speaker's player: it cannot resume, seek or set the sound (P8.G.4).
+const VOICE_TWINS: [&str; 3] = ["alexa_devices", "alexamedia", "google_assistant_sdk"];
+
+fn is_voice_twin(e: &EntityInfo) -> bool {
+    e.id.domain() == "media_player"
+        && e.platform
+            .as_deref()
+            .is_some_and(|p| VOICE_TWINS.contains(&p))
+}
+
+/// An integration's domain as a name: `alexa_devices` → `Alexa Devices`.
+pub fn integration_label(platform: &str) -> String {
+    platform
+        .split('_')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect::<String>())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The picker row's second line: the entity id, the device and the integration.
+pub fn row_subtitle(e: &EntityInfo) -> String {
+    let mut s = e.id.id.as_str().to_owned();
+    for part in [
+        e.device.as_deref().map(str::to_owned),
+        e.platform.as_deref().map(integration_label),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        s.push_str(" · ");
+        s.push_str(&part);
+    }
+    s
 }
 
 /// An open picker.
@@ -128,42 +171,61 @@ impl super::Editor {
         };
         let mut open = true;
         let mut chosen: Option<Option<Entity>> = None;
-        egui::Window::new(i18n.t("picker-title"))
+        let title = i18n.t("picker-title");
+        crate::ds::surfaces::Dialog::new("entity-picker", &title)
+            .width(460.0)
             .open(&mut open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .resizable(false)
-            .collapsible(false)
             .show(ctx, |ui| {
-                ui.add(egui::TextEdit::singleline(&mut p.query).hint_text(i18n.t("picker-search")))
+                let t = crate::ds::tokens(ui.ctx());
+                let search = i18n.t("picker-search");
+                crate::ds::widgets::TextField::new(&mut p.query)
+                    .id(egui::Id::unique("picker-query"))
+                    .placeholder(&search)
+                    .show(ui)
                     .request_focus();
                 match list {
                     // a viewer or controller never gets the list: say so (P5.F.5)
                     None if refused => {
-                        ui.label(i18n.t("list-admin-only"));
+                        ui.label(crate::ds::text::small(i18n.t("list-admin-only"), &t));
                     }
                     None => {
-                        ui.label(i18n.t("picker-loading"));
+                        ui.label(crate::ds::text::small(i18n.t("picker-loading"), &t));
                     }
                     Some((source, items)) => {
                         if source == floorlight_protocol::ListSource::States {
-                            ui.weak(i18n.t("picker-fallback"));
+                            ui.label(crate::ds::text::small(i18n.t("picker-fallback"), &t));
                         }
                         let accepted = accepts(&p.target);
                         egui::ScrollArea::vertical()
                             .max_height(320.0)
                             .show(ui, |ui| {
-                                if ui.selectable_label(false, i18n.t("picker-none")).clicked() {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                let none = i18n.t("picker-none");
+                                if crate::ds::nav::palette::result_row(
+                                    ui,
+                                    Some(crate::ds::icon::Icon::X),
+                                    &none,
+                                    "",
+                                    false,
+                                    &t,
+                                )
+                                .clicked()
+                                {
                                     chosen = Some(None);
                                 }
                                 for i in EntityPicker::filter(items, &p.query, &*accepted) {
                                     let e = &items[i];
-                                    let label = match &e.device {
-                                        Some(d) => {
-                                            format!("{} — {} ({})", e.name, e.id.id.as_str(), d)
-                                        }
-                                        None => format!("{} — {}", e.name, e.id.id.as_str()),
-                                    };
-                                    if ui.selectable_label(false, label).clicked() {
+                                    let sub = row_subtitle(e);
+                                    if crate::ds::nav::palette::result_row(
+                                        ui,
+                                        Some(domain_icon(e.id.domain())),
+                                        &e.name,
+                                        &sub,
+                                        false,
+                                        &t,
+                                    )
+                                    .clicked()
+                                    {
                                         chosen = Some(Some(Entity::from_ref(&e.id)));
                                     }
                                 }
@@ -182,6 +244,23 @@ impl super::Editor {
         } else if !open {
             self.picker = None;
         }
+    }
+}
+
+/// The icon of an entity's domain in the picker.
+fn domain_icon(domain: &str) -> crate::ds::icon::Icon {
+    use crate::ds::icon::Icon;
+    match domain {
+        "light" => Icon::Lightbulb,
+        "switch" | "input_boolean" => Icon::Power,
+        "sensor" => Icon::Activity,
+        "binary_sensor" => Icon::CircleCheck,
+        "media_player" | "remote" => Icon::Tv,
+        "climate" => Icon::Thermometer,
+        "cover" => Icon::Blinds,
+        "fan" => Icon::Fan,
+        "weather" => Icon::Sun,
+        _ => Icon::Link,
     }
 }
 
@@ -209,4 +288,49 @@ pub fn station_entities(list: &[EntityInfo], device_id: &str) -> Vec<EntityRef> 
         .collect();
     of.sort_by(|a, b| a.name.cmp(&b.name));
     of.into_iter().map(|e| e.id.clone()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use floorlight_protocol::SourceId;
+
+    fn info(id: &str, name: &str, platform: Option<&str>) -> EntityInfo {
+        EntityInfo {
+            id: EntityRef::new(SourceId(0), id),
+            name: name.into(),
+            device: None,
+            device_id: None,
+            platform: platform.map(Into::into),
+            category: None,
+            hidden: false,
+        }
+    }
+
+    /// P8.G.4: the Alexa twin of a Sonos speaker ranks after the Sonos player for the
+    /// same query, and the integration is named in the row.
+    #[test]
+    fn voice_twin_ranks_after_the_player() {
+        let items = [
+            info(
+                "media_player.living_room_speaker_echo",
+                "Living room speaker (Echo)",
+                Some("alexa_devices"),
+            ),
+            info(
+                "media_player.living_room",
+                "Living room speaker",
+                Some("sonos"),
+            ),
+        ];
+        let all = |_: &str| true;
+        assert_eq!(EntityPicker::filter(&items, "living", &all), [1, 0]);
+        assert_eq!(EntityPicker::filter(&items, "", &all), [1, 0]);
+        assert_eq!(integration_label("alexa_devices"), "Alexa Devices");
+        assert_eq!(integration_label("sonos"), "Sonos");
+        assert_eq!(
+            row_subtitle(&items[0]),
+            "media_player.living_room_speaker_echo · Alexa Devices"
+        );
+    }
 }

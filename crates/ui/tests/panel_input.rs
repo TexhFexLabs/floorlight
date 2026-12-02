@@ -22,7 +22,7 @@ fn lamp() -> (
     (eref("light.demo"), s)
 }
 
-/// A shell with the lamp's detail panel open (side layout at 1920×1080).
+/// A shell with the lamp's detail panel open (docked left at 1920×1080, P8.4.1).
 fn open_panel() -> (
     floorlight_ui::app::shell::Shell,
     floorlight_core::ServerEnd,
@@ -40,8 +40,8 @@ fn pose(shell: &floorlight_ui::app::shell::Shell) -> (f32, f32, f32) {
     (p.yaw_deg, p.pitch_deg, p.distance)
 }
 
-/// Inside the side panel (420 px wide on the right at 1920).
-const ON_PANEL: egui::Pos2 = egui::pos2(1920.0 - 200.0, 200.0);
+/// Inside the docked panel (330 px wide, right of the rail, P8.4.1).
+const ON_PANEL: egui::Pos2 = egui::pos2(250.0, 600.0);
 
 #[test]
 fn drag_on_the_panel_does_not_orbit() {
@@ -79,7 +79,7 @@ fn drag_from_panel_into_scene_stays_with_egui() {
         &mut shell,
         &mut host,
         ON_PANEL,
-        egui::pos2(400.0, 500.0),
+        egui::pos2(900.0, 500.0),
         100,
     );
     assert_eq!(pose(&shell), before);
@@ -106,25 +106,33 @@ fn chrome_stays_clear_of_the_detail_panel() {
         host.prefs.heatmap = Some(floorlight_render::heat::HeatValue::Temperature);
         shell.ui.panel = Some(floorlight_ui::DetailPanel::new("lamp1".into()));
         settle(&mut shell, &mut host);
+        // the panel follows the title block (with the heat scale) one pass later
+        shell.ui_pass_for_test(48, &mut host);
         let free = shell.ui.egui_free_rect.expect("free rect");
         let screen = size.0 as f32 * size.1 as f32;
         assert!(
             free.area() < 0.9 * screen,
             "the panel is not in the free rect: {free:?}"
         );
-        for id in [
-            "views-menu",
-            "viewer-import",
-            "wall-toggle",
-            "view-menus",
-            "floor-switcher",
-            "heat-legend",
-        ] {
+        let panel = shell.ui.panel_rect.expect("panel rect");
+        for id in ["scene-tools", "scene-floor-stack"] {
             let r = area_rect(&shell, id).unwrap_or_else(|| panic!("{id}"));
             assert!(
                 free.contains_rect(r),
                 "{id} {r:?} outside the free rect {free:?} at {size:?}"
             );
         }
+        // the title block keeps the stage's top left, above the docked panel (P8.4.1)
+        let title = area_rect(&shell, "scene-title").expect("title");
+        assert!(
+            disjoint(title, panel),
+            "title {title:?} on the panel {panel:?}"
+        );
+        // the heatmap's mini scale is part of the title block (P8.9.5)
+        let scale = area_rect(&shell, "heat-scale").expect("heat mini scale");
+        assert!(
+            disjoint(scale, panel),
+            "mini scale {scale:?} on the panel {panel:?}"
+        );
     }
 }

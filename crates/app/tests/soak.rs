@@ -248,7 +248,7 @@ fn soak_10min_heap_growth_below_1mb() {
         let t0 = Instant::now();
         app.frame(now_ms, 16.0, &mut changes);
         renderer.update_instances(&gpu, &changes);
-        let scene = renderer.render(&gpu, &view, &app.camera.uniform(SIZE));
+        let scene = renderer.render(&gpu, &app.camera.uniform(SIZE));
 
         // egui: banner + HUD (+ dashboard page in dashboard soak), tessellated and drawn
         let raw = egui::RawInput {
@@ -263,7 +263,7 @@ fn soak_10min_heap_growth_below_1mb() {
             chrome.begin(ui.available_rect_before_wrap());
             if dashboard.is_open() {
                 dashboard.show_tab_bar(ui.ctx(), &i18n);
-                dashboard.show_page(ui, &i18n, &app.replica, Some(1_700_000_000));
+                dashboard.show_page(ui, &i18n, &app.replica, Some(1_700_000_000), false);
             }
             hud.show(
                 ui.ctx(),
@@ -287,6 +287,7 @@ fn soak_10min_heap_growth_below_1mb() {
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         let mut cmds =
             egui_renderer.update_buffers(&gpu.device, &gpu.queue, &mut enc, &prims, &screen);
+        renderer.present(&mut enc, &view);
         {
             let mut pass = enc
                 .begin_render_pass(&wgpu::RenderPassDescriptor {

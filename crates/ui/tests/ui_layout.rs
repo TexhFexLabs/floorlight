@@ -9,7 +9,8 @@ fn ui_pass_runs_without_gpu() {
     let (mut shell, _server, mut host) = shell_with(minimal_house(), (800, 480), vec![], "en");
     let out = shell.ui_pass_for_test(16, &mut host);
     assert!(!out.shapes.is_empty());
-    assert!(area_rect(&shell, "views-menu").is_some());
+    assert!(area_rect(&shell, "scene-tools").is_some());
+    assert!(area_rect(&shell, "scene-tools").is_some());
 }
 
 const SIZES: [(u32, u32); 2] = [(800, 480), (1920, 1080)];
@@ -32,16 +33,16 @@ fn hud_legend_and_floor_switcher_do_not_overlap() {
         );
         settle(&mut shell, &mut host);
         let hud = area_rect(&shell, "floorlight-debug-hud").expect("hud");
-        let legend = area_rect(&shell, "heat-legend").expect("legend");
-        let floors = area_rect(&shell, "floor-switcher").expect("floor switcher");
+        let legend = area_rect(&shell, "heat-scale").expect("heat mini scale");
+        let bar = area_rect(&shell, "scene-floor-stack").expect("floor stack");
         for (a, b, what) in [
             (hud, legend, "hud/legend"),
-            (hud, floors, "hud/floors"),
-            (legend, floors, "legend/floors"),
+            (hud, bar, "hud/stack"),
+            (legend, bar, "legend/stack"),
         ] {
             assert!(disjoint(a, b), "{what} overlap at {size:?}: {a:?} {b:?}");
         }
-        for r in [hud, legend, floors] {
+        for r in [hud, legend, bar] {
             assert!(inside(r, size), "{r:?} outside {size:?}");
         }
     }
@@ -50,22 +51,31 @@ fn hud_legend_and_floor_switcher_do_not_overlap() {
 #[test]
 fn top_left_menus_do_not_overlap() {
     for size in SIZES {
-        let (mut shell, _server, mut host) = shell_with(minimal_house(), size, vec![], "en");
+        let (mut shell, _server, mut host) = shell_with(two_floor_house(), size, vec![], "en");
         settle(&mut shell, &mut host);
-        let views = area_rect(&shell, "views-menu").expect("views menu");
-        let import = area_rect(&shell, "viewer-import").expect("import");
-        assert!(disjoint(views, import), "{views:?} {import:?}");
+        let title = area_rect(&shell, "scene-title").expect("scene title");
+        let tools = area_rect(&shell, "scene-tools").expect("scene tools");
+        let bar = area_rect(&shell, "scene-floor-stack").expect("floor stack");
+        assert!(disjoint(title, tools), "{title:?} {tools:?}");
+        assert!(disjoint(title, bar), "{title:?} {bar:?}");
+        assert!(inside(title, size), "{title:?} outside {size:?}");
     }
 }
 
 #[test]
 fn top_right_menus_do_not_overlap() {
     for size in SIZES {
-        let (mut shell, _server, mut host) = shell_with(minimal_house(), size, vec![], "en");
+        let (mut shell, _server, mut host) = shell_with(two_floor_house(), size, vec![], "en");
         settle(&mut shell, &mut host);
-        let a = area_rect(&shell, "wall-toggle").expect("wall toggle");
-        let b = area_rect(&shell, "view-menus").expect("view menus");
-        assert!(disjoint(a, b), "{a:?} {b:?}");
+        let tools = area_rect(&shell, "scene-tools").expect("scene tools");
+        let bar = area_rect(&shell, "scene-floor-stack").expect("floor stack");
+        assert!(disjoint(tools, bar), "{tools:?} {bar:?}");
+        assert!(inside(tools, size), "{tools:?} outside {size:?}");
+        if let Some(status) = shell.ui.scene_chrome.status_rect {
+            assert!(disjoint(tools, status), "{tools:?} {status:?}");
+            assert!(disjoint(bar, status), "{bar:?} {status:?}");
+            assert!(inside(status, size), "{status:?} outside {size:?}");
+        }
     }
 }
 

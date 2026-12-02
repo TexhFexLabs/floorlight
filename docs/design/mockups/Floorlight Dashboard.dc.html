@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..700&family=Geist+Mono:wght@400..600&display=swap" rel="stylesheet">
+<script src="./theme.js"></script>
+<style>html,body{margin:0;height:100%;background:#050506}a{color:inherit}a:hover{color:var(--text)}</style>
+</helmet>
+<div style="height:100vh;min-height:620px;display:grid;grid-template-columns:64px minmax(0,1fr);grid-template-rows:56px minmax(0,1fr);background:var(--bg);color:var(--text);font-family:var(--font);overflow:hidden">
+  <div style="grid-row:1 / span 2;display:flex;min-height:0"><dc-import name="FL Sidebar" active="dash" hint-size="64px,100%" style="height:100%;width:64px"></dc-import></div>
+  <header style="display:flex;align-items:center;gap:16px;padding:0 20px;border-bottom:1px solid var(--line);background:var(--surface)">
+    <div style="display:flex;align-items:center;gap:10px;font-size:14px;white-space:nowrap">
+      <span style="font-weight:500">Unser Zuhause</span><span style="color:var(--faint)">/</span><span style="color:var(--dim)">Dashboard</span>
+    </div>
+    <div style="flex:1"></div>
+    <div style="display:flex;align-items:center;gap:7px;height:28px;padding:0 10px;border-radius:999px;border:1px solid var(--line);font-size:12px;color:var(--dim)"><span style="width:6px;height:6px;border-radius:50%;background:var(--ok)"></span>Home Assistant</div>
+    <div style="width:32px;height:32px;border-radius:50%;background:var(--text);color:var(--bg);font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center">WF</div>
+  </header>
+  <main style="overflow-y:auto;padding:28px 28px 40px">
+    <div style="max-width:1320px;margin:0 auto;display:flex;flex-direction:column;gap:16px">
+      <div style="display:flex;align-items:flex-end;gap:20px;flex-wrap:wrap">
+        <div style="flex:1;min-width:280px">
+          <div style="font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:var(--dim)">Server-Dashboards · 3 Server</div>
+          <div style="font-size:36px;font-weight:300;letter-spacing:-0.02em;line-height:1;margin-top:8px">{{ srv.name }}</div>
+          <div style="display:flex;align-items:center;gap:16px;margin-top:14px;font-size:12.5px;color:var(--dim);flex-wrap:wrap">
+            <span style="display:flex;align-items:center;gap:7px"><span style="width:6px;height:6px;border-radius:50%;background:var(--text)"></span>Live · alle 5 s</span>
+            <span>{{ srv.kind }}</span>
+            <span style="display:flex;align-items:center;gap:7px"><span style="width:6px;height:6px;border-radius:50%;background:{{ srv.alertDot }}"></span>{{ srv.alerts }}</span>
+          </div>
+        </div>
+        <div style="display:flex;gap:4px;padding:4px;border-radius:12px;background:var(--panel);border:1px solid var(--line)">
+          <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="3">
+            <button onClick="{{ t.pick }}" style="height:32px;padding:0 14px;border-radius:8px;border:none;background:{{ t.bg }};color:{{ t.color }};font:inherit;font-size:13px;cursor:pointer;display:flex;align-items:center;gap:8px"><span style="width:6px;height:6px;border-radius:50%;background:{{ t.dot }}"></span>{{ t.name }}</button>
+          </sc-for>
+        </div>
+        <a href="Floorlight%20Einstellungen.dc.html" style="height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line2);display:flex;align-items:center;gap:8px;font-size:13px;text-decoration:none;color:var(--text)" style-hover="background:var(--card)">Schwellwerte</a>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));border-radius:16px;background:var(--panel);border:1px solid var(--line);overflow:hidden">
+        <sc-for list="{{ kpis }}" as="k" hint-placeholder-count="5">
+          <div style="padding:18px 20px;border-right:1px solid var(--line);background:{{ k.bg }};display:flex;flex-direction:column;gap:14px">
+            <div style="display:flex;align-items:center;gap:10px;font-size:13px;color:var(--dim)">
+              <span style="width:26px;height:26px;border-radius:7px;border:1px solid {{ k.ib }};color:{{ k.ic }};display:flex;align-items:center;justify-content:center"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="{{ k.icon }}"></path></svg></span>
+              {{ k.label }}
+            </div>
+            <div style="font-size:34px;font-weight:300;letter-spacing:-0.02em;line-height:1;color:{{ k.vc }}">{{ k.value }}<span style="font-size:14px;color:var(--dim);margin-left:4px">{{ k.unit }}</span></div>
+            <div style="display:flex;align-items:center;gap:10px;font-size:12px;color:var(--faint)">
+              <span style="flex:1">{{ k.sub }}</span>
+              <svg width="64" height="18" viewBox="0 0 64 18" style="overflow:visible"><path d="{{ k.spark }}" style="fill:none;stroke:{{ k.sc }};stroke-width:1.3"></path></svg>
+            </div>
+          </div>
+        </sc-for>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px">
+        <section style="grid-column:span 2;min-width:0;border-radius:16px;background:var(--panel);border:1px solid var(--line);padding:18px 20px 14px">
+          <div style="display:flex;align-items:flex-start;gap:12px">
+            <div style="flex:1">
+              <div style="font-size:13px;color:var(--dim)">CPU · 24 h</div>
+              <div style="font-size:30px;font-weight:300;margin-top:8px">{{ cpuNow }}<span style="font-size:13px;color:var(--dim);margin-left:4px">%</span></div>
+            </div>
+            <div style="display:flex;gap:14px;font-size:11.5px;color:var(--dim);align-items:center">
+              <span style="display:flex;align-items:center;gap:6px"><span style="width:14px;height:2px;background:var(--accent)"></span>Mittel</span>
+              <span style="display:flex;align-items:center;gap:6px"><span style="width:14px;height:8px;background:var(--line2);border-radius:2px"></span>Min–Max</span>
+              <span style="display:flex;align-items:center;gap:6px"><span style="width:14px;border-top:1.5px dashed var(--warn)"></span>Warnung 80 %</span>
+            </div>
+          </div>
+          <svg viewBox="0 0 800 240" preserveAspectRatio="none" style="width:100%;height:240px;margin-top:14px;display:block;overflow:visible">
+            <defs><pattern id="dashdots" width="7" height="7" patternUnits="userSpaceOnUse"><circle cx="3.5" cy="3.5" r="1.15" style="fill:var(--accent)"></circle></pattern></defs>
+            <sc-for list="{{ yTicks }}" as="y" hint-placeholder-count="5"><path d="{{ y.d }}" style="stroke:var(--line);stroke-width:1"></path></sc-for>
+            <path d="{{ chart.band }}" style="fill:var(--line2)"></path>
+            <path d="{{ chart.area }}" style="fill:url(#dashdots);opacity:0.55"></path>
+            <path d="{{ chart.warn }}" style="stroke:var(--warn);stroke-width:1.5;stroke-dasharray:5 5"></path>
+            <path d="{{ chart.line }}" style="fill:none;stroke:var(--accent);stroke-width:1.8;stroke-linejoin:round"></path>
+            <circle cx="800" cy="{{ chart.endY }}" r="4" style="fill:var(--accent);stroke:var(--panel);stroke-width:2"></circle>
+          </svg>
+          <div style="display:flex;justify-content:space-between;margin-top:8px;font-family:'Geist Mono',monospace;font-size:10.5px;color:var(--faint)">
+            <sc-for list="{{ xTicks }}" as="x" hint-placeholder-count="7"><span>{{ x }}</span></sc-for>
+          </div>
+        </section>
+        <section style="min-width:0;border-radius:16px;background:var(--panel);border:1px solid var(--line);padding:18px 20px">
+          <div style="display:flex;justify-content:space-between;font-size:13px;color:var(--dim)"><span>Speicher pro Mount</span><span style="color:var(--faint)">Warnung 85 %</span></div>
+          <div style="display:flex;flex-direction:column;gap:18px;margin-top:20px">
+            <sc-for list="{{ disks }}" as="d" hint-placeholder-count="4">
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:13px">
+                  <span style="font-family:'Geist Mono',monospace;font-size:12px">{{ d.mount }}</span>
+                  <span><span style="color:{{ d.color }}">{{ d.pct }} %</span><span style="color:var(--faint);font-size:11.5px;margin-left:8px">{{ d.size }}</span></span>
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(40,1fr);gap:2px;margin-top:8px;height:14px">
+                  <sc-for list="{{ d.cells }}" as="c" hint-placeholder-count="40"><span style="border-radius:1.5px;background:{{ c }}"></span></sc-for>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+        </section>
+        <section style="grid-column:span 2;min-width:0;border-radius:16px;background:var(--panel);border:1px solid var(--line);padding:18px 20px 8px;overflow-x:auto">
+          <div style="display:flex;justify-content:space-between;font-size:13px;color:var(--dim)"><span>Dienste</span><span style="color:var(--faint)">{{ svcSummary }}</span></div>
+          <div style="display:grid;grid-template-columns:minmax(150px,1.6fr) 110px 70px 80px 90px 90px;gap:0 12px;margin-top:14px;font-size:13px;min-width:600px">
+            <span style="font-size:11.5px;color:var(--faint);padding-bottom:10px;border-bottom:1px solid var(--line)">Dienst</span>
+            <span style="font-size:11.5px;color:var(--faint);padding-bottom:10px;border-bottom:1px solid var(--line)">Status</span>
+            <span style="font-size:11.5px;color:var(--faint);padding-bottom:10px;border-bottom:1px solid var(--line);text-align:right">CPU</span>
+            <span style="font-size:11.5px;color:var(--faint);padding-bottom:10px;border-bottom:1px solid var(--line);text-align:right">RAM</span>
+            <span style="font-size:11.5px;color:var(--faint);padding-bottom:10px;border-bottom:1px solid var(--line);text-align:right">Laufzeit</span>
+            <span style="font-size:11.5px;color:var(--faint);padding-bottom:10px;border-bottom:1px solid var(--line);text-align:right">24 h</span>
+            <sc-for list="{{ services }}" as="s" hint-placeholder-count="6">
+              <span style="padding:12px 0;border-bottom:1px solid var(--line);font-family:'Geist Mono',monospace;font-size:12.5px;display:flex;align-items:center;gap:10px"><span style="width:6px;height:6px;border-radius:50%;background:{{ s.color }}"></span>{{ s.name }}</span>
+              <span style="padding:9px 0;border-bottom:1px solid var(--line)"><span style="display:inline-flex;height:24px;align-items:center;padding:0 9px;border-radius:7px;font-size:11.5px;color:{{ s.color }};background:color-mix(in oklab, {{ s.color }} 12%, transparent);border:1px solid color-mix(in oklab, {{ s.color }} 35%, transparent)">{{ s.status }}</span></span>
+              <span style="padding:12px 0;border-bottom:1px solid var(--line);text-align:right;font-family:'Geist Mono',monospace;font-size:12.5px">{{ s.cpu }}</span>
+              <span style="padding:12px 0;border-bottom:1px solid var(--line);text-align:right;font-family:'Geist Mono',monospace;font-size:12.5px">{{ s.ram }}</span>
+              <span style="padding:12px 0;border-bottom:1px solid var(--line);text-align:right;color:var(--dim)">{{ s.up }}</span>
+              <span style="padding:10px 0;border-bottom:1px solid var(--line);display:flex;justify-content:flex-end"><svg width="80" height="20" viewBox="0 0 80 20" style="overflow:visible"><path d="{{ s.spark }}" style="fill:none;stroke:{{ s.color }};stroke-width:1.2"></path></svg></span>
+            </sc-for>
+          </div>
+        </section>
+        <section style="min-width:0;border-radius:16px;background:var(--panel);border:1px solid var(--line);padding:18px 20px;display:flex;flex-direction:column;gap:18px">
+          <div style="font-size:13px;color:var(--dim)">Netz · eth0</div>
+          <sc-for list="{{ net }}" as="n" hint-placeholder-count="2">
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:baseline">
+                <span style="font-size:12px;color:var(--dim)">{{ n.label }}</span>
+                <span style="font-size:24px;font-weight:300">{{ n.value }}<span style="font-size:12px;color:var(--dim);margin-left:4px">MB/s</span></span>
+              </div>
+              <svg viewBox="0 0 300 56" preserveAspectRatio="none" style="width:100%;height:56px;margin-top:8px;display:block"><path d="{{ n.area }}" style="fill:{{ n.color }};fill-opacity:0.12"></path><path d="{{ n.line }}" style="fill:none;stroke:{{ n.color }};stroke-width:1.4"></path></svg>
+            </div>
+          </sc-for>
+          <div style="margin-top:auto;display:flex;justify-content:space-between;font-size:11.5px;color:var(--faint);border-top:1px solid var(--line);padding-top:12px"><span>Verlauf im RAM · 1-Min.-Auflösung</span><span>Quelle: System Monitor</span></div>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  state = { sel: 0 };
+  renderVals() {
+    const servers = [
+      { name: 'Homelab-Server', kind: 'Proxmox VE · 8 Kerne · Büro', cpu: 34, ram: 61, ramGb: '9,8 / 16 GB', temp: 71, load: '1,82', up: '12 d 4 h', seed: 1, alerts: '1 Warnung · CPU-Temperatur', state: 'warn' },
+      { name: 'NAS', kind: 'Unraid · 4 Kerne · Keller', cpu: 12, ram: 38, ramGb: '6,1 / 16 GB', temp: 44, load: '0,41', up: '41 d 9 h', seed: 2, alerts: 'Keine Hinweise', state: 'ok' },
+      { name: 'Raspberry Pi', kind: 'Hub mit App · Pi 5 · Flur', cpu: 22, ram: 47, ramGb: '3,8 / 8 GB', temp: 58, load: '0,93', up: '3 d 2 h', seed: 3, alerts: 'Keine Hinweise', state: 'ok' },
+    ];
+    const s = servers[this.state.sel];
+    const wave = (seed, n, base, amp) => { const o = []; for (let i = 0; i < n; i++) o.push(Math.max(2, Math.min(98, base + Math.sin(i / n * 9 + seed) * amp + Math.sin(i * 1.7 + seed * 3) * amp * 0.35 + (i / n) * amp * 0.6))); return o; };
+    const line = (vals, w, h, max = 100) => vals.map((v, i) => (i ? 'L' : 'M') + (i / (vals.length - 1) * w).toFixed(1) + ' ' + (h - v / max * h).toFixed(1)).join('');
+    const spark = (seed, base, amp) => line(wave(seed, 20, base, amp), 64, 18);
+    const tone = (v, w, c) => v >= c ? 'var(--alert)' : v >= w ? 'var(--warn)' : null;
+    const I = { cpu: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4', ram: 'M3 8h18v8H3zM7 8v8M11 8v8M15 8v8', temp: 'M10 4a2 2 0 1 1 4 0v10a4 4 0 1 1-4 0z', load: 'M3 17l5-6 4 3 6-8 3 3', up: 'M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z' };
+    const kpi = (label, value, unit, sub, icon, t, seed, base) => ({ label, value, unit, sub, icon: I[icon],
+      vc: t || 'var(--text)', ic: t || 'var(--dim)', ib: t ? `color-mix(in oklab, ${t} 45%, transparent)` : 'var(--line2)',
+      bg: t ? `color-mix(in oklab, ${t} 6%, var(--panel))` : 'transparent', sc: t || 'var(--dim)', spark: spark(seed, base, 18) });
+    const kpis = [
+      kpi('CPU', String(s.cpu), '%', 'Ø 24 h 29 %', 'cpu', tone(s.cpu, 80, 95), s.seed, s.cpu),
+      kpi('RAM', String(s.ram), '%', s.ramGb, 'ram', tone(s.ram, 85, 95), s.seed + 1, s.ram),
+      kpi('Temperatur', String(s.temp), '°C', 'Warnung ab 70 °C', 'temp', tone(s.temp, 70, 85), s.seed + 2, s.temp),
+      kpi('Last', s.load, '', '1 / 5 / 15 Min.', 'load', null, s.seed + 3, 40),
+      kpi('Laufzeit', s.up, '', 'seit letztem Neustart', 'up', null, s.seed + 4, 50),
+    ];
+    const W = 800, H = 240, cpu = wave(s.seed, 96, s.cpu - 6, 16);
+    const band = 'M' + cpu.map((v, i) => (i / 95 * W).toFixed(1) + ' ' + (H - Math.min(100, v + 9) / 100 * H).toFixed(1)).join('L') + 'L' + cpu.slice().reverse().map((v, i) => ((95 - i) / 95 * W).toFixed(1) + ' ' + (H - Math.max(0, v - 8) / 100 * H).toFixed(1)).join('L') + 'Z';
+    const l = line(cpu, W, H);
+    const chart = { line: l, area: l + `L${W} ${H}L0 ${H}Z`, band, warn: `M0 ${H * 0.2}L${W} ${H * 0.2}`, endY: (H - cpu[95] / 100 * H).toFixed(1) };
+    const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => ({ d: `M0 ${(H * f).toFixed(1)}L${W} ${(H * f).toFixed(1)}` }));
+    const xTicks = ['10:00', '14:00', '18:00', '22:00', '02:00', '06:00', 'jetzt'];
+    const disks = [['/', 42, '98 / 234 GB'], ['/var/lib/vz', 88, '1,6 / 1,8 TB'], ['/mnt/backup', 63, '2,5 / 4 TB'], ['/boot', 18, '92 / 512 MB']].map(([mount, pct, size], i) => {
+      const p = s.sel ? Math.max(8, pct - 20 * s.sel + i * 3) : pct, c = tone(p, 85, 95) || 'var(--accent)';
+      return { mount, pct: p, size, color: tone(p, 85, 95) || 'var(--text)', cells: Array.from({ length: 40 }, (_, j) => j < Math.round(p / 2.5) ? c : 'var(--line)') };
+    });
+    const svc = [['home-assistant', 'Läuft', '4,2 %', '612 MB', '12 d'], ['mosquitto', 'Läuft', '0,3 %', '18 MB', '12 d'], ['zigbee2mqtt', 'Läuft', '1,1 %', '142 MB', '12 d'], ['frigate', 'Neustart', '18,6 %', '1,4 GB', '2 Min.'], ['plex', 'Gestoppt', '–', '–', '–'], ['adguard', 'Läuft', '0,8 %', '96 MB', '9 d']];
+    const col = { 'Läuft': 'var(--ok)', 'Neustart': 'var(--warn)', 'Gestoppt': 'var(--alert)' };
+    const services = svc.map(([name, status, cpu, ram, up], i) => ({ name, status, cpu, ram, up, color: col[status], spark: status === 'Gestoppt' ? 'M0 18L80 18' : line(wave(i + s.seed, 20, 30, 20), 80, 20) }));
+    const net = [['Empfangen', '12,4', 'var(--accent)', 4], ['Gesendet', '3,1', 'var(--info)', 7]].map(([label, value, color, sd]) => { const v = wave(sd + s.seed, 48, 40, 24); const ln = line(v, 300, 56); return { label, value, color, line: ln, area: ln + 'L300 56L0 56Z' }; });
+    const tabs = servers.map((x, i) => ({ name: x.name, dot: x.state === 'warn' ? 'var(--warn)' : 'var(--ok)', bg: i === this.state.sel ? 'var(--card)' : 'transparent', color: i === this.state.sel ? 'var(--text)' : 'var(--dim)', pick: () => this.setState({ sel: i }) }));
+    return { srv: { ...s, alertDot: s.state === 'warn' ? 'var(--warn)' : 'var(--ok)' }, tabs, kpis, chart, yTicks, xTicks, cpuNow: String(Math.round(cpu[95])), disks, services, svcSummary: '4 laufen · 1 Neustart · 1 gestoppt', net };
+  }
+}
+</script>
+</body>
+</html>

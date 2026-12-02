@@ -14,15 +14,17 @@ fn tap_night_field(kiosk: bool) -> (floorlight_ui::app::shell::Shell, FakeHost) 
         .send(ServerMsg::Welcome {
             role: Role::Viewer,
             house_rev: 1,
+            device: None,
         })
         .unwrap();
     shell.wake(5, &mut host);
     shell.ui.settings_request = Some(Tab::Device);
     settle(&mut shell, &mut host);
-    // scroll the settings form down to its kiosk part
-    let window = area_rect(&shell, "settings-window").expect("the settings window");
+    // scroll the settings page down to its kiosk part
+    let page_rect = egui::Rect::from_min_max(egui::pos2(64.0, 56.0), egui::pos2(1920.0, 1200.0));
     for t in 0..4 {
-        host.events.push(egui::Event::PointerMoved(window.center()));
+        host.events
+            .push(egui::Event::PointerMoved(page_rect.center()));
         host.events.push(egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(0.0, -400.0),
@@ -32,16 +34,15 @@ fn tap_night_field(kiosk: bool) -> (floorlight_ui::app::shell::Shell, FakeHost) 
         });
         shell.ui_pass_for_test(40 + t * 16, &mut host);
     }
-    // the window settles its size first
+    // the page settles its layout first
     for t in 0..4 {
         shell.ui_pass_for_test(100 + t * 4, &mut host);
     }
     let out = shell.ui_pass_for_test(120, &mut host);
     let pos = text_pos(&out, "22:00-06:00").expect("the night field's hint");
-    let window = area_rect(&shell, "settings-window").expect("the settings window");
     assert!(
-        window.contains(pos),
-        "the field is visible: {pos:?} in {window:?}"
+        page_rect.contains(pos),
+        "the field is visible: {pos:?} in {page_rect:?}"
     );
     tap(&mut shell, &mut host, pos, 140);
     settle(&mut shell, &mut host);

@@ -6,7 +6,7 @@ use floorlight_core::{Replica, VisualState, climate_visual};
 use floorlight_house::ObjectKind;
 use floorlight_protocol::{AttrValue, Command, EntityRef, EntityState, OptimisticPatch, attr};
 
-use super::{DeviceKind, PanelCtx, state_line};
+use super::{DeviceKind, PanelCtx};
 
 pub struct Climate;
 
@@ -84,7 +84,6 @@ impl DeviceKind for Climate {
 
     fn panel(&self, ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) -> Vec<Command> {
         let mut out = Vec::new();
-        state_line(ui, ctx);
         let (id, i18n, now) = (ctx.id, ctx.i18n, ctx.now_ms);
         let unit = match attr(&ctx.state.attributes, "temperature_unit") {
             Some(AttrValue::Str(u)) => u.to_string(),
@@ -93,55 +92,71 @@ impl DeviceKind for Climate {
         if let Some(t) = num(ctx.state, "current_temperature") {
             let mut args = crate::FluentArgs::new();
             args.set("value", format!("{t:.1} {unit}"));
-            ui.label(i18n.t_args("climate-current", Some(&args)));
+            ui.label(
+                crate::ds::text::body(
+                    i18n.t_args("climate-current", Some(&args)),
+                    &crate::ds::tokens(ui.ctx()),
+                )
+                .color(crate::ds::tokens(ui.ctx()).dim),
+            );
         }
         let step = num(ctx.state, "target_temp_step").unwrap_or(0.5);
         let lo = num(ctx.state, "min_temp").unwrap_or(7.0);
         let hi = num(ctx.state, "max_temp").unwrap_or(35.0).max(lo + step);
         ui.add_enabled_ui(ctx.enabled, |ui| {
             if let Some(target) = num(ctx.state, "temperature") {
+                let tk = crate::ds::tokens(ui.ctx());
                 let mem = &mut *ctx.memory;
-                let mut v = mem.local_setpoint.unwrap_or(target).clamp(lo, hi);
-                ui.label(i18n.t("climate-target"));
+                let v = mem.local_setpoint.unwrap_or(target).clamp(lo, hi);
+                super::widgets::gap(ui);
+                super::widgets::label_value(ui, &i18n.t("climate-target"), None);
+                // the setpoint in big light type, a stepper beside it
                 ui.horizontal(|ui| {
-                    let b = |t| egui::Button::new(t).min_size(egui::vec2(44.0, 44.0));
-                    if ui.add(b("−")).clicked() {
-                        out.push(climate_temperature_command(id, (v - step).max(lo), step));
-                    }
-                    let r = ui.add(
-                        egui::Slider::new(&mut v, lo..=hi)
-                            .step_by(step)
-                            .suffix(format!(" {unit}")),
-                    );
-                    if r.changed() {
-                        mem.local_setpoint = Some(v);
-                        if let Some(x) = mem.setpoint.offer(v, now) {
-                            out.push(climate_temperature_command(id, x, step));
+                    ui.label(crate::ds::text::display(
+                        format!("{v:.1} {unit}"),
+                        &tk,
+                        true,
+                    ));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let mut f = v as f32;
+                        let fmt = |x: f32| format!("{x:.1}");
+                        if crate::ds::widgets::Stepper::new(
+                            &mut f,
+                            step as f32,
+                            lo as f32..=hi as f32,
+                            &fmt,
+                        )
+                        .show(ui)
+                        .changed()
+                        {
+                            let x = f64::from(f);
+                            mem.local_setpoint = Some(x);
+                            if let Some(x) = mem.setpoint.offer(x, now) {
+                                out.push(climate_temperature_command(id, x, step));
+                            }
                         }
-                    }
-                    if r.drag_stopped() || (r.changed() && !r.dragged()) {
-                        if let Some(x) = mem.setpoint.finish() {
-                            out.push(climate_temperature_command(id, x, step));
-                        }
-                        mem.local_setpoint = None;
-                    }
-                    if ui.add(b("+")).clicked() {
-                        out.push(climate_temperature_command(id, (v + step).min(hi), step));
-                    }
+                    });
                 });
+                // a stepper click is final: send what the throttle held back
+                if mem.local_setpoint.is_some() && !ui.input(|i| i.pointer.any_down()) {
+                    if let Some(x) = mem.setpoint.finish() {
+                        out.push(climate_temperature_command(id, x, step));
+                    }
+                    mem.local_setpoint = None;
+                }
             }
             if let Some(AttrValue::List(modes)) = attr(&ctx.state.attributes, "hvac_modes") {
-                ui.label(i18n.t("climate-mode"));
+                super::widgets::gap(ui);
+                super::widgets::label_value(ui, &i18n.t("climate-mode"), None);
                 ui.horizontal_wrapped(|ui| {
                     for m in modes {
                         let AttrValue::Str(m) = m else { continue };
                         let label =
                             mode_key(m).map_or_else(|| m.to_string(), |k| i18n.t(k).into_owned());
-                        if ui
-                            .add(
-                                egui::Button::selectable(*ctx.state.state == **m, label)
-                                    .min_size(egui::vec2(0.0, 40.0)),
-                            )
+                        if crate::ds::widgets::Button::new(&label)
+                            .kind(crate::ds::widgets::ButtonKind::Secondary)
+                            .selected(*ctx.state.state == **m)
+                            .show(ui)
                             .clicked()
                         {
                             out.push(climate_mode_command(id, m));

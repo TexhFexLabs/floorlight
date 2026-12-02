@@ -81,8 +81,8 @@ pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchA
             "--connect" => a.connect = Some(v()?),
             "--quality" => {
                 let q = v()?;
-                if !["low", "medium", "high", "auto"].contains(&q.as_str()) {
-                    return Err("--quality must be low, medium, high or auto".into());
+                if !["low", "medium", "high", "ultra", "auto"].contains(&q.as_str()) {
+                    return Err("--quality must be low, medium, high, ultra or auto".into());
                 }
                 a.quality = Some(q);
             }
@@ -97,7 +97,8 @@ pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchA
     }
     if !SCENARIOS.contains(&a.scenario.as_str()) {
         return Err(
-            "--scenario must be idle, idle-live, orbit, orbit-lit, toggle or startup".into(),
+            "--scenario must be idle, idle-live, orbit, orbit-lit, orbit-ultra, toggle, startup or ui-anim"
+                .into(),
         );
     }
     if a.venue.is_empty() {
@@ -107,13 +108,15 @@ pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchA
 }
 
 /// The scenarios `--scenario` accepts.
-pub const SCENARIOS: [&str; 6] = [
+pub const SCENARIOS: [&str; 8] = [
     "idle",
     "idle-live",
     "orbit",
     "orbit-lit",
+    "orbit-ultra",
     "toggle",
     "startup",
+    "ui-anim",
 ];
 
 /// [`mock_entities`] for `scenario`: `orbit-lit` turns every light on at full brightness
@@ -337,6 +340,9 @@ fn run_once(root: &Path, a: &BenchArgs) -> Result<BenchReport, String> {
     }
     if let Some(v) = report.input_to_present_p95_ms {
         println!("  input → present p95 {v:.2} ms");
+    }
+    if let Some(v) = report.ui_cpu_p95_ms {
+        println!("  ui cpu p95 {v:.2} ms");
     }
     if let Some(v) = report.ws_to_present_p95_ms {
         println!("  ws → present p95 {v:.2} ms");

@@ -12,6 +12,10 @@ pub enum BenchScenario {
     OrbitLit,
     Toggle,
     Startup,
+    /// Static 3D scene with egui hover sweeps and panel open/close (P8.2.1).
+    UiAnim,
+    /// `orbit` at quality Ultra, 1440 × 900 logical at 2× (ADR 0045, P8.9.6).
+    OrbitUltra,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -79,13 +83,19 @@ pub struct Args {
     /// `--bench toggle --remote`: measure through a hub over loopback TLS (or the hub at
     /// `--connect`).
     pub remote: bool,
+    /// `--demo` (P8.0.2): the built-in demo house and source instead of Home Assistant.
+    pub demo: bool,
+    /// `--gallery` (P8.1.9): the component gallery (runs on the demo).
+    pub gallery: bool,
+    /// `--gallery-objects` (P8.10.2): the gallery, opened on its Objects page.
+    pub gallery_objects: bool,
 }
 
 /// Applies the startup role and hub stored in the settings (P6.1.1, decision D3) unless
 /// the command line chose a role, a bench or a subcommand.
 pub fn apply_startup(args: &mut Args, s: &floorlight_ui::app::settings::DeviceSettings) {
     use floorlight_ui::app::settings::ProcessRole;
-    if args.role_set || args.bench.is_some() || args.cli.is_some() {
+    if args.role_set || args.demo || args.bench.is_some() || args.cli.is_some() {
         return;
     }
     let Some(role) = s.startup_role else { return };
@@ -165,8 +175,8 @@ pub fn validate_ha_url(url: &str) -> Result<(), String> {
 }
 
 pub const USAGE: &str = "usage: floorlight [--house <file.ron>] [--ha-url <ws(s)://host:port/api/websocket>] \
-[--role standalone|hub|hub+app|client] [--port <n>] [--connect <host[:port]>] [--bench idle|idle-live|orbit|orbit-lit|toggle|startup] [--quality low|medium|high|auto] [--remote] [--size <W>x<H>] [--ca-file <ca.pem>] \
-[--touch-editor] [--import <file.sh3>] [--kiosk]
+[--role standalone|hub|hub+app|client] [--port <n>] [--connect <host[:port]>] [--bench idle|idle-live|orbit|orbit-lit|toggle|startup|ui-anim] [--quality low|medium|high|auto] [--remote] [--size <W>x<H>] [--ca-file <ca.pem>] \
+[--touch-editor] [--import <file.sh3>] [--kiosk] [--demo] [--gallery] [--gallery-objects]
        floorlight hub pair --role viewer|controller|admin [--port <n>]
        floorlight import <file.ron|file.sh3|bundle.floorlight> [--with-secrets]
        floorlight pair --connect <host[:port]> --code <123456> [--name <device>] [--fingerprint <AB12 CD34 …>]";
@@ -277,8 +287,10 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
                     "idle-live" => BenchScenario::IdleLive,
                     "orbit" => BenchScenario::Orbit,
                     "orbit-lit" => BenchScenario::OrbitLit,
+                    "orbit-ultra" => BenchScenario::OrbitUltra,
                     "toggle" => BenchScenario::Toggle,
                     "startup" => BenchScenario::Startup,
+                    "ui-anim" => BenchScenario::UiAnim,
                     other => return Err(format!("unknown bench scenario `{other}`")),
                 })
             }
@@ -286,10 +298,9 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--size" => args.size = Some(parse_size(&value("--size")?)?),
             "--quality" => {
                 let v = value("--quality")?;
-                args.quality =
-                    Some(floorlight_render::Quality::parse(&v).ok_or_else(|| {
-                        format!("unknown quality `{v}` (low, medium, high, auto)")
-                    })?);
+                args.quality = Some(floorlight_render::Quality::parse(&v).ok_or_else(|| {
+                    format!("unknown quality `{v}` (low, medium, high, ultra, auto)")
+                })?);
             }
             "--touch-editor" => args.touch_editor = true,
             "--import" => args.import = Some(PathBuf::from(value("--import")?)),
@@ -297,12 +308,30 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--port" => args.port = Some(parse_port(&value("--port")?)?),
             "--connect" => args.connect = Some(value("--connect")?),
             "--remote" => args.remote = true,
+            "--demo" => args.demo = true,
+            "--gallery" => {
+                args.gallery = true;
+                args.demo = true;
+            }
+            "--gallery-objects" => {
+                args.gallery = true;
+                args.gallery_objects = true;
+                args.demo = true;
+            }
             "-h" | "--help" => return Err(USAGE.to_string()),
             other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
         }
     }
     if args.remote && args.bench != Some(BenchScenario::Toggle) {
         return Err("--remote works with --bench toggle only".into());
+    }
+    if args.demo && args.role == Role::Client {
+        return Err("--demo runs the core itself; it cannot be a client".into());
+    }
+    if args.demo && (args.house.is_some() || args.import.is_some() || args.ha_url.is_some()) {
+        return Err(
+            "--demo brings its own house and data; drop --house, --import and --ha-url".into(),
+        );
     }
     if args.role == Role::Client && args.connect.is_none() {
         return Err(format!(
@@ -380,6 +409,26 @@ mod tests {
             pair_base(&a(&["--role", "client", "--connect", "[fe80::1]:9000"])).as_deref(),
             Some("http://[fe80::1]:9000")
         );
+    }
+
+    /// P8.0.2: `--demo` needs no HA, house or stored role, works as hub, not as client.
+    #[test]
+    fn demo_flag_needs_no_config() {
+        use floorlight_ui::app::settings::{DeviceSettings, ProcessRole};
+        let a = |v: &[&str]| parse_args(v.iter().map(|s| (*s).to_owned()));
+        let mut d = a(&["--demo"]).unwrap();
+        assert!(d.demo && d.house.is_none() && d.ha_url.is_none());
+        // a stored client role must not turn the demo into a client
+        let s = DeviceSettings {
+            startup_role: Some(ProcessRole::Client),
+            startup_hub: Some("server212:7420".into()),
+            ..Default::default()
+        };
+        apply_startup(&mut d, &s);
+        assert_eq!(d.role, Role::Standalone);
+        assert_eq!(a(&["--role", "hub", "--demo"]).unwrap().role, Role::Hub);
+        assert!(a(&["--demo", "--role", "client", "--connect", "x"]).is_err());
+        assert!(a(&["--demo", "--house", "x.ron"]).is_err());
     }
 
     /// Phase 6 plan, Task 6.1.1 (D3): the stored role applies without `--role`.
@@ -596,7 +645,15 @@ mod tests {
     fn bench_quality() {
         let a = parse(&["--bench", "orbit", "--quality", "low"]).unwrap();
         assert_eq!(a.quality, Some(floorlight_render::Quality::Low));
-        assert!(parse(&["--quality", "ultra"]).is_err());
+        let a = parse(&["--quality", "ultra"]).unwrap();
+        assert_eq!(a.quality, Some(floorlight_render::Quality::Ultra));
+        assert!(parse(&["--quality", "extreme"]).is_err());
+        let a = parse(&["--bench", "orbit-ultra"]).unwrap();
+        assert_eq!(a.bench, Some(BenchScenario::OrbitUltra));
+        assert_eq!(
+            crate::bench::scenario_name(BenchScenario::OrbitUltra),
+            "orbit-ultra"
+        );
     }
 
     #[test]
@@ -623,5 +680,14 @@ mod tests {
         assert!(parse(&["--port", "0"]).is_err());
         assert!(parse(&["--port", "70000"]).is_err());
         assert!(parse(&["--ha-url", "http://ha"]).is_err());
+    }
+
+    /// P8.10.2: `--gallery-objects` opens the gallery on its Objects page.
+    #[test]
+    fn gallery_objects_flag() {
+        let a = parse_args(["--gallery-objects".to_string()].into_iter()).unwrap();
+        assert!(a.gallery && a.gallery_objects && a.demo);
+        let a = parse_args(["--gallery".to_string()].into_iter()).unwrap();
+        assert!(a.gallery && !a.gallery_objects);
     }
 }

@@ -7,13 +7,17 @@ use floorlight_house::import::{Import, ImportError, Importer};
 /// Largest file read for an import (Sweet Home 3D files with textures can be large).
 pub const MAX_FILE_BYTES: u64 = 256 << 20;
 
-/// Imports a file with the importer for its extension (case-insensitive).
+/// Imports a file with the importer for its extension (case-insensitive): a Sweet Home 3D
+/// plan, or a floorlight house file (`.ron`, P8.R.4).
 pub fn import_file(path: &Path) -> Result<Import, ImportError> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_lowercase)
         .unwrap_or_default();
+    if ext == "ron" {
+        return import_ron(path);
+    }
     let sh3d = floorlight_house::import::sh3d::Sh3dImporter::default();
     let importers: [&dyn Importer; 1] = [&sh3d];
     let importer = importers
@@ -23,6 +27,28 @@ pub fn import_file(path: &Path) -> Result<Import, ImportError> {
     let bytes =
         std::fs::read(path).map_err(|e| ImportError::Xml(format!("{}: {e}", path.display())))?;
     importer.import(&bytes)
+}
+
+/// A floorlight house file as it is, with its counts as the report.
+fn import_ron(path: &Path) -> Result<Import, ImportError> {
+    let size = std::fs::metadata(path)
+        .map_err(|e| ImportError::Xml(format!("{}: {e}", path.display())))?
+        .len();
+    if size > MAX_FILE_BYTES {
+        return Err(ImportError::TooLarge(path.display().to_string()));
+    }
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| ImportError::Xml(format!("{}: {e}", path.display())))?;
+    let house = floorlight_house::model::from_ron_str(&text).map_err(ImportError::Invalid)?;
+    let mut report = floorlight_house::import::ImportReport::default();
+    for f in &house.floors {
+        report.floors += 1;
+        report.walls += f.walls.len() as u32;
+        report.openings += f.walls.iter().map(|w| w.openings.len() as u32).sum::<u32>();
+        report.rooms += f.rooms.len() as u32;
+        report.objects += f.objects.len() as u32;
+    }
+    Ok(Import { house, report })
 }
 
 /// `houses/<slug of the file name>.ron`, with `-2`, `-3`, … so nothing is overwritten.
@@ -159,6 +185,25 @@ mod tests {
         let sh3 = dir.join("HOUSE.SH3");
         std::fs::write(&sh3, b"not a zip").unwrap();
         assert!(matches!(import_file(&sh3), Err(ImportError::NotAZip(_))));
+    }
+
+    /// P8.R.4: the first-run card offers a floorlight house file; a `.ron` imports as is,
+    /// with its counts in the report.
+    #[test]
+    fn a_ron_house_imports() {
+        let dir = std::env::temp_dir().join(format!("floorlight-ron-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ron = dir.join("home.RON");
+        std::fs::write(&ron, include_str!("../../../examples/houses/minimal.ron")).unwrap();
+        let imp = import_file(&ron).unwrap();
+        assert_eq!(imp.report.rooms, 1);
+        assert_eq!(
+            imp.report.objects as usize,
+            imp.house.floors[0].objects.len()
+        );
+        let bad = dir.join("bad.ron");
+        std::fs::write(&bad, b"House(").unwrap();
+        assert!(import_file(&bad).is_err());
     }
 
     #[test]

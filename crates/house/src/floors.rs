@@ -120,8 +120,10 @@ pub fn build_floor_geometry(
 ) -> Result<(FloorGeometry, Vec<OpeningPivot>), GeometryError> {
     let walls = build_wall_mesh(f)?;
     let meshes = build_floor_meshes(f)?;
+    // outlines without the joint end caps (P8.9.1): no line across a high corner's mitre
+    let outline = crate::walls::build_wall_mesh_for_edges(f)?;
     let (mut edges, mut edge_tags): (Vec<_>, Vec<_>) =
-        feature_edges_tagged(&walls.mesh, EDGE_ANGLE_DEG)
+        feature_edges_tagged(&outline.mesh, EDGE_ANGLE_DEG)
             .into_iter()
             .unzip();
     for (e, _) in feature_edges_tagged(&meshes.floor, EDGE_ANGLE_DEG) {

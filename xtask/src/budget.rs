@@ -30,6 +30,13 @@ pub struct VenueBudget {
     pub tap_to_present_p95_ms: Option<f32>,
     pub ws_to_present_p95_ms: Option<f32>,
     pub orbit_frame_p95_ms: Option<f32>,
+    /// `orbit-ultra` (ADR 0045): the Mac venue only, report-only.
+    pub orbit_ultra_frame_p95_ms: Option<f32>,
+    /// `ui-anim` (P8.2.1, ADR 0042): UI-only blit + egui frame time.
+    pub ui_frame_p95_ms: Option<f32>,
+    /// `ui-anim` on a low-power iGPU (the ADR 0049 class, `BenchReport::low_power_igpu`):
+    /// no dropped frame at 60 Hz (ADR 0050). Without it, `ui_frame_p95_ms` applies.
+    pub ui_frame_low_power_igpu_p95_ms: Option<f32>,
     pub idle_frames: Option<u64>,
     pub idle_cpu_percent: Option<f32>,
     /// `idle-live` (P4.1.2): frames per second and CPU with live traffic.
@@ -95,6 +102,13 @@ fn metrics(r: &BenchReport, b: &VenueBudget) -> Vec<(&'static str, Option<f32>, 
                 m.push(("tap_to_confirmed_p95_ms", r.tap_to_confirmed_p95_ms, None));
             }
         }
+        "orbit-ultra" => {
+            m.push((
+                "frame_p95_ms",
+                Some(r.frame_p95_ms),
+                b.orbit_ultra_frame_p95_ms,
+            ));
+        }
         // every lamp on (P5.1.1) keeps the orbit budget
         "orbit" | "orbit-lit" => {
             m.push(("frame_p95_ms", Some(r.frame_p95_ms), b.orbit_frame_p95_ms));
@@ -117,6 +131,17 @@ fn metrics(r: &BenchReport, b: &VenueBudget) -> Vec<(&'static str, Option<f32>, 
             m.push(("cpu_percent", r.cpu_percent, b.idle_live_cpu_percent));
         }
         "startup" => m.push(("startup_ms", r.startup_ms, b.startup_ms)),
+        "ui-anim" => {
+            // ADR 0050: the governor clocks a low-power iGPU down on UI-only frames
+            let limit = match r.low_power_igpu {
+                Some(true) => b.ui_frame_low_power_igpu_p95_ms.or(b.ui_frame_p95_ms),
+                _ => b.ui_frame_p95_ms,
+            };
+            m.push(("frame_p95_ms", Some(r.frame_p95_ms), limit));
+            if r.scene_renders.is_some() {
+                m.push(("scene_renders", r.scene_renders.map(|n| n as f32), None));
+            }
+        }
         _ => {}
     }
     m.push(("rss_mb", Some(r.rss_mb), b.rss_mb));
@@ -136,10 +161,11 @@ fn noise_floor(metric: &str) -> f32 {
 }
 
 /// Metrics that are measured and shown but never gated.
-const REPORT_ONLY: [&str; 3] = [
+const REPORT_ONLY: [&str; 4] = [
     "tap_to_confirmed_p95_ms",
     "shadow_frame_p95_ms",
     "shadow_renders",
+    "scene_renders",
 ];
 
 pub fn check(
@@ -249,6 +275,9 @@ fn budgeted_scenarios(b: &VenueBudget) -> Vec<&'static str> {
         s.push("orbit");
         s.push("orbit-lit");
     }
+    if b.orbit_ultra_frame_p95_ms.is_some() {
+        s.push("orbit-ultra");
+    }
     if b.idle_frames.is_some() || b.idle_cpu_percent.is_some() {
         s.push("idle");
     }
@@ -257,6 +286,9 @@ fn budgeted_scenarios(b: &VenueBudget) -> Vec<&'static str> {
     }
     if b.startup_ms.is_some() {
         s.push("startup");
+    }
+    if b.ui_frame_p95_ms.is_some() {
+        s.push("ui-anim");
     }
     s
 }
@@ -339,9 +371,54 @@ mod tests {
         let b =
             load_budgets(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../budgets.toml")).unwrap();
         assert_eq!(b.venue["zimaboard"].orbit_frame_p95_ms, Some(16.7));
+        assert_eq!(b.venue["zimaboard"].ui_frame_p95_ms, Some(8.3));
+        assert_eq!(
+            b.venue["zimaboard"].ui_frame_low_power_igpu_p95_ms,
+            Some(16.7)
+        );
+        assert_eq!(b.venue["pi5"].ui_frame_p95_ms, Some(16.7));
+        assert_eq!(b.venue["pi4"].ui_frame_p95_ms, Some(16.7));
         assert_eq!(b.venue["lavapipe"].mode().unwrap(), Mode::ReportOnly);
         assert_eq!(b.venue["mac"].mode().unwrap(), Mode::ReportOnly);
         assert_eq!(b.global.binary_mb, 40.0);
+    }
+
+    /// ADR 0050: UI-only frames on a low-power iGPU (the ADR 0049 class) are judged by
+    /// "no dropped frame at 60 Hz"; every other adapter keeps 8.3 ms.
+    #[test]
+    fn ui_anim_limit_follows_the_adapter_class() {
+        let b = VenueBudget {
+            ui_frame_p95_ms: Some(8.3),
+            ui_frame_low_power_igpu_p95_ms: Some(16.7),
+            ..VenueBudget::default()
+        };
+        let ui = |backend: &str, low_power: Option<bool>| BenchReport {
+            scenario: "ui-anim".into(),
+            backend: backend.into(),
+            low_power_igpu: low_power,
+            frame_p95_ms: 9.4,
+            rss_mb: 100.0,
+            ..BenchReport::default()
+        };
+        let frame = |rows: Vec<Row>| {
+            rows.into_iter()
+                .find(|r| r.scenario == "ui-anim" && r.metric == "frame_p95_ms")
+                .unwrap()
+        };
+        let zima = ui("Vulkan Intel(R) HD Graphics 500 (APL 2)", Some(true));
+        let row = frame(check(&b, &global(), &[zima], None).unwrap());
+        assert_eq!(row.limit, Some(16.7));
+        assert!(row.ok, "{row:?}");
+        let other = ui("Vulkan Intel(R) Iris(R) Xe Graphics", Some(false));
+        let row = frame(check(&b, &global(), &[other], None).unwrap());
+        assert_eq!(row.limit, Some(8.3));
+        assert!(!row.ok, "{row:?}");
+        // a report from before ADR 0050 has no class: the strict limit
+        let old = ui("Vulkan Intel(R) HD Graphics 500 (APL 2)", None);
+        assert_eq!(
+            frame(check(&b, &global(), &[old], None).unwrap()).limit,
+            Some(8.3)
+        );
     }
 
     /// P5.2.2: shadow-map frames are reported next to the orbit, without a limit.

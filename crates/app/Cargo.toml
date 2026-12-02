@@ -45,7 +45,7 @@ ring.workspace = true
 # `.floorlight` bundles (ADR 0031 addendum 10; already in the tree for the SH3D import)
 zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }
 rfd = { workspace = true, optional = true, features = ["xdg-portal"] }
-tokio = { workspace = true, features = ["rt", "time", "sync", "macros", "net", "io-util"] }
+tokio = { workspace = true, features = ["rt", "time", "sync", "macros", "net", "io-util", "signal"] }
 # the client role's pinned hub link (ADR 0031 addendum 10; all already in the tree)
 tokio-tungstenite = { workspace = true, features = ["handshake"] }
 tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
@@ -79,6 +79,8 @@ workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { workspace = true, optional = true, features = ["keychain"] }
+objc2.workspace = true
+objc2-app-kit.workspace = true
 
 # The .deb (P7.7.1, ADR 0030): built in the release workflow with the `cargo-deb` CI tool,
 # `cargo deb -p floorlight-app --no-build --target <triple>` after the release build.
@@ -108,3 +110,9 @@ assets = [
     ["../../LICENSE-APACHE", "usr/share/doc/floorlight/", "644"],
     ["../../LICENSE-MIT", "usr/share/doc/floorlight/", "644"],
 ]
+
+# arm64: the release job cross-builds on an amd64 runner, where dpkg-shlibdeps cannot see
+# the arm64 libc, so `$auto` came out empty (rc.4). The cross images ship glibc 2.31.
+[package.metadata.deb.variants.arm64]
+name = "floorlight"
+depends = "libc6 (>= 2.31)"

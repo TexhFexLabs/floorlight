@@ -1,6 +1,13 @@
 # Kiosk: floorlight on a wall display
 
-floorlight runs full screen without a desktop under [cage](https://github.com/cage-kiosk/cage), a minimal Wayland kiosk compositor, started by systemd.
+floorlight runs full screen without a desktop under [cage](https://github.com/cage-kiosk/cage), a minimal Wayland kiosk compositor, started by systemd (`floorlight-kiosk.service`).
+
+A display can play one of two parts (see the diagrams in [install.md](install.md)):
+
+- **Hub with a display** (setup 3): the box is the hub and shows the house. Start role **Hub with app** (`hub+app`). Phones and the Mac pair with it on port 7420.
+- **Client of a hub**: the display gets the house from another hub, the [Home Assistant add-on](home-assistant-addon.md) or a [standalone hub](hub-and-web.md). Start role **Client of a hub**.
+
+The service starts `floorlight --kiosk`; the role comes from **Settings → This device → Start**.
 
 ## What kiosk mode does
 
@@ -20,30 +27,30 @@ All of this is set per device in **Settings → This device → Kiosk** (back to
 
 ## Setup on Debian or Ubuntu (Raspberry Pi OS, ZimaBoard)
 
-1. Install cage and copy the binary:
+1. Install cage and floorlight (the `.deb` from [GitHub Releases](https://github.com/TexhFexLabs/floorlight/releases) brings the binary, both systemd units and the udev rule; with the tarball, copy the binary to `/usr/local/bin`), then create the user:
    ```sh
-   sudo apt install cage
-   sudo install -m 755 floorlight /usr/local/bin/floorlight
+   sudo apt install cage ./floorlight_*_arm64.deb
    sudo useradd --create-home --groups video,input,render floorlight
    ```
-2. Set the device up once, as that user (pair it with your hub, or import a bundle from a USB stick):
-   ```sh
-   sudo -u floorlight floorlight pair --connect hub.local:7420 --code 123456
-   # or: sudo -u floorlight floorlight import /media/usb/setup.floorlight
-   ```
-3. Let the kiosk control the backlight (optional; without it the screen dims with a black overlay):
+2. Set the device up once, as that user:
+   - **as a client:** pair it with your hub (a code from **Settings → Devices** of the hub or the add-on panel, see [connect-devices.md](connect-devices.md)), or import a bundle from a USB stick:
+     ```sh
+     sudo -u floorlight floorlight pair --connect <hub-ip>:7420 --code 123456
+     # or: sudo -u floorlight floorlight import /media/usb/setup.floorlight
+     ```
+   - **as the hub:** import a bundle as above, or connect Home Assistant on the screen after the first start (**Settings → Home Assistant**, [home-assistant.md](home-assistant.md)). The first start as a hub prints the admin pairing code to the log.
+3. Let the kiosk control the backlight (optional; without it the screen dims with a black overlay). The `.deb` installs the rule already; from the tarball:
    ```sh
    sudo install -m 644 packaging/udev/90-floorlight-backlight.rules /etc/udev/rules.d/
    sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=backlight
    ```
-4. Install and start the service:
+4. Start the service (from the tarball, first copy `packaging/systemd/floorlight-kiosk.service` to `/etc/systemd/system/` and run `sudo systemctl daemon-reload`):
    ```sh
-   sudo install -m 644 packaging/systemd/floorlight-kiosk.service /etc/systemd/system/
-   sudo systemctl daemon-reload
    sudo systemctl enable --now floorlight-kiosk.service
    ```
+5. On the screen, choose the start role once in **Settings → This device → Start**: **Hub with app**, or **Client of a hub** and the hub address. The service needs no other flags.
 
-To start as a client of a hub without flags, choose **Settings → This device → Start as: Client of a hub** and the hub address once; the service then needs only `--kiosk`.
+Run either `floorlight-kiosk.service` or `floorlight-hub.service` on one box, not both: the kiosk in the role **Hub with app** already is the hub.
 
 ## Troubleshooting
 

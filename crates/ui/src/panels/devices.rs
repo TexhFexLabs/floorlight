@@ -32,6 +32,30 @@ pub struct DevicesPanel {
     confirm: Option<DeviceId>,
     /// The QR of the shown code's pairing URL (P6.6.3).
     pub qr: crate::qr::QrCache,
+    /// Last frame's copy button (tests).
+    pub copy_rect: Option<egui::Rect>,
+}
+
+/// How long a pairing code is valid (the hub's 5 minutes, ADR 0037).
+pub const CODE_TTL_MS: u64 = 300_000;
+
+/// The countdown of a shown code: "m:ss" and the part of its validity left (1 → 0); `None`
+/// once it expired.
+pub fn countdown(code: &ShownCode, now_ms: u64) -> Option<(String, f32)> {
+    let left = code.expires_ms.checked_sub(now_ms).filter(|&l| l > 0)?;
+    let secs = left.div_ceil(1000);
+    let part = (left as f32 / CODE_TTL_MS as f32).clamp(0.0, 1.0);
+    Some((format!("{}:{:02}", secs / 60, secs % 60), part))
+}
+
+/// Milliseconds until the countdown's next whole second, while a valid code is shown;
+/// `None` otherwise (no frames for it then, ADR 0047's one-frame-per-second rule).
+pub fn next_tick(code: Option<&ShownCode>, now_ms: u64) -> Option<u64> {
+    let left = code?.expires_ms.checked_sub(now_ms).filter(|&l| l > 0)?;
+    Some(match left % 1000 {
+        0 => 1000,
+        r => r,
+    })
 }
 
 /// The role's label key.
@@ -140,70 +164,164 @@ impl DevicesPanel {
         now_ms: u64,
         pair_base: Option<&str>,
     ) -> Option<DevicesAction> {
+        use crate::ds::widgets::{Button, ButtonKind, ButtonSize};
+        let t = crate::ds::tokens(ui.ctx());
         let mut action = None;
         match devices {
             None => {
-                ui.label(i18n.t("devices-loading"));
+                ui.label(
+                    crate::ds::text::small(i18n.t("devices-loading").as_ref(), &t).color(t.dim),
+                );
             }
             Some([]) => {
-                ui.label(i18n.t("devices-none"));
+                crate::ds::surfaces::EmptyState::new(
+                    crate::ds::icon::Icon::Smartphone,
+                    i18n.t("devices-none").as_ref(),
+                    "",
+                )
+                .show(ui);
             }
             Some(list) => {
-                egui::Grid::new("devices-grid")
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for d in list {
-                            ui.label(&*d.name);
-                            ui.label(i18n.t(role_key(d.role)));
-                            ui.weak(ago(i18n, now_ms, d.last_seen_ms));
-                            if self.confirm == Some(d.id) {
-                                if ui.button(i18n.t("devices-revoke-confirm")).clicked() {
-                                    action = self.confirm_revoke();
-                                }
-                                if ui.button(i18n.t("editor-cancel")).clicked() {
-                                    self.cancel_revoke();
-                                }
-                            } else if ui.button(i18n.t("devices-revoke")).clicked() {
-                                self.ask_revoke(d.id);
-                            }
-                            ui.end_row();
+                crate::ds::surfaces::Card::new().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    for (i, d) in list.iter().enumerate() {
+                        if i > 0 {
+                            crate::ds::surfaces::Section::separator(ui);
                         }
-                    });
+                        ui.horizontal(|ui| {
+                            ui.set_min_height(t.touch(40.0));
+                            crate::ds::icon::show(
+                                ui,
+                                crate::ds::icon::Icon::Smartphone,
+                                16.0,
+                                t.dim,
+                            );
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 1.0;
+                                ui.label(crate::ds::text::body(&*d.name, &t));
+                                ui.label(
+                                    crate::ds::text::small(ago(i18n, now_ms, d.last_seen_ms), &t)
+                                        .color(t.dim),
+                                );
+                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if self.confirm == Some(d.id) {
+                                        if Button::new(&i18n.t("editor-cancel"))
+                                            .kind(ButtonKind::Ghost)
+                                            .size(ButtonSize::S)
+                                            .show(ui)
+                                            .clicked()
+                                        {
+                                            self.cancel_revoke();
+                                        }
+                                        if Button::new(&i18n.t("devices-revoke-confirm"))
+                                            .kind(ButtonKind::Danger)
+                                            .size(ButtonSize::S)
+                                            .show(ui)
+                                            .clicked()
+                                        {
+                                            action = self.confirm_revoke();
+                                        }
+                                    } else if Button::new(&i18n.t("devices-revoke"))
+                                        .kind(ButtonKind::Ghost)
+                                        .size(ButtonSize::S)
+                                        .show(ui)
+                                        .clicked()
+                                    {
+                                        self.ask_revoke(d.id);
+                                    }
+                                    let c = match d.role {
+                                        Role::Admin => t.accent,
+                                        Role::Controller => t.info,
+                                        Role::Viewer => t.dim,
+                                    };
+                                    crate::ds::surfaces::Pill::new(&i18n.t(role_key(d.role)), c)
+                                        .show(ui);
+                                },
+                            );
+                        });
+                    }
+                });
             }
         }
-        ui.separator();
-        ui.label(i18n.t("devices-new-code"));
-        ui.horizontal(|ui| {
-            for role in [Role::Viewer, Role::Controller, Role::Admin] {
-                if ui.button(i18n.t(role_key(role))).clicked() {
-                    action = Some(DevicesAction::IssueCode(role));
+        ui.add_space(t.space[4]);
+        crate::ds::surfaces::Section::new(&i18n.t("devices-new-code")).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for role in [Role::Viewer, Role::Controller, Role::Admin] {
+                    if Button::new(&i18n.t(role_key(role)))
+                        .kind(ButtonKind::Secondary)
+                        .size(ButtonSize::S)
+                        .show(ui)
+                        .clicked()
+                    {
+                        action = Some(DevicesAction::IssueCode(role));
+                    }
+                }
+            });
+            self.copy_rect = None;
+            if let Some(c) = code
+                && let Some((left, part)) = countdown(c, now_ms)
+            {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(group_code(&c.code))
+                            .font(crate::ds::text::font(crate::ds::text::Weight::Mono, 40.0))
+                            .color(t.text),
+                    );
+                    ui.add_space(t.space[2]);
+                    let copy = crate::ds::widgets::IconButton::new(crate::ds::icon::Icon::Copy)
+                        .size(32.0)
+                        .tooltip(i18n.t("devices-copy").as_ref())
+                        .show(ui);
+                    self.copy_rect = Some(copy.rect);
+                    if copy.clicked() {
+                        ui.ctx().copy_text(c.code.to_string());
+                    }
+                });
+                // the expiry bar and the live mm:ss
+                ui.horizontal(|ui| {
+                    let (r, _) =
+                        ui.allocate_exact_size(egui::vec2(200.0, 4.0), egui::Sense::hover());
+                    let p = ui.painter();
+                    p.rect_filled(r, 2.0, t.line);
+                    let mut fill = r;
+                    fill.set_width(r.width() * part);
+                    p.rect_filled(fill, 2.0, if part < 0.2 { t.warn } else { t.accent });
+                    ui.add_space(t.space[2]);
+                    ui.label(crate::ds::text::mono(left, &t).color(t.dim));
+                });
+                if let Some(ms) = next_tick(Some(c), now_ms) {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(ms));
+                }
+                let mut args = FluentArgs::new();
+                args.set("role", i18n.t(role_key(c.role)).into_owned());
+                ui.label(
+                    crate::ds::text::small(
+                        i18n.t_args("devices-code-for", Some(&args)).as_ref(),
+                        &t,
+                    )
+                    .color(t.dim),
+                );
+                if let Some(base) = pair_base
+                    && let Some(img) = self.qr.get(&crate::qr::pair_url(base, &c.code))
+                {
+                    ui.add_space(8.0);
+                    ui.label(crate::ds::text::eyebrow(i18n.t("devices-qr").as_ref(), &t));
+                    crate::qr::paint(ui, img, 240.0);
+                }
+                if let Some(fp) = &c.fingerprint {
+                    ui.label(crate::ds::text::eyebrow(
+                        i18n.t("devices-fingerprint").as_ref(),
+                        &t,
+                    ));
+                    ui.label(crate::ds::text::mono(fingerprint_lines(fp), &t));
                 }
             }
         });
-        if let Some(c) = code.filter(|c| c.expires_ms > now_ms) {
-            ui.add_space(8.0);
-            ui.label(
-                egui::RichText::new(group_code(&c.code))
-                    .size(40.0)
-                    .monospace()
-                    .strong(),
-            );
-            let mut args = FluentArgs::new();
-            args.set("role", i18n.t(role_key(c.role)).into_owned());
-            args.set("min", c.expires_ms.saturating_sub(now_ms).div_ceil(60_000));
-            ui.label(i18n.t_args("devices-code-valid", Some(&args)));
-            if let Some(base) = pair_base
-                && let Some(img) = self.qr.get(&crate::qr::pair_url(base, &c.code))
-            {
-                ui.add_space(8.0);
-                ui.label(i18n.t("devices-qr"));
-                crate::qr::paint(ui, img, 240.0);
-            }
-            if let Some(fp) = &c.fingerprint {
-                ui.label(i18n.t("devices-fingerprint"));
-                ui.monospace(fingerprint_lines(fp));
-            }
-        }
         action
     }
 }
@@ -238,6 +356,81 @@ mod tests {
         let fp = fingerprint_lines(&[0xab; 32]);
         assert_eq!(fp.lines().count(), 2);
         assert!(fp.starts_with("ABAB ABAB "));
+    }
+
+    /// P8.12.3: one UI frame per second, only while a valid code is shown; the frame lands
+    /// on the next whole second of the countdown.
+    #[test]
+    fn countdown_ticks_only_while_code_shown() {
+        let code = ShownCode {
+            code: "123456".into(),
+            role: Role::Viewer,
+            expires_ms: 300_000,
+            fingerprint: None,
+        };
+        assert_eq!(countdown(&code, 0), Some(("5:00".to_owned(), 1.0)));
+        let (text, left) = countdown(&code, 61_500).unwrap();
+        assert_eq!(text, "3:59");
+        assert!((left - 238.5 / 300.0).abs() < 1e-4);
+        assert_eq!(countdown(&code, 300_000), None, "expired");
+        assert_eq!(next_tick(Some(&code), 61_500), Some(500));
+        assert_eq!(next_tick(Some(&code), 61_000), Some(1_000));
+        assert_eq!(next_tick(Some(&code), 299_999), Some(1));
+        assert_eq!(
+            next_tick(Some(&code), 300_000),
+            None,
+            "no tick after expiry"
+        );
+        assert_eq!(next_tick(None, 0), None, "no tick without a code");
+    }
+
+    /// P8.12.3: the copy button puts the bare code on the clipboard.
+    #[test]
+    fn copy_puts_code_on_clipboard() {
+        let ctx = egui::Context::default();
+        let t = crate::ds::Tokens::fallback();
+        crate::ds::apply(&ctx, &t, egui::Visuals::dark());
+        let i18n = I18n::new("en");
+        let mut p = DevicesPanel::default();
+        let code = ShownCode {
+            code: "123456".into(),
+            role: Role::Admin,
+            expires_ms: 300_000,
+            fingerprint: None,
+        };
+        let frame = |events: Vec<egui::Event>, p: &mut DevicesPanel| {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900.0, 900.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                p.body(ui, &i18n, Some(&[]), Some(&code), 1_000, None);
+            });
+            out.textures_delta.clear();
+            out.platform_output
+        };
+        frame(vec![], &mut p);
+        let at = p.copy_rect.expect("copy button shown").center();
+        frame(vec![egui::Event::PointerMoved(at)], &mut p);
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![press(true)], &mut p);
+        let out = frame(vec![press(false)], &mut p);
+        assert!(
+            out.commands
+                .iter()
+                .any(|c| matches!(c, egui::OutputCommand::CopyText(s) if s == "123456")),
+            "{:?}",
+            out.commands
+        );
     }
 
     #[test]

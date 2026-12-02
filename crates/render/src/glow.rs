@@ -95,6 +95,28 @@ pub fn glow_color(e: [f32; 4]) -> [f32; 4] {
     [e[0] * k, e[1] * k, e[2] * k, e[3]]
 }
 
+/// CPU mirror of the theme glow blending in `glow.wgsl` (P8.2.3): neutral / warm-white
+/// lamps glow in the theme's `glow` colour while saturated RGB lamps keep their hue.
+pub fn glow_color_themed(e: [f32; 4], theme_glow: [f32; 4]) -> [f32; 4] {
+    let base = glow_color(e);
+    let cmax = e[0].max(e[1]).max(e[2]);
+    let cmin = e[0].min(e[1]).min(e[2]);
+    let sat = if cmax > 1e-4 {
+        (cmax - cmin) / cmax
+    } else {
+        0.0
+    };
+    let t = ((0.85 - sat) / 0.30).clamp(0.0, 1.0);
+    let w = t * t * (3.0 - 2.0 * t);
+    let k = e[3] * GLOW_GAIN;
+    [
+        base[0] + (theme_glow[0] * k - base[0]) * w,
+        base[1] + (theme_glow[1] * k - base[1]) * w,
+        base[2] + (theme_glow[2] * k - base[2]) * w,
+        e[3],
+    ]
+}
+
 fn centre(m: &Mat4) -> Vec3 {
     m.w_axis.truncate()
 }
@@ -397,5 +419,21 @@ mod tests {
         assert!(pair[0] != u32::MAX && pair[1] != u32::MAX, "decal and cone");
         // off lamps have alpha 0
         assert!(inst.iter().all(|g| g.color[3] == 0.0));
+    }
+
+    /// P8.2.3: warm/neutral lamps glow in the theme's `glow` colour while saturated RGB
+    /// lamps preserve their real hue.
+    #[test]
+    fn theme_glow_tints_neutral_lamps_and_keeps_rgb() {
+        let terminal_glow = [0.68, 1.0, 0.44, 1.0];
+        let warm = glow_color_themed([1.0, 0.82, 0.48, 1.0], terminal_glow);
+        for c in 0..3 {
+            assert!(
+                (warm[c] - terminal_glow[c] * GLOW_GAIN).abs() < 1e-4,
+                "channel {c}: {warm:?}"
+            );
+        }
+        let red = glow_color_themed([1.0, 0.0, 0.0, 1.0], terminal_glow);
+        assert!((red[0] - GLOW_GAIN).abs() < 1e-4 && red[1] < 1e-4 && red[2] < 1e-4);
     }
 }

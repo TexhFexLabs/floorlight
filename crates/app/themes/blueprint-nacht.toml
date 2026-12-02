@@ -1,0 +1,25 @@
+# Blueprint Nacht (built-in, ADR 0041). Values from docs/design/mockups/theme.js; colours are
+# sRGB hex, floorlight converts them to linear. The first nine keys are the core set;
+# the rest are optional and derived when missing.
+name = "Blueprint Nacht"
+dark = true
+
+[colors]
+background = "#060e1a"
+wall = "#95adcb"
+floor = "#0f1d33"
+block = "#7c95b3"
+edge = "#daedff"
+accent = "#5cc8ff"
+text = "#e6eef8"
+panel = "#0d192c"
+warn = "#ffb84d"
+surface = "#091322"
+card = "#122138"
+dim = "#93a7c2"
+faint = "#5a6e8a"
+on_accent = "#04121f"
+ok = "#50c878"
+alert = "#eb554b"
+info = "#60b2e0"
+glow = "#ffd27a"

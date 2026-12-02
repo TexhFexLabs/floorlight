@@ -21,7 +21,7 @@ pub enum TileLevel {
 
 impl TileLevel {
     /// Accent / border colour for this level.
-    pub fn color(self, t: &crate::style::Tokens) -> egui::Color32 {
+    pub fn color(self, t: &crate::ds::Tokens) -> egui::Color32 {
         match self {
             Self::Normal => t.info,
             Self::Warn => t.warn,
@@ -30,27 +30,16 @@ impl TileLevel {
     }
 
     /// Subtle tile fill tint for warn/crit.
-    pub fn fill(self, t: &crate::style::Tokens) -> egui::Color32 {
+    pub fn fill(self, t: &crate::ds::Tokens) -> egui::Color32 {
         match self {
             Self::Normal => t.card,
-            Self::Warn => crate::style::mix(t.card, t.warn, 0.18),
-            Self::Crit => crate::style::mix(t.card, t.alert, 0.2),
+            Self::Warn => crate::ds::color::mix_oklab(t.card, t.warn, 0.18),
+            Self::Crit => crate::ds::color::mix_oklab(t.card, t.alert, 0.2),
         }
     }
 }
 
-/// Classifies a service entity's state: `Some(true)` = up, `Some(false)` = down,
-/// `None` = unavailable / unknown.
-fn service_up(state: &str) -> Option<bool> {
-    match state.trim().to_ascii_lowercase().as_str() {
-        "on" | "running" | "up" | "ok" | "connected" | "active" | "healthy" | "true" | "1" => {
-            Some(true)
-        }
-        "off" | "stopped" | "exited" | "dead" | "down" | "failed" | "error" | "disconnected"
-        | "false" | "0" => Some(false),
-        _ => None,
-    }
-}
+use floorlight_core::alerts::service_up;
 
 /// Counts `(up, down, total)` for a `Services` tile. Entities that are `unavailable` or
 /// missing count towards `total` (not `up` and not explicitly `down`).

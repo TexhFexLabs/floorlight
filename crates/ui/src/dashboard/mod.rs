@@ -6,27 +6,19 @@ pub mod chart;
 pub mod metrics;
 pub mod setup;
 pub mod tiles;
+pub mod view;
 
 use floorlight_core::Replica;
 use floorlight_protocol::EntityRef;
 use floorlight_protocol::dash::{Dashboards, Metric, ServerDash};
 use glam::Vec2;
 
-use self::chart::{SparkCache, draw_detail_chart};
-use self::tiles::{
-    MIN_TILE_H, MIN_TILE_W, TILE_GAP, TileLevel, format_tile_value, grid_columns, tile_label,
-    tile_level,
-};
+use self::chart::SparkCache;
+use self::tiles::{TileLevel, format_tile_value, tile_label, tile_level};
 use crate::I18n;
 use crate::gesture::{SwipeDir, horizontal_swipe};
 
-/// Active viewer page.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Page {
-    #[default]
-    Scene3d,
-    Dashboard,
-}
+pub use crate::app::page::Page;
 
 /// State of the viewer's dashboard page.
 #[derive(Default)]
@@ -42,6 +34,10 @@ pub struct DashboardPage {
     val_buf: String,
     /// Pointer press origin inside the dashboard for horizontal swipe detection.
     swipe_start: Option<Vec2>,
+    /// 24 h series for the charts and sparklines (P8.6.2).
+    pub series: view::SeriesCache,
+    /// The "Thresholds" button was pressed (the shell opens the setup).
+    pub setup_request: bool,
 }
 
 impl DashboardPage {
@@ -192,6 +188,7 @@ impl DashboardPage {
         i18n: &I18n,
         replica: &Replica,
         now_unix_s: Option<i64>,
+        admin: bool,
     ) -> bool {
         let mut changed = false;
         let dashboards = replica.dashboards();
@@ -230,197 +227,171 @@ impl DashboardPage {
             }
         }
 
-        let tk = crate::style::tokens(root.ctx());
+        let tk = crate::ds::tokens(root.ctx());
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(tk.bg).inner_margin(egui::Margin {
-                left: 16,
-                right: 16,
-                top: 52,
+                left: 28,
+                right: 28,
+                top: 22,
                 bottom: 16,
             }))
             .show(root, |ui| {
-                let Some(dash) = dashboards.filter(|d| !d.servers.is_empty()) else {
-                    ui.centered_and_justified(|ui| {
-                        ui.label(
-                            egui::RichText::new(i18n.t("dash-empty"))
-                                .size(16.0)
-                                .color(tk.text_dim),
-                        );
-                    });
-                    return;
-                };
-
-                // Server tab strip
-                ui.horizontal_wrapped(|ui| {
-                    for (i, srv) in dash.servers.iter().enumerate() {
-                        if ui
-                            .selectable_label(
-                                self.selected == i,
-                                egui::RichText::new(&*srv.name).size(15.0),
+                ui.scope_builder(
+                    egui::UiBuilder::new().scope_id(egui::Id::unique("dashboard-page-body")),
+                    |ui| {
+                        let Some(dash) = dashboards.filter(|d| !d.servers.is_empty()) else {
+                            crate::ds::surfaces::EmptyState::new(
+                                crate::ds::icon::Icon::Server,
+                                i18n.t("dash-empty").as_ref(),
+                                "",
                             )
-                            .clicked()
-                            && self.selected != i
-                        {
-                            self.selected = i;
-                            self.open_tile = None;
-                            changed = true;
-                        }
-                    }
-                });
-                ui.add_space(10.0);
-
-                let srv = &dash.servers[self.selected];
-                if srv.tiles.is_empty() {
-                    ui.weak(i18n.t("dash-no-tiles"));
-                    return;
-                }
-
-                // Responsive tile grid: min 180 × 120 px, 2 columns at 800 px
-                let avail_w = ui.available_width().max(MIN_TILE_W);
-                let cols = grid_columns(avail_w);
-                let tile_w = ((avail_w - TILE_GAP * (cols.saturating_sub(1) as f32)) / cols as f32)
-                    .max(MIN_TILE_W);
-                let tile_h = MIN_TILE_H.max(132.0);
-                let lang = i18n.lang();
-
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    for (row_idx, row) in srv.tiles.chunks(cols).enumerate() {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = TILE_GAP;
-                            for (col_idx, tile) in row.iter().enumerate() {
-                                let tile_idx = row_idx * cols + col_idx;
-                                let level = tile_level(tile, replica);
-                                format_tile_value(
-                                    &mut self.val_buf,
-                                    tile,
+                            .show(ui);
+                            return;
+                        };
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                let out = view::body(
+                                    ui,
+                                    &dash.servers,
+                                    self.selected,
                                     replica,
-                                    lang,
+                                    i18n,
                                     now_unix_s,
+                                    admin,
+                                    &mut self.series,
                                 );
-                                let label = tile_label(tile, i18n);
-                                let (rect, resp) = ui.allocate_exact_size(
-                                    egui::vec2(tile_w, tile_h),
-                                    egui::Sense::click(),
-                                );
-                                let painter = ui.painter_at(rect);
-                                let stroke_w = if level == TileLevel::Normal { 1.0 } else { 2.0 };
-                                painter.rect(
-                                    rect,
-                                    8.0,
-                                    level.fill(&tk),
-                                    egui::Stroke::new(stroke_w, level.color(&tk)),
-                                    egui::StrokeKind::Inside,
-                                );
-                                // Label (top-left)
-                                painter.text(
-                                    egui::pos2(rect.left() + 12.0, rect.top() + 10.0),
-                                    egui::Align2::LEFT_TOP,
-                                    label.as_ref(),
-                                    egui::FontId::proportional(13.0),
-                                    tk.text_dim,
-                                );
-                                // Current value (prominent)
-                                let val_col = match level {
-                                    TileLevel::Normal => tk.text_main,
-                                    TileLevel::Warn | TileLevel::Crit => level.color(&tk),
-                                };
-                                painter.text(
-                                    egui::pos2(rect.left() + 12.0, rect.top() + 30.0),
-                                    egui::Align2::LEFT_TOP,
-                                    &self.val_buf,
-                                    egui::FontId::proportional(24.0),
-                                    val_col,
-                                );
-                                // 24 h sparkline (bottom band) for numeric metrics
-                                if tile.metric != Metric::Services
-                                    && tile.metric != Metric::Uptime
-                                    && let Some(entity) = tile.entities.first()
+                                if let Some(i) = out.select
+                                    && i != self.selected
                                 {
-                                    let spark_rect = egui::Rect::from_min_max(
-                                        egui::pos2(rect.left() + 10.0, rect.top() + 68.0),
-                                        egui::pos2(rect.right() - 10.0, rect.bottom() - 10.0),
-                                    );
-                                    self.spark.draw(
-                                        &painter,
-                                        spark_rect,
-                                        entity,
-                                        replica.history(),
-                                        egui::Stroke::new(1.5, level.color(&tk)),
-                                    );
-                                }
-                                if resp.clicked() {
-                                    self.open_tile = Some(tile_idx);
+                                    self.selected = i;
+                                    self.open_tile = None;
                                     changed = true;
                                 }
-                            }
-                        });
-                        ui.add_space(TILE_GAP);
-                    }
-                });
-
-                // Detail chart window for a tapped tile
-                if let Some(ti) = self.open_tile {
-                    if let Some(tile) = srv.tiles.get(ti) {
-                        let mut stay_open = true;
-                        let title = format!("{} – {}", srv.name, tile_label(tile, i18n));
-                        let level = tile_level(tile, replica);
-                        egui::Window::new(title)
-                            .open(&mut stay_open)
-                            .collapsible(false)
-                            .resizable(true)
-                            .default_width(560.0)
-                            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                            .show(&ctx, |ui| {
-                                format_tile_value(
-                                    &mut self.val_buf,
-                                    tile,
-                                    replica,
-                                    lang,
-                                    now_unix_s,
-                                );
-                                ui.horizontal(|ui| {
-                                    ui.strong(egui::RichText::new(&self.val_buf).size(22.0));
-                                    if let Some(w) = tile.warn {
-                                        let mut a = crate::FluentArgs::new();
-                                        a.set("v", w.to_string());
-                                        ui.weak(i18n.t_args("dash-threshold-warn", Some(&a)));
-                                    }
-                                    if let Some(c) = tile.crit {
-                                        let mut a = crate::FluentArgs::new();
-                                        a.set("v", c.to_string());
-                                        ui.weak(i18n.t_args("dash-threshold-crit", Some(&a)));
-                                    }
-                                });
-                                ui.add_space(6.0);
-                                if tile.metric == Metric::Services {
-                                    for e in &tile.entities {
-                                        let st =
-                                            replica.view(e).map_or("–", |v| v.state.as_ref());
-                                        ui.label(format!("{}: {st}", e.id.as_str()));
-                                    }
-                                } else if let Some(entity) = tile.entities.first() {
-                                    let empty = i18n.t("dash-no-history");
-                                    draw_detail_chart(
-                                        ui,
-                                        entity,
-                                        replica.history(),
-                                        tile.warn,
-                                        tile.crit,
-                                        level.color(&tk),
-                                        lang,
-                                        empty.as_ref(),
-                                    );
+                                if let Some(i) = out.open_tile {
+                                    self.open_tile = Some(i);
+                                    changed = true;
+                                }
+                                if out.thresholds {
+                                    self.setup_request = true;
+                                    changed = true;
                                 }
                             });
-                        if !stay_open {
-                            self.open_tile = None;
-                            changed = true;
+                        let srv = &dash.servers[self.selected.min(dash.servers.len() - 1)];
+                        if let Some(ti) = self.open_tile {
+                            match srv.tiles.get(ti) {
+                                Some(tile) => {
+                                    if !self.detail(&ctx, srv, tile, replica, i18n, now_unix_s) {
+                                        self.open_tile = None;
+                                        changed = true;
+                                    }
+                                }
+                                None => self.open_tile = None,
+                            }
                         }
-                    } else {
-                        self.open_tile = None;
+                    },
+                );
+            });
+        changed
+    }
+
+    /// The 24 h chart of one tile over a dimmed page; `false` once it was closed.
+    fn detail(
+        &mut self,
+        ctx: &egui::Context,
+        srv: &ServerDash,
+        tile: &floorlight_protocol::dash::Tile,
+        replica: &Replica,
+        i18n: &I18n,
+        now_unix_s: Option<i64>,
+    ) -> bool {
+        use crate::ds::text;
+        let t = crate::ds::tokens(ctx);
+        let screen = ctx.content_rect();
+        let w = 640.0_f32.min(screen.width() - 32.0);
+        let h = 380.0_f32.min(screen.height() - 32.0);
+        let rect = egui::Rect::from_center_size(screen.center(), egui::vec2(w, h));
+        let mut open = !ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        egui::Area::new(egui::Id::unique("dash-detail"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min)
+            .fade_in(false)
+            .show(ctx, |ui| {
+                let scrim = ui.interact(
+                    screen,
+                    egui::Id::unique("dash-detail-scrim"),
+                    egui::Sense::click(),
+                );
+                ui.painter()
+                    .rect_filled(screen, 0.0, t.shade.gamma_multiply(0.6));
+                crate::ds::surfaces::paint_glass(ui, rect, t.radius.panel, true);
+                ui.interact(
+                    rect,
+                    egui::Id::unique("dash-detail-card"),
+                    egui::Sense::click(),
+                );
+                if scrim.clicked()
+                    && ctx
+                        .input(|i| i.pointer.interact_pos())
+                        .is_some_and(|p| !rect.contains(p))
+                {
+                    open = false;
+                }
+                let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(20.0)));
+                let level = tile_level(tile, replica);
+                ui.horizontal(|ui| {
+                    ui.label(text::title(
+                        format!("{} · {}", srv.name, tile_label(tile, i18n)),
+                        &t,
+                    ));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if crate::ds::widgets::IconButton::new(crate::ds::icon::Icon::X)
+                            .tooltip(&i18n.t("panel-close"))
+                            .show(ui)
+                            .clicked()
+                        {
+                            open = false;
+                        }
+                    });
+                });
+                format_tile_value(&mut self.val_buf, tile, replica, i18n.lang(), now_unix_s);
+                let (n, unit) = crate::info_card::split_unit(&self.val_buf);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    ui.label(text::display(n, &t, false));
+                    ui.label(text::small(unit, &t).color(t.dim));
+                });
+                ui.add_space(8.0);
+                if tile.metric == Metric::Services {
+                    for row in view::service_rows(tile, replica) {
+                        ui.label(text::mono(format!("{} · {:?}", row.name, row.status), &t));
+                    }
+                } else if let Some(e) = tile.entities.first() {
+                    match self.series.get(e, replica.history()) {
+                        Some(s) => {
+                            let color = match level {
+                                TileLevel::Normal => t.text,
+                                TileLevel::Warn => t.warn,
+                                TileLevel::Crit => t.alert,
+                            };
+                            let labels: [&str; 5] = ["−24 h", "−18 h", "−12 h", "−6 h", "0"];
+                            crate::ds::data::AreaChart::new(("dash-detail", e.id.as_str()), s)
+                                .band(true)
+                                .dots(true)
+                                .threshold(tile.warn)
+                                .color(color)
+                                .x_labels(&labels)
+                                .height(ui.available_height().max(120.0))
+                                .show(&mut ui);
+                        }
+                        None => {
+                            ui.label(
+                                text::small(i18n.t("dash-no-history").as_ref(), &t).color(t.dim),
+                            );
+                        }
                     }
                 }
             });
-        changed
+        open
     }
 }

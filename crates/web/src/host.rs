@@ -26,7 +26,10 @@ use winit::window::{Window, WindowId};
 use crate::bridge::ws_url;
 use crate::mock::MockCore;
 use crate::transport::{WsLink, download};
-use crate::{BackendChoice, FrameClock, backend_choice, query_param, stats_flag};
+use crate::{
+    BackendChoice, FrameClock, backend_choice, gallery_flag, gallery_objects_flag, query_param,
+    stats_flag,
+};
 
 /// Where the shell's messages go.
 enum Backend {
@@ -131,7 +134,14 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
                 .map_err(|e| e.to_string())?;
         (house, 1)
     } else {
-        (empty_house(), 0)
+        // the last house from this browser's cache shows at once (a panel that HA mounts
+        // again after navigation, P8.13.3); rev 0, so the hub's house replaces it
+        let cached =
+            local_storage().and_then(|s| s.get_item(crate::bridge::HOUSE_CACHE_KEY).ok().flatten());
+        (
+            crate::bridge::cached_house(cached.as_deref()).unwrap_or_else(empty_house),
+            0,
+        )
     };
     let geometry = floorlight_house::build_geometry(&house).map_err(|e| e.to_string())?;
     let mut state = AppState::new(OrbitCamera::framing(bounds_or_default(&house)));
@@ -146,6 +156,7 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
         let url = ws_url(
             &location.protocol().unwrap_or_default(),
             &location.host().unwrap_or_default(),
+            &location.pathname().unwrap_or_default(),
         );
         let seed = (js_sys::Math::random() * u64::MAX as f64) as u64;
         Backend::Hub(WsLink::connect(url, server.clone(), seed))
@@ -154,6 +165,13 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
     // admins manage the hub from here too; the hub checks every message's role
     ui.hub = !demo;
     // `?stats=1`: frame-time p95 of the last 300 frames and the graphics API (P3.3.4)
+    if gallery_flag(&query) {
+        let mut g = floorlight_ui::ds::gallery::Gallery::default();
+        if gallery_objects_flag(&query) {
+            g.set_page(floorlight_ui::ds::gallery::GalleryPage::Objects);
+        }
+        ui.gallery = Some(g);
+    }
     if stats_flag(&query) {
         ui.hud.visible = true;
         ui.stats_window = Some(300);
@@ -193,7 +211,7 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
 /// The `localStorage` item that holds the viewer preferences (`k=v;k=v`).
 const PREFS_KEY: &str = "floorlight.prefs";
 
-fn local_storage() -> Option<web_sys::Storage> {
+pub(crate) fn local_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok().flatten()
 }
 
@@ -274,6 +292,7 @@ impl Host for WebHost {
             system_language: lang,
             keyring: false,
             pair_base: web_sys::window().and_then(|w| w.location().origin().ok()),
+            hostname: "floorlight".into(),
         }
     }
 
@@ -379,6 +398,7 @@ impl WebApp {
         };
         match result {
             Ok((gpu, surface)) => {
+                self.shell.set_insets(safe_insets());
                 console_log(&format!(
                     "floorlight: {} on {:?}, msaa {}, u32 indices {}",
                     gpu.info.name, gpu.info.backend, gpu.msaa, gpu.index_u32
@@ -483,6 +503,10 @@ impl ApplicationHandler<WebEvent> for WebApp {
             _ => false,
         };
         let now_ms = self.now_ms();
+        if matches!(event, WindowEvent::Resized(_)) {
+            // a rotation changes the notch side (D23)
+            self.shell.set_insets(safe_insets());
+        }
         match input::window_event(&mut self.shell, &event, consumed, now_ms, &mut self.host) {
             WindowAction::Redraw => self.redraw(),
             WindowAction::Exit => event_loop.exit(),
@@ -498,6 +522,35 @@ impl ApplicationHandler<WebEvent> for WebApp {
             )),
             None => ControlFlow::Wait,
         });
+    }
+}
+
+/// The safe-area insets from the CSS variables `index.html` sets on `<body>` (D23).
+fn safe_insets() -> floorlight_ui::app::shell::Insets {
+    let read = || -> Option<[f32; 4]> {
+        let window = web_sys::window()?;
+        let body = window.document()?.body()?;
+        let style = window.get_computed_style(&body).ok()??;
+        let px = |name: &str| {
+            style
+                .get_property_value(name)
+                .ok()
+                .and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok())
+                .unwrap_or(0.0)
+        };
+        Some([
+            px("--fl-safe-top"),
+            px("--fl-safe-right"),
+            px("--fl-safe-bottom"),
+            px("--fl-safe-left"),
+        ])
+    };
+    let [top, right, bottom, left] = read().unwrap_or_default();
+    floorlight_ui::app::shell::Insets {
+        top,
+        right,
+        bottom,
+        left,
     }
 }
 

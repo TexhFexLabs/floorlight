@@ -19,6 +19,7 @@ use floorlight_hub::fanout::{AdminRequest, Fanout, Lane, Routed, SessionId};
 use floorlight_hub::registry::Registry;
 
 use crate::hub_cli::unix_ms;
+use floorlight_core::alerts::ALERT_TICK_MS;
 use floorlight_core::sun::SUN_TICK_MS;
 use floorlight_hub::server::{self, HubEvent, ServerConfig, WebSwitch};
 use floorlight_protocol::{HubSettings, Notice, Role, SaveOutcome, ServerMsg, SourceId};
@@ -117,6 +118,8 @@ pub struct IoParts {
     pub house: Option<HouseHost>,
     /// The core host's settings files.
     pub settings: Option<HostFiles>,
+    /// `--demo` (P8.0.2): the demo source stands in for Home Assistant.
+    pub demo: Option<floorlight_sources::demo::DemoSource>,
 }
 
 /// `hub.toml` with its content, and `credentials.toml` (P3.1.5, P3.1.6).
@@ -139,6 +142,17 @@ pub struct HubListen {
     /// `hub/lock`, held while the hub runs (`floorlight import` refuses meanwhile); `None`
     /// when the caller holds it already (`hub+app`, like `standalone`).
     pub lock: Option<std::fs::File>,
+    /// The Home Assistant add-on's ingress listener (P8.13.2); `None` elsewhere.
+    pub ingress: Option<IngressListen>,
+}
+
+/// The add-on's ingress port (ADR 0048).
+pub struct IngressListen {
+    pub listener: std::net::TcpListener,
+    /// The only peer allowed (the Supervisor proxy).
+    pub proxy: std::net::IpAddr,
+    /// The `admin_users` add-on option.
+    pub admin_users: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -238,8 +252,10 @@ impl IoThread {
                     hub,
                     house,
                     settings,
+                    demo,
                 } = parts;
                 let mut io = Io::new(cfg, tls, local, house, w);
+                io.demo = demo;
                 io.ca_pem = ca;
                 io.reset_artwork();
                 let dash = settings
@@ -303,6 +319,8 @@ struct Io {
     has_ui: bool,
     hub_rx: Option<mpsc::Receiver<HubEvent>>,
     registry: Option<Registry>,
+    /// HA users' roles on the ingress port (the add-on, P8.13.2).
+    ingress_roles: Option<floorlight_hub::roles::IngressRoles>,
     /// `hub/lock` while the hub runs.
     hub_lock: Option<std::fs::File>,
     house: Option<HouseHost>,
@@ -337,6 +355,14 @@ struct Io {
     refresh: Option<RefreshState>,
     login: Option<LoginSlot>,
     login_seq: u64,
+    /// `--demo` (P8.0.2): answers in place of Home Assistant.
+    demo: Option<floorlight_sources::demo::DemoSource>,
+    /// The house or the dashboards changed: rebuild what the alert rules watch (P8.5.1).
+    alerts_stale: bool,
+    /// Entities changed (or the timer fired): re-evaluate the alerts before delivering.
+    alerts_dirty: bool,
+    /// Unix ms of the last timed alert evaluation.
+    last_alert_ms: u64,
 }
 
 impl Io {
@@ -390,6 +416,10 @@ impl Io {
             }),
             login: None,
             login_seq: 0,
+            demo: None,
+            alerts_stale: true,
+            alerts_dirty: false,
+            last_alert_ms: 0,
             url: cfg.ha_url,
             tls,
             wake,
@@ -410,6 +440,7 @@ impl Io {
             has_ui,
             hub_rx: None,
             registry: None,
+            ingress_roles: None,
             hub_lock: None,
             house,
             socket: None,
@@ -434,6 +465,8 @@ impl Io {
     /// Binds the history store to dashboard tile entities first, then the house's
     /// climate and station entities (P4.4.2, P4.4.3).
     fn rebind_history(&mut self) {
+        // the house or the dashboards changed: so did what the alerts watch (P8.5.1)
+        self.alerts_stale = true;
         let first = self
             .fanout
             .dashboards()
@@ -472,6 +505,17 @@ impl Io {
     /// and sends the spec for the current hub settings to every session (P5.3.1). A
     /// broken theme only logs a warning.
     /// The access token is due: renew it off the loop (P6.2.1).
+    /// Asks HA for its user list when the ingress roles are stale (P8.13.2); only while
+    /// connected, so a start before HA is up does not count as a refusal.
+    fn ingress_tick(&mut self, now_ms: u64) {
+        if self.ha.is_connected()
+            && let Some(r) = self.ingress_roles.as_mut()
+            && r.take_due(now_ms)
+        {
+            self.ha.handle(Input::AuthList { now_ms }, &mut self.out);
+        }
+    }
+
     fn refresh_tick(&mut self, now_ms: u64) {
         let Some(r) = self.refresh.as_mut() else {
             return;
@@ -961,6 +1005,8 @@ impl Io {
         self.restart_ha(url);
         // imported [[sources]] take effect now (review M6)
         self.start_sources();
+        // and the imported [alerts] thresholds (P8.5.1)
+        self.alerts_stale = true;
         true
     }
 
@@ -1002,6 +1048,25 @@ impl Io {
             .as_ref()
             .and_then(|f| f.hub_toml.parent())
             .map(|d| d.join("themes"));
+        // ADR 0041: the removed Blueprint themes become Blueprint Nacht and Papier, saved
+        // once so the log line does not repeat
+        if let Some(files) = self.settings.as_mut() {
+            let mut changed = false;
+            for name in [&mut files.hub.theme_dark, &mut files.hub.theme_light]
+                .into_iter()
+                .flatten()
+            {
+                let new = crate::themes::migrate_theme_name(name);
+                if new != name.as_str() {
+                    tracing::info!(old = %name, new, "theme renamed in phase 8; setting migrated");
+                    *name = new.to_owned();
+                    changed = true;
+                }
+            }
+            if changed && let Err(e) = files.hub.save(&files.hub_toml) {
+                tracing::error!(error = %e, "cannot save hub.toml");
+            }
+        }
         let (lib, mut warnings) = crate::themes::ThemeLibrary::load(dir.as_deref());
         let settings = self
             .settings
@@ -1014,6 +1079,40 @@ impl Io {
             tracing::warn!(theme = %w, "theme");
         }
         self.fanout.set_theme(spec, &self.core);
+        // the quick access list rides along: it changes with the hub settings (P8.11.2)
+        let quick = self
+            .settings
+            .as_ref()
+            .map(|f| f.hub.quick.refs())
+            .unwrap_or_default();
+        self.fanout.set_quick(quick, &self.core);
+    }
+
+    /// Rebuilds the alert bindings when the house or the dashboards changed, otherwise
+    /// re-evaluates after entity changes or every [`ALERT_TICK_MS`]; the core appends
+    /// `Alerts` only when the list changed (P8.5.1, ADR 0043).
+    fn update_alerts(&mut self) {
+        let now = unix_ms();
+        if now.saturating_sub(self.last_alert_ms) >= ALERT_TICK_MS {
+            self.last_alert_ms = now;
+            self.alerts_dirty = true;
+        }
+        if std::mem::take(&mut self.alerts_stale) {
+            self.alerts_dirty = false;
+            let cfg = self
+                .settings
+                .as_ref()
+                .map(|f| f.hub.alerts)
+                .unwrap_or_default();
+            let b = crate::alerts_host::alert_bindings(
+                self.house.as_ref().map(HouseHost::house),
+                self.fanout.dashboards(),
+            );
+            self.core
+                .configure_alerts(cfg.to_core(), b, now, &mut self.msgs);
+        } else if std::mem::take(&mut self.alerts_dirty) {
+            self.core.evaluate_alerts(now, &mut self.msgs);
+        }
     }
 
     /// Recomputes the sun every [`SUN_TICK_MS`]; the core sends it only when it moved
@@ -1028,6 +1127,11 @@ impl Io {
     /// Sends the next recorder batch, if one may go now (P4.4.2).
     fn request_history(&mut self, now_ms: u64) {
         if let Some((req, entities, start, end)) = self.history.next_request(now_ms) {
+            if let Some(demo) = &self.demo {
+                let rows = demo.backfill(&entities, start, end);
+                self.history.on_result(req, Ok(rows));
+                return;
+            }
             self.ha.handle(
                 Input::History {
                     req,
@@ -1077,6 +1181,22 @@ impl Io {
                 tls: hub.tls,
                 web: self.web.clone(),
             };
+            if let Some(ing) = hub.ingress {
+                self.ingress_roles = Some(floorlight_hub::roles::IngressRoles::new(
+                    ing.admin_users.iter().map(String::as_str),
+                ));
+                let cfg = server::IngressConfig {
+                    listener: ing.listener,
+                    proxy: ing.proxy,
+                    web: self.web.clone(),
+                };
+                let handle = handle.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = server::serve_ingress(cfg, handle).await {
+                        tracing::error!(error = %e, "the ingress listener stopped");
+                    }
+                });
+            }
             tokio::spawn(async move {
                 if let Err(e) = server::serve(cfg, handle).await {
                     tracing::error!(error = %e, "the hub server stopped");
@@ -1084,10 +1204,13 @@ impl Io {
             });
         }
         self.start_sources();
+        self.start_demo();
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let now = self.now_ms();
-        if self.url.is_empty() {
+        if self.demo.is_some() {
+            tracing::info!("demo mode: the demo source stands in for Home Assistant");
+        } else if self.url.is_empty() {
             tracing::warn!("no Home Assistant URL; serving the house only");
         } else {
             self.ha.start(now, &mut self.out);
@@ -1122,10 +1245,12 @@ impl Io {
                 _ = tick.tick() => {
                     let now_ms = self.now_ms();
                     self.ha.handle(Input::Tick { now_ms }, &mut self.out);
+                    self.demo_tick();
                     self.request_history(now_ms);
                     self.fanout.resync(&self.core);
                     self.sun_tick(unix_ms());
                     self.refresh_tick(now_ms);
+                    self.ingress_tick(now_ms);
                 }
                 () = sleep_until_opt(reconnect_due) => {
                     self.open_at_ms = None;
@@ -1159,6 +1284,69 @@ impl Io {
         if let Some(s) = self.socket.take() {
             tokio_transport::close(s).await;
         }
+    }
+
+    /// `--demo` (P8.0.2): the demo's entities as a complete HA session, and its location
+    /// for the sun.
+    fn start_demo(&mut self) {
+        let Some(demo) = &self.demo else { return };
+        let snapshot = demo.snapshot();
+        let (latitude, longitude, elevation_m) = floorlight_sources::demo::LOCATION;
+        self.core.on_ha(
+            HaEvents {
+                diffs: &snapshot,
+                snapshot_complete: true,
+                results: &[],
+                state: Some(floorlight_protocol::ConnectionState::Connected),
+                events: &[],
+                location: Some(floorlight_core::sun::Location {
+                    latitude,
+                    longitude,
+                    elevation_m,
+                }),
+            },
+            &mut self.msgs,
+        );
+        self.core.set_ha_version("2026.11.0", &mut self.msgs);
+        let now = unix_ms();
+        self.core.tick(now, &mut self.msgs);
+        self.last_sun_ms = now;
+        self.history.on_ha(&snapshot, true, self.now_ms(), unix_s());
+    }
+
+    /// The demo's live values (P8.0.2).
+    fn demo_tick(&mut self) {
+        let Some(demo) = self.demo.as_mut() else {
+            return;
+        };
+        let diffs = demo.tick(unix_ms());
+        if !diffs.is_empty() {
+            self.demo_apply(&diffs, &[]);
+        }
+    }
+
+    /// Hands the demo's changes to the core and the history like HA's.
+    fn demo_apply(
+        &mut self,
+        diffs: &[floorlight_protocol::EntityDiff],
+        results: &[(
+            floorlight_protocol::CommandId,
+            floorlight_protocol::CommandOutcome,
+        )],
+    ) {
+        self.core.on_ha(
+            HaEvents {
+                diffs,
+                snapshot_complete: false,
+                results,
+                state: None,
+                events: &[],
+                location: None,
+            },
+            &mut self.msgs,
+        );
+        self.history.on_ha(diffs, false, self.now_ms(), unix_s());
+        self.alerts_dirty = true;
     }
 
     /// (Re)starts the extra sources from `hub.toml` (P7.8.2); the old tasks end when their
@@ -1210,6 +1398,7 @@ impl Io {
         // their numbers feed the 24 h history like HA sensors (dashboards, sparklines)
         self.history
             .on_ha(&ev.diffs, false, self.now_ms(), unix_s());
+        self.alerts_dirty = true;
     }
 
     /// The connect task finished (or panicked, which counts as a failed connect).
@@ -1245,12 +1434,23 @@ impl Io {
             } => {
                 // revoked between the token check and now: dropping the reply ends the
                 // connection before it becomes a session (review M7)
-                if self.registry.as_ref().is_some_and(|r| !r.is_paired(device)) {
+                let ingress = device == server::INGRESS_DEVICE;
+                if !ingress && self.registry.as_ref().is_some_and(|r| !r.is_paired(device)) {
                     tracing::info!(device = device.0, "refused a session of a revoked device");
                     return;
                 }
                 let s = self.fanout.open(role, Lane::Remote(Box::new(outlet)));
-                self.fanout.bind_device(s, device);
+                if ingress {
+                    // an HA user through the panel: no paired device behind it; the
+                    // marker lets a role change close these sessions (review I4)
+                    self.fanout.bind_device(s, device);
+                } else if let Some(info) =
+                    self.registry.as_ref().and_then(|r| r.device_info(device))
+                {
+                    self.fanout.set_device_info(s, info);
+                } else {
+                    self.fanout.bind_device(s, device);
+                }
                 self.fanout.set_transport(s, transport);
                 tracing::info!(
                     session = s.0,
@@ -1261,6 +1461,13 @@ impl Io {
                 if reply.send(s).is_err() {
                     self.fanout.close(s);
                 }
+            }
+            HubEvent::IngressRole { user, reply } => {
+                let role = self
+                    .ingress_roles
+                    .as_ref()
+                    .map_or(Role::Controller, |r| r.role(&user));
+                let _ = reply.send(role);
             }
             HubEvent::Auth { token, reply } => {
                 let found = self
@@ -1285,6 +1492,12 @@ impl Io {
                     let _ = reply.send(code);
                 }
             }
+            HubEvent::GetHouse { reply } => {
+                let _ = reply.send(self.house.as_ref().map(|h| h.doc().to_owned()));
+            }
+            HubEvent::PutHouse { doc, reply } => {
+                let _ = reply.send(self.put_house(&doc));
+            }
             HubEvent::Msg { session, msg } => {
                 let up = self.fanout.on_client(&mut self.core, session, msg);
                 self.forward(up);
@@ -1293,6 +1506,32 @@ impl Io {
                 tracing::info!(session = session.0, "hub client disconnected");
                 self.end_login_of(session);
                 self.fanout.close(session);
+            }
+        }
+    }
+
+    /// `PUT /api/house` (P8.H.1): a valid house replaces the current one on top of its
+    /// revision, and every session gets it.
+    fn put_house(&mut self, doc: &str) -> Result<u64, floorlight_hub::server::HouseApiError> {
+        use floorlight_hub::server::HouseApiError;
+        let house = floorlight_house::model::from_ron_str(doc)
+            .map_err(|e| HouseApiError::Invalid(e.to_string()))?;
+        floorlight_house::build_geometry(&house)
+            .map_err(|e| HouseApiError::Invalid(e.to_string()))?;
+        let Some(h) = self.house.as_mut() else {
+            return Err(HouseApiError::Failed("this hub has no house file".into()));
+        };
+        match h.save(h.rev(), doc) {
+            SaveOutcome::Saved { rev } => {
+                tracing::info!(rev, "house replaced through the API");
+                self.fanout.house_replaced(rev, h.doc(), &self.core);
+                self.rebind_history();
+                Ok(rev)
+            }
+            SaveOutcome::Invalid { message } => Err(HouseApiError::Invalid(message.into())),
+            SaveOutcome::Failed { message } => Err(HouseApiError::Failed(message.into())),
+            SaveOutcome::Conflict { .. } => {
+                Err(HouseApiError::Failed("the house changed; try again".into()))
             }
         }
     }
@@ -1348,6 +1587,8 @@ impl Io {
             match cfg.apply(&new) {
                 Ok(()) => {
                     self.web.set(cfg.web.unwrap_or(true));
+                    // new alert thresholds take effect at once (P8.6.3)
+                    self.alerts_stale = true;
                     if let Err(e) = cfg.save(path) {
                         tracing::error!(error = %e, "cannot save hub.toml");
                     }
@@ -1356,6 +1597,8 @@ impl Io {
             }
         }
         let mut reply = cfg.settings(has_token, allowed);
+        // the add-on connects through the Supervisor's proxy (P8.G.3)
+        reply.addon = self.url == crate::addon::SUPERVISOR_WS;
         if let Some(dir) = self.houses_dir() {
             reply.house = self
                 .house
@@ -1535,6 +1778,18 @@ impl Io {
                         .on_source(SourceId(0), &[], false, &[(id, outcome)], &mut self.msgs);
                 }
             }
+            Some(Upstream::Command(id, cmd)) if self.demo.is_some() => {
+                if let Some(demo) = self.demo.as_mut() {
+                    let (outcome, diffs) = demo.command(&cmd, unix_ms() as f64 / 1000.0);
+                    self.demo_apply(&diffs, &[(id, outcome)]);
+                }
+            }
+            Some(Upstream::ListEntities(req)) if self.demo.is_some() => {
+                if let Some(demo) = &self.demo {
+                    self.core
+                        .on_entity_list(req, Ok(demo.entity_list()), &mut self.msgs);
+                }
+            }
             Some(Upstream::Command(id, cmd)) => self.ha.handle(
                 Input::Command {
                     id,
@@ -1559,6 +1814,10 @@ impl Io {
                 tracing::info!(?state, "Home Assistant connection");
             }
             let new_location = self.out.core_config.is_some();
+            self.alerts_dirty |= !self.out.diffs.is_empty();
+            if let Some(v) = self.out.ha_version.take() {
+                self.core.set_ha_version(&v, &mut self.msgs);
+            }
             self.core.on_ha(
                 HaEvents {
                     diffs: &self.out.diffs,
@@ -1594,6 +1853,26 @@ impl Io {
             if let Some((req, result)) = self.out.entity_list.take() {
                 self.core.on_entity_list(req, result, &mut self.msgs);
             }
+            let now = self.now_ms();
+            if let Some(r) = self.out.auth_list.take()
+                && let Some(roles) = self.ingress_roles.as_mut()
+            {
+                match r {
+                    Ok(users) => {
+                        tracing::info!(users = users.len(), "HA user list for the panel roles");
+                        // a role changed (or the first list came after an admin opened
+                        // the panel): the panels reconnect and get their role (review I4)
+                        if roles.set_users(users.into_iter().map(|u| (u.id, u.admin)), now) {
+                            tracing::info!("panel roles changed; the open panels reconnect");
+                            self.fanout.close_device(server::INGRESS_DEVICE);
+                        }
+                    }
+                    Err(code) => {
+                        tracing::warn!(%code, "HA refused the user list; the admin_users option decides");
+                        roles.refused(now);
+                    }
+                }
+            }
             if let Some(at) = self.out.open_socket_at_ms {
                 self.open_at_ms = Some(at);
             }
@@ -1616,6 +1895,7 @@ impl Io {
                     }
                 }
             }
+            self.update_alerts();
             self.fanout.deliver(&self.core, &mut self.msgs);
             if self.has_ui && !self.fanout.has_local() {
                 self.ui_gone = true;

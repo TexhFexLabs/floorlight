@@ -88,12 +88,68 @@ pub fn start(mock: &MockHaHandle, with_ui: bool) -> TestHub {
 /// Like [`start`], with `hub.toml` settings and a `credentials.toml` text (P7.8.2).
 #[allow(dead_code)]
 pub fn start_with_config(mock: &MockHaHandle, hub: HubConfig, credentials: &str) -> TestHub {
-    start_inner(&mock.url, mock.token(), false, hub, credentials)
+    start_inner(
+        &mock.url,
+        mock.token(),
+        false,
+        hub,
+        credentials,
+        false,
+        None,
+    )
 }
 
 /// Like [`start`], with any Home Assistant URL (for example one that never answers).
 pub fn start_with_ha(ha_url: &str, ha_token: &str, with_ui: bool) -> TestHub {
-    start_inner(ha_url, ha_token, with_ui, HubConfig::default(), "")
+    start_inner(
+        ha_url,
+        ha_token,
+        with_ui,
+        HubConfig::default(),
+        "",
+        false,
+        None,
+    )
+}
+
+/// A hub running the demo (P8.0.2) instead of Home Assistant, with its house.
+#[allow(dead_code)]
+pub fn start_demo(with_ui: bool) -> TestHub {
+    start_inner(
+        "",
+        "",
+        with_ui,
+        HubConfig {
+            dashboards: floorlight_sources::demo::dashboards(),
+            ..HubConfig::default()
+        },
+        "",
+        true,
+        None,
+    )
+}
+
+/// The Home Assistant add-on (P8.13.2): a hub with an ingress listener on loopback that
+/// trusts loopback as the Supervisor proxy. Returns the hub and the ingress `host:port`.
+#[allow(dead_code)]
+pub fn start_addon(mock: &MockHaHandle, admin_users: &[&str]) -> (TestHub, String) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let ingress = floorlight_app::io_thread::IngressListen {
+        listener,
+        proxy: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+        admin_users: admin_users.iter().map(|s| (*s).to_owned()).collect(),
+    };
+    let hub = start_inner(
+        &mock.url,
+        mock.token(),
+        false,
+        HubConfig::default(),
+        "",
+        false,
+        Some(ingress),
+    );
+    (hub, addr)
 }
 
 fn start_inner(
@@ -102,6 +158,8 @@ fn start_inner(
     with_ui: bool,
     hub: HubConfig,
     credentials: &str,
+    demo: bool,
+    ingress: Option<floorlight_app::io_thread::IngressListen>,
 ) -> TestHub {
     let dir = temp_dir("hub");
     let mut registry = Registry::open(dir.join("hub").join("devices.toml")).unwrap();
@@ -109,7 +167,12 @@ fn start_inner(
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap().to_string();
     let house_file = dir.join("home.ron");
-    std::fs::write(&house_file, MINIMAL).unwrap();
+    let house_text = if demo {
+        floorlight_app::demo::HOUSE_RON
+    } else {
+        MINIMAL
+    };
+    std::fs::write(&house_file, house_text).unwrap();
     if !credentials.is_empty() {
         std::fs::write(dir.join("credentials.toml"), credentials).unwrap();
     }
@@ -122,6 +185,8 @@ fn start_inner(
         registry,
         with_ui,
         hub,
+        demo,
+        ingress,
     );
     let fingerprint = HubCert::load_or_create(&dir.join("hub"))
         .unwrap()
@@ -164,6 +229,8 @@ fn spawn(
     registry: Registry,
     with_ui: bool,
     hub_config: HubConfig,
+    demo: bool,
+    ingress: Option<floorlight_app::io_thread::IngressListen>,
 ) -> (IoThread, Option<ClientEnd>) {
     let wake = IoWake::new();
     let (server, local) = if with_ui {
@@ -189,6 +256,7 @@ fn spawn(
                 cli_secret: SECRET.into(),
                 tls: Some(tls),
                 lock: None,
+                ingress,
             }),
             house: Some(house),
             settings: Some(HostFiles {
@@ -196,6 +264,7 @@ fn spawn(
                 hub: hub_config,
                 credentials: dir.join("credentials.toml"),
             }),
+            demo: demo.then(|| floorlight_app::demo::source(now_ms())),
         },
         wake,
     )
@@ -234,6 +303,8 @@ impl TestHub {
             registry,
             false,
             HubConfig::default(),
+            false,
+            None,
         );
         self.io = Some(io);
     }

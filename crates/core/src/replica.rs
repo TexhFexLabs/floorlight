@@ -4,9 +4,16 @@
 use std::sync::Arc;
 
 use floorlight_protocol::{
-    ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, EntityDiff, EntityRef,
-    EntityState, OptimisticPatch, Role, SaveOutcome, ServerMsg,
+    ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, DeviceInfo, EntityDiff,
+    EntityRef, EntityState, OptimisticPatch, Role, SaveOutcome, ServerMsg,
 };
+
+/// Home Assistant version and entity count reported by the core host (P8.3.3).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct HaInfo {
+    pub version: Box<str>,
+    pub entity_count: u32,
+}
 
 use crate::cache::{EntityCache, EntityKey, set_attr};
 
@@ -45,6 +52,13 @@ pub struct Replica {
     scratch: Vec<EntityKey>,
     /// The role the core granted this session (`Welcome`); `None` before it arrives.
     role: Option<Role>,
+    /// The paired device identity of this client (`Welcome`, P8.3.3); `None` for local UI.
+    this_device: Option<DeviceInfo>,
+    /// Home Assistant version and entity count (`HaInfo`, P8.3.3).
+    ha_info: Option<HaInfo>,
+    /// The core host's alerts (P8.5.1), most severe first, and a revision counter.
+    alerts: Vec<floorlight_protocol::Alert>,
+    alerts_rev: u32,
     /// The hub's app version (`HubInfo`, P6.1.1).
     hub_version: Option<Box<str>>,
     /// The client role's own link to the hub (`HubLink`, P6.1.1).
@@ -68,6 +82,10 @@ pub struct Replica {
     /// The themes from the core host (P5.3.1) and a counter bumped on every change.
     theme: Option<floorlight_protocol::theme::ThemeSpec>,
     theme_rev: u32,
+    /// The hub's quick access list (P8.11.2).
+    quick: Vec<EntityRef>,
+    /// The sound and setup entities per player (`ServerMsg::DeviceControls`, P8.G.5).
+    device_controls: Vec<(EntityRef, Vec<EntityRef>)>,
 }
 
 /// HA events the replica keeps.
@@ -90,6 +108,10 @@ impl Replica {
             next_cmd: 1,
             scratch: Vec::new(),
             role: None,
+            this_device: None,
+            ha_info: None,
+            alerts: Vec::new(),
+            alerts_rev: 0,
             hub_version: None,
             hub_link: None,
             house: None,
@@ -103,6 +125,8 @@ impl Replica {
             sun: None,
             theme: None,
             theme_rev: 0,
+            quick: Vec::new(),
+            device_controls: Vec::new(),
         }
     }
 
@@ -127,7 +151,24 @@ impl Replica {
             | ServerMsg::HaLoginState(_)
             | ServerMsg::RestoreFailed(_)
             | ServerMsg::HouseRefused(_) => {}
+            ServerMsg::DeviceControls { of, controls } => {
+                self.device_controls.retain(|(e, _)| e != of);
+                self.device_controls.push((of.clone(), controls.clone()));
+            }
             ServerMsg::HubInfo { version } => self.hub_version = Some(version.clone()),
+            ServerMsg::Alerts(list) => {
+                self.alerts.clone_from(list);
+                self.alerts_rev = self.alerts_rev.wrapping_add(1);
+            }
+            ServerMsg::HaInfo {
+                version,
+                entity_count,
+            } => {
+                self.ha_info = Some(HaInfo {
+                    version: version.clone(),
+                    entity_count: *entity_count,
+                });
+            }
             ServerMsg::HubLink(s) => self.hub_link = Some(*s),
             ServerMsg::HaEvent(e) => {
                 if self.events.len() == EVENT_RING {
@@ -136,6 +177,7 @@ impl Replica {
                 self.events.push_front(e.clone());
             }
             ServerMsg::Sun(s) => self.sun = *s,
+            ServerMsg::QuickList(l) => self.quick.clone_from(l),
             ServerMsg::Theme(t) => {
                 self.theme = Some((**t).clone());
                 self.theme_rev = self.theme_rev.wrapping_add(1);
@@ -149,8 +191,9 @@ impl Replica {
                     self.history.import(h);
                 }
             }
-            ServerMsg::Welcome { role, .. } => {
+            ServerMsg::Welcome { role, device, .. } => {
                 self.role = Some(*role);
+                self.this_device = device.clone();
                 // the UI asks for its series again in the new session
                 self.history.clear();
                 // a new session: a save in flight (or its answer) went down with the old
@@ -313,6 +356,19 @@ impl Replica {
     }
 
     /// Bumps whenever new themes arrive.
+    /// The hub's quick access list (P8.11.2, ADR 0047).
+    /// The sound and setup entities of `of`'s device, once the hub answered (P8.G.5).
+    pub fn device_controls(&self, of: &EntityRef) -> Option<&[EntityRef]> {
+        self.device_controls
+            .iter()
+            .find(|(e, _)| e == of)
+            .map(|(_, c)| c.as_slice())
+    }
+
+    pub fn quick(&self) -> &[EntityRef] {
+        &self.quick
+    }
+
     pub fn theme_rev(&self) -> u32 {
         self.theme_rev
     }
@@ -407,6 +463,26 @@ impl Replica {
     /// The role granted by the core or hub, once its `Welcome` arrived.
     pub fn role(&self) -> Option<Role> {
         self.role
+    }
+
+    /// This client's paired device info from the hub's `Welcome` (P8.3.3).
+    pub fn this_device(&self) -> Option<&DeviceInfo> {
+        self.this_device.as_ref()
+    }
+
+    /// Home Assistant version and entity count from the core host (P8.3.3).
+    pub fn ha_info(&self) -> Option<&HaInfo> {
+        self.ha_info.as_ref()
+    }
+
+    /// The core host's alerts, most severe first (P8.5.1, ADR 0043).
+    pub fn alerts(&self) -> &[floorlight_protocol::Alert] {
+        &self.alerts
+    }
+
+    /// Bumped on every `Alerts` message (the UI rebuilds what it derives from them).
+    pub fn alerts_rev(&self) -> u32 {
+        self.alerts_rev
     }
 
     /// The hub's app version, once it said (P6.1.1).
@@ -691,6 +767,7 @@ mod tests {
             &ServerMsg::Welcome {
                 role: Role::Admin,
                 house_rev: 5,
+                device: None,
             },
             0,
         );
@@ -704,6 +781,7 @@ mod tests {
             &ServerMsg::Welcome {
                 role: Role::Admin,
                 house_rev: 5,
+                device: None,
             },
             0,
         );
@@ -718,6 +796,7 @@ mod tests {
             &ServerMsg::Welcome {
                 role: Role::Viewer,
                 house_rev: 1,
+                device: None,
             },
             0,
         );

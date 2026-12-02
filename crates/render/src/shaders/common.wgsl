@@ -1,7 +1,7 @@
 struct Globals {
     view_proj: mat4x4<f32>,
     eye: vec4<f32>,
-    // width, height, edge width (px), unused
+    // width, height, edge width (px), 1 = smooth (AA) edges at Ultra
     viewport: vec4<f32>,
 };
 
@@ -17,6 +17,10 @@ struct Colors {
     heat: vec4<f32>,
     // the floor slot of each heat layer
     heat_slots: array<vec4<u32>, 2>,
+    // premixed vertical wall face colour: mix(background, wall, 0.18) (P8.2.3, D16)
+    wall_side: vec4<f32>,
+    // theme lamp glow colour (linear RGBA, P8.2.3)
+    glow: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -28,7 +32,7 @@ struct Colors {
 @group(0) @binding(4) var heat_sampler: sampler;
 
 // The sun (P5.2.2): the light matrix, the direction toward the sun and
-// x: 1 = a sun is known, y: 1 = day, z: one shadow texel in uv.
+// x: 1 = a sun is known, y: 1 = day, z: one shadow texel in uv, w: 1 = 16-tap PCF (Ultra).
 struct Light {
     view_proj: mat4x4<f32>,
     dir: vec4<f32>,
@@ -38,7 +42,17 @@ struct Light {
 @group(0) @binding(6) var shadow_sampler: sampler_comparison;
 @group(0) @binding(7) var<uniform> light: Light;
 
-// 1 = lit by the sun, 0 = in shadow; 3×3 PCF.
+// A 16-tap Poisson disk in shadow texels, radius 2 (Ultra soft shadows, ADR 0045, D33).
+const PCF16 = array<vec2<f32>, 16>(
+    vec2<f32>(-1.88, -0.47), vec2<f32>(-1.30, 1.21), vec2<f32>(-0.53, -1.74),
+    vec2<f32>(-0.36, 0.42), vec2<f32>(0.21, -0.71), vec2<f32>(0.49, 1.83),
+    vec2<f32>(1.06, -1.52), vec2<f32>(1.25, 0.34), vec2<f32>(1.87, -0.31),
+    vec2<f32>(-1.06, -0.98), vec2<f32>(-0.87, 0.04), vec2<f32>(0.05, 1.02),
+    vec2<f32>(0.78, -0.12), vec2<f32>(1.41, 1.14), vec2<f32>(-1.69, 0.47),
+    vec2<f32>(0.31, -1.95),
+);
+
+// 1 = lit by the sun, 0 = in shadow; 3×3 PCF, or 16 Poisson taps at Ultra.
 fn sun_visibility(world: vec3<f32>) -> f32 {
     let p = light.view_proj * vec4<f32>(world, 1.0);
     let ndc = p.xyz / p.w;
@@ -47,6 +61,13 @@ fn sun_visibility(world: vec3<f32>) -> f32 {
         return 1.0;
     }
     var sum = 0.0;
+    if (light.params.w > 0.5) {
+        for (var i = 0; i < 16; i++) {
+            let o = PCF16[i] * light.params.z;
+            sum += textureSampleCompareLevel(shadow_tex, shadow_sampler, uv + o, ndc.z);
+        }
+        return sum / 16.0;
+    }
     for (var dy = -1; dy <= 1; dy++) {
         for (var dx = -1; dx <= 1; dx++) {
             let o = vec2<f32>(f32(dx), f32(dy)) * light.params.z;
@@ -70,8 +91,15 @@ fn heat_ramp(t: f32) -> vec3<f32> {
     return mix(stops[i], stops[i + 1u], x - f32(i));
 }
 
-// Mixes the heat colour into a floor's colour by its coverage.
-fn heat_tint(base: vec3<f32>, world: vec2<f32>, slot: u32) -> vec3<f32> {
+// The heatmap's hatching (owner's choice A1 after preview of P8.9.5): diagonal hairlines
+// in the ramp colour, about 1 px wide, 0.30 m apart when cold and 0.14 m when hot, at
+// 14–22 % alpha. Quiet like a plan, and the density carries the value besides the colour.
+const HATCH_SPACING_COLD: f32 = 0.30;
+const HATCH_SPACING_HOT: f32 = 0.14;
+
+// Mixes the heat hatching into a floor's colour. `px` is the world size of one pixel along
+// the hatch direction (`fwidth`, taken in uniform control flow by the caller).
+fn heat_tint(base: vec3<f32>, world: vec2<f32>, slot: u32, px: f32) -> vec3<f32> {
     if (colors.heat.z == 0.0) {
         return base;
     }
@@ -86,7 +114,14 @@ fn heat_tint(base: vec3<f32>, world: vec2<f32>, slot: u32) -> vec3<f32> {
     }
     let uv = (world - colors.heat.xy) * colors.heat.zw;
     let t = textureSampleLevel(heat_tex, heat_sampler, uv, layer, 0.0);
-    return mix(base, heat_ramp(t.r), 0.55 * t.g);
+    let spacing = mix(HATCH_SPACING_COLD, HATCH_SPACING_HOT, t.r);
+    let d = dot(world, vec2<f32>(0.70710678)) / spacing;
+    // distance to the nearest line in metres, against a 1-px wide line
+    let dist = abs(fract(d) - 0.5) * spacing;
+    let w = max(px, 1e-4);
+    let line = 1.0 - smoothstep(0.5 * w, 1.5 * w, (0.5 * spacing) - dist);
+    let alpha = mix(0.14, 0.22, t.r) * line * t.g;
+    return mix(base, heat_ramp(t.r), alpha);
 }
 
 fn slot_state(slot: u32) -> vec4<f32> {

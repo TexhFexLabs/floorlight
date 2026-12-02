@@ -7,6 +7,405 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Redesign
+
+- Docs: the README and `docs/guide/install.md` explain the three setups (Home Assistant add-on
+  as the recommended way, standalone hub, hub with a display) with diagrams; new
+  `docs/guide/connect-devices.md` (browser and phone, macOS app, Linux app) and
+  `docs/guide/house-api.md` (P8.H.2).
+- AI skills in `skills/`: `floorlight-help` (setup and usage), `floorlight-floorplan` (a floor
+  plan picture → a house file, imported or uploaded through `/api/house`; its example is
+  checked by a test) and `floorlight-developer` (architecture, rules, recipes) (P8.H.3).
+- `GET/PUT /api/house` on the hub port: read the house with any paired device's token,
+  replace it with an admin token (validated, every app reloads at once); for scripts and the AI
+  floor-plan skill (P8.H.1).
+- The headless hub ends cleanly (exit 0) on SIGTERM/SIGINT; the add-on was killed after 10 s
+  on every stop and update (P8.G.7). The add-on repository has a changelog for HA's update
+  dialog (P8.G.8).
+- Media player panel: a collapsed **Sound** section with the setup controls of the player's
+  Home Assistant device (bass, treble, balance, loudness, night sound, speech enhancement,
+  sub, surround …) as sliders, switches and menus with HA's limits; new messages
+  `GetDeviceControls` / `DeviceControls`, answered by the core from the entity registry
+  (P8.G.5).
+- Editor: the entity picker names the integration ("Sonos", "Alexa Devices") and lists a
+  voice assistant's twin of a speaker after the real player (P8.G.4).
+- Add-on: the Home Assistant page says "Through the Home Assistant add-on (Supervisor). No
+  sign-in needed." and hides the URL, token and sign-in sections, also when opened over Nabu
+  Casa (`HubSettings.addon`, P8.G.3).
+- Media pill: after a tap or drag on the timeline the position jumps to the target and counts
+  on from there until Home Assistant reports a newer position (Sonos often sends none after a
+  seek) (P8.G.2).
+- Add-on: media cover art loads (the HTTP base of the Supervisor URL kept `/core`; before, HA
+  answered 403) (P8.G.1).
+- Web client: after a hub update (an add-on update with the panel open) a protocol mismatch
+  loads the page again, which fetches the matching client; at most once a minute, else the
+  hub's message stays (found at the rc.6 re-check, P8.F.9).
+- ADR 0040 addendum 1 lists the legacy windows that still use raw egui widgets and are exempt
+  until rewritten (P8.F.7, review M7).
+- The zero-allocation test covers the backdrop blur under the glass and UI-only frames from the
+  scene cache (P8.F.5, review M5).
+- Viewer role: the quick access chips, the media pill, the trigger bar and the panel controls are
+  shown disabled, and a command from a viewer is not sent and flips nothing; the scene is not
+  greyed (P8.F.6, review M6). The info card has only navigation actions and stays as it is.
+- Settings: a link from one settings tab to another keeps unsaved device edits, and hub-settings
+  edits survive new hub settings (a theme pick, another admin's save) and are covered by the
+  leave prompt (P8.F.4, review M2, M3).
+- Quick access: an entry of a second Home Assistant keeps its source through a save (`hub.toml`
+  `[quick]` and the device list store `<source>:<id>`; plain ids stay source 0) (P8.F.3, review M1).
+- `ui-anim` budget on low-power iGPUs (the ZimaBoard class of ADR 0049): no dropped frame at
+  60 Hz (p95 ≤ 16.7 ms); 8.3 ms stays the goal on every other GPU. The bench report carries
+  the adapter class (P8.F.1, ADR 0050).
+- Wire protocol version 2 (phase 8 changed the messages): an app and a hub from before
+  phase 8 refuse each other with "update floorlight" instead of misreading (P8.F.2, ADR 0047
+  addendum 1).
+- The arm64 `.deb` declares `Depends: libc6 (>= 2.31)` (cargo-deb variant `arm64`; the
+  release job checks that no `.deb` has an empty `Depends`) (P8.F.8).
+- Import: a floorlight house file (`.ron`) imports from the app's file dialog too (the
+  first-run card promised it, only Sweet Home 3D worked; found at P8.R.4).
+- First run on a hub with Home Assistant but no house (the add-on's clean install, P8.R.4):
+  admins get "Set up your house" with **Draw the house** (opens the editor) and **Import a
+  house**; before, the connected panel showed an empty grid.
+- Release candidates (P8.R.3): 1.0.0-rc.4 is the first complete one; rc.5 adds the two fixes from its clean install; rc.6 carries the follow-ups WP8.F (protocol 2, review minors), rc.7 the web client's reload after a hub update, rc.8 the owner's feedback on rc.7 (WP8.G: cover art in the add-on, seek, the add-on's HA page, the picker's integration, the Sound section), rc.9 the clean stop of the add-on (`v1.0.0-rc.1` was the
+  release workflow's test tag; rc.2's amd64 binary needed glibc 2.43, so both Linux targets
+  are now built with `cross`; rc.3 stopped at a broken trust-store check in the job).
+- Phase 8 review (P8.R.1, `docs/reviews/phase-8.md`): alerts keep per-tile state and a
+  deadband, the add-on image carries CA certificates on a newer base and is checked before the
+  push, panels reconnect when the HA admins change, plus smaller fixes (M4, M8, M9, M11).
+- Preview 6 (self-check, P8.14.3): the model moves beside the docked detail panel, the
+  brightness bar has the mockup's warm glow, "In the room" shows sparklines, KPI tiles follow
+  the mockup, and a kiosk at 800×480 fits the model between the title and the pills.
+- Performance of the additions measured on the ZimaBoard and the Mac (`docs/perf/redesign.md`);
+  the bench workflow samples the GPU clock and runs any list of houses, and the bench has
+  the `noblit`, `noegui` and `nopanel` knobs (P8.14.2).
+- Quick access pill: it ends after the last chip that fits whole instead of cutting one at
+  its edge; the others scroll in.
+- Docs: the add-on and pairing entries in the guides, the shape kit and add-on mode in
+  `docs/architecture.md`, a new README screenshot (P8.14.1).
+- Home Assistant add-on packaging: `deploy/addon/Dockerfile`, a release job that pushes
+  `ghcr.io/texhfexlabs/floorlight-addon-{amd64,aarch64}` images on a tag, the add-on
+  repository's content in `deploy/addon/repo/`, and the guide
+  `docs/guide/home-assistant-addon.md`; the public add-on repository
+  `TexhFexLabs/floorlight-ha` (P8.13.4).
+- Web client: every URL (WebSocket, `auth`, `pair`, manifest, icons, service worker) is
+  relative to the page, so it works under the Home Assistant ingress prefix; the last house
+  is cached in `localStorage` and shows at once on the next start (P8.13.3).
+- Home Assistant add-on: an ingress listener on port 7421 for the sidebar panel. Only the
+  Supervisor proxy may connect; HA administrators are floorlight admins, every other HA user
+  is a controller; no pairing in the panel. The pairing port 7420 is unchanged (P8.13.2).
+- Home Assistant add-on mode: with `SUPERVISOR_TOKEN` set the hub connects through the
+  Supervisor proxy with its token, keeps its files in `/data` and reads its startup options
+  from `/data/options.json`; HA administrators are read from `config/auth/list` (cached for
+  5 minutes, `admin_users` as the fallback) (P8.13.1).
+- Pairing: a copy button next to the code, a live m:ss countdown with an expiry bar, and
+  "Pair a device" in the connection dot's popover and the command palette (admins; P8.12.3).
+- macOS: the title bar merges into the app. The window buttons sit at the top of the rail,
+  centred on the header row, the logo moves below them; the empty header drags the window
+  and a double-click zooms it (P8.12.2).
+- `floorlight --demo` (also `--role hub|hub+app --demo`): the built-in demo house of the
+  design mockups (ground floor with five rooms, nine lamps, TV, front door, homelab server;
+  an upper floor with two rooms) and a deterministic demo source in place of Home Assistant
+  (scripted lights, media, contacts, room climate, three server dashboards and 24 h of
+  history at once). Its files live in their own directory below the cache dir (P8.0.2).
+- Themes v2 (ADR 0041): six built-in themes from the design (Obsidian and Papier as the
+  defaults, Graphit Lime, Terminal, Ember, Blueprint Nacht) replace Blueprint dark/light;
+  old settings migrate. Theme files gain optional `surface`, `card`, `dim`, `faint`,
+  `on_accent`, `ok`, `alert`, `info`, `glow` and `font = "mono"`, derived in OKLab when
+  missing, with dim/faint text nudged to their contrast minimum (P8.1.1).
+- Design system module `ui::ds` with tokens v2: surfaces, text, status, hairline, glass and
+  shade colours, the mockups' type scale, radii and spacing, density and motion mode; OKLab
+  colour mixing; every built-in theme is contrast-tested (P8.1.2).
+- Geist and Geist Mono (OFL, release v1.9.2) as the only UI fonts, one egui family per
+  weight; the Terminal theme maps every family to Geist Mono. egui's default and emoji
+  fonts are gone: the web client's first load drops from 3.06 to 2.71 MiB gzip (P8.1.3).
+- Vector icons: 84 Lucide icons (ISC, tag 1.72.0) plus the floorlight cube, converted by
+  `cargo xtask icons [--check]` (paths, arcs, curves, circles, rounded rects flattened to
+  0.05 units) and stroked by `ds::icon`. Every emoji and symbol glyph in the UI is gone;
+  a test allows only typographic characters. Selected buttons use the theme's
+  `on_accent` text colour (P8.1.4).
+- Motion: `ds::motion::anim` eases values (Subtle: ease-out cubic 120–220 ms; Expressive:
+  a spring with under 5 % overshoot; Reduced: linear, at most 120 ms, automatic at
+  quality Low) and asks for repaints only while moving. New device setting `motion`
+  (`[viewer] motion = "subtle" | "expressive" | "reduced"`) (P8.1.5).
+- Layout: Desktop / Compact / Phone breakpoints (800 × 480 is Compact), Mouse / Touch
+  density, `ds::layout::columns` for auto-fit grids and the wrapping settings row (P8.1.6).
+- Input components in `ds::widgets`: buttons (primary, secondary, ghost, danger; S/M/L),
+  icon buttons (plain, glass), segmented control and bar with a sliding pill, switch,
+  sliders (thin, brightness bar, gradient), stepper, text field, six-digit code input,
+  checkbox and swatch row; hover, pressed, disabled and focus looks, 44 px at Touch (P8.1.7).
+- Surface, data and navigation components: card, section, key/value grid, glass panel
+  (blurred backdrop when available), floating bar, popover, bottom sheet with half/full
+  snapping, banner, toast, unsaved-changes bar, chip, status pill and dot, avatar, empty
+  state, skeleton; sparkline, area chart (band, mean, cached dotted fill, dashed
+  threshold), disk cell bar, table, KPI tile; navigation rail, phone tab bar, header and
+  settings side navigation (P8.1.8).
+- Component gallery: `floorlight --gallery` (runs on the demo) and `?gallery=1` in the web
+  client show every component, the six themes, motion and density switches, the three
+  breakpoint frames and the icon set (P8.1.9).
+- Preview 1 feedback: type scale and control sizes about 7 % smaller, cleaner spacing in
+  the segmented bar, which no longer overflows (P8.1.10).
+- Scene cache (ADR 0042): `Renderer::render` draws into a persistent render-scale texture
+  and `Renderer::present` blits it onto the surface; UI-only frames (hover, panels) skip
+  the 3D pass. Added `ui-anim` bench scenario and `ui_frame_p95_ms` budgets (Mac 1080p:
+  p50 0.12 ms, p95 0.38 ms, 1 scene render) (P8.2.1).
+- Backdrop blur (ADR 0042): dual-Kawase blur chain (`½ → ¼ → ⅛ → ¼`) runs after scene
+  frames only at quality High (+2.6 MiB GPU at 1080p; Mac High `orbit` p95 0.38 ms) and
+  feeds `ds::GlassPanel` / `ds::FloatingBar` via an egui native texture; Low and Medium
+  fall back to opaque glass (P8.2.2).
+- Scene look v2: 1 m ground grid on the active floor elevation with `smoothstep` AA and
+  radial fade, premixed vertical wall faces (`mix(bg, wall, 0.18)`) with bright top caps,
+  alpha-blended crisp edges (0.6 alpha), and theme-tinted `glow` for neutral/warm lamps
+  while saturated RGB lights preserve their hue (P8.2.3).
+- Identity and HA info: `HaClient` retains HA's version from `auth_ok`; `ServerMsg::HaInfo`
+  delivers HA version and entity count, and `ServerMsg::Welcome` carries the client's own
+  paired `DeviceInfo` on remote hub sessions; `Replica` exposes `ha_info()` and
+  `this_device()`; `[device] name` in `config.toml` overrides the system hostname fallback
+  for standalone/hub; `ds::nav::Header` supports a prominent version-mismatch pill (P8.3.3).
+- Shell navigation and pages: left navigation rail (64 px Desktop, 56 px Compact) with logo,
+  3D/Dashboard/List/Editor (admin only, hidden in kiosk without touch editor), live theme
+  popover with swatches, Settings and connection dot; phone bottom tab bar; top header with
+  house picker breadcrumb, search bar, HA status chip, bell, version-mismatch pill and
+  device identity; page router (`ui::app::page::Page`) with unsaved-editor-changes guard;
+  old 3D/Dashboard pill and floating settings/list buttons removed (P8.3.1).
+- 3D view chrome: non-interactive title block (floor & room count eyebrow, house name, live
+  dot and active lamp count), six-button glass tool column (`+`, `-`, north, home, walls
+  cycle, layers), anchored layers popover (markers density, roof, exploded view, quality,
+  saved views, import), bottom glass segmented bar (floors, heatmap, walls) with horizontal
+  scroll on narrow screens, and desktop-only mono status text (sun azimuth/altitude and
+  interaction hint); `OrbitCamera::zoom_step` and `face_north` animated helpers; old
+  `wall_toggle`, `views_menu`, viewer `floor_switcher` and `viewer-import` areas replaced
+  (P8.3.2).
+- 3D overlays v2: device overlays (sensor, media, server, station) are glass callouts on a
+  leader line with a status-coloured icon disc, name and sub line; on collision a callout
+  first moves to the mirrored side of its anchor, then hides. The media disc is the
+  play/pause button (volume and artwork stay in the panel). Lamps get a dot with a dashed
+  drop line, a `glow` halo while on and an accent ring when selected. Room labels are
+  eyebrow caps with a soft halo and the room's values on one sub line (P8.2.4).
+- Connection banners in the mockup's look: a floating card at the top centre of the stage
+  with a status dot, the text and a dim note ("Controls paused", "in 4 s") or an action
+  ("Open settings" opens Settings → Home Assistant for an admin; "Pair again" opens
+  Settings → This device). The F3 debug HUD is mono and faint on glass (P8.3.4).
+- The 3D bottom bar wraps its groups into centred rows when the stage is too narrow
+  (Compact, e.g. 820 px); only Phone scrolls it horizontally (P8.3.2 follow-up).
+- `--size WxH` now sets the native window's size (also a windowed kiosk), as the preview
+  guide expects; before it reached only the bench.
+- Preview 2 feedback: wall side faces are premixed in sRGB like the mockup (darker sides,
+  bright tops), wall edges at 0.5 alpha; the demo's home views frame the whole house at
+  55° from 25 m; overlays fade from 30 to 50 m (was 18 to 30 m) (P8.3.5).
+- Detail panel frame v2: a glass panel docked left on Desktop (330 px, the stage and its
+  chrome start right of it; the title block stays above it), a bottom sheet with half/full
+  snap on Compact and Phone (the chrome moves above it; the tool column becomes a row
+  when the stage is too short). Header with the kind icon, "Light 1 of 9" and prev/next
+  through the same kind on the visible floors, the title in display type, a "room ·
+  state" sub line, chips (entity id, light capabilities), "In the room" rows with the
+  room's sensors and sparklines, and a footer "Changed 3 min ago" (P8.4.1).
+- Device panels in the design's look: lights get the on/off card with the tap hint, a thick
+  brightness bar, a warm-to-cold colour temperature track labelled with the light's own
+  range ("warm 2.200 K / kalt 6.000 K") and eight colour swatches (the free colour picker
+  stays under "Custom colour"); switches and other on/off entities get the same card;
+  covers, locks and triggers use the design buttons; climate shows the setpoint in display
+  type with a stepper and mode buttons; fans the card and a speed slider; contacts and
+  plain entities their state in display type. The "State: …" line is gone (the sub line
+  under the title shows it) (P8.4.2).
+- The media panel in the design's look: a now-playing card (artwork or the kind icon, a
+  state pill, title, artist, album or app), previous / a round play-pause disc / next,
+  the volume in percent over a thin slider, the source as a select field with a popover
+  list, Sonos group chips, and the Apple TV d-pad as a ring of icon buttons around an OK
+  disc. New `ds` pieces: `Select`, `MenuItem`, `IconButton::primary` and `Chip::toggle`;
+  popovers under an anchor near the bottom edge open above it; the panel reserves room for
+  its scroll bar. The demo TV gets a remote (P8.4.3).
+- The floating info card at the top right of the 3D view (left of the tool column): a
+  server, media or door callout opens it with a status dot and pill, the sub line, the big
+  value and its label, the change in the last hour with a sparkline, the source and age,
+  and "Open dashboard" / "Details" / "Hide" (Escape closes it too). Open doors and windows
+  get their own callout ("Haustür · Offen seit 4 Min.") while the contact reports open.
+  The station opens in the detail panel frame (docked or as a sheet) with an incident pill,
+  KPI tiles per value and the HydroNode details; severity colours come from the theme.
+  Room labels and climate badges no longer swallow clicks meant for a callout under them
+  (P8.4.4).
+- Alerts (ADR 0043): the core host runs floorlight's own rules (a door, window or garage
+  open longer than 10 min, a dashboard tile over its warn/crit value, a bound entity
+  unavailable for 2 min, a battery below 15 %) on entity changes and every 30 s, and sends
+  the list as the new `Alerts` message only when it changed (also in the greeting and on
+  resync). Thresholds live in `hub.toml` `[alerts]` (`open_min`, `unavailable_min`,
+  `battery_pct`); the replica keeps the list (P8.5.1).
+- Notifications UI: the header bell counts the warnings (or every alert when there are
+  none) and opens the list (severity dot, "Haustür offen seit 12 Min.", "Homelab-Server:
+  Temperatur 87 °C", "backup ausgefallen"); a click flies to the object and opens its
+  panel (a door: its info card) or opens the server's dashboard; "Hide" hides an alert on
+  this device until a new episode. The 3D title line shows "2 Hinweise, 1 Warnung". A
+  service of a `Services` tile that is down is a critical alert, as on the dashboard
+  (P8.5.2).
+- Command palette (⌘K / Ctrl+K, or the header's search field): one search over rooms,
+  objects, entities, server dashboards, pages, the settings tabs and the home view, with
+  umlauts folded ("kuche" finds "Küche") and prefix and word-start matches first. Arrow
+  keys select, Enter runs: a room flies there, a light or switch toggles, another object
+  flies there and opens its panel, a page opens; Escape or a click outside closes it. The
+  index is rebuilt only when the house, the entities, the dashboards or the language
+  change (P8.5.3).
+- Glances source: the network rate of the busiest interface (Mbit/s in and out), the load,
+  the boot time from the uptime, the CPU temperature, the containers' uptime and a system
+  line ("Ubuntu 24.04 · 4 cores"); each extra endpoint is optional. The dashboard's
+  automatic tiles now also map Glances entities (CPU, RAM, disks per mount, network, load,
+  temperature, uptime, containers) (P8.6.1).
+- Dashboard page v2 in the design's layout: eyebrow "Server dashboards · 3 servers", the
+  server name in display type, a live line with the system ("Ubuntu 24.04 · 4 cores") and
+  the warnings, server tabs with status dots and a "Thresholds" button (admin, opens the
+  setup); a KPI row (CPU, RAM, temperature, load, uptime; tiles without data are hidden;
+  warn/crit tinted); the CPU 24 h area chart with min–max band and warning line; storage
+  per mount as cell bars; the services table (problems first, status pills, CPU, RAM,
+  uptime); network in/out charts; other tiles in a column grid; and the footer "History
+  in RAM · 1-minute resolution · Source: …". A tile opens its 24 h chart over the page
+  (P8.6.2).
+- Settings page v2 (ref/settings.png): a side navigation (the device name, "Local" and
+  "Hub-wide · Admin" with badges), the tab's title and hint, and every tab in sections and
+  rows of the design components. This device: info grid, Display (language, quality,
+  markers, room names from, the new motion setting, default view), Input & security,
+  Start (start as, hub address, device name), Kiosk. Home Assistant: a status card
+  (connected, URL, "HA 2026.11 · 214 entities"), the sign-in form and the token access.
+  Hub: active house, theme mode and themes, port and web client, notification thresholds
+  (door/window minutes, unavailable minutes, battery %) and theme import. Devices, Backups
+  and Backup file: rows with pills and inline confirmations. The device form is a draft
+  with an "Unsaved changes – Discard / Save" bar, and leaving with unsaved changes asks
+  first (P8.6.3).
+- List page v2: the title with the object count, tabs Objects / Devices / Unplaced and the
+  search; objects grouped by floor and room with counts, each row with its icon, name,
+  entity id, state (status dot and word or value), an inline switch for lights, switches
+  and fans, and "Show in 3D" (opens the 3D view, flies there and opens the panel); devices
+  and unplaced devices as rows with a placed dot (P8.6.4).
+- Pairing and first run: the browser pairing page in the design (logo tile, light title,
+  the `floorlight hub pair` hint, six code boxes with auto-advance and a single field that
+  works without JavaScript, device name, Pair) with Geist served by the hub under
+  `/fonts/…` (cached for a year); the native pairing dialog as a glass card (fingerprint,
+  six-box code, name, Pair with a spinner); and a first-run card when there is no house
+  and no Home Assistant: connect to a hub, connect Home Assistant, import a house
+  (P8.6.5).
+- Preview 3 feedback: the dashboard's KPI row is one joined strip with hairlines and
+  tinted warn/alert cells; Settings → Hub picks the dark and light themes from cards with
+  a mini preview; "Show in 3D" (list, bell, palette) frames the object's room with the
+  object in the middle instead of a close-up (P8.6.6).
+- Editor shell: a context bar under the header (floor, Plan / 3D / Wall, undo and redo,
+  the wall thickness, triggers, objects, dashboards, import, touch PIN, save view, and
+  Save with an "Unsaved" pill; on a short bar the dialogs fold into a "More" popover),
+  a glass tool rail inside the stage (Select, Wall, Door, Window, Object) and a glass
+  inspector on the right that holds the wall fields (length, thickness, height, wall
+  view), the opening, object and room forms, the object library and the floor's numbers.
+  The plan grid uses the theme's hairlines and selections the accent; lengths are in
+  Geist Mono (P8.7.1).
+- Editor forms and touch input: the opening, object, room, floors, roof, triggers,
+  station and picker forms use the design components (number fields that drag and type,
+  segmented choices, select menus, entity rows with Choose and Remove, danger Delete);
+  the floating windows became glass dialogs (`ds::surfaces::Dialog`, modal over a scrim
+  or floating with a close button); the entity picker is a palette-style list with domain
+  icons; the on-screen keyboard and the PIN pad use key caps (`ds::widgets::Key`, accent
+  Enter/OK, at least 44 px) and the PIN dots are drawn, not typed symbols (P8.7.2).
+- Preview 4 feedback: modal dialogs are opaque panel cards (floating ones stay glass); the
+  editor's plan view draws no lamp glow; the plan is fitted into the free stage and its
+  overlay stays off the header; room labels, callouts, lamp markers and presence no
+  longer paint over the docked detail panel or the bottom sheet (P8.7.3).
+- Phone layout: Settings opens as a list of tabs and each tab as its own page with a back
+  button; the list page stacks its tabs over the search field and shows two-line cards
+  (name, entity, state; a tap shows the object in 3D); the web client keeps the header and
+  the tab bar inside the iPhone's safe area (`env(safe-area-inset-*)`, D23); phone pages
+  use 16 px margins (P8.8.1).
+- Kiosk 800×480: layout tests walk every page (nothing leaves the screen, no clipped text)
+  and check that every control is a 44 px touch target; the 3D title block is plain
+  text, not selectable (P8.8.2).
+- Motion pass: the docked detail panel slides in (200 ms), the info card fades in
+  (160 ms), KPI values count up when they first show (300 ms), camera flights take 450 ms
+  ease-in-out (a cut when Reduced); Expressive adds the staggered list entry (30 ms per
+  row, at most 8) and three warning glow pulses on warn/alert callouts. Every animation
+  settles to 0 frames (P8.8.3).
+- Theme audit: a test checks text, dim and faint on panel, card and surface, status
+  text on its pill and the accent's label in all six themes; `dim` and `faint` are now
+  nudged to their contrast minimum on cards and surfaces too (four themes had `faint` at
+  2.8–2.9:1 on cards) (P8.8.4).
+- Strings, docs, screenshots: `style.rs` is gone (`ds::apply`, `ds::tokens`,
+  `ds::set_motion`, `ds::set_density`); count messages use plural selectors ("vor 1 Tag",
+  "1 entity") and `cargo xtask i18n-check` is clean; the guides name the new places
+  (rail, List page); the README shows four screenshots from `--demo`; the architecture
+  doc gains a design-system section; a long hint on the power card wraps left of the
+  switch instead of running under it (P8.8.5).
+- Performance verification: `docs/perf/redesign.md`; the bench workflow runs `ui-anim`
+  and takes quality and scenario inputs for manual runs. On the ZimaBoard at High the
+  backdrop blur costs about 6.8 ms per scene frame (orbit p95 19.38 ms, tap → visible
+  23.38 ms, `ui-anim` 10.62 ms against 16.7 / 20 / 8.3 ms); at Medium orbit and tap are
+  in budget. No budget was loosened; the decision is with the owner (P8.8.6).
+- Preview 5 feedback: the backdrop blur runs only under the glass on screen and only
+  when the scene or the glass changed (scissored passes, `Renderer::blur_backdrop`); its
+  radius follows the display scale; light themes tint blurred glass at 72 %; lamp
+  markers and callout anchors lie under every callout. Auto uses the 1024² shadow map at
+  High on low-power Intel iGPUs (ADR 0049; ZimaBoard orbit p95 14.88 ms, tap 17.88 ms).
+  The bench takes an experiment knob and reports the CPU part of a UI frame (P8.8.7).
+- Wall end caps: every joint between two walls is closed by an end cap on the wall's own
+  slot, so a lowered wall no longer shows the inside of its high neighbour; the outline
+  is taken without the caps, so two high walls keep a clean mitre (P8.9.1, ADR 0044).
+- Earlier cutaway: in Walls Auto a wall drops when the camera is within about ±96° of its
+  outward normal (was ±78°), so side-on walls no longer block the view (P8.9.2, ADR 0044).
+- Lifted floors: in "All floors" each floor sits 0.5 m above the one below, so the eye can
+  look between them (also for picking and room focus). Markers, callouts and lamp dots
+  under a higher floor's slab, seen from the camera, fade to 35 % and 85 % size; hover,
+  selection or an open panel bring them back. The test is a CPU ray against the room
+  polygons, allocation-free (P8.9.3, ADR 0044).
+- Right-side 3D chrome: a floor stack at the bottom right (slanted plates, one per floor,
+  the active one in the accent; the top tile picks "All"; hover shows the floor's name; a
+  double-click toggles the exploded view; hidden with one floor). Walls and heatmap are
+  tool-column buttons with popovers; the bottom segmented bar is gone (P8.9.4, U25).
+- Heatmap v2: rooms get faint diagonal hairlines in the ramp colour, denser the warmer,
+  instead of a flat tint (the owner's choice A1 after a first halftone version). A mini
+  scale under the title's status line (mono min/max, a 4 px ramp, one dot per room with a
+  value) replaces the legend box; hovering a dot outlines its room (P8.9.5, U27, U36).
+- Room tags: one tag per room with the name and the values in mono with faint units. It
+  lies along the inside of the back wall as seen from the camera, turned to the wall
+  (U38); with the walls low or a wall seen end-on it stands upright in the back corner
+  after a thin line (owner's choice B6, U37).
+- Occupied rooms and presence markers follow the lifted floors in "All" (P8.9.5 follow-up
+  of P8.9.3).
+- Quality Ultra (ADR 0045): High plus supersampling (1.5×, 1.25× on HiDPI, capped at 4096
+  per side), half-resolution SSAO with a 4×4 blur, 16-tap Poisson PCF soft shadows and
+  anti-aliased edges. Desktop only (hidden on the web client and in kiosk mode, where a
+  configured `ultra` falls back to High); Auto never picks it. New bench scenario
+  `orbit-ultra` (Mac, report-only, 16.7 ms): p95 1.88 ms on an M4 Pro at 1440×900 @2×
+  (P8.9.6).
+- Shape kit and mesh atlas (D34): rounded boxes, lathe solids and extrusions built in code
+  (`house::shapes`, two levels of detail, closed and inside the unit cube), a new part
+  shape `Shape::Kit`, and one vertex/index buffer for every part shape. Objects draw one
+  instanced call per shape group, binding the vertex buffer at the shape's offset (WebGL2
+  has no base vertex). The existing look is unchanged (P8.10.1).
+- Object drafts: 30 `draft_*` presets across the eight catalogue groups (living, sleeping,
+  kitchen, bath, work, lamps, audio, sensors) built from the shape kit; preset parts can
+  use a kit shape and be turned so a profile faces the side or the front, and every preset
+  has a library group. The gallery gains an Objects page (`--gallery-objects`,
+  `?gallery=objects`) that shows the drafts of one group as turnable flat-shaded views;
+  one render snapshot per group (P8.10.2).
+- The object catalogue (ADR 0046): 52 neutral ids in eight groups (living, sleeping,
+  kitchen, bath, work, lamps, audio, sensors) replace the box presets; old ids (`sofa`,
+  `bed`, `table`, `kitchen`, `cabinet`, `speaker`) and the preview drafts load as their
+  nearest new shape. Lamps, sensors and the server keep their kind and gain an optional
+  `look` (a catalogue id of their group; `None` = the kind's default, e.g. the pendant,
+  slim floor lamp, bloom table lamp, spot, temperature and motion sensors, contact). The
+  editor's library is grouped and the object form offers the looks of the kind. The
+  demo house is furnished from the catalogue (P8.10.4).
+- Media pill (ADR 0047): a glass pill at the bottom of the 3D stage shows the player that
+  most recently started playing (or the device's pinned one) with artwork, title, artist
+  and player, previous / play-pause / next, the position in seconds with a seek bar (when
+  the player supports seeking), and volume, Group and Source popovers; a chip cycles
+  several playing players. While the shown player plays with a known duration the UI
+  draws one frame per second (never when dimmed or hidden). Settings → This device →
+  Bottom bars: show the pill, pin a player (stored in `[media]` of `config.toml` and in
+  the web client's settings). The demo gains two music players (P8.11.1).
+- Quick access pill (ADR 0047): 1–10 chips beside the media pill (the two are centred as
+  a pair). Lights, switches, input booleans and fans toggle optimistically; scenes,
+  scripts and buttons run and flash; selects open a popover with their options;
+  unavailable entities are dimmed; chips that do not fit scroll sideways. Admins edit the
+  hub-wide list in Settings → Hub → Quick access (`hub.toml` `[quick]`); it reaches every
+  role in the new `ServerMsg::QuickList`. A device follows the hub's list, hides the
+  pill or keeps its own (`quick` in `config.toml`). The demo has a scene and a house mode
+  (P8.11.2).
+- Editor placement ghost: with the object tool the chosen object's footprint follows the
+  pointer in `accent` at 50 %, with the door and window tools the opening shows on the
+  nearest wall; both come from the same snap the click uses, so the click places exactly
+  there. Esc or a right click drops it (back to the select tool) (P8.12.1).
+
 ### Added
 
 - Cargo workspace with all `floorlight-*` crates and `xtask`, pinned dependencies,

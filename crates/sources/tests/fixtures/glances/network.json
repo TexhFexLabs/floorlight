@@ -1,0 +1,5 @@
+[
+  {"interface_name": "lo", "alias": null, "bytes_recv": 120000, "bytes_sent": 120000, "bytes_all": 240000, "bytes_recv_gauge": 9000000000, "bytes_sent_gauge": 9000000000, "bytes_all_gauge": 18000000000, "time_since_update": 2.0, "speed": 0, "key": "interface_name"},
+  {"interface_name": "enp2s0", "alias": null, "bytes_recv": 2500000, "bytes_sent": 500000, "bytes_all": 3000000, "bytes_recv_gauge": 812345678901, "bytes_sent_gauge": 98765432109, "bytes_all_gauge": 911111111010, "time_since_update": 2.0, "speed": 1073741824, "key": "interface_name"},
+  {"interface_name": "docker0", "alias": null, "bytes_recv": 1000, "bytes_sent": 2000, "bytes_all": 3000, "bytes_recv_gauge": 1000000, "bytes_sent_gauge": 2000000, "bytes_all_gauge": 3000000, "time_since_update": 2.0, "speed": 10485760, "key": "interface_name"}
+]

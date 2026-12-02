@@ -201,3 +201,31 @@ fn dashboards_reach_every_role_but_only_admin_sets_them() {
         .expect("new viewer gets saved dashboards");
     assert_eq!(hello_dash, ServerMsg::Dashboards(dash));
 }
+
+/// P8.1.1 (ADR 0041): a hub.toml from before phase 8 that names "Blueprint dark" starts in
+/// Blueprint Nacht, and the migrated name is saved.
+#[test]
+fn old_blueprint_theme_setting_is_migrated() {
+    let mock = mock();
+    let hub = support::start_with_config(
+        &mock,
+        HubConfig {
+            theme_dark: Some("Blueprint dark".into()),
+            theme_light: Some("Blueprint light".into()),
+            ..HubConfig::default()
+        },
+        "",
+    );
+    let mut c = MockHubClient::connect_hello(&hub.url, Some(&hub.viewer.token)).unwrap();
+    let theme = c
+        .recv_until(|m| matches!(m, ServerMsg::Theme(_)))
+        .expect("theme");
+    let ServerMsg::Theme(spec) = theme else {
+        unreachable!()
+    };
+    assert_eq!(&*spec.dark.name, "Blueprint Nacht");
+    assert_eq!(&*spec.light.name, "Papier");
+    let saved = HubConfig::load(&hub.dir.join("hub.toml")).unwrap();
+    assert_eq!(saved.theme_dark.as_deref(), Some("Blueprint Nacht"));
+    assert_eq!(saved.theme_light.as_deref(), Some("Papier"));
+}

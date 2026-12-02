@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..700&family=Geist+Mono:wght@400..600&display=swap" rel="stylesheet">
+<script src="./theme.js"></script>
+<style>html,body{margin:0;height:100%;background:#050506}a{color:inherit}a:hover{color:var(--text)}input{font:inherit}input::placeholder{color:var(--faint)}</style>
+</helmet>
+<div style="height:100vh;min-height:620px;display:grid;grid-template-columns:64px minmax(0,1fr);grid-template-rows:56px minmax(0,1fr);background:var(--bg);color:var(--text);font-family:var(--font);overflow:hidden">
+  <div style="grid-row:1 / span 2;display:flex;min-height:0"><dc-import name="FL Sidebar" active="settings" hint-size="64px,100%" style="height:100%;width:64px"></dc-import></div>
+  <header style="display:flex;align-items:center;gap:16px;padding:0 20px;border-bottom:1px solid var(--line);background:var(--surface)">
+    <div style="display:flex;align-items:center;gap:10px;font-size:14px;white-space:nowrap">
+      <span style="font-weight:500">Unser Zuhause</span><span style="color:var(--faint)">/</span><span style="color:var(--dim)">Einstellungen</span><span style="color:var(--faint)">/</span><span style="color:var(--dim)">{{ tabName }}</span>
+    </div>
+    <div style="flex:1"></div>
+    <div style="display:flex;align-items:center;gap:7px;height:28px;padding:0 10px;border-radius:999px;border:1px solid var(--line);font-size:12px;color:var(--dim)"><span style="width:6px;height:6px;border-radius:50%;background:var(--ok)"></span>Home Assistant</div>
+    <div style="width:32px;height:32px;border-radius:50%;background:var(--text);color:var(--bg);font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center">WF</div>
+  </header>
+  <main style="position:relative;overflow-y:auto">
+    <div style="max-width:1120px;margin:0 auto;padding:28px 28px 120px;display:grid;grid-template-columns:220px minmax(0,1fr);gap:40px;align-items:start">
+      <nav style="position:sticky;top:28px;display:flex;flex-direction:column;gap:2px">
+        <div style="font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:var(--dim);padding:0 12px 4px">Einstellungen</div>
+        <div style="font-size:30px;font-weight:300;letter-spacing:-0.02em;padding:0 12px 20px">Wanddisplay</div>
+        <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="6">
+          <sc-if value="{{ t.head }}" hint-placeholder-val="{{ false }}"><div style="font-size:10.5px;letter-spacing:0.14em;text-transform:uppercase;color:var(--faint);padding:16px 12px 6px">{{ t.label }}</div></sc-if>
+          <sc-if value="{{ t.btn }}" hint-placeholder-val="{{ true }}">
+            <button onClick="{{ t.pick }}" style="display:flex;align-items:center;gap:10px;height:38px;padding:0 12px;border-radius:9px;border:1px solid {{ t.border }};background:{{ t.bg }};color:{{ t.color }};font:inherit;font-size:13.5px;text-align:left;cursor:pointer" style-hover="color:var(--text)">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="{{ t.icon }}"></path></svg>
+              <span style="flex:1">{{ t.label }}</span>
+              <span style="font-size:11px;color:var(--faint)">{{ t.badge }}</span>
+            </button>
+          </sc-if>
+        </sc-for>
+      </nav>
+      <div style="min-width:0;display:flex;flex-direction:column;gap:20px">
+        <div>
+          <div style="font-size:22px;font-weight:400">{{ tabName }}</div>
+          <div style="font-size:13px;color:var(--dim);margin-top:6px;text-wrap:pretty">{{ tabHint }}</div>
+        </div>
+        <sc-if value="{{ isDevice }}" hint-placeholder-val="{{ true }}">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));border-radius:14px;background:var(--panel);border:1px solid var(--line);overflow:hidden">
+            <sc-for list="{{ info }}" as="i" hint-placeholder-count="4">
+              <div style="padding:14px 16px;border-right:1px solid var(--line)">
+                <div style="font-size:11.5px;color:var(--faint)">{{ i.k }}</div>
+                <div style="display:flex;align-items:center;gap:7px;font-size:14px;margin-top:6px"><span style="width:6px;height:6px;border-radius:50%;background:{{ i.dot }}"></span>{{ i.v }}</div>
+              </div>
+            </sc-for>
+          </div>
+          <sc-for list="{{ deviceGroups }}" as="g" hint-placeholder-count="3">
+            <section style="border-radius:14px;background:var(--panel);border:1px solid var(--line);padding:4px 20px">
+              <div style="font-size:11px;letter-spacing:0.14em;text-transform:uppercase;color:var(--faint);padding:16px 0 4px">{{ g.title }}</div>
+              <sc-for list="{{ g.rows }}" as="r" hint-placeholder-count="3">
+                <div style="display:flex;align-items:center;gap:20px;padding:14px 0;border-top:1px solid var(--line);flex-wrap:wrap">
+                  <div style="flex:1;min-width:200px">
+                    <div style="font-size:14px">{{ r.label }}</div>
+                    <div style="font-size:12px;color:var(--dim);margin-top:3px;text-wrap:pretty">{{ r.help }}</div>
+                  </div>
+                  <sc-if value="{{ r.isSeg }}" hint-placeholder-val="{{ true }}">
+                    <div style="display:flex;gap:3px;padding:3px;border-radius:10px;background:var(--card);border:1px solid var(--line);flex-wrap:wrap">
+                      <sc-for list="{{ r.opts }}" as="o" hint-placeholder-count="3">
+                        <button onClick="{{ o.pick }}" style="height:30px;padding:0 12px;border-radius:7px;border:none;background:{{ o.bg }};color:{{ o.color }};font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap">{{ o.label }}</button>
+                      </sc-for>
+                    </div>
+                  </sc-if>
+                  <sc-if value="{{ r.isRange }}" hint-placeholder-val="{{ false }}">
+                    <div style="display:flex;align-items:center;gap:12px;width:260px;max-width:100%">
+                      <div onPointerDown="{{ r.down }}" onPointerMove="{{ r.move }}" style="position:relative;flex:1;height:6px;border-radius:3px;background:var(--line2);cursor:ew-resize;touch-action:none">
+                        <div style="position:absolute;left:0;top:0;bottom:0;width:{{ r.pct }};border-radius:3px;background:var(--accent)"></div>
+                        <div style="position:absolute;top:-7px;left:{{ r.pct }};width:20px;height:20px;margin-left:-10px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 4px var(--panel)"></div>
+                      </div>
+                      <span style="width:54px;text-align:right;font-family:'Geist Mono',monospace;font-size:12.5px">{{ r.value }}</span>
+                    </div>
+                  </sc-if>
+                  <sc-if value="{{ r.isStep }}" hint-placeholder-val="{{ false }}">
+                    <div style="display:flex;align-items:center;border-radius:10px;border:1px solid var(--line2);overflow:hidden">
+                      <button onClick="{{ r.dec }}" style="width:36px;height:34px;border:none;background:var(--card);color:var(--text);font-size:16px;cursor:pointer">−</button>
+                      <span style="min-width:84px;text-align:center;font-family:'Geist Mono',monospace;font-size:13px">{{ r.value }}</span>
+                      <button onClick="{{ r.inc }}" style="width:36px;height:34px;border:none;background:var(--card);color:var(--text);font-size:16px;cursor:pointer">+</button>
+                    </div>
+                  </sc-if>
+                  <sc-if value="{{ r.isText }}" hint-placeholder-val="{{ false }}">
+                    <input value="{{ r.value }}" onChange="{{ r.change }}" placeholder="{{ r.ph }}" style="width:220px;height:36px;padding:0 12px;border-radius:10px;border:1px solid var(--line2);background:var(--card);color:var(--text);font-family:'Geist Mono',monospace;font-size:13px;box-sizing:border-box;outline:none">
+                  </sc-if>
+                  <sc-if value="{{ r.isSwitch }}" hint-placeholder-val="{{ false }}">
+                    <button onClick="{{ r.toggle }}" style="position:relative;width:44px;height:24px;border-radius:12px;border:none;background:{{ r.swBg }};cursor:pointer;flex:none"><span style="position:absolute;top:2px;left:{{ r.knob }};width:20px;height:20px;border-radius:50%;background:{{ r.knobBg }};transition:left .15s"></span></button>
+                  </sc-if>
+                </div>
+              </sc-for>
+            </section>
+          </sc-for>
+        </sc-if>
+        <sc-if value="{{ isHa }}" hint-placeholder-val="{{ false }}">
+          <section style="display:flex;align-items:center;gap:16px;border-radius:14px;background:color-mix(in oklab, var(--ok) 6%, var(--panel));border:1px solid color-mix(in oklab, var(--ok) 30%, transparent);padding:18px 20px;flex-wrap:wrap">
+            <span style="width:38px;height:38px;border-radius:10px;border:1px solid color-mix(in oklab, var(--ok) 40%, transparent);color:var(--ok);display:flex;align-items:center;justify-content:center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12l5 5 9-10"></path></svg></span>
+            <div style="flex:1;min-width:220px">
+              <div style="font-size:14.5px">Angemeldet. floorlight erneuert den Zugang selbst.</div>
+              <div style="font-family:'Geist Mono',monospace;font-size:12px;color:var(--dim);margin-top:4px">ws://homeassistant.local:8123/api/websocket</div>
+            </div>
+            <span style="font-size:12px;color:var(--dim)">HA 2026.11 · 214 Entitäten</span>
+          </section>
+          <section style="border-radius:14px;background:var(--panel);border:1px solid var(--line);padding:20px">
+            <div style="font-size:15px">Bei Home Assistant anmelden</div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-top:16px">
+              <label style="grid-column:1 / -1;display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--dim)">Home-Assistant-URL<input value="ws://homeassistant.local:8123/api/websocket" style="height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line2);background:var(--card);color:var(--text);font-family:'Geist Mono',monospace;font-size:13px;outline:none"></label>
+              <label style="display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--dim)">Benutzername<input value="wand" style="height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line2);background:var(--card);color:var(--text);font-size:13.5px;outline:none"></label>
+              <label style="display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--dim)">Passwort<input type="password" placeholder="••••••••" style="height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line2);background:var(--card);color:var(--text);font-size:13.5px;outline:none"></label>
+            </div>
+            <div style="display:flex;align-items:center;gap:14px;margin-top:18px;flex-wrap:wrap">
+              <button style="height:38px;padding:0 18px;border-radius:10px;border:none;background:var(--accent);color:var(--on-accent);font:inherit;font-size:13.5px;font-weight:500;cursor:pointer">Anmelden</button>
+              <span style="font-size:12.5px;color:var(--dim)">Oder speichere unten einen langlebigen Zugangstoken.</span>
+            </div>
+          </section>
+          <section style="border-radius:14px;background:var(--panel);border:1px solid var(--line);padding:20px">
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+              <div style="flex:1;font-size:15px">Zugriffstoken</div>
+              <span style="font-size:11.5px;padding:3px 9px;border-radius:7px;color:var(--ok);background:color-mix(in oklab, var(--ok) 12%, transparent);border:1px solid color-mix(in oklab, var(--ok) 35%, transparent)">auf dem Hub gespeichert</span>
+            </div>
+            <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap">
+              <input type="password" placeholder="Neues Zugriffstoken" style="flex:1;min-width:220px;height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line2);background:var(--card);color:var(--text);font-size:13.5px;outline:none">
+              <button style="height:40px;padding:0 16px;border-radius:10px;border:1px solid var(--line2);background:transparent;color:var(--text);font:inherit;font-size:13.5px;cursor:pointer">Auf dem Hub speichern</button>
+            </div>
+            <div style="font-size:12px;color:var(--faint);margin-top:12px">Zugangsdaten lassen sich nur über HTTPS oder direkt am Hub eingeben.</div>
+          </section>
+        </sc-if>
+        <sc-if value="{{ isHub }}" hint-placeholder-val="{{ false }}">
+          <section style="border-radius:14px;background:var(--panel);border:1px solid var(--line);padding:20px">
+            <div style="font-size:15px">Theme-Modus</div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-top:16px">
+              <sc-for list="{{ modes }}" as="m" hint-placeholder-count="3">
+                <button onClick="{{ m.pick }}" style="display:flex;flex-direction:column;gap:12px;padding:12px;border-radius:12px;border:1px solid {{ m.bd }};background:var(--card);color:var(--text);font:inherit;text-align:left;cursor:pointer">
+                  <span style="display:flex;height:56px;border-radius:8px;overflow:hidden;border:1px solid var(--line2)"><span style="flex:1;background:{{ m.a }}"></span><span style="flex:1;background:{{ m.b }}"></span></span>
+                  <span style="display:flex;align-items:center;gap:8px;font-size:13.5px"><span style="width:12px;height:12px;border-radius:50%;border:1.5px solid var(--line2);background:{{ m.dot }};box-sizing:border-box"></span>{{ m.label }}</span>
+                  <span style="font-size:11.5px;color:var(--dim)">{{ m.help }}</span>
+                </button>
+              </sc-for>
+            </div>
+          </section>
+          <section style="border-radius:14px;background:var(--panel);border:1px solid var(--line);padding:20px">
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+              <div style="flex:1"><div style="font-size:15px">Dunkles Theme</div><div style="font-size:12px;color:var(--dim);margin-top:3px">Ein Klick zeigt das Theme sofort als Vorschau.</div></div>
+              <a href="Floorlight%20Themes.dc.html" style="font-size:12.5px;color:var(--dim);text-decoration:none">Alle Themes →</a>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin-top:16px">
+              <sc-for list="{{ darkThemes }}" as="t" hint-placeholder-count="5">
+                <button onClick="{{ t.pick }}" style="padding:8px;border-radius:12px;border:1px solid {{ t.bd }};background:var(--card);color:var(--text);font:inherit;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:10px">
+                  <span style="position:relative;display:block;height:74px;border-radius:8px;background:{{ t.bg }};border:1px solid {{ t.line }};overflow:hidden">
+                    <span style="position:absolute;left:8px;top:8px;width:42px;height:58px;border-radius:5px;background:{{ t.card }}"></span>
+                    <span style="position:absolute;left:62px;top:22px;width:46px;height:28px;border:1.5px solid {{ t.wall }};transform:skewY(-20deg);border-radius:2px"></span>
+                    <span style="position:absolute;right:8px;bottom:8px;width:28px;height:10px;border-radius:3px;background:{{ t.accent }}"></span>
+                  </span>
+                  <span style="font-size:12.5px;padding:0 2px 2px">{{ t.name }}</span>
+                </button>
+              </sc-for>
+            </div>
+            <div style="display:flex;align-items:center;gap:12px;margin-top:20px;padding-top:16px;border-top:1px solid var(--line);flex-wrap:wrap">
+              <div style="flex:1;font-size:13.5px">Helles Theme <span style="color:var(--dim)">· Papier (eingebaut)</span></div>
+              <button style="height:36px;padding:0 14px;border-radius:10px;border:1px solid var(--line2);background:transparent;color:var(--text);font:inherit;font-size:13px;cursor:pointer">Theme importieren …</button>
+            </div>
+          </section>
+          <section style="border-radius:14px;background:var(--panel);border:1px solid var(--line);padding:4px 20px">
+            <sc-for list="{{ hubRows }}" as="r" hint-placeholder-count="2">
+              <div style="display:flex;align-items:center;gap:20px;padding:16px 0;border-bottom:1px solid var(--line);flex-wrap:wrap">
+                <div style="flex:1;min-width:200px"><div style="font-size:14px">{{ r.label }}</div><div style="font-size:12px;color:var(--dim);margin-top:3px">{{ r.help }}</div></div>
+                <sc-if value="{{ r.isText }}" hint-placeholder-val="{{ false }}"><input value="{{ r.value }}" onChange="{{ r.change }}" style="width:120px;height:36px;padding:0 12px;border-radius:10px;border:1px solid var(--line2);background:var(--card);color:var(--text);font-family:'Geist Mono',monospace;font-size:13px;box-sizing:border-box;outline:none"></sc-if>
+                <sc-if value="{{ r.isSwitch }}" hint-placeholder-val="{{ false }}"><button onClick="{{ r.toggle }}" style="position:relative;width:44px;height:24px;border-radius:12px;border:none;background:{{ r.swBg }};cursor:pointer"><span style="position:absolute;top:2px;left:{{ r.knob }};width:20px;height:20px;border-radius:50%;background:{{ r.knobBg }}"></span></button></sc-if>
+              </div>
+            </sc-for>
+            <a href="Floorlight%20Dashboard.dc.html" style="display:flex;justify-content:space-between;padding:16px 0;font-size:14px;text-decoration:none;color:var(--text)">Dashboards und Schwellwerte<span style="color:var(--dim)">→</span></a>
+          </section>
+        </sc-if>
+        <sc-if value="{{ isDevices }}" hint-placeholder-val="{{ false }}">
+          <section style="border-radius:14px;background:var(--panel);border:1px solid var(--line);padding:4px 20px">
+            <sc-for list="{{ devices }}" as="x" hint-placeholder-count="4">
+              <div style="display:flex;align-items:center;gap:14px;padding:14px 0;border-bottom:1px solid var(--line);flex-wrap:wrap">
+                <span style="width:36px;height:36px;border-radius:10px;background:var(--card);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;color:var(--dim)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5h16v11H4zM9 20h6M12 16v4"></path></svg></span>
+                <div style="flex:1;min-width:160px"><div style="font-size:14px">{{ x.name }}</div><div style="font-size:12px;color:var(--faint);margin-top:2px">zuletzt {{ x.seen }}</div></div>
+                <span style="font-size:11.5px;padding:3px 9px;border-radius:7px;color:{{ x.color }};background:{{ x.bg }};border:1px solid {{ x.bd }}">{{ x.role }}</span>
+                <div style="width:220px;display:flex;justify-content:flex-end;gap:6px">
+                  <sc-if value="{{ x.self }}" hint-placeholder-val="{{ false }}"><span style="font-size:12px;color:var(--dim)">Dieses Gerät</span></sc-if>
+                  <sc-if value="{{ x.idle }}" hint-placeholder-val="{{ true }}"><button onClick="{{ x.ask }}" style="height:32px;padding:0 12px;border-radius:9px;border:1px solid var(--line2);background:transparent;color:var(--text);font:inherit;font-size:12.5px;cursor:pointer">Entziehen</button></sc-if>
+                  <sc-if value="{{ x.confirming }}" hint-placeholder-val="{{ false }}">
+                    <button onClick="{{ x.cancel }}" style="height:32px;padding:0 12px;border-radius:9px;border:none;background:transparent;color:var(--dim);font:inherit;font-size:12.5px;cursor:pointer">Abbrechen</button>
+                    <button onClick="{{ x.confirm }}" style="height:32px;padding:0 12px;border-radius:9px;border:none;background:var(--alert);color:#fff;font:inherit;font-size:12.5px;cursor:pointer">Wirklich entziehen</button>
+                  </sc-if>
+                </div>
+              </div>
+            </sc-for>
+            <div style="height:6px"></div>
+          </section>
+          <section style="border-radius:14px;background:var(--panel);border:1px solid var(--line);padding:20px">
+            <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+              <div style="flex:1;font-size:15px">Neuer Kopplungscode für:</div>
+              <div style="display:flex;gap:3px;padding:3px;border-radius:10px;background:var(--card);border:1px solid var(--line)">
+                <sc-for list="{{ codeRoles }}" as="r" hint-placeholder-count="3"><button onClick="{{ r.pick }}" style="height:30px;padding:0 14px;border-radius:7px;border:none;background:{{ r.bg }};color:{{ r.color }};font:inherit;font-size:12.5px;cursor:pointer">{{ r.label }}</button></sc-for>
+              </div>
+            </div>
+            <sc-if value="{{ hasCode }}" hint-placeholder-val="{{ false }}">
+              <div style="display:flex;gap:28px;margin-top:20px;padding-top:20px;border-top:1px solid var(--line);flex-wrap:wrap;align-items:center">
+                <div style="flex:1;min-width:240px">
+                  <div style="font-family:'Geist Mono',monospace;font-size:56px;font-weight:500;letter-spacing:0.06em;line-height:1">482 913</div>
+                  <div style="font-size:13px;color:var(--dim);margin-top:12px">Für ein Gerät mit der Rolle {{ codeRole }}; 5 Min. gültig. Gib ihn auf dem neuen Gerät ein.</div>
+                  <div style="height:3px;border-radius:2px;background:var(--line2);margin-top:16px;overflow:hidden"><div style="width:72%;height:100%;background:var(--accent)"></div></div>
+                  <div style="font-size:12px;color:var(--faint);margin-top:18px">Native Clients zeigen beim Koppeln diesen Zertifikats-Fingerabdruck; er muss übereinstimmen:</div>
+                  <div style="font-family:'Geist Mono',monospace;font-size:12px;line-height:1.7;margin-top:6px">AB12 CD34 9F0E 77A1 C3D2 5B6E 1F08 E4A9<br>0C3B 72DE 18F5 A06C 94B7 2E1D 6A0F 3C58</div>
+                </div>
+                <div style="display:flex;flex-direction:column;align-items:center;gap:10px">
+                  <div style="display:grid;grid-template-columns:repeat(25,1fr);width:150px;height:150px;padding:10px;border-radius:12px;background:var(--card);border:1px solid var(--line2)">
+                    <sc-for list="{{ qr }}" as="q" hint-placeholder-count="0"><span style="background:{{ q }}"></span></sc-for>
+                  </div>
+                  <span style="font-size:11.5px;color:var(--dim)">Mit dem Handy scannen</span>
+                </div>
+              </div>
+            </sc-if>
+          </section>
+        </sc-if>
+        <sc-if value="{{ isBackups }}" hint-placeholder-val="{{ false }}">
+          <section style="border-radius:14px;background:var(--panel);border:1px solid var(--line);padding:4px 20px">
+            <sc-for list="{{ backups }}" as="b" hint-placeholder-count="5">
+              <div style="display:flex;align-items:center;gap:14px;padding:14px 0;border-bottom:1px solid var(--line);flex-wrap:wrap">
+                <span style="font-family:'Geist Mono',monospace;font-size:13px;min-width:150px">{{ b.date }}</span>
+                <span style="font-size:11.5px;padding:3px 9px;border-radius:7px;color:{{ b.color }};background:{{ b.bg }};border:1px solid {{ b.bd }}">{{ b.kind }}</span>
+                <span style="flex:1;font-size:12.5px;color:var(--faint)">{{ b.size }}</span>
+                <sc-if value="{{ b.idle }}" hint-placeholder-val="{{ true }}"><button onClick="{{ b.ask }}" style="height:32px;padding:0 12px;border-radius:9px;border:1px solid var(--line2);background:transparent;color:var(--text);font:inherit;font-size:12.5px;cursor:pointer">Wiederherstellen</button></sc-if>
+                <sc-if value="{{ b.confirming }}" hint-placeholder-val="{{ false }}">
+                  <button onClick="{{ b.cancel }}" style="height:32px;padding:0 12px;border-radius:9px;border:none;background:transparent;color:var(--dim);font:inherit;font-size:12.5px;cursor:pointer">Abbrechen</button>
+                  <button onClick="{{ b.cancel }}" style="height:32px;padding:0 12px;border-radius:9px;border:none;background:var(--accent);color:var(--on-accent);font:inherit;font-size:12.5px;cursor:pointer">Wirklich wiederherstellen</button>
+                </sc-if>
+              </div>
+            </sc-for>
+            <div style="font-size:12px;color:var(--faint);padding:14px 0">Beim Wiederherstellen wird das aktuelle Haus vorher gesichert.</div>
+          </section>
+        </sc-if>
+        <sc-if value="{{ isBundle }}" hint-placeholder-val="{{ false }}">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px">
+            <section style="border-radius:14px;background:var(--panel);border:1px solid var(--line);padding:20px;display:flex;flex-direction:column;gap:14px">
+              <div style="font-size:15px">Exportieren</div>
+              <div style="font-size:12.5px;color:var(--dim)">Häuser, Themes, Einstellungen und Dashboards in einer .floorlight-Datei.</div>
+              <button onClick="{{ toggleExp }}" style="display:flex;align-items:center;gap:10px;padding:0;border:none;background:transparent;color:var(--text);font:inherit;font-size:13.5px;text-align:left;cursor:pointer">
+                <span style="width:18px;height:18px;border-radius:5px;border:1.5px solid var(--line2);background:{{ expBox }};display:flex;align-items:center;justify-content:center;flex:none"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="{{ expCheck }}" stroke-width="3"><path d="M5 12l5 5 9-10"></path></svg></span>
+                Zugangsdaten einschließen (HA-Token, Hub-Kopplung)
+              </button>
+              <sc-if value="{{ expSecrets }}" hint-placeholder-val="{{ false }}">
+                <div style="font-size:12.5px;padding:10px 12px;border-radius:10px;color:var(--warn);background:color-mix(in oklab, var(--warn) 10%, transparent);border:1px solid color-mix(in oklab, var(--warn) 30%, transparent)">Wer diese Datei hat, kann dein Zuhause steuern. Bewahre sie sicher auf.</div>
+              </sc-if>
+              <button style="margin-top:auto;align-self:flex-start;height:38px;padding:0 18px;border-radius:10px;border:none;background:var(--accent);color:var(--on-accent);font:inherit;font-size:13.5px;font-weight:500;cursor:pointer">Exportieren …</button>
+            </section>
+            <section style="border-radius:14px;background:var(--panel);border:1px solid var(--line);padding:20px;display:flex;flex-direction:column;gap:14px">
+              <div style="font-size:15px">Importieren</div>
+              <sc-if value="{{ notImported }}" hint-placeholder-val="{{ true }}">
+                <button onClick="{{ pickFile }}" style="flex:1;min-height:120px;border-radius:12px;border:1.5px dashed var(--line2);background:transparent;color:var(--dim);font:inherit;font-size:13px;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 15V4M7 9l5-5 5 5M4 15v5h16v-5"></path></svg>
+                  .floorlight-Datei wählen …
+                </button>
+              </sc-if>
+              <sc-if value="{{ imported }}" hint-placeholder-val="{{ false }}">
+                <div style="font-size:12.5px;color:var(--dim)">Geschrieben von floorlight 0.5.2</div>
+                <div style="display:flex;flex-direction:column;gap:8px;font-size:13px">
+                  <div style="display:flex;justify-content:space-between"><span style="color:var(--dim)">Neue Häuser</span><span>ferienhaus.house.ron</span></div>
+                  <div style="display:flex;justify-content:space-between"><span style="color:var(--dim)">Neue Themes</span><span>Ember</span></div>
+                  <div style="display:flex;justify-content:space-between"><span style="color:var(--dim)">Behaltene Themes</span><span>Terminal</span></div>
+                  <div style="display:flex;justify-content:space-between"><span style="color:var(--dim)">Geänderte Einstellungen</span><span>theme_dark, port</span></div>
+                </div>
+                <div style="display:flex;gap:8px;margin-top:auto">
+                  <button onClick="{{ cancelImport }}" style="height:38px;padding:0 18px;border-radius:10px;border:none;background:var(--accent);color:var(--on-accent);font:inherit;font-size:13.5px;font-weight:500;cursor:pointer">Übernehmen</button>
+                  <button onClick="{{ cancelImport }}" style="height:38px;padding:0 14px;border-radius:10px;border:1px solid var(--line2);background:transparent;color:var(--text);font:inherit;font-size:13.5px;cursor:pointer">Abbrechen</button>
+                </div>
+              </sc-if>
+            </section>
+          </div>
+        </sc-if>
+      </div>
+    </div>
+    <sc-if value="{{ dirty }}" hint-placeholder-val="{{ false }}">
+      <div style="position:sticky;bottom:20px;display:flex;justify-content:center;pointer-events:none;margin-top:-80px">
+        <div style="pointer-events:auto;display:flex;align-items:center;gap:14px;padding:8px 8px 8px 18px;border-radius:14px;background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid var(--line2);box-shadow:0 20px 60px var(--shade)">
+          <span style="width:6px;height:6px;border-radius:50%;background:var(--warn)"></span>
+          <span style="font-size:13px">Ungespeicherte Änderungen</span>
+          <button onClick="{{ discard }}" style="height:34px;padding:0 14px;border-radius:9px;border:1px solid var(--line2);background:transparent;color:var(--text);font:inherit;font-size:13px;cursor:pointer">Verwerfen</button>
+          <button onClick="{{ save }}" style="height:34px;padding:0 16px;border-radius:9px;border:none;background:var(--accent);color:var(--on-accent);font:inherit;font-size:13px;font-weight:500;cursor:pointer">Speichern</button>
+        </div>
+      </div>
+    </sc-if>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;tab&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;device&quot;,&quot;ha&quot;,&quot;hub&quot;,&quot;devices&quot;,&quot;backups&quot;,&quot;bundle&quot;],&quot;default&quot;:&quot;device&quot;,&quot;tsType&quot;:&quot;string&quot;}}">
+class Component extends DCLogic {
+  constructor(p) {
+    super(p);
+    const d = { lang: 'system', quality: 'auto', markers: 'important', dist: 8, osk: 'auto', keyring: true, role: 'hubapp', hubAddr: '', home: 60, dim: 300, dimLevel: 20, night: '22:00-06:00',
+      themeMode: 'auto', themeDark: 'obsidian', themeLight: 'paper', port: '7420', web: true };
+    this.state = { tab: this.props.tab ?? 'device', stored: d, draft: { ...d }, confirm: null, code: null, now: 0, exportSecrets: false, imported: false, loginDone: true };
+  }
+  componentDidMount() { this.onT = () => this.forceUpdate(); window.addEventListener('fl-theme', this.onT); }
+  componentWillUnmount() { window.removeEventListener('fl-theme', this.onT); }
+  set(k, v) { this.setState((s) => ({ draft: { ...s.draft, [k]: v } })); }
+  renderVals() {
+    const st = this.state, d = st.draft;
+    const IC = {
+      device: 'M4 5h16v11H4zM9 20h6M12 16v4', ha: 'M3 11l9-7 9 7v9H3zM9 20v-6h6v6', hub: 'M12 3v6M12 15v6M3 12h6M15 12h6M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+      devices: 'M5 4h9v16H5zM17 8h3v12h-3M9 17h1', backups: 'M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4M12 8v4l3 2', bundle: 'M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10',
+    };
+    const defs = [
+      { head: true, label: 'Lokal' }, ['device', 'Dieses Gerät', ''],
+      { head: true, label: 'Hub-weit · Admin' }, ['ha', 'Home Assistant', ''], ['hub', 'Hub', ''], ['devices', 'Geräte', '4'], ['backups', 'Sicherungen', '20'], ['bundle', 'Sicherungsdatei', ''],
+    ];
+    const tabs = defs.map((t) => t.head ? t : ({ btn: true, id: t[0], label: t[1], badge: t[2], icon: IC[t[0]],
+      bg: st.tab === t[0] ? 'var(--card)' : 'transparent', border: st.tab === t[0] ? 'var(--line2)' : 'transparent', color: st.tab === t[0] ? 'var(--text)' : 'var(--dim)',
+      pick: () => this.setState({ tab: t[0], confirm: null }) }));
+    const names = { device: 'Dieses Gerät', ha: 'Home Assistant', hub: 'Hub', devices: 'Geräte', backups: 'Sicherungen', bundle: 'Sicherungsdatei' };
+    const hints = {
+      device: 'Gilt nur für dieses Display. Andere Geräte am Hub behalten ihre eigenen Werte.',
+      ha: 'Verbindung des Hubs zu Home Assistant. Das Token verlässt den Hub nie.',
+      hub: 'Gilt für alle Geräte, die mit diesem Hub gekoppelt sind.',
+      devices: 'Gekoppelte Geräte und ihre Rollen. Neue Geräte koppelst du mit einem 6-stelligen Code.',
+      backups: 'Vor jedem Speichern wird das Haus gesichert (die letzten 20, eine pro Tag für 14 Tage, höchstens 50 MB).',
+      bundle: 'Alles in eine .floorlight-Datei exportieren oder eine solche Datei importieren.',
+    };
+    const seg = (k, opts) => ({ isSeg: true, opts: opts.map(([v, label]) => ({ label, bg: d[k] === v ? 'var(--accent)' : 'transparent', color: d[k] === v ? 'var(--on-accent)' : 'var(--dim)', pick: () => this.set(k, v) })) });
+    const range = (k, lo, hi, fmt) => {
+      const f = (e) => { const r = e.currentTarget.getBoundingClientRect(); this.set(k, Math.round(lo + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (hi - lo))); };
+      return { isRange: true, pct: ((d[k] - lo) / (hi - lo) * 100) + '%', value: fmt(d[k]), down: f, move: (e) => { if (e.buttons === 1) f(e); } };
+    };
+    const step = (k, by, lo, hi, fmt) => ({ isStep: true, value: fmt(d[k]), dec: () => this.set(k, Math.max(lo, d[k] - by)), inc: () => this.set(k, Math.min(hi, d[k] + by)) });
+    const text = (k, ph) => ({ isText: true, value: d[k], ph, change: (e) => this.set(k, e.target.value) });
+    const sw = (k) => ({ isSwitch: true, swBg: d[k] ? 'var(--accent)' : 'var(--line2)', knob: d[k] ? '22px' : '2px', knobBg: d[k] ? 'var(--on-accent)' : 'var(--dim)', toggle: () => this.set(k, !d[k]) });
+    const sec = (s) => s >= 60 && s % 60 === 0 ? `${s / 60} Min.` : `${s} s`;
+    const deviceGroups = [
+      { title: 'Darstellung', rows: [
+        { label: 'Sprache', help: 'System folgt der Spracheinstellung des Geräts.', ...seg('lang', [['system', 'System'], ['de', 'Deutsch'], ['en', 'English']]) },
+        { label: 'Qualität', help: 'Automatisch passt Schatten und Kantenglättung an die Bildrate an.', ...seg('quality', [['auto', 'Automatisch'], ['high', 'Hoch'], ['medium', 'Mittel'], ['low', 'Niedrig']]) },
+        { label: 'Markierungen', help: 'Welche Geräte-Overlays über dem Modell schweben.', ...seg('markers', [['all', 'Alle'], ['important', 'Wichtige'], ['none', 'Keine']]) },
+        { label: 'Raumnamen ab', help: 'Kameraabstand, ab dem Raumnamen eingeblendet werden.', ...range('dist', 2, 30, (v) => v + ' m') },
+      ] },
+      { title: 'Eingabe & Sicherheit', rows: [
+        { label: 'Bildschirmtastatur', help: 'Automatisch zeigt sie im Kiosk-Modus und bei Touch-Bedienung.', ...seg('osk', [['auto', 'Automatisch'], ['always', 'Immer'], ['never', 'Nie']]) },
+        { label: 'Geheimnisse', help: 'Home-Assistant-Token im Schlüsselbund des Systems ablegen.', ...sw('keyring') },
+      ] },
+      { title: 'Start', rows: [
+        { label: 'Starten als', help: 'Die neue Startrolle gilt nach einem Neustart.', ...seg('role', [['standalone', 'Eigenständig'], ['hubapp', 'Hub mit App'], ['hub', 'Hub'], ['client', 'Client']]) },
+        ...(d.role === 'client' ? [{ label: 'Hub-Adresse', help: 'Host oder Host:Port des Hubs.', ...text('hubAddr', 'server:7420') }] : []),
+      ] },
+      { title: 'Kiosk', rows: [
+        { label: 'Zurück zur Startansicht nach', help: 'Ohne Berührung springt die Kamera zurück.', ...step('home', 30, 10, 3600, sec) },
+        { label: 'Dimmen nach', help: 'Muss nach der Rückkehr zur Startansicht kommen.', ...step('dim', 60, 20, 7200, sec) },
+        { label: 'Gedimmte Helligkeit', help: 'Zwischen 5 und 100 %.', ...range('dimLevel', 5, 100, (v) => v + ' %') },
+        { label: 'Bildschirm nachts aus', help: 'Von–bis, zum Beispiel 22:00-06:00.', ...text('night', '22:00-06:00') },
+      ] },
+    ];
+    const info = [
+      { k: 'Rolle', v: 'Hub mit App', dot: 'var(--text)' }, { k: 'Hub-Status', v: 'verbunden', dot: 'var(--ok)' },
+      { k: 'Version', v: 'floorlight 0.6.0', dot: 'var(--text)' }, { k: 'Adresse', v: 'flur.local:7420', dot: 'var(--text)' },
+    ];
+    const dirty = JSON.stringify(d) !== JSON.stringify(st.stored);
+    return {
+      tabs, tabName: names[st.tab], tabHint: hints[st.tab], isDevice: st.tab === 'device', info, deviceGroups, dirty,
+      save: () => this.setState((s) => ({ stored: { ...s.draft } })), discard: () => this.setState((s) => ({ draft: { ...s.stored } })),
+      ...this.moreVals(seg, text, sw),
+    };
+  }
+  moreVals(seg, text, sw) {
+    const st = this.state, d = st.draft, T = (window.FLTheme && window.FLTheme.THEMES) || {};
+    const pill = (c) => ({ color: c, bg: `color-mix(in oklab, ${c} 12%, transparent)`, bd: `color-mix(in oklab, ${c} 35%, transparent)` });
+    const modes = [['auto', 'Automatisch', 'Hell bei Tag, dunkel nach Sonnenuntergang'], ['dark', 'Dunkel', 'Immer das dunkle Theme'], ['light', 'Hell', 'Immer das helle Theme']].map(([v, label, help]) => ({
+      label, help, bd: d.themeMode === v ? 'var(--accent)' : 'var(--line)', dot: d.themeMode === v ? 'var(--accent)' : 'transparent', pick: () => this.set('themeMode', v),
+      a: v === 'light' ? '#efefeb' : '#050506', b: v === 'dark' ? '#050506' : v === 'light' ? '#efefeb' : '#efefeb' }));
+    const themeCard = (k, key) => ({ name: T[k].name, bg: T[k].bg, card: T[k].card, wall: T[k].wall, accent: T[k].accent, text: T[k].text, line: T[k].line2,
+      bd: d[key] === k ? 'var(--accent)' : 'var(--line)', check: d[key] === k, pick: () => { this.set(key, k); window.FLTheme && window.FLTheme.set(k); } });
+    const darkThemes = Object.keys(T).filter((k) => T[k].dark).map((k) => themeCard(k, 'themeDark'));
+    const lightThemes = Object.keys(T).filter((k) => !T[k].dark).map((k) => themeCard(k, 'themeLight'));
+    const hubRows = [
+      { label: 'Port', help: 'Ein neuer Port gilt nach einem Neustart des Hubs.', ...text('port', '7420') },
+      { label: 'Web-Client', help: 'Browser und Handys öffnen floorlight über den Hub.', ...sw('web') },
+    ];
+    const roleC = { Admin: 'var(--accent)', Bediener: 'var(--info)', Betrachter: 'var(--dim)' };
+    const devices = [['Wanddisplay Flur', 'Admin', 'gerade eben', true], ['MacBook Pro', 'Admin', 'vor 12 Min.'], ['iPhone Anna', 'Bediener', 'vor 3 Std.'], ['iPad Küche', 'Betrachter', 'gestern']].map(([name, role, seen, self], i) => ({
+      name, role, seen, self: !!self, notSelf: !self, ...pill(roleC[role]), confirming: st.confirm === 'd' + i, idle: st.confirm !== 'd' + i && !self,
+      ask: () => this.setState({ confirm: 'd' + i }), cancel: () => this.setState({ confirm: null }), confirm: () => this.setState({ confirm: null }) }));
+    const codeRoles = ['Betrachter', 'Bediener', 'Admin'].map((r) => ({ label: r, bg: st.code === r ? 'var(--accent)' : 'transparent', color: st.code === r ? 'var(--on-accent)' : 'var(--text)', pick: () => this.setState({ code: r }) }));
+    let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const qr = []; for (let y = 0; y < 25; y++) for (let x = 0; x < 25; x++) {
+      const f = (cx, cy) => x >= cx && x < cx + 7 && y >= cy && y < cy + 7;
+      const finder = f(0, 0) || f(18, 0) || f(0, 18);
+      let on;
+      if (finder) { const lx = x % 18 === x ? x : x - 18, ly = y % 18 === y ? y : y - 18, ex = Math.min(lx, 6 - lx), ey = Math.min(ly, 6 - ly), m = Math.min(ex, ey); on = m !== 1; }
+      else on = rnd() > 0.52;
+      qr.push(on ? 'var(--text)' : 'transparent');
+    }
+    const backups = [['2026-11-30 08:14', 'vor dem Speichern', '184 KiB'], ['2026-11-29 21:02', 'vor dem Speichern', '183 KiB'], ['2026-11-29 00:00', 'täglich', '183 KiB'], ['2026-11-28 00:00', 'täglich', '179 KiB'], ['2026-11-27 16:40', 'vor einem Update', '176 KiB']].map(([date, kind, size], i) => ({
+      date, kind, size, ...pill(kind === 'täglich' ? 'var(--info)' : kind === 'vor einem Update' ? 'var(--warn)' : 'var(--dim)'),
+      confirming: st.confirm === 'b' + i, idle: st.confirm !== 'b' + i, ask: () => this.setState({ confirm: 'b' + i }), cancel: () => this.setState({ confirm: null }) }));
+    const exp = st.exportSecrets;
+    return {
+      isHa: st.tab === 'ha', isHub: st.tab === 'hub', isDevices: st.tab === 'devices', isBackups: st.tab === 'backups', isBundle: st.tab === 'bundle',
+      modes, darkThemes, lightThemes, hubRows, devices, codeRoles, hasCode: !!st.code, codeRole: st.code, qr,
+      backups, expSecrets: exp, expBox: exp ? 'var(--accent)' : 'transparent', expCheck: exp ? 'var(--on-accent)' : 'transparent', toggleExp: () => this.setState({ exportSecrets: !exp }),
+      imported: st.imported, notImported: !st.imported, pickFile: () => this.setState({ imported: true }), cancelImport: () => this.setState({ imported: false }),
+    };
+  }
+}
+</script>
+</body>
+</html>

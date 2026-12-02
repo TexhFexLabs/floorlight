@@ -1,14 +1,17 @@
 //! Wall cutaway and floor views (P2.3.1, P2.3.2, ADR 0018): pure maths that turns the
 //! camera and the view mode into per-slot states for the slot texture.
 
+use std::ops::Range;
+
 use glam::{Vec2, Vec3};
 
 use crate::slots::SlotLayout;
 
 /// Lowered walls keep this much height (metres).
 pub const PLINTH_M: f32 = 0.30;
-/// A wall is lowered when its outward normal faces the camera more than this.
-pub const CUTAWAY_DOT: f32 = 0.2;
+/// A wall is lowered when its outward normal faces the camera more than this. −0.1 drops a
+/// wall inside about ±96° of its normal, a ≈ 190° arc (ADR 0044; tuned at preview 6).
+pub const CUTAWAY_DOT: f32 = -0.1;
 /// Cutaway animation length.
 pub const CUTAWAY_MS: u32 = 250;
 
@@ -109,6 +112,106 @@ pub fn wall_infos(house: &floorlight_house::House, layout: &SlotLayout) -> Vec<W
     out
 }
 
+/// In "All floors" floor *i* sits `i ×` this above its elevation, so the eye can look
+/// between the floors (ADR 0044; tuned at preview 6).
+pub const ALL_FLOORS_GAP_M: f32 = 0.5;
+/// A marker under a higher floor's visible slab is drawn at this alpha (ADR 0044)...
+pub const HIDDEN_ALPHA: f32 = 0.35;
+/// ...and this scale.
+pub const HIDDEN_SCALE: f32 = 0.85;
+
+/// One room polygon of a floor's slab: `pts` index [`Slabs::pts`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlabPoly {
+    pub floor: usize,
+    /// The slab's z before the view's lift (the floor's elevation).
+    pub z: f32,
+    pub pts: Range<u32>,
+}
+
+/// The slabs of every floor as room polygons in one shared point buffer, built when the
+/// house changes; [`Slabs::occluded`] then answers "is this marker under a higher floor"
+/// with no allocation (ADR 0044, D28).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Slabs {
+    pub polys: Vec<SlabPoly>,
+    pub pts: Vec<Vec2>,
+}
+
+impl Slabs {
+    /// Every room of `house`, as its floor's slab.
+    pub fn from_house(house: &floorlight_house::House) -> Self {
+        let mut s = Self::default();
+        for (fi, f) in house.floors.iter().enumerate() {
+            for r in &f.rooms {
+                let start = s.pts.len() as u32;
+                s.pts.extend(
+                    r.boundary
+                        .iter()
+                        .filter_map(|n| f.nodes.get(n).map(|&q| Vec2::from(q))),
+                );
+                let end = s.pts.len() as u32;
+                if end - start >= 3 {
+                    s.polys.push(SlabPoly {
+                        floor: fi,
+                        z: f.elevation,
+                        pts: start..end,
+                    });
+                } else {
+                    s.pts.truncate(start as usize);
+                }
+            }
+        }
+        s
+    }
+
+    /// Adds one room polygon (tests and custom builds).
+    pub fn push_room(&mut self, floor: usize, z: f32, pts: &[[f32; 2]]) {
+        let start = self.pts.len() as u32;
+        self.pts.extend(pts.iter().map(|&p| Vec2::from(p)));
+        self.polys.push(SlabPoly {
+            floor,
+            z,
+            pts: start..self.pts.len() as u32,
+        });
+    }
+
+    /// Whether the segment from `eye` to `anchor` (a marker on `anchor_floor`, lifted
+    /// already) passes through the slab of a visible higher floor, at its lifted z.
+    pub fn occluded(
+        &self,
+        eye: Vec3,
+        anchor: Vec3,
+        anchor_floor: usize,
+        lifts: &[FloorVisual],
+    ) -> bool {
+        let dz = anchor.z - eye.z;
+        if dz.abs() < 1e-6 {
+            return false;
+        }
+        self.polys.iter().any(|p| {
+            if p.floor <= anchor_floor {
+                return false;
+            }
+            let Some(v) = lifts.get(p.floor) else {
+                return false;
+            };
+            if !v.visible {
+                return false;
+            }
+            let t = (p.z + v.z_offset - eye.z) / dz;
+            if !(t > 0.0 && t < 1.0) {
+                return false;
+            }
+            let hit = eye.lerp(anchor, t).truncate();
+            floorlight_house::rooms::contains(
+                &self.pts[p.pts.start as usize..p.pts.end as usize],
+                hit,
+            )
+        })
+    }
+}
+
 /// Floors below the active one are dimmed to this.
 pub const BELOW_DIM: f32 = 0.25;
 /// In the exploded view each floor sits this many times its height above the last.
@@ -119,7 +222,8 @@ pub const FLOOR_SWITCH_MS: u32 = 300;
 /// Which floors show, and how.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FloorView {
-    /// The active floor (`None` = all floors, unchanged); floors below dimmed, above hidden.
+    /// The active floor (`None` = all floors, lifted apart by [`ALL_FLOORS_GAP_M`]); floors
+    /// below dimmed, above hidden.
     Normal { active: Option<usize> },
     /// All floors stacked with gaps; walls low.
     Exploded,
@@ -189,7 +293,10 @@ pub fn floor_states_into(floors: &[(f32, f32)], view: FloorView, out: &mut Vec<F
     out.clear();
     match view {
         FloorView::Normal { active: None } => {
-            out.extend(floors.iter().map(|_| FloorVisual::NORMAL));
+            out.extend((0..floors.len()).map(|i| FloorVisual {
+                z_offset: i as f32 * ALL_FLOORS_GAP_M,
+                ..FloorVisual::NORMAL
+            }));
         }
         FloorView::Normal { active: Some(a) } => {
             out.extend((0..floors.len()).map(|i| FloorVisual {
@@ -272,6 +379,34 @@ mod tests {
         assert!(low(&caps).is_empty());
     }
 
+    /// One wall at the origin facing +X; the eye sits 10 m away at `deg` from that normal.
+    fn wall_low_at(deg: f32) -> bool {
+        let wall = [WallInfo {
+            slot: 0,
+            floor: 0,
+            centre: Vec2::ZERO,
+            outward: Vec2::X,
+            base_z: 0.0,
+            top_z: 2.6,
+        }];
+        let a = deg.to_radians();
+        let eye = Vec3::new(10.0 * a.cos(), 10.0 * a.sin(), 5.0);
+        let mut caps = Vec::new();
+        cutaway_targets(&wall, eye, WallMode::Auto, &mut caps);
+        !low(&caps).is_empty()
+    }
+
+    #[test]
+    fn cutaway_dot_lowers_wider_arc() {
+        // ADR 0044: a wall drops inside about ±96° of its outward normal.
+        assert!(wall_low_at(0.0));
+        assert!(wall_low_at(80.0));
+        assert!(wall_low_at(90.0), "a wall side-on to the eye drops");
+        assert!(wall_low_at(-90.0));
+        assert!(!wall_low_at(110.0), "a wall turned away stays up");
+        assert!(!wall_low_at(180.0));
+    }
+
     #[test]
     fn all_high_all_low() {
         let mut caps = Vec::new();
@@ -316,10 +451,82 @@ mod tests {
         assert_eq!(BELOW_DIM, 0.25);
         // "all floors": everything as it is
         let all = floor_states(&FLOORS, FloorView::Normal { active: None });
-        assert!(
-            all.iter()
-                .all(|f| f.visible && f.dim == 1.0 && f.z_offset == 0.0)
+        assert!(all.iter().all(|f| f.visible && f.dim == 1.0));
+    }
+
+    #[test]
+    fn all_floors_are_lifted() {
+        // ADR 0044: in "All" floor i sits i × the gap above its elevation
+        let all = floor_states(&FLOORS, FloorView::Normal { active: None });
+        for (i, f) in all.iter().enumerate() {
+            assert!(
+                (f.z_offset - i as f32 * ALL_FLOORS_GAP_M).abs() < 1e-6,
+                "{i}: {f:?}"
+            );
+        }
+        // one floor active: real elevations
+        let one = floor_states(&FLOORS, FloorView::Normal { active: Some(2) });
+        assert!(one.iter().all(|f| f.z_offset == 0.0));
+    }
+
+    /// Two floors: the ground floor 0..10 × 0..10, the upper floor one room 0..5 × 0..10
+    /// at 2.6 m.
+    fn two_slabs() -> Slabs {
+        let mut s = Slabs::default();
+        s.push_room(
+            0,
+            0.0,
+            &[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
         );
+        s.push_room(1, 2.6, &[[0.0, 0.0], [5.0, 0.0], [5.0, 10.0], [0.0, 10.0]]);
+        s
+    }
+
+    #[test]
+    fn marker_under_upper_slab_is_hidden() {
+        let slabs = two_slabs();
+        let lifts = floor_states(
+            &[(0.0, 2.6), (2.6, 2.6)],
+            FloorView::Normal { active: None },
+        );
+        // straight above a ground-floor marker under the upper room
+        let anchor = Vec3::new(2.5, 5.0, 1.0);
+        assert!(slabs.occluded(Vec3::new(2.5, 5.0, 20.0), anchor, 0, &lifts));
+        // seen at an angle through the slab
+        assert!(slabs.occluded(Vec3::new(-6.0, 5.0, 12.0), anchor, 0, &lifts));
+        // a marker on the upper floor itself is never hidden by its own slab
+        let up = Vec3::new(2.5, 5.0, 3.6 + ALL_FLOORS_GAP_M);
+        assert!(!slabs.occluded(Vec3::new(2.5, 5.0, 20.0), up, 1, &lifts));
+        // the upper floor hidden (one floor active): nothing covers the ground floor
+        let one = floor_states(
+            &[(0.0, 2.6), (2.6, 2.6)],
+            FloorView::Normal { active: Some(0) },
+        );
+        assert!(!slabs.occluded(Vec3::new(2.5, 5.0, 20.0), anchor, 0, &one));
+    }
+
+    #[test]
+    fn marker_beside_upper_slab_is_not() {
+        let slabs = two_slabs();
+        let lifts = floor_states(
+            &[(0.0, 2.6), (2.6, 2.6)],
+            FloorView::Normal { active: None },
+        );
+        // the ground-floor marker in the open half, seen from above
+        let anchor = Vec3::new(7.5, 5.0, 1.0);
+        assert!(!slabs.occluded(Vec3::new(7.5, 5.0, 20.0), anchor, 0, &lifts));
+        // seen from below the slab (eye under the upper floor): no crossing
+        assert!(!slabs.occluded(
+            Vec3::new(2.5, 5.0, 1.5),
+            Vec3::new(2.0, 5.0, 1.0),
+            0,
+            &lifts
+        ));
+        // the gap counts: in the exploded view the ray passes over the lifted slab's edge
+        let exploded = floor_states(&[(0.0, 2.6), (2.6, 2.6)], FloorView::Exploded);
+        let eye = Vec3::new(9.0, 5.0, 4.0);
+        let edge = Vec3::new(5.5, 5.0, 1.0);
+        assert!(!slabs.occluded(eye, edge, 0, &exploded));
     }
 
     #[test]

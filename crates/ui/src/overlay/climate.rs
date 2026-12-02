@@ -1,5 +1,6 @@
-//! The room climate badge (P4.1.3): temperature, humidity, CO₂ and further numeric
-//! values of a room, one per line, under the room's name.
+//! The room climate tag (P4.1.3; B6 after P8.9.5): the room's tag ([`super::room`]) with
+//! its temperature, humidity, CO₂ and further numeric values in mono under the name,
+//! "21,4 °C  48 %", standing in the room's back corner.
 
 use floorlight_core::Replica;
 use floorlight_protocol::EntityRef;
@@ -13,10 +14,8 @@ pub const CLIMATE_BADGE_PRIORITY: u8 = 20;
 /// From this CO₂ level on the badge is important (shown with "Important" markers).
 pub const CO2_IMPORTANT_PPM: f64 = 1_400.0;
 
-const LINE_PX: f32 = 18.0;
-
 pub struct ClimateBadge {
-    pub anchor: Vec3,
+    pub corners: super::room::RoomCorners,
     pub floor: usize,
     pub room: String,
     entities: Vec<EntityRef>,
@@ -27,7 +26,7 @@ pub struct ClimateBadge {
 impl ClimateBadge {
     /// `None` when the room has no sensor bound.
     pub fn new(
-        anchor: Vec3,
+        corners: super::room::RoomCorners,
         floor: usize,
         room: &str,
         climate: &crate::climate::RoomClimateView,
@@ -54,7 +53,7 @@ impl ClimateBadge {
             kinds.push(ValueKind::Generic);
         }
         (!entities.is_empty()).then(|| Self {
-            anchor,
+            corners,
             floor,
             room: room.to_owned(),
             entities,
@@ -64,9 +63,31 @@ impl ClimateBadge {
     }
 }
 
+impl ClimateBadge {
+    /// The formatted values into `out` (cleared; the strings are reused).
+    pub fn values(&self, out: &mut Vec<String>, replica: &Replica, lang: &str) {
+        out.resize_with(self.entities.len(), String::new);
+        for ((e, &kind), v) in self.entities.iter().zip(&self.kinds).zip(out.iter_mut()) {
+            match replica.view(e) {
+                Some(s) => format_value(v, s, kind, lang),
+                None => {
+                    v.clear();
+                    v.push('–');
+                }
+            }
+        }
+    }
+}
+
 impl OverlayWidget for ClimateBadge {
     fn anchor(&self) -> Vec3 {
-        self.anchor
+        self.corners.centre()
+    }
+    fn anchor_at(&self, eye: Vec3) -> Vec3 {
+        self.corners.back_corner(eye)
+    }
+    fn wall_line(&self, eye: Vec3) -> Option<(Vec3, Vec3)> {
+        self.corners.wall_line(eye)
     }
     fn priority(&self) -> u8 {
         CLIMATE_BADGE_PRIORITY
@@ -84,35 +105,25 @@ impl OverlayWidget for ClimateBadge {
         }
     }
     fn size_hint(&self) -> egui::Vec2 {
-        // the room name, then one line per value
+        // a mono value is about 7 chars plus two spaces between them, plus the line
+        let chars = self.entities.len() * 9;
         egui::vec2(
-            super::room::label_width(&self.room).max(110.0),
-            LINE_PX * (self.entities.len() + 1) as f32 + 10.0,
+            super::room::label_width(&self.room).max(chars as f32 * 7.3 + 8.0) + 10.0,
+            34.0,
         )
     }
     fn ui(&self, ui: &mut egui::Ui, ctx: &mut OverlayCtx<'_>) {
         let important = self.importance(ctx.replica) == Importance::Important;
-        let mut text = String::new();
-        egui::Frame::popup(ui.style())
-            .inner_margin(egui::Margin::symmetric(8, 4))
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(egui::RichText::new(&self.room).small().strong());
-                for (e, &kind) in self.entities.iter().zip(&self.kinds) {
-                    match ctx.replica.view(e) {
-                        Some(s) => format_value(&mut text, s, kind, ctx.i18n.lang()),
-                        None => {
-                            text.clear();
-                            text.push('–');
-                        }
-                    }
-                    let mut line = egui::RichText::new(text.as_str());
-                    if important && kind == ValueKind::Co2 {
-                        line = line.color(ui.visuals().warn_fg_color).strong();
-                    }
-                    ui.label(line);
-                }
-            });
+        let mut values = Vec::new();
+        self.values(&mut values, ctx.replica, ctx.i18n.lang());
+        let t = crate::ds::tokens(ui.ctx());
+        super::room::paint_tag(
+            ui,
+            &self.room,
+            &values,
+            important.then_some(t.warn),
+            ctx.angle,
+        );
     }
     fn floor(&self) -> usize {
         self.floor

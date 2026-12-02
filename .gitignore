@@ -16,3 +16,8 @@ credentials*.toml
 .vscode/
 *.swp
 /bench-baseline/
+
+# local design export (the reference copy lives in docs/design/)
+/*.zip
+deploy/addon/floorlight-*
+dhat-heap.json

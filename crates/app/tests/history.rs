@@ -103,6 +103,7 @@ fn rig(name: &str, faults: Faults) -> Rig {
             hub: None,
             house: Some(host),
             settings: None,
+            demo: None,
         },
         wake,
     )

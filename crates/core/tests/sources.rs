@@ -132,6 +132,9 @@ fn entity_list_includes_other_sources() {
         name: "A".into(),
         device: None,
         device_id: None,
+        platform: None,
+        category: None,
+        hidden: false,
     }];
     core.on_entity_list(1, Ok(registry), &mut out);
     let ServerMsg::EntityList { entities, .. } = &out[0] else {

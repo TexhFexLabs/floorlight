@@ -1,6 +1,7 @@
-//! Mini overlay above server objects (P4.4.4): 120 × 44 px with CPU and RAM bars, a
-//! status dot (green / amber / red / grey offline), a warning/critical marker at
-//! `Important` density, and tap-to-open the server's dashboard page.
+//! Mini overlay above server objects (P4.4.4): a callout (P8.2.4) with the server's name
+//! and "CPU x % · RAM y %", the disc in the status colour (neutral / amber / red / grey
+//! offline), shown at `Important` density on warning/critical; a click opens the floating
+//! info card (P8.4.4), whose action opens the server's dashboard page.
 
 use floorlight_core::Replica;
 use floorlight_house::OverlayVisibility;
@@ -15,8 +16,6 @@ use crate::dashboard::tiles::{TileLevel, tile_level};
 
 /// Priority of a server mini overlay (P4.4.4).
 pub const SERVER_MINI_PRIORITY: u8 = 60;
-/// Constant screen size (logical px, P4.4.4).
-pub const SERVER_MINI_SIZE: egui::Vec2 = egui::vec2(120.0, 44.0);
 
 /// Overall status of a server, derived from its tiles.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -32,9 +31,9 @@ pub enum ServerStatus {
 }
 
 impl ServerStatus {
-    pub fn dot_color(self, t: &crate::style::Tokens) -> egui::Color32 {
+    pub fn dot_color(self, t: &crate::ds::Tokens) -> egui::Color32 {
         match self {
-            Self::Offline => t.text_dim,
+            Self::Offline => t.dim,
             Self::Ok => t.ok,
             Self::Warn => t.warn,
             Self::Crit => t.alert,
@@ -105,6 +104,24 @@ pub fn summary_for(server_id: &str, replica: &Replica) -> Option<ServerSummary> 
     Some(summarize(srv, replica))
 }
 
+/// The callout's sub line: "CPU 71 % · RAM 40 %", or "Offline".
+pub fn server_sub(out: &mut String, sum: &ServerSummary, i18n: &crate::I18n) {
+    use std::fmt::Write;
+    out.clear();
+    if sum.status == ServerStatus::Offline {
+        out.push_str(&i18n.t("overlay-server-offline"));
+        return;
+    }
+    for (label, v) in [("CPU", sum.cpu), ("RAM", sum.ram)] {
+        if let Some(v) = v {
+            if !out.is_empty() {
+                out.push_str(" · ");
+            }
+            let _ = write!(out, "{label} {:.0} %", v * 100.0);
+        }
+    }
+}
+
 /// Mini overlay anchored above a server object in the 3D scene.
 pub struct ServerMini {
     anchor: Vec3,
@@ -136,35 +153,6 @@ impl ServerMini {
     }
 }
 
-fn draw_bar(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    label: &str,
-    frac: Option<f32>,
-    fill: egui::Color32,
-    alpha: f32,
-) {
-    let tk = crate::style::tokens(painter.ctx());
-    let text_col = tk.text_dim.linear_multiply(alpha);
-    painter.text(
-        egui::pos2(rect.left(), rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        egui::FontId::proportional(9.5),
-        text_col,
-    );
-    let track = egui::Rect::from_min_max(
-        egui::pos2(rect.left() + 26.0, rect.center().y - 3.5),
-        egui::pos2(rect.right(), rect.center().y + 3.5),
-    );
-    painter.rect_filled(track, 2.0, tk.stroke.linear_multiply(alpha));
-    if let Some(f) = frac {
-        let w = (track.width() * f.clamp(0.0, 1.0)).max(if f > 0.0 { 2.0 } else { 0.0 });
-        let bar = egui::Rect::from_min_size(track.min, egui::vec2(w, track.height()));
-        painter.rect_filled(bar, 2.0, fill.linear_multiply(alpha));
-    }
-}
-
 impl OverlayWidget for ServerMini {
     fn anchor(&self) -> Vec3 {
         self.anchor
@@ -183,7 +171,11 @@ impl OverlayWidget for ServerMini {
     }
 
     fn size_hint(&self) -> egui::Vec2 {
-        SERVER_MINI_SIZE
+        super::callout::size(1)
+    }
+
+    fn callout(&self) -> bool {
+        true
     }
 
     fn floor(&self) -> usize {
@@ -218,59 +210,39 @@ impl OverlayWidget for ServerMini {
             return;
         };
         let sum = summarize(srv, ctx.replica);
-        let alpha = ctx.alpha;
-        let tk = crate::style::tokens(ui.ctx());
-        let (rect, resp) = ui.allocate_exact_size(SERVER_MINI_SIZE, egui::Sense::click());
-        let painter = ui.painter_at(rect);
-
-        let bg = tk.card.linear_multiply(alpha);
-        let border_col = if sum.status.is_alert() {
-            sum.status.dot_color(&tk)
-        } else {
-            tk.stroke
-        }
-        .linear_multiply(alpha);
-        painter.rect(
-            rect,
-            6.0,
-            bg,
-            egui::Stroke::new(if sum.status.is_alert() { 1.5 } else { 1.0 }, border_col),
-            egui::StrokeKind::Inside,
-        );
-
-        // Status dot (left) + alert marker "!" when warn/crit
-        let dot_pos = egui::pos2(rect.left() + 10.0, rect.top() + 11.0);
-        let dot_col = sum.status.dot_color(&tk).linear_multiply(alpha);
-        painter.circle_filled(dot_pos, 4.5, dot_col);
-        if sum.status.is_alert() {
-            painter.text(
-                egui::pos2(rect.left() + 10.0, rect.bottom() - 12.0),
-                egui::Align2::CENTER_CENTER,
-                "!",
-                egui::FontId::proportional(13.0),
-                dot_col,
-            );
-        }
-
-        // CPU & RAM bars
-        let bar_col = if sum.status.is_alert() {
-            sum.status.dot_color(&tk)
-        } else {
-            tk.info
+        let t = crate::ds::tokens(ui.ctx());
+        let mut sub = String::new();
+        server_sub(&mut sub, &sum, ctx.i18n);
+        let (tone, border) = match sum.status {
+            ServerStatus::Ok => (t.text, None),
+            ServerStatus::Offline => (t.dim, None),
+            s => {
+                let c = s.dot_color(&t);
+                (c, Some(super::callout::status_border(c)))
+            }
         };
-        let cpu_rect = egui::Rect::from_min_max(
-            egui::pos2(rect.left() + 20.0, rect.top() + 5.0),
-            egui::pos2(rect.right() - 8.0, rect.top() + 20.0),
+        let icon = if sum.status.is_alert() {
+            crate::ds::icon::Icon::TriangleAlert
+        } else {
+            crate::ds::icon::Icon::Server
+        };
+        let r = super::callout::show(
+            ui,
+            ("server-mini", ctx.id.0),
+            ctx.anchor,
+            ctx.mirrored,
+            &super::callout::Callout {
+                icon,
+                tone,
+                border,
+                name: &srv.name,
+                lines: &[sub.as_str()],
+            },
         );
-        let ram_rect = egui::Rect::from_min_max(
-            egui::pos2(rect.left() + 20.0, rect.top() + 23.0),
-            egui::pos2(rect.right() - 8.0, rect.top() + 38.0),
-        );
-        draw_bar(&painter, cpu_rect, "CPU", sum.cpu, bar_col, alpha);
-        draw_bar(&painter, ram_rect, "RAM", sum.ram, bar_col, alpha);
-
+        let resp = r.body.union(r.disc);
         if resp.clicked() {
-            *ctx.open_dashboard = Some(self.server.clone());
+            // the floating info card; its "Open dashboard" goes on (P8.4.4)
+            *ctx.open_card = Some(crate::info_card::InfoTarget::Server(self.server.clone()));
         }
     }
 }

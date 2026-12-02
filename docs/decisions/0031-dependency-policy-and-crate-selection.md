@@ -283,3 +283,43 @@ The web client is not changed here (whether paste works in the browser is checke
 Rejected: an own clipboard bridge per platform (three native APIs for what egui-winit already wraps).
 
 Same session, same cause class: the owner saw an empty box instead of ▶ on a media card. egui 0.37 ships the symbol fonts (NotoEmoji-Regular, emoji-icon-font, both already in `epaint_default_fonts`, addendum 4) only with its `monochrome_emoji_fonts` feature, which `floorlight-ui` now enables. No new crate. The web client's first load grows from 2.62 to 3.06 MiB gzip (budget 5 MiB), the native binary to 16.4 MiB (budget 40 MiB). Twelve symbols that even these fonts lack (→ ⇧ ⇪ ⌂ ⌫ ⏎ ⏯ ▲ ▼ ● ✎ ✕) were replaced by covered ones; `crates/ui/tests/glyphs.rs` checks every non-ASCII character in the UI's string literals and Fluent files against the fonts.
+
+## Addendum 19 (2026-11-30, phase 8 planning) [U]
+Owner decision with the redesign ([ADR 0040](0040-ui-design-system-on-egui.md)). **No new crate.** The redesign vendors two asset sets, which this addendum records like dependencies:
+
+| Asset | Used by | Why | Licence | Version |
+|---|---|---|---|---|
+| Geist and Geist Mono, static TTFs (Geist Light/Regular/Medium/SemiBold, Geist Mono Regular/Medium) | `floorlight-ui` (`include_bytes!`), the hub's `pair.html` (woff2) | the design's typography | SIL OFL 1.1 (`crates/ui/assets/fonts/OFL.txt`) | the latest tagged release of `vercel/geist-font` at P8.1.3, recorded in `crates/ui/assets/fonts/README.md` |
+| Lucide icons, SVG subset | `cargo xtask icons` → `crates/ui/src/ds/icons_gen.rs` | the design's stroke icons, drawn as vector paths | ISC (`crates/ui/assets/icons/LICENSE`) | the latest tagged release of `lucide-icons/lucide` at P8.1.4, recorded in `crates/ui/assets/icons/README.md` |
+
+Removed at the same time: egui's `default_fonts` and `monochrome_emoji_fonts` features in `floorlight-ui` (addendum 18's symbol fonts are no longer needed, because icons are vector paths). The xtask SVG converter is our own code (a small path-data parser); no `usvg`/`resvg`.
+
+Rejected: `egui_phosphor` and other icon-font crates (they couple to egui releases, and a font has a fixed stroke weight), and `resvg` + `tiny-skia` at runtime (new crates, a texture per size and colour).
+
+## Addendum 20 (2026-12-01, P8.8.1) [C]
+
+**No new crate.** Two more `web-sys` features in `floorlight-web` (wasm32 only), at the pinned `=0.3.107`: `CssStyleDeclaration` and `HtmlElement`. The web client reads the phone's safe-area insets (D23) from CSS variables that `index.html` sets on `<body>` from `env(safe-area-inset-*)` (`Window::get_computed_style(&body)` → `get_property_value`) and passes them to `Shell::set_insets`, so the header and the tab bar stay clear of the notch and the home bar. Both features only generate bindings; the bundle size does not change measurably.
+
+## Addendum 21 (2026-12-01, planning after preview 4) [U]
+Owner decision: on macOS the title bar merges into the app, and the traffic-light buttons sit in the header row (design §11, P8.12.2).
+
+| Crate | Used by | Why | Features | Version |
+|---|---|---|---|---|
+| `objc2-app-kit` (macOS target only) | `floorlight-app` | Move the window's standard buttons (`NSWindow::standardWindowButton`) so that they are centred vertically in the 56-px header, and put them back after a resize or a fullscreen exit. winit 0.30 has no API for this. | only `NSWindow`, `NSButton`, `NSView`, `NSResponder` (minimal) | `=0.2.2`, the version winit 0.30.13 already pulls in. Not a new crate in the tree. |
+| `objc2` (macOS target only) | `floorlight-app` | `MainThreadMarker` and the retained pointer that `objc2-app-kit` hands out | default | `=0.5.3`, the version winit 0.30.13 already uses |
+
+The window itself uses winit's own `WindowAttributesExtMacOS` (`with_titlebar_transparent`, `with_fullsize_content_view`, `with_title_hidden`). No crate is added for Linux, the web or the kiosk.
+
+Rejected:
+- a Swift/ObjC shim through a build script (a second toolchain in the build)
+- leaving the buttons at the macOS default position (the owner wants them aligned with the header)
+
+Implementation note (P8.12.2, 2026-12-01): AppKit's view getters and frame setters are `unsafe` in objc2-app-kit 0.2, so `crates/app/src/macos_window.rs` carries the workspace's only `#[allow(unsafe_code)]` (the workspace lint stays `deny`), limited to the button layout and its debug probe, each block with a SAFETY note. Features used: `std`, `NSResponder`, `NSView`, `NSControl`, `NSButton`, `NSWindow`.
+
+**No other new crate** for the additions after preview 4:
+- the shape kit, SSAO, the media and quick bars are our own code
+- the HA add-on uses the existing `tokio-tungstenite` and `axum`
+- the image is built with Docker in CI, not with a Rust crate
+
+## Addendum 22 (2026-12-02, rc.8 feedback) [C]
+No new crate. `floorlight-app` enables tokio's `signal` feature (tokio is already in the tree): the headless hub ends with exit code 0 on SIGTERM/SIGINT. In the add-on container the hub is PID 1, which ignores SIGTERM without a handler, so the Supervisor killed it after 10 s on every stop and update (exit 137).

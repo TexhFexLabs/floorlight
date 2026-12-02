@@ -63,36 +63,64 @@ impl PairingPanel {
         address: &str,
         fingerprint: &[u8; 32],
     ) -> Option<PairingAction> {
+        use crate::ds::text;
+        use crate::ds::widgets::{Button, ButtonKind, CodeInput, TextField};
+        let t = crate::ds::tokens(ctx);
         let mut action = None;
-        egui::Window::new(i18n.t("pairing-title"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        let screen = ctx.content_rect();
+        let w = 420.0_f32.min(screen.width() - 32.0);
+        let h = 470.0_f32.min(screen.height() - 32.0);
+        crate::ds::surfaces::GlassPanel::new("pairing")
+            .rect(egui::Rect::from_center_size(
+                screen.center(),
+                egui::vec2(w, h),
+            ))
             .show(ctx, |ui| {
-                ui.label(address);
-                ui.add_space(4.0);
-                ui.label(i18n.t("pairing-compare"));
-                ui.monospace(fingerprint_lines(fingerprint));
-                ui.add_space(8.0);
-                egui::Grid::new("pairing-grid").show(ui, |ui| {
-                    ui.label(i18n.t("pairing-code"));
-                    let r = ui.add(
-                        egui::TextEdit::singleline(&mut self.code)
-                            .char_limit(7)
-                            .desired_width(120.0),
+                ui.horizontal(|ui| {
+                    let (r, _) =
+                        ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
+                    ui.painter().rect_filled(r, t.radius.input, t.accent);
+                    crate::ds::icon::paint(
+                        ui.painter(),
+                        crate::ds::icon::Icon::FlCube,
+                        r.shrink(8.0),
+                        t.on_accent,
+                        2.0,
                     );
-                    ui.end_row();
-                    ui.label(i18n.t("pairing-name"));
-                    ui.text_edit_singleline(&mut self.name);
-                    ui.end_row();
-                    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        action = self.submit();
-                    }
+                    ui.add_space(t.space[2]);
+                    ui.vertical(|ui| {
+                        ui.label(text::title(i18n.t("pairing-title").into_owned(), &t));
+                        ui.label(text::mono(address, &t).color(t.dim));
+                    });
                 });
+                ui.add_space(t.space[3]);
+                ui.label(text::eyebrow(i18n.t("pairing-compare").as_ref(), &t));
+                ui.add_space(2.0);
+                crate::ds::surfaces::Card::new().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(text::mono(fingerprint_lines(fingerprint), &t));
+                });
+                ui.add_space(t.space[3]);
+                ui.label(text::eyebrow(i18n.t("pairing-code").as_ref(), &t));
+                let r = CodeInput::new(&mut self.code, egui::Id::unique("pairing-code")).show(ui);
+                ui.add_space(t.space[2]);
+                ui.label(text::eyebrow(i18n.t("pairing-name").as_ref(), &t));
+                TextField::new(&mut self.name).show(ui);
+                if r.changed()
+                    && self.code_digits().is_some()
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                {
+                    action = self.submit();
+                }
+                ui.add_space(t.space[3]);
                 ui.horizontal(|ui| {
                     let ready = !self.busy && self.code_digits().is_some();
+                    let label = i18n.t("pairing-pair");
                     if ui
-                        .add_enabled(ready, egui::Button::new(i18n.t("pairing-pair")))
+                        .add_enabled_ui(ready, |ui| {
+                            Button::new(&label).kind(ButtonKind::Primary).show(ui)
+                        })
+                        .inner
                         .clicked()
                     {
                         action = self.submit();
@@ -102,7 +130,8 @@ impl PairingPanel {
                     }
                 });
                 if let Some(e) = &self.error {
-                    crate::style::error_label(ui, e.as_str());
+                    ui.add_space(t.space[1]);
+                    ui.label(text::small(e.as_str(), &t).color(t.alert));
                 }
             });
         action

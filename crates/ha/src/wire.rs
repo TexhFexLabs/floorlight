@@ -188,6 +188,11 @@ pub fn history_during_period(id: u32, entities: &[&str], start: &str, end: &str)
     .to_string()
 }
 
+/// The HA user list (admin only; P8.13.1).
+pub fn auth_list(id: u32) -> String {
+    json!({"id": id, "type": "config/auth/list"}).to_string()
+}
+
 pub fn get_config(id: u32) -> String {
     json!({"id": id, "type": "get_config"}).to_string()
 }

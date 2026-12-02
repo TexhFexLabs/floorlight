@@ -154,9 +154,57 @@ fn room_badge_appears_from_a_sensor_object() {
     let out = shell.ui_pass_for_test(64, &mut host);
     // the room badge shows the room name with the value under it
     let t = texts(&out);
-    assert!(t.iter().any(|t| t == "Living"), "{t:?}");
+    assert!(t.iter().any(|t| t == "LIVING"), "eyebrow caps: {t:?}");
     assert!(
         t.iter().filter(|t| *t == "19.5 °C").count() >= 2,
         "badge + room badge: {t:?}"
+    );
+}
+
+/// Owner's choice B6 (after P8.9.5): the room tag is the eyebrow name over the values in
+/// mono, the units faint and no " · " between them; one tag per room (no separate name
+/// label), standing in the room's back corner as seen from the camera.
+#[test]
+fn room_tag_shows_name_and_values() {
+    let house = house_with_objects(&format!(
+        "{}\n{}",
+        obj("t1", 2.0, 2.0, "sensor.a"),
+        obj("h1", 2.5, 2.0, "sensor.h")
+    ));
+    let humidity = (
+        eref("sensor.h"),
+        state(
+            "48",
+            &[("device_class", "humidity"), ("unit_of_measurement", "%")],
+        ),
+    );
+    let (mut shell, _server, mut host) = shell_with(
+        house,
+        (1920, 1080),
+        vec![temp("sensor.a", "21.4"), humidity],
+        "de",
+    );
+    settle(&mut shell, &mut host);
+    let out = shell.ui_pass_for_test(64, &mut host);
+    let t = texts(&out);
+    // one tag for the room: every "LIVING" galley is the same tag (with its halo copies
+    // 1.5 px around it), no separate name label elsewhere
+    let mut at = Vec::new();
+    for c in &out.shapes {
+        if let egui::Shape::Text(s) = &c.shape
+            && s.galley.text() == "LIVING"
+        {
+            at.push(s.pos);
+        }
+    }
+    assert!(!at.is_empty(), "{t:?}");
+    assert!(
+        at.iter().all(|p| p.distance(at[0]) < 4.0),
+        "one tag: {at:?}"
+    );
+    assert!(t.iter().any(|t| t == "21,4 °C  48 %"), "{t:?}");
+    assert!(
+        !t.iter().any(|t| t.contains("°C ·")),
+        "no dot separator: {t:?}"
     );
 }

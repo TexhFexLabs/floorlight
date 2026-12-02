@@ -23,14 +23,22 @@ fn light(modes: Option<&[&str]>, extra: Vec<(&str, AttrValue)>) -> EntityState {
     }
 }
 
+/// P8.4.1: docked on Desktop, a sheet on Compact (the kiosk's 800 × 480) and Phone.
 #[test]
 fn layout() {
-    assert_eq!(PanelLayout::for_size(800.0, 480.0), PanelLayout::Side);
+    assert_eq!(PanelLayout::for_size(1440.0, 900.0), PanelLayout::Side);
     assert_eq!(
-        PanelLayout::for_size(1080.0, 1920.0),
+        PanelLayout::for_size(800.0, 480.0),
         PanelLayout::BottomSheet
     );
-    assert_eq!(PanelLayout::for_size(500.0, 500.0), PanelLayout::Side);
+    assert_eq!(
+        PanelLayout::for_size(390.0, 844.0),
+        PanelLayout::BottomSheet
+    );
+    assert_eq!(
+        PanelLayout::for_size(1200.0, 500.0),
+        PanelLayout::BottomSheet
+    );
 }
 
 #[test]
@@ -130,6 +138,7 @@ fn panel_rect(w: f32, h: f32, modes: &[&str]) -> egui::Rect {
                     replica: None,
                     object_remote: None,
                 }),
+                &Default::default(),
                 &i18n,
                 0,
                 true,
@@ -196,6 +205,7 @@ fn disconnect_drops_the_pending_slider_value() {
                 replica: None,
                 object_remote: None,
             }),
+            &Default::default(),
             &i18n,
             20,
             false,
@@ -210,4 +220,79 @@ fn disconnect_drops_the_pending_slider_value() {
         "the pending value is gone"
     );
     assert_eq!(panel.memory.local_brightness, None);
+}
+
+fn panel_texts(state: &EntityState) -> Vec<String> {
+    fn walk(s: &egui::Shape, out: &mut Vec<String>) {
+        match s {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let ctx = egui::Context::default();
+    let registry = DeviceRegistry::builtin();
+    let i18n = I18n::new("en");
+    let id = EntityRef::new(SourceId(0), "light.a");
+    let mut panel = DetailPanel::new("lamp1".into());
+    let mut out = Vec::new();
+    for i in 0..3 {
+        let raw = egui::RawInput {
+            time: Some(f64::from(i) * 0.033),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1440.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        let mut full = ctx.run_ui(raw, |ui| {
+            panel.show(
+                ui,
+                PanelLayout::Side,
+                Some(PanelTarget {
+                    id: &id,
+                    state,
+                    kind: registry.by_id("light").unwrap(),
+                    artwork: None,
+                    replica: None,
+                    object_remote: None,
+                }),
+                &Default::default(),
+                &i18n,
+                0,
+                true,
+            );
+        });
+        full.textures_delta.clear();
+        out.clear();
+        for c in &full.shapes {
+            walk(&c.shape, &mut out);
+        }
+    }
+    out
+}
+
+/// P8.4.2: the colour temperature track is labelled with the light's own range, and the
+/// on/off card names the action.
+#[test]
+fn light_kelvin_range_from_attributes() {
+    let s = light(
+        Some(&["color_temp", "hs"]),
+        vec![
+            ("min_color_temp_kelvin", AttrValue::Num(2200.0)),
+            ("max_color_temp_kelvin", AttrValue::Num(6000.0)),
+            ("color_temp_kelvin", AttrValue::Num(2700.0)),
+            ("brightness", AttrValue::Num(199.0)),
+        ],
+    );
+    let t = panel_texts(&s);
+    for want in [
+        "warm 2,200 K",
+        "cold 6,000 K",
+        "Turn off",
+        "2,700 K",
+        "78 %",
+    ] {
+        assert!(t.iter().any(|x| x == want), "{want}: {t:?}");
+    }
 }

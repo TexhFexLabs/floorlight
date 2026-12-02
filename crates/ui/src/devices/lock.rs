@@ -7,7 +7,7 @@ use floorlight_core::{Replica, VisualState, lock_visual};
 use floorlight_house::ObjectKind;
 use floorlight_protocol::{Command, EntityRef, EntityState, OptimisticPatch};
 
-use super::{DeviceKind, PanelCtx, state_line};
+use super::{DeviceKind, PanelCtx};
 
 pub struct Lock;
 
@@ -65,15 +65,14 @@ impl DeviceKind for Lock {
     /// The panel buttons are deliberate actions: they do not ask again.
     fn panel(&self, ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) -> Vec<Command> {
         let mut out = Vec::new();
-        state_line(ui, ctx);
         let (id, i18n) = (ctx.id, ctx.i18n);
         ui.add_enabled_ui(ctx.enabled, |ui| {
             ui.horizontal(|ui| {
-                let b = |k| egui::Button::new(i18n.t(k)).min_size(egui::vec2(120.0, 44.0));
-                if ui.add(b("lock-lock")).clicked() {
+                let mut b = |k| super::widgets::action(ui, &i18n.t(k)).clicked();
+                if b("lock-lock") {
                     out.push(lock_command(id, true));
                 }
-                if ui.add(b("lock-unlock")).clicked() {
+                if b("lock-unlock") {
                     out.push(lock_command(id, false));
                 }
             });

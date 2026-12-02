@@ -7,7 +7,7 @@ use floorlight_core::{Replica, VisualState, fan_visual, toggle};
 use floorlight_house::ObjectKind;
 use floorlight_protocol::{AttrValue, Command, EntityRef, EntityState, OptimisticPatch, attr};
 
-use super::{DeviceKind, PanelCtx, state_line};
+use super::{DeviceKind, PanelCtx};
 
 pub struct Fan;
 
@@ -58,7 +58,6 @@ impl DeviceKind for Fan {
 
     fn panel(&self, ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) -> Vec<Command> {
         let mut out = Vec::new();
-        state_line(ui, ctx);
         let (id, i18n, now) = (ctx.id, ctx.i18n, ctx.now_ms);
         let on = &*ctx.state.state == "on";
         ui.add_enabled_ui(ctx.enabled, |ui| {
@@ -67,10 +66,7 @@ impl DeviceKind for Fan {
             } else {
                 "panel-turn-on"
             };
-            if ui
-                .add(egui::Button::new(i18n.t(label)).min_size(egui::vec2(120.0, 40.0)))
-                .clicked()
-            {
+            if super::widgets::toggle_card(ui, &i18n.t(label), None, on) {
                 out.push(Command::CallService {
                     domain: "fan".into(),
                     service: if on { "turn_off" } else { "turn_on" }.into(),
@@ -85,11 +81,13 @@ impl DeviceKind for Fan {
             if let Some(AttrValue::Num(cur)) = attr(&ctx.state.attributes, "percentage") {
                 let mem = &mut *ctx.memory;
                 let mut v = mem.local_speed.unwrap_or(*cur).clamp(0.0, 100.0);
-                ui.label(i18n.t("fan-speed"));
-                let r = ui.add(
-                    egui::Slider::new(&mut v, 0.0..=100.0)
-                        .suffix(" %")
-                        .fixed_decimals(0),
+                super::widgets::gap(ui);
+                super::widgets::label_value(ui, &i18n.t("fan-speed"), Some(&format!("{v:.0} %")));
+                let r = super::widgets::slider(
+                    ui,
+                    &mut v,
+                    0.0..=100.0,
+                    crate::ds::widgets::SliderStyle::Thin,
                 );
                 if r.changed() {
                     mem.local_speed = Some(v);
