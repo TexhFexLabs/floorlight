@@ -679,6 +679,8 @@ fn run_headless_hub(
     hub_cfg: HubConfig,
     addon: Option<&floorlight_app::addon::AddonEnv>,
 ) -> Result<(), String> {
+    // before the hub listens: a stop that arrives early still ends cleanly
+    exit_on_stop_signal();
     let house = open_house(args, paths, &hub_cfg)?;
     let cfg = ha_or_demo(args, paths, &hub_cfg, addon)?;
     let parts = IoParts {
@@ -697,7 +699,6 @@ fn run_headless_hub(
             .then(|| floorlight_app::demo::source(floorlight_app::hub_cli::unix_ms())),
     };
     let io = IoThread::spawn_with(cfg, parts, IoWake::new()).map_err(|e| e.to_string())?;
-    exit_on_stop_signal();
     io.join();
     Ok(())
 }
@@ -705,35 +706,41 @@ fn run_headless_hub(
 /// Ends the process with code 0 on SIGTERM or SIGINT. In the add-on container the hub is
 /// PID 1, which ignores SIGTERM without a handler, so the Supervisor killed it after 10 s
 /// on every stop and update (exit 137). Everything the hub stores is written when it
-/// changes, so nothing is left to flush.
+/// changes, so nothing is left to flush. Returns once the handlers are installed.
 fn exit_on_stop_signal() {
     #[cfg(unix)]
-    std::thread::Builder::new()
-        .name("signals".into())
-        .spawn(|| {
-            use tokio::signal::unix::{SignalKind, signal};
-            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-                .enable_io()
-                .build()
-            else {
-                return;
-            };
-            rt.block_on(async {
-                let (Ok(mut term), Ok(mut int)) = (
-                    signal(SignalKind::terminate()),
-                    signal(SignalKind::interrupt()),
-                ) else {
+    {
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
+        std::thread::Builder::new()
+            .name("signals".into())
+            .spawn(move || {
+                use tokio::signal::unix::{SignalKind, signal};
+                let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                    .enable_io()
+                    .build()
+                else {
                     return;
                 };
-                tokio::select! {
-                    _ = term.recv() => {}
-                    _ = int.recv() => {}
-                }
-                tracing::info!("stop signal; the hub ends");
-                std::process::exit(0);
-            });
-        })
-        .ok();
+                rt.block_on(async {
+                    let (Ok(mut term), Ok(mut int)) = (
+                        signal(SignalKind::terminate()),
+                        signal(SignalKind::interrupt()),
+                    ) else {
+                        return;
+                    };
+                    let _ = ready_tx.send(());
+                    tokio::select! {
+                        _ = term.recv() => {}
+                        _ = int.recv() => {}
+                    }
+                    tracing::info!("stop signal; the hub ends");
+                    std::process::exit(0);
+                });
+            })
+            .ok();
+        // the handlers are in place (or could not be installed) before the hub listens
+        let _ = ready_rx.recv_timeout(std::time::Duration::from_secs(2));
+    }
 }
 
 /// What the settings show about this process (P6.1.1, P8.3.3).
