@@ -45,7 +45,7 @@ ring.workspace = true
 # `.floorlight` bundles (ADR 0031 addendum 10; already in the tree for the SH3D import)
 zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }
 rfd = { workspace = true, optional = true, features = ["xdg-portal"] }
-tokio = { workspace = true, features = ["rt", "time", "sync", "macros", "net", "io-util"] }
+tokio = { workspace = true, features = ["rt", "time", "sync", "macros", "net", "io-util", "signal"] }
 # the client role's pinned hub link (ADR 0031 addendum 10; all already in the tree)
 tokio-tungstenite = { workspace = true, features = ["handshake"] }
 tokio-rustls = { workspace = true, features = ["ring", "tls12"] }

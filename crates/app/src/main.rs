@@ -697,8 +697,43 @@ fn run_headless_hub(
             .then(|| floorlight_app::demo::source(floorlight_app::hub_cli::unix_ms())),
     };
     let io = IoThread::spawn_with(cfg, parts, IoWake::new()).map_err(|e| e.to_string())?;
+    exit_on_stop_signal();
     io.join();
     Ok(())
+}
+
+/// Ends the process with code 0 on SIGTERM or SIGINT. In the add-on container the hub is
+/// PID 1, which ignores SIGTERM without a handler, so the Supervisor killed it after 10 s
+/// on every stop and update (exit 137). Everything the hub stores is written when it
+/// changes, so nothing is left to flush.
+fn exit_on_stop_signal() {
+    #[cfg(unix)]
+    std::thread::Builder::new()
+        .name("signals".into())
+        .spawn(|| {
+            use tokio::signal::unix::{SignalKind, signal};
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_io()
+                .build()
+            else {
+                return;
+            };
+            rt.block_on(async {
+                let (Ok(mut term), Ok(mut int)) = (
+                    signal(SignalKind::terminate()),
+                    signal(SignalKind::interrupt()),
+                ) else {
+                    return;
+                };
+                tokio::select! {
+                    _ = term.recv() => {}
+                    _ = int.recv() => {}
+                }
+                tracing::info!("stop signal; the hub ends");
+                std::process::exit(0);
+            });
+        })
+        .ok();
 }
 
 /// What the settings show about this process (P6.1.1, P8.3.3).

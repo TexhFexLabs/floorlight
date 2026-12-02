@@ -349,3 +349,5 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.G.4 | Entity picker shows the integration (`EntityInfo.platform`) and lists a media player's own integration before voice-assistant twins, test | S |  |
 | ☑ | P8.G.5 | "Sound" section (collapsed) in a media player's detail panel: the config `number`/`switch`/`select` entities of its HA device (`ClientMsg::GetDeviceControls` → `ServerMsg::DeviceControls`, every role may read), sliders/switches with HA's min/max/step; mock-HA test, flow test | M |  |
 | ☐ | P8.G.6 | rc.8, add-on update on the owner's HA, re-check (read-only on the Arc), PR #56 update; then wait for the owner's go | S |  |
+| ☑ | P8.G.7 | The headless hub ends with exit 0 on SIGTERM/SIGINT (the add-on was killed after 10 s on every stop/update, exit 137); tokio `signal` feature (ADR 0031 addendum 22), process test | S |  |
+| ☑ | P8.G.8 | The add-on repo has a `CHANGELOG.md` (HA's update dialog said "No changelog found") | S |  |

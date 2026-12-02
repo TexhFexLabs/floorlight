@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- The headless hub ends cleanly (exit 0) on SIGTERM/SIGINT; the add-on was killed after 10 s
+  on every stop and update (P8.G.7). The add-on repository has a changelog for HA's update
+  dialog (P8.G.8).
 - Media player panel: a collapsed **Sound** section with the setup controls of the player's
   Home Assistant device (bass, treble, balance, loudness, night sound, speech enhancement,
   sub, surround …) as sliders, switches and menus with HA's limits; new messages

@@ -320,3 +320,6 @@ Implementation note (P8.12.2, 2026-12-01): AppKit's view getters and frame sette
 - the shape kit, SSAO, the media and quick bars are our own code
 - the HA add-on uses the existing `tokio-tungstenite` and `axum`
 - the image is built with Docker in CI, not with a Rust crate
+
+## Addendum 22 (2026-12-02, rc.8 feedback) [C]
+No new crate. `floorlight-app` enables tokio's `signal` feature (tokio is already in the tree): the headless hub ends with exit code 0 on SIGTERM/SIGINT. In the add-on container the hub is PID 1, which ignores SIGTERM without a handler, so the Supervisor killed it after 10 s on every stop and update (exit 137).
