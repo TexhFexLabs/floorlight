@@ -2904,7 +2904,7 @@ fn trigger_bar(
     if house.triggers.is_empty() {
         return None;
     }
-    let enabled = app.controls_enabled();
+    let enabled = app.can_command();
     let mut clicked = None;
     chrome.show(ctx, crate::chrome::Slot::TopCenter, "trigger-bar", |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -3832,7 +3832,8 @@ fn build_ui(
                     &info,
                     &ui.i18n,
                     now_ms,
-                    connection == ConnectionState::Connected,
+                    // a viewer sees the controls disabled (review M6)
+                    connection == ConnectionState::Connected && app.can_command(),
                 );
                 ui.panel_rect = Some(out.rect);
                 ui.panel_next_rect = out.next_rect;
@@ -4252,6 +4253,7 @@ fn build_ui(
                                     &app.replica,
                                 )
                                 .unwrap_or(0.0),
+                                commands: app.can_command(),
                             },
                         ));
                         overlay_cmds.extend(crate::quick_bar::show(
@@ -4262,6 +4264,7 @@ fn build_ui(
                                 free,
                                 media: ui.media_bar.rect,
                                 now_ms,
+                                commands: app.can_command(),
                             },
                         ));
                     } else {

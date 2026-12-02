@@ -198,6 +198,9 @@ pub struct QuickCtx<'a> {
     /// The media pill's rect this frame: the quick pill sits to its right.
     pub media: Option<egui::Rect>,
     pub now_ms: u64,
+    /// Commands may go out (`AppState::can_command`): a viewer sees the chips disabled
+    /// (review M6).
+    pub commands: bool,
 }
 
 fn icon_of(id: &EntityRef) -> crate::ds::icon::Icon {
@@ -274,6 +277,10 @@ pub fn show(ctx: &egui::Context, bar: &mut QuickBar, c: QuickCtx<'_>) -> Vec<Com
             crate::ds::surfaces::paint_glass(ui, rect, h / 2.0, true);
             let inner = rect.shrink2(egui::vec2(10.0, (h - chip_h) / 2.0));
             let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+            if !c.commands {
+                ui.disable();
+                ui.multiply_opacity(0.5);
+            }
             egui::ScrollArea::horizontal()
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(&mut ui, |ui| {
@@ -286,7 +293,7 @@ pub fn show(ctx: &egui::Context, bar: &mut QuickBar, c: QuickCtx<'_>) -> Vec<Com
                             let on =
                                 k == ChipKind::Toggle && state.is_some_and(|s| &*s.state == "on");
                             let flash = bar.flash.as_ref().is_some_and(|(f, _)| f == e);
-                            let sense = if unavailable {
+                            let sense = if unavailable || !c.commands {
                                 egui::Sense::hover()
                             } else {
                                 egui::Sense::click()

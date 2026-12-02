@@ -620,6 +620,7 @@ pub fn run_bench(
                             now_ms: now_ms(),
                             dimmed: false,
                             beside: 0.0,
+                            commands: true,
                         },
                     );
                     if show_panel && let Some(p) = panel.as_mut() {

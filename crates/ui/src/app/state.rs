@@ -1672,16 +1672,23 @@ impl AppState {
         self.replica.connection() == floorlight_protocol::ConnectionState::Connected
     }
 
+    /// Commands may go out: connected, and the role is not `viewer` (review M6). Unlike
+    /// [`AppState::controls_enabled`] this does not grey the scene or close panels; a
+    /// viewer sees the command surfaces disabled.
+    pub fn can_command(&self) -> bool {
+        self.controls_enabled() && self.replica.role() != Some(floorlight_protocol::Role::Viewer)
+    }
+
     /// Sends a command: the optimistic state is in the replica at once (so the next frame
     /// shows it), the command goes to the core. Returns `true` (a frame is needed); `false`
-    /// and nothing is sent while disconnected.
+    /// and nothing is sent (no optimistic flip) while disconnected or for a viewer.
     pub fn send_command(
         &mut self,
         cmd: floorlight_protocol::Command,
         end: &ClientEnd,
         now_ms: u64,
     ) -> bool {
-        if !self.controls_enabled() {
+        if !self.can_command() {
             return false;
         }
         let msg = self.replica.command(cmd, now_ms);

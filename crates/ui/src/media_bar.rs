@@ -268,6 +268,9 @@ pub struct PillCtx<'a> {
     /// The quick pill's width beside it (0: none): the pair is centred together while it
     /// fits (P8.11.2).
     pub beside: f32,
+    /// Commands may go out (`AppState::can_command`): a viewer sees the controls
+    /// disabled (review M6).
+    pub commands: bool,
 }
 
 /// The pill's size at a breakpoint: Desktop 560 wide, Compact without the position text.
@@ -289,6 +292,10 @@ pub fn show(ctx: &egui::Context, bar: &mut MediaBar, c: PillCtx<'_>) -> Vec<Comm
     use crate::ds::surfaces::{Popover, PopoverPlace};
     use crate::ds::widgets::{IconButton, MenuItem};
     let mut out = Vec::new();
+    if !c.commands {
+        // a viewer opens no source or group menu (review M6)
+        bar.popover = PillPopover::None;
+    }
     let cands = candidates(c.house, &bar.settings.extra);
     let pick = bar.pick(c.replica, &cands);
     bar.shown.clone_from(&pick);
@@ -337,6 +344,9 @@ pub fn show(ctx: &egui::Context, bar: &mut MediaBar, c: PillCtx<'_>) -> Vec<Comm
                     .max_rect(inner)
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
+            if !c.commands {
+                ui.disable();
+            }
             ui.spacing_mut().item_spacing.x = 8.0;
             // artwork, or a disc with the speaker icon
             let art = 32.0;
@@ -768,6 +778,7 @@ mod tests {
         rep: Replica,
         i18n: crate::I18n,
         bar: MediaBar,
+        commands: bool,
     }
 
     impl Rig {
@@ -786,6 +797,7 @@ mod tests {
                 rep,
                 i18n: crate::I18n::new("en"),
                 bar: MediaBar::default(),
+                commands: true,
             }
         }
 
@@ -816,6 +828,7 @@ mod tests {
                         now_ms: 0,
                         dimmed: false,
                         beside: 0.0,
+                        commands: self.commands,
                     },
                 );
             });
@@ -945,6 +958,23 @@ mod tests {
             cmds.iter().map(service).collect::<Vec<_>>(),
             [("select_source", "media_player.sonos")]
         );
+    }
+
+    /// Review M6: a viewer's pill issues nothing, not even from an open popover.
+    #[test]
+    fn viewer_pill_sends_nothing() {
+        let mut rig = Rig::new(replica(vec![(
+            "media_player.sonos",
+            sonos("playing", &["media_player.sonos"]),
+        )]));
+        rig.commands = false;
+        rig.bar.popover = PillPopover::Source;
+        for _ in 0..3 {
+            let (cmds, texts) = rig.frame(Vec::new());
+            assert!(cmds.is_empty());
+            assert!(!texts.iter().any(|(s, _)| s == "TV"), "{texts:?}");
+        }
+        assert_eq!(rig.bar.popover, PillPopover::None);
     }
 
     #[test]

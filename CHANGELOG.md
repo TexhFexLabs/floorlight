@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Viewer role: the quick access chips, the media pill, the trigger bar and the panel controls are
+  shown disabled, and a command from a viewer is not sent and flips nothing; the scene is not
+  greyed (P8.F.6, review M6). The info card has only navigation actions and stays as it is.
 - Settings: a link from one settings tab to another keeps unsaved device edits, and hub-settings
   edits survive new hub settings (a theme pick, another admin's save) and are covered by the
   leave prompt (P8.F.4, review M2, M3).
