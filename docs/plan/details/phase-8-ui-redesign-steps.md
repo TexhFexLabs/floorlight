@@ -573,6 +573,8 @@ Design [§11](../../design/README.md), ADRs 0044–0048, ADR 0031 addendum 21; d
   - push the add-on repo's `version`
 - **Check:** `gh release view v1.0.0-rc.1` lists the `.deb` (amd64, arm64), the tarballs and the macOS zip; `docker pull ghcr.io/texhfexlabs/floorlight-addon-amd64:1.0.0-rc.1` works without login.
 
+- **Done (2026-12-02):** `v1.0.0-rc.1` already existed (the release workflow's test tag of 2026-11-30, a draft; left alone), so the RCs started at rc.2. rc.2: the new image check found that `ubuntu-latest` builds the amd64 binary against glibc 2.43 (it loaded neither in the image nor on Debian) → both Linux targets build with `cross`. rc.3: a broken trust-store check in the job (`test -s` on a pipe). **rc.4 complete** (draft pre-release with tarballs, `.deb`s, macOS zip; images `floorlight-addon-{amd64,aarch64}:1.0.0-rc.4`, anonymous pull checked; one GHCR push hiccup re-run). Known: the arm64 `.deb` has no `Depends` (dpkg-shlibdeps cannot see the arm64 libc on the amd64 runner).
+
 ### Task 8.R.4 👤 Owner acceptance: clean install (P8.R.4) · hard wait
 - **Write first:**
   - `docs/guide/clean-slate.md`. **ZimaBoard:**
@@ -597,6 +599,7 @@ Design [§11](../../design/README.md), ADRs 0044–0048, ADR 0031 addendum 21; d
     Plus a "Connect the Mac app" section: in the panel, Settings → Devices → New code (role admin) → copy; on the Mac, first start → "Connect to a hub" → `<HA host IP>:7420` → enter the code → check the fingerprint.
 - **Then** send the owner a German checklist in the chat and wait. Fixes go on `wp/8-rc-fixes` (test-first, PR, CI, merge), then `-rc.N+1`, until the owner's go.
 - After the go: P6.5.3 (release 1.0.0; the owner switches the repo to public).
+- **Done by Claude (2026-12-02, owner decision 2026-12-01 evening):** `docs/guide/clean-slate.md` written (the session does not wipe the owner's machines). rc.4 from the public repository on the owner's HA OS (amd64): store reload → install → `ingress_panel` on → start; the log shows add-on mode, the Supervisor connection, the HA user list (2 users) and the first-start admin code. The Mac app (the rc.4 binary from the draft, own XDG dirs so the owner's client setup stays) paired to `<HA host>:7420` with `floorlight pair` and the fingerprint. **Found and fixed:** (1) a connected admin with no house saw only an empty grid (the first-run page needed a missing connection) → "Set up your house" with Draw/Import (5cc524b, flow test); (2) "Import a house" refused `.ron` (only Sweet Home 3D was wired) → `.ron` import (91cd723). With those: a house imported through the file dialog and saved by the add-on to `/data`, the couch spot switched on and off from the app (HA state checked). rc.5 carries both fixes. Not checked: the panel in a browser (it needs the owner's HA login; the hub side of ingress is covered by `tests/addon_ingress.rs`).
 
 ## Order
 
