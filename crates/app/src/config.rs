@@ -91,15 +91,13 @@ impl QuickConfig {
         self.entities.is_empty()
     }
 
-    /// The list as entity refs (Home Assistant's source); entries a hand edit made
-    /// invalid are dropped.
+    /// The list as entity refs (`<source>:<id>`, a plain id is Home Assistant's source 0;
+    /// review M1); entries a hand edit made invalid are dropped.
     pub fn refs(&self) -> Vec<floorlight_protocol::EntityRef> {
         let all: Vec<_> = self
             .entities
             .iter()
-            .map(|e| {
-                floorlight_protocol::EntityRef::new(floorlight_protocol::SourceId(0), e.trim())
-            })
+            .filter_map(|e| floorlight_protocol::EntityRef::from_stored(e))
             .filter(|e| floorlight_protocol::msg::QUICK_DOMAINS.contains(&e.domain()))
             .collect();
         all.into_iter()
@@ -301,7 +299,7 @@ impl HubConfig {
         }
         floorlight_protocol::msg::check_quick(&s.quick)?;
         self.quick = QuickConfig {
-            entities: s.quick.iter().map(|e| e.id.as_str().to_owned()).collect(),
+            entities: s.quick.iter().map(|e| e.to_stored()).collect(),
         };
         self.alerts = AlertsConfig {
             open_min: s.alerts.open_min,
@@ -569,7 +567,7 @@ impl DeviceConfig {
                     "quick".into(),
                     toml::Value::Array(
                         l.iter()
-                            .map(|e| toml::Value::String(e.id.as_str().into()))
+                            .map(|e| toml::Value::String(e.to_stored()))
                             .collect(),
                     ),
                 );
@@ -730,6 +728,28 @@ mod tests {
         assert!(hub.apply(&change).is_err());
     }
 
+    /// Review M1: an entry of a second Home Assistant (source 1) keeps its source through
+    /// a save and a reload; old plain ids stay source 0.
+    #[test]
+    fn quick_keeps_the_source() {
+        use floorlight_protocol::{EntityRef, SourceId};
+        let mut hub: HubConfig = toml::from_str("[quick]\nentities = [\"light.a\"]\n").unwrap();
+        let mut change = hub.settings(false, false);
+        change
+            .quick
+            .push(EntityRef::new(SourceId(1), "switch.office_fan"));
+        hub.apply(&change).unwrap();
+        let text = toml::to_string(&hub).unwrap();
+        let reloaded: HubConfig = toml::from_str(&text).unwrap();
+        assert_eq!(
+            reloaded.settings(false, false).quick,
+            [
+                EntityRef::new(SourceId(0), "light.a"),
+                EntityRef::new(SourceId(1), "switch.office_fan"),
+            ]
+        );
+    }
+
     /// Review M8: out-of-range values in a hand-edited `hub.toml` are clamped, so the
     /// settings the UI sends back are valid and a save goes through.
     #[test]
@@ -826,6 +846,14 @@ mod tests {
         for q in [
             floorlight_ui::quick_bar::QuickChoice::Hidden,
             floorlight_ui::quick_bar::QuickChoice::List(vec![media_ref("light.a")]),
+            // review M1: a second Home Assistant's entry keeps its source
+            floorlight_ui::quick_bar::QuickChoice::List(vec![
+                media_ref("light.a"),
+                floorlight_protocol::EntityRef::new(
+                    floorlight_protocol::SourceId(1),
+                    "switch.office_fan",
+                ),
+            ]),
             floorlight_ui::quick_bar::QuickChoice::Hub,
         ] {
             let mut s2 = s.clone();

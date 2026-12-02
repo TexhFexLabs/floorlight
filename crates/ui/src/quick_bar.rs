@@ -23,14 +23,15 @@ pub enum QuickChoice {
 }
 
 impl QuickChoice {
-    /// The stored spelling: `hub`, `hidden` or a comma-separated list of entity ids.
+    /// The stored spelling: `hub`, `hidden` or a comma-separated list of entity ids
+    /// (`<source>:<id>` outside source 0, review M1).
     pub fn to_text(&self) -> String {
         match self {
             QuickChoice::Hub => "hub".into(),
             QuickChoice::Hidden => "hidden".into(),
             QuickChoice::List(l) => l
                 .iter()
-                .map(|e| e.id.as_str())
+                .map(|e| e.to_stored())
                 .collect::<Vec<_>>()
                 .join(","),
         }
@@ -44,7 +45,7 @@ impl QuickChoice {
             "hidden" => QuickChoice::Hidden,
             list => QuickChoice::List(
                 list.split(',')
-                    .map(crate::app::settings::media_ref)
+                    .filter_map(floorlight_protocol::EntityRef::from_stored)
                     .filter(|e| QUICK_DOMAINS.contains(&e.domain()))
                     .take(QUICK_MAX)
                     .collect(),

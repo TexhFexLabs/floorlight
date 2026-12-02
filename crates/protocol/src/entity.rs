@@ -42,6 +42,26 @@ impl EntityRef {
         let id = self.id.as_str();
         id.split_once('.').map_or(id, |(domain, _)| domain)
     }
+
+    /// The spelling in config files: the plain id for source 0 (Home Assistant, and every
+    /// file from before review M1), `<source>:<id>` for any other source. HA entity ids
+    /// never contain `:`.
+    pub fn to_stored(&self) -> String {
+        match self.source.0 {
+            0 => self.id.as_str().to_owned(),
+            n => format!("{n}:{}", self.id.as_str()),
+        }
+    }
+
+    /// The inverse of [`EntityRef::to_stored`]; `None` for an empty id or a bad source.
+    pub fn from_stored(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let (source, id) = match text.split_once(':') {
+            Some((n, id)) => (n.trim().parse().ok()?, id.trim()),
+            None => (0, text),
+        };
+        (!id.is_empty()).then(|| Self::new(SourceId(source), id))
+    }
 }
 
 /// A JSON-like attribute value.
@@ -132,6 +152,22 @@ impl EntityDiff {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review M1: a stored entity keeps its source; a plain id (old files) is source 0.
+    #[test]
+    fn stored_spelling_round_trips() {
+        let primary = EntityRef::new(SourceId(0), "light.a");
+        let office = EntityRef::new(SourceId(1), "switch.office_fan");
+        assert_eq!(primary.to_stored(), "light.a");
+        assert_eq!(office.to_stored(), "1:switch.office_fan");
+        for e in [&primary, &office] {
+            assert_eq!(EntityRef::from_stored(&e.to_stored()).as_ref(), Some(e));
+        }
+        assert_eq!(EntityRef::from_stored(" light.a "), Some(primary));
+        assert_eq!(EntityRef::from_stored(""), None);
+        assert_eq!(EntityRef::from_stored("x:light.a"), None);
+        assert_eq!(EntityRef::from_stored("1:"), None);
+    }
 
     #[test]
     fn domain_is_prefix() {

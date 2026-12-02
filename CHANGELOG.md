@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Quick access: an entry of a second Home Assistant keeps its source through a save (`hub.toml`
+  `[quick]` and the device list store `<source>:<id>`; plain ids stay source 0) (P8.F.3, review M1).
 - `ui-anim` budget on low-power iGPUs (the ZimaBoard class of ADR 0049): no dropped frame at
   60 Hz (p95 ≤ 16.7 ms); 8.3 ms stays the goal on every other GPU. The bench report carries
   the adapter class (P8.F.1, ADR 0050).
