@@ -43,6 +43,8 @@
 - Q3 review minors (`docs/reviews/phase-8.md`): **fix M1, M2, M3, M5, M6 before 1.0.0**; record M7's legacy windows as an exemption (ADR 0040 addendum).
 - Q4 arm64 `.deb`: **set `Depends` explicitly** (`libc6 (>= 2.31)`).
 
+**Owner decisions 2026-12-02 (late morning, feedback on rc.7 in the HA panel):** the owner had bound the Alexa entity of the Sonos Arc (`alexa_devices`) instead of the Sonos player; rebound, playback and volume work. Into 1.0.0, before the merge of PR #56, as WP8.G: (1) cover art in the add-on (HTTP 403), (2) the pill follows a seek, (3) the Home Assistant page in add-on mode shows the Supervisor connection instead of URL/token/sign-in hints (also over Nabu Casa), (4) the editor's entity picker shows the integration so the Alexa twin is not mistaken for the player, (5) a collapsed "Sound" section in a media player's detail panel with the `number`/`switch`/`select` config entities of the same HA device (bass, treble, balance, loudness, night sound, speech enhancement, sub, surround …). The owner did not allow sessions to control the Arc: tests run against the mock HA, the owner tests on the device.
+
 **Approved step-level plans:** phase 1 (2026-11-28), phase 2 (2026-11-28), phase 3 (2026-11-29, Q1: option A), phase 4 (2026-11-29, Q1: A, Q2: A), phase 5 (2026-11-29, Q1–Q3: A), phase 6 incl. WP5.F (2026-11-29, approved in advance by the owner; decisions D1–D12 taken by Claude on the owner's delegation), phase 7 (2026-11-30, approved in advance by the owner; decisions D1–D17 in `details/phase-7-extras-steps.md`), phase 8 (2026-11-30, owner in the chat; decisions U1–U20 in `docs/design/README.md`, D1–D24 in `details/phase-8-ui-redesign-steps.md`), phase 8 additions WP8.9–WP8.14 + P8.R.3/P8.R.4 (2026-12-01, owner in the chat; U21–U35, D27–D40).
 
 **Owner delegation (2026-11-28):** Claude decides open technical questions (choosing the recommended option and recording it in an ADR addendum or a superseding ADR) and merges PRs itself when CI is green and the stack is clean. The owner still runs the 👤 checkpoints.
@@ -341,3 +343,9 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.F.7 | Review M7: ADR 0040 addendum listing the legacy windows exempt from the ds-only rule | S |  |
 | ☑ | P8.F.8 | arm64 `.deb` `Depends: libc6 (>= 2.31)` (owner Q4) | S |  |
 | ☑ | P8.F.9 | New RC `v1.0.0-rc.N`, update `floorlight-ha`, re-check on the owner's HA (as P8.R.4), update PR #56; then wait for the owner's go | S |  |
+| ☐ | P8.G.1 | Cover art in the add-on: the HTTP base of `ws://supervisor/core/websocket` keeps `/core` (403 from the Supervisor's own API), test | S |  |
+| ☐ | P8.G.2 | The media pill follows a seek: a local anchor until HA reports a newer `media_position_updated_at`, test | S |  |
+| ☐ | P8.G.3 | Home Assistant page in add-on mode: "Connected through Home Assistant (add-on)", no URL/token/sign-in sections; `HubSettings.addon`, flow test | S |  |
+| ☐ | P8.G.4 | Entity picker shows the integration (`EntityInfo.platform`) and lists a media player's own integration before voice-assistant twins, test | S |  |
+| ☐ | P8.G.5 | "Sound" section (collapsed) in a media player's detail panel: the config `number`/`switch`/`select` entities of its HA device (`ClientMsg::GetDeviceControls` → `ServerMsg::DeviceControls`, every role may read), sliders/switches with HA's min/max/step; mock-HA test, flow test | M |  |
+| ☐ | P8.G.6 | rc.8, add-on update on the owner's HA, re-check (read-only on the Arc), PR #56 update; then wait for the owner's go | S |  |
