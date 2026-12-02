@@ -11,7 +11,8 @@ sidebar, and you enter no HA address and no token.
 2. Open **floorlight** in the store → **Install**.
 3. Turn on **Show in sidebar** → **Start**.
 4. Open **floorlight** in the sidebar.
-5. On the first-run page: **Draw a new house** or **Import a house**.
+5. On the first-run page ("Set up your house", shown to HA admins): **Draw the house** or
+   **Import a house**.
 
 ## Who may do what
 

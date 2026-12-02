@@ -4145,11 +4145,12 @@ fn build_ui(
                     ui.page = Page::Settings(ui.settings.tab);
                 }
                 Page::Scene3d | Page::Editor => {
-                    // no house and no Home Assistant: the welcome card (P8.6.5)
+                    // no house and no Home Assistant: the welcome card (P8.6.5); connected
+                    // admin with no house yet: draw or import (P8.R.4)
                     if ui.page == Page::Scene3d
                         && editor.is_none()
-                        && crate::first_run::is_first_run(house, &app.replica)
-                        && let Some(p) = crate::first_run::show(root.ctx(), stage, &ui.i18n)
+                        && let Some(mode) = crate::first_run::first_run(house, &app.replica)
+                        && let Some(p) = crate::first_run::show(root.ctx(), stage, &ui.i18n, mode)
                     {
                         use crate::first_run::FirstRunPick;
                         match p {
@@ -4165,6 +4166,7 @@ fn build_ui(
                                 }));
                             }
                             FirstRunPick::Import => ui.import_request = true,
+                            FirstRunPick::Draw => ui.page_request = Some(Page::Editor),
                         }
                     }
                     let free = ui.chrome.free();

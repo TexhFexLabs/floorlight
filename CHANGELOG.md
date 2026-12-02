@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- First run on a hub with Home Assistant but no house (the add-on's clean install, P8.R.4):
+  admins get "Set up your house" with **Draw the house** (opens the editor) and **Import a
+  house**; before, the connected panel showed an empty grid.
 - Release candidates (P8.R.3): 1.0.0-rc.4 is the first complete one (`v1.0.0-rc.1` was the
   release workflow's test tag; rc.2's amd64 binary needed glibc 2.43, so both Linux targets
   are now built with `cross`; rc.3 stopped at a broken trust-store check in the job).
