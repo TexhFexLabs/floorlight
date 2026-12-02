@@ -82,7 +82,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P6.5.2 | Block 1 PR | Read the guides in `docs/guide/` as a new user would; screenshots follow after the redesign | 2026-11-30 |
 | P8.9.1 | Phase 8 PR (P8.R.2) | Wall end caps: send the screenshot of the see-through corner you saw (if not yet), then check that corner in your real house with Walls Auto (Mac: `target/release/floorlight --role client --connect 192.168.1.212:7420`); is the cut closed and are the lines clean? Reference: `crates/render/tests/snapshots/corner_low_high.metal.png` | 2026-12-01 |
 | P8.12.2 | Phase 8 PR (P8.R.2) | macOS title bar: start the Mac app (`cargo run --release -p floorlight-app -- --demo`); check the traffic lights sit centred in the header row above the logo, drag the window by the empty header (not by search, bell, HA chip), double-click the empty header (zoom), enter and leave fullscreen with the green button (lights come back in place), resize the window. Screenshot: `/tmp/flshot/p8122-titlebar.png` | 2026-12-01 |
-| P8.R.4 | Phase 8 PR (P8.R.2) | HA add-on panel in the browser (Claude could not log in as you): open **floorlight** in the HA sidebar (Mac browser, iPhone HA app, Nabu Casa); the panel loads the house the session imported ("Minimal", couch spot); as admin you see Settings and the editor; with a non-admin HA user you see controller rights. The add-on (rc.5) stays installed for this; uninstall it after (docs/guide/clean-slate.md) if you like | 2026-12-02 |
+| P8.R.4 | Phase 8 PR (P8.R.2) | HA add-on panel in the browser (Claude could not log in as you): open **floorlight** in the HA sidebar (Mac browser, iPhone HA app, Nabu Casa); the panel loads the house the session imported ("Minimal", couch spot); as admin you see Settings and the editor; with a non-admin HA user you see controller rights. The add-on (rc.7) stays installed for this; uninstall it after (docs/guide/clean-slate.md) if you like | 2026-12-02 |
 
 ## Owner checkpoints (when you are needed)
 
@@ -340,4 +340,4 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.F.6 | Review M6: a viewer's command surfaces (quick chips, media pill, info-card actions) are inactive without greying the scene or blocking panels; flow test | S |  |
 | ☑ | P8.F.7 | Review M7: ADR 0040 addendum listing the legacy windows exempt from the ds-only rule | S |  |
 | ☑ | P8.F.8 | arm64 `.deb` `Depends: libc6 (>= 2.31)` (owner Q4) | S |  |
-| ☐ | P8.F.9 | New RC `v1.0.0-rc.N`, update `floorlight-ha`, re-check on the owner's HA (as P8.R.4), update PR #56; then wait for the owner's go | S |  |
+| ☑ | P8.F.9 | New RC `v1.0.0-rc.N`, update `floorlight-ha`, re-check on the owner's HA (as P8.R.4), update PR #56; then wait for the owner's go | S |  |
