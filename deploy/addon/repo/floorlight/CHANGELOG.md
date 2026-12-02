@@ -3,6 +3,13 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 1.1.0-rc.1
+- Outdoor areas (terraces and balconies) with area tool, outdoor floor colour, and separate counts.
+- 3D room lighting: sky/sun hemisphere, room-bound lamp light (incl. smart-plug lamps), and contact shadows at High/Ultra.
+- Wide entity picker with suggested entities, one-click station binding (HydroNode & weather stations first), searchable object library, double casement windows, max 2 decimals, and easy LED-strip picking.
+- HA panel no longer hits 401 after an expired session; fresh installs turn on "Show in sidebar" automatically once.
+- Security hardening on hub pairing, ingress, and HTTP connections; wire protocol 3 (update native apps together with the add-on).
+
 ## 1.0.2
 - "Import a house" in the panel works (floorlight `.ron` files).
 
