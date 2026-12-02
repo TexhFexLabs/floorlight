@@ -194,11 +194,39 @@ fn drop_socket(inner: &Rc<RefCell<Inner>>) {
     }
 }
 
+/// The `sessionStorage` key of the last reload for a protocol mismatch.
+const RELOAD_KEY: &str = "floorlight-version-reload";
+
+/// A protocol mismatch: loads the page again (the hub serves the matching client) unless
+/// that happened within the last minute ([`crate::bridge::reload_for_new_hub`]).
+fn reload_page_for_new_hub() -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let now = js_sys::Date::now();
+    let storage = window.session_storage().ok().flatten();
+    let last = storage
+        .as_ref()
+        .and_then(|s| s.get_item(RELOAD_KEY).ok().flatten())
+        .and_then(|v| v.parse::<f64>().ok());
+    if !crate::bridge::reload_for_new_hub(last, now) {
+        return false;
+    }
+    if let Some(s) = &storage {
+        let _ = s.set_item(RELOAD_KEY, &now.to_string());
+    }
+    web_sys::console::warn_1(&"floorlight: the hub was updated; loading the new client".into());
+    window.location().reload().is_ok()
+}
+
 /// Tells the UI and tries again after the backoff delay (unless the close was final).
 fn schedule_retry(inner: &Rc<RefCell<Inner>>) {
     let after = inner.borrow_mut().bridge.closed();
     let retry = match after {
         AfterClose::Stop { to_ui: msg } => {
+            if reload_page_for_new_hub() {
+                return;
+            }
             to_ui(&inner.borrow().server, msg);
             return;
         }

@@ -60,6 +60,17 @@ impl AfterClose {
     }
 }
 
+/// At most one page reload per this many ms for a protocol mismatch.
+pub const RELOAD_GUARD_MS: f64 = 60_000.0;
+
+/// The hub refused this client's protocol version. The hub serves the web client, so a
+/// fresh page load fetches the matching one (an add-on update while the panel is open):
+/// reload, unless the last reload for this reason (epoch ms, kept in `sessionStorage`)
+/// was within [`RELOAD_GUARD_MS`]; then the hub's message stays.
+pub fn reload_for_new_hub(last_reload_ms: Option<f64>, now_ms: f64) -> bool {
+    last_reload_ms.is_none_or(|t| now_ms < t || now_ms - t > RELOAD_GUARD_MS)
+}
+
 /// Whether the answer of `GET /auth` means this browser is no longer paired.
 pub fn must_pair_again(status: u16) -> bool {
     status == 401
@@ -313,6 +324,21 @@ mod tests {
             }
         );
         assert_eq!(b.closed().retry(), None, "and stays stopped");
+    }
+
+    /// P8.F.9: the hub serves this client, so a mismatch after a hub update (an add-on
+    /// update with the panel open) is fixed by loading the page again; once per minute,
+    /// so a hub that keeps refusing shows its message instead of a reload loop.
+    #[test]
+    fn a_mismatch_reloads_the_page_once() {
+        assert!(reload_for_new_hub(None, 1_000_000.0));
+        assert!(!reload_for_new_hub(Some(1_000_000.0), 1_030_000.0));
+        assert!(reload_for_new_hub(
+            Some(1_000_000.0),
+            1_000_000.0 + RELOAD_GUARD_MS + 1.0
+        ));
+        // a clock that went backwards does not block it forever
+        assert!(reload_for_new_hub(Some(2_000_000.0), 1_000_000.0));
     }
 
     /// Review I3: a save dropped while the socket is closed is answered at once, so the

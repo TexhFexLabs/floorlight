@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Web client: after a hub update (an add-on update with the panel open) a protocol mismatch
+  loads the page again, which fetches the matching client; at most once a minute, else the
+  hub's message stays (found at the rc.6 re-check, P8.F.9).
 - ADR 0040 addendum 1 lists the legacy windows that still use raw egui widgets and are exempt
   until rewritten (P8.F.7, review M7).
 - The zero-allocation test covers the backdrop blur under the glass and UI-only frames from the
