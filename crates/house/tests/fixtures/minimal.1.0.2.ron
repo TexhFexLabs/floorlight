@@ -1,0 +1,111 @@
+House(
+    schema: 1,
+    name: "Minimal",
+    north_deg: 0.0,
+    units: Metric,
+    floors: [
+        Floor(
+            id: "eg",
+            name: "Ground floor",
+            elevation: 0.0,
+            height: 2.6,
+            nodes: {
+                "n1": (0.0, 0.0),
+                "n2": (5.0, 0.0),
+                "n3": (5.0, 4.0),
+                "n4": (0.0, 4.0),
+            },
+            walls: [
+                Wall(
+                    id: "w1",
+                    from: "n1",
+                    to: "n2",
+                    thickness: 0.24,
+                    openings: [
+                        Opening(
+                            id: "d1",
+                            kind: Door,
+                            offset: 0.5,
+                            width: 0.9,
+                            sill: 0.0,
+                            height: 2.1,
+                            hinge: Left,
+                            swing: Inward,
+                        ),
+                    ],
+                ),
+                Wall(
+                    id: "w2",
+                    from: "n2",
+                    to: "n3",
+                    thickness: 0.24,
+                    openings: [
+                        Opening(
+                            id: "win1",
+                            kind: Window,
+                            offset: 1.4,
+                            width: 1.2,
+                            sill: 0.9,
+                            height: 1.2,
+                            hinge: Left,
+                            swing: Inward,
+                        ),
+                    ],
+                ),
+                Wall(
+                    id: "w3",
+                    from: "n3",
+                    to: "n4",
+                    thickness: 0.24,
+                    openings: [],
+                ),
+                Wall(
+                    id: "w4",
+                    from: "n4",
+                    to: "n1",
+                    thickness: 0.24,
+                    openings: [],
+                ),
+            ],
+            rooms: [
+                Room(
+                    id: "r1",
+                    name: "Living",
+                    boundary: [
+                        "n1",
+                        "n2",
+                        "n3",
+                        "n4",
+                    ],
+                ),
+            ],
+            objects: [
+                Object(
+                    id: "lamp1",
+                    kind: Lamp(FloorLamp),
+                    pos: (4.2, 3.2, 0.0),
+                    yaw: 0.0,
+                    size: (0.3, 0.3, 1.6),
+                    entity: Some(Entity("light.demo")),
+                ),
+                Object(
+                    id: "sofa",
+                    kind: Box,
+                    pos: (2.0, 3.3, 0.0),
+                    yaw: 0.0,
+                    size: (2.2, 0.9, 0.8),
+                ),
+            ],
+        ),
+    ],
+    views: [
+        View(
+            name: "Home",
+            floor: "eg",
+            target: (2.5, 2.0, 0.0),
+            yaw: 45.0,
+            pitch: 55.0,
+            dist: 10.0,
+        ),
+    ],
+)

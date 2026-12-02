@@ -467,8 +467,33 @@ mod tests {
         for text in BUILTINS {
             assert!(text.contains("\noutdoor_floor = \"#"), "{text}");
         }
-        let o = &builtins()[0];
-        assert_eq!(o.outdoor_floor, hex(0x212723));
+        // every built-in's value is its own floor's derivation, to 1/255 (review M7)
+        for t in builtins() {
+            let derived = ThemePalette {
+                dark: t.dark,
+                floor: t.floor,
+                ..ThemePalette::default()
+            }
+            .derived();
+            let srgb = |l: f32| {
+                let s = if l <= 0.003_130_8 {
+                    l * 12.92
+                } else {
+                    1.055 * l.powf(1.0 / 2.4) - 0.055
+                };
+                (s * 255.0).round()
+            };
+            for c in 0..3 {
+                assert!(
+                    (srgb(t.outdoor_floor[c]) - srgb(derived.outdoor_floor[c])).abs() <= 1.0,
+                    "{}: {:?} vs {:?}",
+                    t.name,
+                    t.outdoor_floor,
+                    derived.outdoor_floor
+                );
+            }
+        }
+        assert_eq!(builtins()[0].outdoor_floor, hex(0x212723));
         let (p, w) = parse_theme(
             "name = \"X\"\n[colors]\noutdoor_floor = \"#102030\"\n",
             builtin,

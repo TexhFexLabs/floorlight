@@ -152,6 +152,9 @@ bedroom's wall `d → e` in the worked example below (add the nodes `t1`, `t2` t
 Room(id: "r_terrace", name: "Terrace", boundary: ["e", "d", "t1", "t2"], outdoor: true),
 ```
 
+The whole house with the terrace is [`example-terrace.ron`](example-terrace.ron) (a test checks
+that it loads and that these lines match it).
+
 ## `Object`
 
 ```ron

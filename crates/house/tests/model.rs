@@ -354,6 +354,32 @@ fn old_files_round_trip_without_outdoor() {
     }
 }
 
+/// Review M7: the example houses are written byte for byte as 1.0.2 wrote them (fixtures
+/// made with the 1.0.2 code, before outdoor rooms existed).
+#[test]
+fn old_files_are_written_as_1_0_2_wrote_them() {
+    for (name, golden) in [
+        ("minimal", include_str!("fixtures/minimal.1.0.2.ron")),
+        ("devices", include_str!("fixtures/devices.1.0.2.ron")),
+    ] {
+        let text = std::fs::read_to_string(format!(
+            "{}/../../examples/houses/{name}.ron",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        assert_eq!(
+            to_ron_string(&from_ron_str(&text).unwrap()),
+            golden,
+            "{name}"
+        );
+        assert_eq!(
+            to_ron_string(&from_ron_str(golden).unwrap()),
+            golden,
+            "{name}"
+        );
+    }
+}
+
 /// P9.1: `outdoor: true` survives a round trip.
 #[test]
 fn outdoor_flag_roundtrips() {
