@@ -402,7 +402,14 @@ fn version_mismatch_closes() {
     let q = Queue::new(16);
     let s = f.open(Role::Admin, Lane::Remote(Box::new(q.clone())));
     assert_eq!(
-        f.on_client(&mut core, s, ClientMsg::Hello { version: 2 }),
+        // a client from before phase 8 (protocol 1)
+        f.on_client(
+            &mut core,
+            s,
+            ClientMsg::Hello {
+                version: PROTOCOL_VERSION - 1
+            }
+        ),
         None
     );
     let got = q.drain();

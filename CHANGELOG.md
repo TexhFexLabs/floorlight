@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Wire protocol version 2 (phase 8 changed the messages): an app and a hub from before
+  phase 8 refuse each other with "update floorlight" instead of misreading (P8.F.2, ADR 0047
+  addendum 1).
 - The arm64 `.deb` declares `Depends: libc6 (>= 2.31)` (cargo-deb variant `arm64`; the
   release job checks that no `.deb` has an empty `Depends`) (P8.F.8).
 - Import: a floorlight house file (`.ron`) imports from the app's file dialog too (the

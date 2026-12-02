@@ -42,3 +42,15 @@ With the floor, heatmap and wall controls moving to the right column (design §1
   - `quick_device_override_hidden_and_list`, `quick_rejects_unsupported_domain`, `quick_max_10`
   - `select_chip_sets_option`
 - The `ui-anim` bench gains a "playing" case: 1 frame per second, no scene render.
+
+## Addendum 1 (2026-12-02): protocol version 2
+- Decided by: Owner (answer Q2 in PR #56)
+- "The protocol version stays 1" above no longer holds. Phase 8 changed the wire format in
+  several places (`Welcome` carries the device, `HaInfo`, the hub settings, `QuickList`), so an
+  app or hub from before phase 8 would decode garbage instead of refusing. `PROTOCOL_VERSION` is
+  **2** before 1.0.0. The handshake of ADR 0033 is unchanged: the `Hello` layout is frozen, a hub
+  answers a mismatched `Hello` with the error and closes, and the app shows `protocol-mismatch`
+  ("update floorlight on this device or on the hub") without retrying.
+- The app version stays 1.0.0; the protocol integer is independent of it.
+- Tests: `version_is_two`, `version_mismatch_is_answered_then_closed` (an app on protocol 1 against
+  this hub), `major_mismatch_is_a_clear_error` (a newer hub), `version_mismatch_closes` (fan-out).
