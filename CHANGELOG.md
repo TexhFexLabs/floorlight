@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- HA panel: a tab left in the background no longer ends on a "401 Unauthorized" page. When Home
+  Assistant's panel session expires the web client keeps retrying instead of going to `/pair`,
+  reconnects as soon as the tab is visible again, and after a few failures reloads the HA page
+  once (at most every two minutes) so HA creates a new session.
+
 ### Added
 
 - Outdoor areas (ADR 0051): a room can be marked **outdoor** (`outdoor: true` in the house
