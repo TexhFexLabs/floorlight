@@ -21,8 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Wire protocol 3 (the theme palette gained `outdoor_floor`): update the app and the hub
-  together.
+- Wire protocol 3 (the theme palette gained `outdoor_floor` and an open list of named extra
+  colours for later ones): update the app and the hub together.
+- Editor: refused edits (a crossing outdoor area, crossing walls, …) are explained in German
+  and English; deleting an outdoor area also removes its own corner nodes.
 
 ## [1.0.2] – 2026-12-02
 
