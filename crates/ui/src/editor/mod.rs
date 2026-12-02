@@ -485,15 +485,18 @@ impl Editor {
         ] {
             *v = v.clamp(0.0, 10.0);
         }
-        let (left, right) = (i18n.t("editor-left"), i18n.t("editor-right"));
-        commit |= form::choice(
-            ui,
-            &t,
-            &i18n.t("editor-hinge"),
-            "opening-hinge",
-            &mut form.hinge,
-            &[(Hinge::Left, left.as_ref()), (Hinge::Right, right.as_ref())],
-        );
+        // double windows hinge at both outer edges, so `hinge` does not apply (review N1)
+        if form.kind != OpeningKind::DoubleWindow {
+            let (left, right) = (i18n.t("editor-left"), i18n.t("editor-right"));
+            commit |= form::choice(
+                ui,
+                &t,
+                &i18n.t("editor-hinge"),
+                "opening-hinge",
+                &mut form.hinge,
+                &[(Hinge::Left, left.as_ref()), (Hinge::Right, right.as_ref())],
+            );
+        }
         let (inward, outward) = (i18n.t("editor-inward"), i18n.t("editor-outward"));
         commit |= form::choice(
             ui,

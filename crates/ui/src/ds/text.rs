@@ -166,6 +166,11 @@ pub fn small(text: impl Into<String>, t: &Tokens) -> RichText {
         .color(t.dim)
 }
 
+/// A wrapped small text label (review N8: keeps wrapping inside the design system).
+pub fn wrapped_small(ui: &mut egui::Ui, text: impl Into<String>, t: &Tokens) -> egui::Response {
+    ui.add(egui::Label::new(small(text, t)).wrap())
+}
+
 /// Numbers, codes and ids that must line up.
 pub fn mono(text: impl Into<String>, t: &Tokens) -> RichText {
     RichText::new(text)

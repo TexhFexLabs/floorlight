@@ -95,7 +95,7 @@ Opening(id: "d1", kind: Door, offset: 0.6, width: 0.9, sill: 0.0, height: 2.1, h
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `id` | string | yes | Unique on the floor (across all walls). |
-| `kind` | `Door` / `Window` / `DoubleWindow` | yes | `DoubleWindow`: a double casement window, a centre post and two sashes hinged at the outer edges that open left and right (to the `swing` side; `hinge` does not apply). |
+| `kind` | `Door` / `Window` / `DoubleWindow` | yes | `DoubleWindow` (floorlight 1.1+): a double casement window, a centre post and two sashes hinged at the outer edges that open left and right (to the `swing` side; `hinge` does not apply). |
 | `offset` | number ≥ 0 | yes | Distance along the wall centre line from the `from` node to the near edge of the opening. |
 | `width` | number > 0 | yes | |
 | `sill` | number ≥ 0 | yes | Height of the bottom edge above the floor. Doors `0.0`. |

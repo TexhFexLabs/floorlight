@@ -135,6 +135,7 @@ fn climate_slots_suggest_only_their_sensor_type() {
     assert_eq!(class_hint(None, Some("ppm")), Some("carbon_dioxide"));
     assert_eq!(class_hint(None, Some("%")), Some("humidity"));
     assert_eq!(class_hint(Some("battery"), Some("%")), Some("battery"));
+    assert_eq!(class_hint(Some("window"), None), Some("window"));
     assert_eq!(class_hint(None, Some("W")), None);
 }
 
@@ -172,15 +173,18 @@ fn suggested_section_first_and_kept_while_searching() {
     assert_eq!(ids(&list, &s.other), ["binary_sensor.kitchen_leak"]);
 }
 
-/// Runs `frames` passes of the picker window at `size`; returns the dialog's rect.
-fn picker_rect(
+/// Runs `frames` passes of the picker window at `size`; returns the dialog's rect and
+/// last output.
+fn picker_pass(
     e: &mut floorlight_ui::editor::Editor,
     ctx: &egui::Context,
     items: &[EntityInfo],
+    replica: Option<&floorlight_core::Replica>,
     size: egui::Vec2,
     frames: usize,
-) -> egui::Rect {
+) -> (egui::Rect, egui::FullOutput) {
     let i18n = floorlight_ui::I18n::new("de");
+    let mut last = None;
     for _ in 0..frames {
         let mut out = ctx.run_ui(
             egui::RawInput {
@@ -193,14 +197,41 @@ fn picker_rect(
                     &i18n,
                     Some((floorlight_protocol::ListSource::Registry, items)),
                     false,
-                    None,
+                    replica,
                 )
             },
         );
         out.textures_delta.clear();
+        last = Some(out);
     }
     let id = egui::Id::unique("ds-dialog").with("entity-picker");
-    ctx.memory(|m| m.area_rect(id)).expect("the picker")
+    let rect = ctx.memory(|m| m.area_rect(id)).expect("the picker");
+    (rect, last.expect("at least one frame"))
+}
+
+fn picker_rect(
+    e: &mut floorlight_ui::editor::Editor,
+    ctx: &egui::Context,
+    items: &[EntityInfo],
+    size: egui::Vec2,
+    frames: usize,
+) -> egui::Rect {
+    picker_pass(e, ctx, items, None, size, frames).0
+}
+
+fn collect_texts(out: &egui::FullOutput) -> Vec<String> {
+    fn walk(s: &egui::Shape, out: &mut Vec<String>) {
+        match s {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut out_texts = Vec::new();
+    for c in &out.shapes {
+        walk(&c.shape, &mut out_texts);
+    }
+    out_texts
 }
 
 /// F3: the picker is at least 720 px wide (capped to the screen), shows at least eight
@@ -236,12 +267,83 @@ fn picker_is_wide_and_tall_and_keeps_its_height() {
         (again.height() - full.height()).abs() < 1.0,
         "{again:?} vs {full:?}"
     );
-    // a phone: never wider or taller than the screen
+    // a phone in portrait and landscape: never wider or taller than the screen (review M6)
     let small = egui::vec2(390.0, 700.0);
     let phone = picker_rect(&mut e, &ctx, &items, small, 3);
     assert!(
         phone.width() <= 390.0 && phone.height() <= 700.0,
         "{phone:?}"
+    );
+    let land = egui::vec2(844.0, 390.0);
+    let phone_land = picker_rect(&mut e, &ctx, &items, land, 3);
+    assert!(
+        phone_land.width() <= 844.0 && phone_land.height() <= 390.0,
+        "landscape phone: {phone_land:?}"
+    );
+}
+
+/// Review M6, M7, N10: with a replica carrying a matching `device_class`, both section
+/// headers render, and the dialog still fits a landscape phone viewport.
+#[test]
+fn picker_renders_suggested_headers_and_fits_landscape() {
+    use floorlight_protocol::{AttrValue, EntityState, ServerMsg};
+    let house =
+        floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+            .unwrap();
+    let items = vec![
+        info("binary_sensor.win_1", "Living window"),
+        info("binary_sensor.motion_1", "Hall motion"),
+    ];
+    let mut rep = floorlight_core::Replica::new();
+    rep.apply(
+        &ServerMsg::Snapshot {
+            entities: vec![
+                (
+                    EntityRef::new(SourceId(0), "binary_sensor.win_1"),
+                    EntityState {
+                        state: "off".into(),
+                        attributes: vec![("device_class".into(), AttrValue::Str("window".into()))],
+                        last_changed: 0.0,
+                        last_updated: 0.0,
+                    },
+                ),
+                (
+                    EntityRef::new(SourceId(0), "binary_sensor.motion_1"),
+                    EntityState {
+                        state: "off".into(),
+                        attributes: vec![("device_class".into(), AttrValue::Str("motion".into()))],
+                        last_changed: 0.0,
+                        last_updated: 0.0,
+                    },
+                ),
+            ],
+        },
+        0,
+    );
+    let mut e = floorlight_ui::editor::Editor::new(&house, glam::Vec2::new(1280.0, 800.0));
+    e.open_picker(
+        "eg".into(),
+        floorlight_house::edit::EntityTarget::OpeningContact("w1".into(), "o1".into()),
+        Target::OpeningContact,
+    );
+    let ctx = egui::Context::default();
+    let (rect, out) = picker_pass(
+        &mut e,
+        &ctx,
+        &items,
+        Some(&rep),
+        egui::vec2(844.0, 390.0),
+        3,
+    );
+    assert!(rect.height() <= 390.0, "landscape with headers: {rect:?}");
+    let texts = collect_texts(&out);
+    assert!(
+        texts.iter().any(|t| t == "PASSEND"),
+        "suggested header: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t == "ALLE ANDEREN"),
+        "other header: {texts:?}"
     );
 }
 

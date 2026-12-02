@@ -59,7 +59,7 @@ fn device_binding_lists_its_entities_sorted() {
 }
 
 /// The device class an entity id hints at (the tests' stand-in for the replica).
-fn dc_of(e: &EntityRef) -> Option<String> {
+fn dc_of(e: &EntityRef) -> Option<&'static str> {
     let id = e.id.as_str();
     [
         "temperature",
@@ -70,7 +70,6 @@ fn dc_of(e: &EntityRef) -> Option<String> {
     ]
     .into_iter()
     .find(|c| id.ends_with(c))
-    .map(str::to_owned)
 }
 
 /// A HydroNode station, a weather station device, a weather entity without a device and
@@ -126,6 +125,75 @@ fn station_choices_put_hydronode_and_weather_first() {
     );
     assert_eq!(&*c[0].name, "Garden");
     assert_eq!(&*c[2].name, "Forecast Home");
+}
+
+/// Review M10: HydroNode over MQTT may split its station across sibling devices (or
+/// deviceless entities) sharing the `<station>_` prefix; sibling devices group under
+/// HydroNode, while a non-HydroNode device keeps its `*_analysis` sensor.
+#[test]
+fn hydronode_mqtt_siblings_and_non_hydronode_analysis() {
+    use floorlight_ui::editor::picker::{StationGroup, station_choices, station_values};
+    let mut list = vec![
+        info(
+            "sensor.terrace_incidents_open",
+            "Terrace Incidents open",
+            Some(("mqtt_inc", "Terrace Hub")),
+        ),
+        info(
+            "sensor.terrace_bme_temperature",
+            "Terrace BME Temperature",
+            Some(("mqtt_bme", "Terrace BME")),
+        ),
+        info(
+            "sensor.terrace_bme_analysis",
+            "Terrace BME Analysis",
+            Some(("mqtt_bme", "Terrace BME")),
+        ),
+        info(
+            "sensor.pool_analysis",
+            "Pool Analysis",
+            Some(("pool_dev", "Pool")),
+        ),
+        info(
+            "sensor.pool_temperature",
+            "Pool Temperature",
+            Some(("pool_dev", "Pool")),
+        ),
+    ];
+    for e in &mut list[..3] {
+        e.platform = Some("mqtt".into());
+    }
+    let choices = station_choices(&list, &dc_of);
+    let groups: Vec<(StationGroup, &str)> = choices.iter().map(|c| (c.group, &*c.id)).collect();
+    assert_eq!(
+        groups,
+        [
+            (StationGroup::HydroNode, "mqtt_bme"),
+            (StationGroup::HydroNode, "mqtt_inc"),
+            (StationGroup::Other, "pool_dev"),
+        ],
+        "both MQTT sibling devices belong to HydroNode"
+    );
+    // HydroNode drops its `_analysis` sensor from shown values
+    let hn_shown = station_values(
+        &list,
+        &[
+            r("sensor.terrace_bme_temperature"),
+            r("sensor.terrace_bme_analysis"),
+        ],
+        &dc_of,
+    );
+    assert_eq!(hn_shown, [r("sensor.terrace_bme_temperature")]);
+    // a non-HydroNode device keeps its `_analysis` sensor
+    let pool_shown = station_values(
+        &list,
+        &[r("sensor.pool_temperature"), r("sensor.pool_analysis")],
+        &dc_of,
+    );
+    assert_eq!(
+        pool_shown,
+        [r("sensor.pool_temperature"), r("sensor.pool_analysis")]
+    );
 }
 
 /// F5: choosing a device shows all of its values at once (diagnostics and HydroNode's
@@ -194,6 +262,24 @@ fn weather_entity_values_for_the_panel() {
             ("wind_speed", "12,3".to_owned(), "km/h".to_owned()),
         ]
     );
+    // Review M3: the weather condition tile is translated in DE and EN
+    let rep = replica(vec![(
+        "weather.home",
+        st(
+            "partlycloudy",
+            vec![("friendly_name", AttrValue::Str("Wetter".into()))],
+        ),
+    )]);
+    let de = floorlight_ui::I18n::new("de");
+    let en = floorlight_ui::I18n::new("en");
+    assert_eq!(
+        station_lines(&rep, &binding(&["weather.home"]), &de),
+        ["Wetter: Teilweise bewölkt"]
+    );
+    assert_eq!(
+        station_lines(&rep, &binding(&["weather.home"]), &en),
+        ["Wetter: Partly cloudy"]
+    );
 }
 
 #[test]
@@ -252,7 +338,8 @@ fn shown_order_is_kept() {
             ),
         ),
     ]);
-    let lines = station_lines(&rep, &binding(&["sensor.wind", "sensor.temp"]), "en");
+    let en = floorlight_ui::I18n::new("en");
+    let lines = station_lines(&rep, &binding(&["sensor.wind", "sensor.temp"]), &en);
     assert_eq!(lines, ["Wind: 3.5 m/s", "Temperature: 12.3 °C"]);
 }
 
@@ -273,8 +360,9 @@ fn only_current_values() {
             ],
         ),
     )]);
-    let lines = station_lines(&rep, &binding(&["weather.home"]), "en");
-    assert_eq!(lines, ["Home: sunny"]);
+    let en = floorlight_ui::I18n::new("en");
+    let lines = station_lines(&rep, &binding(&["weather.home"]), &en);
+    assert_eq!(lines, ["Home: Sunny"]);
     assert!(lines.iter().all(|l| !l.contains("30")), "no forecast");
 }
 
@@ -450,6 +538,33 @@ fn station_form_binds_a_whole_station_in_one_click() {
     let form = e.station_form.as_ref().expect("still open");
     assert_eq!(form.device.as_deref(), Some("ws"));
     assert_eq!(form.shown.len(), 4);
+    // Review N5: clicking the already-selected station keeps the user's customised values
+    e.station_form
+        .as_mut()
+        .unwrap()
+        .toggle_shown(&r("sensor.balcony_wind_speed"));
+    assert_eq!(e.station_form.as_ref().unwrap().shown.len(), 3);
+    let out = frame(&mut e, vec![]);
+    let again = painted(&out, "Balcony station").expect("still listed");
+    frame(
+        &mut e,
+        vec![egui::Event::PointerMoved(again), click(again, true)],
+    );
+    frame(&mut e, vec![click(again, false)]);
+    assert_eq!(
+        e.station_form.as_ref().unwrap().shown.len(),
+        3,
+        "re-clicking the selected station does not discard hidden values"
+    );
+    // Review N7: searching by integration name ("hydronode") finds its station
+    e.station_form.as_mut().unwrap().query = "hydronode".into();
+    let out = frame(&mut e, vec![]);
+    assert!(
+        painted(&out, "Garden").is_some(),
+        "platform search finds HydroNode station"
+    );
+    assert!(painted(&out, "Balcony station").is_none());
+    e.station_form.as_mut().unwrap().query.clear();
     // the dialog grew: one pass to measure it, one to place it
     frame(&mut e, vec![]);
     let out = frame(&mut e, vec![]);
@@ -463,6 +578,6 @@ fn station_form_binds_a_whole_station_in_one_click() {
         panic!("no SetStation queued");
     };
     assert_eq!(b.device.as_deref(), Some("ws"));
-    assert_eq!(b.shown.len(), 4);
+    assert_eq!(b.shown.len(), 3);
     assert_eq!(b.entities.len(), 5, "the battery stays bound");
 }

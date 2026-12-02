@@ -57,7 +57,7 @@ const CLIMATE_CLASSES: [&str; 3] = ["temperature", "humidity", "carbon_dioxide"]
 /// The class an entity counts as for the suggestions: its `device_class`, else what its
 /// unit says (`°C` → temperature, `%` → humidity, `ppm` → CO₂; review I1).
 pub fn class_hint<'a>(device_class: Option<&'a str>, unit: Option<&str>) -> Option<&'a str> {
-    device_class.or(match unit? {
+    device_class.or_else(|| match unit? {
         "°C" | "°F" | "K" => Some("temperature"),
         "%" => Some("humidity"),
         "ppm" => Some("carbon_dioxide"),
@@ -134,11 +134,13 @@ impl EntityPicker {
     ) -> Sections {
         let all = Self::ranked(items, query, accepts);
         let mut s = Sections::default();
-        for &i in all.iter().filter(|&&i| suggest(&items[i])) {
-            s.suggested.push(i);
-        }
-        for &i in all.iter().filter(|&&i| !suggest(&items[i])) {
-            s.other.push(i);
+        // evaluate `suggest` once per item (review M1)
+        for i in all {
+            if suggest(&items[i]) {
+                s.suggested.push(i);
+            } else {
+                s.other.push(i);
+            }
         }
         s.suggested.truncate(MAX_RESULTS);
         s.other.truncate(MAX_RESULTS - s.suggested.len());
@@ -380,6 +382,8 @@ pub const PICKER_W: f32 = 720.0;
 /// Rows the list shows at least, unless there are fewer results (F3).
 pub const MIN_ROWS: usize = 8;
 const ROW_GAP: f32 = 2.0;
+/// Vertical chrome of the picker dialog (header, search field, margins; review M6).
+const PICKER_CHROME_H: f32 = 220.0;
 
 /// The list's minimum and maximum height: [`MIN_ROWS`] rows (or all results when fewer),
 /// never taller than the screen leaves room for. Given explicitly, so the list never
@@ -387,14 +391,13 @@ const ROW_GAP: f32 = 2.0;
 /// area remembered the smaller size).
 fn list_heights(s: &Sections, ctx: &egui::Context, t: &crate::ds::Tokens) -> (f32, f32) {
     let row = t.touch(crate::ds::nav::palette::TWO_LINE_ROW_H) + ROW_GAP;
-    let headers = if s.suggested.is_empty() {
-        0.0
-    } else {
-        2.0 * (t.size.eyebrow + 8.0 + t.space[1])
-    };
+    // count only headers that will actually be painted (review M7)
+    let header_count = u8::from(!s.suggested.is_empty())
+        + u8::from(!s.suggested.is_empty() && !s.other.is_empty());
+    let headers = f32::from(header_count) * (t.size.eyebrow + 8.0 + t.space[1]);
     // the "none" row and the results
     let rows = (s.len() + 1).min(MIN_ROWS) as f32;
-    let room = (ctx.content_rect().height() - 260.0).max(row * 3.0);
+    let room = (ctx.content_rect().height() - PICKER_CHROME_H).max(row);
     let min = (rows * row + headers).min(room);
     (min, room.min(14.0 * row + headers).max(min))
 }
@@ -468,40 +471,82 @@ pub struct StationChoice {
 
 /// The prefix of a station choice that is a single `weather.*` entity.
 pub const WEATHER_ENTITY: &str = "entity:";
+/// The prefix of a deviceless HydroNode station (MQTT entities without a device, review M10).
+pub const HYDRONODE_PREFIX: &str = "hydronode:";
 
 /// Whether these device classes make a weather station (F5).
-fn weather_like(classes: &[String]) -> bool {
-    let has = |c: &str| classes.iter().any(|x| x == c);
+fn weather_like(classes: &[&str]) -> bool {
+    let has = |c: &str| classes.contains(&c);
     has("temperature")
         && has("humidity")
         && (has("pressure") || has("atmospheric_pressure") || has("wind_speed"))
 }
 
-/// Whether an entity belongs to a HydroNode station (F5; the add-on and its library stay
-/// untouched, so this reads only what HA reports).
+/// The `<station>_` object-id prefix of a HydroNode incident sensor, if `id` is one.
+fn hydronode_station_prefix(id: &str) -> Option<&str> {
+    let obj = id.split_once('.').map_or(id, |(_, o)| o);
+    obj.strip_suffix("incidents_open")
+        .filter(|p| p.ends_with('_') && p.len() > 1)
+}
+
+/// Whether an entity's object id starts with any HydroNode `<station>_` prefix.
+fn matches_hydronode_prefix(id: &str, prefixes: &[&str]) -> bool {
+    let obj = id.split_once('.').map_or(id, |(_, o)| o);
+    prefixes.iter().any(|p| obj.starts_with(p))
+}
+
+/// Whether an entity directly identifies a HydroNode station (F5; the add-on and its
+/// library stay untouched, so this reads only what HA reports).
 fn hydronode_entity(e: &EntityInfo) -> bool {
     e.platform
         .as_deref()
         .is_some_and(|p| p.eq_ignore_ascii_case("hydronode"))
-        || e.id.id.as_str().ends_with("_incidents_open")
+        || hydronode_station_prefix(e.id.id.as_str()).is_some()
+}
+
+/// Every HydroNode `<station>_` prefix present in `list` (review M10: MQTT sibling devices).
+fn hydronode_prefixes(list: &[EntityInfo]) -> Vec<&str> {
+    let mut prefixes: Vec<&str> = list
+        .iter()
+        .filter_map(|e| hydronode_station_prefix(e.id.id.as_str()))
+        .collect();
+    prefixes.sort_unstable();
+    prefixes.dedup();
+    prefixes
 }
 
 /// The station form's choices (F5): HydroNode stations first, then weather stations
 /// (devices with weather values and `weather.*` entities without a device), then every
 /// other device; by name inside each group. `device_class` reads an entity's class (from
-/// the replica).
-pub fn station_choices(
+/// the replica). Groups entities by device once in O(n) (review M1).
+pub fn station_choices<'a>(
     list: &[EntityInfo],
-    device_class: &dyn Fn(&EntityRef) -> Option<String>,
+    device_class: &dyn Fn(&EntityRef) -> Option<&'a str>,
 ) -> Vec<StationChoice> {
-    let mut out: Vec<StationChoice> = Vec::new();
-    for (id, name) in station_devices(list) {
-        let of: Vec<&EntityInfo> = list
-            .iter()
-            .filter(|e| e.device_id.as_deref() == Some(&*id))
-            .collect();
-        let classes: Vec<String> = of.iter().filter_map(|e| device_class(&e.id)).collect();
-        let group = if of.iter().any(|e| hydronode_entity(e)) {
+    use std::collections::HashMap;
+    let hn_prefixes = hydronode_prefixes(list);
+    let mut by_device: HashMap<&str, (&str, Vec<&EntityInfo>)> = HashMap::new();
+    let mut deviceless_hn: HashMap<&str, Vec<&EntityInfo>> = HashMap::new();
+    for e in list {
+        if let Some(d) = e.device_id.as_deref() {
+            let entry = by_device
+                .entry(d)
+                .or_insert_with(|| (e.device.as_deref().unwrap_or(d), Vec::new()));
+            entry.1.push(e);
+        } else if let Some(p) = hn_prefixes.iter().copied().find(|p| {
+            let s = e.id.id.as_str();
+            let obj = s.split_once('.').map_or(s, |(_, o)| o);
+            obj.starts_with(p)
+        }) {
+            deviceless_hn.entry(p).or_default().push(e);
+        }
+    }
+    let mut out: Vec<StationChoice> = Vec::with_capacity(by_device.len() + deviceless_hn.len());
+    for (id, (name, of)) in by_device {
+        let classes: Vec<&str> = of.iter().filter_map(|e| device_class(&e.id)).collect();
+        let group = if of.iter().any(|e| {
+            hydronode_entity(e) || matches_hydronode_prefix(e.id.id.as_str(), &hn_prefixes)
+        }) {
             StationGroup::HydroNode
         } else if of.iter().any(|e| e.id.domain() == "weather") || weather_like(&classes) {
             StationGroup::Weather
@@ -511,10 +556,23 @@ pub fn station_choices(
         out.push(StationChoice {
             platform: of.iter().find_map(|e| e.platform.clone()),
             count: of.len(),
-            id,
-            name,
+            id: id.into(),
+            name: name.into(),
             group,
         });
+    }
+    // deviceless HydroNode entities (e.g. MQTT without device registry, review M10)
+    for (prefix, of) in deviceless_hn {
+        if of.iter().any(|e| hydronode_entity(e)) {
+            let station = prefix.trim_end_matches('_');
+            out.push(StationChoice {
+                id: format!("{HYDRONODE_PREFIX}{prefix}").into(),
+                name: integration_label(station).into(),
+                group: StationGroup::HydroNode,
+                platform: of.iter().find_map(|e| e.platform.clone()),
+                count: of.len(),
+            });
+        }
     }
     for e in list
         .iter()
@@ -528,7 +586,7 @@ pub fn station_choices(
             count: 1,
         });
     }
-    out.sort_by(|a, b| (a.group, &a.name).cmp(&(b.group, &b.name)));
+    out.sort_by(|a, b| (a.group, &a.name, &a.id).cmp(&(b.group, &b.name, &b.id)));
     out
 }
 
@@ -547,26 +605,37 @@ fn station_rank(class: Option<&str>) -> u8 {
 }
 
 /// The values a station shows when it is chosen (F5): every `sensor.*` and `weather.*` of
-/// it that is not a diagnostic or config entity, not hidden, and not one of HydroNode's
-/// incident or analysis entities (its profile shows those); in [`station_rank`] order.
-pub fn station_values(
+/// it that is not a diagnostic or config entity, not hidden, and — for HydroNode stations
+/// only (review M10) — not one of HydroNode's incident or analysis entities (its profile
+/// shows those); in [`station_rank`] order.
+pub fn station_values<'a>(
     list: &[EntityInfo],
     entities: &[EntityRef],
-    device_class: &dyn Fn(&EntityRef) -> Option<String>,
+    device_class: &dyn Fn(&EntityRef) -> Option<&'a str>,
 ) -> Vec<EntityRef> {
+    use std::collections::HashMap;
+    let by_id: HashMap<&EntityRef, &EntityInfo> = list.iter().map(|i| (&i.id, i)).collect();
+    let hn_prefixes = hydronode_prefixes(list);
+    let is_hydronode = entities.iter().any(|e| {
+        by_id.get(e).is_some_and(|i| hydronode_entity(i))
+            || matches_hydronode_prefix(e.id.as_str(), &hn_prefixes)
+    });
     let mut v: Vec<(u8, &EntityRef)> = entities
         .iter()
         .filter(|e| matches!(e.domain(), "sensor" | "weather"))
         .filter(|e| {
+            if !is_hydronode {
+                return true;
+            }
             let id = e.id.as_str();
             !(id.ends_with("_incidents_open") || id.ends_with("_analysis"))
         })
         .filter(|e| {
-            list.iter()
-                .find(|i| &i.id == *e)
+            by_id
+                .get(e)
                 .is_none_or(|i| i.category.is_none() && !i.hidden)
         })
-        .map(|e| (station_rank(device_class(e).as_deref()), e))
+        .map(|e| (station_rank(device_class(e)), e))
         .collect();
     // stable: inside a rank the entities keep their (name) order
     v.sort_by_key(|(rank, _)| *rank);

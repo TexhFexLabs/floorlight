@@ -184,6 +184,14 @@ impl Editor {
                         egui::Stroke::new(1.5, fill),
                         egui::StrokeKind::Inside,
                     );
+                    // centre mullion for double casement windows (review N2)
+                    if o.kind == OpeningKind::DoubleWindow {
+                        let cx = r.center().x;
+                        painter.line_segment(
+                            [egui::pos2(cx, r.top()), egui::pos2(cx, r.bottom())],
+                            egui::Stroke::new(1.5, fill),
+                        );
+                    }
                 }
                 if resp.drag_started()
                     && let Some(p) = resp.interact_pointer_pos()

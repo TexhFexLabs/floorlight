@@ -245,7 +245,7 @@ pub fn mini_scale(
             ui.spacing_mut().item_spacing.y = 4.0;
             ui.label(crate::ds::text::eyebrow(&i18n.t(key), &t));
             ui.set_max_width(360.0);
-            ui.add(egui::Label::new(crate::ds::text::small(i18n.t(hint).as_ref(), &t)).wrap());
+            crate::ds::text::wrapped_small(ui, i18n.t(hint).as_ref(), &t);
         });
         return;
     }

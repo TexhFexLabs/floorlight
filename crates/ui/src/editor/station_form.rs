@@ -1,17 +1,20 @@
 //! "Bind station" (P4.3.1): a station object shows the values of one HA device (or, when
 //! the registry is not allowed, of a manual entity list), chosen and ordered by the user.
 
+use std::collections::HashMap;
+
 use floorlight_house::edit::EditCommand;
 use floorlight_house::{Entity, FloorId, ObjectId, StationBinding};
 use floorlight_protocol::{EntityInfo, EntityRef, ListSource};
 
 use super::picker::{
-    StationGroup, WEATHER_ENTITY, station_choices, station_entities, station_values,
+    HYDRONODE_PREFIX, StationChoice, StationGroup, WEATHER_ENTITY, station_choices,
+    station_entities, station_values,
 };
 use crate::I18n;
 
 /// The open station form.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct StationForm {
     pub floor: FloorId,
     pub object: ObjectId,
@@ -20,8 +23,21 @@ pub struct StationForm {
     pub entities: Vec<EntityRef>,
     /// The values shown, in order.
     pub shown: Vec<EntityRef>,
-    /// The manual list's search.
+    /// Search for the station choices and the manual entity list (review N6).
     pub query: String,
+    /// Cached station choices keyed by `(source, list_len, replica_count)` (review M1).
+    choices_cache: Option<(ListSource, usize, usize, Vec<StationChoice>)>,
+}
+
+impl PartialEq for StationForm {
+    fn eq(&self, other: &Self) -> bool {
+        self.floor == other.floor
+            && self.object == other.object
+            && self.device == other.device
+            && self.entities == other.entities
+            && self.shown == other.shown
+            && self.query == other.query
+    }
 }
 
 fn refs(list: &[Entity]) -> Vec<EntityRef> {
@@ -38,6 +54,7 @@ impl StationForm {
             entities: refs(&b.entities),
             shown: refs(&b.shown),
             query: String::new(),
+            choices_cache: None,
         }
     }
 
@@ -50,13 +67,13 @@ impl StationForm {
     }
 
     /// Binds a whole station at once (F5): a device with every one of its values shown
-    /// ([`station_values`]), or a single `weather.*` entity (a choice id starting with
-    /// [`WEATHER_ENTITY`]).
-    pub fn choose(
+    /// ([`station_values`]), a deviceless HydroNode prefix ([`HYDRONODE_PREFIX`]), or a
+    /// single `weather.*` entity (a choice id starting with [`WEATHER_ENTITY`]).
+    pub fn choose<'a>(
         &mut self,
         list: &[EntityInfo],
         choice: &str,
-        device_class: &dyn Fn(&EntityRef) -> Option<String>,
+        device_class: &dyn Fn(&EntityRef) -> Option<&'a str>,
     ) {
         if let Some(entity) = choice.strip_prefix(WEATHER_ENTITY) {
             let id = list
@@ -66,6 +83,21 @@ impl StationForm {
             self.device = None;
             self.entities = id.into_iter().collect();
             self.shown = self.entities.clone();
+            return;
+        }
+        if let Some(prefix) = choice.strip_prefix(HYDRONODE_PREFIX) {
+            let mut of: Vec<&EntityInfo> = list
+                .iter()
+                .filter(|e| {
+                    let s = e.id.id.as_str();
+                    e.device_id.is_none()
+                        && s.split_once('.').map_or(s, |(_, o)| o).starts_with(prefix)
+                })
+                .collect();
+            of.sort_by(|a, b| a.name.cmp(&b.name));
+            self.device = None;
+            self.entities = of.into_iter().map(|e| e.id.clone()).collect();
+            self.shown = station_values(list, &self.entities, device_class);
             return;
         }
         self.choose_device(list, choice);
@@ -132,14 +164,11 @@ impl super::Editor {
         let Some(form) = &mut self.station_form else {
             return;
         };
-        // an entity's device class from its state attributes (weather stations, F5)
-        let device_class = |e: &EntityRef| -> Option<String> {
-            use floorlight_protocol::{AttrValue, attr};
-            match attr(&replica?.view(e)?.attributes, "device_class") {
-                Some(AttrValue::Str(c)) => Some(c.to_string()),
-                _ => None,
-            }
+        // an entity's device class borrowed from the replica (zero alloc, review M1)
+        let device_class = |e: &EntityRef| -> Option<&str> {
+            replica.and_then(|r| super::picker::device_class(r, e))
         };
+        let replica_count = replica.map_or(0, |r| r.entities().count());
         let (mut ok, mut cancel) = (false, false);
         let mut toggle = None;
         let mut up = None;
@@ -155,7 +184,15 @@ impl super::Editor {
                         ui.label(crate::ds::text::small(i18n.t("picker-loading"), &t));
                     }
                     Some((source, items)) => {
-                        let choices = station_choices(items, &device_class);
+                        // cache station choices across frames while inputs are unchanged (M1)
+                        let fresh = form.choices_cache.as_ref().is_some_and(|(s, n, r, _)| {
+                            *s == source && *n == items.len() && *r == replica_count
+                        });
+                        if !fresh {
+                            let built = station_choices(items, &device_class);
+                            form.choices_cache = Some((source, items.len(), replica_count, built));
+                        }
+                        let choices = &form.choices_cache.as_ref().expect("cached").3;
                         if source == ListSource::Registry && !choices.is_empty() {
                             // F5: pick a whole station; HydroNode and weather stations first
                             ui.label(
@@ -173,6 +210,12 @@ impl super::Editor {
                                     (None, Some(e)) if e.domain() == "weather" => {
                                         Some(format!("{WEATHER_ENTITY}{}", e.id.as_str()))
                                     }
+                                    (None, Some(_)) => form.entities.iter().find_map(|e| {
+                                        let s = e.id.as_str();
+                                        let obj = s.split_once('.').map_or(s, |(_, o)| o);
+                                        let p = obj.strip_suffix("incidents_open")?;
+                                        Some(format!("{HYDRONODE_PREFIX}{p}"))
+                                    }),
                                     _ => None,
                                 };
                             egui::ScrollArea::vertical()
@@ -182,7 +225,14 @@ impl super::Editor {
                                     ui.spacing_mut().item_spacing.y = 2.0;
                                     let mut last = None;
                                     for c in choices.iter().filter(|c| {
-                                        q.is_empty() || c.name.to_lowercase().contains(&q)
+                                        q.is_empty()
+                                            || c.name.to_lowercase().contains(&q)
+                                            || c.platform.as_deref().is_some_and(|p| {
+                                                p.to_lowercase().contains(&q)
+                                                    || super::picker::integration_label(p)
+                                                        .to_lowercase()
+                                                        .contains(&q)
+                                            })
                                     }) {
                                         if last != Some(c.group) {
                                             last = Some(c.group);
@@ -222,22 +272,24 @@ impl super::Editor {
                                             &t,
                                         )
                                         .clicked()
+                                            && !selected
                                         {
+                                            // ignore re-clicking the active choice (review N5)
                                             device = Some(c.id.clone());
                                         }
                                     }
                                 });
                             crate::ds::surfaces::Section::separator(ui);
                             ui.label(crate::ds::text::eyebrow(&i18n.t("station-values"), &t));
+                            let names: HashMap<&EntityRef, &str> =
+                                items.iter().map(|i| (&i.id, &*i.name)).collect();
                             egui::ScrollArea::vertical()
                                 .id_salt("station-values")
                                 .max_height(200.0)
                                 .show(ui, |ui| {
                                     for e in &form.entities {
-                                        let name = items
-                                            .iter()
-                                            .find(|i| &i.id == e)
-                                            .map_or(e.id.as_str(), |i| &*i.name);
+                                        let name =
+                                            names.get(e).copied().unwrap_or_else(|| e.id.as_str());
                                         let mut on = form.shown.contains(e);
                                         if Checkbox::new(&mut on, name).show(ui).changed() {
                                             toggle = Some(e.clone());

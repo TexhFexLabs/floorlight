@@ -8,7 +8,7 @@ use floorlight_house::{ObjectId, StationBinding};
 use floorlight_protocol::{AttrValue, EntityRef, EntityState, attr};
 use glam::Vec3;
 
-use super::format::{ValueKind, format_value, numeric};
+use super::format::{ValueKind, format_value, numeric, state_text};
 use super::{Importance, OverlayCtx, OverlayWidget};
 use crate::app::redraw::Class;
 use crate::profiles::{ProfileRegistry, Severity};
@@ -23,19 +23,20 @@ fn name_of<'a>(id: &'a EntityRef, s: &'a EntityState) -> &'a str {
 }
 
 /// One line: `<name>: <value>` with the value formatted for its device class, or the
-/// state text for non-numeric entities (a `weather.*` shows its condition, nothing else).
-pub fn station_line(out: &mut String, id: &EntityRef, s: &EntityState, lang: &str) {
+/// translated state text for non-numeric entities (a `weather.*` shows its condition,
+/// nothing else; review M3).
+pub fn station_line(out: &mut String, id: &EntityRef, s: &EntityState, i18n: &crate::I18n) {
     let kind = ValueKind::of_device_class(match attr(&s.attributes, "device_class") {
         Some(AttrValue::Str(c)) => Some(c),
         _ => None,
     });
     let mut value = String::new();
     if numeric(s).is_some() {
-        format_value(&mut value, s, kind, lang);
+        format_value(&mut value, s, kind, i18n.lang());
     } else if matches!(&*s.state, "" | "unavailable" | "unknown") {
         value.push('–');
     } else {
-        value.push_str(&s.state);
+        value.push_str(&state_text(s, i18n));
     }
     out.clear();
     out.push_str(name_of(id, s));
@@ -44,14 +45,14 @@ pub fn station_line(out: &mut String, id: &EntityRef, s: &EntityState, lang: &st
 }
 
 /// The widget's lines for `b` (tests and the panel).
-pub fn station_lines(replica: &Replica, b: &StationBinding, lang: &str) -> Vec<String> {
+pub fn station_lines(replica: &Replica, b: &StationBinding, i18n: &crate::I18n) -> Vec<String> {
     b.shown
         .iter()
         .map(|e| {
             let id = e.to_ref();
             let mut line = String::new();
             match replica.view(&id) {
-                Some(s) => station_line(&mut line, &id, s, lang),
+                Some(s) => station_line(&mut line, &id, s, i18n),
                 None => {
                     line.push_str(id.id.as_str());
                     line.push_str(": –");
@@ -131,7 +132,7 @@ impl OverlayWidget for StationWidget {
         for id in &self.shown {
             let mut line = String::new();
             match ctx.replica.view(id) {
-                Some(s) => station_line(&mut line, id, s, ctx.i18n.lang()),
+                Some(s) => station_line(&mut line, id, s, ctx.i18n),
                 None => {
                     line.push_str(id.id.as_str());
                     line.push_str(": –");
@@ -285,7 +286,7 @@ pub fn station_body(
         match replica.view(id) {
             Some(s) => {
                 let mut line = String::new();
-                station_line(&mut line, id, s, i18n.lang());
+                station_line(&mut line, id, s, i18n);
                 let v = line.split_once(": ").map_or("–", |(_, v)| v).to_owned();
                 let (n, u) = crate::info_card::split_unit(&v);
                 tiles.push((name_of(id, s).to_owned(), n, u, value_icon(s)));

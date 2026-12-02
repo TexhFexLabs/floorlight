@@ -274,6 +274,7 @@ pub fn context_bar(
                 if !compact {
                     ui.label(text::small(tip.as_ref(), &t));
                 }
+                // 5 mm wall-thickness input: exempt from the 2-decimal display rule (review N9)
                 let fmt = |v: f32| format!("{v:.3} m");
                 Stepper::new(&mut e.wall.thickness, 0.005, 0.05..=1.0, &fmt)
                     .show(ui)
@@ -637,6 +638,7 @@ fn wall_fields(ui: &mut Ui, i18n: &I18n, e: &mut Editor, house: &House, t: &crat
                 .color(t.text),
         );
     });
+    // 5 mm wall-thickness input: exempt from the 2-decimal display rule (review N9)
     let fmt3 = |v: f32| format!("{v:.3} m");
     let fmt2 = |v: f32| format!("{v:.2} m");
     row(ui, "editor-thickness", &mut |ui| {
