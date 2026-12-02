@@ -54,3 +54,15 @@ Today's UI uses stock egui widgets, egui's default fonts and emoji glyphs as ico
 - The web bundle loses egui's emoji fonts and gains Geist. The 5 MiB gzip budget stays (checked by `cargo xtask web-size-check`).
 - `crates/ui/tests/glyphs.rs` changes from "every glyph exists in egui's fonts" to "only typographic characters Geist covers; icons come from `ds::icon`".
 - Every screen is rebuilt, so phase 8 touches most of `crates/ui`. It runs on one branch with stop-and-ask previews (plan: [phase 8](../plan/phase-8-ui-redesign.md)).
+
+## Addendum 1 (2026-12-02): legacy windows exempt from the ds-only rule
+- Decided by: Owner (answer Q3 in PR #56: record M7 as an exemption); Claude (the list)
+- The phase 8 review (`docs/reviews/phase-8.md`, M7) found raw egui widgets in screens the redesign did not rewrite. They are **legacy and exempt** from "UI code uses only `ds/` components and tokens" until each is rewritten; a rewrite moves it to `ds::widgets` / `ds::icon` in the same change:
+  - the tap-confirm dialog (`egui::Button`, `app/shell.rs`)
+  - the trigger bar (`egui::Button`, `trigger_bar` in `app/shell.rs`)
+  - the house picker's `Button::selectable` (`app/shell.rs`)
+  - the settings window inside the editor (`panels/settings.rs`, the legacy window path)
+  - the dashboard setup (`dashboard/setup.rs`: `ComboBox`, `DragValue`, `small_button("×")` as a remove icon)
+  - the editor's objects list (`lists.rs`, with "•"/"·" markers)
+  - the fan speed chips (`devices/fan.rs`, `selectable_label`)
+- The exemption covers only these places. New UI code, and any new widget added to them, follows the rule.

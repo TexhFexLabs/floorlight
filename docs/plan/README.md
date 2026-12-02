@@ -338,6 +338,6 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.F.4 | Review M2 + M3: unsaved device and hub settings edits survive Settings→Settings navigation and incoming hub settings; flow tests | S |  |
 | ☑ | P8.F.5 | Review M5: dhat zero-alloc test covers `blur_backdrop` and UI-only (scene-cache) frames | S |  |
 | ☑ | P8.F.6 | Review M6: a viewer's command surfaces (quick chips, media pill, info-card actions) are inactive without greying the scene or blocking panels; flow test | S |  |
-| ☐ | P8.F.7 | Review M7: ADR 0040 addendum listing the legacy windows exempt from the ds-only rule | S |  |
+| ☑ | P8.F.7 | Review M7: ADR 0040 addendum listing the legacy windows exempt from the ds-only rule | S |  |
 | ☑ | P8.F.8 | arm64 `.deb` `Depends: libc6 (>= 2.31)` (owner Q4) | S |  |
 | ☐ | P8.F.9 | New RC `v1.0.0-rc.N`, update `floorlight-ha`, re-check on the owner's HA (as P8.R.4), update PR #56; then wait for the owner's go | S |  |

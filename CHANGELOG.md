@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- ADR 0040 addendum 1 lists the legacy windows that still use raw egui widgets and are exempt
+  until rewritten (P8.F.7, review M7).
 - The zero-allocation test covers the backdrop blur under the glass and UI-only frames from the
   scene cache (P8.F.5, review M5).
 - Viewer role: the quick access chips, the media pill, the trigger bar and the panel controls are
