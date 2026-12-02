@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Import: a floorlight house file (`.ron`) imports from the app's file dialog too (the
+  first-run card promised it, only Sweet Home 3D worked; found at P8.R.4).
 - First run on a hub with Home Assistant but no house (the add-on's clean install, P8.R.4):
   admins get "Set up your house" with **Draw the house** (opens the editor) and **Import a
   house**; before, the connected panel showed an empty grid.

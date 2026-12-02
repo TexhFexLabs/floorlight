@@ -159,7 +159,10 @@ impl Host for NativeHost {
         #[cfg(feature = "file-dialog")]
         if import_route(self.opts.kiosk, true) == ImportRoute::NativeDialog {
             if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Sweet Home 3D", &["sh3", "SH3"])
+                .add_filter(
+                    "Sweet Home 3D, floorlight house",
+                    &["sh3", "SH3", "ron", "RON"],
+                )
                 .pick_file()
             {
                 self.import(&path);
@@ -170,7 +173,10 @@ impl Host for NativeHost {
             .iter()
             .map(std::path::PathBuf::from)
             .collect();
-        self.file_browser = Some(crate::file_browser::FileBrowser::new(roots, &["sh3"]));
+        self.file_browser = Some(crate::file_browser::FileBrowser::new(
+            roots,
+            &["sh3", "ron"],
+        ));
     }
 
     fn take_import(&mut self) -> Option<Result<Import, String>> {
