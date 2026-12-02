@@ -1425,7 +1425,13 @@ impl Renderer {
             .backdrop_blur
             .then(|| crate::blur::BlurChain::new(gpu, color_format, render_sz, &scene.view));
         let backdrop_rev = u64::from(blur.is_some());
-        let mut renderer = Self {
+        let ssao_on = quality.ssao && msaa > 1 && gpu.info.backend != wgpu::Backend::Gl;
+        let targets = make_targets(gpu, color_format, msaa, render_sz, ssao_on);
+        let ssao = ssao_on
+            .then(|| crate::ssao::SsaoPass::new(gpu, color_format, &targets.depth.1, render_sz));
+        let mut lamps = crate::lamps::LampLights::new();
+        lamps.set_max(quality.lamp_lights as usize);
+        Self {
             color_format,
             msaa,
             palette,
@@ -1454,7 +1460,7 @@ impl Renderer {
             glow,
             grid,
             shadow,
-            lamps: crate::lamps::LampLights::new(),
+            lamps,
             lamps_buf,
             layout,
             quality,
@@ -1467,17 +1473,12 @@ impl Renderer {
             last_blur: None,
             blur_scratch: Default::default(),
             backdrop_scale: 1.0,
-            ssao: None,
+            ssao,
             backdrop_rev,
-            targets: make_targets(gpu, color_format, msaa, render_sz, false),
+            targets,
             scene_renders: 0,
             draw_calls: 0,
-        };
-        // High's contact shadows (L3) need the readable depth and the AO targets
-        if renderer.quality.ssao {
-            renderer.remake_targets(gpu);
         }
-        renderer
     }
 
     /// The window size.

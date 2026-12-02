@@ -77,8 +77,8 @@ fn lamp_light(n: vec3<f32>, world: vec3<f32>, room: u32) -> vec3<f32> {
         return sum;
     }
     let e = lamps.rooms[room / 4u][room % 4u];
-    let first = e & 0xffu;
-    let last = first + ((e >> 8u) & 0xffu);
+    let first = min(e & 0xffu, 32u);
+    let last = min(first + ((e >> 8u) & 0xffu), 32u);
     let nn = normalize(n);
     for (var i = first; i < last; i++) {
         let l = lamps.lights[i];
@@ -200,7 +200,11 @@ fn slot_pos(p: vec3<f32>, st: vec4<f32>) -> vec3<f32> {
 // Face lighting at `world` (the uncut, unexploded position; L1, ADR 0052): a hemisphere
 // light (sky above, ground below) plus the sun's Lambert term, shadowed by day. Without a
 // sun the fixed key light takes the sun's place, unshadowed; at night the sun term is zero
-// and the hemisphere is a calm moonlight. `lamps` adds the room's lamp light (L2).
+// and the hemisphere is a calm moonlight. `lamps` adds the room's lamp light (L2); it
+// lights at least a mid-dark grey, so a lamp still shows on the near-black floors of the
+// dark themes.
+const LAMP_MIN_ALBEDO: f32 = 0.22;
+
 fn shade(color: vec3<f32>, n: vec3<f32>, world: vec3<f32>, lamps: vec3<f32>) -> vec3<f32> {
     let nn = normalize(n);
     let hemi = mix(light.ground.rgb, light.sky.rgb, nn.z * 0.5 + 0.5);
@@ -209,7 +213,8 @@ fn shade(color: vec3<f32>, n: vec3<f32>, world: vec3<f32>, lamps: vec3<f32>) -> 
     if (light.params.x > 0.5 && light.params.y > 0.5 && lambert > 0.0) {
         vis = sun_visibility(world);
     }
-    return color * (hemi + light.sun.rgb * (lambert * vis) + lamps);
+    let lamp_albedo = max(color, vec3<f32>(LAMP_MIN_ALBEDO));
+    return color * (hemi + light.sun.rgb * (lambert * vis)) + lamp_albedo * lamps;
 }
 
 // Greys the colour out by `colors.params.x` (disconnected, P2.1.6).

@@ -125,7 +125,7 @@ fn profile(kind: LampKind) -> (LampShape, f32, f32, f32, f32) {
 }
 
 /// A spill's share of its lamp's strength at the doorway.
-pub const SPILL_SHARE: f32 = 0.3;
+pub const SPILL_SHARE: f32 = 0.15;
 /// How far a spill reaches into the neighbour room.
 pub const SPILL_RANGE_M: f32 = 2.2;
 /// How far from the wall's centre line the rooms on each side of a door are probed.
@@ -214,7 +214,8 @@ pub fn lamp_sources(house: &House, objects: &SceneObjects, out: &mut Vec<LampSou
             let gate = objects
                 .leaves
                 .iter()
-                .find(|l| l.id == p.id)
+                // match hinge position too: opening ids are unique per floor, not house-wide (review M1)
+                .find(|l| l.id == p.id && (l.pivot.hinge_pos - p.hinge_pos).length_squared() < 1e-4)
                 .and_then(|l| l.slots.first())
                 .and_then(|&(slot, _)| {
                     objects.instances.get(slot as usize).map(|i| LeafGate {
@@ -231,8 +232,20 @@ pub fn lamp_sources(house: &House, objects: &SceneObjects, out: &mut Vec<LampSou
                 } else {
                     continue;
                 };
-                // what reaches the doorway, by distance (inverse square, softened)
-                let d2 = s.pos.distance_squared(centre).max(1.0);
+                // what reaches the doorway, by distance (inverse square, softened);
+                // for a line light (strip) measure from its closest point (review M2)
+                let src_pos = if s.shape == LampShape::Line {
+                    let ab = s.end - s.pos;
+                    let len2 = ab.length_squared();
+                    if len2 > 1e-6 {
+                        s.pos + ab * ((centre - s.pos).dot(ab) / len2).clamp(0.0, 1.0)
+                    } else {
+                        s.pos
+                    }
+                } else {
+                    s.pos
+                };
+                let d2 = src_pos.distance_squared(centre).max(1.0);
                 if d2 > s.range * s.range {
                     continue;
                 }
@@ -664,5 +677,46 @@ mod tests {
         // an unrelated slot
         l.stage(9999, &same);
         assert!(!l.is_dirty());
+    }
+
+    /// Review M1: opening ids are unique per floor, not house-wide; on a two-floor house
+    /// with the same door id on both floors, each floor's spill gates on its own leaf.
+    #[test]
+    fn multi_floor_doors_with_same_id_gate_on_their_own_floor_leaf() {
+        let mut house = from_ron_str(TWO_ROOMS).unwrap();
+        house.floors[0].walls[6].openings[0].contact =
+            Some(floorlight_house::Entity("binary_sensor.door_eg".into()));
+        let mut upper = house.floors[0].clone();
+        upper.id = "og".into();
+        upper.name = "Upper".into();
+        upper.elevation = 3.0;
+        upper.walls[6].openings[0].contact =
+            Some(floorlight_house::Entity("binary_sensor.door_og".into()));
+        upper.objects[0].id = "ceiling_og".into();
+        house.floors.push(upper);
+        let (_, s) = sources_of(&house);
+        let gates: Vec<u32> = s
+            .iter()
+            .filter(|x| x.spill)
+            .map(|x| x.gate.expect("gated").slot)
+            .collect();
+        assert_eq!(gates.len(), 2);
+        assert_ne!(gates[0], gates[1], "each floor gates on its own leaf");
+    }
+
+    /// Review M2: a line light (LED strip) spills from its closest segment point to the
+    /// doorway, even when `pos` (its far endpoint) is beyond `range`.
+    #[test]
+    fn strip_spill_uses_closest_point_to_doorway() {
+        let mut house = from_ron_str(TWO_ROOMS).unwrap();
+        // strip starts at x = 0.2 (far from doorway at x = 4.0) and runs to x = 3.5 (0.5 m from door)
+        let mut o = lamp(LampKind::LedStrip, (0.2, 2.5, 2.0));
+        o.points = vec![(0.2, 2.5), (3.5, 2.5)];
+        house.floors[0].objects = vec![o];
+        let (_, s) = sources_of(&house);
+        assert!(
+            s.iter().any(|x| x.spill),
+            "strip reaching near the door spills even though its start is > range away"
+        );
     }
 }
