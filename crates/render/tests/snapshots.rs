@@ -978,6 +978,54 @@ fn ultra_demo() {
     check("ultra_demo", &gpu, &ultra);
 }
 
+/// L3 (ADR 0052): contact shadows at High: the half-resolution SSAO darkens the wall feet
+/// and the floor under the furniture against High without it; Medium has none.
+#[test]
+fn contact_shadows_at_high() {
+    let mut house = from_ron_str(include_str!("../../app/assets/demo.house.ron")).unwrap();
+    house.floors.truncate(1);
+    let geo = build_geometry(&house).unwrap();
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    r.set_house(&gpu, &geo, &object_instances(&house, &palette));
+    let roof = r.slot_layout().roof_slot(0);
+    r.set_slot_states(
+        &gpu,
+        &[(
+            roof,
+            floorlight_render::slots::SlotState {
+                visible: 0.0,
+                ..floorlight_render::slots::SlotState::NORMAL
+            },
+        )],
+    );
+    let (min, max) = bounds(&geo);
+    let camera = iso_camera(min, max, SIZE);
+    r.set_quality(&gpu, QualitySettings::of(Quality::Medium));
+    assert_eq!(r.ssao_runs(), None, "no contact shadows at Medium");
+    let mut no_ao = QualitySettings::of(Quality::High);
+    no_ao.ssao = false;
+    r.set_quality(&gpu, no_ao);
+    let without = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    r.set_quality(&gpu, QualitySettings::of(Quality::High));
+    let high = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    assert_eq!(r.ssao_runs(), Some(1));
+    assert_eq!(r.render_size(), SIZE, "no supersampling at High");
+    let darker = without
+        .pixels()
+        .zip(high.pixels())
+        .filter(|(a, b)| {
+            let sum = |p: &image::Rgba<u8>| p.0[..3].iter().map(|&c| u32::from(c)).sum::<u32>();
+            sum(b) + 6 < sum(a)
+        })
+        .count();
+    let brighter = brighter(&without, &high);
+    assert!(darker > 2000, "AO darkens the contacts: {darker} px");
+    assert_eq!(brighter, 0, "AO never brightens");
+    check("contact_shadows_high", &gpu, &high);
+}
+
 /// P8.10.2, P8.10.4: the catalogue objects of each group in a row, drawn through the mesh
 /// atlas (no walls, so nothing hides them).
 #[test]

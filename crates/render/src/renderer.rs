@@ -220,7 +220,7 @@ pub struct Renderer {
     scene: SceneTarget,
     /// Optional dual-Kawase backdrop blur chain (High quality only, P8.2.2).
     blur: Option<crate::blur::BlurChain>,
-    /// Ultra's ambient occlusion (ADR 0045).
+    /// Contact shadows: ambient occlusion at High and Ultra (ADR 0045, 0052).
     ssao: Option<crate::ssao::SsaoPass>,
     blur_runs: u64,
     /// The scene render and the regions the backdrop was last blurred for.
@@ -1425,7 +1425,7 @@ impl Renderer {
             .backdrop_blur
             .then(|| crate::blur::BlurChain::new(gpu, color_format, render_sz, &scene.view));
         let backdrop_rev = u64::from(blur.is_some());
-        Self {
+        let mut renderer = Self {
             color_format,
             msaa,
             palette,
@@ -1472,7 +1472,12 @@ impl Renderer {
             targets: make_targets(gpu, color_format, msaa, render_sz, false),
             scene_renders: 0,
             draw_calls: 0,
+        };
+        // High's contact shadows (L3) need the readable depth and the AO targets
+        if renderer.quality.ssao {
+            renderer.remake_targets(gpu);
         }
+        renderer
     }
 
     /// The window size.
@@ -1530,8 +1535,9 @@ impl Renderer {
 
     fn remake_targets(&mut self, gpu: &GpuContext) {
         let size = self.render_size();
-        // SSAO needs a multisampled depth it can read (Ultra; MSAA 1 has no SSAO)
-        let ssao = self.quality.ssao && self.msaa > 1;
+        // SSAO needs a multisampled depth it can read (High and Ultra; MSAA 1 has no
+        // SSAO); WebGL2 cannot sample a multisampled depth texture
+        let ssao = self.quality.ssao && self.msaa > 1 && gpu.info.backend != wgpu::Backend::Gl;
         self.targets = make_targets(gpu, self.color_format, self.msaa, size, ssao);
         if ssao {
             match &mut self.ssao {
@@ -1995,7 +2001,7 @@ impl Renderer {
                 glam::Mat4::from_cols_array_2d(&cam.view_proj),
                 glam::Vec4::from(cam.eye).truncate(),
             );
-            calls += 3;
+            // three full-screen passes, counted by `ssao_runs`, not as scene draws
         }
         self.draw_calls = calls;
         self.scene_renders += 1;
@@ -2068,7 +2074,7 @@ impl Renderer {
         pass.draw(0..3, 0..1);
     }
 
-    /// How often Ultra's SSAO ran; `None` while it is off (ADR 0045).
+    /// How often the SSAO (contact shadows) ran; `None` while it is off (ADR 0045, 0052).
     pub fn ssao_runs(&self) -> Option<u64> {
         self.ssao.as_ref().map(|s| s.runs())
     }
@@ -2196,6 +2202,8 @@ impl Renderer {
         }
     }
 
+    /// The scene's geometry draws in the last frame (grid, walls, parts, edges, glow); the
+    /// full-screen SSAO passes are not counted (see [`Self::ssao_runs`]).
     pub fn draw_calls_last_frame(&self) -> u32 {
         self.draw_calls
     }
