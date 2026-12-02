@@ -99,13 +99,43 @@ fn suggests_by_object_kind() {
     let tv = Target::Object(ObjectKind::Preset("tv".into()));
     assert!(suggests(&tv, "media_player", None));
     assert!(!suggests(&tv, "light", None));
-    let climate = Target::Climate;
+    let climate = Target::Object(ObjectKind::Sensor(SensorKind::Climate));
     assert!(suggests(&climate, "sensor", Some("temperature")));
     assert!(suggests(&climate, "sensor", Some("humidity")));
     assert!(!suggests(&climate, "sensor", Some("power")));
     let presence = Target::Occupancy;
     assert!(suggests(&presence, "binary_sensor", Some("motion")));
     assert!(!suggests(&Target::Object(ObjectKind::Box), "switch", None));
+}
+
+/// Review I1: a room's climate slot suggests only its own sensor type (by device class,
+/// or by unit when the sensor has no class); a generic value slot takes every climate
+/// class.
+#[test]
+fn climate_slots_suggest_only_their_sensor_type() {
+    use floorlight_house::edit::ClimateSlot;
+    use floorlight_ui::editor::picker::{class_hint, suggests};
+    let t = Target::Climate(ClimateSlot::Temperature);
+    assert!(suggests(&t, "sensor", Some("temperature")));
+    assert!(!suggests(&t, "sensor", Some("humidity")), "no hygrometer");
+    assert!(!suggests(&t, "sensor", Some("carbon_dioxide")));
+    let h = Target::Climate(ClimateSlot::Humidity);
+    assert!(suggests(&h, "sensor", Some("humidity")));
+    assert!(!suggests(&h, "sensor", Some("temperature")));
+    let c = Target::Climate(ClimateSlot::Co2);
+    assert!(suggests(&c, "sensor", Some("carbon_dioxide")));
+    assert!(!suggests(&c, "sensor", Some("humidity")));
+    let v = Target::Climate(ClimateSlot::Value(0));
+    for class in ["temperature", "humidity", "carbon_dioxide"] {
+        assert!(suggests(&v, "sensor", Some(class)), "{class}");
+    }
+    assert!(!suggests(&v, "sensor", Some("power")));
+    // a sensor without a device class is read by its unit
+    assert_eq!(class_hint(None, Some("°C")), Some("temperature"));
+    assert_eq!(class_hint(None, Some("ppm")), Some("carbon_dioxide"));
+    assert_eq!(class_hint(None, Some("%")), Some("humidity"));
+    assert_eq!(class_hint(Some("battery"), Some("%")), Some("battery"));
+    assert_eq!(class_hint(None, Some("W")), None);
 }
 
 /// F4: the suggested entities come first, then every other accepted one; a search keeps

@@ -28,8 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Entity picker: 720 px wide (capped to the screen), the name on its own line with the id,
   device and integration under it, at least eight rows high; a **Suggested** section lists
   what fits the object first (door and window contacts by device class for doors and
-  windows, lights and switches for lamps, media players for TVs and speakers, …), then all
-  others, also while searching. Lamps accept switches (a lamp on a smart plug).
+  windows, lights and switches for lamps, media players for TVs and speakers, the room
+  climate slot's own sensor type by device class or unit, …), then all others, also while
+  searching. Lamps accept switches (a lamp on a smart plug).
 - Stations: **Bind station** picks a whole station in one click and shows all of its values
   (diagnostics left out, weather order: temperature, humidity, pressure, wind). HydroNode
   stations are listed first (found by their integration or their incident sensor; nothing

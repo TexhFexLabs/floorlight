@@ -12,8 +12,9 @@ pub const MAX_RESULTS: usize = 50;
 pub enum Target {
     Object(ObjectKind),
     OpeningContact,
-    /// A room's climate sensor (P4.1.3): numeric sensors only.
-    Climate,
+    /// A room's climate sensor (P4.1.3): numeric sensors only; the slot decides which
+    /// sensor type is suggested (review I1).
+    Climate(floorlight_house::edit::ClimateSlot),
     /// A media player object's remote (P4.2.3).
     Remote,
     /// A room's occupancy sensor (P7.3.2): binary sensors only.
@@ -35,7 +36,7 @@ pub fn accepts(target: &Target) -> Box<dyn Fn(&str) -> bool> {
         Target::Object(ObjectKind::Sensor(SensorKind::Contact)) | Target::OpeningContact => {
             Box::new(|d| d == "binary_sensor")
         }
-        Target::Climate => Box::new(|d| d == "sensor"),
+        Target::Climate(_) => Box::new(|d| d == "sensor"),
         Target::Remote => Box::new(|d| d == "remote"),
         Target::Occupancy => Box::new(|d| d == "binary_sensor"),
         Target::Object(ObjectKind::Sensor(_)) => {
@@ -53,23 +54,42 @@ const PRESENCE_CLASSES: [&str; 3] = ["motion", "occupancy", "presence"];
 /// Device classes of a room climate sensor.
 const CLIMATE_CLASSES: [&str; 3] = ["temperature", "humidity", "carbon_dioxide"];
 
-/// Whether an entity of `domain` with `device_class` (from its state attributes) fits
-/// `target` best, so the picker lists it under "Suggested" first (F4).
+/// The class an entity counts as for the suggestions: its `device_class`, else what its
+/// unit says (`°C` → temperature, `%` → humidity, `ppm` → CO₂; review I1).
+pub fn class_hint<'a>(device_class: Option<&'a str>, unit: Option<&str>) -> Option<&'a str> {
+    device_class.or(match unit? {
+        "°C" | "°F" | "K" => Some("temperature"),
+        "%" => Some("humidity"),
+        "ppm" => Some("carbon_dioxide"),
+        _ => None,
+    })
+}
+
+/// Whether an entity of `domain` with `device_class` (from its state attributes, see
+/// [`class_hint`]) fits `target` best, so the picker lists it under "Suggested" first (F4).
 pub fn suggests(target: &Target, domain: &str, device_class: Option<&str>) -> bool {
+    use floorlight_house::edit::ClimateSlot;
     let class_in = |set: &[&str]| device_class.is_some_and(|c| set.contains(&c));
     match target {
+        Target::Climate(ClimateSlot::Temperature) => {
+            domain == "sensor" && class_in(&["temperature"])
+        }
+        Target::Climate(ClimateSlot::Humidity) => domain == "sensor" && class_in(&["humidity"]),
+        Target::Climate(ClimateSlot::Co2) => domain == "sensor" && class_in(&["carbon_dioxide"]),
         Target::OpeningContact | Target::Object(ObjectKind::Sensor(SensorKind::Contact)) => {
             domain == "binary_sensor" && class_in(&OPENING_CLASSES)
         }
         Target::Object(ObjectKind::Lamp(_)) => domain == "light" || domain == "switch",
-        Target::Climate | Target::Object(ObjectKind::Sensor(SensorKind::Climate)) => {
+        Target::Climate(ClimateSlot::Value(_))
+        | Target::Object(ObjectKind::Sensor(SensorKind::Climate)) => {
             domain == "sensor" && class_in(&CLIMATE_CLASSES)
         }
         Target::Occupancy | Target::Object(ObjectKind::Sensor(SensorKind::Presence)) => {
             domain == "binary_sensor" && class_in(&PRESENCE_CLASSES)
         }
         Target::Object(ObjectKind::Sensor(SensorKind::Station)) => domain == "weather",
-        Target::Object(ObjectKind::Sensor(SensorKind::Generic)) => domain == "sensor",
+        // every sensor would fit: no split (review N4)
+        Target::Object(ObjectKind::Sensor(SensorKind::Generic)) => false,
         Target::Remote => domain == "remote",
         Target::Object(ObjectKind::Preset(id)) => match &**id {
             "tv" | "tv_lowboard" | "soundbar" | "subwoofer" => domain == "media_player",
@@ -283,7 +303,7 @@ impl super::Editor {
                         let target = &p.target;
                         let suggest = |e: &EntityInfo| {
                             let class = replica.and_then(|r| device_class(r, &e.id));
-                            suggests(target, e.id.domain(), class.as_deref())
+                            suggests(target, e.id.domain(), class)
                         };
                         let sections =
                             EntityPicker::sections(items, &p.query, &*accepted, &suggest);
@@ -380,12 +400,14 @@ fn list_heights(s: &Sections, ctx: &egui::Context, t: &crate::ds::Tokens) -> (f3
 }
 
 /// An entity's `device_class` from its state attributes in the replica.
-fn device_class(replica: &floorlight_core::Replica, id: &EntityRef) -> Option<String> {
+pub fn device_class<'r>(replica: &'r floorlight_core::Replica, id: &EntityRef) -> Option<&'r str> {
     use floorlight_protocol::{AttrValue, attr};
-    match attr(&replica.view(id)?.attributes, "device_class") {
-        Some(AttrValue::Str(c)) => Some(c.to_string()),
+    let s = replica.view(id)?;
+    let text = |k| match attr(&s.attributes, k) {
+        Some(AttrValue::Str(c)) => Some(&**c),
         _ => None,
-    }
+    };
+    class_hint(text("device_class"), text("unit_of_measurement"))
 }
 
 /// The icon of an entity's domain in the picker.
