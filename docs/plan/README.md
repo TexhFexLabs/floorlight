@@ -47,6 +47,8 @@
 
 **Owner decisions 2026-12-02 (afternoon):** rc.9 tested by the owner on the Arc: everything works. Before the release: docs and README in three blocks with the HA add-on as the direct, recommended way (then hub, then hub with display), with a diagram and how to connect phone/browser and the macOS app; three AI skills in the repo (user help, floor plan from a picture → house file or REST upload with a token, developer); then the owner's go to **merge, release 1.0.0 and publish** (WP8.H).
 
+**Owner decision 2026-12-02 (afternoon, after rc.9):** "everything works" — merge, release 1.0.0 and publish (repository public) delegated to the session; the git history of the phase 8 branch was cleaned of the owner's home details first (owner's choice), `main` untouched. P8.R.4 confirmed.
+
 **Approved step-level plans:** phase 1 (2026-11-28), phase 2 (2026-11-28), phase 3 (2026-11-29, Q1: option A), phase 4 (2026-11-29, Q1: A, Q2: A), phase 5 (2026-11-29, Q1–Q3: A), phase 6 incl. WP5.F (2026-11-29, approved in advance by the owner; decisions D1–D12 taken by Claude on the owner's delegation), phase 7 (2026-11-30, approved in advance by the owner; decisions D1–D17 in `details/phase-7-extras-steps.md`), phase 8 (2026-11-30, owner in the chat; decisions U1–U20 in `docs/design/README.md`, D1–D24 in `details/phase-8-ui-redesign-steps.md`), phase 8 additions WP8.9–WP8.14 + P8.R.3/P8.R.4 (2026-12-01, owner in the chat; U21–U35, D27–D40).
 
 **Owner delegation (2026-11-28):** Claude decides open technical questions (choosing the recommended option and recording it in an ADR addendum or a superseding ADR) and merges PRs itself when CI is green and the stack is clean. The owner still runs the 👤 checkpoints.
@@ -86,7 +88,6 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P6.5.2 | Block 1 PR | Read the guides in `docs/guide/` as a new user would; screenshots follow after the redesign | 2026-11-30 |
 | P8.9.1 | Phase 8 PR (P8.R.2) | Wall end caps: send the screenshot of the see-through corner you saw (if not yet), then check that corner in your real house with Walls Auto (Mac: `target/release/floorlight --role client --connect 192.168.1.212:7420`); is the cut closed and are the lines clean? Reference: `crates/render/tests/snapshots/corner_low_high.metal.png` | 2026-12-01 |
 | P8.12.2 | Phase 8 PR (P8.R.2) | macOS title bar: start the Mac app (`cargo run --release -p floorlight-app -- --demo`); check the traffic lights sit centred in the header row above the logo, drag the window by the empty header (not by search, bell, HA chip), double-click the empty header (zoom), enter and leave fullscreen with the green button (lights come back in place), resize the window. Screenshot: `/tmp/flshot/p8122-titlebar.png` | 2026-12-01 |
-| P8.R.4 | Phase 8 PR (P8.R.2) | HA add-on panel in the browser (Claude could not log in as you): open **floorlight** in the HA sidebar (Mac browser, iPhone HA app, Nabu Casa); the panel loads the house the session imported ("Minimal", couch spot); as admin you see Settings and the editor; with a non-admin HA user you see controller rights. The add-on (rc.9) stays installed for this; uninstall it after (docs/guide/clean-slate.md) if you like | 2026-12-02 |
 
 ## Owner checkpoints (when you are needed)
 
@@ -232,7 +233,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P6.6.3 | Pairing by QR code | S | 👤 |
 | ☑ | P6.5.1 | V1 budget verification | M | 👤 🧪 |
 | ☑ | P6.5.2 | Documentation | M |  |
-| ⏸ | P6.5.3 | Release 1.0.0 and going public (after the redesign, owner 2026-11-30) | S | 👤 |
+| ☑ | P6.5.3 | Release 1.0.0 and going public (after the redesign, owner 2026-11-30) | S | 👤 |
 
 ### [Phase 7+ – Extras (after V1)](phase-7-extras.md)
 
@@ -333,7 +334,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.14.2 | Performance of the additions (incl. the `ui-anim` fix from preview 5: ZimaBoard ≤ 8.3 ms) | S | 🧪 |
 | ☑ | P8.14.3 | Preview 6: final (self-check since 2026-12-01 evening; screenshots into the PR) | S | 👁 |
 | ☑ | P8.R.1 | Phase 8 review | M |  |
-| ☐ | P8.R.2 | PR, CI green; merge only after the owner's go (the final stop) | S |  |
+| ☑ | P8.R.2 | PR, CI green; merge only after the owner's go (the final stop) | S |  |
 | ☑ | P8.R.3 | Release candidate 1.0.0-rc.1 (draft pre-release + add-on images) | S |  |
 | ☑ | P8.R.4 | Clean install by Claude on the owner's HA: add-on from the button/repository, new house, Mac pairing (no wait; the owner's go comes at the PR; then P6.5.3) | S | 👤 |
 | ☑ | P8.F.1 | `ui-anim` budget per owner Q1: new ADR superseding ADR 0042's line, `budgets.toml` + `xtask budget` (low-power iGPU class: p95 ≤ 16.7 ms), test | S |  |
@@ -356,4 +357,4 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.H.1 | `GET/PUT /api/house` on the hub port (bearer device token; PUT admin-only, validates parse + geometry, ≤ 4 MiB, every app reloads), integration test | S |  |
 | ☑ | P8.H.2 | README and guides in three blocks (HA add-on recommended → hub → hub with display), setup diagram, "Connect your devices" (browser/phone, macOS app, Linux app) | M |  |
 | ☑ | P8.H.3 | AI skills in `skills/`: `floorlight-help`, `floorlight-floorplan` (picture → house file → file or `/api/house`), `floorlight-developer`; `docs/guide/house-api.md` | M |  |
-| ☐ | P8.H.4 | Merge PR #56, P6.5.3 release 1.0.0, publish the release, make the repository public (owner's go, 2026-12-02) | S |  |
+| ☑ | P8.H.4 | Merge PR #56, P6.5.3 release 1.0.0, publish the release, make the repository public (owner's go, 2026-12-02) | S |  |

@@ -3,6 +3,9 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 1.0.0
+- The first public release (the same as rc.9 plus the release notes).
+
 ## 1.0.0-rc.9
 - Stops cleanly when Home Assistant stops or updates the add-on (it was killed after 10 s).
 - This changelog shows in the update dialog.
