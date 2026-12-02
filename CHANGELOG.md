@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   corner or Enter closes it, Esc cancels); the room inspector has an **Outdoors** switch.
 - Themes: the optional colour key `outdoor_floor`; every built-in theme sets one, other
   themes derive it from their `floor`.
+- Room lighting in the 3D view (ADR 0052): faces are lit by sky, ground and the real sun
+  (warmer and weaker when it is low, a calm moonlight at night); every lamp that is on lights
+  its own room in its colour and brightness, shaped by its kind (walls stop it, an open door
+  lets a little through); contact shadows (ambient occlusion) at quality High and Ultra.
 
 ### Changed
 
