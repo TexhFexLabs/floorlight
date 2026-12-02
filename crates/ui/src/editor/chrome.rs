@@ -557,18 +557,26 @@ fn empty_state(ui: &mut Ui, i18n: &I18n, e: &Editor, house: &House, t: &crate::d
     ui.label(text::eyebrow(i18n.t("editor-inspector").as_ref(), t));
     ui.label(text::title(f.name.as_str(), t));
     let walls = f.walls.len().to_string();
-    let rooms = f.rooms.len().to_string();
+    // outdoor areas are counted apart (P9.3, ADR 0051)
+    let outdoor = f.rooms.iter().filter(|r| r.outdoor).count();
+    let rooms = (f.rooms.len() - outdoor).to_string();
+    let areas = outdoor.to_string();
     let objects = f.objects.len().to_string();
     let lw = i18n.t("editor-count-walls");
     let lr = i18n.t("editor-count-rooms");
+    let la = i18n.t("editor-count-outdoor");
     let lo = i18n.t("editor-count-objects");
-    crate::ds::surfaces::KeyValueGrid::new(&[
+    let mut cells = vec![
         (lw.as_ref(), walls.as_str(), true),
         (lr.as_ref(), rooms.as_str(), true),
         (lo.as_ref(), objects.as_str(), true),
-    ])
-    .columns(3)
-    .show(ui);
+    ];
+    if outdoor > 0 {
+        cells.insert(2, (la.as_ref(), areas.as_str(), true));
+    }
+    crate::ds::surfaces::KeyValueGrid::new(&cells)
+        .columns(if outdoor > 0 { 2 } else { 3 })
+        .show(ui);
     ui.add_space(t.space[1]);
     let hint = if e.scope == EditorScope::Full {
         i18n.t("editor-inspector-hint")

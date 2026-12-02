@@ -105,6 +105,7 @@ editor-inspector-hint = Select a wall, a door, a window or an object to edit it.
 editor-inspector-hint-touch = Select an object to move, turn or assign it.
 editor-count-walls = Walls
 editor-count-rooms = Rooms
+editor-count-outdoor = Outdoors
 editor-count-objects = Objects
 editor-wall = Wall
 editor-node = Corner
@@ -532,6 +533,7 @@ list-title = List
 list-unplaced = Unplaced
 list-show-3d = Show in 3D
 list-no-room = No room
+list-outdoors = Outdoors
 list-device-unplaced-pill = Unplaced
 list-objects = Objects
 list-filter = Search …
@@ -818,6 +820,10 @@ chrome-all-floors = All floors
 chrome-rooms-count = { $count ->
     [1] 1 room
    *[other] { $count } rooms
+}
+chrome-outdoor-count = { $count ->
+    [1] 1 outdoor area
+   *[other] { $count } outdoor areas
 }
 chrome-live = Live
 chrome-offline = Offline

@@ -105,6 +105,7 @@ editor-inspector-hint = Wähle eine Wand, eine Tür, ein Fenster oder ein Objekt
 editor-inspector-hint-touch = Wähle ein Objekt, um es zu verschieben, zu drehen oder zuzuordnen.
 editor-count-walls = Wände
 editor-count-rooms = Räume
+editor-count-outdoor = Draußen
 editor-count-objects = Objekte
 editor-wall = Wand
 editor-node = Ecke
@@ -532,6 +533,7 @@ list-title = Liste
 list-unplaced = Nicht platziert
 list-show-3d = In 3D zeigen
 list-no-room = Ohne Raum
+list-outdoors = Draußen
 list-device-unplaced-pill = Nicht platziert
 list-objects = Objekte
 list-filter = Suchen …
@@ -818,6 +820,10 @@ chrome-all-floors = Alle Etagen
 chrome-rooms-count = { $count ->
     [1] 1 Raum
    *[other] { $count } Räume
+}
+chrome-outdoor-count = { $count ->
+    [1] 1 Außenbereich
+   *[other] { $count } Außenbereiche
 }
 chrome-live = Live
 chrome-offline = Offline

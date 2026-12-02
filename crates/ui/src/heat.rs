@@ -416,4 +416,27 @@ mod tests {
         let hi = ramp(1.0);
         assert!(lo.b() > lo.r() && hi.r() > hi.b());
     }
+    /// P9.3 (O2): an outdoor room with a sensor feeds the heatmap like a room.
+    #[test]
+    fn outdoor_rooms_feed_the_heatmap() {
+        use floorlight_house::{Entity, RoomClimate};
+        let mut house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let r = &mut house.floors[0].rooms[0];
+        r.outdoor = true;
+        r.climate = Some(RoomClimate {
+            temperature: Some(Entity("sensor.t".into())),
+            ..Default::default()
+        });
+        let mut policy = RedrawPolicy::new();
+        let mut h = HeatState::default();
+        h.configure(
+            &house,
+            Some(HeatValue::Temperature),
+            &Replica::new(),
+            &mut policy,
+        );
+        assert_eq!(h.sources(), 1);
+    }
 }
