@@ -3,6 +3,9 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 1.0.1
+- Maintenance release: more robust tests, a leaner repository. No change in the add-on's behaviour.
+
 ## 1.0.0
 - The first public release (the same as rc.9 plus the release notes).
 

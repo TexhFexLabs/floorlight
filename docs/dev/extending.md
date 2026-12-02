@@ -2,7 +2,7 @@
 
 floorlight is extended at compile time: implement a trait, register it, rebuild. Built-in features use the same traits, so the built-ins are the best larger examples. Each trait below has a small, compiling example that CI builds with every run (`cargo clippy --all-targets`); run one with `cargo run -p <crate> --example <name>`.
 
-Rules that apply to every extension (see [CLAUDE.md](../../CLAUDE.md)):
+Rules that apply to every extension (see the developer skill [skills/floorlight-developer/](../../skills/floorlight-developer/SKILL.md)):
 - write the failing test first; anything that touches HA uses the mock HA in `floorlight-testkit`;
 - code in `core`, `ha`, `protocol`, `house`, `render`, `ui` and `sources` must build for `wasm32-unknown-unknown`: no tokio, no `std::fs` outside feature gates;
 - no heap allocation per frame in the render path, core and replica; things called every frame (`visual`, `resolve`, `anchor`, `entities`) must not allocate;

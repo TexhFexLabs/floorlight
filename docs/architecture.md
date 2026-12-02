@@ -23,7 +23,7 @@ The sans-io crates (everything marked ✅) never do I/O themselves: no tokio, no
 
 ## Design system
 
-Every screen is built from `crates/ui/src/ds/` (ADR 0040, spec in [design/README.md](design/README.md)); screens never pick their own sizes or colours.
+Every screen is built from `crates/ui/src/ds/` (ADR 0040); screens never pick their own sizes or colours.
 
 | Module | What it holds |
 |---|---|
