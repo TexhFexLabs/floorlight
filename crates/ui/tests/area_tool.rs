@@ -46,7 +46,8 @@ fn click_corners_and_close_on_the_first_point() {
             "{closed:?}"
         );
     }
-    assert!(t.points.is_empty(), "closing resets the tool");
+    // the corners stay until the area is added (review N5)
+    assert_eq!(t.points.len(), 4);
 }
 
 #[test]
@@ -152,8 +153,8 @@ fn draw_close_and_toggle_an_area() {
     assert_eq!(shell.editor().unwrap().area.points.len(), 4);
     shell.key(Key::Enter, false, false, t, &mut host);
     let e = shell.editor_mut_for_test().unwrap();
-    assert!(e.area.points.is_empty());
     let cmd = e.confirm_room("Terrace").expect("the name prompt was open");
+    assert!(e.area.points.is_empty(), "OK clears the corners");
     e.pending.push(cmd);
     shell.ui_pass_for_test(t + 16, &mut host);
     let house = &shell.scene.house;
@@ -211,4 +212,90 @@ fn draw_close_and_toggle_an_area() {
         !shell.scene.house.floors[0].rooms.iter().any(|r| r.id == id),
         "undo: the area is gone"
     );
+}
+
+/// Review M3: with two corners, a click on the first one adds no duplicate corner; with
+/// three, it closes.
+#[test]
+fn a_click_on_an_existing_corner_adds_no_duplicate() {
+    let f = floor();
+    let mut t = AreaTool::default();
+    t.click(&f, Vec2::new(7.0, 0.0), OPTS);
+    t.click(&f, Vec2::new(9.0, 0.0), OPTS);
+    assert_eq!(t.click(&f, Vec2::new(7.03, 0.02), OPTS), None);
+    assert_eq!(t.points.len(), 2, "no duplicate of the first corner");
+    t.click(&f, Vec2::new(9.0, 2.0), OPTS);
+    assert_eq!(t.click(&f, Vec2::new(9.01, 0.02), OPTS), None);
+    assert_eq!(t.points.len(), 3, "no duplicate of the second corner");
+    assert!(t.click(&f, Vec2::new(7.03, 0.02), OPTS).is_some());
+}
+
+/// Review M5: a refused area is explained in the user's language.
+#[test]
+fn a_refused_area_is_translated() {
+    let mut h: House = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+    let mut e = Editor::new(&h, VP);
+    let bow_tie = EditCommand::AddArea {
+        floor: FloorId::from("eg"),
+        points: vec![(7.0, 0.0), (9.0, 2.0), (9.0, 0.0), (7.0, 2.0)],
+        name: "x".into(),
+    };
+    assert!(e.apply(&mut h, bow_tie).is_none());
+    let msg = e.message.clone().expect("a message");
+    for (lang, want) in [("en", "cross"), ("de", "kreuz")] {
+        let text = floorlight_ui::I18n::new(lang).message(&msg);
+        assert!(text.to_lowercase().contains(want), "{lang}: {text}");
+        assert!(!text.contains("area-crosses"), "{lang}: {text}");
+    }
+}
+
+/// Review N5: cancelling the name prompt keeps the corners, so the area can be closed
+/// again; OK clears them.
+#[test]
+fn cancelling_the_name_keeps_the_corners() {
+    let h: House = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+    let mut e = Editor::new(&h, VP);
+    e.set_tool(Tool::Area);
+    for p in [(7.0, 0.0), (9.0, 0.0), (9.0, 2.0)] {
+        let px = e.plan.floor_to_screen(Vec2::from(p), VP);
+        e.area_click(&h, px, VP);
+    }
+    e.close_area(&h);
+    assert!(e.room_prompt.is_some());
+    e.room_prompt = None; // Cancel
+    assert_eq!(e.area.points.len(), 3);
+    e.close_area(&h);
+    assert!(e.confirm_room("Outdoor area 1").is_some());
+    assert!(e.area.points.is_empty());
+}
+
+/// Review M4: the `W` shortcut switches tools like the rail does, so the area's corners
+/// do not survive into the wall tool or come back with the area tool.
+#[test]
+fn w_shortcut_drops_the_area_corners() {
+    let (mut shell, _s, mut host) = editor_shell();
+    shell.ui_pass_for_test(100, &mut host);
+    let r = shell.ui.editor_chrome.tool_rect(Tool::Area).unwrap();
+    tap(&mut shell, &mut host, r.center(), 200);
+    let vp = Vec2::new(1440.0, 900.0);
+    let mut t = 300;
+    for p in [(0.0, 0.0), (5.0, 0.0)] {
+        let px = shell
+            .editor()
+            .unwrap()
+            .plan
+            .floor_to_screen(Vec2::from(p), vp);
+        let at = egui::pos2(px.x, px.y);
+        mouse_drag(&mut shell, &mut host, at, at, t);
+        t += 800;
+    }
+    assert_eq!(shell.editor().unwrap().area.points.len(), 2);
+    shell.key(Key::Char("w"), false, false, t, &mut host);
+    assert_eq!(shell.editor().unwrap().tool, Tool::Wall);
+    assert!(shell.editor().unwrap().area.points.is_empty());
+    shell.ui_pass_for_test(t + 16, &mut host);
+    let r = shell.ui.editor_chrome.tool_rect(Tool::Area).unwrap();
+    tap(&mut shell, &mut host, r.center(), t + 32);
+    assert_eq!(shell.editor().unwrap().tool, Tool::Area);
+    assert!(shell.editor().unwrap().area.points.is_empty());
 }

@@ -2001,11 +2001,12 @@ impl Shell {
                 let Some(e) = &mut self.editor else {
                     return false;
                 };
-                e.tool = if e.tool == Tool::Wall {
+                // through `set_tool`, so a drawing in progress is dropped (review M4)
+                e.set_tool(if e.tool == Tool::Wall {
                     Tool::Select
                 } else {
                     Tool::Wall
-                };
+                });
                 true
             }
             Key::Char(c)

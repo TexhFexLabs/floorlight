@@ -137,7 +137,8 @@ impl AreaTool {
     }
 
     /// Adds the snapped cursor as the next corner. A click on the first corner (within
-    /// the snap radius) with 3 corners or more closes the area and returns its corners.
+    /// the snap radius) with 3 corners or more closes the area and returns its corners; a
+    /// click on any other existing corner adds nothing (review M3).
     pub fn click(
         &mut self,
         floor: &Floor,
@@ -148,15 +149,18 @@ impl AreaTool {
             return self.close();
         }
         let p = snap(floor, cursor, self.prev(), opts).pos;
-        if self.points.last() != Some(&p) {
+        let taken = |q: &Vec2| q.distance(p) <= opts.radius_m.max(1e-4);
+        if !self.points.iter().any(taken) {
             self.points.push(p);
         }
         None
     }
 
-    /// Enter: closes the area with 3 corners or more (and resets); fewer keep drawing.
+    /// Enter: the corners of the closed area (3 or more); fewer keep drawing. The corners
+    /// stay until the area is added (a cancelled name prompt can close it again, review
+    /// N5).
     pub fn close(&mut self) -> Option<Vec<(f32, f32)>> {
-        (self.points.len() >= 3).then(|| self.points.drain(..).map(|p| (p.x, p.y)).collect())
+        (self.points.len() >= 3).then(|| self.points.iter().map(|p| (p.x, p.y)).collect())
     }
 
     /// Esc: drops the corners.

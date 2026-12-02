@@ -570,15 +570,14 @@ fn empty_state(ui: &mut Ui, i18n: &I18n, e: &Editor, house: &House, t: &crate::d
     let lr = i18n.t("editor-count-rooms");
     let la = i18n.t("editor-count-outdoor");
     let lo = i18n.t("editor-count-objects");
-    let mut cells = vec![
+    let cells = [
         (lw.as_ref(), walls.as_str(), true),
         (lr.as_ref(), rooms.as_str(), true),
         (lo.as_ref(), objects.as_str(), true),
+        (la.as_ref(), areas.as_str(), true),
     ];
-    if outdoor > 0 {
-        cells.insert(2, (la.as_ref(), areas.as_str(), true));
-    }
-    crate::ds::surfaces::KeyValueGrid::new(&cells)
+    let shown = if outdoor > 0 { 4 } else { 3 };
+    crate::ds::surfaces::KeyValueGrid::new(&cells[..shown])
         .columns(if outdoor > 0 { 2 } else { 3 })
         .show(ui);
     ui.add_space(t.space[1]);

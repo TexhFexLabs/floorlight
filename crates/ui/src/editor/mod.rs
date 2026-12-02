@@ -682,6 +682,7 @@ impl Editor {
             p.name.trim().to_owned()
         };
         if !p.area.is_empty() {
+            self.area.cancel();
             return Some(EditCommand::AddArea {
                 floor: p.floor,
                 points: p.area,
@@ -709,6 +710,11 @@ impl Editor {
                 self.message = None;
                 self.dirty = true;
                 Some(floors)
+            }
+            // a refusal is shown as its Fluent key (`edit-refused-<code>`, review M5)
+            Err(floorlight_house::edit::EditError::Refused(code)) => {
+                self.message = Some(format!("edit-refused-{code}"));
+                None
             }
             Err(e) => {
                 self.message = Some(e.to_string());
