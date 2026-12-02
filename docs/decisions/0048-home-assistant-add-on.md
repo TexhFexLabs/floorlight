@@ -50,6 +50,7 @@ The check on a real HA OS is still open (it needs the owner's HA or a throwaway 
 ## Addendum 1 (2026-12-02, phase 8 review I3)
 - The image is based on `debian:trixie-slim` (glibc 2.41) instead of `bookworm-slim` (2.36): the amd64 release binary is built on `ubuntu-latest` (glibc 2.39) and might not load on bookworm. It carries the system CA certificates (copied from a stage on the build platform, so no step runs under emulation), because the hub verifies HTTPS (artwork URLs, extra sources) against the system trust store.
 - The release job loads each image before pushing it and, for amd64, checks with `ldd` that the binary loads and that the trust store is present.
+- That check caught 1.0.0-rc.2: `ubuntu-latest` had moved to glibc 2.43. Both Linux targets are now built with `cross` (an old glibc), so the binaries and `.deb`s run on Debian 12/13 and in the image.
 
 ## Addendum 2 (2026-12-02, phase 8 review I4)
 - A panel session keeps the role it got when it connected. When a new HA user list changes the set of admins (including the first list after a start, if an admin opened the panel before it arrived), the hub closes every open panel session; the web client reconnects and gets its current role. A demoted admin therefore loses admin rights within one list refresh (at most 5 minutes), as the cache rule above implies.

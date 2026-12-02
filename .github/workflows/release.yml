@@ -52,8 +52,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # both through cross: its images have an old glibc, so the binaries run on
+          # Debian 12/13 and in the add-on image (ubuntu-latest has glibc 2.43; seen at
+          # 1.0.0-rc.2)
           - target: x86_64-unknown-linux-gnu
-            cargo: cargo
+            cargo: cross
           - target: aarch64-unknown-linux-gnu
             cargo: cross
     steps:
