@@ -37,6 +37,12 @@
 - **From here on nothing waits for the owner:** design and architecture decisions are Claude's (record them as before). Preview 6 (P8.14.3) is a self-check against the design references, with the screenshots going into the final PR instead of a chat stop. The release candidate tags `v1.0.0-rc.N` (P8.R.3) and making the add-on images public are approved. P8.R.4 becomes Claude's own clean install of the add-on on the owner's HA plus pairing the Mac app; the owner's clean-slate wipe of ZimaBoard and Mac is **not** done by a session.
 - **The one stop:** when everything is done (all to-dos, review fixes, docs and READMEs release-ready, tests green, an RC installed and working from the add-on button), open the phase 8 PR (P8.R.2) to `main`, let CI run, fix it until green, and **do not merge**. Send the owner a German summary with screenshots. After the owner's go: merge, P6.5.3 release 1.0.0, and the owner switches the main repo to public.
 
+**Owner decisions 2026-12-02 (answers to the questions in PR #56):** the phase 8 PR stays open and unmerged; first the follow-ups WP8.F below go onto `wp/8-redesign` (push after each to-do, CI runs on PR #56), then a new RC `v1.0.0-rc.N` and a re-check on the owner's HA (as P8.R.4), then the owner's go → merge → P6.5.3.
+- Q1 `ui-anim` budget: **option A** – a new ADR that supersedes the `ui-anim` line of ADR 0042: 8.3 ms stays the goal on GPUs that hold their clock; on low-power Intel iGPUs (the auto-quality class of ADR 0049) UI-only frames are judged by "no dropped frame at 60 Hz" (p95 ≤ 16.7 ms). `budgets.toml` and `xtask budget` follow the ADR, with a test.
+- Q2 protocol version: **bump the wire protocol version from 1 to 2** before 1.0.0 (the owner first wrote "1.0.1"; this is the protocol's own integer, not the app version, which stays 1.0.0 – Claude explained this in the chat). Mismatched app and hub must refuse with a clear message.
+- Q3 review minors (`docs/reviews/phase-8.md`): **fix M1, M2, M3, M5, M6 before 1.0.0**; record M7's legacy windows as an exemption (ADR 0040 addendum).
+- Q4 arm64 `.deb`: **set `Depends` explicitly** (`libc6 (>= 2.31)`).
+
 **Approved step-level plans:** phase 1 (2026-11-28), phase 2 (2026-11-28), phase 3 (2026-11-29, Q1: option A), phase 4 (2026-11-29, Q1: A, Q2: A), phase 5 (2026-11-29, Q1–Q3: A), phase 6 incl. WP5.F (2026-11-29, approved in advance by the owner; decisions D1–D12 taken by Claude on the owner's delegation), phase 7 (2026-11-30, approved in advance by the owner; decisions D1–D17 in `details/phase-7-extras-steps.md`), phase 8 (2026-11-30, owner in the chat; decisions U1–U20 in `docs/design/README.md`, D1–D24 in `details/phase-8-ui-redesign-steps.md`), phase 8 additions WP8.9–WP8.14 + P8.R.3/P8.R.4 (2026-12-01, owner in the chat; U21–U35, D27–D40).
 
 **Owner delegation (2026-11-28):** Claude decides open technical questions (choosing the recommended option and recording it in an ADR addendum or a superseding ADR) and merges PRs itself when CI is green and the stack is clean. The owner still runs the 👤 checkpoints.
@@ -326,3 +332,12 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☐ | P8.R.2 | PR, CI green; merge only after the owner's go (the final stop) | S |  |
 | ☑ | P8.R.3 | Release candidate 1.0.0-rc.1 (draft pre-release + add-on images) | S |  |
 | ☑ | P8.R.4 | Clean install by Claude on the owner's HA: add-on from the button/repository, new house, Mac pairing (no wait; the owner's go comes at the PR; then P6.5.3) | S | 👤 |
+| ☐ | P8.F.1 | `ui-anim` budget per owner Q1: new ADR superseding ADR 0042's line, `budgets.toml` + `xtask budget` (low-power iGPU class: p95 ≤ 16.7 ms), test | S |  |
+| ☐ | P8.F.2 | Wire protocol version 1 → 2 (owner Q2); refusal message on mismatch, test | S |  |
+| ☐ | P8.F.3 | Review M1: quick-access entries keep their source (`hub.toml` `[quick]` stores `source:id`), round-trip test | S |  |
+| ☐ | P8.F.4 | Review M2 + M3: unsaved device and hub settings edits survive Settings→Settings navigation and incoming hub settings; flow tests | S |  |
+| ☐ | P8.F.5 | Review M5: dhat zero-alloc test covers `blur_backdrop` and UI-only (scene-cache) frames | S |  |
+| ☐ | P8.F.6 | Review M6: a viewer's command surfaces (quick chips, media pill, info-card actions) are inactive without greying the scene or blocking panels; flow test | S |  |
+| ☐ | P8.F.7 | Review M7: ADR 0040 addendum listing the legacy windows exempt from the ds-only rule | S |  |
+| ☐ | P8.F.8 | arm64 `.deb` `Depends: libc6 (>= 2.31)` (owner Q4) | S |  |
+| ☐ | P8.F.9 | New RC `v1.0.0-rc.N`, update `floorlight-ha`, re-check on the owner's HA (as P8.R.4), update PR #56; then wait for the owner's go | S |  |

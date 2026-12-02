@@ -562,6 +562,18 @@ Design [§11](../../design/README.md), ADRs 0044–0048, ADR 0031 addendum 21; d
 ### Task 8.R.1 Phase review (P8.R.1)
 - Mode B with this plan, the spec (incl. §11) and ADRs 0040–0048; the report goes to `docs/reviews/phase-8.md`; fixes on the branch.
 
+### WP8.F Follow-ups from the owner's answers in PR #56 (2026-12-02)
+Order: 8.F.8 → 8.F.2 → 8.F.1 → 8.F.3 → 8.F.4 → 8.F.6 → 8.F.5 → 8.F.7 → 8.F.9. Each test-first on `wp/8-redesign`, `.superpowers/check.sh` before every commit, push after each to-do (CI runs on PR #56).
+- **8.F.1** `docs/decisions/0050-ui-anim-budget-on-low-power-igpus.md` (supersedes the `ui-anim` line of ADR 0042; refers to ADR 0049's adapter class and the GPU-clock measurements in `docs/perf/redesign.md`). `budgets.toml`: a separate `ui-anim` limit for the low-power iGPU class (16.7 ms) next to 8.3 ms; `xtask/src/budget.rs` picks it by the report's adapter (the bench report has the adapter name; reuse the ADR 0049 classifier). Test in `budget.rs`: ZimaBoard report 9.4 ms passes, a non-low-power adapter at 9.4 ms fails.
+- **8.F.2** the protocol version constant in `crates/protocol` (search `PROTOCOL_VERSION`/`version` in `Hello`/`Welcome`) 1 → 2; the hub's refusal and the client's message on a mismatch exist already (check, else add); tests for both directions. ADR addendum or CHANGELOG line that phase 8 changed the wire format.
+- **8.F.3** review M1 (`crates/app/src/config.rs` `QuickConfig`, `HubConfig::apply`, `refs`): store `"<source>:<id>"` (plain id = source 0 for old files); test with a source-1 entry.
+- **8.F.4** review M2 (`navigate_to` in `crates/ui/src/app/shell.rs`: Settings→Settings sets only the tab) and M3 (`HubSettingsPanel::sync` keeps a draft that differs from the old base; `is_dirty` covers it); flow tests in `crates/ui/tests/settings_v2.rs`.
+- **8.F.5** review M5: extend `crates/app/tests/alloc_orbit.rs` with glass regions + `blur_backdrop` and a few UI-only frames (`present` without `render`).
+- **8.F.6** review M6: do **not** change `controls_enabled()` (it greys the scene and gates panels); add a role check for the command paths (quick chips, media pill, info-card actions, `send_command` refuses for `Role::Viewer` without an optimistic flip) and show them disabled; flow test with `Role::Viewer`.
+- **8.F.7** ADR 0040 addendum: the windows of review M7 are legacy and exempt until rewritten.
+- **8.F.8** `crates/app/Cargo.toml` `[package.metadata.deb]`: for the arm64 build set `depends` explicitly (`libc6 (>= 2.31)`), e.g. a cargo-deb variant used by `release.yml` for aarch64, or `--deb-depends`-style override in the job; check the control file of the built `.deb`.
+- **8.F.9** bump `1.0.0-rc.N` (Cargo.toml + `deploy/addon/repo/floorlight/config.yaml`), tag, release run green, copy the version to `TexhFexLabs/floorlight-ha`, update the add-on on the owner's HA (`docs/dev/ha-test-access.md`; logs via `curl -H "Authorization: Bearer $HA_TOKEN" http://<HA>:8123/api/hassio/addons/4ddba393_floorlight/logs`), re-run the Mac pairing check (`/tmp/rc4`-style own XDG dirs) and the couch spot, update PR #56's body (questions answered, new RC), comment on the PR, stop for the owner's go.
+
 ### Task 8.R.2 PR, CI, merge (P8.R.2)
 - `gh pr create --base main --head wp/8-redesign` (template checklist, to-do IDs, screenshots, the 👤 checkpoint list). Fix red CI; merge when green.
 - Before the PR: regenerate the **lavapipe** render snapshots (`cargo xtask docker-test` with `UPDATE_SNAPSHOTS=1`); the Metal ones were regenerated during the previews.
