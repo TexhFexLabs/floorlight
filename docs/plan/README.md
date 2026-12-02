@@ -76,6 +76,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | P6.5.2 | Block 1 PR | Read the guides in `docs/guide/` as a new user would; screenshots follow after the redesign | 2026-11-30 |
 | P8.9.1 | Phase 8 PR (P8.R.2) | Wall end caps: send the screenshot of the see-through corner you saw (if not yet), then check that corner in your real house with Walls Auto (Mac: `target/release/floorlight --role client --connect 192.168.1.212:7420`); is the cut closed and are the lines clean? Reference: `crates/render/tests/snapshots/corner_low_high.metal.png` | 2026-12-01 |
 | P8.12.2 | Phase 8 PR (P8.R.2) | macOS title bar: start the Mac app (`cargo run --release -p floorlight-app -- --demo`); check the traffic lights sit centred in the header row above the logo, drag the window by the empty header (not by search, bell, HA chip), double-click the empty header (zoom), enter and leave fullscreen with the green button (lights come back in place), resize the window. Screenshot: `/tmp/flshot/p8122-titlebar.png` | 2026-12-01 |
+| P8.R.4 | Phase 8 PR (P8.R.2) | HA add-on panel in the browser (Claude could not log in as you): open **floorlight** in the HA sidebar (Mac browser, iPhone HA app, Nabu Casa); the panel loads the house the session imported ("Minimal", couch spot); as admin you see Settings and the editor; with a non-admin HA user you see controller rights. The add-on (rc.5) stays installed for this; uninstall it after (docs/guide/clean-slate.md) if you like | 2026-12-02 |
 
 ## Owner checkpoints (when you are needed)
 
@@ -324,4 +325,4 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.R.1 | Phase 8 review | M |  |
 | ☐ | P8.R.2 | PR, CI green; merge only after the owner's go (the final stop) | S |  |
 | ☑ | P8.R.3 | Release candidate 1.0.0-rc.1 (draft pre-release + add-on images) | S |  |
-| ☐ | P8.R.4 | Clean install by Claude on the owner's HA: add-on from the button/repository, new house, Mac pairing (no wait; the owner's go comes at the PR; then P6.5.3) | S | 👤 |
+| ☑ | P8.R.4 | Clean install by Claude on the owner's HA: add-on from the button/repository, new house, Mac pairing (no wait; the owner's go comes at the PR; then P6.5.3) | S | 👤 |
