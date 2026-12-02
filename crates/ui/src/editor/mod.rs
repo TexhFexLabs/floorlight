@@ -70,6 +70,8 @@ pub struct Editor {
     pub message: Option<String>,
     pub tool: tools::Tool,
     pub wall: tools::WallTool,
+    /// The outdoor area being drawn (P9.4).
+    pub area: tools::AreaTool,
     /// The pointer position (logical px) for previews.
     pub hover: Option<Vec2>,
     /// `false` while Alt is held.
@@ -126,8 +128,10 @@ pub struct RoomPrompt {
     pub boundary: Vec<floorlight_house::NodeId>,
     /// What the user typed; empty = the default name.
     pub name: String,
-    /// `k` of the default name "Room k".
+    /// `k` of the default name "Room k" (or "Outdoor area k").
     pub number: usize,
+    /// The corners of a new outdoor area (P9.4); empty for a detected room.
+    pub area: Vec<(f32, f32)>,
 }
 
 /// The x/y bounds of a floor's nodes and objects.
@@ -157,6 +161,7 @@ impl Editor {
             message: None,
             tool: tools::Tool::Select,
             wall: tools::WallTool::default(),
+            area: tools::AreaTool::default(),
             hover: None,
             snap_enabled: true,
             room_prompt: None,
@@ -567,6 +572,7 @@ impl Editor {
                 floor: f.id.clone(),
                 room: r.id.clone(),
                 name: r.name.clone(),
+                outdoor_rect: None,
             });
             return;
         }
@@ -576,7 +582,8 @@ impl Editor {
                     floor: f.id.clone(),
                     boundary,
                     name: String::new(),
-                    number: f.rooms.len() + 1,
+                    number: f.rooms.iter().filter(|r| !r.outdoor).count() + 1,
+                    area: Vec::new(),
                 });
             }
             Err(RoomError::NotClosed { gaps }) => {
@@ -587,6 +594,40 @@ impl Editor {
         }
     }
 
+    /// A tap with the area tool: the next corner, or (on the first corner) the closed
+    /// area's name prompt.
+    pub fn area_click(&mut self, house: &House, px: Vec2, viewport: Vec2) {
+        let Some(f) = house.floors.get(self.floor) else {
+            return;
+        };
+        let cursor = self.plan.screen_to_floor(px, viewport);
+        let opts = self.snap_opts();
+        if let Some(points) = self.area.click(f, cursor, opts) {
+            self.prompt_area(house, points);
+        }
+    }
+
+    /// Enter with the area tool: closes the area (3 corners or more) and asks for its
+    /// name.
+    pub fn close_area(&mut self, house: &House) {
+        if let Some(points) = self.area.close() {
+            self.prompt_area(house, points);
+        }
+    }
+
+    fn prompt_area(&mut self, house: &House, points: Vec<(f32, f32)>) {
+        let Some(f) = house.floors.get(self.floor) else {
+            return;
+        };
+        self.room_prompt = Some(RoomPrompt {
+            floor: f.id.clone(),
+            boundary: Vec::new(),
+            name: String::new(),
+            number: f.rooms.iter().filter(|r| r.outdoor).count() + 1,
+            area: points,
+        });
+    }
+
     /// Draws the room name prompt; OK queues the edit in `pending`.
     pub fn show_room_prompt(&mut self, ctx: &egui::Context, i18n: &crate::I18n) {
         let Some(p) = &mut self.room_prompt else {
@@ -594,9 +635,15 @@ impl Editor {
         };
         let mut args = fluent_bundle::FluentArgs::new();
         args.set("number", p.number);
-        let default = i18n.t_args("editor-room-default", Some(&args)).into_owned();
+        let area = !p.area.is_empty();
+        let (default_key, title_key) = if area {
+            ("editor-area-default", "editor-area-title")
+        } else {
+            ("editor-room-default", "editor-room-title")
+        };
+        let default = i18n.t_args(default_key, Some(&args)).into_owned();
         let (mut ok, mut cancel) = (false, false);
-        let title = i18n.t("editor-room-title");
+        let title = i18n.t(title_key);
         crate::ds::surfaces::Dialog::new("room-prompt", &title)
             .width(300.0)
             .show(ctx, |ui| {
@@ -634,6 +681,13 @@ impl Editor {
         } else {
             p.name.trim().to_owned()
         };
+        if !p.area.is_empty() {
+            return Some(EditCommand::AddArea {
+                floor: p.floor,
+                points: p.area,
+                name,
+            });
+        }
         Some(EditCommand::AddRoom {
             floor: p.floor,
             boundary: p.boundary,
@@ -838,6 +892,34 @@ impl Editor {
                 let s = floorlight_house::snap::snap(f, cursor, None, self.snap_opts());
                 painter.circle_stroke(to_pos(s.pos), 5.0, egui::Stroke::new(1.5, accent));
             }
+        }
+        // the outdoor area being drawn (P9.4): its corners, the live edge, the closing edge
+        if !self.area.points.is_empty() {
+            for pair in self.area.points.windows(2) {
+                painter.line_segment([to_pos(pair[0]), to_pos(pair[1])], draft);
+            }
+            for &p in &self.area.points {
+                painter.circle_filled(to_pos(p), 3.5, accent);
+            }
+            if self.tool == tools::Tool::Area
+                && let Some(hover) = self.hover
+            {
+                let cursor = self.plan.screen_to_floor(hover, viewport);
+                if let Some((a, b)) = self.area.preview(f, cursor, self.snap_opts()) {
+                    let thin = egui::Stroke::new(1.5, accent);
+                    painter.line_segment([to_pos(a), to_pos(b)], thin);
+                    if self.area.points.len() >= 2 {
+                        let back = egui::Stroke::new(1.0, accent.gamma_multiply(0.5));
+                        painter.line_segment([to_pos(b), to_pos(self.area.points[0])], back);
+                    }
+                }
+            }
+            // the first corner closes the area
+            painter.circle_stroke(
+                to_pos(self.area.points[0]),
+                7.0,
+                egui::Stroke::new(1.5, accent),
+            );
         }
         let along = |w: &floorlight_house::Wall, s: f32, e: f32| -> Option<[egui::Pos2; 2]> {
             let a = Vec2::from(*f.nodes.get(&w.from)?);

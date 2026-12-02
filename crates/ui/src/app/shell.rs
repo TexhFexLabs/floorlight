@@ -2035,6 +2035,23 @@ impl Shell {
                 }
                 true
             }
+            // the area tool (P9.4): Enter closes the area, Esc drops it (or the tool)
+            Key::Enter if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Area) => {
+                if let Some(e) = &mut self.editor {
+                    e.close_area(&self.scene.house);
+                }
+                true
+            }
+            Key::Escape if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Area) => {
+                if let Some(e) = &mut self.editor {
+                    if e.area.points.is_empty() {
+                        e.tool = Tool::Select;
+                    } else {
+                        e.area.cancel();
+                    }
+                }
+                true
+            }
             // Esc drops the placement ghost (P8.12.1)
             Key::Escape
                 if self.editor.as_ref().is_some_and(|e| {
@@ -3174,6 +3191,10 @@ fn editor_gesture(
         }
         (EditorView::Plan, Tool::Wall, Gesture::DoubleTap(_), Some(_)) => {
             return (true, editor.finish_chain(house));
+        }
+        (EditorView::Plan, Tool::Area, Gesture::Tap(p), Some(_)) => {
+            editor.area_click(house, p, viewport);
+            return (true, None);
         }
         (EditorView::Plan, Tool::Select, Gesture::DoubleTap(p), Some(_)) => {
             editor.double_click_room(house, p, viewport);

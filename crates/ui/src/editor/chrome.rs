@@ -412,6 +412,7 @@ pub fn tool_rail(
         (Tool::Door, Icon::DoorOpen, i18n.t("editor-tool-door")),
         (Tool::Window, Icon::AppWindow, i18n.t("editor-tool-window")),
         (Tool::Object, Icon::Box, i18n.t("editor-tool-object")),
+        (Tool::Area, Icon::Trees, i18n.t("editor-tool-area")),
     ];
     egui::Area::new(egui::Id::unique("editor-tool-rail"))
         .order(egui::Order::Middle)
@@ -453,6 +454,9 @@ impl Editor {
         if tool != Tool::Wall {
             self.wall.points.clear();
             self.wall.typed.clear();
+        }
+        if tool != Tool::Area {
+            self.area.cancel();
         }
         self.tool = tool;
     }

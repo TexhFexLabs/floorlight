@@ -53,6 +53,20 @@ pub enum EditCommand {
         room: RoomId,
         name: String,
     },
+    /// An outdoor area from the area tool (P9.4, ADR 0051): a new room with `outdoor`,
+    /// its corners joining nodes within 1 mm or adding new ones; no walls. Refused below
+    /// 3 distinct corners or without area.
+    AddArea {
+        floor: FloorId,
+        points: Vec<(f32, f32)>,
+        name: String,
+    },
+    /// The inspector's Outdoors switch (P9.4); any room can be switched.
+    SetOutdoor {
+        floor: FloorId,
+        room: RoomId,
+        outdoor: bool,
+    },
     DeleteRoom {
         floor: FloorId,
         room: RoomId,
@@ -554,6 +568,8 @@ impl EditCommand {
             | Self::AddWallChain { floor, .. }
             | Self::AddRoom { floor, .. }
             | Self::RenameRoom { floor, .. }
+            | Self::AddArea { floor, .. }
+            | Self::SetOutdoor { floor, .. }
             | Self::DeleteRoom { floor, .. }
             | Self::AddOpening { floor, .. }
             | Self::SetOpening { floor, .. }
@@ -645,6 +661,46 @@ impl EditCommand {
                         }
                     }
                 }
+            }
+            Self::AddArea {
+                floor,
+                points,
+                name,
+            } => {
+                let f = floor_mut(house, floor)?;
+                let pts: Vec<glam::Vec2> = points.iter().map(|&p| glam::Vec2::from(p)).collect();
+                if pts.len() < 3 || crate::rooms::signed_area(&pts).abs() < 0.01 {
+                    return Err(EditError::Refused("area-too-small".into()));
+                }
+                let mut boundary: Vec<NodeId> = Vec::with_capacity(pts.len());
+                for p in pts {
+                    let n = node_at(f, p);
+                    if boundary.contains(&n) {
+                        return Err(EditError::Refused("area-too-small".into()));
+                    }
+                    boundary.push(n);
+                }
+                let id = RoomId(next_id("r", |s| f.rooms.iter().any(|r| r.id.as_str() == s)));
+                f.rooms.push(crate::model::Room {
+                    id,
+                    name: name.clone(),
+                    boundary,
+                    climate: None,
+                    occupancy: None,
+                    outdoor: true,
+                });
+            }
+            Self::SetOutdoor {
+                floor,
+                room,
+                outdoor,
+            } => {
+                let f = floor_mut(house, floor)?;
+                f.rooms
+                    .iter_mut()
+                    .find(|r| &r.id == room)
+                    .ok_or_else(|| not_found(room))?
+                    .outdoor = *outdoor;
             }
             Self::RenameRoom { floor, room, name } => {
                 let f = floor_mut(house, floor)?;
