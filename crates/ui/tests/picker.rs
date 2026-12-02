@@ -11,6 +11,9 @@ fn info(id: &str, name: &str) -> EntityInfo {
         name: name.into(),
         device: None,
         device_id: None,
+        platform: None,
+        category: None,
+        hidden: false,
     }
 }
 

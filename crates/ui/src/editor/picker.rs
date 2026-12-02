@@ -82,10 +82,53 @@ impl EntityPicker {
                 Some((rank, i))
             })
             .collect();
-        ranked.sort_by_key(|&(rank, i)| (rank, i));
+        // a voice assistant's twin of a speaker goes after the real players (P8.G.4)
+        ranked.sort_by_key(|&(rank, i)| (rank, is_voice_twin(&items[i]), i));
         ranked.truncate(MAX_RESULTS);
         ranked.into_iter().map(|(_, i)| i).collect()
     }
+}
+
+/// Integrations whose `media_player` is a voice assistant inside a speaker (Alexa in a
+/// Sonos), not the speaker's player: it cannot resume, seek or set the sound (P8.G.4).
+const VOICE_TWINS: [&str; 3] = ["alexa_devices", "alexamedia", "google_assistant_sdk"];
+
+fn is_voice_twin(e: &EntityInfo) -> bool {
+    e.id.domain() == "media_player"
+        && e.platform
+            .as_deref()
+            .is_some_and(|p| VOICE_TWINS.contains(&p))
+}
+
+/// An integration's domain as a name: `alexa_devices` → `Alexa Devices`.
+pub fn integration_label(platform: &str) -> String {
+    platform
+        .split('_')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect::<String>())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The picker row's second line: the entity id, the device and the integration.
+pub fn row_subtitle(e: &EntityInfo) -> String {
+    let mut s = e.id.id.as_str().to_owned();
+    for part in [
+        e.device.as_deref().map(str::to_owned),
+        e.platform.as_deref().map(integration_label),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        s.push_str(" · ");
+        s.push_str(&part);
+    }
+    s
 }
 
 /// An open picker.
@@ -172,10 +215,7 @@ impl super::Editor {
                                 }
                                 for i in EntityPicker::filter(items, &p.query, &*accepted) {
                                     let e = &items[i];
-                                    let sub = match &e.device {
-                                        Some(d) => format!("{} · {d}", e.id.id.as_str()),
-                                        None => e.id.id.as_str().to_owned(),
-                                    };
+                                    let sub = row_subtitle(e);
                                     if crate::ds::nav::palette::result_row(
                                         ui,
                                         Some(domain_icon(e.id.domain())),
@@ -248,4 +288,45 @@ pub fn station_entities(list: &[EntityInfo], device_id: &str) -> Vec<EntityRef> 
         .collect();
     of.sort_by(|a, b| a.name.cmp(&b.name));
     of.into_iter().map(|e| e.id.clone()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use floorlight_protocol::SourceId;
+
+    fn info(id: &str, name: &str, platform: Option<&str>) -> EntityInfo {
+        EntityInfo {
+            id: EntityRef::new(SourceId(0), id),
+            name: name.into(),
+            device: None,
+            device_id: None,
+            platform: platform.map(Into::into),
+            category: None,
+            hidden: false,
+        }
+    }
+
+    /// P8.G.4: the Alexa twin of a Sonos speaker ranks after the Sonos player for the
+    /// same query, and the integration is named in the row.
+    #[test]
+    fn voice_twin_ranks_after_the_player() {
+        let items = [
+            info(
+                "media_player.living_room_speaker_echo",
+                "Living room speaker (Echo)",
+                Some("alexa_devices"),
+            ),
+            info("media_player.fernseher", "Sonos Arc", Some("sonos")),
+        ];
+        let all = |_: &str| true;
+        assert_eq!(EntityPicker::filter(&items, "sonos", &all), [1, 0]);
+        assert_eq!(EntityPicker::filter(&items, "", &all), [1, 0]);
+        assert_eq!(integration_label("alexa_devices"), "Alexa Devices");
+        assert_eq!(integration_label("sonos"), "Sonos");
+        assert_eq!(
+            row_subtitle(&items[0]),
+            "media_player.living_room_speaker_echo · Alexa Devices"
+        );
+    }
 }

@@ -276,6 +276,9 @@ fn registry_infos(
                         name: name.into(),
                         device: device.map(Into::into),
                         device_id: device_id.map(Into::into),
+                        platform: str_of(e, "platform").map(Into::into),
+                        category: str_of(e, "entity_category").map(Into::into),
+                        hidden: e.get("hidden_by").is_some_and(|h| !h.is_null()),
                     })
                 })
                 .collect()
@@ -1078,8 +1081,9 @@ mod tests {
         let out = text(
             &mut c,
             json!({"id":ents,"type":"result","success":true,"result":[
-                {"entity_id":"light.a","name":null,"original_name":"Ceiling","device_id":"dev1"},
-                {"entity_id":"switch.b","name":"Coffee","original_name":"Plug","device_id":null}
+                {"entity_id":"light.a","name":null,"original_name":"Ceiling","device_id":"dev1","platform":"hue"},
+                {"entity_id":"switch.b","name":"Coffee","original_name":"Plug","device_id":null,
+                 "platform":"sonos","entity_category":"config","hidden_by":"user"}
             ]}),
             30,
         );
@@ -1093,6 +1097,13 @@ mod tests {
         assert_eq!(list[0].device.as_deref(), Some("Living hue"));
         assert_eq!(&*list[1].name, "Coffee");
         assert_eq!(list[1].device, None);
+        // P8.G.4/P8.G.5: the integration, the category and hidden entities
+        assert_eq!(list[0].platform.as_deref(), Some("hue"));
+        assert_eq!(list[0].category, None);
+        assert!(!list[0].hidden);
+        assert_eq!(list[1].platform.as_deref(), Some("sonos"));
+        assert_eq!(list[1].category.as_deref(), Some("config"));
+        assert!(list[1].hidden);
     }
 
     /// P4.3.2: the HydroNode events are subscribed on every new session and decoded.

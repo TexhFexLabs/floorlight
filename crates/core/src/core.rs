@@ -392,6 +392,9 @@ impl Core {
                         },
                         device,
                         device_id: None,
+                        platform: None,
+                        category: None,
+                        hidden: false,
                     });
                 }
                 (ListSource::Registry, list)
@@ -409,6 +412,9 @@ impl Core {
                         },
                         device: None,
                         device_id: None,
+                        platform: None,
+                        category: None,
+                        hidden: false,
                     })
                     .collect();
                 (ListSource::States, list)
@@ -890,6 +896,9 @@ mod tests {
             name: "Ceiling".into(),
             device: Some("Hue".into()),
             device_id: None,
+            platform: None,
+            category: None,
+            hidden: false,
         };
         let mut out = Vec::new();
         c.on_entity_list(1, Ok(vec![info.clone()]), &mut out);

@@ -21,6 +21,9 @@ fn info(id: &str, name: &str, device: Option<(&str, &str)>) -> EntityInfo {
         name: name.into(),
         device: device.map(|(_, n)| n.into()),
         device_id: device.map(|(d, _)| d.into()),
+        platform: None,
+        category: None,
+        hidden: false,
     }
 }
 

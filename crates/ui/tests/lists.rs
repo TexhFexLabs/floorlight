@@ -170,6 +170,9 @@ fn device_combo_falls_back_to_entities() {
         name: id.into(),
         device: None,
         device_id: None,
+        platform: None,
+        category: None,
+        hidden: false,
     };
     let list = vec![
         info("sensor.zima_processor_use"),
@@ -188,6 +191,9 @@ fn info(id: &str, name: &str, device: Option<&str>) -> floorlight_protocol::Enti
         name: name.into(),
         device: device.map(Into::into),
         device_id: device.map(|d| format!("dev-{d}").into()),
+        platform: None,
+        category: None,
+        hidden: false,
     }
 }
 

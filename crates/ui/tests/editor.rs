@@ -288,6 +288,9 @@ fn station_form_binds_a_device() {
         name: name.into(),
         device: Some("Garden".into()),
         device_id: Some("dev1".into()),
+        platform: None,
+        category: None,
+        hidden: false,
     };
     let list = vec![info("sensor.wind", "Wind"), info("sensor.temp", "Temp")];
     let mut form = StationForm::new(FloorId::from("eg"), id.clone(), None);

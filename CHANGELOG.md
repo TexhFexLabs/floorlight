@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Editor: the entity picker names the integration ("Sonos", "Alexa Devices") and lists a
+  voice assistant's twin of a speaker after the real player (P8.G.4).
 - Add-on: the Home Assistant page says "Through the Home Assistant add-on (Supervisor). No
   sign-in needed." and hides the URL, token and sign-in sections, also when opened over Nabu
   Casa (`HubSettings.addon`, P8.G.3).

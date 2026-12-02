@@ -35,6 +35,9 @@ fn info(id: &str, name: &str) -> EntityInfo {
         name: name.into(),
         device: Some("ZimaBoard".into()),
         device_id: Some("dev-zima".into()),
+        platform: None,
+        category: None,
+        hidden: false,
     }
 }
 

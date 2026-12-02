@@ -848,6 +848,9 @@ impl DemoSource {
                 },
                 device: None,
                 device_id: None,
+                platform: None,
+                category: None,
+                hidden: false,
             })
             .collect()
     }

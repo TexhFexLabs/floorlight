@@ -522,6 +522,16 @@ pub struct EntityInfo {
     /// The HA device id (registry only; `None` on the state-list fallback). A station
     /// widget binds every entity of one device (P4.3.1).
     pub device_id: Option<Box<str>>,
+    /// The integration (`sonos`, `alexa_devices`, …; registry only). The picker shows
+    /// it, so a voice-assistant twin is not taken for the player (P8.G.4).
+    #[serde(default)]
+    pub platform: Option<Box<str>>,
+    /// HA's `entity_category` (`config`, `diagnostic`; registry only, P8.G.5).
+    #[serde(default)]
+    pub category: Option<Box<str>>,
+    /// Hidden in HA (`hidden_by`; registry only, P8.G.5).
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 /// Client → core/hub. `Hello` is frozen like [`ServerMsg::Hello`].

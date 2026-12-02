@@ -346,6 +346,6 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.G.1 | Cover art in the add-on: the HTTP base of `ws://supervisor/core/websocket` keeps `/core` (403 from the Supervisor's own API), test | S |  |
 | ☑ | P8.G.2 | The media pill follows a seek: a local anchor until HA reports a newer `media_position_updated_at`, test | S |  |
 | ☑ | P8.G.3 | Home Assistant page in add-on mode: "Connected through Home Assistant (add-on)", no URL/token/sign-in sections; `HubSettings.addon`, flow test | S |  |
-| ☐ | P8.G.4 | Entity picker shows the integration (`EntityInfo.platform`) and lists a media player's own integration before voice-assistant twins, test | S |  |
+| ☑ | P8.G.4 | Entity picker shows the integration (`EntityInfo.platform`) and lists a media player's own integration before voice-assistant twins, test | S |  |
 | ☐ | P8.G.5 | "Sound" section (collapsed) in a media player's detail panel: the config `number`/`switch`/`select` entities of its HA device (`ClientMsg::GetDeviceControls` → `ServerMsg::DeviceControls`, every role may read), sliders/switches with HA's min/max/step; mock-HA test, flow test | M |  |
 | ☐ | P8.G.6 | rc.8, add-on update on the owner's HA, re-check (read-only on the Arc), PR #56 update; then wait for the owner's go | S |  |

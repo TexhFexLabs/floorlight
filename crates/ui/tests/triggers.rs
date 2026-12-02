@@ -71,6 +71,9 @@ fn candidates_are_trigger_domains_not_yet_in_the_bar() {
         name: name.into(),
         device: None,
         device_id: None,
+        platform: None,
+        category: None,
+        hidden: false,
     };
     let list = vec![
         info("scene.movie", "Movie"),

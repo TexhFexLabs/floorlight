@@ -2720,6 +2720,9 @@ mod tests {
             name: "A".into(),
             device: None,
             device_id: None,
+            platform: None,
+            category: None,
+            hidden: false,
         }];
         // an answer to an older request is ignored
         s.send(ServerMsg::EntityList {
