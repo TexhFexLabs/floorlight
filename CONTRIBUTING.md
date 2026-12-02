@@ -1,8 +1,9 @@
 # Contributing to floorlight
 
-Thanks for your interest. floorlight is in an early stage; the plan lives in
-[docs/plan/README.md](docs/plan/README.md) and the specification in [docs/SPEC.md](docs/SPEC.md).
-AI agents: read [CLAUDE.md](CLAUDE.md) first.
+Thanks for your interest. The specification is [docs/SPEC.md](docs/SPEC.md), the decisions are in
+[docs/decisions/](docs/decisions/README.md), and the architecture is in
+[docs/architecture.md](docs/architecture.md). AI agents: load the developer skill
+[skills/floorlight-developer/](skills/floorlight-developer/SKILL.md) first.
 
 ## Language
 

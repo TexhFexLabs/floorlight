@@ -5,7 +5,7 @@
 - Refines: [0003](0003-renderer-wgpu-winit-egui.md) (egui stays the UI layer); [0025](0025-testing-strategy-ci-and-msrv.md) for phase 8 visual code (test policy below)
 
 ## Context
-The owner's Claude Design redesign ([docs/design/](../design/README.md)) asks for:
+The owner's Claude Design redesign (kept with the maintainer's design files) asks for:
 - glass panels
 - Geist typography with light display weights
 - stroke icons
@@ -53,7 +53,7 @@ Today's UI uses stock egui widgets, egui's default fonts and emoji glyphs as ico
 - Fonts and icons are assets, not crates. ADR 0031 addendum 19 records their licences and versions.
 - The web bundle loses egui's emoji fonts and gains Geist. The 5 MiB gzip budget stays (checked by `cargo xtask web-size-check`).
 - `crates/ui/tests/glyphs.rs` changes from "every glyph exists in egui's fonts" to "only typographic characters Geist covers; icons come from `ds::icon`".
-- Every screen is rebuilt, so phase 8 touches most of `crates/ui`. It runs on one branch with stop-and-ask previews (plan: [phase 8](../plan/phase-8-ui-redesign.md)).
+- Every screen is rebuilt, so phase 8 touches most of `crates/ui`. It runs on one branch with stop-and-ask previews (phase 8 of the maintainer's plan).
 
 ## Addendum 1 (2026-12-02): legacy windows exempt from the ds-only rule
 - Decided by: Owner (answer Q3 in PR #56: record M7 as an exemption); Claude (the list)

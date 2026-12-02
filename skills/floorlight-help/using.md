@@ -1,7 +1,7 @@
 # Using floorlight
 
 Sources: `docs/guide/first-house.md`, `docs/guide/hub-and-web.md`, `docs/guide/backups.md`,
-`docs/guide/sources.md`, `docs/guide/kiosk.md`, `docs/design/README.md` §11, `CHANGELOG.md`,
+`docs/guide/sources.md`, `docs/guide/kiosk.md`, `CHANGELOG.md`,
 `crates/ui/i18n/en/main.ftl`.
 
 ## Contents

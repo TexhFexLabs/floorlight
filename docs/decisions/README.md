@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-Decisions for floorlight, derived from [`../SPEC.md`](../SPEC.md) and the raw interview record [`_interview-log.md`](_interview-log.md). See [0001](0001-record-architecture-decisions.md) for how ADRs work here.
+Decisions for floorlight, derived from [`../SPEC.md`](../SPEC.md) and the maintainer's interview notes (not published). See [0001](0001-record-architecture-decisions.md) for how ADRs work here.
 
 Markers: **[U]** Owner · **[C]** Claude (lead dev, open to objection) · **[P]** Project brief.
 

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Tests: `idle_live` no longer fails on loaded CI runners (it checks the throttle, not timing
+  noise; the frame budget is unchanged and measured on hardware); the hub's stop-signal handler
+  is installed before it listens.
+
+### Changed
+
+- The repository holds the product and its public docs; the maintainer's plans, reviews,
+  design files and agent instructions stay local (git-ignored). Contributors start with
+  `skills/floorlight-developer/`.
+
 ## [1.0.0] – 2026-12-02
 
 The first public release: the UI redesign (phase 8), the Home Assistant add-on, the

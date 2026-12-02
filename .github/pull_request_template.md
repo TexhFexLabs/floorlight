@@ -12,7 +12,7 @@
 - [ ] `cargo clippy --all-targets --all-features -- -D warnings`
 - [ ] `cargo test --workspace`
 - [ ] wasm32 check for the sans-io crates (if they changed)
-- [ ] To-do status updated in `docs/plan/README.md`
+- [ ] Docs updated where behaviour changed
 - [ ] `CHANGELOG.md` entry under `[Unreleased]`
 - [ ] ADR 0031 addendum, if a dependency was added
 - [ ] New ADR that supersedes the old one, if this contradicts an ADR

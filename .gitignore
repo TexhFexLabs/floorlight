@@ -21,3 +21,15 @@ credentials*.toml
 /*.zip
 deploy/addon/floorlight-*
 dhat-heap.json
+
+# Maintainer-only context: plans, reviews, design files, interview notes, agent
+# instructions, private house files and access notes. They stay in the local
+# checkout and are never published.
+/internal/
+/docs/plan/
+/docs/reviews/
+/docs/design/
+/docs/dev/preview.md
+/docs/decisions/_interview-log.md
+/CLAUDE.md
+/.superpowers/

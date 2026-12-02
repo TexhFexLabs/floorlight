@@ -120,7 +120,7 @@ macOS (Apple Silicon) for using and testing, modern browsers via the hub, Home A
 |---|---|
 | Specification | [docs/SPEC.md](docs/SPEC.md) |
 | Decisions (ADRs) | [docs/decisions/](docs/decisions/README.md) |
-| Plan and progress | [docs/plan/README.md](docs/plan/README.md) |
+| Changes per version | [CHANGELOG.md](CHANGELOG.md) |
 | Performance | [docs/perf/v1.md](docs/perf/v1.md) |
 | Changes | [CHANGELOG.md](CHANGELOG.md) |
 
@@ -145,7 +145,7 @@ to `target/docker/`.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). AI agents: start with [CLAUDE.md](CLAUDE.md). Security issues: [SECURITY.md](SECURITY.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). AI agents: start with the developer skill [skills/floorlight-developer/](skills/floorlight-developer/SKILL.md). Security issues: [SECURITY.md](SECURITY.md).
 
 ## License
 
