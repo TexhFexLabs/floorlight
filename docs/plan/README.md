@@ -332,7 +332,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☐ | P8.R.2 | PR, CI green; merge only after the owner's go (the final stop) | S |  |
 | ☑ | P8.R.3 | Release candidate 1.0.0-rc.1 (draft pre-release + add-on images) | S |  |
 | ☑ | P8.R.4 | Clean install by Claude on the owner's HA: add-on from the button/repository, new house, Mac pairing (no wait; the owner's go comes at the PR; then P6.5.3) | S | 👤 |
-| ☐ | P8.F.1 | `ui-anim` budget per owner Q1: new ADR superseding ADR 0042's line, `budgets.toml` + `xtask budget` (low-power iGPU class: p95 ≤ 16.7 ms), test | S |  |
+| ☑ | P8.F.1 | `ui-anim` budget per owner Q1: new ADR superseding ADR 0042's line, `budgets.toml` + `xtask budget` (low-power iGPU class: p95 ≤ 16.7 ms), test | S |  |
 | ☑ | P8.F.2 | Wire protocol version 1 → 2 (owner Q2); refusal message on mismatch, test | S |  |
 | ☐ | P8.F.3 | Review M1: quick-access entries keep their source (`hub.toml` `[quick]` stores `source:id`), round-trip test | S |  |
 | ☐ | P8.F.4 | Review M2 + M3: unsaved device and hub settings edits survive Settings→Settings navigation and incoming hub settings; flow tests | S |  |

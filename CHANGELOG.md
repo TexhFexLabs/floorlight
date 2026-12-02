@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- `ui-anim` budget on low-power iGPUs (the ZimaBoard class of ADR 0049): no dropped frame at
+  60 Hz (p95 ≤ 16.7 ms); 8.3 ms stays the goal on every other GPU. The bench report carries
+  the adapter class (P8.F.1, ADR 0050).
 - Wire protocol version 2 (phase 8 changed the messages): an app and a hub from before
   phase 8 refuse each other with "update floorlight" instead of misreading (P8.F.2, ADR 0047
   addendum 1).

@@ -13,6 +13,9 @@ tap_to_present_p95_ms = 20.0
 ws_to_present_p95_ms = 20.0
 orbit_frame_p95_ms = 16.7     # at 1920x1080
 ui_frame_p95_ms = 8.3         # ui-anim: blit + egui (ADR 0042, P8.2.1)
+# ui-anim on a low-power iGPU (ADR 0049 class; the ZimaBoard's HD Graphics 500): no dropped
+# frame at 60 Hz, because the governor clocks the GPU down on UI-only frames (ADR 0050)
+ui_frame_low_power_igpu_p95_ms = 16.7
 idle_frames = 0
 idle_cpu_percent = 2.0
 idle_live_frames_per_s = 1.0

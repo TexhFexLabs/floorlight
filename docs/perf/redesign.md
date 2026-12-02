@@ -105,3 +105,5 @@ Experiments on the board (`FLOORLIGHT_BENCH_TWEAK`, p50 / p95 in ms, runs [46746
 | A | Keep 8.3 ms as the goal on GPUs that hold their clock (the Mac: 0.38 ms). On low-power Intel iGPUs, judge UI-only frames by "no dropped frame at 60 Hz" (p95 ≤ 16.7 ms). Record it in a new ADR that supersedes the `ui-anim` line of ADR 0042 | E 8/10 | A 2/10 |
 | B | The kiosk package raises the GPU's minimum clock on Intel (a udev rule writing `gt_min_freq_mhz`, about 350 MHz). Likely ≈ 5 ms, but it costs idle power and touches the system; it cannot be measured without root on the board | E 4/10 | A 3/10 |
 | C | Keep searching for GPU work to cut. Measured above: nothing big is left | E 2/10 | A 8/10 |
+
+**Owner decision (2026-12-02): option A**, recorded in [ADR 0050](../decisions/0050-ui-anim-budget-on-low-power-igpus.md). On the ZimaBoard (a low-power iGPU) `ui-anim` is judged against p95 ≤ 16.7 ms, so the 9.12 / 9.38 ms above pass; 8.3 ms stays the goal on every other GPU.

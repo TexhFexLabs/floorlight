@@ -199,6 +199,7 @@ pub fn run_bench(
     let gpu = pollster_block_on(GpuContext::headless(GpuOptions::default()))
         .map_err(|e| e.to_string())?;
     let backend = format!("{:?} {}", gpu.info.backend, gpu.info.name);
+    let low_power_igpu = floorlight_render::low_power_igpu(&gpu.info.name);
     let mut renderer = Renderer::new(
         &gpu,
         OFFSCREEN_FORMAT,
@@ -291,6 +292,8 @@ pub fn run_bench(
         resolution: size,
         startup_ms,
         quality: Some(level.as_str().into()),
+        // the ADR 0049 class picks the ui-anim limit (ADR 0050)
+        low_power_igpu: Some(low_power_igpu),
         ..BenchReport::default()
     };
 

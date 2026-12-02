@@ -25,7 +25,7 @@ The design's glass panels use `backdrop-filter: blur`, which egui cannot do.
 
   | Venue | `ui_frame_p95_ms` |
   |---|---|
-  | ZimaBoard | 8.3 (120 Hz capable) |
+  | ZimaBoard | 8.3 (120 Hz capable) — *on low-power iGPUs: superseded by [0050](0050-ui-anim-budget-on-low-power-igpus.md) (16.7)* |
   | Pi 5 / Pi 4 | 16.7 (unverified) |
 
   The existing budgets are unchanged; `orbit` and `orbit-lit` now include the blit.
