@@ -651,9 +651,50 @@ mod tests {
         let fresh = generate(&root.join("crates/ui/assets/icons")).unwrap();
         let current =
             std::fs::read_to_string(root.join("crates/ui/src/ds/icons_gen.rs")).unwrap_or_default();
+        // coordinates may differ in the last rounded digit between platforms (libm's sin
+        // and cos), so numbers compare within 0.002 and everything else exactly
         assert!(
-            fresh == current,
+            same_up_to_rounding(&fresh, &current),
             "icons_gen.rs is stale: run `cargo xtask icons`"
         );
+    }
+
+    /// Tokens split at number boundaries: equal text, numbers within 0.002.
+    fn same_up_to_rounding(a: &str, b: &str) -> bool {
+        fn tokens(s: &str) -> Vec<(bool, &str)> {
+            let mut out = Vec::new();
+            let mut start = 0;
+            let mut num = false;
+            for (i, c) in s.char_indices() {
+                let is_num = c.is_ascii_digit() || c == '.' || c == '-';
+                if i == 0 {
+                    num = is_num;
+                } else if is_num != num {
+                    out.push((num, &s[start..i]));
+                    start = i;
+                    num = is_num;
+                }
+            }
+            out.push((num, &s[start..]));
+            out
+        }
+        let (ta, tb) = (tokens(a), tokens(b));
+        ta.len() == tb.len()
+            && ta.iter().zip(&tb).all(|((na, x), (_, y))| {
+                if x == y {
+                    return true;
+                }
+                match (na, x.parse::<f64>(), y.parse::<f64>()) {
+                    (true, Ok(p), Ok(q)) => (p - q).abs() <= 0.002,
+                    _ => false,
+                }
+            })
+    }
+
+    #[test]
+    fn rounding_noise_is_tolerated_but_changes_are_not() {
+        assert!(same_up_to_rounding("[1.234, -0.5]", "[1.235, -0.5]"));
+        assert!(!same_up_to_rounding("[1.234, -0.5]", "[1.244, -0.5]"));
+        assert!(!same_up_to_rounding("Icon::A", "Icon::B"));
     }
 }
