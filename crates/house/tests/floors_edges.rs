@@ -211,6 +211,7 @@ fn window_reveal_edges_do_not_run_floor_to_ceiling() {
         hinge: Hinge::Left,
         swing: Swing::Inward,
         contact: None,
+        contact_right: None,
     };
     let f = Floor {
         id: FloorId::from("f"),

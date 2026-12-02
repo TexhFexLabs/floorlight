@@ -770,7 +770,9 @@ fn handle(
         })),
         "ping" => conn.send_json(json!({"id": id, "type": "pong"})),
         "call_service" => call_service(id, msg, shared, conn, rx),
-        "config/entity_registry/list" | "config/device_registry/list"
+        "config/entity_registry/list"
+        | "config/device_registry/list"
+        | "config/area_registry/list"
             if shared.faults.deny_registry =>
         {
             conn.send_json(json!({
@@ -792,7 +794,7 @@ fn handle(
                 .collect();
             conn.send_json(json!({"id": id, "type": "result", "success": true, "result": list}));
         }
-        "config/device_registry/list" => {
+        "config/device_registry/list" | "config/area_registry/list" => {
             conn.send_json(json!({"id": id, "type": "result", "success": true, "result": []}));
         }
         "config/auth/list" if shared.auth_list.is_empty() => conn.send_json(json!({

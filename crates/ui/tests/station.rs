@@ -24,6 +24,7 @@ fn info(id: &str, name: &str, device: Option<(&str, &str)>) -> EntityInfo {
         platform: None,
         category: None,
         hidden: false,
+        area: None,
     }
 }
 

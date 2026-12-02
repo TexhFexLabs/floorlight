@@ -102,7 +102,8 @@ Opening(id: "d1", kind: Door, offset: 0.6, width: 0.9, sill: 0.0, height: 2.1, h
 | `height` | number > 0 | yes | Height of the opening itself (not of its top edge). |
 | `hinge` | `Left` / `Right` | no (default `Left`) | `Left` = the hinge is at the end nearer `from` (at `offset`); `Right` = at `offset + width`. |
 | `swing` | `Inward` / `Outward` | no (default `Inward`) | `Inward` = towards the wall's left side seen from `from` to `to`. |
-| `contact` | `Some(Entity("binary_sensor..."))` | no | A door/window contact; the leaf swings open in 3D when it reports open. |
+| `contact` | `Some(Entity("binary_sensor..."))` | no | A door/window contact; the leaf swings open in 3D when it reports open. On a `DoubleWindow`, opens both sashes when `contact_right` is omitted, or only the left sash when `contact_right` is set. |
+| `contact_right` | `Some(Entity("binary_sensor..."))` | no | Optional second contact sensor for the right sash of a `DoubleWindow` (floorlight 1.1+). |
 
 Geometry rules (error: `opening `<id>` does not fit into its wall`):
 

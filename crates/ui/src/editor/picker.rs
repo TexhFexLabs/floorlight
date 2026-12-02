@@ -168,16 +168,24 @@ impl EntityPicker {
                 }
                 let id = e.id.id.as_str().to_lowercase();
                 let name = e.name.to_lowercase();
+                let device = e.device.as_deref().map(str::to_lowercase);
+                let area = e.area.as_deref().map(str::to_lowercase);
                 let object_id = id.split_once('.').map_or(id.as_str(), |(_, o)| o);
                 let rank = if id.starts_with(&q) || object_id.starts_with(&q) {
                     0
-                } else if name.starts_with(&q) {
+                } else if name.starts_with(&q)
+                    || device.as_deref().is_some_and(|d| d.starts_with(&q))
+                    || area.as_deref().is_some_and(|a| a.starts_with(&q))
+                {
                     1
                 } else if id.contains(&q)
                     || name.contains(&q)
-                    || e.device
-                        .as_deref()
-                        .is_some_and(|d| d.to_lowercase().contains(&q))
+                    || device.as_deref().is_some_and(|d| d.contains(&q))
+                    || area.as_deref().is_some_and(|a| a.contains(&q))
+                    || e.platform.as_deref().is_some_and(|p| {
+                        p.to_lowercase().contains(&q)
+                            || integration_label(p).to_lowercase().contains(&q)
+                    })
                 {
                     2
                 } else {
@@ -218,20 +226,39 @@ pub fn integration_label(platform: &str) -> String {
         .join(" ")
 }
 
-/// The picker row's second line: the entity id, the device and the integration.
-pub fn row_subtitle(e: &EntityInfo) -> String {
-    let mut s = e.id.id.as_str().to_owned();
-    for part in [
-        e.device.as_deref().map(str::to_owned),
-        e.platform.as_deref().map(integration_label),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        s.push_str(" · ");
-        s.push_str(&part);
+/// The picker row's first-line title: the real device + entity name (e.g.
+/// `Großes Fenster · Tür` when HA's `original_name` is just `Tür`, without repeating
+/// the device name if the entity name already includes it; F12).
+pub fn row_title(e: &EntityInfo) -> String {
+    let name = e.name.trim();
+    if let Some(dev) = e.device.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+        if name.is_empty() || name.eq_ignore_ascii_case(dev) {
+            return dev.to_owned();
+        }
+        if name.to_lowercase().contains(&dev.to_lowercase()) {
+            return name.to_owned();
+        }
+        return format!("{dev} · {name}");
     }
-    s
+    name.to_owned()
+}
+
+/// The picker row's first-line right-hand metadata: HA room/area and integration
+/// (`Schlafzimmer · Matter`; F12).
+pub fn row_meta(e: &EntityInfo) -> String {
+    let mut parts = Vec::with_capacity(2);
+    if let Some(a) = e.area.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+        parts.push(a.to_owned());
+    }
+    if let Some(p) = e.platform.as_deref().filter(|p| !p.is_empty()) {
+        parts.push(integration_label(p));
+    }
+    parts.join(" · ")
+}
+
+/// The picker row's second line: the technical entity id (`binary_sensor.…`; F12).
+pub fn row_subtitle(e: &EntityInfo) -> String {
+    e.id.id.as_str().to_owned()
 }
 
 /// An open picker.
@@ -344,11 +371,14 @@ impl super::Editor {
                                     }
                                     for &i in part {
                                         let e = &items[i];
+                                        let title = row_title(e);
+                                        let meta = row_meta(e);
                                         let sub = row_subtitle(e);
-                                        if crate::ds::nav::palette::result_row_two_line(
+                                        if crate::ds::nav::palette::result_row_two_line_meta(
                                             ui,
                                             Some(domain_icon(e.id.domain())),
-                                            &e.name,
+                                            &title,
+                                            &meta,
                                             &sub,
                                             false,
                                             &t,
@@ -377,8 +407,9 @@ impl super::Editor {
     }
 }
 
-/// The picker's content width (F3: at least 720 px, capped to the screen by the dialog).
-pub const PICKER_W: f32 = 720.0;
+/// The picker's content width (F3/F12: wide enough for `device · name`, room + integration
+/// on line 1 and the entity id on line 2; capped to the screen by the dialog).
+pub const PICKER_W: f32 = 840.0;
 /// Rows the list shows at least, unless there are fewer results (F3).
 pub const MIN_ROWS: usize = 8;
 const ROW_GAP: f32 = 2.0;
@@ -666,11 +697,12 @@ mod tests {
             platform: platform.map(Into::into),
             category: None,
             hidden: false,
+            area: None,
         }
     }
 
-    /// P8.G.4: the Alexa twin of a Sonos speaker ranks after the Sonos player for the
-    /// same query, and the integration is named in the row.
+    /// P8.G.4 & F12: the Alexa twin of a Sonos speaker ranks after the Sonos player for the
+    /// same query, the integration sits in line-1 metadata and the entity id on line 2.
     #[test]
     fn voice_twin_ranks_after_the_player() {
         let items = [
@@ -690,9 +722,42 @@ mod tests {
         assert_eq!(EntityPicker::filter(&items, "", &all), [1, 0]);
         assert_eq!(integration_label("alexa_devices"), "Alexa Devices");
         assert_eq!(integration_label("sonos"), "Sonos");
+        assert_eq!(row_meta(&items[0]), "Alexa Devices");
         assert_eq!(
             row_subtitle(&items[0]),
-            "media_player.living_room_speaker_echo · Alexa Devices"
+            "media_player.living_room_speaker_echo"
         );
+    }
+
+    /// F12: Matter-style sensors where HA's `original_name` is just "Tür" and the real name
+    /// sits on the device show `device · name` on line 1, `area · integration` at the right
+    /// of line 1, and the cryptic entity id alone on line 2; search matches area and platform.
+    #[test]
+    fn picker_combines_device_name_shows_area_and_searches_by_room() {
+        let mut bed = info("binary_sensor.myggbett_tur", "Tür", Some("matter"));
+        bed.device = Some("Großes Fenster".into());
+        bed.area = Some("Schlafzimmer".into());
+
+        let mut living = info("binary_sensor.wohn_gross_tur", "Tür", Some("matter"));
+        living.device = Some("Großes Fenster".into());
+        living.area = Some("Wohnzimmer".into());
+
+        // entity name already includes the device name: do not repeat it
+        let mut no_dup = info("light.couch_spot", "Couch Spot", Some("matter"));
+        no_dup.device = Some("Couch Spot".into());
+        no_dup.area = Some("Wohnzimmer".into());
+
+        assert_eq!(row_title(&bed), "Großes Fenster · Tür");
+        assert_eq!(row_meta(&bed), "Schlafzimmer · Matter");
+        assert_eq!(row_subtitle(&bed), "binary_sensor.myggbett_tur");
+        assert_eq!(row_title(&no_dup), "Couch Spot");
+        assert_eq!(row_meta(&no_dup), "Wohnzimmer · Matter");
+
+        let items = [bed, living, no_dup];
+        let all = |_: &str| true;
+        assert_eq!(EntityPicker::filter(&items, "Schlafzimmer", &all), [0]);
+        assert_eq!(EntityPicker::filter(&items, "Wohnzimmer", &all), [1, 2]);
+        assert_eq!(EntityPicker::filter(&items, "Großes Fenster", &all), [0, 1]);
+        assert_eq!(EntityPicker::filter(&items, "Matter", &all), [0, 1, 2]);
     }
 }

@@ -291,6 +291,7 @@ fn station_form_binds_a_device() {
         platform: None,
         category: None,
         hidden: false,
+        area: None,
     };
     let list = vec![info("sensor.wind", "Wind"), info("sensor.temp", "Temp")];
     let mut form = StationForm::new(FloorId::from("eg"), id.clone(), None);

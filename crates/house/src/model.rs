@@ -219,6 +219,18 @@ pub struct Opening {
     pub swing: Swing,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact: Option<Entity>,
+    /// Optional second contact sensor for the right sash of a [`OpeningKind::DoubleWindow`]
+    /// (F14). When `None`, `contact` opens both sashes; when `Some`, `contact` opens the
+    /// left sash and `contact_right` opens the right sash independently.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact_right: Option<Entity>,
+}
+
+impl Opening {
+    /// Every contact entity bound to this opening (primary/left first, then optional right).
+    pub fn contacts(&self) -> impl Iterator<Item = &Entity> {
+        self.contact.iter().chain(&self.contact_right)
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]

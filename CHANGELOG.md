@@ -17,9 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Editor: the **area tool** draws an outdoor area corner by corner (a click on the first
   corner or Enter closes it, Esc cancels); the room inspector has an **Outdoors** switch.
 - Double casement windows (`kind: DoubleWindow`, requires floorlight 1.1+): a centre post
-  and two sashes hinged at the outer edges that open left and right with a contact sensor.
-  The window form in the editor switches between **Single** and **Double**; the plan and
-  wall elevation view show the centre post. Old house files are unchanged.
+  and two sashes hinged at the outer edges that swing open 90° left and right like French
+  doors (patio doors). Supports an optional second contact sensor (`contact_right`): one
+  sensor opens both sashes together, two sensors open left and right independently. The
+  opening inspector switches between **Door**, **Window** and **Double**; the plan and wall
+  elevation view show the centre post. Old house files are unchanged.
 - Themes: the optional colour key `outdoor_floor`; every built-in theme sets one, other
   themes derive it from their `floor`.
 - Room lighting in the 3D view (ADR 0052): faces are lit by sky, ground and the real sun
@@ -29,12 +31,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Entity picker: 720 px wide (capped to the screen), the name on its own line with the id,
-  device and integration under it, at least eight rows high; a **Suggested** section lists
-  what fits the object first (door and window contacts by device class for doors and
-  windows, lights and switches for lamps, media players for TVs and speakers, the room
-  climate slot's own sensor type by device class or unit, …), then all others, also while
-  searching. Lamps accept switches (a lamp on a smart plug).
+- Entity picker: 840 px wide (capped to the screen), combining the real device and entity
+  name (`Großes Fenster · Tür`) with the Home Assistant room/area and integration
+  (`Schlafzimmer · Matter`) on the first line and the technical entity id on the second;
+  search also matches room/area and integration. At least eight rows high; a **Suggested**
+  section lists what fits the object first (door and window contacts by device class for
+  doors and windows, lights and switches for lamps, media players for TVs and speakers, the
+  room climate slot's own sensor type by device class or unit, …), then all others, also
+  while searching. Lamps accept switches (a lamp on a smart plug).
 - Stations: **Bind station** picks a whole station in one click and shows all of its values
   (diagnostics left out, weather order: temperature, humidity, pressure, wind). HydroNode
   stations are listed first (found by their integration or their incident sensor; nothing
@@ -65,6 +69,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reconnects immediately when the tab becomes visible again (including dropping a stale socket
   after sleep), and after three consecutive failures reloads the HA page once (at most every two
   minutes) so HA creates a new session. The ingress listener now also serves `GET /auth`.
+- Web panel clipboard & shortcuts (F13): the browser client now detects the host OS (so
+  macOS uses `⌘A / ⌘C / ⌘V / ⌘X / ⌘Z` and Windows/Linux use `Ctrl+…`), mirrors copied text
+  to the browser clipboard (`navigator.clipboard.writeText` with an `execCommand("copy")`
+  fallback), and receives real browser pastes via native DOM `paste` events (with an async
+  clipboard fallback for Safari).
 - Every shown value has at most two decimals (one shared formatter); the panel's sub line
   showed raw sensor states such as `-1.3500000000238`.
 - Heatmap legend: outdoor areas get no dot and do not count as a source; the "no sensor yet"

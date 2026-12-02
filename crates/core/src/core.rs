@@ -459,6 +459,7 @@ impl Core {
                         platform: None,
                         category: None,
                         hidden: false,
+                        area: None,
                     });
                 }
                 (ListSource::Registry, list)
@@ -479,6 +480,7 @@ impl Core {
                         platform: None,
                         category: None,
                         hidden: false,
+                        area: None,
                     })
                     .collect();
                 (ListSource::States, list)
@@ -963,6 +965,7 @@ mod tests {
             platform: None,
             category: None,
             hidden: false,
+            area: None,
         };
         let mut out = Vec::new();
         c.on_entity_list(1, Ok(vec![info.clone()]), &mut out);
@@ -1028,6 +1031,7 @@ mod tests {
             platform: Some("sonos".into()),
             category: cat.map(Into::into),
             hidden,
+            area: None,
         };
         let list = vec![
             e("media_player.tv", "TV", "arc", None, false),

@@ -23,6 +23,7 @@ fn opening(
         hinge: Hinge::Left,
         swing: Swing::Inward,
         contact: None,
+        contact_right: None,
     }
 }
 

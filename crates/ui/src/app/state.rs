@@ -178,11 +178,22 @@ struct ObjectBinding {
     server: Option<Box<str>>,
 }
 
+/// Which sash(es) of an opening leaf a contact sensor drives (F14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LeafSash {
+    /// Single-leaf openings, or a double window with one shared contact sensor.
+    Both,
+    /// Left sash (sash 0) of a double window with two separate contact sensors.
+    Left,
+    /// Right sash (sash 1) of a double window with two separate contact sensors.
+    Right,
+}
+
 /// Something an entity drives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
     Object(usize),
-    Leaf(usize),
+    Leaf(usize, LeafSash),
     Motion(usize),
 }
 
@@ -287,30 +298,35 @@ struct WallCap {
 /// How long a door or window takes to swing (ease-out).
 pub const SWING_MS: u32 = 300;
 
-/// An animated opening leaf.
+/// An animated opening leaf (up to two independent sashes for a double window, F14).
 #[derive(Debug)]
 struct LeafBinding {
     pivot: floorlight_house::OpeningPivot,
-    /// Each slot with its sash (double windows have two and a mullion, F7) and part.
+    /// Each slot with its sash (0 = left/only, 1 = right, 2 = fixed mullion) and part.
     slots: Vec<(u32, u8, glam::Mat4)>,
-    /// The drawn open fraction while no tween runs.
-    open: f32,
-    tween: Option<Tween>,
-    /// The leaf has been placed once; until then a state is applied without animation.
-    placed: bool,
+    /// The drawn open fraction per movable sash while no tween runs.
+    open: [f32; 2],
+    tween: [Option<Tween>; 2],
+    /// Each sash has been placed once; until then a state is applied without animation.
+    placed: [bool; 2],
+    /// Pending immediate model push (initial placement), flushed once per frame so two
+    /// contacts arriving in the same snapshot never emit duplicate slot entries.
+    dirty: bool,
 }
 
 impl LeafBinding {
     fn push_models(
         &self,
-        open: f32,
+        open: [f32; 2],
         base: &[BlockInstance],
         changes: &mut Vec<(u32, BlockInstance)>,
     ) {
-        // at most three sashes: their models once each, no allocation (per frame while
-        // a tween runs)
-        let models: [glam::Mat4; 3] =
-            std::array::from_fn(|k| floorlight_house::sash_model(&self.pivot, open, k as u8));
+        // at most three sashes (left, right, fixed mullion): their models once each, zero alloc
+        let models: [glam::Mat4; 3] = [
+            floorlight_house::sash_model(&self.pivot, open[0], 0),
+            floorlight_house::sash_model(&self.pivot, open[1], 1),
+            floorlight_house::sash_model(&self.pivot, 0.0, 2),
+        ];
         for &(slot, sash, part) in &self.slots {
             let m = models[usize::from(sash).min(2)];
             if let Some(b) = base.get(slot as usize) {
@@ -325,27 +341,28 @@ impl LeafBinding {
         }
     }
 
-    /// Heads for `target`: placed at once the first time, animated afterwards.
-    fn set_target(
-        &mut self,
-        target: f32,
-        now_ms: u64,
-        base: &[BlockInstance],
-        changes: &mut Vec<(u32, BlockInstance)>,
-    ) {
-        if !self.placed {
-            self.placed = true;
-            self.open = target;
-            self.push_models(target, base, changes);
-            return;
-        }
-        match &mut self.tween {
-            Some(t) if t.to != target => t.retarget(target, now_ms),
-            Some(_) => {}
-            None if self.open != target => {
-                self.tween = Some(Tween::new(self.open, target, now_ms, SWING_MS));
+    /// Heads the selected sash(es) for `target`: placed at once the first time, animated afterwards.
+    fn set_target(&mut self, which: LeafSash, target: f32, now_ms: u64) {
+        let range = match which {
+            LeafSash::Both => 0..2,
+            LeafSash::Left => 0..1,
+            LeafSash::Right => 1..2,
+        };
+        for i in range {
+            if !self.placed[i] {
+                self.placed[i] = true;
+                self.open[i] = target;
+                self.dirty = true;
+                continue;
             }
-            None => {}
+            match &mut self.tween[i] {
+                Some(t) if t.to != target => t.retarget(target, now_ms),
+                Some(_) => {}
+                None if self.open[i] != target => {
+                    self.tween[i] = Some(Tween::new(self.open[i], target, now_ms, SWING_MS));
+                }
+                None => {}
+            }
         }
     }
 }
@@ -495,16 +512,39 @@ impl AppState {
             });
         }
         for leaf in &scene.leaves {
-            self.slots_of
-                .entry(leaf.contact.to_ref())
-                .or_default()
-                .push(Target::Leaf(self.leaves.len()));
+            let idx = self.leaves.len();
+            match (&leaf.contact, &leaf.contact_right) {
+                (Some(left), Some(right)) if left != right => {
+                    self.slots_of
+                        .entry(left.to_ref())
+                        .or_default()
+                        .push(Target::Leaf(idx, LeafSash::Left));
+                    self.slots_of
+                        .entry(right.to_ref())
+                        .or_default()
+                        .push(Target::Leaf(idx, LeafSash::Right));
+                }
+                (Some(shared), _) => {
+                    self.slots_of
+                        .entry(shared.to_ref())
+                        .or_default()
+                        .push(Target::Leaf(idx, LeafSash::Both));
+                }
+                (None, Some(right)) => {
+                    self.slots_of
+                        .entry(right.to_ref())
+                        .or_default()
+                        .push(Target::Leaf(idx, LeafSash::Right));
+                }
+                (None, None) => continue,
+            }
             self.leaves.push(LeafBinding {
                 pivot: leaf.pivot.clone(),
                 slots: leaf.slots.clone(),
-                open: 0.0,
-                tween: None,
-                placed: false,
+                open: [0.0; 2],
+                tween: [None; 2],
+                placed: [false; 2],
+                dirty: false,
             });
         }
         self.all_picks = scene
@@ -521,7 +561,7 @@ impl AppState {
                 .walls
                 .iter()
                 .flat_map(|w| &w.openings)
-                .filter_map(|o| o.contact.as_ref());
+                .flat_map(floorlight_house::Opening::contacts);
             for e in objects.chain(contacts) {
                 self.scene_floors.push((e.to_ref(), fi));
             }
@@ -776,7 +816,7 @@ impl AppState {
                     .map(|o| (f, w, o))
             })
         })?;
-        let contact = o.contact.as_ref()?.to_ref();
+        let contact = o.contacts().next()?.to_ref();
         let (a, b) = (f.nodes.get(&w.from)?, f.nodes.get(&w.to)?);
         let (a, b) = (glam::Vec2::new(a.0, a.1), glam::Vec2::new(b.0, b.1));
         let p = a + (b - a).normalize_or_zero() * (o.offset + o.width * 0.5);
@@ -1770,13 +1810,13 @@ impl AppState {
                         m.pending |= m.set_open(visual.open, now_ms);
                         continue;
                     }
-                    Target::Leaf(li) => {
+                    Target::Leaf(li, which) => {
                         // an opening contact is a contact whatever its device class
                         let open = match (view, self.registry.by_id("contact")) {
                             (Some(v), Some(k)) => k.visual(v).open,
                             _ => 0.0,
                         };
-                        self.leaves[li].set_target(open, now_ms, &self.base, changes);
+                        self.leaves[li].set_target(which, open, now_ms);
                         leaves_moved = true;
                         continue;
                     }
@@ -1812,18 +1852,24 @@ impl AppState {
         }
         let mut animating = false;
         for leaf in &mut self.leaves {
-            let Some(t) = leaf.tween else {
+            if !leaf.dirty && leaf.tween[0].is_none() && leaf.tween[1].is_none() {
                 continue;
-            };
-            leaves_moved = true;
-            let open = t.value(now_ms);
-            leaf.push_models(open, &self.base, changes);
-            if t.done(now_ms) {
-                leaf.open = t.to;
-                leaf.tween = None;
-            } else {
-                animating = true;
             }
+            leaf.dirty = false;
+            leaves_moved = true;
+            let mut open = leaf.open;
+            for (i, slot) in leaf.tween.iter_mut().enumerate() {
+                if let Some(t) = *slot {
+                    open[i] = t.value(now_ms);
+                    if t.done(now_ms) {
+                        leaf.open[i] = t.to;
+                        *slot = None;
+                    } else {
+                        animating = true;
+                    }
+                }
+            }
+            leaf.push_models(open, &self.base, changes);
         }
         let mut spinning = false;
         for m in &mut self.motions {
@@ -2490,6 +2536,116 @@ mod tests {
         a.abs_diff_eq(b, 1e-4)
     }
 
+    /// F14: a double casement window/patio door opens both sashes (90° door swing) when
+    /// only one contact is bound, and opens left and right sashes independently when both
+    /// `contact` and `contact_right` are bound.
+    #[test]
+    fn double_window_one_contact_opens_both_sashes_two_contacts_open_independently() {
+        let mut house =
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let w = &mut house.floors[0].walls[1].openings[0];
+        w.kind = floorlight_house::OpeningKind::DoubleWindow;
+        w.sill = 0.0;
+        w.height = 2.1;
+        w.width = 1.6;
+        w.contact = Some(floorlight_house::Entity("binary_sensor.patio_left".into()));
+        w.contact_right = None;
+
+        // Case 1: single sensor opens BOTH sashes
+        let (mut app, s, c) = setup();
+        let objects = floorlight_render::object_instances(
+            &house,
+            &floorlight_render::Palette::blueprint_dark_placeholder(),
+        );
+        let leaf = objects.leaves[0].clone();
+        app.set_scene(&house, &objects);
+        s.send(ServerMsg::ConnectionState(ConnectionState::Connected))
+            .unwrap();
+        s.send(ServerMsg::Snapshot {
+            entities: vec![state("binary_sensor.patio_left", "on")],
+        })
+        .unwrap();
+        app.on_server_msgs(&c, 0);
+        let mut changes = Vec::new();
+        app.frame(0, 16.0, &mut changes);
+        for &(slot, sash, part) in &leaf.slots {
+            let expected =
+                floorlight_house::sash_model(&leaf.pivot, if sash == 2 { 0.0 } else { 1.0 }, sash)
+                    * part;
+            let got = changes
+                .iter()
+                .find(|(sl, _)| *sl == slot)
+                .map(|(_, i)| glam::Mat4::from_cols_array_2d(&i.model))
+                .expect("slot updated");
+            assert!(
+                near(got, expected),
+                "single sensor should swing sash {sash} to 90° open"
+            );
+        }
+
+        // Case 2: two sensors open left and right sashes independently
+        house.floors[0].walls[1].openings[0].contact_right =
+            Some(floorlight_house::Entity("binary_sensor.patio_right".into()));
+        let (mut app, s, c) = setup();
+        let objects = floorlight_render::object_instances(
+            &house,
+            &floorlight_render::Palette::blueprint_dark_placeholder(),
+        );
+        let leaf = objects.leaves[0].clone();
+        app.set_scene(&house, &objects);
+        s.send(ServerMsg::ConnectionState(ConnectionState::Connected))
+            .unwrap();
+        s.send(ServerMsg::Snapshot {
+            entities: vec![
+                state("binary_sensor.patio_left", "on"),
+                state("binary_sensor.patio_right", "off"),
+            ],
+        })
+        .unwrap();
+        app.on_server_msgs(&c, 0);
+        let mut changes = Vec::new();
+        app.frame(0, 16.0, &mut changes);
+        // no duplicate slot updates in the same frame even when both contacts arrive together
+        let unique_slots: std::collections::HashSet<u32> =
+            changes.iter().map(|(sl, _)| *sl).collect();
+        assert_eq!(unique_slots.len(), changes.len());
+        for &(slot, sash, part) in &leaf.slots {
+            let open = if sash == 0 { 1.0 } else { 0.0 };
+            let expected = floorlight_house::sash_model(&leaf.pivot, open, sash) * part;
+            let got = changes
+                .iter()
+                .find(|(sl, _)| *sl == slot)
+                .map(|(_, i)| glam::Mat4::from_cols_array_2d(&i.model))
+                .expect("slot updated");
+            assert!(
+                near(got, expected),
+                "two sensors: only left sash (0) should be open, sash {sash} had wrong pose"
+            );
+        }
+
+        // Now open the right sensor: right sash swings open while left stays open
+        s.send(change("binary_sensor.patio_right", "on")).unwrap();
+        app.on_server_msgs(&c, 100);
+        changes.clear();
+        app.frame(100, 16.0, &mut changes);
+        changes.clear();
+        app.frame(100 + u64::from(SWING_MS), 16.0, &mut changes);
+        for &(slot, sash, part) in &leaf.slots {
+            let open = if sash == 2 { 0.0 } else { 1.0 };
+            let expected = floorlight_house::sash_model(&leaf.pivot, open, sash) * part;
+            let got = changes
+                .iter()
+                .find(|(sl, _)| *sl == slot)
+                .map(|(_, i)| glam::Mat4::from_cols_array_2d(&i.model))
+                .expect("slot updated after right sash tween");
+            assert!(
+                near(got, expected),
+                "after right sensor opens, both sashes should be open (sash {sash})"
+            );
+        }
+    }
+
     #[test]
     fn contact_known_at_startup_does_not_animate() {
         let (mut app, _s, _c, objects) = devices_scene("on");
@@ -2815,6 +2971,7 @@ mod tests {
             platform: None,
             category: None,
             hidden: false,
+            area: None,
         }];
         // an answer to an older request is ignored
         s.send(ServerMsg::EntityList {

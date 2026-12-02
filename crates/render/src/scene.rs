@@ -160,11 +160,15 @@ pub struct SceneMover {
     pub local: Mat4,
 }
 
-/// A door leaf or window sash that a contact sensor animates.
+/// A door leaf or window sash that one (or, for a double window, two; F14) contact
+/// sensor animates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneLeaf {
     pub id: OpeningId,
-    pub contact: Entity,
+    /// Primary / left sash contact (`None` only when solely `contact_right` is bound).
+    pub contact: Option<Entity>,
+    /// Optional right sash contact for `OpeningKind::DoubleWindow` (F14).
+    pub contact_right: Option<Entity>,
     pub pivot: OpeningPivot,
     /// Each slot with its sash and its part transform in leaf space: the instance model
     /// is `sash_model(pivot, open, sash) * part`.
@@ -324,10 +328,12 @@ fn push_leaves(house: &floorlight_house::House, palette: &Palette, out: &mut Sce
             .enumerate()
             .flat_map(|(wi, w)| w.openings.iter().map(move |o| (wi, o)))
         {
-            let (Some(contact), Some(pivot)) = (&o.contact, pivots.iter().find(|p| p.id == o.id))
-            else {
+            let Some(pivot) = pivots.iter().find(|p| p.id == o.id) else {
                 continue;
             };
+            if o.contact.is_none() && o.contact_right.is_none() {
+                continue;
+            }
             // the wall's slot with the cap flag: the leaf drops with the cutaway (review M5)
             let leaf_slot = [layout.wall_slot(fi, wi as u32), 1, 0, 0];
             let slots = leaf_parts(o.kind)
@@ -346,7 +352,8 @@ fn push_leaves(house: &floorlight_house::House, palette: &Palette, out: &mut Sce
                 .collect();
             out.leaves.push(SceneLeaf {
                 id: o.id.clone(),
-                contact: contact.clone(),
+                contact: o.contact.clone(),
+                contact_right: o.contact_right.clone(),
                 pivot: pivot.clone(),
                 slots,
             });

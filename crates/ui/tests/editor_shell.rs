@@ -97,8 +97,9 @@ fn add_object_shows_the_full_library_with_search() {
     assert!(!all.iter().any(|s| s.contains("Sofa, 3 seats")), "{all:?}");
 }
 
-/// F7: a window's form offers single or double sashes; "Double" makes it a double
-/// casement window in the house.
+/// F7 / F14: an opening's form switches between Door, Window and Double; "Double" makes it
+/// a double casement window/patio door and shows the optional second contact sensor, while
+/// a single door or window shows only one contact sensor.
 #[test]
 fn window_form_switches_to_a_double_window() {
     let (mut shell, _s, mut host) = editor_shell();
@@ -106,17 +107,22 @@ fn window_form_switches_to_a_double_window() {
         Some(Hit::Opening(WallId::from("w2"), OpeningId::from("win1")));
     shell.ui_pass_for_test(100, &mut host);
     let out = shell.ui_pass_for_test(132, &mut host);
-    let double = text_pos(&out, "Double").expect("the sash choice");
+    assert!(text_pos(&out, "Right contact (optional)").is_none());
+    let double = text_pos(&out, "Double").expect("the opening type choice");
     click(&mut shell, &mut host, double, 200);
-    shell.ui_pass_for_test(260, &mut host);
+    let out = shell.ui_pass_for_test(260, &mut host);
     let kind = shell.scene.house.floors[0].walls[1].openings[0].kind;
     assert_eq!(kind, floorlight_house::OpeningKind::DoubleWindow);
-    // a door has no such choice
+    assert!(text_pos(&out, "Contact (left / both)").is_some());
+    assert!(text_pos(&out, "Right contact (optional)").is_some());
+    assert!(text_pos(&out, "Hinge").is_none());
+    // a door shows only one contact sensor and keeps its Hinge choice
     shell.editor_mut_for_test().unwrap().selection =
         Some(Hit::Opening(WallId::from("w1"), OpeningId::from("d1")));
     shell.ui_pass_for_test(300, &mut host);
     let out = shell.ui_pass_for_test(332, &mut host);
-    assert!(text_pos(&out, "Double").is_none());
+    assert!(text_pos(&out, "Right contact (optional)").is_none());
+    assert!(text_pos(&out, "Hinge").is_some());
 }
 
 #[test]

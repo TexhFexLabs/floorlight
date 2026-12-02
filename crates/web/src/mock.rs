@@ -109,6 +109,7 @@ impl MockCore {
                         platform: None,
                         category: None,
                         hidden: false,
+                        area: None,
                     })
                     .collect(),
             }],

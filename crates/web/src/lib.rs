@@ -81,9 +81,158 @@ pub fn backend_choice(query: &str) -> BackendChoice {
     }
 }
 
+/// Host operating system detected from browser `navigator.userAgent` and `navigator.platform`
+/// so egui maps Command (`⌘`) on macOS/iOS and Ctrl on Windows/Linux (F13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrowserOs {
+    Mac,
+    Ios,
+    Windows,
+    Android,
+    Linux,
+    Unknown,
+}
+
+impl BrowserOs {
+    pub fn is_mac(self) -> bool {
+        matches!(self, Self::Mac | Self::Ios)
+    }
+}
+
+pub fn detect_browser_os(user_agent: &str, platform: &str) -> BrowserOs {
+    let ua = user_agent.to_ascii_lowercase();
+    let plat = platform.to_ascii_lowercase();
+    if ua.contains("iphone") || ua.contains("ipad") || ua.contains("ipod") {
+        BrowserOs::Ios
+    } else if ua.contains("android") {
+        BrowserOs::Android
+    } else if ua.contains("mac") || plat.contains("mac") {
+        BrowserOs::Mac
+    } else if ua.contains("win") || plat.contains("win") {
+        BrowserOs::Windows
+    } else if ua.contains("linux") || ua.contains("x11") || plat.contains("linux") {
+        BrowserOs::Linux
+    } else {
+        BrowserOs::Unknown
+    }
+}
+
+/// Clipboard keyboard shortcut recognized in the web host (F13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipboardAction {
+    Copy,
+    Cut,
+    Paste,
+}
+
+pub fn clipboard_action(
+    is_mac: bool,
+    meta: bool,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+    key: &str,
+) -> Option<ClipboardAction> {
+    let cmd = if is_mac { meta && !ctrl } else { ctrl && !meta };
+    if !cmd || alt || shift {
+        return None;
+    }
+    if key.eq_ignore_ascii_case("c") {
+        Some(ClipboardAction::Copy)
+    } else if key.eq_ignore_ascii_case("x") {
+        Some(ClipboardAction::Cut)
+    } else if key.eq_ignore_ascii_case("v") {
+        Some(ClipboardAction::Paste)
+    } else {
+        None
+    }
+}
+
+/// Whether the canvas `keydown` listener should call `preventDefault()` (F13).
+/// Returns `false` for Paste (`Cmd/Ctrl+V`) so the browser fires a synchronous native
+/// `paste` event with `clipboardData` (works over HTTP/HTTPS and inside HA ingress without
+/// permission prompts), and for standard browser navigation/DevTools keys.
+pub fn should_prevent_keydown(
+    is_mac: bool,
+    meta: bool,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+    key: &str,
+) -> bool {
+    if clipboard_action(is_mac, meta, ctrl, alt, shift, key) == Some(ClipboardAction::Paste) {
+        return false;
+    }
+    if matches!(key, "F5" | "F12") {
+        return false;
+    }
+    let cmd = if is_mac { meta } else { ctrl };
+    if cmd && !alt && !shift && matches!(key.to_ascii_lowercase().as_str(), "r" | "w" | "t" | "l") {
+        return false;
+    }
+    if cmd && (shift || alt) && key.eq_ignore_ascii_case("i") {
+        return false;
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_os_and_clipboard_shortcuts() {
+        assert_eq!(
+            detect_browser_os(
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15",
+                "MacIntel"
+            ),
+            BrowserOs::Mac
+        );
+        assert_eq!(
+            detect_browser_os("Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X)", "iPad"),
+            BrowserOs::Ios
+        );
+        assert_eq!(
+            detect_browser_os("Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Win32"),
+            BrowserOs::Windows
+        );
+        assert_eq!(
+            detect_browser_os("Mozilla/5.0 (X11; Linux x86_64)", "Linux x86_64"),
+            BrowserOs::Linux
+        );
+        // macOS uses Cmd (meta), Windows/Linux uses Ctrl
+        assert_eq!(
+            clipboard_action(true, true, false, false, false, "c"),
+            Some(ClipboardAction::Copy)
+        );
+        assert_eq!(
+            clipboard_action(true, true, false, false, false, "v"),
+            Some(ClipboardAction::Paste)
+        );
+        assert_eq!(clipboard_action(true, false, true, false, false, "c"), None);
+        assert_eq!(
+            clipboard_action(false, false, true, false, false, "x"),
+            Some(ClipboardAction::Cut)
+        );
+        // Paste must not preventDefault so the browser fires the native DOM paste event,
+        // while Cmd+A / Cmd+C / Cmd+S must preventDefault so the browser does not hijack them.
+        assert!(!should_prevent_keydown(
+            true, true, false, false, false, "v"
+        ));
+        assert!(!should_prevent_keydown(
+            false, false, true, false, false, "v"
+        ));
+        assert!(should_prevent_keydown(true, true, false, false, false, "a"));
+        assert!(should_prevent_keydown(true, true, false, false, false, "c"));
+        assert!(should_prevent_keydown(true, true, false, false, false, "s"));
+        assert!(!should_prevent_keydown(
+            true, true, false, false, false, "r"
+        ));
+        assert!(!should_prevent_keydown(
+            false, false, false, false, false, "F12"
+        ));
+    }
 
     /// Review I7: the overlay shows the time between presented frames, not the CPU time
     /// of one frame (browsers do not wait for the GPU in submit). The first frame after an

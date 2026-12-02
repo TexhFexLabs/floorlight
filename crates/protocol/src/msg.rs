@@ -539,6 +539,9 @@ pub struct EntityInfo {
     /// Hidden in HA (`hidden_by`; registry only, P8.G.5).
     #[serde(default)]
     pub hidden: bool,
+    /// HA area name (from the entity's own `area_id` or its device's; registry only, F12).
+    #[serde(default)]
+    pub area: Option<Box<str>>,
 }
 
 /// Client → core/hub. `Hello` is frozen like [`ServerMsg::Hello`].

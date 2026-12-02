@@ -203,6 +203,8 @@ pub const NEW_FLOOR_HEIGHT: f32 = 2.60;
 pub enum EntityTarget {
     Object(ObjectId),
     OpeningContact(WallId, OpeningId),
+    /// Second contact sensor for the right sash of a [`OpeningKind::DoubleWindow`] (F14).
+    OpeningContactRight(WallId, OpeningId),
     /// One of a room's climate sensors (P4.1.3).
     RoomClimate(RoomId, ClimateSlot),
     /// A media player object's remote (P4.2.3).
@@ -230,9 +232,11 @@ pub struct OpeningPatch {
     pub sill: Option<f32>,
     pub hinge: Option<Hinge>,
     pub swing: Option<Swing>,
-    /// Window or double window (F7).
+    /// Door, single window or double casement window (F7/F14).
     pub kind: Option<OpeningKind>,
     pub contact: Option<Option<Entity>>,
+    /// Second contact sensor for the right sash of a double window (F14).
+    pub contact_right: Option<Option<Entity>>,
 }
 
 /// Door default size (width, height, sill) in metres.
@@ -267,6 +271,7 @@ pub fn new_opening(floor: &Floor, kind: OpeningKind, offset: f32) -> Opening {
         hinge: Hinge::Left,
         swing: Swing::Inward,
         contact: None,
+        contact_right: None,
     }
 }
 
@@ -767,6 +772,12 @@ impl EditCommand {
                 if let Some(c) = p.contact {
                     o.contact = c;
                 }
+                if let Some(c) = p.contact_right {
+                    o.contact_right = c;
+                }
+                if o.kind != OpeningKind::DoubleWindow {
+                    o.contact_right = None;
+                }
             }
             Self::DeleteOpening { floor, wall, id } => {
                 let w = wall_mut(floor_mut(house, floor)?, wall)?;
@@ -864,6 +875,9 @@ impl EditCommand {
                     EntityTarget::ObjectRemote(id) => object_mut(f, id)?.remote = entity.clone(),
                     EntityTarget::OpeningContact(w, o) => {
                         opening_mut(wall_mut(f, w)?, o)?.contact = entity.clone();
+                    }
+                    EntityTarget::OpeningContactRight(w, o) => {
+                        opening_mut(wall_mut(f, w)?, o)?.contact_right = entity.clone();
                     }
                     EntityTarget::RoomOccupancy(room) => {
                         f.rooms

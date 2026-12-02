@@ -433,8 +433,14 @@ impl Editor {
         let (wall, form) = self.opening_form.as_mut().expect("set above");
         let mut commit = false;
         let mut choose_contact = false;
+        let mut choose_contact_right = false;
         let mut contact = form
             .contact
+            .as_ref()
+            .map(|e| e.0.to_string())
+            .unwrap_or_default();
+        let mut contact_right = form
+            .contact_right
             .as_ref()
             .map(|e| e.0.to_string())
             .unwrap_or_default();
@@ -443,24 +449,24 @@ impl Editor {
             &i18n.t("editor-opening-title"),
             &t,
         ));
-        if form.kind.is_window() {
-            // F7: a single sash or a double casement window
-            let (single, double) = (
-                i18n.t("editor-window-single"),
-                i18n.t("editor-window-double"),
-            );
-            commit |= form::choice(
-                ui,
-                &t,
-                &i18n.t("editor-window-kind"),
-                "opening-kind",
-                &mut form.kind,
-                &[
-                    (OpeningKind::Window, single.as_ref()),
-                    (OpeningKind::DoubleWindow, double.as_ref()),
-                ],
-            );
-        }
+        // F7/F14: switch between door, single window and double casement window/patio door
+        let (door_lbl, single, double) = (
+            i18n.t("editor-tool-door"),
+            i18n.t("editor-window-single"),
+            i18n.t("editor-window-double"),
+        );
+        commit |= form::choice(
+            ui,
+            &t,
+            &i18n.t("editor-window-kind"),
+            "opening-kind",
+            &mut form.kind,
+            &[
+                (OpeningKind::Door, door_lbl.as_ref()),
+                (OpeningKind::Window, single.as_ref()),
+                (OpeningKind::DoubleWindow, double.as_ref()),
+            ],
+        );
         commit |= form::number(
             ui,
             &t,
@@ -512,17 +518,40 @@ impl Editor {
             ],
         );
         ui.add_space(t.space[1]);
-        form::row(ui, &t, &i18n.t("editor-contact"), |ui| {
+        let is_double = form.kind == OpeningKind::DoubleWindow;
+        let contact_label = i18n.t(if is_double {
+            "editor-contact-left"
+        } else {
+            "editor-contact"
+        });
+        form::row(ui, &t, &contact_label, |ui| {
             choose_contact = crate::ds::widgets::Button::new(&i18n.t("picker-choose"))
                 .size(crate::ds::widgets::ButtonSize::S)
                 .show(ui)
                 .clicked();
         });
         commit |= crate::ds::widgets::TextField::new(&mut contact)
+            .id(egui::Id::unique("opening-contact-left"))
             .mono()
             .placeholder("binary_sensor.…") // i18n-ok: an example value
             .show(ui)
             .lost_focus();
+        if is_double {
+            ui.add_space(t.space[1]);
+            form::row(ui, &t, &i18n.t("editor-contact-right"), |ui| {
+                choose_contact_right = crate::ds::widgets::Button::new(&i18n.t("picker-choose"))
+                    .size(crate::ds::widgets::ButtonSize::S)
+                    .show(ui)
+                    .clicked();
+            });
+            commit |= crate::ds::widgets::TextField::new(&mut contact_right)
+                .id(egui::Id::unique("opening-contact-right"))
+                .mono()
+                .placeholder("binary_sensor.…") // i18n-ok: an example value
+                .show(ui)
+                .lost_focus();
+            crate::ds::text::wrapped_small(ui, i18n.t("editor-double-contact-hint"), &t);
+        }
         ui.add_space(t.space[1]);
         let delete = form::action(
             ui,
@@ -531,9 +560,20 @@ impl Editor {
         );
         let contact = contact.trim();
         form.contact = (!contact.is_empty()).then(|| Entity(contact.into()));
+        let contact_right = contact_right.trim();
+        form.contact_right =
+            (is_double && !contact_right.is_empty()).then(|| Entity(contact_right.into()));
         if choose_contact {
             let assign =
                 floorlight_house::edit::EntityTarget::OpeningContact(wall.clone(), form.id.clone());
+            self.open_picker(floor, assign, picker::Target::OpeningContact);
+            return;
+        }
+        if choose_contact_right {
+            let assign = floorlight_house::edit::EntityTarget::OpeningContactRight(
+                wall.clone(),
+                form.id.clone(),
+            );
             self.open_picker(floor, assign, picker::Target::OpeningContact);
             return;
         }
@@ -559,6 +599,7 @@ impl Editor {
                     swing: Some(form.swing),
                     kind: Some(form.kind),
                     contact: Some(form.contact.clone()),
+                    contact_right: Some(form.contact_right.clone()),
                 },
             });
         }

@@ -851,6 +851,7 @@ impl DemoSource {
                 platform: None,
                 category: None,
                 hidden: false,
+                area: None,
             })
             .collect()
     }

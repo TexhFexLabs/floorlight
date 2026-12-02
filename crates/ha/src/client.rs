@@ -232,32 +232,57 @@ enum Phase {
 /// An unanswered registry listing fails after this long.
 pub const REGISTRY_TIMEOUT_MS: u64 = 10_000;
 
-/// A registry listing in flight: both lists must arrive.
+/// A registry listing in flight: entities, devices and areas must arrive.
 #[derive(Debug)]
 struct RegistryReq {
     req: u32,
     started_ms: u64,
     entities_id: u32,
     devices_id: u32,
+    areas_id: u32,
     entities: Option<serde_json::Value>,
     devices: Option<serde_json::Value>,
+    areas: Option<serde_json::Value>,
 }
 
-/// Entity infos from the HA entity and device registry lists.
+/// Entity infos from the HA entity, device and area registry lists.
 fn registry_infos(
     entities: &serde_json::Value,
     devices: &serde_json::Value,
+    areas: &serde_json::Value,
     source: SourceId,
 ) -> Vec<EntityInfo> {
-    let str_of =
-        |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_owned);
-    let device_name = |id: &str| {
-        devices
-            .as_array()?
-            .iter()
-            .find(|d| d.get("id").and_then(|x| x.as_str()) == Some(id))
-            .and_then(|d| str_of(d, "name_by_user").or_else(|| str_of(d, "name")))
+    use std::collections::HashMap;
+    let str_of = |v: &serde_json::Value, k: &str| {
+        v.get(k)
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
     };
+    let area_names: HashMap<&str, &str> = areas
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| {
+            let id = a.get("area_id")?.as_str()?;
+            let name = a.get("name")?.as_str().filter(|s| !s.is_empty())?;
+            Some((id, name))
+        })
+        .collect();
+    let device_map: HashMap<&str, (Option<String>, Option<&str>)> = devices
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| {
+            let id = d.get("id")?.as_str()?;
+            let name = str_of(d, "name_by_user").or_else(|| str_of(d, "name"));
+            let area_id = d
+                .get("area_id")
+                .and_then(|x| x.as_str())
+                .filter(|s| !s.is_empty());
+            Some((id, (name, area_id)))
+        })
+        .collect();
     entities
         .as_array()
         .map(|list| {
@@ -270,7 +295,14 @@ fn registry_infos(
                         .or_else(|| str_of(e, "original_name"))
                         .unwrap_or_else(|| id.clone());
                     let device_id = str_of(e, "device_id");
-                    let device = device_id.as_deref().and_then(device_name);
+                    let dev_entry = device_id.as_deref().and_then(|d| device_map.get(d));
+                    let device = dev_entry.and_then(|(n, _)| n.clone());
+                    let area_id = e
+                        .get("area_id")
+                        .and_then(|x| x.as_str())
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| dev_entry.and_then(|(_, a)| *a));
+                    let area = area_id.and_then(|a| area_names.get(a).copied());
                     Some(EntityInfo {
                         id: EntityRef::new(source, &id),
                         name: name.into(),
@@ -279,6 +311,7 @@ fn registry_infos(
                         platform: str_of(e, "platform").map(Into::into),
                         category: str_of(e, "entity_category").map(Into::into),
                         hidden: e.get("hidden_by").is_some_and(|h| !h.is_null()),
+                        area: area.map(Into::into),
                     })
                 })
                 .collect()
@@ -489,24 +522,30 @@ impl HaClient {
                 } else if let Some(r) = self
                     .registry
                     .as_mut()
-                    .filter(|r| r.entities_id == id || r.devices_id == id)
+                    .filter(|r| r.entities_id == id || r.devices_id == id || r.areas_id == id)
                 {
-                    if !success {
+                    if !success && r.areas_id == id {
+                        // area names are optional: keep entities and devices even if HA refuses areas
+                        r.areas = Some(serde_json::Value::Array(Vec::new()));
+                    } else if !success {
                         let code = error.map_or_else(|| "unknown".into(), |e| e.code);
                         out.entity_list = Some((r.req, Err(code)));
                         self.registry = None;
+                        return;
                     } else {
                         let v = result.unwrap_or(serde_json::Value::Null);
                         if r.entities_id == id {
                             r.entities = Some(v);
-                        } else {
+                        } else if r.devices_id == id {
                             r.devices = Some(v);
+                        } else {
+                            r.areas = Some(v);
                         }
-                        if let (Some(e), Some(d)) = (&r.entities, &r.devices) {
-                            out.entity_list =
-                                Some((r.req, Ok(registry_infos(e, d, self.cfg.source))));
-                            self.registry = None;
-                        }
+                    }
+                    if let (Some(e), Some(d), Some(a)) = (&r.entities, &r.devices, &r.areas) {
+                        out.entity_list =
+                            Some((r.req, Ok(registry_infos(e, d, a, self.cfg.source))));
+                        self.registry = None;
                     }
                 } else if let Some(i) = self.in_flight.iter().position(|(ha, _)| *ha == id) {
                     let (_, cmd) = self.in_flight.swap_remove(i);
@@ -659,18 +698,23 @@ impl HaClient {
             out.entity_list = Some((req, Err("not_connected".into())));
             return;
         }
-        let (entities_id, devices_id) = (self.alloc_id(), self.alloc_id());
+        let (entities_id, devices_id, areas_id) =
+            (self.alloc_id(), self.alloc_id(), self.alloc_id());
         out.send
             .push(wire::list(entities_id, "config/entity_registry/list"));
         out.send
             .push(wire::list(devices_id, "config/device_registry/list"));
+        out.send
+            .push(wire::list(areas_id, "config/area_registry/list"));
         self.registry = Some(RegistryReq {
             req,
             started_ms: now_ms,
             entities_id,
             devices_id,
+            areas_id,
             entities: None,
             devices: None,
+            areas: None,
         });
     }
 
@@ -1051,7 +1095,7 @@ mod tests {
         );
     }
 
-    fn registry_req(c: &mut HaClient) -> (u32, u32) {
+    fn registry_req(c: &mut HaClient) -> (u32, u32, u32) {
         let out = input(c, Input::ListRegistry { req: 7, now_ms: 10 });
         let msgs = sent(&out);
         let id_of = |t: &str| {
@@ -1063,26 +1107,36 @@ mod tests {
         (
             id_of("config/entity_registry/list"),
             id_of("config/device_registry/list"),
+            id_of("config/area_registry/list"),
         )
     }
 
     #[test]
-    fn registry_listing_names_entities_and_devices() {
+    fn registry_listing_names_entities_devices_and_areas() {
         let mut c = connected(0);
-        let (ents, devs) = registry_req(&mut c);
+        let (ents, devs, areas) = registry_req(&mut c);
+        let out = text(
+            &mut c,
+            json!({"id":areas,"type":"result","success":true,"result":[
+                {"area_id":"living","name":"Wohnzimmer"},
+                {"area_id":"bed","name":"Schlafzimmer"}
+            ]}),
+            15,
+        );
+        assert!(out.entity_list.is_none(), "waits for all three lists");
         let out = text(
             &mut c,
             json!({"id":devs,"type":"result","success":true,"result":[
-                {"id":"dev1","name":"Hue bridge","name_by_user":"Living hue"}
+                {"id":"dev1","name":"Hue bridge","name_by_user":"Living hue","area_id":"living"}
             ]}),
             20,
         );
-        assert!(out.entity_list.is_none(), "waits for both lists");
+        assert!(out.entity_list.is_none(), "waits for entities list");
         let out = text(
             &mut c,
             json!({"id":ents,"type":"result","success":true,"result":[
-                {"entity_id":"light.a","name":null,"original_name":"Ceiling","device_id":"dev1","platform":"hue"},
-                {"entity_id":"switch.b","name":"Coffee","original_name":"Plug","device_id":null,
+                {"entity_id":"light.a","name":null,"original_name":"Ceiling","device_id":"dev1","area_id":null,"platform":"hue"},
+                {"entity_id":"switch.b","name":"Coffee","original_name":"Plug","device_id":"dev1","area_id":"bed",
                  "platform":"sonos","entity_category":"config","hidden_by":"user"}
             ]}),
             30,
@@ -1095,8 +1149,12 @@ mod tests {
         assert_eq!(list[0].id.id.as_str(), "light.a");
         assert_eq!(&*list[0].name, "Ceiling");
         assert_eq!(list[0].device.as_deref(), Some("Living hue"));
+        // inherits its device's area when its own area_id is null
+        assert_eq!(list[0].area.as_deref(), Some("Wohnzimmer"));
         assert_eq!(&*list[1].name, "Coffee");
-        assert_eq!(list[1].device, None);
+        assert_eq!(list[1].device.as_deref(), Some("Living hue"));
+        // entity's own area_id overrides its device's area
+        assert_eq!(list[1].area.as_deref(), Some("Schlafzimmer"));
         // P8.G.4/P8.G.5: the integration, the category and hidden entities
         assert_eq!(list[0].platform.as_deref(), Some("hue"));
         assert_eq!(list[0].category, None);
@@ -1221,7 +1279,12 @@ mod tests {
     #[test]
     fn registry_carries_device_ids() {
         let mut c = connected(0);
-        let (ents, devs) = registry_req(&mut c);
+        let (ents, devs, areas) = registry_req(&mut c);
+        text(
+            &mut c,
+            json!({"id":areas,"type":"result","success":true,"result":[]}),
+            15,
+        );
         text(
             &mut c,
             json!({"id":devs,"type":"result","success":true,"result":[
@@ -1248,13 +1311,42 @@ mod tests {
     #[test]
     fn registry_denied_is_an_error() {
         let mut c = connected(0);
-        let (ents, _) = registry_req(&mut c);
+        let (ents, _, _) = registry_req(&mut c);
         let out = text(
             &mut c,
             json!({"id":ents,"type":"result","success":false,"error":{"code":"unauthorized","message":"Unauthorized"}}),
             20,
         );
         assert_eq!(out.entity_list, Some((7, Err("unauthorized".into()))));
+    }
+
+    /// Area registry denial degrades cleanly to no areas instead of dropping the entity list.
+    #[test]
+    fn area_registry_failure_still_returns_entities() {
+        let mut c = connected(0);
+        let (ents, devs, areas) = registry_req(&mut c);
+        text(
+            &mut c,
+            json!({"id":areas,"type":"result","success":false,"error":{"code":"unknown_command","message":"no"}}),
+            15,
+        );
+        text(
+            &mut c,
+            json!({"id":devs,"type":"result","success":true,"result":[]}),
+            20,
+        );
+        let out = text(
+            &mut c,
+            json!({"id":ents,"type":"result","success":true,"result":[
+                {"entity_id":"light.a","name":"Lamp"}
+            ]}),
+            25,
+        );
+        let (_, Ok(list)) = out.entity_list.expect("entity list") else {
+            panic!("should still succeed")
+        };
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].area, None);
     }
 
     /// Phase 2 review M10: an unanswered registry request ends with an error after 10 s.
@@ -1282,7 +1374,12 @@ mod tests {
     #[test]
     fn disabled_entities_are_not_listed() {
         let mut c = connected(0);
-        let (ents, devs) = registry_req(&mut c);
+        let (ents, devs, areas) = registry_req(&mut c);
+        text(
+            &mut c,
+            json!({"id":areas,"type":"result","success":true,"result":[]}),
+            1,
+        );
         text(
             &mut c,
             json!({"id":devs,"type":"result","success":true,"result":[]}),
