@@ -72,3 +72,64 @@ impl fmt::Display for ImportError {
 }
 
 impl std::error::Error for ImportError {}
+
+/// Imports a file from its bytes, by the extension of `name` (case-insensitive): a
+/// floorlight house (`.ron`) as it is, a Sweet Home 3D plan (`.sh3`) where the importer is
+/// built in (native only). The web panel has no file system and uses this (1.0.2); the
+/// native app reads the file and calls it too.
+pub fn import_bytes(name: &str, bytes: &[u8]) -> Result<Import, ImportError> {
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext == "ron" {
+        let text =
+            std::str::from_utf8(bytes).map_err(|e| ImportError::Xml(format!("{name}: {e}")))?;
+        let house = crate::model::from_ron_str(text).map_err(ImportError::Invalid)?;
+        let mut report = ImportReport::default();
+        for f in &house.floors {
+            report.floors += 1;
+            report.walls += f.walls.len() as u32;
+            report.openings += f.walls.iter().map(|w| w.openings.len() as u32).sum::<u32>();
+            report.rooms += f.rooms.len() as u32;
+            report.objects += f.objects.len() as u32;
+        }
+        return Ok(Import { house, report });
+    }
+    #[cfg(feature = "import-sh3d")]
+    {
+        let sh3d = sh3d::Sh3dImporter::default();
+        if sh3d.extensions().contains(&ext.as_str()) {
+            return sh3d.import(bytes);
+        }
+    }
+    Err(ImportError::Unsupported(ext))
+}
+
+#[cfg(test)]
+mod bytes_tests {
+    use super::*;
+
+    const MINIMAL: &str = include_str!("../../../../examples/houses/minimal.ron");
+
+    /// 1.0.2: the web panel imports from bytes too (it has no file system).
+    #[test]
+    fn imports_a_house_file_from_bytes() {
+        let i = import_bytes("house.ron", MINIMAL.as_bytes()).unwrap();
+        assert_eq!(i.report.floors, 1);
+        assert!(i.report.rooms >= 1);
+        assert!(matches!(
+            import_bytes("broken.RON", b"(floors: ["),
+            Err(ImportError::Invalid(_))
+        ));
+        assert!(matches!(
+            import_bytes("notes.txt", b"x"),
+            Err(ImportError::Unsupported(_))
+        ));
+        #[cfg(not(feature = "import-sh3d"))]
+        assert!(matches!(
+            import_bytes("plan.sh3", b"PK"),
+            Err(ImportError::Unsupported(_))
+        ));
+    }
+}
