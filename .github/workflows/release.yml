@@ -159,7 +159,7 @@ jobs:
             out=$(docker run --rm --entrypoint ldd "$image" /usr/bin/floorlight)
             echo "$out"
             if echo "$out" | grep -q "not found"; then echo "the binary does not load in the image"; exit 1; fi
-            test -s <(docker run --rm --entrypoint cat "$image" /etc/ssl/certs/ca-certificates.crt)
+            docker run --rm --entrypoint test "$image" -s /etc/ssl/certs/ca-certificates.crt
           fi
           docker push "$image"
           echo "pushed $image"
