@@ -317,10 +317,14 @@ mod tests {
                 "Living room speaker (Echo)",
                 Some("alexa_devices"),
             ),
-            info("media_player.fernseher", "Sonos Arc", Some("sonos")),
+            info(
+                "media_player.living_room",
+                "Living room speaker",
+                Some("sonos"),
+            ),
         ];
         let all = |_: &str| true;
-        assert_eq!(EntityPicker::filter(&items, "sonos", &all), [1, 0]);
+        assert_eq!(EntityPicker::filter(&items, "living", &all), [1, 0]);
         assert_eq!(EntityPicker::filter(&items, "", &all), [1, 0]);
         assert_eq!(integration_label("alexa_devices"), "Alexa Devices");
         assert_eq!(integration_label("sonos"), "Sonos");

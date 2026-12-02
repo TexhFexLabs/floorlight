@@ -20,3 +20,4 @@ credentials*.toml
 # local design export (the reference copy lives in docs/design/)
 /*.zip
 deploy/addon/floorlight-*
+dhat-heap.json

@@ -15,7 +15,7 @@ Continue the floorlight project. Talk to me in German. Goal: get as much planned
 ## 0. Load context
 Read CLAUDE.md, docs/SPEC.md, docs/plan/README.md and docs/plan/MASTER-PROMPT.md.
 While phase 8 (UI redesign) is open, also read docs/design/README.md (spec, preview log, and §11 with the additions after preview 4), docs/plan/details/phase-8-ui-redesign-steps.md (decisions D1–D40) and docs/dev/preview.md, and look at docs/design/ref/*.png. For WP8.9–WP8.14 also read ADRs 0044–0048.
-Read docs/dev/ha-test-access.md before anything touches the owner's Home Assistant, and the owner decisions of 2026-12-01 (evening) in docs/plan/README.md: from there on the session runs to the end of phase 8 without the owner.
+Read ~/.config/floorlight-dev/ha-test-access.md (owner-local, not in the repo) before anything touches the owner's Home Assistant, and the owner decisions of 2026-12-01 (evening) in docs/plan/README.md: from there on the session runs to the end of phase 8 without the owner.
 Then check the actual state:
 - git status, git fetch
 - local and remote branches `wp/*`
@@ -57,7 +57,7 @@ P. PREVIEW DUE (phase 8): the next open to-do in the phase 8 order is a 👁 pre
 
 R. RELEASE GATE (phase 8 end): the next open to-do is P8.R.3 or P8.R.4.
    → P8.R.3: the RC tags `v1.0.0-rc.N` and public add-on images are approved (2026-12-01): follow the step plan, tag the commit on `wp/8-redesign`.
-     P8.R.4: write the guides it names; then install the add-on yourself on the owner's HA from the repository (docs/dev/ha-test-access.md), open the panel, set up a house, pair the Mac app to `<HA host>:7420`, switch the couch spot once. Every problem: fix test-first on `wp/8-redesign`, cut the next `-rc.N`, test again.
+     P8.R.4: write the guides it names; then install the add-on yourself on the owner's HA from the repository (~/.config/floorlight-dev/ha-test-access.md (owner-local, not in the repo)), open the panel, set up a house, pair the Mac app to `<HA host>:7420`, switch the couch spot once. Every problem: fix test-first on `wp/8-redesign`, cut the next `-rc.N`, test again.
      When the RC works end to end: P8.R.2's PR is the final stop (see section 4). Do not merge it; after the owner's go: merge, P6.5.3.
 
 D. IMPLEMENT: otherwise.
