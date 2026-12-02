@@ -141,7 +141,8 @@ nodes, so the room polygon matches the walls. Every space that should have a vis
 An **outdoor room** (terrace, balcony) needs no walls: its boundary may use the house wall's
 nodes on one side and its own nodes elsewhere. A wall that only fences the terrace (a parapet)
 gets no roof over it; the house wall to the terrace stays a normal wall, so a door or a
-floor-to-ceiling window in it leads outside. Example, a 3 × 2.5 m terrace north of the
+floor-to-ceiling window in it leads outside. A courtyard surrounded by indoor rooms on every
+side is still roofed in 1.1. Example, a 3 × 2.5 m terrace north of the
 bedroom's wall `d → e` in the worked example below (add the nodes `t1`, `t2` to `nodes`):
 
 ```ron

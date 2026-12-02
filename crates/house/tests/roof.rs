@@ -282,3 +282,109 @@ fn outdoor_floor_slab_is_tagged() {
             .all(|&t| t == u32::MAX)
     );
 }
+
+/// Review I1: no room behind the house wall (an unroomed space, a half-finished plan): the
+/// closed wall face still counts as indoor, so the house keeps its whole roof and ceiling.
+#[test]
+fn unroomed_space_behind_the_house_wall_keeps_the_roof() {
+    let mut h = house_with_terrace(true);
+    h.floors[0].rooms.remove(0);
+    let m = &build_geometry(&h).unwrap().floors[0].meshes;
+    assert!(
+        (top_area(&m.roof) - 80.0).abs() < 1e-2,
+        "{}",
+        top_area(&m.roof)
+    );
+    let (_, hi) = bounds(&m.roof);
+    assert!((hi.y - 8.0).abs() < 1e-3, "{hi}");
+    assert!((bounds(&m.ceiling_shadow_only).1.y - 8.0).abs() < 1e-3);
+}
+
+/// Review I2: a terrace drawn along the inner faces of its parapets (10 cm off their centre
+/// lines) is still not roofed.
+#[test]
+fn terrace_on_the_parapets_inner_faces_gets_no_roof() {
+    let mut h = house_with_terrace(true);
+    let f = &mut h.floors[0];
+    for (id, p) in [
+        ("i1", (0.2, 8.0)),
+        ("i2", (9.8, 8.0)),
+        ("i3", (9.8, 11.8)),
+        ("i4", (0.2, 11.8)),
+    ] {
+        f.nodes.insert(NodeId::from(id), p);
+    }
+    f.rooms[1].boundary = ["i1", "i2", "i3", "i4"].map(NodeId::from).to_vec();
+    let m = &build_geometry(&h).unwrap().floors[0].meshes;
+    let (_, hi) = bounds(&m.roof);
+    assert!((hi.y - 8.0).abs() < 1e-3, "roof ends at the house: {hi}");
+    assert!(
+        (top_area(&m.roof) - 80.0).abs() < 1e-2,
+        "{}",
+        top_area(&m.roof)
+    );
+}
+
+/// Review M7: a gable roof spans the house only, not the fenced terrace.
+#[test]
+fn gable_roof_leaves_out_the_terrace() {
+    let mut h = house_with_terrace(true);
+    h.floors[0].roof = Some(gable(0.0, 30.0, 0.0));
+    let (lo, hi) = bounds(&build_geometry(&h).unwrap().floors[0].meshes.roof);
+    assert!((hi.y - 8.0).abs() < 1e-3 && lo.y.abs() < 1e-3, "{lo} {hi}");
+    // the ridge stays where an 8 m wide house puts it
+    assert!((hi.z - 2.5 - 2.309).abs() < 1e-3, "{hi}");
+    h.floors[0].rooms[1].outdoor = false;
+    let (_, hi) = bounds(&build_geometry(&h).unwrap().floors[0].meshes.roof);
+    assert!(hi.y > 11.9, "an indoor terrace is under the gable");
+}
+
+/// Review M7: a balcony on the upper floor, with the roof on that floor.
+#[test]
+fn upper_floor_balcony_gets_no_roof() {
+    let ground = house_with_terrace(false);
+    let mut h = house_with_terrace(true);
+    let mut eg = ground.floors[0].clone();
+    eg.rooms.truncate(1);
+    eg.walls
+        .retain(|w| !["ce", "ef", "fd"].contains(&w.id.as_str()));
+    eg.nodes.retain(|n, _| !["e", "f"].contains(&n.as_str()));
+    eg.roof = None;
+    let og = &mut h.floors[0];
+    og.id = FloorId::from("og");
+    og.elevation = 2.5;
+    h.floors.insert(0, eg);
+    let geo = build_geometry(&h).unwrap();
+    assert!(geo.floors[0].meshes.roof.is_empty());
+    let roof = &geo.floors[1].meshes.roof;
+    let (lo, hi) = bounds(roof);
+    assert!((hi.y - 8.0).abs() < 1e-3, "{hi}");
+    assert!((lo.z - 5.0).abs() < 1e-3, "on the upper floor: {lo}");
+    assert!((top_area(roof) - 80.0).abs() < 1e-2, "{}", top_area(roof));
+}
+
+/// Review M1 (a documented limit, ADR 0051): an outdoor courtyard enclosed by indoor rooms
+/// on every side is roofed with the house; its walls all have an indoor side.
+#[test]
+fn enclosed_courtyard_is_still_roofed() {
+    let text = r#"House(schema: 1, name: "Atrium", north_deg: 0.0, floors: [Floor(id: "eg", name: "eg", elevation: 0.0, height: 2.5,
+        nodes: {"a": (0.0, 0.0), "b": (9.0, 0.0), "c": (9.0, 9.0), "d": (0.0, 9.0),
+                "p": (3.0, 3.0), "q": (6.0, 3.0), "r": (6.0, 6.0), "s": (3.0, 6.0)},
+        walls: [
+          Wall(id: "ab", from: "a", to: "b", thickness: 0.2),
+          Wall(id: "bc", from: "b", to: "c", thickness: 0.2),
+          Wall(id: "cd", from: "c", to: "d", thickness: 0.2),
+          Wall(id: "da", from: "d", to: "a", thickness: 0.2),
+          Wall(id: "pq", from: "p", to: "q", thickness: 0.2),
+          Wall(id: "qr", from: "q", to: "r", thickness: 0.2),
+          Wall(id: "rs", from: "r", to: "s", thickness: 0.2),
+          Wall(id: "sp", from: "s", to: "p", thickness: 0.2),
+        ],
+        rooms: [
+          Room(id: "c", name: "Court", boundary: ["p", "q", "r", "s"], outdoor: true),
+        ])])"#;
+    let mut h = from_ron_str(text).unwrap();
+    h.floors[0].roof = Some(flat(0.2, 0.0));
+    let roof = &build_geometry(&h).unwrap().floors[0].meshes.roof;
+    assert!(top_area(roof) > 9.2 * 9.2 - 1e-2, "{}", top_area(roof));
+}

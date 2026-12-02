@@ -105,21 +105,12 @@ fn room_points(floor: &Floor, room: &crate::model::Room) -> Vec<Vec2> {
         .collect()
 }
 
-/// `p` lies inside `poly` or within 1 cm of its outline.
-fn in_or_on(poly: &[Vec2], p: Vec2) -> bool {
-    let n = poly.len();
-    crate::rooms::contains(poly, p)
-        || (0..n).any(|i| {
-            let (a, b) = (poly[i], poly[(i + 1) % n]);
-            let d = b - a;
-            let t = ((p - a).dot(d) / d.length_squared().max(1e-12)).clamp(0.0, 1.0);
-            p.distance(a + d * t) < 0.01
-        })
-}
-
 /// The floor the roof and the ceiling cover (P9.2, ADR 0051): without the walls that
-/// only fence outdoor rooms (a wall is one when its middle lies in or on an outdoor room
-/// and in or on no indoor room). The house wall to a terrace stays.
+/// only fence outdoor rooms. Each side of a wall is probed just off its face: a side is
+/// indoor when it lies in an indoor room, or in a closed wall face that is not an outdoor
+/// room (an unroomed space still counts as house). A wall goes only when neither side is
+/// indoor and one side is in an outdoor room, so the house wall to a terrace stays and a
+/// parapet goes, wherever the terrace outline runs along it (review I1, I2).
 fn roofed(floor: &Floor) -> Cow<'_, Floor> {
     if !floor.rooms.iter().any(|r| r.outdoor) {
         return Cow::Borrowed(floor);
@@ -129,16 +120,48 @@ fn roofed(floor: &Floor) -> Cow<'_, Floor> {
         .iter()
         .map(|r| (r.outdoor, room_points(floor, r)))
         .partition(|(o, _)| *o);
-    let mut f = floor.clone();
-    f.walls.retain(|w| {
-        let (Some(&a), Some(&b)) = (floor.nodes.get(&w.from), floor.nodes.get(&w.to)) else {
-            return true;
-        };
-        let mid = (Vec2::from(a) + Vec2::from(b)) / 2.0;
-        let outside = outdoor.iter().any(|(_, p)| in_or_on(p, mid));
-        !outside || indoor.iter().any(|(_, p)| in_or_on(p, mid))
-    });
-    Cow::Owned(f)
+    let faces = crate::rooms::closed_faces(floor);
+    let in_any = |polys: &[(bool, Vec<Vec2>)], p: Vec2| {
+        polys
+            .iter()
+            .any(|(_, poly)| crate::rooms::contains(poly, p))
+    };
+    let is_outdoor = |p: Vec2| in_any(&outdoor, p);
+    let is_indoor = |p: Vec2| {
+        in_any(&indoor, p)
+            || (!is_outdoor(p)
+                && faces
+                    .iter()
+                    .any(|(_, poly)| crate::rooms::contains(poly, p)))
+    };
+    let walls = floor
+        .walls
+        .iter()
+        .filter(|w| {
+            let (Some(&a), Some(&b)) = (floor.nodes.get(&w.from), floor.nodes.get(&w.to)) else {
+                return true;
+            };
+            let (a, b) = (Vec2::from(a), Vec2::from(b));
+            let mid = (a + b) / 2.0;
+            let off = (b - a).normalize_or_zero().perp() * (w.thickness / 2.0 + 0.05);
+            let sides = [mid + off, mid - off];
+            sides.iter().any(|&p| is_indoor(p)) || !sides.iter().any(|&p| is_outdoor(p))
+        })
+        .cloned()
+        .collect();
+    // only what the outlines and the roof read: no rooms, objects or measurements
+    Cow::Owned(Floor {
+        id: floor.id.clone(),
+        name: String::new(),
+        elevation: floor.elevation,
+        height: floor.height,
+        nodes: floor.nodes.clone(),
+        walls,
+        rooms: Vec::new(),
+        objects: Vec::new(),
+        measurements: Vec::new(),
+        roof: floor.roof,
+    })
 }
 
 pub fn build_floor_meshes(floor: &Floor) -> Result<FloorMeshes, GeometryError> {
