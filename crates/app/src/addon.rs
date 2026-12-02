@@ -120,6 +120,58 @@ impl AddonEnv {
     }
 }
 
+/// The Supervisor's REST API inside the add-on container.
+pub const SUPERVISOR_API: &str = "http://supervisor";
+/// The marker in the data dir: the sidebar panel was turned on once (F9).
+pub const PANEL_MARKER: &str = "sidebar-panel-set";
+
+/// Turns on "Show in sidebar" for this add-on once (F9): at the first start it sets its
+/// own `ingress_panel` through the Supervisor API (`POST /addons/self/options`, open to
+/// every add-on for `self`) and writes [`PANEL_MARKER`] into `data`, so a user who turns
+/// it off later keeps that choice. `Ok(true)` when set now, `Ok(false)` when it was done
+/// before; an error leaves no marker, so the next start tries again.
+pub fn ensure_sidebar_panel(base: &str, token: &Token, data: &Path) -> Result<bool, String> {
+    let marker = data.join(PANEL_MARKER);
+    if marker.exists() {
+        return Ok(false);
+    }
+    let url = format!("{}/addons/self/options", base.trim_end_matches('/'));
+    let agent = crate::artwork::http_agent(None, false);
+    let res = agent
+        .post(&url)
+        .header("Authorization", &format!("Bearer {}", token.expose()))
+        .header("Content-Type", "application/json")
+        .send(r#"{"ingress_panel":true}"#)
+        .map_err(|e| e.to_string())?;
+    let status = res.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Err(format!("the Supervisor answered {status}"));
+    }
+    std::fs::write(&marker, b"1\n").map_err(|e| format!("{}: {e}", marker.display()))?;
+    Ok(true)
+}
+
+impl AddonEnv {
+    /// [`ensure_sidebar_panel`] on a worker thread against the real Supervisor; failures
+    /// are only logged (the panel then stays as the user set it).
+    pub fn spawn_sidebar_panel(&self) {
+        let token = self.token.clone();
+        let data = self.data.clone();
+        let spawned = std::thread::Builder::new()
+            .name("addon-sidebar".into())
+            .spawn(
+                move || match ensure_sidebar_panel(SUPERVISOR_API, &token, &data) {
+                    Ok(true) => tracing::info!("turned on the sidebar panel"),
+                    Ok(false) => {}
+                    Err(e) => tracing::warn!(error = %e, "cannot turn on the sidebar panel"),
+                },
+            );
+        if let Err(e) = spawned {
+            tracing::warn!(error = %e, "cannot start the sidebar panel thread");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

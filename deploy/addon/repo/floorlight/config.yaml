@@ -10,6 +10,7 @@ image: ghcr.io/texhfexlabs/floorlight-addon-{arch}
 init: false
 startup: services
 homeassistant_api: true
+hassio_api: true
 ingress: true
 ingress_port: 7421
 panel_icon: mdi:floor-plan
