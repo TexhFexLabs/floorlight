@@ -33,6 +33,8 @@ pub struct Palette {
     pub emissive_off: [f32; 4],
     /// Theme lamp glow colour (linear RGBA, ADR 0041 / P8.2.3).
     pub glow: [f32; 4],
+    /// The floor slab of outdoor rooms (P9.2, ADR 0051).
+    pub outdoor_floor: [f32; 4],
 }
 
 impl Palette {
@@ -45,6 +47,7 @@ impl Palette {
             edge: [0.70, 0.85, 1.00, 1.0],
             emissive_off: [0.0; 4],
             glow: [1.0, 0.665, 0.323, 1.0],
+            outdoor_floor: [0.07, 0.10, 0.11, 1.0],
         }
     }
 }
@@ -60,6 +63,7 @@ impl From<&floorlight_protocol::theme::ThemePalette> for Palette {
             edge: p.edge,
             emissive_off: [0.0; 4],
             glow: p.glow,
+            outdoor_floor: p.outdoor_floor,
         }
     }
 }
@@ -88,7 +92,8 @@ impl CameraUniform {
     }
 }
 
-/// Wall and floor vertex: position, normal, material (0 = wall, 1 = floor).
+/// Wall and floor vertex: position, normal, material (0 = wall, 1 = floor, 2 = outdoor
+/// floor).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct MeshVertex {
@@ -101,6 +106,8 @@ pub struct MeshVertex {
 
 pub const MATERIAL_WALL: u32 = 0;
 pub const MATERIAL_FLOOR: u32 = 1;
+/// The floor slab of an outdoor room (P9.2): the theme's `outdoor_floor` colour.
+pub const MATERIAL_OUTDOOR: u32 = 2;
 
 /// One edge segment.
 #[repr(C)]
@@ -333,18 +340,27 @@ pub struct SceneMesh {
     pub indices: Vec<u32>,
 }
 
-fn push(out: &mut SceneMesh, m: &Mesh, material: u32, slot_of: impl Fn(u32) -> u32) {
+/// Appends `m`; `material` and `slot_of` map each vertex's tag.
+fn push(
+    out: &mut SceneMesh,
+    m: &Mesh,
+    material: impl Fn(u32) -> u32,
+    slot_of: impl Fn(u32) -> u32,
+) {
     let base = u32::try_from(out.vertices.len()).expect("scene exceeds u32 vertices");
     out.vertices.extend(
         m.positions
             .iter()
             .zip(&m.normals)
             .enumerate()
-            .map(|(i, (p, n))| MeshVertex {
-                pos: *p,
-                normal: *n,
-                material,
-                slot: slot_of(m.wall_index.get(i).copied().unwrap_or(u32::MAX)),
+            .map(|(i, (p, n))| {
+                let tag = m.wall_index.get(i).copied().unwrap_or(u32::MAX);
+                MeshVertex {
+                    pos: *p,
+                    normal: *n,
+                    material: material(tag),
+                    slot: slot_of(tag),
+                }
             }),
     );
     out.indices.extend(m.indices.iter().map(|i| i + base));
@@ -357,16 +373,31 @@ pub fn scene_mesh(geo: &HouseGeometry) -> SceneMesh {
     };
     let layout = crate::slots::SlotLayout::of(geo);
     for (fi, f) in geo.floors.iter().enumerate() {
-        push(&mut out, &f.walls.mesh, MATERIAL_WALL, |tag| {
-            layout.slot_of_tag(fi, tag)
-        });
-        push(&mut out, &f.meshes.floor, MATERIAL_FLOOR, |_| {
-            layout.floor_slot(fi)
-        });
+        push(
+            &mut out,
+            &f.walls.mesh,
+            |_| MATERIAL_WALL,
+            |tag| layout.slot_of_tag(fi, tag),
+        );
+        push(
+            &mut out,
+            &f.meshes.floor,
+            |tag| {
+                if tag == floorlight_house::OUTDOOR_TAG {
+                    MATERIAL_OUTDOOR
+                } else {
+                    MATERIAL_FLOOR
+                }
+            },
+            |_| layout.floor_slot(fi),
+        );
         // roofs look like walls, in their own slot (P7.6.1)
-        push(&mut out, &f.meshes.roof, MATERIAL_WALL, |_| {
-            layout.roof_slot(fi)
-        });
+        push(
+            &mut out,
+            &f.meshes.roof,
+            |_| MATERIAL_WALL,
+            |_| layout.roof_slot(fi),
+        );
     }
     out
 }
@@ -381,7 +412,7 @@ pub fn shadow_only_mesh(geo: &HouseGeometry) -> SceneMesh {
         push(
             &mut out,
             &f.meshes.ceiling_shadow_only,
-            MATERIAL_FLOOR,
+            |_| MATERIAL_FLOOR,
             |_| 0,
         );
     }
@@ -646,6 +677,32 @@ mod tests {
         assert!(edge_instances(&geo).iter().any(|e| e.slot == roof));
         let (_, hi) = shadow_bounds(&geo);
         assert!(hi.z > 2.6 + 1.0, "the roof casts: {hi}");
+    }
+
+    /// P9.2 (ADR 0051): an outdoor room's slab uses the outdoor material in its floor's
+    /// slot; indoor slabs keep the floor material.
+    #[test]
+    fn outdoor_slab_uses_the_outdoor_material() {
+        let mut house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+        let geo = floorlight_house::build_geometry(&house).unwrap();
+        assert!(
+            scene_mesh(&geo)
+                .vertices
+                .iter()
+                .all(|v| v.material != MATERIAL_OUTDOOR)
+        );
+        house.floors[0].rooms[0].outdoor = true;
+        let geo = floorlight_house::build_geometry(&house).unwrap();
+        let mesh = scene_mesh(&geo);
+        let floor_slot = crate::slots::SlotLayout::of(&geo).floor_slot(0);
+        let outdoor: Vec<_> = mesh
+            .vertices
+            .iter()
+            .filter(|v| v.material == MATERIAL_OUTDOOR)
+            .collect();
+        assert!(!outdoor.is_empty());
+        assert!(outdoor.iter().all(|v| v.slot == floor_slot));
+        assert!(mesh.vertices.iter().all(|v| v.material != MATERIAL_FLOOR));
     }
 
     #[test]

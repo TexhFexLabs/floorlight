@@ -201,3 +201,84 @@ fn set_roof_is_undoable() {
     assert!(stack.apply(&mut h, bad).is_err());
     assert_eq!(h.floors[0].roof, Some(gable(0.0, 30.0, 0.3)));
 }
+
+/// The 10 × 8 m box with a 10 × 4 m terrace south of it (y 7.9 … 11.9), fenced by low
+/// parapet walls: `outdoor` decides whether the terrace is roofed.
+fn house_with_terrace(outdoor: bool) -> House {
+    let text = r#"House(schema: 1, name: "Terrace", north_deg: 0.0, floors: [Floor(id: "eg", name: "eg", elevation: 0.0, height: 2.5,
+        nodes: {"a": (0.1, 0.1), "b": (9.9, 0.1), "c": (9.9, 7.9), "d": (0.1, 7.9), "e": (9.9, 11.9), "f": (0.1, 11.9)},
+        walls: [
+          Wall(id: "ab", from: "a", to: "b", thickness: 0.2),
+          Wall(id: "bc", from: "b", to: "c", thickness: 0.2),
+          Wall(id: "cd", from: "c", to: "d", thickness: 0.2),
+          Wall(id: "da", from: "d", to: "a", thickness: 0.2),
+          Wall(id: "ce", from: "c", to: "e", thickness: 0.2, height: Some(1.0)),
+          Wall(id: "ef", from: "e", to: "f", thickness: 0.2, height: Some(1.0)),
+          Wall(id: "fd", from: "f", to: "d", thickness: 0.2, height: Some(1.0)),
+        ],
+        rooms: [
+          Room(id: "r1", name: "Room", boundary: ["a", "b", "c", "d"]),
+          Room(id: "t", name: "Terrace", boundary: ["d", "c", "e", "f"]),
+        ])])"#;
+    let mut h = from_ron_str(text).unwrap();
+    h.floors[0].rooms[1].outdoor = outdoor;
+    h.floors[0].roof = Some(flat(0.2, 0.0));
+    h
+}
+
+/// P9.2 (ADR 0051): no roof and no ceiling over an outdoor room, even when walls fence
+/// it in; the house wall to the terrace still carries the roof.
+#[test]
+fn outdoor_rooms_get_no_roof_and_no_ceiling() {
+    let geo = build_geometry(&house_with_terrace(false)).unwrap();
+    let m = &geo.floors[0].meshes;
+    assert!(bounds(&m.roof).1.y > 11.9, "an indoor terrace is roofed");
+    assert!(bounds(&m.ceiling_shadow_only).1.y > 11.9);
+
+    let geo = build_geometry(&house_with_terrace(true)).unwrap();
+    let m = &geo.floors[0].meshes;
+    let (lo, hi) = bounds(&m.roof);
+    assert!((hi.y - 8.0).abs() < 1e-3, "roof ends at the house: {hi}");
+    assert!((lo.y - 0.0).abs() < 1e-3 && (hi.x - 10.0).abs() < 1e-3);
+    assert!(
+        (top_area(&m.roof) - 80.0).abs() < 1e-2,
+        "{}",
+        top_area(&m.roof)
+    );
+    let (_, hi) = bounds(&m.ceiling_shadow_only);
+    assert!((hi.y - 8.0).abs() < 1e-3, "ceiling ends at the house: {hi}");
+    // the parapet walls are still built
+    assert!(bounds(&geo.floors[0].walls.mesh).1.y > 11.9);
+}
+
+/// P9.2: the floor slab of an outdoor room is tagged for the renderer's
+/// `outdoor_floor` colour; indoor slabs keep `u32::MAX`.
+#[test]
+fn outdoor_floor_slab_is_tagged() {
+    let geo = build_geometry(&house_with_terrace(true)).unwrap();
+    let floor = &geo.floors[0].meshes.floor;
+    let tagged = |tag: u32| {
+        floor
+            .positions
+            .iter()
+            .zip(&floor.wall_index)
+            .filter(move |(_, t)| **t == tag)
+            .map(|(p, _)| p[1])
+    };
+    assert!(tagged(OUTDOOR_TAG).count() > 0);
+    assert!(tagged(OUTDOOR_TAG).all(|y| y > 7.8));
+    assert!(tagged(u32::MAX).all(|y| y < 8.0));
+    assert_eq!(
+        tagged(OUTDOOR_TAG).count() + tagged(u32::MAX).count(),
+        floor.positions.len()
+    );
+    let geo = build_geometry(&house_with_terrace(false)).unwrap();
+    assert!(
+        geo.floors[0]
+            .meshes
+            .floor
+            .wall_index
+            .iter()
+            .all(|&t| t == u32::MAX)
+    );
+}

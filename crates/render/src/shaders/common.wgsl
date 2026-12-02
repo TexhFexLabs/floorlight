@@ -21,6 +21,8 @@ struct Colors {
     wall_side: vec4<f32>,
     // theme lamp glow colour (linear RGBA, P8.2.3)
     glow: vec4<f32>,
+    // the floor slab of outdoor rooms (P9.2)
+    outdoor_floor: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;

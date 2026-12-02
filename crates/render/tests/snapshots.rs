@@ -690,6 +690,7 @@ fn theme_palette(toml: &str) -> Palette {
         edge: get("edge"),
         emissive_off: [0.0; 4],
         glow: get("glow"),
+        outdoor_floor: get("outdoor_floor"),
     }
 }
 
@@ -1038,4 +1039,66 @@ fn catalogue_objects_per_group() {
         assert!(drawn > 2000, "{group:?}: {drawn} pixels drawn");
         check(&format!("objects_{}", group.key()), &gpu, &img);
     }
+}
+
+/// P9.2 (ADR 0051): the minimal house with a terrace in front of its door, in Obsidian.
+/// The terrace is an outdoor room without walls: its slab takes the theme's `outdoor_floor` (a greener
+/// ground tone than the room's floor), and the heatmap covers it like a room.
+#[test]
+fn outdoor_terrace() {
+    let mut house = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
+    let f = &mut house.floors[0];
+    f.nodes.insert("t1".into(), (5.0, -2.5));
+    f.nodes.insert("t2".into(), (0.0, -2.5));
+    let mut terrace = f.rooms[0].clone();
+    terrace.id = "terrace".into();
+    terrace.name = "Terrace".into();
+    terrace.boundary = ["t2", "t1", "n2", "n1"].map(Into::into).to_vec();
+    f.rooms.push(terrace);
+    let gpu = common::gpu();
+    let palette = theme_palette(include_str!("../../app/themes/obsidian.toml"));
+    let render = |house: &floorlight_house::House| {
+        let geo = build_geometry(house).unwrap();
+        let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+        r.set_house(&gpu, &geo, &object_instances(house, &palette));
+        let (lo, hi) = geo.floors[0]
+            .walls
+            .mesh
+            .positions
+            .iter()
+            .chain(&geo.floors[0].meshes.floor.positions)
+            .fold(
+                (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+                |(lo, hi), p| (lo.min(Vec3::from(*p)), hi.max(Vec3::from(*p))),
+            );
+        let camera = iso_camera(lo, hi, SIZE);
+        (render_offscreen(&gpu, &mut r, &camera, SIZE), r, camera)
+    };
+    let (indoor, _, _) = render(&house);
+    house.floors[0].rooms[1].outdoor = true;
+    let (img, mut r, camera) = render(&house);
+    sanity(&img);
+    // the terrace pixels turn greener; nothing gets redder
+    let greener = indoor
+        .pixels()
+        .zip(img.pixels())
+        .filter(|(a, b)| {
+            let [ar, ag, ab, _] = a.0.map(i32::from);
+            let [br, bg, bb, _] = b.0.map(i32::from);
+            (bg - ag) - ((br - ar) + (bb - ab)) / 2 > 2
+        })
+        .count();
+    assert!(greener > 2000, "greener pixels: {greener}");
+    check("outdoor_terrace", &gpu, &img);
+    // the heatmap tints the terrace too
+    let mut field = heat::HeatField::for_house(&house);
+    let scale = heat::HeatValue::Temperature.scale();
+    let fl = &house.floors[0];
+    field.set_room(0, &fl.rooms[1], &fl.nodes, Some(27.0), scale);
+    r.set_heat_field(&gpu, Some(&mut field));
+    let hot = render_offscreen(&gpu, &mut r, &camera, SIZE);
+    assert!(
+        compare(&hot, &img).differing > 100,
+        "the terrace is hatched"
+    );
 }

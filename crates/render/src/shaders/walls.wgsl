@@ -40,8 +40,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let hatch_px = fwidth(dot(in.world, vec2<f32>(0.70710678)));
     // D16 (P8.2.3): premixed side faces with bright top caps
     var base = select(colors.wall_side.rgb, colors.wall.rgb, abs(in.normal.z) > 0.5);
-    if (in.material == 1u) {
-        base = colors.floor.rgb;
+    if (in.material == 1u || in.material == 2u) {
+        // 2: an outdoor room's slab (P9.2); the heatmap covers it like a room
+        base = select(colors.floor.rgb, colors.outdoor_floor.rgb, in.material == 2u);
         // only the top faces of the floor slabs
         if (in.normal.z > 0.5) {
             base = heat_tint(base, in.world, in.slot, hatch_px);

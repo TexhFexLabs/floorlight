@@ -63,6 +63,8 @@ struct ColorsUniform {
     wall_side: [f32; 4],
     /// Theme lamp glow colour (P8.2.3).
     glow: [f32; 4],
+    /// The floor slab of outdoor rooms (P9.2).
+    outdoor_floor: [f32; 4],
 }
 
 impl From<&Palette> for ColorsUniform {
@@ -83,6 +85,7 @@ impl From<&Palette> for ColorsUniform {
             heat_slots: [[u32::MAX; 4]; 2],
             wall_side,
             glow: p.glow,
+            outdoor_floor: p.outdoor_floor,
         }
     }
 }
@@ -1550,7 +1553,7 @@ impl Renderer {
         gpu.queue.write_buffer(
             &self.colors.buffer,
             std::mem::offset_of!(ColorsUniform, wall_side) as u64,
-            bytemuck::cast_slice(&[c.wall_side, c.glow]),
+            bytemuck::cast_slice(&[c.wall_side, c.glow, c.outdoor_floor]),
         );
         self.grid.set_palette(gpu, &palette);
     }
@@ -2184,5 +2187,22 @@ mod tests {
         }
         assert_eq!(u.wall_side[3], 1.0);
         assert_eq!(u.glow, p.glow);
+    }
+
+    /// P9.2: the outdoor floor colour reaches the shaders, after the colours the uniform
+    /// had before (the WGSL struct appends it).
+    #[test]
+    fn outdoor_floor_is_in_the_colours_uniform() {
+        let p = Palette {
+            outdoor_floor: [0.1, 0.3, 0.1, 1.0],
+            ..Palette::blueprint_dark_placeholder()
+        };
+        let u = ColorsUniform::from(&p);
+        assert_eq!(u.outdoor_floor, p.outdoor_floor);
+        assert_eq!(
+            std::mem::offset_of!(ColorsUniform, outdoor_floor),
+            std::mem::offset_of!(ColorsUniform, glow) + 16
+        );
+        assert_eq!(std::mem::size_of::<ColorsUniform>() % 16, 0);
     }
 }

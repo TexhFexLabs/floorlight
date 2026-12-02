@@ -1,6 +1,7 @@
 //! Room floors, the shadow-only ceiling slab and the roof per floor, and the whole-house
 //! build.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use glam::{Vec2, Vec3};
@@ -14,6 +15,10 @@ use crate::walls::{EdgeKind, GeometryError, build_wall_mesh, footprints};
 
 /// Feature-edge angle for the outline pass.
 pub const EDGE_ANGLE_DEG: f32 = 30.0;
+
+/// `Mesh::wall_index` of the floor slab vertices of an outdoor room (P9.2): the renderer
+/// draws them in the theme's `outdoor_floor` colour.
+pub const OUTDOOR_TAG: u32 = u32::MAX - 2;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FloorMeshes {
@@ -91,24 +96,66 @@ fn outline_loops(floor: &Floor) -> Result<Vec<Vec<Vec2>>, GeometryError> {
     Ok(loops)
 }
 
+/// The corners of a room's outline.
+fn room_points(floor: &Floor, room: &crate::model::Room) -> Vec<Vec2> {
+    room.boundary
+        .iter()
+        .filter_map(|n| floor.nodes.get(n))
+        .map(|&p| Vec2::from(p))
+        .collect()
+}
+
+/// `p` lies inside `poly` or within 1 cm of its outline.
+fn in_or_on(poly: &[Vec2], p: Vec2) -> bool {
+    let n = poly.len();
+    crate::rooms::contains(poly, p)
+        || (0..n).any(|i| {
+            let (a, b) = (poly[i], poly[(i + 1) % n]);
+            let d = b - a;
+            let t = ((p - a).dot(d) / d.length_squared().max(1e-12)).clamp(0.0, 1.0);
+            p.distance(a + d * t) < 0.01
+        })
+}
+
+/// The floor the roof and the ceiling cover (P9.2, ADR 0051): without the walls that
+/// only fence outdoor rooms (a wall is one when its middle lies in or on an outdoor room
+/// and in or on no indoor room). The house wall to a terrace stays.
+fn roofed(floor: &Floor) -> Cow<'_, Floor> {
+    if !floor.rooms.iter().any(|r| r.outdoor) {
+        return Cow::Borrowed(floor);
+    }
+    let (outdoor, indoor): (Vec<_>, Vec<_>) = floor
+        .rooms
+        .iter()
+        .map(|r| (r.outdoor, room_points(floor, r)))
+        .partition(|(o, _)| *o);
+    let mut f = floor.clone();
+    f.walls.retain(|w| {
+        let (Some(&a), Some(&b)) = (floor.nodes.get(&w.from), floor.nodes.get(&w.to)) else {
+            return true;
+        };
+        let mid = (Vec2::from(a) + Vec2::from(b)) / 2.0;
+        let outside = outdoor.iter().any(|(_, p)| in_or_on(p, mid));
+        !outside || indoor.iter().any(|(_, p)| in_or_on(p, mid))
+    });
+    Cow::Owned(f)
+}
+
 pub fn build_floor_meshes(floor: &Floor) -> Result<FloorMeshes, GeometryError> {
     let mut out = FloorMeshes::default();
     for room in &floor.rooms {
-        let pts: Vec<Vec2> = room
-            .boundary
-            .iter()
-            .filter_map(|n| floor.nodes.get(n))
-            .map(|&p| Vec2::from(p))
-            .collect();
-        out.floor.polygon(&pts, floor.elevation, true, u32::MAX);
+        let tag = if room.outdoor { OUTDOOR_TAG } else { u32::MAX };
+        out.floor
+            .polygon(&room_points(floor, room), floor.elevation, true, tag);
     }
-    let mut outer = outline_loops(floor)?;
+    let covered = roofed(floor);
+    let mut outer = outline_loops(&covered)?;
     outer.retain(|ring| signed_area(ring) > 0.0);
     for ring in &outer {
         out.ceiling_shadow_only
             .polygon(ring, floor.elevation + floor.height, false, u32::MAX);
     }
-    let roof = build_roof(floor, &outer, EDGE_ANGLE_DEG);
+    let roof = build_roof(&covered, &outer, EDGE_ANGLE_DEG);
     out.roof = roof.mesh;
     out.roof_edges = roof.edges;
     Ok(out)

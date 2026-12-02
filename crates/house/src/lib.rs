@@ -21,8 +21,8 @@ pub mod walls;
 pub use cache::GeometryCache;
 pub use edges::{feature_edges, feature_edges_tagged};
 pub use floors::{
-    FloorGeometry, FloorMeshes, HouseGeometry, build_floor_geometry, build_floor_meshes,
-    build_geometry,
+    FloorGeometry, FloorMeshes, HouseGeometry, OUTDOOR_TAG, build_floor_geometry,
+    build_floor_meshes, build_geometry,
 };
 pub use mesh::{Mesh, WallMesh};
 pub use model::*;
