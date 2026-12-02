@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/TexhFexLabs/floorlight/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TexhFexLabs/floorlight/actions/workflows/ci.yml)
 
-> **Early stage.** Version 1.0.0 is in release candidates. Raspberry Pi performance is not verified on hardware.
+> Version 1.0.0. Raspberry Pi performance is not verified on hardware yet.
 
 floorlight shows your home as an interactive **3D model** and controls it through **Home Assistant**.
 Orbit, pan and zoom the house with finger or mouse. Tap a lamp in the model and it switches, visible in the

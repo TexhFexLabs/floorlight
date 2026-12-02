@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] – 2026-12-02
+
+The first public release: the UI redesign (phase 8), the Home Assistant add-on, the
+extras of phase 7 and everything before. Release candidates rc.2–rc.9 were tested on a real
+Home Assistant OS with the add-on, the Mac app and the web panel.
+
 ### Redesign
 
 - Docs: the README and `docs/guide/install.md` explain the three setups (Home Assistant add-on
