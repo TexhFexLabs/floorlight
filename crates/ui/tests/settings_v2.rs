@@ -100,6 +100,77 @@ fn leaving_dirty_asks() {
     assert_eq!(host.stores, 0, "leaving discards");
 }
 
+/// Review M2: a link from one settings tab to another (the header's HA chip, a banner)
+/// keeps the device form's unsaved edits.
+#[test]
+fn settings_link_keeps_device_edits() {
+    let (mut shell, _s, mut host) = open(Role::Admin);
+    click_label(&mut shell, &mut host, "Important", 120);
+    shell.ui.page_request = Some(Page::Settings(Tab::HomeAssistant));
+    pass(&mut shell, &mut host, 300);
+    assert_eq!(shell.ui.page, Page::Settings(Tab::HomeAssistant));
+    assert!(shell.ui.settings.is_dirty(), "the edit survives");
+    shell.ui.page_request = Some(Page::Settings(Tab::Device));
+    pass(&mut shell, &mut host, 400);
+    let out = pass(&mut shell, &mut host, 500);
+    assert!(has(&out, "Unsaved changes"), "{:?}", texts(&out));
+    assert_eq!(host.stores, 0);
+}
+
+fn hub_settings() -> floorlight_protocol::HubSettings {
+    floorlight_protocol::HubSettings {
+        quick: Vec::new(),
+        ha_url: None,
+        theme: None,
+        theme_dark: None,
+        theme_light: None,
+        port: 7420,
+        web: true,
+        has_token: true,
+        credentials_allowed: true,
+        house: None,
+        houses: Vec::new(),
+        alerts: Default::default(),
+    }
+}
+
+/// Review M3: hub-settings edits survive new hub settings and are covered by the leave
+/// prompt.
+#[test]
+fn hub_edits_survive_and_ask_before_leaving() {
+    let (mut shell, s, mut host) = open(Role::Admin);
+    s.send(ServerMsg::HubSettings(hub_settings())).unwrap();
+    shell.wake(90, &mut host);
+    shell.ui.page_request = Some(Page::Settings(Tab::Hub));
+    pass(&mut shell, &mut host, 100);
+    assert!(!shell.ui.settings.is_dirty());
+    // theme mode: Auto → Light (a draft edit, nothing sent)
+    click_label(&mut shell, &mut host, "Light", 200);
+    assert!(
+        shell.ui.settings.is_dirty(),
+        "a hub edit is an unsaved change"
+    );
+    // another admin saves: the edit stays
+    let mut other = hub_settings();
+    other.web = false;
+    s.send(ServerMsg::HubSettings(other)).unwrap();
+    shell.wake(400, &mut host);
+    pass(&mut shell, &mut host, 420);
+    assert!(
+        shell.ui.settings.is_dirty(),
+        "the edit survives the new base"
+    );
+    // leaving asks
+    let scene = shell.ui.nav_rect(NavTarget::Scene3d).expect("3D");
+    click(&mut shell, &mut host, scene.center(), 500);
+    let out = pass(&mut shell, &mut host, 600);
+    assert!(has(&out, "Leave without saving?"), "{:?}", texts(&out));
+    click_label(&mut shell, &mut host, "Leave", 700);
+    shell.ui_pass_for_test(800, &mut host);
+    assert_eq!(shell.ui.page, Page::Scene3d);
+    assert!(!shell.ui.settings.is_dirty(), "leaving discards");
+}
+
 /// Every setting the app had before phase 8 is still on the page (plus the new ones).
 #[test]
 fn every_pre_phase8_setting_present() {

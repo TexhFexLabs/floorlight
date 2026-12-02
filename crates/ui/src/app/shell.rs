@@ -2271,6 +2271,16 @@ impl Shell {
         if self.ui.page == target {
             return;
         }
+        // Settings → Settings (the header's HA chip, a banner link) only switches the tab,
+        // so unsaved edits stay (review M2).
+        if let (Page::Settings(_), Page::Settings(tab)) = (self.ui.page, target) {
+            self.ui.settings.tab = tab;
+            self.ui.settings.phone_detail = !std::mem::take(&mut self.ui.settings.phone_list);
+            self.ui.page = target;
+            self.ui.dashboard.switch_page(target);
+            self.request_redraw();
+            return;
+        }
         // Leaving the settings with unsaved changes asks first (P8.6.3).
         if matches!(self.ui.page, Page::Settings(_))
             && !matches!(target, Page::Settings(_))

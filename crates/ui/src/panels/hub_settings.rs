@@ -142,14 +142,31 @@ impl HubSettingsPanel {
         action
     }
 
-    /// Takes a new answer from the core host (a new base resets the draft).
+    /// Takes a new answer from the core host. A clean draft follows the new base; a
+    /// draft with edits keeps them and saves onto the new base (review M3).
     pub fn sync(&mut self, current: Option<&HubSettings>) {
         if let Some(c) = current
             && self.base.as_ref() != Some(c)
         {
+            let fresh = Draft::of(c);
+            if !self.is_dirty() || self.draft.as_ref() == Some(&fresh) {
+                self.draft = Some(fresh);
+            }
             self.base = Some(c.clone());
-            self.draft = Some(Draft::of(c));
         }
+    }
+
+    /// The draft differs from the settings it was made from (the leave prompt, review M3).
+    pub fn is_dirty(&self) -> bool {
+        match (&self.draft, &self.base) {
+            (Some(d), Some(b)) => *d != Draft::of(b),
+            _ => false,
+        }
+    }
+
+    /// Drops the draft's edits.
+    pub fn discard(&mut self) {
+        self.draft = self.base.as_ref().map(Draft::of);
     }
 
     /// The panel's content, embedded in the settings window (P6.1.1); call
@@ -615,6 +632,42 @@ mod tests {
         assert_eq!(d.to_settings(&s), None);
         d.port = "0".into();
         assert_eq!(d.to_settings(&s), None);
+    }
+
+    /// Review M3: a new base (a theme pick from the rail, another admin's save) keeps a
+    /// draft with edits; a clean draft follows the new base; the dirty check sees edits.
+    #[test]
+    fn sync_keeps_an_edited_draft() {
+        let s = settings();
+        let mut p = HubSettingsPanel::default();
+        p.sync(Some(&s));
+        assert!(!p.is_dirty());
+        p.draft.as_mut().unwrap().open_min = 42.0;
+        assert!(p.is_dirty());
+        let mut other = s.clone();
+        other.theme_dark = Some("Night".into());
+        p.sync(Some(&other));
+        assert_eq!(p.draft.as_ref().unwrap().open_min, 42.0, "edits survive");
+        assert!(p.is_dirty());
+        // the save goes out on the new base
+        let out = p
+            .draft
+            .as_ref()
+            .unwrap()
+            .to_settings(p.base.as_ref().unwrap());
+        assert_eq!(out.as_ref().unwrap().alerts.open_min, 42);
+        // the hub echoes the save: clean again
+        p.sync(out.as_ref());
+        assert!(!p.is_dirty());
+        // a clean draft follows a new base
+        let mut third = out.unwrap();
+        third.web = false;
+        p.sync(Some(&third));
+        assert!(!p.draft.as_ref().unwrap().web);
+        // discard returns to the base
+        p.draft.as_mut().unwrap().battery_pct = 50.0;
+        p.discard();
+        assert!(!p.is_dirty());
     }
 
     #[test]

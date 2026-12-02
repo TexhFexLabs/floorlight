@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Settings: a link from one settings tab to another keeps unsaved device edits, and hub-settings
+  edits survive new hub settings (a theme pick, another admin's save) and are covered by the
+  leave prompt (P8.F.4, review M2, M3).
 - Quick access: an entry of a second Home Assistant keeps its source through a save (`hub.toml`
   `[quick]` and the device list store `<source>:<id>`; plain ids stay source 0) (P8.F.3, review M1).
 - `ui-anim` budget on low-power iGPUs (the ZimaBoard class of ADR 0049): no dropped frame at

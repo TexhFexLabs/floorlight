@@ -234,9 +234,13 @@ impl SettingsPanel {
         t
     }
 
-    /// The device form differs from what is stored (the unsaved-changes bar, the leave
-    /// prompt).
+    /// The device form or the hub form has unsaved edits (the leave prompt; review M3).
     pub fn is_dirty(&self) -> bool {
+        self.device_dirty() || self.hub.is_dirty()
+    }
+
+    /// The device form differs from what is stored (the unsaved-changes bar).
+    pub fn device_dirty(&self) -> bool {
         let Some(d) = self.draft.as_ref() else {
             return false;
         };
@@ -249,8 +253,14 @@ impl SettingsPanel {
         self.stored.as_ref() != Some(&candidate)
     }
 
-    /// Drops the device form's changes.
+    /// Drops the changes of both forms (leaving without saving).
     pub fn discard(&mut self) {
+        self.discard_device();
+        self.hub.discard();
+    }
+
+    /// Drops the device form's changes (the unsaved-changes bar).
+    pub fn discard_device(&mut self) {
         if let Some(s) = self.stored.clone() {
             self.night_text = format_night(s.kiosk.night);
             self.draft = Some(s);
@@ -465,7 +475,7 @@ impl SettingsPanel {
         }
         // the unsaved-changes bar, floating at the bottom of the page
         if self.tab == Tab::Device {
-            let dirty = self.is_dirty();
+            let dirty = self.device_dirty();
             let screen = root.ctx().content_rect();
             let w = 560.0_f32.min(screen.width() - 32.0);
             let mut bar = crate::ds::surfaces::DirtyAction::None;
@@ -494,7 +504,7 @@ impl SettingsPanel {
                         action = Some(a);
                     }
                 }
-                crate::ds::surfaces::DirtyAction::Discard => self.discard(),
+                crate::ds::surfaces::DirtyAction::Discard => self.discard_device(),
                 crate::ds::surfaces::DirtyAction::None => {}
             }
         }

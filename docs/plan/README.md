@@ -335,7 +335,7 @@ Sessions add a row here when a 👤 to-do is implemented. A row is removed once 
 | ☑ | P8.F.1 | `ui-anim` budget per owner Q1: new ADR superseding ADR 0042's line, `budgets.toml` + `xtask budget` (low-power iGPU class: p95 ≤ 16.7 ms), test | S |  |
 | ☑ | P8.F.2 | Wire protocol version 1 → 2 (owner Q2); refusal message on mismatch, test | S |  |
 | ☑ | P8.F.3 | Review M1: quick-access entries keep their source (`hub.toml` `[quick]` stores `source:id`), round-trip test | S |  |
-| ☐ | P8.F.4 | Review M2 + M3: unsaved device and hub settings edits survive Settings→Settings navigation and incoming hub settings; flow tests | S |  |
+| ☑ | P8.F.4 | Review M2 + M3: unsaved device and hub settings edits survive Settings→Settings navigation and incoming hub settings; flow tests | S |  |
 | ☐ | P8.F.5 | Review M5: dhat zero-alloc test covers `blur_backdrop` and UI-only (scene-cache) frames | S |  |
 | ☐ | P8.F.6 | Review M6: a viewer's command surfaces (quick chips, media pill, info-card actions) are inactive without greying the scene or blocking panels; flow test | S |  |
 | ☐ | P8.F.7 | Review M7: ADR 0040 addendum listing the legacy windows exempt from the ds-only rule | S |  |
