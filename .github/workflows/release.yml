@@ -59,6 +59,8 @@ jobs:
             cargo: cross
           - target: aarch64-unknown-linux-gnu
             cargo: cross
+            # explicit Depends (see [package.metadata.deb.variants.arm64])
+            deb-variant: arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: rustup toolchain install
@@ -77,7 +79,13 @@ jobs:
         run: ${{ matrix.cargo }} build --release --locked --target ${{ matrix.target }} -p floorlight-app --features web
       - run: cargo xtask size-check target/${{ matrix.target }}/release/floorlight
       - run: cargo xtask dist --target ${{ matrix.target }} --bin target/${{ matrix.target }}/release/floorlight
-      - run: cargo deb -p floorlight-app --no-build --no-strip --target ${{ matrix.target }} --output target/dist/
+      - run: cargo deb -p floorlight-app --no-build --no-strip --target ${{ matrix.target }} ${{ matrix.deb-variant && format('--variant {0}', matrix.deb-variant) || '' }} --output target/dist/
+      - name: Check the control file (Depends must not be empty)
+        run: |
+          for f in target/dist/*.deb; do
+            dpkg-deb -f "$f" Package Architecture Depends
+            test -n "$(dpkg-deb -f "$f" Depends)"
+          done
       - name: Upload to the draft
         env:
           GH_TOKEN: ${{ github.token }}

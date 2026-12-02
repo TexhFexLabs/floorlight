@@ -110,3 +110,9 @@ assets = [
     ["../../LICENSE-APACHE", "usr/share/doc/floorlight/", "644"],
     ["../../LICENSE-MIT", "usr/share/doc/floorlight/", "644"],
 ]
+
+# arm64: the release job cross-builds on an amd64 runner, where dpkg-shlibdeps cannot see
+# the arm64 libc, so `$auto` came out empty (rc.4). The cross images ship glibc 2.31.
+[package.metadata.deb.variants.arm64]
+name = "floorlight"
+depends = "libc6 (>= 2.31)"

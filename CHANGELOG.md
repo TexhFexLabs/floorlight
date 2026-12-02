@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- The arm64 `.deb` declares `Depends: libc6 (>= 2.31)` (cargo-deb variant `arm64`; the
+  release job checks that no `.deb` has an empty `Depends`) (P8.F.8).
 - Import: a floorlight house file (`.ron`) imports from the app's file dialog too (the
   first-run card promised it, only Sweet Home 3D worked; found at P8.R.4).
 - First run on a hub with Home Assistant but no house (the add-on's clean install, P8.R.4):
