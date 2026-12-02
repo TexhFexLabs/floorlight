@@ -84,6 +84,8 @@ pub struct Replica {
     theme_rev: u32,
     /// The hub's quick access list (P8.11.2).
     quick: Vec<EntityRef>,
+    /// The sound and setup entities per player (`ServerMsg::DeviceControls`, P8.G.5).
+    device_controls: Vec<(EntityRef, Vec<EntityRef>)>,
 }
 
 /// HA events the replica keeps.
@@ -124,6 +126,7 @@ impl Replica {
             theme: None,
             theme_rev: 0,
             quick: Vec::new(),
+            device_controls: Vec::new(),
         }
     }
 
@@ -148,6 +151,10 @@ impl Replica {
             | ServerMsg::HaLoginState(_)
             | ServerMsg::RestoreFailed(_)
             | ServerMsg::HouseRefused(_) => {}
+            ServerMsg::DeviceControls { of, controls } => {
+                self.device_controls.retain(|(e, _)| e != of);
+                self.device_controls.push((of.clone(), controls.clone()));
+            }
             ServerMsg::HubInfo { version } => self.hub_version = Some(version.clone()),
             ServerMsg::Alerts(list) => {
                 self.alerts.clone_from(list);
@@ -350,6 +357,14 @@ impl Replica {
 
     /// Bumps whenever new themes arrive.
     /// The hub's quick access list (P8.11.2, ADR 0047).
+    /// The sound and setup entities of `of`'s device, once the hub answered (P8.G.5).
+    pub fn device_controls(&self, of: &EntityRef) -> Option<&[EntityRef]> {
+        self.device_controls
+            .iter()
+            .find(|(e, _)| e == of)
+            .map(|(_, c)| c.as_slice())
+    }
+
     pub fn quick(&self) -> &[EntityRef] {
         &self.quick
     }

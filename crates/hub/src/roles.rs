@@ -12,7 +12,8 @@ pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
         ClientMsg::Hello { .. }
         | ClientMsg::GetHouse
         | ClientMsg::GetArtwork { .. }
-        | ClientMsg::GetHistory { .. } => true,
+        | ClientMsg::GetHistory { .. }
+        | ClientMsg::GetDeviceControls { .. } => true,
         ClientMsg::Command { .. } => role >= Role::Controller,
         ClientMsg::SaveHouse { .. }
         | ClientMsg::ListEntities { .. }
@@ -42,6 +43,7 @@ pub fn request_name(msg: &ClientMsg) -> &'static str {
         ClientMsg::GetHouse => "get-house",
         ClientMsg::GetArtwork { .. } => "get-artwork",
         ClientMsg::GetHistory { .. } => "get-history",
+        ClientMsg::GetDeviceControls { .. } => "get-device-controls",
         ClientMsg::Command { .. } => "command",
         ClientMsg::SaveHouse { .. } => "save-house",
         ClientMsg::ListEntities { .. } => "list-entities",
@@ -201,6 +203,20 @@ mod tests {
             let got =
                 [&hello, &cmd, &save, &list, &devices, &revoke, &issue].map(|m| allowed(role, m));
             assert_eq!(got, want, "{role:?}");
+        }
+    }
+
+    /// P8.G.5: every role may read a player's sound settings (changing them is a command).
+    #[test]
+    fn device_controls_readable_by_every_role() {
+        let m = ClientMsg::GetDeviceControls {
+            of: floorlight_protocol::EntityRef::new(
+                floorlight_protocol::SourceId(0),
+                "media_player.tv",
+            ),
+        };
+        for role in [Role::Viewer, Role::Controller, Role::Admin] {
+            assert!(allowed(role, &m), "{role:?}");
         }
     }
 

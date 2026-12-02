@@ -434,6 +434,36 @@ fn panel_replica() -> (EntityState, Replica) {
                     EntityRef::new(SourceId(0), "remote.tv"),
                     st("on", Vec::new()),
                 ),
+                // the player's sound settings (P8.G.5)
+                (
+                    EntityRef::new(SourceId(0), "number.tv_bass"),
+                    st(
+                        "2",
+                        vec![
+                            ("friendly_name", AttrValue::Str("Bass".into())),
+                            ("min", AttrValue::Num(-10.0)),
+                            ("max", AttrValue::Num(10.0)),
+                            ("step", AttrValue::Num(1.0)),
+                        ],
+                    ),
+                ),
+                (
+                    EntityRef::new(SourceId(0), "switch.tv_night"),
+                    st(
+                        "off",
+                        vec![("friendly_name", AttrValue::Str("Night sound".into()))],
+                    ),
+                ),
+            ],
+        },
+        0,
+    );
+    r.apply(
+        &ServerMsg::DeviceControls {
+            of: tv(),
+            controls: vec![
+                EntityRef::new(SourceId(0), "number.tv_bass"),
+                EntityRef::new(SourceId(0), "switch.tv_night"),
             ],
         },
         0,
@@ -597,5 +627,21 @@ fn remote_ring_centre_sends_select() {
             &EntityRef::new(SourceId(0), "remote.tv"),
             "select"
         )]
+    );
+}
+
+/// P8.G.5: the player's sound settings sit in a collapsed "Sound" section; opened, they
+/// show the device's sliders and switches, and a switch sends its command.
+#[test]
+fn sound_section_collapsed_then_switches() {
+    let (t, _) = run_panel(&[]);
+    assert!(t.iter().any(|x| x == "Sound"), "{t:?}");
+    assert!(!t.iter().any(|x| x == "Bass"), "collapsed: {t:?}");
+    let (t, cmds) = run_panel(&["Sound", "Night sound"]);
+    assert!(t.iter().any(|x| x == "Bass"), "{t:?}");
+    assert!(t.iter().any(|x| x == "2"), "the bass value: {t:?}");
+    assert_eq!(
+        cmds.iter().map(service).collect::<Vec<_>>(),
+        [("switch", "turn_on")]
     );
 }

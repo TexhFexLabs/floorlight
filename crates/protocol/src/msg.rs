@@ -424,6 +424,13 @@ pub enum ServerMsg {
     /// The hub's quick access list (P8.11.2, ADR 0047), to every role: after the welcome
     /// while it is not empty, and whenever an admin changes it.
     QuickList(Vec<EntityRef>),
+    /// The answer to [`ClientMsg::GetDeviceControls`] (P8.G.5): the sound and setup
+    /// entities of `of`'s HA device, sorted by name; empty when there are none or the
+    /// registry is not available.
+    DeviceControls {
+        of: EntityRef,
+        controls: Vec<EntityRef>,
+    },
 }
 
 /// The domains a quick access chip may show (ADR 0047): toggles, runs and modes.
@@ -627,6 +634,11 @@ pub enum ClientMsg {
     /// session gets the new house as a new revision; `hub.toml` remembers it.
     SelectHouse {
         stem: Box<str>,
+    },
+    /// The `config` `number`/`switch`/`select` entities of `of`'s HA device (a player's
+    /// sound settings, P8.G.5). Every role may ask; changing them is a `Command`.
+    GetDeviceControls {
+        of: EntityRef,
     },
 }
 

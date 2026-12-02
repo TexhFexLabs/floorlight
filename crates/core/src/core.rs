@@ -18,6 +18,36 @@ pub enum Upstream {
     ListEntities(u32),
 }
 
+/// The `ListEntities` request id the core uses for its own registry fetch (P8.G.5); a
+/// hub numbers client requests from 1 up, so they never meet it.
+pub const INTERNAL_LIST_REQ: u32 = u32::MAX;
+
+/// The sound and setup entities of `of`'s HA device in a registry list (P8.G.5):
+/// `config` `number`/`switch`/`select`, not hidden, sorted by name.
+pub fn device_controls(
+    registry: &[EntityInfo],
+    of: &floorlight_protocol::EntityRef,
+) -> Vec<floorlight_protocol::EntityRef> {
+    let Some(dev) = registry
+        .iter()
+        .find(|e| e.id == *of)
+        .and_then(|e| e.device_id.as_deref())
+    else {
+        return Vec::new();
+    };
+    let mut v: Vec<&EntityInfo> = registry
+        .iter()
+        .filter(|e| {
+            e.device_id.as_deref() == Some(dev)
+                && e.category.as_deref() == Some("config")
+                && !e.hidden
+                && matches!(e.id.domain(), "number" | "switch" | "select")
+        })
+        .collect();
+    v.sort_by(|a, b| a.name.cmp(&b.name));
+    v.into_iter().map(|e| e.id.clone()).collect()
+}
+
 /// What the upstream client produced for one input, at protocol level.
 #[derive(Debug, Clone, Copy)]
 pub struct HaEvents<'a> {
@@ -57,6 +87,9 @@ pub struct Core {
     /// Alerts (P8.5.1, ADR 0043) and what their rules watch.
     alerts: crate::alerts::Alerts,
     alert_bindings: crate::alerts::AlertBindings,
+    /// The last HA registry list (P8.G.5), and players waiting for it.
+    registry: Option<Vec<EntityInfo>>,
+    controls_waiting: Vec<floorlight_protocol::EntityRef>,
 }
 
 impl Default for Core {
@@ -78,6 +111,8 @@ impl Core {
             last_ha_info: None,
             alerts: crate::alerts::Alerts::new(crate::alerts::AlertConfig::default()),
             alert_bindings: crate::alerts::AlertBindings::default(),
+            registry: None,
+            controls_waiting: Vec::new(),
         }
     }
 
@@ -333,6 +368,20 @@ impl Core {
             }
             ClientMsg::Command { id, cmd } => Some(Upstream::Command(id, cmd)),
             ClientMsg::ListEntities { req } => Some(Upstream::ListEntities(req)),
+            ClientMsg::GetDeviceControls { of } => {
+                if let Some(reg) = &self.registry {
+                    out.push(ServerMsg::DeviceControls {
+                        controls: device_controls(reg, &of),
+                        of,
+                    });
+                    return None;
+                }
+                let first = self.controls_waiting.is_empty();
+                if !self.controls_waiting.contains(&of) {
+                    self.controls_waiting.push(of);
+                }
+                first.then_some(Upstream::ListEntities(INTERNAL_LIST_REQ))
+            }
             ClientMsg::SaveHouse { .. }
             | ClientMsg::GetHouse
             | ClientMsg::GetArtwork { .. }
@@ -367,11 +416,26 @@ impl Core {
     /// The upstream answer to a `ListEntities` request: the registry list, or — when the
     /// registry is not allowed or failed — every known entity with its friendly name.
     pub fn on_entity_list(
-        &self,
+        &mut self,
         req: u32,
         result: Result<Vec<EntityInfo>, Box<str>>,
         out: &mut Vec<ServerMsg>,
     ) {
+        // every registry list refreshes the cache for the device controls (P8.G.5)
+        if let Ok(list) = &result {
+            self.registry = Some(list.clone());
+        }
+        for of in std::mem::take(&mut self.controls_waiting) {
+            let controls = self
+                .registry
+                .as_deref()
+                .map(|r| device_controls(r, &of))
+                .unwrap_or_default();
+            out.push(ServerMsg::DeviceControls { of, controls });
+        }
+        if req == INTERNAL_LIST_REQ {
+            return;
+        }
         let (source, entities) = match result {
             Ok(mut list) => {
                 // the other sources' entities, named by their source (review I1)
@@ -948,5 +1012,89 @@ mod tests {
         assert_eq!(fwd, cmd);
         assert_eq!(id, CommandId(1));
         assert!(out.is_empty());
+    }
+
+    /// P8.G.5: a player's sound settings are the config `number`/`switch`/`select`
+    /// entities of its HA device, not hidden. Asked before the registry is known, the
+    /// core fetches it once and answers when it arrives; after that, at once.
+    #[test]
+    fn device_controls_from_the_registry() {
+        let mut c = connected_core();
+        let e = |id: &str, name: &str, dev: &str, cat: Option<&str>, hidden: bool| EntityInfo {
+            id: r(id),
+            name: name.into(),
+            device: None,
+            device_id: Some(dev.into()),
+            platform: Some("sonos".into()),
+            category: cat.map(Into::into),
+            hidden,
+        };
+        let list = vec![
+            e("media_player.tv", "TV", "arc", None, false),
+            e("number.arc_treble", "Treble", "arc", Some("config"), false),
+            e("number.arc_bass", "Bass", "arc", Some("config"), false),
+            e(
+                "switch.arc_night",
+                "Night sound",
+                "arc",
+                Some("config"),
+                false,
+            ),
+            e(
+                "switch.arc_light",
+                "Status light",
+                "arc",
+                Some("config"),
+                true,
+            ),
+            e(
+                "sensor.arc_format",
+                "Audio format",
+                "arc",
+                Some("diagnostic"),
+                false,
+            ),
+            e("button.arc_cancel", "Cancel", "arc", Some("config"), false),
+            e("number.move_bass", "Bass", "move", Some("config"), false),
+        ];
+        let ask = ClientMsg::GetDeviceControls {
+            of: r("media_player.tv"),
+        };
+        let mut out = Vec::new();
+        let up = c.on_client(ask.clone(), &mut out);
+        assert!(out.is_empty());
+        let Some(Upstream::ListEntities(req)) = up else {
+            panic!("{up:?}")
+        };
+        // a second ask while waiting does not fetch again
+        assert_eq!(c.on_client(ask.clone(), &mut out), None);
+        c.on_entity_list(req, Ok(list), &mut out);
+        let want = ServerMsg::DeviceControls {
+            of: r("media_player.tv"),
+            controls: vec![
+                r("number.arc_bass"),
+                r("switch.arc_night"),
+                r("number.arc_treble"),
+            ],
+        };
+        assert_eq!(
+            out,
+            vec![want.clone()],
+            "no EntityList for the internal fetch"
+        );
+        // cached: answered at once
+        let mut out = Vec::new();
+        assert_eq!(c.on_client(ask, &mut out), None);
+        assert_eq!(out, vec![want]);
+        // an entity without a device has none
+        let mut out = Vec::new();
+        c.on_client(ClientMsg::GetDeviceControls { of: r("light.x") }, &mut out);
+        assert_eq!(
+            out,
+            vec![ServerMsg::DeviceControls {
+                of: r("light.x"),
+                controls: vec![]
+            }]
+        );
     }
 }

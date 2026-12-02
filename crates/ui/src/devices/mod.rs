@@ -16,6 +16,7 @@ mod generic;
 mod light;
 mod lock;
 pub mod media;
+pub mod sound;
 mod switch;
 mod trigger;
 pub(crate) mod widgets;

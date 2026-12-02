@@ -106,6 +106,11 @@ pub struct PanelMemory {
     pub local_setpoint: Option<f64>,
     pub speed: Throttle<f64>,
     pub local_speed: Option<f64>,
+    /// A media player's "Sound" section is open, its slider and select menu (P8.G.5).
+    pub sound_open: bool,
+    pub number_throttle: Throttle<f64>,
+    pub local_number: Option<(floorlight_protocol::EntityRef, f64)>,
+    pub select_menu: Option<floorlight_protocol::EntityRef>,
 }
 
 impl Default for PanelMemory {
@@ -126,6 +131,10 @@ impl Default for PanelMemory {
             local_setpoint: None,
             speed: Throttle::new(SLIDER_MIN_INTERVAL_MS),
             local_speed: None,
+            sound_open: false,
+            number_throttle: Throttle::new(SLIDER_MIN_INTERVAL_MS),
+            local_number: None,
+            select_menu: None,
         }
     }
 }

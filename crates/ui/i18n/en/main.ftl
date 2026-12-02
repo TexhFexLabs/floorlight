@@ -70,6 +70,7 @@ panel-turn-off = Turn off
 panel-group = Group
 panel-remote = Remote
 panel-volume = Volume
+panel-sound = Sound
 panel-source = Source
 media-pill-group = Group
 media-pill-source = Source

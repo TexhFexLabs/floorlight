@@ -494,6 +494,13 @@ impl DeviceKind for Media {
                 label_value(ui, &i18n.t("panel-remote"), None);
                 remote_pad(ui, &remote, i18n, &mut out);
             }
+            // the device's sound settings, collapsed (P8.G.5)
+            if let Some(replica) = ctx.replica
+                && let Some(controls) = replica.device_controls(id)
+            {
+                let player = text(state, "friendly_name").unwrap_or_default();
+                super::sound::section(ui, replica, player, controls, mem, i18n, now, &mut out);
+            }
         });
         out
     }

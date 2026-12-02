@@ -148,6 +148,8 @@ pub struct AppState {
     credentials_result: Option<(bool, Option<Box<str>>)>,
     /// The hub refused our protocol version (client role).
     protocol_error: Option<Box<str>>,
+    /// Players whose sound settings were asked for on this connection (P8.G.5).
+    controls_asked: Vec<floorlight_protocol::EntityRef>,
     /// Artwork answers until the shell turns them into textures (P4.2.1).
     artwork_inbox: Vec<(u64, (u16, u16), Vec<u8>)>,
     /// A new sun the shell has not applied to the renderer yet (P5.2.2).
@@ -409,6 +411,7 @@ impl AppState {
             hub_settings: None,
             credentials_result: None,
             protocol_error: None,
+            controls_asked: Vec::new(),
             slots_of: HashMap::new(),
             base: Vec::new(),
             entity_of_key: HashMap::new(),
@@ -534,6 +537,23 @@ impl AppState {
     }
 
     /// Asks the core for every entity (for the editor's picker).
+    /// Asks the hub once per connection for a media player's sound settings (P8.G.5).
+    pub fn ask_device_controls(&mut self, id: &floorlight_protocol::EntityRef, end: &ClientEnd) {
+        if !self.controls_enabled() {
+            self.controls_asked.clear();
+            return;
+        }
+        if self.controls_asked.contains(id) || self.replica.device_controls(id).is_some() {
+            return;
+        }
+        self.controls_asked.push(id.clone());
+        if let Err(e) =
+            end.send(floorlight_protocol::ClientMsg::GetDeviceControls { of: id.clone() })
+        {
+            tracing::warn!(error = %e, "device controls request could not be queued");
+        }
+    }
+
     pub fn request_entities(&mut self, end: &ClientEnd) {
         self.entity_req = self.entity_req.wrapping_add(1);
         self.entities_refused = false;
@@ -2042,6 +2062,37 @@ mod tests {
     }
 
     const VP: Vec2 = Vec2::new(800.0, 600.0);
+
+    /// P8.G.5: a player's sound settings are asked for once per connection, and not again
+    /// once the hub answered.
+    #[test]
+    fn device_controls_asked_once() {
+        use floorlight_protocol::{ClientMsg, EntityRef, SourceId};
+        let (mut app, s, c) = setup();
+        let tv = EntityRef::new(SourceId(0), "media_player.tv");
+        let asks = |s: &ServerEnd| {
+            std::iter::from_fn(|| s.try_recv())
+                .filter(|m| matches!(m, ClientMsg::GetDeviceControls { .. }))
+                .count()
+        };
+        app.ask_device_controls(&tv, &c);
+        assert_eq!(asks(&s), 0, "not while disconnected");
+        s.send(ServerMsg::ConnectionState(
+            floorlight_protocol::ConnectionState::Connected,
+        ))
+        .unwrap();
+        app.on_server_msgs(&c, 0);
+        app.ask_device_controls(&tv, &c);
+        app.ask_device_controls(&tv, &c);
+        assert_eq!(asks(&s), 1);
+        s.send(ServerMsg::DeviceControls {
+            of: tv.clone(),
+            controls: vec![],
+        })
+        .unwrap();
+        app.on_server_msgs(&c, 0);
+        assert_eq!(app.replica.device_controls(&tv), Some(&[][..]));
+    }
 
     fn sun(az: f32, day: bool) -> ServerMsg {
         ServerMsg::Sun(Some(floorlight_protocol::SunState {

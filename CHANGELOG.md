@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Media player panel: a collapsed **Sound** section with the setup controls of the player's
+  Home Assistant device (bass, treble, balance, loudness, night sound, speech enhancement,
+  sub, surround …) as sliders, switches and menus with HA's limits; new messages
+  `GetDeviceControls` / `DeviceControls`, answered by the core from the entity registry
+  (P8.G.5).
 - Editor: the entity picker names the integration ("Sonos", "Alexa Devices") and lists a
   voice assistant's twin of a speaker after the real player (P8.G.4).
 - Add-on: the Home Assistant page says "Through the Home Assistant add-on (Supervisor). No

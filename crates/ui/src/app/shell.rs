@@ -1376,6 +1376,14 @@ impl Shell {
         if let Some(target) = self.ui.page_request.take() {
             self.navigate_to(target, now_ms, host);
         }
+        // an open media player's panel wants its sound settings (P8.G.5)
+        if let Some(p) = &self.ui.panel
+            && let Some((id, _, kind)) = self.state.panel_target(&p.object)
+            && kind.id() == "media"
+        {
+            let id = id.clone();
+            self.state.ask_device_controls(&id, &self.client);
+        }
         if let Some(action) = self.ui.leave_editor_action.take() {
             match action {
                 LeaveEditorAction::SaveAndLeave(target) => {

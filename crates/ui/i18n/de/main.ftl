@@ -70,6 +70,7 @@ panel-turn-off = Ausschalten
 panel-group = Gruppe
 panel-remote = Fernbedienung
 panel-volume = Lautstärke
+panel-sound = Klang
 panel-source = Quelle
 media-pill-group = Gruppe
 media-pill-source = Quelle
