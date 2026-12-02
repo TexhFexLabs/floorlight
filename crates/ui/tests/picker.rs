@@ -60,7 +60,7 @@ fn filters_by_domain() {
     let lamp = accepts(&Target::Object(ObjectKind::Lamp(LampKind::Ceiling)));
     assert_eq!(
         ids(&list, &EntityPicker::filter(&list, "", &*lamp)),
-        ["light.kitchen", "light.living"]
+        ["light.kitchen", "switch.kettle", "light.living"]
     );
     let contact = accepts(&Target::OpeningContact);
     assert_eq!(
@@ -76,6 +76,143 @@ fn filters_by_domain() {
     let found = ids(&list, &EntityPicker::filter(&list, "", &*block));
     assert!(found.contains(&"switch.kettle".to_string()));
     assert!(!found.iter().any(|f| f.starts_with("sensor.")));
+}
+
+/// F4: door and window contacts (for both opening kinds) are suggested by their device
+/// class; lamps get lights and switches; media objects get media players.
+#[test]
+fn suggests_by_object_kind() {
+    use floorlight_ui::editor::picker::suggests;
+    let opening = Target::OpeningContact;
+    for dc in ["door", "window", "opening", "garage_door"] {
+        assert!(suggests(&opening, "binary_sensor", Some(dc)), "{dc}");
+    }
+    assert!(!suggests(&opening, "binary_sensor", Some("motion")));
+    assert!(!suggests(&opening, "binary_sensor", None));
+    let contact = Target::Object(ObjectKind::Sensor(SensorKind::Contact));
+    assert!(suggests(&contact, "binary_sensor", Some("window")));
+    let lamp = Target::Object(ObjectKind::Lamp(LampKind::FloorLamp));
+    assert!(suggests(&lamp, "light", None));
+    assert!(suggests(&lamp, "switch", None));
+    assert!(!suggests(&lamp, "media_player", None));
+    assert!(accepts(&lamp)("switch"), "a lamp on a smart plug");
+    let tv = Target::Object(ObjectKind::Preset("tv".into()));
+    assert!(suggests(&tv, "media_player", None));
+    assert!(!suggests(&tv, "light", None));
+    let climate = Target::Climate;
+    assert!(suggests(&climate, "sensor", Some("temperature")));
+    assert!(suggests(&climate, "sensor", Some("humidity")));
+    assert!(!suggests(&climate, "sensor", Some("power")));
+    let presence = Target::Occupancy;
+    assert!(suggests(&presence, "binary_sensor", Some("motion")));
+    assert!(!suggests(&Target::Object(ObjectKind::Box), "switch", None));
+}
+
+/// F4: the suggested entities come first, then every other accepted one; a search keeps
+/// the split and ranks inside each part.
+#[test]
+fn suggested_section_first_and_kept_while_searching() {
+    let list = vec![
+        info("binary_sensor.hall_motion", "Hall motion"),
+        info("binary_sensor.kitchen_window", "Kitchen window"),
+        info("binary_sensor.front_door", "Front door"),
+        info("binary_sensor.kitchen_leak", "Kitchen leak"),
+    ];
+    let dc = |e: &EntityInfo| match e.id.id.as_str() {
+        "binary_sensor.kitchen_window" => Some("window"),
+        "binary_sensor.front_door" => Some("door"),
+        "binary_sensor.hall_motion" => Some("motion"),
+        _ => None,
+    };
+    let target = Target::OpeningContact;
+    let acc = accepts(&target);
+    let sug =
+        |e: &EntityInfo| floorlight_ui::editor::picker::suggests(&target, e.id.domain(), dc(e));
+    let s = EntityPicker::sections(&list, "", &*acc, &sug);
+    assert_eq!(
+        ids(&list, &s.suggested),
+        ["binary_sensor.kitchen_window", "binary_sensor.front_door"]
+    );
+    assert_eq!(
+        ids(&list, &s.other),
+        ["binary_sensor.hall_motion", "binary_sensor.kitchen_leak"]
+    );
+    let s = EntityPicker::sections(&list, "kitchen", &*acc, &sug);
+    assert_eq!(ids(&list, &s.suggested), ["binary_sensor.kitchen_window"]);
+    assert_eq!(ids(&list, &s.other), ["binary_sensor.kitchen_leak"]);
+}
+
+/// Runs `frames` passes of the picker window at `size`; returns the dialog's rect.
+fn picker_rect(
+    e: &mut floorlight_ui::editor::Editor,
+    ctx: &egui::Context,
+    items: &[EntityInfo],
+    size: egui::Vec2,
+    frames: usize,
+) -> egui::Rect {
+    let i18n = floorlight_ui::I18n::new("de");
+    for _ in 0..frames {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            },
+            |ui| {
+                e.show_picker(
+                    ui.ctx(),
+                    &i18n,
+                    Some((floorlight_protocol::ListSource::Registry, items)),
+                    false,
+                    None,
+                )
+            },
+        );
+        out.textures_delta.clear();
+    }
+    let id = egui::Id::unique("ds-dialog").with("entity-picker");
+    ctx.memory(|m| m.area_rect(id)).expect("the picker")
+}
+
+/// F3: the picker is at least 720 px wide (capped to the screen), shows at least eight
+/// rows, and does not collapse to one row after a search is typed and cleared.
+#[test]
+fn picker_is_wide_and_tall_and_keeps_its_height() {
+    let house =
+        floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+            .unwrap();
+    let items: Vec<EntityInfo> = (0..30)
+        .map(|i| info(&format!("light.l{i:02}"), &format!("Lamp {i}")))
+        .collect();
+    let mut e = floorlight_ui::editor::Editor::new(&house, glam::Vec2::new(1280.0, 800.0));
+    e.open_picker(
+        "eg".into(),
+        floorlight_house::edit::EntityTarget::Object("lamp1".into()),
+        Target::Object(ObjectKind::Lamp(LampKind::Ceiling)),
+    );
+    let ctx = egui::Context::default();
+    let big = egui::vec2(1280.0, 800.0);
+    let full = picker_rect(&mut e, &ctx, &items, big, 3);
+    assert!(full.width() >= 720.0, "{full:?}");
+    let rows = 8.0 * floorlight_ui::ds::nav::palette::TWO_LINE_ROW_H;
+    assert!(full.height() >= rows, "eight rows: {full:?}");
+    // a search with one hit: short is fine
+    e.picker.as_mut().unwrap().query = "l07".into();
+    let one = picker_rect(&mut e, &ctx, &items, big, 3);
+    assert!(one.height() < full.height(), "{one:?}");
+    // cleared: back to the full height
+    e.picker.as_mut().unwrap().query.clear();
+    let again = picker_rect(&mut e, &ctx, &items, big, 3);
+    assert!(
+        (again.height() - full.height()).abs() < 1.0,
+        "{again:?} vs {full:?}"
+    );
+    // a phone: never wider or taller than the screen
+    let small = egui::vec2(390.0, 700.0);
+    let phone = picker_rect(&mut e, &ctx, &items, small, 3);
+    assert!(
+        phone.width() <= 390.0 && phone.height() <= 700.0,
+        "{phone:?}"
+    );
 }
 
 #[test]

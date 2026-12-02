@@ -4077,7 +4077,13 @@ fn build_ui(
             e.show_floors(root.ctx(), &ui.i18n, house);
             e.show_wall_view(root.ctx(), &ui.i18n, house);
             e.show_triggers(root.ctx(), &ui.i18n, house, app.entities().map(|(_, l)| l));
-            e.show_picker(root.ctx(), &ui.i18n, app.entities(), app.entities_refused());
+            e.show_picker(
+                root.ctx(),
+                &ui.i18n,
+                app.entities(),
+                app.entities_refused(),
+                Some(&app.replica),
+            );
             if e.view == EditorView::Plan {
                 e.draw_plan(root, house, Vec2::new(vp.x, vp.y), background, plan_clip);
             }

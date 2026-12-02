@@ -31,7 +31,7 @@ pub fn accepts(target: &Target) -> Box<dyn Fn(&str) -> bool> {
             | LampKind::Spot
             | LampKind::LedStrip
             | LampKind::Generic,
-        )) => Box::new(|d| d == "light"),
+        )) => Box::new(|d| d == "light" || d == "switch"),
         Target::Object(ObjectKind::Sensor(SensorKind::Contact)) | Target::OpeningContact => {
             Box::new(|d| d == "binary_sensor")
         }
@@ -46,13 +46,95 @@ pub fn accepts(target: &Target) -> Box<dyn Fn(&str) -> bool> {
     }
 }
 
+/// Device classes of a door or window contact (F4: offered for both opening kinds).
+const OPENING_CLASSES: [&str; 4] = ["door", "window", "opening", "garage_door"];
+/// Device classes of a presence sensor.
+const PRESENCE_CLASSES: [&str; 3] = ["motion", "occupancy", "presence"];
+/// Device classes of a room climate sensor.
+const CLIMATE_CLASSES: [&str; 3] = ["temperature", "humidity", "carbon_dioxide"];
+
+/// Whether an entity of `domain` with `device_class` (from its state attributes) fits
+/// `target` best, so the picker lists it under "Suggested" first (F4).
+pub fn suggests(target: &Target, domain: &str, device_class: Option<&str>) -> bool {
+    let class_in = |set: &[&str]| device_class.is_some_and(|c| set.contains(&c));
+    match target {
+        Target::OpeningContact | Target::Object(ObjectKind::Sensor(SensorKind::Contact)) => {
+            domain == "binary_sensor" && class_in(&OPENING_CLASSES)
+        }
+        Target::Object(ObjectKind::Lamp(_)) => domain == "light" || domain == "switch",
+        Target::Climate | Target::Object(ObjectKind::Sensor(SensorKind::Climate)) => {
+            domain == "sensor" && class_in(&CLIMATE_CLASSES)
+        }
+        Target::Occupancy | Target::Object(ObjectKind::Sensor(SensorKind::Presence)) => {
+            domain == "binary_sensor" && class_in(&PRESENCE_CLASSES)
+        }
+        Target::Object(ObjectKind::Sensor(SensorKind::Station)) => domain == "weather",
+        Target::Object(ObjectKind::Sensor(SensorKind::Generic)) => domain == "sensor",
+        Target::Remote => domain == "remote",
+        Target::Object(ObjectKind::Preset(id)) => match &**id {
+            "tv" | "tv_lowboard" | "soundbar" | "subwoofer" => domain == "media_player",
+            id if id.starts_with("speaker_") => domain == "media_player",
+            "blind" | "garage_door" => domain == "cover",
+            "fan" => domain == "fan",
+            "lock" => domain == "lock",
+            "thermostat" => domain == "climate",
+            _ => false,
+        },
+        Target::Object(ObjectKind::Box | ObjectKind::Cylinder | ObjectKind::Server) => false,
+    }
+}
+
+/// The picker's results in two parts (F4): what suits the target, then everything else.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sections {
+    pub suggested: Vec<usize>,
+    pub other: Vec<usize>,
+}
+
+impl Sections {
+    pub fn len(&self) -> usize {
+        self.suggested.len() + self.other.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
 /// The picker's search.
 pub struct EntityPicker;
 
 impl EntityPicker {
+    /// [`EntityPicker::filter`] split into the suggested entities and the rest, each part
+    /// in the search's ranking; at most [`MAX_RESULTS`] together, suggested ones first.
+    pub fn sections(
+        items: &[EntityInfo],
+        query: &str,
+        accepts: &dyn Fn(&str) -> bool,
+        suggest: &dyn Fn(&EntityInfo) -> bool,
+    ) -> Sections {
+        let all = Self::ranked(items, query, accepts);
+        let mut s = Sections::default();
+        for &i in all.iter().filter(|&&i| suggest(&items[i])) {
+            s.suggested.push(i);
+        }
+        for &i in all.iter().filter(|&&i| !suggest(&items[i])) {
+            s.other.push(i);
+        }
+        s.suggested.truncate(MAX_RESULTS);
+        s.other.truncate(MAX_RESULTS - s.suggested.len());
+        s
+    }
+
     /// Indices of the matching items, ranked: entity id prefix, name prefix, then any other
     /// match (case-insensitive; the domain is part of the id). At most [`MAX_RESULTS`].
     pub fn filter(items: &[EntityInfo], query: &str, accepts: &dyn Fn(&str) -> bool) -> Vec<usize> {
+        let mut all = Self::ranked(items, query, accepts);
+        all.truncate(MAX_RESULTS);
+        all
+    }
+
+    /// Every match, ranked (no limit).
+    fn ranked(items: &[EntityInfo], query: &str, accepts: &dyn Fn(&str) -> bool) -> Vec<usize> {
         let q = query.trim().to_lowercase();
         let mut ranked: Vec<(u8, usize)> = items
             .iter()
@@ -84,7 +166,6 @@ impl EntityPicker {
             .collect();
         // a voice assistant's twin of a speaker goes after the real players (P8.G.4)
         ranked.sort_by_key(|&(rank, i)| (rank, is_voice_twin(&items[i]), i));
-        ranked.truncate(MAX_RESULTS);
         ranked.into_iter().map(|(_, i)| i).collect()
     }
 }
@@ -163,6 +244,7 @@ impl super::Editor {
         i18n: &crate::I18n,
         list: Option<(floorlight_protocol::ListSource, &[EntityInfo])>,
         refused: bool,
+        replica: Option<&floorlight_core::Replica>,
     ) {
         use floorlight_house::Entity;
         use floorlight_house::edit::EditCommand;
@@ -172,8 +254,10 @@ impl super::Editor {
         let mut open = true;
         let mut chosen: Option<Option<Entity>> = None;
         let title = i18n.t("picker-title");
+        // wide enough for a name and its id · device · integration line (F3); the dialog
+        // caps it to the screen
         crate::ds::surfaces::Dialog::new("entity-picker", &title)
-            .width(460.0)
+            .width(PICKER_W)
             .open(&mut open)
             .show(ctx, |ui| {
                 let t = crate::ds::tokens(ui.ctx());
@@ -196,10 +280,20 @@ impl super::Editor {
                             ui.label(crate::ds::text::small(i18n.t("picker-fallback"), &t));
                         }
                         let accepted = accepts(&p.target);
+                        let target = &p.target;
+                        let suggest = |e: &EntityInfo| {
+                            let class = replica.and_then(|r| device_class(r, &e.id));
+                            suggests(target, e.id.domain(), class.as_deref())
+                        };
+                        let sections =
+                            EntityPicker::sections(items, &p.query, &*accepted, &suggest);
+                        let (min_h, max_h) = list_heights(&sections, ctx, &t);
                         egui::ScrollArea::vertical()
-                            .max_height(320.0)
+                            .id_salt("picker-list")
+                            .min_scrolled_height(min_h)
+                            .max_height(max_h)
                             .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.spacing_mut().item_spacing.y = ROW_GAP;
                                 let none = i18n.t("picker-none");
                                 if crate::ds::nav::palette::result_row(
                                     ui,
@@ -213,20 +307,34 @@ impl super::Editor {
                                 {
                                     chosen = Some(None);
                                 }
-                                for i in EntityPicker::filter(items, &p.query, &*accepted) {
-                                    let e = &items[i];
-                                    let sub = row_subtitle(e);
-                                    if crate::ds::nav::palette::result_row(
-                                        ui,
-                                        Some(domain_icon(e.id.domain())),
-                                        &e.name,
-                                        &sub,
-                                        false,
-                                        &t,
-                                    )
-                                    .clicked()
-                                    {
-                                        chosen = Some(Some(Entity::from_ref(&e.id)));
+                                let parts = [
+                                    ("picker-suggested", &sections.suggested),
+                                    ("picker-others", &sections.other),
+                                ];
+                                let headed = !sections.suggested.is_empty();
+                                for (key, part) in parts {
+                                    if part.is_empty() {
+                                        continue;
+                                    }
+                                    if headed {
+                                        ui.add_space(t.space[1]);
+                                        ui.label(crate::ds::text::eyebrow(&i18n.t(key), &t));
+                                    }
+                                    for &i in part {
+                                        let e = &items[i];
+                                        let sub = row_subtitle(e);
+                                        if crate::ds::nav::palette::result_row_two_line(
+                                            ui,
+                                            Some(domain_icon(e.id.domain())),
+                                            &e.name,
+                                            &sub,
+                                            false,
+                                            &t,
+                                        )
+                                        .clicked()
+                                        {
+                                            chosen = Some(Some(Entity::from_ref(&e.id)));
+                                        }
                                     }
                                 }
                             });
@@ -244,6 +352,39 @@ impl super::Editor {
         } else if !open {
             self.picker = None;
         }
+    }
+}
+
+/// The picker's content width (F3: at least 720 px, capped to the screen by the dialog).
+pub const PICKER_W: f32 = 720.0;
+/// Rows the list shows at least, unless there are fewer results (F3).
+pub const MIN_ROWS: usize = 8;
+const ROW_GAP: f32 = 2.0;
+
+/// The list's minimum and maximum height: [`MIN_ROWS`] rows (or all results when fewer),
+/// never taller than the screen leaves room for. Given explicitly, so the list never
+/// shrinks to the height of a short result after the search is cleared (F3: the dialog's
+/// area remembered the smaller size).
+fn list_heights(s: &Sections, ctx: &egui::Context, t: &crate::ds::Tokens) -> (f32, f32) {
+    let row = t.touch(crate::ds::nav::palette::TWO_LINE_ROW_H) + ROW_GAP;
+    let headers = if s.suggested.is_empty() {
+        0.0
+    } else {
+        2.0 * (t.size.eyebrow + 8.0 + t.space[1])
+    };
+    // the "none" row and the results
+    let rows = (s.len() + 1).min(MIN_ROWS) as f32;
+    let room = (ctx.content_rect().height() - 260.0).max(row * 3.0);
+    let min = (rows * row + headers).min(room);
+    (min, room.min(14.0 * row + headers).max(min))
+}
+
+/// An entity's `device_class` from its state attributes in the replica.
+fn device_class(replica: &floorlight_core::Replica, id: &EntityRef) -> Option<String> {
+    use floorlight_protocol::{AttrValue, attr};
+    match attr(&replica.view(id)?.attributes, "device_class") {
+        Some(AttrValue::Str(c)) => Some(c.to_string()),
+        _ => None,
     }
 }
 

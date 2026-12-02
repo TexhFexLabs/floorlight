@@ -282,3 +282,68 @@ pub fn result_row(
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label_text));
     resp
 }
+
+/// The height of a [`result_row_two_line`] (logical px, before the touch minimum).
+pub const TWO_LINE_ROW_H: f32 = 48.0;
+
+/// A result row with the name on the first line and the details (mono, dim) on the second;
+/// both cut with "…" at the row's width, so the name is always readable from its start
+/// (the entity picker, F3).
+pub fn result_row_two_line(
+    ui: &mut egui::Ui,
+    icon_kind: Option<icon::Icon>,
+    label_text: &str,
+    sub_text: &str,
+    selected: bool,
+    t: &crate::ds::Tokens,
+) -> egui::Response {
+    let h = t.touch(TWO_LINE_ROW_H);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+    if selected || resp.hovered() {
+        ui.painter().rect_filled(
+            rect,
+            t.radius.button,
+            if selected {
+                t.card
+            } else {
+                crate::ds::color::alpha(t.card, 0.6)
+            },
+        );
+    }
+    let mut x = rect.min.x + 12.0;
+    if let Some(i) = icon_kind {
+        let ir = Rect::from_center_size(pos2(rect.min.x + 18.0, rect.center().y), vec2(16.0, 16.0));
+        icon::paint(
+            ui.painter(),
+            i,
+            ir,
+            if selected { t.text } else { t.dim },
+            1.7,
+        );
+        x = rect.min.x + 36.0;
+    }
+    let w = (rect.max.x - 12.0 - x).max(0.0);
+    let line = |s: &str, font: egui::FontId, color: egui::Color32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(s.to_owned(), font, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(w);
+        ui.painter().layout_job(job)
+    };
+    let label = line(
+        label_text,
+        text::font(text::Weight::Regular, t.size.body),
+        t.text,
+    );
+    let sub = line(
+        sub_text,
+        text::font(text::Weight::Mono, t.size.small),
+        t.dim,
+    );
+    let gap = 2.0;
+    let top = rect.center().y - (label.size().y + gap + sub.size().y) / 2.0;
+    let p = ui.painter().with_clip_rect(rect);
+    let label_h = label.size().y;
+    p.galley(pos2(x, top), label, t.text);
+    p.galley(pos2(x, top + label_h + gap), sub, t.dim);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label_text));
+    resp
+}

@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Entity picker: 720 px wide (capped to the screen), the name on its own line with the id,
+  device and integration under it, at least eight rows high; a **Suggested** section lists
+  what fits the object first (door and window contacts by device class for doors and
+  windows, lights and switches for lamps, media players for TVs and speakers, …), then all
+  others, also while searching. Lamps accept switches (a lamp on a smart plug).
 - Wire protocol 3 (the theme palette gained `outdoor_floor` and an open list of named extra
   colours for later ones): update the app and the hub together.
 - Editor: refused edits (a crossing outdoor area, crossing walls, …) are explained in German
@@ -32,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   showed raw sensor states such as `-1.3500000000238`.
 - Heatmap legend: outdoor areas get no dot and do not count as a source; the "no sensor yet"
   hint sits under the value's name instead of running across it.
+- Entity picker: the list no longer shrinks to one row after a search is typed and cleared.
 
 ## [1.0.2] – 2026-12-02
 

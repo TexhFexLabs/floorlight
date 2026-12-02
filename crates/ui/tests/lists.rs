@@ -152,7 +152,7 @@ fn picker_shows_admin_only_hint() {
         floorlight_ui::editor::picker::Target::Object(floorlight_house::ObjectKind::Box),
     );
     let i18n = floorlight_ui::I18n::new("en");
-    let out = run_once(|ctx| e.show_picker(ctx, &i18n, None, true));
+    let out = run_once(|ctx| e.show_picker(ctx, &i18n, None, true, None));
     assert!(
         texts(&out)
             .iter()
@@ -282,7 +282,8 @@ fn picker_and_list_share_filtering() {
                 .collect();
         assert_eq!(from_list, from_picker, "query {q:?}");
     }
-    assert_eq!(assign_candidates(&list, &lamp, "").len(), 2, "lights only");
+    // lights and switches (a lamp on a smart plug, F4), no sensors
+    assert_eq!(assign_candidates(&list, &lamp, "").len(), 3);
 }
 
 /// P7.6.4: with an object selected in the editor, a click on a device assigns it.
