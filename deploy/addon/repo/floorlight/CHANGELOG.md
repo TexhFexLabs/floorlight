@@ -3,6 +3,9 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 1.0.2
+- "Import a house" in the panel works (floorlight `.ron` files).
+
 ## 1.0.1
 - Maintenance release: more robust tests, a leaner repository. No change in the add-on's behaviour.
 

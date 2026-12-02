@@ -37,18 +37,9 @@ fn import_ron(path: &Path) -> Result<Import, ImportError> {
     if size > MAX_FILE_BYTES {
         return Err(ImportError::TooLarge(path.display().to_string()));
     }
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| ImportError::Xml(format!("{}: {e}", path.display())))?;
-    let house = floorlight_house::model::from_ron_str(&text).map_err(ImportError::Invalid)?;
-    let mut report = floorlight_house::import::ImportReport::default();
-    for f in &house.floors {
-        report.floors += 1;
-        report.walls += f.walls.len() as u32;
-        report.openings += f.walls.iter().map(|w| w.openings.len() as u32).sum::<u32>();
-        report.rooms += f.rooms.len() as u32;
-        report.objects += f.objects.len() as u32;
-    }
-    Ok(Import { house, report })
+    let bytes =
+        std::fs::read(path).map_err(|e| ImportError::Xml(format!("{}: {e}", path.display())))?;
+    floorlight_house::import::import_bytes(&path.display().to_string(), &bytes)
 }
 
 /// `houses/<slug of the file name>.ron`, with `-2`, `-3`, … so nothing is overwritten.

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] – 2026-12-02
+
+### Fixed
+
+- Web panel and HA add-on: **Import a house** opens the browser's file picker and imports a
+  floorlight house (`.ron`); before, the button did nothing. Sweet Home 3D plans are imported
+  in the Mac or Linux app, and the panel says so. The import from bytes lives in
+  `floorlight-house` (`import::import_bytes`), used by the native app too.
+
 ## [1.0.1] – 2026-12-02
 
 ### Fixed

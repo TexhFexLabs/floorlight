@@ -193,6 +193,7 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
             egui: None,
             canvas,
             picked: Rc::new(std::cell::RefCell::new(None)),
+            house_file: Rc::new(std::cell::RefCell::new(None)),
             proxy: proxy.clone(),
         },
         backend,
@@ -230,8 +231,16 @@ struct WebHost {
     canvas: HtmlCanvasElement,
     /// A file the browser read for the settings (themes, bundles).
     picked: Rc<std::cell::RefCell<Option<floorlight_ui::app::host::PickedFile>>>,
+    /// A house file the browser read for "Import a house" (1.0.2): its name and bytes,
+    /// `None` bytes when it was too large.
+    house_file: HouseSlot,
     proxy: EventLoopProxy<WebEvent>,
 }
+
+type HouseSlot = Rc<std::cell::RefCell<Option<(String, Option<Vec<u8>>)>>>;
+
+/// The largest house file the web panel reads (a floorlight house is a few hundred KB).
+const HOUSE_FILE_MAX: usize = 16 << 20;
 
 impl Host for WebHost {
     fn request_redraw(&mut self) {
@@ -317,6 +326,36 @@ impl Host for WebHost {
         if let Err(e) = pick_file(purpose, self.picked.clone(), self.proxy.clone()) {
             console_error(&format!("cannot open the file picker: {e}"));
         }
+    }
+
+    /// "Import a house" (1.0.2): the browser's file picker for floorlight houses; Sweet
+    /// Home 3D needs the native app (its importer is not in the web build).
+    fn pick_import(&mut self) {
+        let slot = self.house_file.clone();
+        let proxy = self.proxy.clone();
+        let deliver = move |name: String, bytes: Option<Vec<u8>>| {
+            *slot.borrow_mut() = Some((name, bytes));
+            let _ = proxy.send_event(WebEvent::FilePicked);
+        };
+        if let Err(e) = open_picker(".ron,.sh3", HOUSE_FILE_MAX, deliver) {
+            console_error(&format!("cannot open the file picker: {e}"));
+        }
+    }
+
+    fn take_import(&mut self) -> Option<Result<floorlight_house::import::Import, String>> {
+        let (name, bytes) = self.house_file.borrow_mut().take()?;
+        Some(match bytes {
+            Some(b) => floorlight_house::import::import_bytes(&name, &b).map_err(|e| {
+                if matches!(e, floorlight_house::import::ImportError::Unsupported(_))
+                    && name.to_ascii_lowercase().ends_with(".sh3")
+                {
+                    "Sweet Home 3D plans are imported in the Mac or Linux app; here a floorlight house file (.ron)".to_owned()
+                } else {
+                    e.to_string()
+                }
+            }),
+            None => Err(format!("{name} is too large to import")),
+        })
     }
 
     fn take_file(&mut self) -> Option<floorlight_ui::app::host::PickedFile> {
@@ -562,6 +601,30 @@ fn pick_file(
     proxy: EventLoopProxy<WebEvent>,
 ) -> Result<(), String> {
     use floorlight_ui::app::host::{FilePurpose, PickedFile};
+    let (accept, max) = match purpose {
+        FilePurpose::Theme => (".toml", 64 * 1024),
+        FilePurpose::Bundle => (".floorlight", floorlight_protocol::MAX_UPLOAD_BYTES),
+    };
+    open_picker(accept, max, move |name, bytes| {
+        // the shell shows why a file was too large (phase 6 review I1)
+        let too_large = bytes.is_none();
+        *slot.borrow_mut() = Some(PickedFile {
+            purpose,
+            name,
+            bytes: bytes.unwrap_or_default(),
+            too_large,
+        });
+        let _ = proxy.send_event(WebEvent::FilePicked);
+    })
+}
+
+/// The browser's file picker for `accept`: `deliver` gets the file's name and bytes, or
+/// `None` bytes when it is larger than `max`.
+fn open_picker(
+    accept: &str,
+    max: usize,
+    deliver: impl Fn(String, Option<Vec<u8>>) + 'static,
+) -> Result<(), String> {
     let fail = |e: JsValue| format!("{e:?}");
     let document = web_sys::window()
         .and_then(|w| w.document())
@@ -572,42 +635,22 @@ fn pick_file(
         .dyn_into()
         .map_err(|_| "not an input".to_string())?;
     input.set_type("file");
-    let (accept, max) = match purpose {
-        FilePurpose::Theme => (".toml", 64 * 1024),
-        FilePurpose::Bundle => (".floorlight", floorlight_protocol::MAX_UPLOAD_BYTES),
-    };
     input.set_accept(accept);
     let reader = input.clone();
+    let deliver = Rc::new(deliver);
     let on_change = Closure::<dyn FnMut()>::new(move || {
         let Some(file) = reader.files().and_then(|l| l.get(0)) else {
             return;
         };
         let name = file.name();
         if file.size() > max as f64 {
-            // the shell shows why (phase 6 review I1)
-            *slot.borrow_mut() = Some(PickedFile {
-                purpose,
-                name,
-                bytes: Vec::new(),
-                too_large: true,
-            });
-            let _ = proxy.send_event(WebEvent::FilePicked);
+            deliver(name, None);
             return;
         }
-        let slot = slot.clone();
-        let proxy = proxy.clone();
+        let deliver = deliver.clone();
         wasm_bindgen_futures::spawn_local(async move {
             match wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await {
-                Ok(buf) => {
-                    let bytes = js_sys::Uint8Array::new(&buf).to_vec();
-                    *slot.borrow_mut() = Some(PickedFile {
-                        purpose,
-                        name,
-                        bytes,
-                        too_large: false,
-                    });
-                    let _ = proxy.send_event(WebEvent::FilePicked);
-                }
+                Ok(buf) => deliver(name, Some(js_sys::Uint8Array::new(&buf).to_vec())),
                 Err(e) => console_error(&format!("cannot read the picked file: {e:?}")),
             }
         });
