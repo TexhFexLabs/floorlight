@@ -20,6 +20,7 @@ A terrace or a balcony belongs to the flat: lamps, sensors and furniture stand o
 - [U] **O5** Editor: the **area tool** clicks corners (snapping like the wall tool; Esc cancels; a click on the first corner or Enter closes it with 3 corners or more) and adds an outdoor room without walls (`EditCommand::AddArea`). The room inspector has an **Outdoors** switch for every room (`EditCommand::SetOutdoor`). Both are one undo step each. Icon: Lucide `trees`.
 - [C] **O6** The Sweet Home 3D import is unchanged: every imported room is indoor.
 - [C] The theme palette is on the wire (postcard, positional), so `outdoor_floor` changes `ServerMsg::Theme`: `PROTOCOL_VERSION` goes from 2 to 3. A 1.0.x app and a 1.1 hub refuse each other with the "update both" message.
+- [C] **Extra colours (review recommendation, 2026-12-02):** while protocol 3 changes the palette anyway, `ThemePalette` ends with `extra: Vec<(name, colour)>`, an open list of named colours. A palette colour added after 1.1 goes into this list instead of a new field, so it needs no further protocol bump: a client ignores names it does not know and derives the missing ones from the core colours. `outdoor_floor` stays a field (the renderer, the derivation and the theme parser use it directly; moving it would only add a name lookup), and the list is empty in 1.1.
 
 ## Rationale
 - One flag reuses every room path (tags, climate, heatmap, search, list) and keeps old files unchanged.

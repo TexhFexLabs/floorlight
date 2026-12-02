@@ -758,6 +758,7 @@ mod tests {
             text: [0.9; 4],
             panel: [0.0; 4],
             warn: [1.0; 4],
+            extra: vec![("lawn".into(), [0.2, 0.4, 0.1, 1.0])],
             ..Default::default()
         }
     }

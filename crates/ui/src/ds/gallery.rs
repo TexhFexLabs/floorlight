@@ -70,6 +70,7 @@ pub fn builtin_palettes() -> Vec<ThemePalette> {
                 info: hex("info"),
                 glow: hex("glow"),
                 outdoor_floor: hex("outdoor_floor"),
+                extra: Vec::new(),
             };
             p.derive_missing(|k| get(k).is_some());
             p
