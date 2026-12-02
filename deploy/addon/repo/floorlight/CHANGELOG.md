@@ -3,6 +3,11 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 1.1.0-rc.2
+- Entity picker: 840 px wide; line 1 shows the real device + entity name with HA room/area and integration at the right (`Schlafzimmer · Matter`); line 2 shows the technical entity id; search matches room and integration too.
+- Web panel clipboard & shortcuts: detects macOS (`⌘A / ⌘C / ⌘V / ⌘X / ⌘Z`) and Windows/Linux (`Ctrl+…`), copies to the real browser clipboard, and pastes via native browser paste events.
+- Double casement windows / patio doors: optional second contact sensor for the right sash (1 sensor opens both sashes together in a 90° door swing; 2 sensors open left and right independently); any opening can switch between Door, Window and Double.
+
 ## 1.1.0-rc.1
 - Outdoor areas (terraces and balconies) with area tool, outdoor floor colour, and separate counts.
 - 3D room lighting: sky/sun hemisphere, room-bound lamp light (incl. smart-plug lamps), and contact shadows at High/Ultra.
