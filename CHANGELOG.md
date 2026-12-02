@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Redesign
 
+- Add-on: the Home Assistant page says "Through the Home Assistant add-on (Supervisor). No
+  sign-in needed." and hides the URL, token and sign-in sections, also when opened over Nabu
+  Casa (`HubSettings.addon`, P8.G.3).
 - Media pill: after a tap or drag on the timeline the position jumps to the target and counts
   on from there until Home Assistant reports a newer position (Sonos often sends none after a
   seek) (P8.G.2).

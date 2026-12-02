@@ -608,10 +608,13 @@ impl SettingsPanel {
             Tab::Device => self.device_tab(ui, i18n, v),
             Tab::HomeAssistant => {
                 self.ha_status(ui, i18n, v);
-                if let Some(a) = self.login_form(ui, i18n, v) {
+                // the add-on reaches HA through the Supervisor: nothing to sign in (P8.G.3)
+                let addon = v.hub_settings.is_some_and(|h| h.addon);
+                if !addon && let Some(a) = self.login_form(ui, i18n, v) {
                     action = Some(a);
                 }
-                if v.hub_settings.is_some()
+                if !addon
+                    && v.hub_settings.is_some()
                     && let Some(a) = self.hub.body_part(
                         ui,
                         i18n,
@@ -1146,7 +1149,11 @@ impl SettingsPanel {
                 crate::ds::surfaces::StatusDot::new(color).show(ui);
                 ui.label(crate::ds::text::title(i18n.t(key).as_ref(), &t));
             });
-            if let Some(url) = v.hub_settings.and_then(|h| h.ha_url.as_deref()) {
+            if v.hub_settings.is_some_and(|h| h.addon) {
+                ui.label(
+                    crate::ds::text::small(i18n.t("settings-ha-addon").as_ref(), &t).color(t.dim),
+                );
+            } else if let Some(url) = v.hub_settings.and_then(|h| h.ha_url.as_deref()) {
                 ui.label(crate::ds::text::mono(url, &t).color(t.dim));
             }
             if let Some((version, count)) = v.ha_info {

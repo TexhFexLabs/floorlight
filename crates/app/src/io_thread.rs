@@ -1565,6 +1565,8 @@ impl Io {
             }
         }
         let mut reply = cfg.settings(has_token, allowed);
+        // the add-on connects through the Supervisor's proxy (P8.G.3)
+        reply.addon = self.url == crate::addon::SUPERVISOR_WS;
         if let Some(dir) = self.houses_dir() {
             reply.house = self
                 .house

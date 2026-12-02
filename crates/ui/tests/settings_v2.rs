@@ -131,6 +131,7 @@ fn hub_settings() -> floorlight_protocol::HubSettings {
         house: None,
         houses: Vec::new(),
         alerts: Default::default(),
+        addon: false,
     }
 }
 
@@ -169,6 +170,46 @@ fn hub_edits_survive_and_ask_before_leaving() {
     shell.ui_pass_for_test(800, &mut host);
     assert_eq!(shell.ui.page, Page::Scene3d);
     assert!(!shell.ui.settings.is_dirty(), "leaving discards");
+}
+
+/// P8.G.3: in the add-on the hub reaches HA through the Supervisor: the page says so and
+/// shows no URL, token or sign-in sections (also when opened over Nabu Casa).
+#[test]
+fn addon_ha_page_shows_the_supervisor_connection() {
+    let (mut shell, s, mut host) = open(Role::Admin);
+    let mut hs = hub_settings();
+    hs.addon = true;
+    hs.credentials_allowed = false;
+    s.send(ServerMsg::HubSettings(hs)).unwrap();
+    shell.wake(90, &mut host);
+    shell.ui.page_request = Some(Page::Settings(Tab::HomeAssistant));
+    pass(&mut shell, &mut host, 100);
+    let all = texts(&pass(&mut shell, &mut host, 200));
+    assert!(
+        all.iter().any(|t| t.contains("Home Assistant add-on")),
+        "{all:?}"
+    );
+    // section titles are shown in capitals
+    for gone in [
+        "SIGN IN TO HOME ASSISTANT",
+        "HOME ASSISTANT ACCESS",
+        "Access token",
+        "Home Assistant URL",
+    ] {
+        assert!(!all.iter().any(|t| t == gone), "{gone}: {all:?}");
+    }
+    // outside the add-on the sections stay
+    let (mut shell, s, mut host) = open(Role::Admin);
+    s.send(ServerMsg::HubSettings(hub_settings())).unwrap();
+    shell.wake(90, &mut host);
+    shell.ui.page_request = Some(Page::Settings(Tab::HomeAssistant));
+    pass(&mut shell, &mut host, 100);
+    let all = texts(&pass(&mut shell, &mut host, 200));
+    assert!(
+        all.iter().any(|t| t == "SIGN IN TO HOME ASSISTANT"),
+        "{all:?}"
+    );
+    assert!(all.iter().any(|t| t == "Access token"), "{all:?}");
 }
 
 /// Every setting the app had before phase 8 is still on the page (plus the new ones).
@@ -213,6 +254,7 @@ fn every_pre_phase8_setting_present() {
 fn alert_thresholds_admin_only() {
     let (mut shell, _s, mut host) = open(Role::Admin);
     let mut hs = floorlight_protocol::HubSettings {
+        addon: false,
         quick: Vec::new(),
         ha_url: None,
         theme: None,

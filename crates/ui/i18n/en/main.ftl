@@ -627,6 +627,7 @@ hub-settings-alert-open = Door or window open after
 hub-settings-alert-unavailable = Unavailable after
 hub-settings-alert-battery = Battery below
 settings-ha-connected = Connected
+settings-ha-addon = Through the Home Assistant add-on (Supervisor). No sign-in needed.
 settings-ha-connecting = Connecting …
 settings-ha-auth-failed = Sign-in refused
 settings-ha-offline = Not connected

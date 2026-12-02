@@ -627,6 +627,7 @@ hub-settings-alert-open = Tür oder Fenster offen ab
 hub-settings-alert-unavailable = Nicht erreichbar ab
 hub-settings-alert-battery = Batterie unter
 settings-ha-connected = Verbunden
+settings-ha-addon = Über das Home-Assistant-Add-on (Supervisor). Keine Anmeldung nötig.
 settings-ha-connecting = Verbindet …
 settings-ha-auth-failed = Anmeldung abgelehnt
 settings-ha-offline = Nicht verbunden

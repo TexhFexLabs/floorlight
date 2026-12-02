@@ -136,6 +136,10 @@ pub struct HubSettings {
     /// The quick access default list (`hub.toml` `[quick]`, P8.11.2, ADR 0047).
     #[serde(default)]
     pub quick: Vec<EntityRef>,
+    /// The hub runs as the Home Assistant add-on and reaches HA through the Supervisor:
+    /// no URL, token or sign-in to show (P8.G.3). Read-only for clients.
+    #[serde(default)]
+    pub addon: bool,
 }
 
 /// When the core's alert rules fire (ADR 0043), editable by admins in Settings → Hub.
@@ -830,6 +834,7 @@ mod tests {
                 },
             },
             ServerMsg::HubSettings(HubSettings {
+                addon: false,
                 quick: Vec::new(),
                 ha_url: Some("ws://ha:8123/api/websocket".into()),
                 theme: None,
@@ -880,6 +885,7 @@ mod tests {
             ClientMsg::GetHouse,
             ClientMsg::GetHubSettings,
             ClientMsg::SetHubSettings(HubSettings {
+                addon: false,
                 quick: Vec::new(),
                 ha_url: None,
                 theme: Some("dark".into()),

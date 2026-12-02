@@ -66,6 +66,7 @@ impl Draft {
             Some(self.mode.as_str().into())
         };
         Some(HubSettings {
+            addon: base.addon,
             quick: self.quick.clone(),
             // the URL changes only together with the token (`SetCredentials`, review I1)
             ha_url: base.ha_url.clone(),
@@ -539,6 +540,7 @@ mod tests {
 
     fn settings() -> HubSettings {
         HubSettings {
+            addon: false,
             quick: Vec::new(),
             ha_url: Some("ws://ha:8123/api/websocket".into()),
             theme: None,

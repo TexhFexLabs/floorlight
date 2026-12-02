@@ -257,6 +257,7 @@ impl HubConfig {
         credentials_allowed: bool,
     ) -> floorlight_protocol::HubSettings {
         floorlight_protocol::HubSettings {
+            addon: false,
             quick: self.quick.refs(),
             ha_url: self.ha_url.as_deref().map(Into::into),
             theme: self.theme.as_deref().map(Into::into),
