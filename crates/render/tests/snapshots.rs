@@ -1102,3 +1102,97 @@ fn outdoor_terrace() {
         "the terrace is hatched"
     );
 }
+
+/// L2 (ADR 0052): a ceiling lamp lights its own room, by night and by day; the
+/// neighbour room stays as it was, except for a small spill through the open door. The
+/// light follows the lamp's state. Asserted in code, so a regenerated snapshot cannot hide
+/// a light that leaks through a wall.
+#[test]
+fn lamp_light_stays_in_its_room() {
+    let house = from_ron_str(include_str!("../../house/tests/fixtures/two_rooms.ron")).unwrap();
+    let geo = build_geometry(&house).unwrap();
+    let gpu = common::gpu();
+    let palette = Palette::blueprint_dark_placeholder();
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    let objects = object_instances(&house, &palette);
+    r.set_house(&gpu, &geo, &objects);
+    let eye = Vec3::new(4.0, -5.0, 10.0);
+    let cam = CameraUniform::new(
+        look_at_view_proj(
+            eye,
+            Vec3::new(4.0, 2.5, 0.0),
+            45f32.to_radians(),
+            800.0 / 600.0,
+            0.1,
+            100.0,
+        ),
+        eye,
+        SIZE,
+    );
+    let sun = |el: f32| floorlight_protocol::SunState {
+        azimuth_deg: 200.0,
+        elevation_deg: el,
+        day: el > 0.0,
+    };
+    let lamp = objects.slots_of(&"ceiling".into()).unwrap().to_vec();
+    let set_lamp = |r: &mut Renderer, emissive: [f32; 4]| {
+        let changes: Vec<_> = lamp
+            .iter()
+            .filter(|(_, role)| *role == floorlight_house::PartRole::Emitter)
+            .map(|&(slot, _)| {
+                (
+                    slot,
+                    BlockInstance {
+                        emissive,
+                        ..r.instance(slot)
+                    },
+                )
+            })
+            .collect();
+        r.update_instances(&gpu, &changes);
+    };
+    // west floor away from the glow decal, east floor near the door and far from it (all
+    // in view over the south wall)
+    let (west, near_door, far_east) = (
+        Vec3::new(0.5, 4.4, 0.0),
+        Vec3::new(4.45, 3.65, 0.0),
+        Vec3::new(7.3, 2.6, 0.0),
+    );
+    for (name, el) in [("lamp_light_night", -20.0), ("lamp_light_day", 45.0)] {
+        let s = sun(el);
+        r.set_sun(&gpu, Some(sun_direction(&s, house.north_deg)), s.day);
+        set_lamp(&mut r, [0.0; 4]);
+        assert_eq!(r.lamp_lights_active(), 0);
+        let off = render_offscreen(&gpu, &mut r, &cam, SIZE);
+        set_lamp(&mut r, WARM_WHITE);
+        assert_eq!(r.lamp_lights_active(), 2, "the lamp and its door spill");
+        let on = render_offscreen(&gpu, &mut r, &cam, SIZE);
+        sanity(&on);
+        let at = |img: &RgbaImage, p| brightness_at(img, &cam, p);
+        eprintln!(
+            "{name}: west {} → {}, door {} → {}, east {} → {}",
+            at(&off, west),
+            at(&on, west),
+            at(&off, near_door),
+            at(&on, near_door),
+            at(&off, far_east),
+            at(&on, far_east)
+        );
+        assert!(
+            at(&on, west) > at(&off, west) + 20,
+            "{name}: the room is lit"
+        );
+        assert!(
+            at(&on, near_door) > at(&off, near_door),
+            "{name}: a spill through the door"
+        );
+        assert!(
+            at(&on, far_east).abs_diff(at(&off, far_east)) <= 1,
+            "{name}: the wall stops the light"
+        );
+        if el < 0.0 {
+            check("lamp_light_off_night", &gpu, &off);
+        }
+        check(&format!("{name}_on"), &gpu, &on);
+    }
+}

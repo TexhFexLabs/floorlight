@@ -18,6 +18,8 @@ struct VsOut {
     @location(2) emissive: vec4<f32>,
     // the uncut, unexploded position for the sun's shadow (P5.2.2)
     @location(3) wpos: vec3<f32>,
+    // the room key whose lamps light it (L2)
+    @location(4) @interpolate(flat) room: u32,
 };
 
 @vertex
@@ -44,11 +46,12 @@ fn vs_main(v: VsIn) -> VsOut {
     out.color = vec4<f32>(mix(colors.background.rgb, v.color.rgb, st.z), v.color.a);
     out.emissive = vec4<f32>(v.emissive.rgb, v.emissive.a * st.z);
     out.wpos = wpos;
+    out.room = v.slot.z;
     return out;
 }
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let lit = shade(in.color.rgb, in.normal, in.wpos, vec3<f32>(0.0)) + in.emissive.rgb * in.emissive.a;
+    let lit = shade(in.color.rgb, in.normal, in.wpos, lamp_light(in.normal, in.wpos, in.room)) + in.emissive.rgb * in.emissive.a;
     return finish(lit);
 }

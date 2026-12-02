@@ -44,6 +44,59 @@ pub struct FloorGeometry {
     /// The wall index of each edge (`u32::MAX` for floor outlines, `ROOF_TAG` for the
     /// roof).
     pub edge_tags: Vec<u32>,
+    /// The room (index in `Floor::rooms`) each wall vertex faces, `u32::MAX` for none
+    /// (an outside face, a wall top). Lamp light stays in its room (L2, ADR 0052).
+    pub wall_rooms: Vec<u32>,
+    /// The room of each floor slab vertex.
+    pub floor_rooms: Vec<u32>,
+    /// Number of rooms on the floor.
+    pub room_count: u32,
+}
+
+/// How far in front of a wall face its room is probed (metres).
+const ROOM_PROBE_M: f32 = 0.05;
+
+/// The room each vertex of `mesh` faces: per triangle, the room just in front of its
+/// centre (`u32::MAX` for none); a vertex takes the first triangle that uses it.
+fn facing_rooms(floor: &Floor, mesh: &Mesh) -> Vec<u32> {
+    let polys: Vec<(f32, Vec<Vec2>)> = floor
+        .rooms
+        .iter()
+        .map(|r| {
+            let pts = room_points(floor, r);
+            (crate::rooms::signed_area(&pts).abs(), pts)
+        })
+        .collect();
+    // the smallest room containing `p` (rooms may nest), as `room_at`
+    let room_at = |p: Vec2| {
+        polys
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, poly))| crate::rooms::contains(poly, p))
+            .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
+            .map_or(u32::MAX, |(i, _)| i as u32)
+    };
+    let mut out = vec![u32::MAX; mesh.positions.len()];
+    let mut done = vec![false; mesh.positions.len()];
+    for tri in mesh.indices.as_chunks::<3>().0 {
+        if tri.iter().all(|&i| done[i as usize]) {
+            continue;
+        }
+        let c = tri
+            .iter()
+            .map(|&i| Vec3::from(mesh.positions[i as usize]))
+            .sum::<Vec3>()
+            / 3.0;
+        let n = Vec3::from(mesh.normals[tri[0] as usize]);
+        let room = room_at(c.truncate() + n.truncate() * ROOM_PROBE_M);
+        for &i in tri {
+            if !done[i as usize] {
+                done[i as usize] = true;
+                out[i as usize] = room;
+            }
+        }
+    }
+    out
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -165,11 +218,18 @@ fn roofed(floor: &Floor) -> Cow<'_, Floor> {
 }
 
 pub fn build_floor_meshes(floor: &Floor) -> Result<FloorMeshes, GeometryError> {
+    build_floor_meshes_with_rooms(floor).map(|(m, _)| m)
+}
+
+/// [`build_floor_meshes`] and the room index of each floor slab vertex.
+fn build_floor_meshes_with_rooms(floor: &Floor) -> Result<(FloorMeshes, Vec<u32>), GeometryError> {
     let mut out = FloorMeshes::default();
-    for room in &floor.rooms {
+    let mut rooms = Vec::new();
+    for (i, room) in floor.rooms.iter().enumerate() {
         let tag = if room.outdoor { OUTDOOR_TAG } else { u32::MAX };
         out.floor
             .polygon(&room_points(floor, room), floor.elevation, true, tag);
+        rooms.resize(out.floor.positions.len(), i as u32);
     }
     let covered = roofed(floor);
     let mut outer = outline_loops(&covered)?;
@@ -181,7 +241,7 @@ pub fn build_floor_meshes(floor: &Floor) -> Result<FloorMeshes, GeometryError> {
     let roof = build_roof(&covered, &outer, EDGE_ANGLE_DEG);
     out.roof = roof.mesh;
     out.roof_edges = roof.edges;
-    Ok(out)
+    Ok((out, rooms))
 }
 
 /// Builds walls, floors, ceilings, feature edges and opening pivots of one floor.
@@ -189,7 +249,8 @@ pub fn build_floor_geometry(
     f: &Floor,
 ) -> Result<(FloorGeometry, Vec<OpeningPivot>), GeometryError> {
     let walls = build_wall_mesh(f)?;
-    let meshes = build_floor_meshes(f)?;
+    let (meshes, floor_rooms) = build_floor_meshes_with_rooms(f)?;
+    let wall_rooms = facing_rooms(f, &walls.mesh);
     // outlines without the joint end caps (P8.9.1): no line across a high corner's mitre
     let outline = crate::walls::build_wall_mesh_for_edges(f)?;
     let (mut edges, mut edge_tags): (Vec<_>, Vec<_>) =
@@ -212,6 +273,9 @@ pub fn build_floor_geometry(
             meshes,
             edges,
             edge_tags,
+            wall_rooms,
+            floor_rooms,
+            room_count: f.rooms.len() as u32,
         },
         pivots,
     ))

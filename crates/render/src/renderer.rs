@@ -206,6 +206,9 @@ pub struct Renderer {
     glow: GlowPass,
     grid: crate::grid::GridPass,
     shadow: ShadowPass,
+    /// Room-bound lamp light (L2, ADR 0052) and its uniform (binding 8).
+    lamps: crate::lamps::LampLights,
+    lamps_buf: TrackedBuffer,
     /// The shared pipeline layout (pipelines are rebuilt on an MSAA change).
     layout: wgpu::PipelineLayout,
     quality: crate::quality::QualitySettings,
@@ -658,6 +661,7 @@ impl SlotTexture {
 struct BindParts<'a> {
     globals: &'a TrackedBuffer,
     colors: &'a TrackedBuffer,
+    lamps: &'a TrackedBuffer,
     slots: &'a SlotTexture,
     heat: &'a HeatTexture,
     sampler: &'a wgpu::Sampler,
@@ -672,6 +676,7 @@ fn make_bind_group(
     let BindParts {
         globals,
         colors,
+        lamps,
         slots,
         heat,
         sampler,
@@ -713,12 +718,17 @@ fn make_bind_group(
                 binding: 7,
                 resource: shadow.light.buffer.as_entire_binding(),
             },
+            wgpu::BindGroupEntry {
+                binding: 8,
+                resource: lamps.buffer.as_entire_binding(),
+            },
         ],
     })
 }
 
-const MESH_ATTRS: [wgpu::VertexAttribute; 4] =
-    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32, 3 => Uint32];
+const MESH_ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+    0 => Float32x3, 1 => Float32x3, 2 => Uint32, 3 => Uint32, 4 => Uint32
+];
 const CUBE_ATTRS: [wgpu::VertexAttribute; 2] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
 const INSTANCE_ATTRS: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
@@ -1356,6 +1366,7 @@ impl Renderer {
                         count: None,
                     },
                     entry(7, wgpu::ShaderStages::FRAGMENT),
+                    entry(8, wgpu::ShaderStages::FRAGMENT),
                 ],
             });
         let slots = SlotTexture::new(gpu, 1);
@@ -1370,12 +1381,20 @@ impl Renderer {
         });
         let shadow = ShadowPass::new(gpu);
         shadow.write_light(gpu);
+        let lamps_buf = TrackedBuffer::with_data(
+            &gpu.device,
+            "lamps",
+            uniform,
+            bytemuck::bytes_of(&crate::lamps::LampsUniform::zeroed()),
+            &gpu.mem,
+        );
         let bind_group = make_bind_group(
             gpu,
             &bgl,
             BindParts {
                 globals: &globals,
                 colors: &colors,
+                lamps: &lamps_buf,
                 slots: &slots,
                 heat: &heat,
                 sampler: &heat_sampler,
@@ -1435,6 +1454,8 @@ impl Renderer {
             glow,
             grid,
             shadow,
+            lamps: crate::lamps::LampLights::new(),
+            lamps_buf,
             layout,
             quality,
             window: size,
@@ -1501,6 +1522,7 @@ impl Renderer {
             self.shadow.write_light(gpu);
         }
         self.glow.cones = q.cones;
+        self.lamps.set_max(q.lamp_lights as usize);
         self.quality = q;
         self.resolve_draws();
         self.remake_targets(gpu);
@@ -1653,6 +1675,26 @@ impl Renderer {
             )
         });
         self.glow.set(gpu, objects);
+        self.lamps.set(&objects.lamps, &self.instances);
+        self.flush_lamps(gpu);
+    }
+
+    /// Uploads the lamp light uniform if a light changed (L2). No allocation.
+    fn flush_lamps(&mut self, gpu: &GpuContext) {
+        if let Some(u) = self.lamps.take_uniform() {
+            gpu.queue
+                .write_buffer(&self.lamps_buf.buffer, 0, bytemuck::bytes_of(u));
+        }
+    }
+
+    /// Number of lamp lights in the last upload (L2).
+    pub fn lamp_lights_active(&self) -> u32 {
+        self.lamps.active()
+    }
+
+    /// The lamp lights (sources and state).
+    pub fn lamp_lights(&self) -> &crate::lamps::LampLights {
+        &self.lamps
     }
 
     /// The sun (P5.2.2): the direction toward it ([`crate::sun_direction`]) and whether it
@@ -1736,6 +1778,7 @@ impl Renderer {
         self.pending_instances.is_some()
             || self.pending_slot_rows.is_some()
             || self.glow.pending.is_some()
+            || self.lamps.is_dirty()
     }
 
     /// Writes everything staged since the last flush: one `write_buffer` for the changed
@@ -1753,6 +1796,7 @@ impl Renderer {
             }
         }
         self.glow.flush(gpu);
+        self.flush_lamps(gpu);
         if let Some((a, b)) = self.pending_slot_rows.take() {
             let rows = (self.slots.states.len() as u32).div_ceil(slots::SLOT_ROW);
             let end = (b + 1).min(rows);
@@ -1793,6 +1837,7 @@ impl Renderer {
             BindParts {
                 globals: &self.globals,
                 colors: &self.colors,
+                lamps: &self.lamps_buf,
                 slots: &self.slots,
                 heat: &self.heat,
                 sampler: &self.heat_sampler,
@@ -1858,6 +1903,7 @@ impl Renderer {
                 *dst = inst;
                 self.pending_instances = Some(widen(self.pending_instances, slot));
                 self.glow.stage(slot, &inst);
+                self.lamps.stage(slot, &inst);
             }
         }
     }
@@ -1868,6 +1914,7 @@ impl Renderer {
         // viewport.w: Ultra's smooth edges (ADR 0045)
         let mut cam = *camera;
         cam.viewport[3] = if self.quality.edge_quads { 1.0 } else { 0.0 };
+        self.flush_lamps(gpu);
         gpu.queue
             .write_buffer(&self.globals.buffer, 0, bytemuck::bytes_of(&cam));
         let mut encoder = gpu

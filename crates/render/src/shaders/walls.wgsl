@@ -3,6 +3,7 @@ struct VsIn {
     @location(1) normal: vec3<f32>,
     @location(2) material: u32,
     @location(3) slot: u32,
+    @location(4) room: u32,
 };
 
 struct VsOut {
@@ -15,6 +16,8 @@ struct VsOut {
     @location(4) @interpolate(flat) slot: u32,
     // the uncut, unexploded position for the sun's shadow (P5.2.2)
     @location(5) wpos: vec3<f32>,
+    // the room key it faces (L2)
+    @location(6) @interpolate(flat) room: u32,
 };
 
 @vertex
@@ -31,6 +34,7 @@ fn vs_main(v: VsIn) -> VsOut {
     out.world = v.pos.xy;
     out.slot = v.slot;
     out.wpos = v.pos;
+    out.room = v.room;
     return out;
 }
 
@@ -48,5 +52,5 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             base = heat_tint(base, in.world, in.slot, hatch_px);
         }
     }
-    return finish(mix(colors.background.rgb, shade(base, in.normal, in.wpos, vec3<f32>(0.0)), in.dim));
+    return finish(mix(colors.background.rgb, shade(base, in.normal, in.wpos, lamp_light(in.normal, in.wpos, in.room)), in.dim));
 }

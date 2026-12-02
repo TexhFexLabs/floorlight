@@ -61,6 +61,9 @@ pub struct QualitySettings {
     pub pcf_taps: u32,
     /// Anti-aliased feature edges about 1.25 px wide (Ultra).
     pub edge_quads: bool,
+    /// At most this many lamp lights at once (L2, ADR 0052): 8 at Low and Medium, 32 at
+    /// High and Ultra.
+    pub lamp_lights: u32,
 }
 
 impl QualitySettings {
@@ -76,6 +79,7 @@ impl QualitySettings {
                 ssao: false,
                 pcf_taps: 9,
                 edge_quads: false,
+                lamp_lights: 8,
             },
             Quality::Medium => Self {
                 msaa: 4,
@@ -86,6 +90,7 @@ impl QualitySettings {
                 ssao: false,
                 pcf_taps: 9,
                 edge_quads: false,
+                lamp_lights: 8,
             },
             Quality::High | Quality::Auto => Self {
                 msaa: 4,
@@ -96,6 +101,7 @@ impl QualitySettings {
                 ssao: false,
                 pcf_taps: 9,
                 edge_quads: false,
+                lamp_lights: crate::lamps::MAX_LAMP_LIGHTS as u32,
             },
             Quality::Ultra => Self {
                 scale: 1.5,
@@ -312,7 +318,7 @@ mod tests {
 
     #[test]
     fn presets_match_the_table() {
-        let q = |msaa, shadow, scale, cones, backdrop_blur| QualitySettings {
+        let q = |msaa, shadow, scale, cones, backdrop_blur, lamp_lights| QualitySettings {
             msaa,
             shadow,
             scale,
@@ -321,19 +327,21 @@ mod tests {
             ssao: false,
             pcf_taps: 9,
             edge_quads: false,
+            lamp_lights,
         };
         assert_eq!(
             QualitySettings::of(Quality::Low),
-            q(1, 1024, 0.75, false, false)
+            q(1, 1024, 0.75, false, false, 8)
         );
         assert_eq!(
             QualitySettings::of(Quality::Medium),
-            q(4, 1024, 1.0, true, false)
+            q(4, 1024, 1.0, true, false, 8)
         );
         assert_eq!(
             QualitySettings::of(Quality::High),
-            q(4, 2048, 1.0, true, true)
+            q(4, 2048, 1.0, true, true, 32)
         );
+        assert_eq!(QualitySettings::of(Quality::Ultra).lamp_lights, 32);
     }
 
     /// P8.2.2: backdrop blur is enabled only at High quality.

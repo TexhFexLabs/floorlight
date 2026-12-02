@@ -8,6 +8,7 @@ pub mod glow;
 pub mod gpu;
 pub mod grid;
 pub mod heat;
+pub mod lamps;
 pub mod lighting;
 pub mod limits;
 pub mod mem;

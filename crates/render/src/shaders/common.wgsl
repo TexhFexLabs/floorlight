@@ -49,6 +49,63 @@ struct Light {
 @group(0) @binding(6) var shadow_sampler: sampler_comparison;
 @group(0) @binding(7) var<uniform> light: Light;
 
+// Room-bound lamp light (L2, ADR 0052, lamps.rs): up to 32 lights sorted by room, and per
+// room key (0 outside, 1..254 rooms, 255 never) `start | count << 8`, four keys per vec4.
+struct Lamp {
+    // position, range (m)
+    pos_range: vec4<f32>,
+    // cone axis or up; shape: 0 omni, 1 cone, 2 line, 3 up-weighted omni
+    dir_shape: vec4<f32>,
+    // colour × brightness × gain; the cone's inner cosine
+    color_inner: vec4<f32>,
+    // the line's end; the cone's outer cosine
+    end_outer: vec4<f32>,
+};
+struct Lamps {
+    header: vec4<u32>,
+    rooms: array<vec4<u32>, 64>,
+    lights: array<Lamp, 32>,
+};
+@group(0) @binding(8) var<uniform> lamps: Lamps;
+
+// The light of the lamps of `room` at `world` with normal `n`: inverse-square falloff,
+// softened near the lamp, with a smooth cutoff at the range; a cone by its angles, a line
+// from its nearest point. No shadows: the room key keeps light inside its room.
+fn lamp_light(n: vec3<f32>, world: vec3<f32>, room: u32) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    if (lamps.header.x == 0u || room > 254u) {
+        return sum;
+    }
+    let e = lamps.rooms[room / 4u][room % 4u];
+    let first = e & 0xffu;
+    let last = first + ((e >> 8u) & 0xffu);
+    let nn = normalize(n);
+    for (var i = first; i < last; i++) {
+        let l = lamps.lights[i];
+        let shape = u32(l.dir_shape.w + 0.5);
+        var p = l.pos_range.xyz;
+        if (shape == 2u) {
+            let ab = l.end_outer.xyz - p;
+            let t = clamp(dot(world - p, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+            p = p + ab * t;
+        }
+        let d = p - world;
+        let d2 = max(dot(d, d), 1e-6);
+        let to_lamp = d * inverseSqrt(d2);
+        let r = d2 / (l.pos_range.w * l.pos_range.w);
+        let cutoff = clamp(1.0 - r * r, 0.0, 1.0);
+        var k = cutoff * cutoff / max(d2, 0.35);
+        let along = dot(-to_lamp, l.dir_shape.xyz);
+        if (shape == 1u) {
+            k = k * smoothstep(l.end_outer.w, l.color_inner.w, along);
+        } else if (shape == 3u) {
+            k = k * (0.6 + 0.4 * along);
+        }
+        sum += l.color_inner.rgb * (k * max(dot(nn, to_lamp), 0.0));
+    }
+    return sum;
+}
+
 // A 16-tap Poisson disk in shadow texels, radius 2 (Ultra soft shadows, ADR 0045, D33).
 const PCF16 = array<vec2<f32>, 16>(
     vec2<f32>(-1.88, -0.47), vec2<f32>(-1.30, 1.21), vec2<f32>(-0.53, -1.74),
