@@ -1267,7 +1267,11 @@ impl AppState {
 
     fn binding_at(&self, px: Vec2, viewport: Vec2) -> Option<usize> {
         let ray = self.camera.ray(px, viewport);
-        let (id, _) = self.picks.pick(&ray)?;
+        let (id, _) = self.picks.pick_near(
+            &ray,
+            self.camera.rad_per_px(viewport),
+            crate::editor::PICK_PX,
+        )?;
         self.binding_of.get(id).copied()
     }
 

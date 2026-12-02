@@ -135,6 +135,13 @@ impl OrbitCamera {
         self.bounds
     }
 
+    /// Approximate world units per pixel per metre of depth (F11: 3D screen-space pick
+    /// padding for thin objects such as LED strips).
+    pub fn rad_per_px(&self, viewport: Vec2) -> f32 {
+        let h = (viewport.y * self.stage[2].max(0.1)).max(1.0);
+        2.0 * (Self::FOV_Y_DEG.to_radians() * 0.5).tan() / h
+    }
+
     pub fn min_distance(&self) -> f32 {
         1.0
     }

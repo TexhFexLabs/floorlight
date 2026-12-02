@@ -1429,8 +1429,53 @@ pub enum Hit {
     Wall(WallId),
 }
 
+/// Minimum distance from `p` to the line segment `[a, b]`.
+fn dist_to_segment(p: glam::Vec2, a: glam::Vec2, b: glam::Vec2) -> f32 {
+    let ab = b - a;
+    let len2 = ab.length_squared();
+    if len2 <= 1e-12 {
+        return a.distance(p);
+    }
+    let t = ((p - a).dot(ab) / len2).clamp(0.0, 1.0);
+    (a + ab * t).distance(p)
+}
+
+/// Tests whether `p` hits `o` with a minimum pick radius `tol_m` (F11: thin objects like
+/// LED strips and wall lamps stay easy to click). Returns `(footprint_area, outside_dist)`
+/// so smaller objects sitting over larger furniture win.
+fn hit_object(o: &crate::Object, p: glam::Vec2, tol_m: f32) -> Option<(f32, f32)> {
+    use glam::Vec2;
+    if o.points.len() >= 2 {
+        let half_w = o.size.0.min(o.size.1).max(0.0) / 2.0;
+        let pick_r = half_w.max(tol_m);
+        let mut min_d = f32::INFINITY;
+        let mut total_len = 0.0f32;
+        for w in o.points.windows(2) {
+            let (a, b) = (Vec2::from(w[0]), Vec2::from(w[1]));
+            min_d = min_d.min(dist_to_segment(p, a, b));
+            total_len += a.distance(b);
+        }
+        if min_d <= pick_r {
+            let area = total_len * (half_w * 2.0).max(0.02);
+            return Some((area, (min_d - half_w).max(0.0)));
+        }
+        return None;
+    }
+    let local = glam::Mat2::from_angle(-o.yaw.to_radians()) * (p - Vec2::new(o.pos.0, o.pos.1));
+    let (hx, hy) = (o.size.0 / 2.0, o.size.1 / 2.0);
+    let (pick_hx, pick_hy) = (hx.max(tol_m), hy.max(tol_m));
+    if local.x.abs() <= pick_hx && local.y.abs() <= pick_hy {
+        let outside =
+            Vec2::new((local.x.abs() - hx).max(0.0), (local.y.abs() - hy).max(0.0)).length();
+        let area = (o.size.0 * o.size.1).max(0.0);
+        return Some((area, outside));
+    }
+    None
+}
+
 /// The thing at `p` (floor coordinates) within `tol_m`: a node first, then an opening, then
-/// an object (its rotated footprint), then a wall (its centre line ± half the thickness).
+/// an object (its rotated footprint or polyline, padded to at least `tol_m` for thin
+/// objects, F11), then a wall (its centre line ± half the thickness).
 pub fn hit_test(floor: &Floor, p: glam::Vec2, tol_m: f32) -> Option<Hit> {
     use glam::Vec2;
     let node = floor
@@ -1461,11 +1506,26 @@ pub fn hit_test(floor: &Floor, p: glam::Vec2, tol_m: f32) -> Option<Hit> {
             return Some(Hit::Opening(w.id.clone(), o.id.clone()));
         }
     }
+    // among hitting objects, prefer the smallest footprint (a strip or lamp on a sofa wins),
+    // then closest to the actual shape, then topmost (last in file order)
+    let mut best_obj: Option<(&crate::Object, f32, f32)> = None;
     for o in floor.objects.iter().rev() {
-        let local = glam::Mat2::from_angle(-o.yaw.to_radians()) * (p - Vec2::new(o.pos.0, o.pos.1));
-        if local.x.abs() <= o.size.0 / 2.0 && local.y.abs() <= o.size.1 / 2.0 {
-            return Some(Hit::Object(o.id.clone()));
+        let Some((area, outside)) = hit_object(o, p, tol_m) else {
+            continue;
+        };
+        let better = match best_obj {
+            None => true,
+            Some((_, best_area, best_out)) => {
+                (area < best_area - 1e-4)
+                    || ((area - best_area).abs() <= 1e-4 && outside < best_out)
+            }
+        };
+        if better {
+            best_obj = Some((o, area, outside));
         }
+    }
+    if let Some((o, _, _)) = best_obj {
+        return Some(Hit::Object(o.id.clone()));
     }
     floor
         .walls
@@ -1473,9 +1533,7 @@ pub fn hit_test(floor: &Floor, p: glam::Vec2, tol_m: f32) -> Option<Hit> {
         .filter_map(|w| {
             let a = Vec2::from(*floor.nodes.get(&w.from)?);
             let b = Vec2::from(*floor.nodes.get(&w.to)?);
-            let ab = b - a;
-            let t = ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
-            let d = (a + ab * t).distance(p);
+            let d = dist_to_segment(p, a, b);
             (d <= w.thickness / 2.0 + tol_m).then_some((w, d))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))

@@ -228,6 +228,8 @@ impl Editor {
 
     /// Selects what is under `px` in the plan view (or clears the selection).
     pub fn select_at(&mut self, house: &House, px: Vec2, viewport: Vec2) {
+        // F11: selecting in the plan closes any open room form so the inspector shows one thing
+        self.room_form = None;
         let Some(f) = house.floors.get(self.floor) else {
             self.selection = None;
             return;
@@ -583,8 +585,8 @@ impl Editor {
         }
     }
 
-    /// A double click in the plan: detects the room around the point and asks for its
-    /// name, or reports the open wall ends.
+    /// A double click in the plan: if an object (or opening/node) is under the pointer it
+    /// wins over the room (F11); otherwise detects or opens the room around the point.
     pub fn double_click_room(&mut self, house: &House, px: Vec2, viewport: Vec2) {
         use floorlight_house::rooms::{RoomError, detect_room};
         let Some(f) = house.floors.get(self.floor) else {
@@ -592,7 +594,17 @@ impl Editor {
         };
         self.gaps.clear();
         let at = self.plan.screen_to_floor(px, viewport);
+        if let Some(hit) = hit_test(f, at, PICK_PX * self.plan.m_per_px)
+            && !matches!(hit, Hit::Wall(_))
+        {
+            self.selection = Some(hit);
+            self.room_form = None;
+            return;
+        }
         if let Some(r) = floorlight_house::rooms::room_at(f, at) {
+            self.selection = None;
+            self.object_form = None;
+            self.opening_form = None;
             self.room_form = Some(room_form::RoomForm {
                 floor: f.id.clone(),
                 room: r.id.clone(),

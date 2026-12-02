@@ -536,26 +536,31 @@ fn inspector_body(
         ui.label(text::small(i18n.message(msg), t).color(t.alert));
     }
     let anything = e.room_form.is_some() || e.selection.is_some() || e.tool == Tool::Object;
-    e.show_room_form(ui, i18n, house);
-    e.show_object_form(ui, i18n, house, dashboards);
-    e.show_opening_form(ui, i18n, house);
-    if matches!(e.selection, Some(Hit::Wall(_))) {
-        wall_fields(ui, i18n, e, house, t);
-    }
-    if let Some(Hit::Node(n)) = &e.selection
-        && let Some(&(x, y)) = house.floors.get(e.floor).and_then(|f| f.nodes.get(n))
-    {
-        ui.label(text::eyebrow(i18n.t("editor-node").as_ref(), t));
-        let xs = format!("{x:.2} m");
-        let ys = format!("{y:.2} m");
-        let lx = i18n.t("editor-x");
-        let ly = i18n.t("editor-y");
-        crate::ds::surfaces::KeyValueGrid::new(&[
-            (lx.as_ref(), xs.as_str(), true),
-            (ly.as_ref(), ys.as_str(), true),
-        ])
-        .columns(2)
-        .show(ui);
+    // F11: the inspector shows one thing — a selected object/opening/wall/node wins over a
+    // room form; the room form only appears when nothing else is selected.
+    if e.selection.is_some() {
+        e.show_object_form(ui, i18n, house, dashboards);
+        e.show_opening_form(ui, i18n, house);
+        if matches!(e.selection, Some(Hit::Wall(_))) {
+            wall_fields(ui, i18n, e, house, t);
+        }
+        if let Some(Hit::Node(n)) = &e.selection
+            && let Some(&(x, y)) = house.floors.get(e.floor).and_then(|f| f.nodes.get(n))
+        {
+            ui.label(text::eyebrow(i18n.t("editor-node").as_ref(), t));
+            let xs = format!("{x:.2} m");
+            let ys = format!("{y:.2} m");
+            let lx = i18n.t("editor-x");
+            let ly = i18n.t("editor-y");
+            crate::ds::surfaces::KeyValueGrid::new(&[
+                (lx.as_ref(), xs.as_str(), true),
+                (ly.as_ref(), ys.as_str(), true),
+            ])
+            .columns(2)
+            .show(ui);
+        }
+    } else {
+        e.show_room_form(ui, i18n, house);
     }
     e.show_library(ui, i18n);
     if !anything {

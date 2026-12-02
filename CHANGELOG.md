@@ -56,6 +56,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Heatmap legend: outdoor areas get no dot and do not count as a source; the "no sensor yet"
   hint sits under the value's name instead of running across it.
 - Entity picker: the list no longer shrinks to one row after a search is typed and cleared.
+- Editor & 3D picking: LED strip polylines and thin objects (strips, wall lamps, small
+  sensors) now have a 12 px minimum pick target so they are easy to click and tap, and a
+  selected strip highlights its polyline in the plan. Clicking or double-clicking an object
+  in the editor selects only that object and closes any open room form, so room and object
+  settings never stack in the inspector.
 
 ## [1.0.2] – 2026-12-02
 

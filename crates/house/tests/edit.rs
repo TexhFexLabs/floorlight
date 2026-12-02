@@ -174,6 +174,80 @@ fn hit_test_prefers_nodes_then_objects_then_walls() {
     assert_eq!(hit_test(f, Vec2::new(2.5, 1.5), 0.12), None);
 }
 
+/// F11: LED strip polylines and thin objects are hit within `tol_m` (minimum pick size),
+/// and a thin strip on top of larger furniture or along a wall wins at its segments.
+#[test]
+fn hit_test_picks_led_strip_polyline_and_thin_objects() {
+    use floorlight_house::edit::{Hit, hit_test};
+    use floorlight_house::{LampKind, Object, ObjectKind};
+    use glam::Vec2;
+    let mut house = minimal();
+    let f = &mut house.floors[0];
+    // LED strip running along the sofa (sofa is at (2.0, 3.3), size 2.2 x 0.9) and turning south
+    f.objects.push(Object {
+        id: ObjectId::from("strip1"),
+        kind: ObjectKind::Lamp(LampKind::LedStrip),
+        pos: (1.0, 3.6, 2.3),
+        yaw: 0.0,
+        size: (0.03, 0.03, 0.02),
+        entity: None,
+        overlay: None,
+        fov: None,
+        device: None,
+        points: vec![(1.0, 3.6), (3.0, 3.6), (3.0, 2.0)],
+        remote: None,
+        station: None,
+        look: None,
+        server: None,
+        targets: Vec::new(),
+    });
+    // thin wall-mounted spot without polyline (4 cm x 4 cm), placed near wall w1 (y = 0)
+    f.objects.push(Object {
+        id: ObjectId::from("wall_spot"),
+        kind: ObjectKind::Lamp(LampKind::Spot),
+        pos: (2.5, 0.08, 2.0),
+        yaw: 0.0,
+        size: (0.04, 0.04, 0.04),
+        entity: None,
+        overlay: None,
+        fov: None,
+        device: None,
+        points: Vec::new(),
+        remote: None,
+        station: None,
+        look: None,
+        server: None,
+        targets: Vec::new(),
+    });
+    let tol = 0.12;
+    // midpoint of the strip's first segment (over the sofa!) and 8 cm off its centerline
+    assert_eq!(
+        hit_test(f, Vec2::new(2.0, 3.68), tol),
+        Some(Hit::Object(ObjectId::from("strip1"))),
+        "strip polyline wins over the sofa underneath it"
+    );
+    // midpoint of the second segment (away from `pos`)
+    assert_eq!(
+        hit_test(f, Vec2::new(3.06, 2.5), tol),
+        Some(Hit::Object(ObjectId::from("strip1"))),
+        "strip second segment is hit within tol_m"
+    );
+    // sofa away from the strip is still picked
+    assert_eq!(
+        hit_test(f, Vec2::new(2.0, 3.1), tol),
+        Some(Hit::Object(ObjectId::from("sofa"))),
+        "sofa away from the strip still wins"
+    );
+    // thin wall spot hit 8 cm off centre (outside its 2 cm half-size, within tol_m) and beats wall
+    assert_eq!(
+        hit_test(f, Vec2::new(2.58, 0.08), tol),
+        Some(Hit::Object(ObjectId::from("wall_spot"))),
+        "thin object gets minimum pick size and beats its wall"
+    );
+    // empty space far from everything
+    assert_eq!(hit_test(f, Vec2::new(1.5, 1.5), tol), None);
+}
+
 #[test]
 fn views_save_delete_and_one_home_per_floor() {
     let mut h = minimal();

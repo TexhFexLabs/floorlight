@@ -365,3 +365,121 @@ fn plan_fits_the_free_stage_on_open() {
         assert!(p.y > bar.max.y && p.y < 900.0, "{p} outside the stage");
     }
 }
+
+/// F11 flow: an LED strip inside a room is hit within 12 px along its polyline; clicking
+/// or double-clicking it selects ONLY the strip (never stacked with room settings); double-
+/// clicking empty room space clears object selection and opens ONLY the room form.
+#[test]
+fn clicking_led_strip_in_room_selects_only_the_strip() {
+    use floorlight_house::edit::Hit;
+    use floorlight_house::{LampKind, Object, ObjectId, ObjectKind};
+    let mut house = minimal_house();
+    house.floors[0].objects.push(Object {
+        id: ObjectId::from("strip1"),
+        kind: ObjectKind::Lamp(LampKind::LedStrip),
+        pos: (1.0, 2.0, 2.3),
+        yaw: 0.0,
+        size: (0.03, 0.03, 0.02),
+        entity: None,
+        overlay: None,
+        fov: None,
+        device: None,
+        points: vec![(1.0, 2.0), (3.0, 2.0)],
+        remote: None,
+        station: None,
+        look: None,
+        server: None,
+        targets: Vec::new(),
+    });
+    let (mut shell, server, mut host) = shell_with(house.clone(), (1440, 900), vec![], "de");
+    server
+        .send(ServerMsg::Welcome {
+            role: Role::Admin,
+            house_rev: 1,
+            device: None,
+        })
+        .unwrap();
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    let r = shell
+        .ui
+        .nav_rect(NavTarget::Editor)
+        .expect("editor rail item");
+    click(&mut shell, &mut host, r.center(), 64);
+    shell.ui_pass_for_test(100, &mut host);
+    shell.ui_pass_for_test(116, &mut host);
+
+    let vp = glam::Vec2::new(1440.0, 900.0);
+    let empty_px = shell
+        .editor()
+        .unwrap()
+        .plan
+        .floor_to_screen(glam::Vec2::new(1.5, 1.0), vp);
+    let strip_mid_px = shell
+        .editor()
+        .unwrap()
+        .plan
+        .floor_to_screen(glam::Vec2::new(2.0, 2.0), vp)
+        + glam::Vec2::new(0.0, 6.0);
+
+    // 1. Double-click empty room -> opens ONLY room form
+    shell
+        .editor_mut_for_test()
+        .unwrap()
+        .double_click_room(&house, empty_px, vp);
+    let out = shell.ui_pass_for_test(200, &mut host);
+    assert!(shell.editor().unwrap().room_form.is_some());
+    assert!(shell.editor().unwrap().selection.is_none());
+    assert!(text_pos(&out, "RAUM").is_some(), "room form shown");
+    assert!(
+        text_pos(&out, "Streifen neu zeichnen").is_none(),
+        "no strip form while editing room"
+    );
+
+    // 2. Single-click 6 px off the LED strip midpoint -> selects ONLY strip, closes room form
+    shell
+        .editor_mut_for_test()
+        .unwrap()
+        .select_at(&house, strip_mid_px, vp);
+    let out = shell.ui_pass_for_test(250, &mut host);
+    assert_eq!(
+        shell.editor().unwrap().selection,
+        Some(Hit::Object(ObjectId::from("strip1")))
+    );
+    assert!(
+        shell.editor().unwrap().room_form.is_none(),
+        "clicking an object clears room form"
+    );
+    assert!(
+        text_pos(&out, "Streifen neu zeichnen").is_some(),
+        "strip inspector shown"
+    );
+    assert!(
+        text_pos(&out, "RAUM").is_none(),
+        "room form must not appear above strip settings"
+    );
+
+    // 3. Double-click on the strip -> strip still wins over room
+    shell
+        .editor_mut_for_test()
+        .unwrap()
+        .double_click_room(&house, strip_mid_px, vp);
+    let out = shell.ui_pass_for_test(300, &mut host);
+    assert_eq!(
+        shell.editor().unwrap().selection,
+        Some(Hit::Object(ObjectId::from("strip1")))
+    );
+    assert!(shell.editor().unwrap().room_form.is_none());
+    assert!(text_pos(&out, "RAUM").is_none());
+
+    // 4. Double-click empty floor -> clears strip selection and opens ONLY room form
+    shell
+        .editor_mut_for_test()
+        .unwrap()
+        .double_click_room(&house, empty_px, vp);
+    let out = shell.ui_pass_for_test(350, &mut host);
+    assert!(shell.editor().unwrap().selection.is_none());
+    assert!(shell.editor().unwrap().room_form.is_some());
+    assert!(text_pos(&out, "RAUM").is_some());
+    assert!(text_pos(&out, "Streifen neu zeichnen").is_none());
+}

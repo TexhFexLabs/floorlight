@@ -245,6 +245,7 @@ impl Editor {
             (p.x, p.y),
         );
         self.selection = Some(Hit::Object(object.id.clone()));
+        self.room_form = None;
         Some(EditCommand::AddObject {
             floor: f.id.clone(),
             object,
@@ -658,6 +659,22 @@ impl Editor {
             .object_drag
             .as_ref()
             .map_or_else(|| Transform::of(o), |d| d.preview);
+        // F11: highlight a polyline LED strip along its segments instead of a 3 cm dot at `pos`
+        if o.points.len() >= 2 {
+            let delta = Vec2::new(t.pos.0 - o.pos.0, t.pos.1 - o.pos.1);
+            let line: Vec<egui::Pos2> = o
+                .points
+                .iter()
+                .map(|&(x, y)| to_pos(Vec2::new(x, y) + delta))
+                .collect();
+            for pair in line.windows(2) {
+                painter.line_segment([pair[0], pair[1]], egui::Stroke::new(4.0, accent));
+            }
+            for &pt in &line {
+                painter.circle_filled(pt, 4.0, accent);
+            }
+            return;
+        }
         let pts: Vec<egui::Pos2> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
             .iter()
             .map(|&(sx, sy)| to_pos(t.centre() + t.rot() * (t.half() * Vec2::new(sx, sy))))
