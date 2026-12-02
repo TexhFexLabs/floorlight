@@ -668,9 +668,18 @@ impl EditCommand {
                 name,
             } => {
                 let f = floor_mut(house, floor)?;
-                let pts: Vec<glam::Vec2> = points.iter().map(|&p| glam::Vec2::from(p)).collect();
-                if pts.len() < 3 || crate::rooms::signed_area(&pts).abs() < 0.01 {
+                let mut pts: Vec<glam::Vec2> =
+                    points.iter().map(|&p| glam::Vec2::from(p)).collect();
+                if pts.len() >= 4 && !crate::roof::is_simple(&pts) {
+                    return Err(EditError::Refused("area-crosses".into()));
+                }
+                let area = crate::rooms::signed_area(&pts);
+                if pts.len() < 3 || area.abs() < 0.01 {
                     return Err(EditError::Refused("area-too-small".into()));
+                }
+                // counter-clockwise, like the rooms the editor detects
+                if area < 0.0 {
+                    pts.reverse();
                 }
                 let mut boundary: Vec<NodeId> = Vec::with_capacity(pts.len());
                 for p in pts {
@@ -718,7 +727,15 @@ impl EditCommand {
                     .iter()
                     .position(|r| &r.id == room)
                     .ok_or_else(|| not_found(room))?;
-                f.rooms.remove(i);
+                let gone = f.rooms.remove(i);
+                // an outdoor area's own corners belong to no wall: they go with it (review M6)
+                for n in &gone.boundary {
+                    let used = f.walls.iter().any(|w| &w.from == n || &w.to == n)
+                        || f.rooms.iter().any(|r| r.boundary.contains(n));
+                    if !used {
+                        f.nodes.remove(n);
+                    }
+                }
             }
             Self::AddOpening {
                 floor,

@@ -155,7 +155,7 @@ fn grow(ring: &[Vec2], by: f32) -> Vec<Vec2> {
 }
 
 /// No two non-adjacent edges of the ring cross or touch.
-fn is_simple(ring: &[Vec2]) -> bool {
+pub(crate) fn is_simple(ring: &[Vec2]) -> bool {
     let n = ring.len();
     let cross = |o: Vec2, a: Vec2, b: Vec2| (a - o).perp_dot(b - o);
     for i in 0..n {
