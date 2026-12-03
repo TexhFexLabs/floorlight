@@ -900,9 +900,15 @@ mod tests {
     /// the exploded view alike; with only the ground floor active it does not.
     #[test]
     fn exploded_uses_same_fade() {
-        let house =
+        let mut house =
             floorlight_house::from_ron_str(include_str!("../../../app/assets/demo.house.ron"))
                 .unwrap();
+        // the demo has one floor since 1.1.1: an upper floor over it, as in a real house
+        let mut upper = house.floors[0].clone();
+        upper.id = "og".into();
+        upper.elevation = house.floors[0].elevation + house.floors[0].height + 0.3;
+        upper.objects.clear();
+        house.floors.push(upper);
         let up = &house.floors[1];
         let p = floorlight_house::rooms::label_point(up, &up.rooms[0]).unwrap();
         let ground = house.floors[0].elevation + 1.0;

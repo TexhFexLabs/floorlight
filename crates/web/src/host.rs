@@ -23,22 +23,34 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::platform::web::{EventLoopExtWebSys, WindowAttributesExtWebSys};
 use winit::window::{Window, WindowId};
 
+#[cfg(not(feature = "demo-site"))]
 use crate::bridge::ws_url;
+#[cfg(not(feature = "demo-site"))]
 use crate::mock::MockCore;
-use crate::transport::{WsLink, download};
+#[cfg(not(feature = "demo-site"))]
+use crate::query_param;
+#[cfg(not(feature = "demo-site"))]
+use crate::transport::WsLink;
+use crate::transport::download;
 use crate::{
-    BackendChoice, FrameClock, backend_choice, gallery_flag, gallery_objects_flag, query_param,
-    stats_flag,
+    BackendChoice, FrameClock, backend_choice, gallery_flag, gallery_objects_flag, stats_flag,
 };
 
 /// Where the shell's messages go.
 enum Backend {
-    /// `?demo`: the scripted core.
+    /// `?demo`: the minimal scripted core for local dev screenshots.
+    #[cfg(not(feature = "demo-site"))]
     Demo(MockCore),
+    /// Static browser demo site (`demo-site` feature): full two-storey demo house,
+    /// sans-io DemoSource, 24 h history, themes and in-RAM editor.
+    #[cfg(feature = "demo-site")]
+    DemoSite(crate::demo_core::DemoCore),
+    #[cfg(not(feature = "demo-site"))]
     Hub(WsLink),
 }
 
 /// No house until the hub sends its own (rev 0 = not known yet).
+#[cfg(not(feature = "demo-site"))]
 fn empty_house() -> floorlight_house::House {
     floorlight_house::House {
         schema: floorlight_house::model::SCHEMA_VERSION,
@@ -64,6 +76,9 @@ enum WebEvent {
     FilePicked,
     /// A browser `paste` event queued an `egui::Event::Paste` (F13).
     ClipboardPaste,
+    /// Periodic simulated sensor tick in the static browser demo.
+    #[cfg(feature = "demo-site")]
+    DemoTick,
 }
 
 struct ProxyWaker(EventLoopProxy<WebEvent>, WebEvent);
@@ -106,7 +121,10 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
         .map_err(|_| format!("#{canvas_id} is not a canvas"))?;
     let query = window.location().search().unwrap_or_default();
     let system = language_from_locale(&window.navigator().language().unwrap_or_default());
-    // a language chosen in the settings wins (P6.1.1)
+    // In the static demo site, ignore localStorage so every browser reload starts fresh.
+    #[cfg(feature = "demo-site")]
+    let lang = system;
+    #[cfg(not(feature = "demo-site"))]
     let lang = local_storage()
         .and_then(|s| s.get_item(PREFS_KEY).ok().flatten())
         .and_then(|t| floorlight_ui::app::settings::DeviceSettings::parse_pairs(&t).language)
@@ -127,45 +145,59 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
         Arc::new(ProxyWaker(proxy.clone(), WebEvent::Wake)),
         256,
     );
-    // `?demo`: a scripted house without a hub (development and screenshots); otherwise
-    // the house and every state come from the hub that served this page
-    let demo = query_param(&query, "demo").is_some();
-    let (house, rev) = if demo {
-        let house =
-            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
-                .map_err(|e| e.to_string())?;
-        (house, 1)
-    } else {
-        // the last house from this browser's cache shows at once (a panel that HA mounts
-        // again after navigation, P8.13.3); rev 0, so the hub's house replaces it
-        let cached =
-            local_storage().and_then(|s| s.get_item(crate::bridge::HOUSE_CACHE_KEY).ok().flatten());
-        (
-            crate::bridge::cached_house(cached.as_deref()).unwrap_or_else(empty_house),
-            0,
-        )
+    let server = Rc::new(server);
+    #[cfg(feature = "demo-site")]
+    let (house, rev, backend, hub_ui) = {
+        let house = floorlight_house::from_ron_str(crate::demo_core::DEMO_HOUSE_RON)
+            .map_err(|e| e.to_string())?;
+        let now_ms = js_sys::Date::now() as u64;
+        let palettes = floorlight_ui::ds::gallery::builtin_palettes();
+        let core = crate::demo_core::DemoCore::new(&house, palettes, now_ms);
+        (house, 1u64, Backend::DemoSite(core), true)
+    };
+    #[cfg(not(feature = "demo-site"))]
+    let (house, rev, backend, hub_ui) = {
+        // `?demo`: a scripted house without a hub (development and screenshots); otherwise
+        // the house and every state come from the hub that served this page
+        let demo = query_param(&query, "demo").is_some();
+        let (house, rev) = if demo {
+            let house = floorlight_house::from_ron_str(include_str!(
+                "../../../examples/houses/minimal.ron"
+            ))
+            .map_err(|e| e.to_string())?;
+            (house, 1)
+        } else {
+            // the last house from this browser's cache shows at once (a panel that HA mounts
+            // again after navigation, P8.13.3); rev 0, so the hub's house replaces it
+            let cached = local_storage()
+                .and_then(|s| s.get_item(crate::bridge::HOUSE_CACHE_KEY).ok().flatten());
+            (
+                crate::bridge::cached_house(cached.as_deref()).unwrap_or_else(empty_house),
+                0,
+            )
+        };
+        let backend = if demo {
+            Backend::Demo(MockCore::new(&house, rev))
+        } else {
+            let location = window.location();
+            let url = ws_url(
+                &location.protocol().unwrap_or_default(),
+                &location.host().unwrap_or_default(),
+                &location.pathname().unwrap_or_default(),
+            );
+            let seed = (js_sys::Math::random() * u64::MAX as f64) as u64;
+            Backend::Hub(WsLink::connect(url, server.clone(), seed))
+        };
+        (house, rev, backend, !demo)
     };
     let geometry = floorlight_house::build_geometry(&house).map_err(|e| e.to_string())?;
     let mut state = AppState::new(OrbitCamera::framing(bounds_or_default(&house)));
     if let Some(pose) = home_pose(&house, 0) {
-        state.camera.set_pose(pose);
+        state.camera.set_home_pose(pose);
     }
-    let server = Rc::new(server);
-    let backend = if demo {
-        Backend::Demo(MockCore::new(&house, rev))
-    } else {
-        let location = window.location();
-        let url = ws_url(
-            &location.protocol().unwrap_or_default(),
-            &location.host().unwrap_or_default(),
-            &location.pathname().unwrap_or_default(),
-        );
-        let seed = (js_sys::Math::random() * u64::MAX as f64) as u64;
-        Backend::Hub(WsLink::connect(url, server.clone(), seed))
-    };
     let mut ui = UiState::new(I18n::new(lang));
     // admins manage the hub from here too; the hub checks every message's role
-    ui.hub = !demo;
+    ui.hub = hub_ui;
     // `?stats=1`: frame-time p95 of the last 300 frames and the graphics API (P3.3.4)
     if gallery_flag(&query) {
         let mut g = floorlight_ui::ds::gallery::Gallery::default();
@@ -211,6 +243,8 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
             local_clipboard: Rc::new(RefCell::new(String::new())),
             last_dom_paste_ms: Rc::new(Cell::new(-1.0)),
             proxy: proxy.clone(),
+            #[cfg(feature = "demo-site")]
+            memory_settings: floorlight_ui::app::settings::DeviceSettings::default(),
         },
         backend,
         server,
@@ -241,13 +275,16 @@ fn to_egui_os(os: crate::BrowserOs) -> egui::os::OperatingSystem {
 }
 
 /// The `localStorage` item that holds the viewer preferences (`k=v;k=v`).
+#[cfg(not(feature = "demo-site"))]
 const PREFS_KEY: &str = "floorlight.prefs";
 
+#[cfg(not(feature = "demo-site"))]
 pub(crate) fn local_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok().flatten()
 }
 
 /// Private windows may refuse storage: the settings then last for this page only.
+#[cfg(not(feature = "demo-site"))]
 fn store_settings(s: &floorlight_ui::app::settings::DeviceSettings) {
     if let Some(st) = local_storage()
         && let Err(e) = st.set_item(PREFS_KEY, &s.to_pairs())
@@ -273,6 +310,9 @@ struct WebHost {
     /// `navigator.clipboard.readText()` on browsers (Safari on `<canvas>`) that suppress it.
     last_dom_paste_ms: Rc<Cell<f64>>,
     proxy: EventLoopProxy<WebEvent>,
+    /// Ephemeral settings for the static browser demo (discarded on browser reload).
+    #[cfg(feature = "demo-site")]
+    memory_settings: floorlight_ui::app::settings::DeviceSettings,
 }
 
 type HouseSlot = Rc<std::cell::RefCell<Option<(String, Option<Vec<u8>>)>>>;
@@ -325,17 +365,31 @@ impl Host for WebHost {
     }
 
     fn prefs(&mut self) -> floorlight_ui::app::DevicePrefs {
-        local_storage()
-            .and_then(|s| s.get_item(PREFS_KEY).ok().flatten())
-            .map(|t| floorlight_ui::app::DevicePrefs::parse_pairs(&t))
-            .unwrap_or_default()
+        #[cfg(feature = "demo-site")]
+        {
+            self.memory_settings.prefs
+        }
+        #[cfg(not(feature = "demo-site"))]
+        {
+            local_storage()
+                .and_then(|s| s.get_item(PREFS_KEY).ok().flatten())
+                .map(|t| floorlight_ui::app::DevicePrefs::parse_pairs(&t))
+                .unwrap_or_default()
+        }
     }
 
     fn set_prefs(&mut self, prefs: &floorlight_ui::app::DevicePrefs) {
-        // the other device settings share the key: keep them
-        let mut all = self.device_settings();
-        all.prefs = *prefs;
-        store_settings(&all);
+        #[cfg(feature = "demo-site")]
+        {
+            self.memory_settings.prefs = *prefs;
+        }
+        #[cfg(not(feature = "demo-site"))]
+        {
+            // the other device settings share the key: keep them
+            let mut all = self.device_settings();
+            all.prefs = *prefs;
+            store_settings(&all);
+        }
     }
 
     fn process_info(&self) -> floorlight_ui::app::settings::ProcessInfo {
@@ -357,10 +411,17 @@ impl Host for WebHost {
     }
 
     fn device_settings(&mut self) -> floorlight_ui::app::settings::DeviceSettings {
-        local_storage()
-            .and_then(|s| s.get_item(PREFS_KEY).ok().flatten())
-            .map(|t| floorlight_ui::app::settings::DeviceSettings::parse_pairs(&t))
-            .unwrap_or_default()
+        #[cfg(feature = "demo-site")]
+        {
+            self.memory_settings.clone()
+        }
+        #[cfg(not(feature = "demo-site"))]
+        {
+            local_storage()
+                .and_then(|s| s.get_item(PREFS_KEY).ok().flatten())
+                .map(|t| floorlight_ui::app::settings::DeviceSettings::parse_pairs(&t))
+                .unwrap_or_default()
+        }
     }
 
     fn set_device_settings(
@@ -368,7 +429,14 @@ impl Host for WebHost {
         s: &floorlight_ui::app::settings::DeviceSettings,
     ) -> Result<(), String> {
         s.validate().map_err(|e| e.key().to_owned())?;
-        store_settings(s);
+        #[cfg(feature = "demo-site")]
+        {
+            self.memory_settings = s.clone();
+        }
+        #[cfg(not(feature = "demo-site"))]
+        {
+            store_settings(s);
+        }
         Ok(())
     }
 
@@ -574,6 +642,20 @@ impl ApplicationHandler<WebEvent> for WebApp {
             self.host.last_dom_paste_ms.clone(),
             self.proxy.clone(),
         );
+        #[cfg(feature = "demo-site")]
+        {
+            let tick_proxy = self.proxy.clone();
+            let cb = Closure::<dyn FnMut()>::new(move || {
+                let _ = tick_proxy.send_event(WebEvent::DemoTick);
+            });
+            if let Some(w) = web_sys::window() {
+                let _ = w.set_interval_with_callback_and_timeout_and_arguments_0(
+                    cb.as_ref().unchecked_ref(),
+                    floorlight_sources::demo::TICK_MS as i32,
+                );
+            }
+            self._dom_listeners.push(cb.into_js_value());
+        }
         let slot = self.gpu.clone();
         let proxy = self.proxy.clone();
         let canvas = self.host.canvas.clone();
@@ -592,9 +674,18 @@ impl ApplicationHandler<WebEvent> for WebApp {
                 self.shell.wake(now_ms, &mut self.host);
             }
             WebEvent::Pump => match &mut self.backend {
+                #[cfg(not(feature = "demo-site"))]
                 Backend::Demo(mock) => mock.pump(&self.server),
+                #[cfg(feature = "demo-site")]
+                Backend::DemoSite(demo) => demo.pump(&self.server, js_sys::Date::now() as u64),
+                #[cfg(not(feature = "demo-site"))]
                 Backend::Hub(link) => link.pump(),
             },
+            #[cfg(feature = "demo-site")]
+            WebEvent::DemoTick => {
+                let Backend::DemoSite(demo) = &mut self.backend;
+                demo.tick(&self.server, js_sys::Date::now() as u64);
+            }
             WebEvent::GpuReady => self.gpu_ready(),
             WebEvent::FilePicked | WebEvent::ClipboardPaste => self.host.request_redraw(),
         }

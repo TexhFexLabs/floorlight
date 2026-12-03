@@ -106,6 +106,9 @@ jobs:
           -p floorlight-render -p floorlight-ui -p floorlight-sources -p floorlight-web
       # the shared shell's winit mapping, as the web host uses it (P3.3.1)
       - run: cargo check --target wasm32-unknown-unknown -p floorlight-ui --features winit
+      # static browser demo (GitHub Pages)
+      - run: cargo check --target wasm32-unknown-unknown -p floorlight-web --features demo-site
+      - run: cargo test -p floorlight-web --features demo-site
 
   web:
     # the browser client (P3.3.3): build, first-load budget, and the hub binary with the

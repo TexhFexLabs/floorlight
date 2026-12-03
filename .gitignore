@@ -1,6 +1,7 @@
 # Build output
 target/
 /dist/
+/dist-demo/
 
 # Secrets and local overrides - never commit
 .env*
