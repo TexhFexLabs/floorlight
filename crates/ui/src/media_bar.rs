@@ -371,8 +371,15 @@ pub fn show(ctx: &egui::Context, bar: &mut MediaBar, c: PillCtx<'_>) -> Vec<Comm
     let t = crate::ds::tokens(ctx);
     let bp = crate::ds::layout::Breakpoint::of(ctx.content_rect().size());
     let compact = bp != crate::ds::layout::Breakpoint::Desktop;
-    let h = t.touch(52.0);
-    let w = pill_width(bp, c.free.width());
+    // 1.1.1: on a phone a compact bar across the screen (no timeline, group or source;
+    // those stay in the detail panel)
+    let phone = bp == crate::ds::layout::Breakpoint::Phone;
+    let h = if phone { t.touch(44.0) } else { t.touch(52.0) };
+    let w = if phone {
+        (c.free.width() - 24.0).max(200.0)
+    } else {
+        pill_width(bp, c.free.width())
+    };
     // centre the media and quick pills as a pair; the right 96 px stay for the floor stack
     let pair = w + if c.beside > 0.0 { 12.0 + c.beside } else { 0.0 };
     let room = c.free.width() - 2.0 * 96.0;
@@ -386,7 +393,10 @@ pub fn show(ctx: &egui::Context, bar: &mut MediaBar, c: PillCtx<'_>) -> Vec<Comm
         c.free.center().x
     };
     let rect = egui::Rect::from_center_size(
-        egui::pos2(cx, c.free.max.y - 16.0 - h / 2.0),
+        egui::pos2(
+            if phone { c.free.center().x } else { cx },
+            c.free.max.y - if phone { 12.0 } else { 16.0 } - h / 2.0,
+        ),
         egui::vec2(w, h),
     );
     bar.rect = Some(rect);
@@ -401,7 +411,11 @@ pub fn show(ctx: &egui::Context, bar: &mut MediaBar, c: PillCtx<'_>) -> Vec<Comm
             ui.set_min_size(rect.size());
             ui.set_max_size(rect.size());
             crate::ds::surfaces::paint_glass(ui, rect, h / 2.0, true);
-            let inner = rect.shrink2(egui::vec2(10.0, 10.0));
+            let inner = rect.shrink2(if phone {
+                egui::vec2(8.0, 6.0)
+            } else {
+                egui::vec2(10.0, 10.0)
+            });
             let mut ui = ui.new_child(
                 egui::UiBuilder::new()
                     .max_rect(inner)
@@ -412,7 +426,7 @@ pub fn show(ctx: &egui::Context, bar: &mut MediaBar, c: PillCtx<'_>) -> Vec<Comm
             }
             ui.spacing_mut().item_spacing.x = 8.0;
             // artwork, or a disc with the speaker icon
-            let art = 32.0;
+            let art = if phone { 28.0 } else { 32.0 };
             let (r, _) = ui.allocate_exact_size(egui::Vec2::splat(art), egui::Sense::hover());
             match c.artwork {
                 Some(tex) => {
@@ -445,8 +459,9 @@ pub fn show(ctx: &egui::Context, bar: &mut MediaBar, c: PillCtx<'_>) -> Vec<Comm
             }
             // the buttons on the right take a fixed width; the text column the rest
             let button = t.touch(28.0);
-            let has_group = !media::group_candidates(c.replica, &id).is_empty();
-            let has_source = ctl.source
+            let has_group = !phone && !media::group_candidates(c.replica, &id).is_empty();
+            let has_source = !phone
+                && ctl.source
                 && matches!(attr(&state.attributes, "source_list"), Some(AttrValue::List(l)) if !l.is_empty());
             if bar
                 .seek_anchor
@@ -455,7 +470,11 @@ pub fn show(ctx: &egui::Context, bar: &mut MediaBar, c: PillCtx<'_>) -> Vec<Comm
             {
                 bar.seek_anchor = None;
             }
-            let pos = position_with(&state, c.now_s, bar.seek_anchor.as_ref(), &id);
+            let pos = if phone {
+                None
+            } else {
+                position_with(&state, c.now_s, bar.seek_anchor.as_ref(), &id)
+            };
             let pos_w = match pos {
                 Some(_) if !compact => 150.0,
                 Some(_) => 80.0,
@@ -904,6 +923,8 @@ mod tests {
         i18n: crate::I18n,
         bar: MediaBar,
         commands: bool,
+        /// The window (logical px).
+        screen: egui::Vec2,
     }
 
     impl Rig {
@@ -923,15 +944,13 @@ mod tests {
                 i18n: crate::I18n::new("en"),
                 bar: MediaBar::default(),
                 commands: true,
+                screen: egui::vec2(1440.0, 900.0),
             }
         }
 
         fn frame(&mut self, events: Vec<egui::Event>) -> (Vec<Command>, Vec<(String, egui::Rect)>) {
             let raw = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1440.0, 900.0),
-                )),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.screen)),
                 events,
                 ..Default::default()
             };
@@ -944,10 +963,14 @@ mod tests {
                         replica: &self.rep,
                         house: &self.house,
                         i18n: &self.i18n,
-                        free: egui::Rect::from_min_size(
-                            egui::pos2(64.0, 56.0),
-                            egui::vec2(1376.0, 844.0),
-                        ),
+                        free: if self.screen.x < 600.0 {
+                            egui::Rect::from_min_size(egui::Pos2::ZERO, self.screen)
+                        } else {
+                            egui::Rect::from_min_size(
+                                egui::pos2(64.0, 56.0),
+                                egui::vec2(1376.0, 844.0),
+                            )
+                        },
                         artwork: None,
                         now_s: 1000.0,
                         now_ms: 0,
@@ -1038,6 +1061,31 @@ mod tests {
             service, target, ..
         } = c;
         (service, target.id.as_str())
+    }
+
+    /// 1.1.1: on a phone the pill is a compact bar across the screen: lower, no timeline,
+    /// no group or source buttons (those stay in the detail panel), the title readable.
+    #[test]
+    fn phone_pill_is_compact() {
+        let mut rig = Rig::new(replica(vec![(
+            "media_player.sonos",
+            sonos("playing", &["media_player.sonos"]),
+        )]));
+        rig.frame(Vec::new());
+        let desk = rig.bar.rect.expect("shown");
+        rig.screen = egui::vec2(390.0, 844.0);
+        rig.frame(Vec::new());
+        let (_, texts) = rig.frame(Vec::new());
+        let phone = rig.bar.rect.expect("shown");
+        assert!(phone.height() < desk.height(), "{phone:?} vs {desk:?}");
+        assert!(
+            phone.width() >= 390.0 - 32.0 && phone.max.x <= 390.0,
+            "{phone:?}"
+        );
+        assert!(
+            !texts.iter().any(|(s, _)| s.contains(':')),
+            "no timeline on the phone: {texts:?}"
+        );
     }
 
     #[test]

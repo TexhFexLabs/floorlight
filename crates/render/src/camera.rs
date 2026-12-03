@@ -87,6 +87,12 @@ pub struct OrbitCamera {
     /// NDC (design §5.2: the stage beside a docked panel; preview 6: below a kiosk's title).
     stage: [f32; 3],
     stage_target: [f32; 3],
+    /// The window's width / height (1.1.1): a narrow (portrait) window needs more distance
+    /// to show the same house.
+    aspect: f32,
+    /// The distance a framing or home view asked for at [`Self::REF_ASPECT`], while the user
+    /// has not zoomed since: the camera then follows the window's aspect.
+    fit: Option<f32>,
 }
 
 impl OrbitCamera {
@@ -98,6 +104,60 @@ impl OrbitCamera {
     pub const FOV_Y_DEG: f32 = 45.0;
     /// Orbit speed in degrees per pixel.
     pub const DEG_PER_PX: f32 = 0.3;
+    /// The window shape saved views and the framing are made for (a 16:10 desktop).
+    pub const REF_ASPECT: f32 = 1.6;
+
+    /// Half of the narrower field of view at `aspect`.
+    fn half_fov(aspect: f32) -> f32 {
+        let v = (Self::FOV_Y_DEG.to_radians() * 0.5).max(1e-3);
+        let h = (v.tan() * aspect.max(0.05)).atan();
+        v.min(h)
+    }
+
+    /// How much farther the camera must be at `aspect` than at [`Self::REF_ASPECT`] to show
+    /// the same thing (1 for windows at least as wide as square).
+    pub fn aspect_scale(aspect: f32) -> f32 {
+        (Self::half_fov(Self::REF_ASPECT).sin() / Self::half_fov(aspect).sin()).max(1.0)
+    }
+
+    /// The window's aspect changed (resize, rotation). A framing or home view the user has
+    /// not zoomed away from keeps the house in view.
+    pub fn set_aspect(&mut self, aspect: f32) {
+        if !(aspect.is_finite() && aspect > 0.0) {
+            return;
+        }
+        self.aspect = aspect;
+        if let Some(base) = self.fit
+            && !matches!(self.motion, Motion::Dragging | Motion::Coasting { .. })
+        {
+            self.distance =
+                (base * Self::aspect_scale(aspect)).clamp(self.min_distance(), self.max_distance());
+            if let Motion::Flying { to, .. } = &mut self.motion {
+                to.distance = self.distance;
+            }
+        }
+    }
+
+    /// Jumps to a home view framed for a desktop window, widened for this window's aspect and
+    /// never closer than the distance that shows the whole house.
+    pub fn set_home_pose(&mut self, p: CameraPose) {
+        let base = p.distance.max(self.fit_distance_at(p.target));
+        self.set_pose(CameraPose {
+            distance: base * Self::aspect_scale(self.aspect),
+            ..p
+        });
+        self.fit = Some(base);
+    }
+
+    /// Flies to a home view, widened for this window's aspect.
+    pub fn animate_home(&mut self, p: CameraPose) {
+        let base = p.distance.max(self.fit_distance_at(p.target));
+        self.animate_to(CameraPose {
+            distance: base * Self::aspect_scale(self.aspect),
+            ..p
+        });
+        self.fit = Some(base);
+    }
 
     /// Frames `bounds` from the default angle (yaw 45°, pitch 55°).
     pub fn framing(bounds: Aabb) -> Self {
@@ -114,19 +174,27 @@ impl OrbitCamera {
             fly_ms: FLY_MS,
             stage: Self::FULL_STAGE,
             stage_target: Self::FULL_STAGE,
+            aspect: Self::REF_ASPECT,
+            fit: None,
         };
         cam.distance = cam.fit_distance();
+        cam.fit = Some(cam.distance);
         cam
     }
 
     /// Distance at which a sphere around the target that contains the bounds fits the view.
     fn fit_distance(&self) -> f32 {
+        self.fit_distance_at(self.target)
+    }
+
+    /// [`Self::fit_distance`] for a camera looking at `target`.
+    fn fit_distance_at(&self, target: Vec3) -> f32 {
         let (lo, hi) = (self.bounds.min, self.bounds.max);
         let reach = [lo.x, hi.x]
             .iter()
             .flat_map(|&x| [lo.y, hi.y].map(move |y| (x, y)))
             .flat_map(|(x, y)| [lo.z, hi.z].map(move |z| Vec3::new(x, y, z)))
-            .map(|c| c.distance(self.target))
+            .map(|c| c.distance(target))
             .fold(0.0f32, f32::max);
         (reach / (Self::FOV_Y_DEG.to_radians() * 0.5).sin() * 1.05).max(self.min_distance())
     }
@@ -182,6 +250,7 @@ impl OrbitCamera {
         self.pitch_deg = p.pitch_deg.clamp(Self::PITCH_MIN_DEG, Self::PITCH_MAX_DEG);
         self.distance = p.distance.clamp(self.min_distance(), self.max_distance());
         self.motion = Motion::Idle;
+        self.fit = None;
     }
 
     /// Sets the flight time in ms (the UI's motion mode); 0 makes [`Self::animate_to`] cut.
@@ -192,6 +261,7 @@ impl OrbitCamera {
     /// Flies to a pose over the flight time (yaw along the shorter arc, ease-in-out); any
     /// gesture cancels. With a flight time of 0 the next update cuts to the pose.
     pub fn animate_to(&mut self, to: CameraPose) {
+        self.fit = None;
         let to = CameraPose {
             pitch_deg: to.pitch_deg.clamp(Self::PITCH_MIN_DEG, Self::PITCH_MAX_DEG),
             distance: to.distance.clamp(self.min_distance(), self.max_distance()),
@@ -291,6 +361,7 @@ impl OrbitCamera {
         if matches!(self.motion, Motion::Flying { .. }) {
             self.motion = Motion::Idle;
         }
+        self.fit = None;
         let old = self.distance;
         let new = (old / factor).clamp(self.min_distance(), self.max_distance());
         if let Some(hit) = self.ground_hit(focus_px, viewport) {
@@ -509,6 +580,68 @@ impl OrbitCamera {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every corner of `b` lies inside the view (NDC within ±1).
+    fn all_in_view(c: &OrbitCamera, b: Aabb, viewport: Vec2) -> bool {
+        let vp = c.view_proj(viewport);
+        [b.min.x, b.max.x].iter().all(|&x| {
+            [b.min.y, b.max.y].iter().all(|&y| {
+                [b.min.z, b.max.z].iter().all(|&z| {
+                    let p = vp * glam::Vec4::new(x, y, z, 1.0);
+                    let n = p / p.w;
+                    n.x.abs() <= 1.0 && n.y.abs() <= 1.0
+                })
+            })
+        })
+    }
+
+    /// 1.1.1: the framing fits the house on a portrait phone too (the horizontal field of
+    /// view is the narrow one there), and follows the window until the user moves.
+    #[test]
+    fn framing_fits_portrait_and_follows_the_aspect() {
+        let b = Aabb {
+            min: Vec3::ZERO,
+            max: Vec3::new(12.0, 10.0, 2.6),
+        };
+        let phone = Vec2::new(390.0, 844.0);
+        let mut c = OrbitCamera::framing(b);
+        let desk = c.distance;
+        c.set_aspect(phone.x / phone.y);
+        assert!(c.distance > desk * 1.3, "{} vs {desk}", c.distance);
+        assert!(all_in_view(&c, b, phone));
+        // back to a wide window: the desktop distance again
+        c.set_aspect(1.6);
+        assert!((c.distance - desk).abs() < 1e-3);
+        // a home view framed on a desktop is widened the same way on the phone
+        let home = CameraPose {
+            target: b.centre(),
+            yaw_deg: 135.0,
+            pitch_deg: 54.0,
+            distance: desk,
+        };
+        c.set_aspect(phone.x / phone.y);
+        c.set_home_pose(home);
+        assert!(c.distance > desk * 1.3);
+        // a home view saved too close still shows the whole house (the owner's flat: 15 m
+        // where 18 m are needed)
+        c.set_aspect(1.6);
+        c.set_home_pose(CameraPose {
+            distance: desk * 0.6,
+            ..home
+        });
+        assert!(
+            all_in_view(&c, b, Vec2::new(1440.0, 900.0)),
+            "{}",
+            c.distance
+        );
+        c.set_aspect(phone.x / phone.y);
+        assert!(all_in_view(&c, b, phone), "{}", c.distance);
+        // once the user zooms, the window size no longer moves the camera
+        c.zoom_step(1);
+        let user = c.distance;
+        c.set_aspect(1.6);
+        assert!((c.distance - user).abs() < 1e-3);
+    }
 
     fn flying() -> OrbitCamera {
         OrbitCamera::framing(Aabb {

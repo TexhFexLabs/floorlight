@@ -802,7 +802,7 @@ impl Shell {
                             super::state::home_pose(house, self.state.active_floor().unwrap_or(0))
                         });
                     if let Some(p) = pose {
-                        self.state.camera.animate_to(p);
+                        self.state.camera.animate_home(p);
                     }
                     self.request_redraw();
                 }
@@ -860,6 +860,10 @@ impl Shell {
     pub fn set_window(&mut self, size: (u32, u32), scale: f64) {
         self.window_size = size;
         self.scale = scale;
+        // a framing or home view keeps the house in view on a portrait phone (1.1.1)
+        if size.0 > 0 && size.1 > 0 {
+            self.state.camera.set_aspect(size.0 as f32 / size.1 as f32);
+        }
     }
 
     /// The window was exposed again.
@@ -1471,7 +1475,7 @@ impl Shell {
                             )
                             .pose()
                         });
-                    self.state.camera.animate_to(pose);
+                    self.state.camera.animate_home(pose);
                 }
             }
             self.request_redraw();
@@ -1521,7 +1525,7 @@ impl Shell {
                 if let Some(pose) =
                     choice.and_then(|i| super::state::home_pose(&self.scene.house, i))
                 {
-                    self.state.camera.animate_to(pose);
+                    self.state.camera.animate_home(pose);
                 }
             }
             self.request_redraw();
@@ -2615,7 +2619,11 @@ impl Shell {
                         super::state::bounds_or_default(&house),
                     );
                     if let Some(pose) = super::state::home_pose(&house, 0) {
-                        self.state.camera.set_pose(pose);
+                        self.state.camera.set_home_pose(pose);
+                    }
+                    let (w, h) = self.window_size;
+                    if w > 0 && h > 0 {
+                        self.state.camera.set_aspect(w as f32 / h as f32);
                     }
                 }
                 self.scene.house = house;
