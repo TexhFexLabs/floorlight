@@ -374,7 +374,12 @@ pub fn show(ctx: &egui::Context, bar: &mut MediaBar, c: PillCtx<'_>) -> Vec<Comm
     // 1.1.1: on a phone a compact bar across the screen (no timeline, group or source;
     // those stay in the detail panel)
     let phone = bp == crate::ds::layout::Breakpoint::Phone;
-    let h = if phone { t.touch(44.0) } else { t.touch(52.0) };
+    // the play circle is a touch target (44 px with fingers): the bar fits it plus a margin
+    let h = if phone {
+        t.touch(28.0) + 12.0
+    } else {
+        t.touch(52.0)
+    };
     let w = if phone {
         (c.free.width() - 24.0).max(200.0)
     } else {
@@ -449,8 +454,8 @@ pub fn show(ctx: &egui::Context, bar: &mut MediaBar, c: PillCtx<'_>) -> Vec<Comm
                     );
                 }
             }
-            // a chip that cycles the playing players
-            if now_playing.len() > 1 {
+            // a chip that cycles the playing players (not on a phone: no room)
+            if !phone && now_playing.len() > 1 {
                 let i = now_playing.iter().position(|p| *p == id).unwrap_or(0);
                 let label = format!("{}/{}", i + 1, now_playing.len());
                 if crate::ds::surfaces::Chip::new(&label).show(&mut ui).clicked() {
@@ -480,7 +485,9 @@ pub fn show(ctx: &egui::Context, bar: &mut MediaBar, c: PillCtx<'_>) -> Vec<Comm
                 Some(_) => 80.0,
                 None => 0.0,
             };
-            let right = button * 3.0
+            // a phone has no back button
+            let transport = if phone { 2.0 } else { 3.0 };
+            let right = button * transport
                 + pos_w
                 + button * (1.0 + f32::from(u8::from(has_group)) + f32::from(u8::from(has_source)))
                 + 8.0 * 6.0;
@@ -505,12 +512,14 @@ pub fn show(ctx: &egui::Context, bar: &mut MediaBar, c: PillCtx<'_>) -> Vec<Comm
                     );
                 },
             );
-            let prev = c.i18n.t("panel-media-previous");
-            let r = ui.add_enabled_ui(ctl.previous, |ui| {
-                IconButton::new(Icon::SkipBack).size(button).tooltip(&prev).show(ui)
-            });
-            if r.inner.clicked() {
-                out.push(media::call(&id, "media_previous_track", Vec::new(), None));
+            if !phone {
+                let prev = c.i18n.t("panel-media-previous");
+                let r = ui.add_enabled_ui(ctl.previous, |ui| {
+                    IconButton::new(Icon::SkipBack).size(button).tooltip(&prev).show(ui)
+                });
+                if r.inner.clicked() {
+                    out.push(media::call(&id, "media_previous_track", Vec::new(), None));
+                }
             }
             let pp = c.i18n.t("panel-media-play-pause");
             let r = ui.add_enabled_ui(ctl.play || ctl.pause, |ui| {

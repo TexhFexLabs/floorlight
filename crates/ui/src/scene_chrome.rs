@@ -329,7 +329,10 @@ pub fn show(
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
             // a row when the stage is too short for the column (a sheet on the kiosk)
             let side = crate::ds::tokens(ui.ctx()).touch(36.0);
-            let column_h = 7.0 * side + 6.0 * 8.0;
+            // 1.1.1: a phone zooms and turns with two fingers; the column keeps the rest
+            let phone = bp == Breakpoint::Phone;
+            let n_tools = if phone { 4.0 } else { 7.0 };
+            let column_h = n_tools * side + (n_tools - 1.0) * 8.0;
             let as_row = free.height() - 2.0 * pad_y < column_h + stack_h;
             let specs = [
                 (SceneTool::ZoomIn, Icon::Plus, tip_in.as_ref(), false),
@@ -357,6 +360,14 @@ pub fn show(
             ];
             let mut buttons = |ui: &mut egui::Ui| {
                 for (tool, icon, tip, sel) in specs {
+                    if phone
+                        && matches!(
+                            tool,
+                            SceneTool::ZoomIn | SceneTool::ZoomOut | SceneTool::North
+                        )
+                    {
+                        continue;
+                    }
                     let r = IconButton::new(icon)
                         .glass()
                         .tooltip(tip)

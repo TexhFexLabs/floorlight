@@ -629,6 +629,11 @@ impl Shell {
     ) {
         self.window_size = window_size;
         self.scale = scale;
+        if window_size.0 > 0 && window_size.1 > 0 {
+            self.state
+                .camera
+                .set_aspect(window_size.0 as f32 / window_size.1 as f32);
+        }
         let max = gpu.device.limits().max_texture_dimension_2d;
         let (fw, fh) = fit_surface(window_size, max);
         let caps = surface.get_capabilities(&gpu.adapter);
@@ -822,6 +827,10 @@ impl Shell {
 
     /// The window's physical size changed.
     pub fn resize(&mut self, size: (u32, u32), host: &mut dyn Host) {
+        // a framing or home view keeps the house in view when the window turns (1.1.1)
+        if size.0 > 0 && size.1 > 0 {
+            self.state.camera.set_aspect(size.0 as f32 / size.1 as f32);
+        }
         let Some(g) = &mut self.gfx else { return };
         self.window_size = size;
         let last = (g.config.width, g.config.height);
