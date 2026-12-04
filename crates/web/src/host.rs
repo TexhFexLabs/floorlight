@@ -27,7 +27,6 @@ use winit::window::{Window, WindowId};
 use crate::bridge::ws_url;
 #[cfg(not(feature = "demo-site"))]
 use crate::mock::MockCore;
-#[cfg(not(feature = "demo-site"))]
 use crate::query_param;
 #[cfg(not(feature = "demo-site"))]
 use crate::transport::WsLink;
@@ -121,9 +120,17 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
         .map_err(|_| format!("#{canvas_id} is not a canvas"))?;
     let query = window.location().search().unwrap_or_default();
     let system = language_from_locale(&window.navigator().language().unwrap_or_default());
-    // In the static demo site, ignore localStorage so every browser reload starts fresh.
+    // In the static demo site, ignore localStorage so every browser reload starts fresh;
+    // `?lang=en|de` picks the language for links and recordings (ADR 0053).
     #[cfg(feature = "demo-site")]
-    let lang = system;
+    let lang = query_param(&query, "lang")
+        .and_then(|l| {
+            floorlight_ui::i18n::LANGUAGES
+                .iter()
+                .copied()
+                .find(|x| x.eq_ignore_ascii_case(l))
+        })
+        .unwrap_or(system);
     #[cfg(not(feature = "demo-site"))]
     let lang = local_storage()
         .and_then(|s| s.get_item(PREFS_KEY).ok().flatten())
@@ -231,6 +238,18 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
     // Tell egui the browser's host OS so Cmd+A/C/V/X/Z work natively on macOS/iOS
     // instead of falling back to Unknown (Ctrl-only) on wasm32 (F13).
     shell.egui_ctx().set_os(to_egui_os(browser_os));
+    // the demo site turns the house when idle; `?tour` plays the recorded tour (ADR 0053)
+    #[cfg(feature = "demo-site")]
+    let mut shell = shell;
+    #[cfg(feature = "demo-site")]
+    shell.set_showcase(
+        if query_param(&query, "tour").is_some() {
+            floorlight_ui::showcase::Mode::Tour
+        } else {
+            floorlight_ui::showcase::Mode::Idle
+        },
+        0,
+    );
     let app = WebApp {
         shell,
         host: WebHost {

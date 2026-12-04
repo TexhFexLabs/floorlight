@@ -28,6 +28,7 @@ pub mod qr;
 pub mod quick_bar;
 pub mod scene_chrome;
 pub mod search;
+pub mod showcase;
 
 pub use devices::{DeviceKind, DeviceRegistry, PanelCtx};
 pub use fluent_bundle::FluentArgs;

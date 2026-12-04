@@ -21,6 +21,7 @@ and house files.
 >
 > **No install, no account, no server required** — runs 100% locally in your browser via WebAssembly (WebGPU / WebGL2).
 > Orbit a furnished flat with an outdoor terrace and double patio doors, toggle & dim lights, inspect room climate heatmaps, active media players & the homelab rack, switch all six themes, or try the built-in house editor. Everything stays in browser memory — refresh the page at any time to reset.
+> Add [`?tour`](https://texhfexlabs.github.io/floorlight/?tour) for a hands-free tour, or `?lang=de` for German.
 
 | 3D view | Dashboard |
 |---|---|

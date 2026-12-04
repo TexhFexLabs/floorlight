@@ -190,10 +190,11 @@ pub fn web_build(root: &Path, args: impl Iterator<Item = String>) -> Result<(), 
     ];
     if demo {
         files.push((".nojekyll".into(), Vec::new()));
-        let preview = root.join("docs/img/3d.png");
-        if preview.exists() {
-            files.push(("preview.png".into(), read(&preview)?));
-        }
+        // the link preview (1200×630, ADR 0053); a new name, so link caches fetch it again
+        files.push((
+            "og-preview.png".into(),
+            read(&root.join("crates/web/demo-preview.png"))?,
+        ));
     } else {
         files.push((
             "manifest.webmanifest".into(),
