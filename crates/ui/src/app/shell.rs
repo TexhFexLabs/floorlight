@@ -2826,6 +2826,11 @@ impl Shell {
             }
             return;
         }
+        // the settings and list pages cover the 3D view: nothing reaches the scene
+        // behind them (a tap there switched lamps, 1.1.2)
+        if self.ui.page != Page::Scene3d {
+            return;
+        }
         for i in 0..self.gesture_buf.len() {
             let gesture = self.gesture_buf[i];
             // with a panel open, a tap on the 3D view only closes the panel
@@ -3027,7 +3032,8 @@ impl PointerRoute {
 pub fn over_egui(layer: Option<egui::LayerId>, free: Option<egui::Rect>, pos: egui::Pos2) -> bool {
     match layer {
         None => false,
-        Some(l) if l.order == egui::Order::Background => free.is_some_and(|r| !r.contains(pos)),
+        // no free rect: a full page (settings, list, dashboard) covers the 3D view
+        Some(l) if l.order == egui::Order::Background => free.is_none_or(|r| !r.contains(pos)),
         Some(_) => true,
     }
 }
@@ -4990,6 +4996,85 @@ mod tests {
             shell.next_wake_ms().is_some(),
             "the command's timeout is scheduled"
         );
+    }
+
+    /// 1.1.2 (owner): a tap on the settings or list page must never reach the 3D view
+    /// behind it (it switched lamps). Every page but the 3D view drops scene gestures.
+    #[test]
+    fn taps_on_other_pages_never_reach_the_scene() {
+        for page in [
+            Page::Settings(crate::panels::settings::Tab::Device),
+            Page::List,
+        ] {
+            let (server, client) = in_proc_pair(Arc::new(NoWake), Arc::new(NoWake), 16);
+            let house = floorlight_house::from_ron_str(include_str!(
+                "../../../../examples/houses/minimal.ron"
+            ))
+            .unwrap();
+            let geometry = floorlight_house::build_geometry(&house).unwrap();
+            let state = AppState::new(floorlight_render::OrbitCamera::framing(
+                house_bounds(&house).unwrap(),
+            ));
+            let mut shell = Shell::new(
+                state,
+                client,
+                Scene {
+                    house: house.clone(),
+                    geometry,
+                    rev: 1,
+                },
+                UiState::new(I18n::new("en")),
+            );
+            let mut host = FakeHost::default();
+            let vp = Vec2::new(800.0, 600.0);
+            shell.set_window((800, 600), 1.0);
+            server
+                .send(ServerMsg::ConnectionState(ConnectionState::Connected))
+                .unwrap();
+            server
+                .send(ServerMsg::Snapshot {
+                    entities: vec![(EntityRef::new(SourceId(0), "light.demo"), light("off"))],
+                })
+                .unwrap();
+            shell.wake(0, &mut host);
+            while server.try_recv().is_some() {}
+            shell.ui.page = page;
+            let lamp = project(
+                shell.state.camera.view_proj(vp),
+                first_lamp_centre(&house).unwrap(),
+                vp,
+            )
+            .unwrap();
+            shell.pointer(
+                PointerEvent::Down {
+                    id: 0,
+                    pos: lamp,
+                    button: PointerButton::Touch,
+                },
+                10,
+                &mut host,
+            );
+            shell.pointer(PointerEvent::Up { id: 0, pos: lamp }, 20, &mut host);
+            let mut t = 20;
+            while let Some(at) = shell.next_wake_ms().filter(|&at| at < 5_000) {
+                t = at.max(t + 1);
+                shell.timer(t, &mut host);
+            }
+            while let Some(m) = server.try_recv() {
+                assert!(
+                    !matches!(m, ClientMsg::Command { .. }),
+                    "{page:?}: a tap switched a lamp through the page"
+                );
+            }
+        }
+    }
+
+    /// 1.1.2: with no free 3D view (a full page), the root UI owns every position.
+    #[test]
+    fn a_full_page_owns_every_position() {
+        use egui::{Id, LayerId, Order, pos2};
+        let bg = Some(LayerId::new(Order::Background, Id::unique("root")));
+        assert!(over_egui(bg, None, pos2(400.0, 300.0)));
     }
 
     /// Owner test P3.3.4 (web freeze): after a tap on an egui button, every later tap on
