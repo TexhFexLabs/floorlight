@@ -11,11 +11,18 @@ publish.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = []
+# Static browser demo (GitHub Pages): bundles the demo house and the sans-io
+# DemoSource, boots directly into demo mode without ?demo, and keeps all edits in RAM.
+demo-site = ["dep:floorlight-sources"]
+
 [dependencies]
 floorlight-core.workspace = true
 floorlight-protocol.workspace = true
 floorlight-house.workspace = true
 floorlight-ha.workspace = true
+floorlight-sources = { workspace = true, optional = true }
 tracing = { workspace = true, features = ["std"] }
 
 # The browser host itself only builds for wasm32; natively the crate is the testable parts.

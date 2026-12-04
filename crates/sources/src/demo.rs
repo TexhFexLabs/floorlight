@@ -207,49 +207,40 @@ const SENSORS: &[Spec] = &[
         ANY,
     ),
     spec(
-        "sensor.kinderzimmer_temperatur",
-        "Kinderzimmer Temperatur",
-        "°C",
-        T,
-        (20.8, 0.7, 0.2, 0.05),
-        1,
-        ANY,
-    ),
-    spec(
-        "sensor.kinderzimmer_luftfeuchte",
-        "Kinderzimmer Luftfeuchte",
-        "%",
-        H,
-        (50.0, 3.0, 1.0, 0.3),
-        0,
-        PCT,
-    ),
-    spec(
-        "sensor.gaestezimmer_temperatur",
-        "Gästezimmer Temperatur",
-        "°C",
-        T,
-        (19.4, 0.6, 0.2, 0.05),
-        1,
-        ANY,
-    ),
-    spec(
-        "sensor.gaestezimmer_luftfeuchte",
-        "Gästezimmer Luftfeuchte",
-        "%",
-        H,
-        (47.0, 3.0, 1.0, 0.3),
-        0,
-        PCT,
-    ),
-    spec(
         "sensor.aussen_temperatur",
         "Außentemperatur",
         "°C",
         T,
-        (6.2, 3.5, 0.5, 0.1),
+        (14.8, 4.2, 0.5, 0.1),
         1,
         (-40.0, 50.0),
+    ),
+    spec(
+        "sensor.aussen_luftfeuchte",
+        "Außen Luftfeuchte",
+        "%",
+        H,
+        (62.0, 6.0, 1.5, 0.4),
+        0,
+        PCT,
+    ),
+    spec(
+        "sensor.aussen_luftdruck",
+        "Luftdruck",
+        "hPa",
+        Some("atmospheric_pressure"),
+        (1016.0, 3.0, 0.6, 0.1),
+        0,
+        (950.0, 1060.0),
+    ),
+    spec(
+        "sensor.aussen_wind",
+        "Windgeschwindigkeit",
+        "km/h",
+        Some("wind_speed"),
+        (11.4, 3.5, 1.2, 0.6),
+        1,
+        (0.0, 120.0),
     ),
     spec(
         "sensor.geschirrspueler_leistung",
@@ -260,13 +251,13 @@ const SENSORS: &[Spec] = &[
         2,
         ANY,
     ),
-    // Homelab-Server (Proxmox, Büro)
+    // Homelab-Server (Proxmox, Büro — running hot under a transcode/backup job)
     spec(
         "sensor.homelab_cpu",
         "Homelab-Server CPU",
         "%",
         None,
-        (34.0, 8.0, 6.0, 3.0),
+        (84.0, 7.0, 5.0, 3.5),
         0,
         PCT,
     ),
@@ -275,7 +266,7 @@ const SENSORS: &[Spec] = &[
         "Homelab-Server RAM",
         "%",
         None,
-        (61.0, 3.0, 1.5, 0.4),
+        (78.0, 3.0, 1.5, 0.5),
         0,
         PCT,
     ),
@@ -284,7 +275,7 @@ const SENSORS: &[Spec] = &[
         "Homelab-Server CPU-Temperatur",
         "°C",
         T,
-        (71.0, 2.0, 1.0, 0.4),
+        (79.0, 3.0, 1.5, 0.8),
         0,
         ANY,
     ),
@@ -293,7 +284,7 @@ const SENSORS: &[Spec] = &[
         "Homelab-Server Load",
         "",
         None,
-        (1.82, 0.4, 0.3, 0.08),
+        (5.40, 0.9, 0.6, 0.25),
         2,
         ANY,
     ),
@@ -472,7 +463,7 @@ const SENSORS: &[Spec] = &[
     ),
 ];
 
-/// The nine lamps: id, name, on, brightness %, colour temperature, colour capable.
+/// The demo lamps: id, name, on, brightness %, colour temperature, colour capable.
 const LAMPS: &[(&str, &str, bool, f64, f64, bool)] = &[
     (
         "light.wohnzimmer_decke",
@@ -524,6 +515,14 @@ const LAMPS: &[(&str, &str, bool, f64, f64, bool)] = &[
         80.0,
         3000.0,
         false,
+    ),
+    (
+        "light.terrasse_licht",
+        "Terrassenlicht",
+        true,
+        65.0,
+        2400.0,
+        true,
     ),
 ];
 
@@ -725,7 +724,10 @@ impl DemoSource {
                         "source_list",
                         AttrValue::List(vec![s("Radio"), s("Spotify"), s("TV")]),
                     ),
-                    ("group_members", group(&["media_player.sonos_wohnzimmer"])),
+                    (
+                        "group_members",
+                        group(&["media_player.sonos_wohnzimmer", "media_player.sonos_kueche"]),
+                    ),
                     ("volume_level", n(0.22)),
                     ("supported_features", n(MEDIA_FEATURES + MEDIA_SEEK)),
                 ]),
@@ -735,15 +737,25 @@ impl DemoSource {
         states.push((
             r("media_player.sonos_kueche"),
             state(
-                "idle",
+                "playing",
                 sorted(vec![
                     ("friendly_name", s("Küche Sonos")),
                     ("device_class", s("speaker")),
-                    ("group_members", group(&["media_player.sonos_kueche"])),
-                    ("volume_level", n(0.3)),
+                    ("media_title", s("Night Drive")),
+                    ("media_artist", s("Demo Ensemble")),
+                    ("media_album_name", s("Floorplans")),
+                    ("media_duration", n(214.0)),
+                    ("media_position", n(37.0)),
+                    ("media_position_updated_at", n(t - 5.0)),
+                    ("source", s("Radio")),
+                    (
+                        "group_members",
+                        group(&["media_player.sonos_wohnzimmer", "media_player.sonos_kueche"]),
+                    ),
+                    ("volume_level", n(0.28)),
                     ("supported_features", n(MEDIA_FEATURES + MEDIA_SEEK)),
                 ]),
-                t - 3600.0,
+                t - 42.0,
             ),
         ));
         // a scene and a house mode for the quick access chips (P8.11.2)
@@ -781,14 +793,26 @@ impl DemoSource {
         let contact = |name: &str, class: &str| {
             sorted(vec![("friendly_name", s(name)), ("device_class", s(class))])
         };
-        // the front door has been open for four minutes (the mockup's alert)
+        // Front door is closed; bedroom window and left terrace patio door leaf are open
         states.push((
             r("binary_sensor.haustuer"),
-            state("on", contact("Haustür", "door"), t - 240.0),
+            state("off", contact("Haustür", "door"), t - 7_200.0),
         ));
         states.push((
             r("binary_sensor.schlafzimmer_fenster"),
-            state("off", contact("Schlafzimmerfenster", "window"), t - 7_200.0),
+            state("on", contact("Schlafzimmerfenster", "window"), t - 720.0),
+        ));
+        states.push((
+            r("binary_sensor.terrasse_links"),
+            state("on", contact("Terrassentür links", "window"), t - 360.0),
+        ));
+        states.push((
+            r("binary_sensor.terrasse_rechts"),
+            state("off", contact("Terrassentür rechts", "window"), t - 5_400.0),
+        ));
+        states.push((
+            r("binary_sensor.kueche_fenster"),
+            state("off", contact("Küchenfenster", "window"), t - 9_600.0),
         ));
         for &(srv, name, up_s) in SERVERS {
             let boot = t as i64 - up_s;
@@ -840,18 +864,21 @@ impl DemoSource {
     pub fn entity_list(&self) -> Vec<EntityInfo> {
         self.states
             .iter()
-            .map(|(id, st)| EntityInfo {
-                id: id.clone(),
-                name: match floorlight_protocol::attr(&st.attributes, "friendly_name") {
-                    Some(AttrValue::Str(v)) => v.clone(),
-                    _ => id.id.as_str().into(),
-                },
-                device: None,
-                device_id: None,
-                platform: None,
-                category: None,
-                hidden: false,
-                area: None,
+            .map(|(id, st)| {
+                let raw = id.id.as_str();
+                EntityInfo {
+                    id: id.clone(),
+                    name: match floorlight_protocol::attr(&st.attributes, "friendly_name") {
+                        Some(AttrValue::Str(v)) => v.clone(),
+                        _ => raw.into(),
+                    },
+                    device: None,
+                    device_id: None,
+                    platform: demo_platform(raw).map(Into::into),
+                    category: None,
+                    hidden: false,
+                    area: demo_area(raw).map(Into::into),
+                }
             })
             .collect()
     }
@@ -1138,6 +1165,56 @@ fn sensor_value(seed: u64, i: usize, t: f64) -> f64 {
     (sp.base + sp.day * day + sp.hour * hour + sp.jitter * jitter).clamp(sp.lo, sp.hi)
 }
 
+/// Demo area name for the entity picker so the 1.1.0 room/integration line looks authentic.
+fn demo_area(id: &str) -> Option<&'static str> {
+    if id.contains("wohnzimmer") {
+        Some("Wohnzimmer")
+    } else if id.contains("kueche") || id.contains("geschirrspueler") {
+        Some("Küche")
+    } else if id.contains("schlafzimmer") || id.contains("nachttisch") || id.contains("bett_") {
+        Some("Schlafzimmer")
+    } else if id.contains("bad") || id.contains("haustuer") {
+        Some("Bad")
+    } else if id.contains("buero")
+        || id.contains("homelab")
+        || id.contains("nas_")
+        || id.contains("raspberry_pi")
+    {
+        Some("Büro")
+    } else if id.contains("terrasse") || id.contains("aussen_") {
+        Some("Terrasse")
+    } else {
+        None
+    }
+}
+
+/// Demo integration label for the entity picker.
+fn demo_platform(id: &str) -> Option<&'static str> {
+    if id.starts_with("light.") {
+        Some("hue")
+    } else if id.starts_with("media_player.sonos_") {
+        Some("sonos")
+    } else if id.starts_with("media_player.") || id.starts_with("remote.") {
+        Some("apple_tv")
+    } else if id.starts_with("binary_sensor.homelab_")
+        || id.starts_with("binary_sensor.nas_")
+        || id.starts_with("binary_sensor.raspberry_pi_")
+        || id.starts_with("sensor.homelab_")
+        || id.starts_with("sensor.nas_")
+        || id.starts_with("sensor.raspberry_pi_")
+    {
+        Some("glances")
+    } else if id.starts_with("binary_sensor.") {
+        Some("matter")
+    } else if id.starts_with("sensor.aussen_") {
+        Some("weatherflow")
+    } else if id.starts_with("sensor.") {
+        Some("homematic")
+    } else {
+        None
+    }
+}
+
 /// The demo's three server dashboards (Homelab-Server, NAS, Raspberry Pi).
 pub fn dashboards() -> Dashboards {
     let tile = |m: Metric, ids: &[String]| Tile::new(m, ids.iter().map(|i| r(i)).collect());
@@ -1232,14 +1309,24 @@ mod tests {
             .iter()
             .filter(|e| e.id().id.as_str().starts_with("light."))
             .count();
-        assert_eq!(lamps, 9);
+        assert_eq!(
+            lamps, 10,
+            "the ground floor's lamps (1.1.1: no upper floor)"
+        );
         let on = LAMPS.iter().filter(|l| l.2).count();
-        assert_eq!(on, 4, "4 of 9 lamps on, as in the mockup");
+        assert_eq!(on, 5, "5 of 10 lamps on in the showcase demo");
         let door = d.state(&r("binary_sensor.haustuer")).unwrap();
-        assert_eq!(&*door.state, "on");
-        assert_eq!(NOW - door.last_changed, 240.0, "open for 4 minutes");
+        assert_eq!(&*door.state, "off", "front door closed");
+        let bedroom_win = d.state(&r("binary_sensor.schlafzimmer_fenster")).unwrap();
+        assert_eq!(&*bedroom_win.state, "on", "bedroom window open");
+        let patio_left = d.state(&r("binary_sensor.terrasse_links")).unwrap();
+        assert_eq!(&*patio_left.state, "on", "left terrace door open");
+        let patio_right = d.state(&r("binary_sensor.terrasse_rechts")).unwrap();
+        assert_eq!(&*patio_right.state, "off", "right terrace door closed");
         let tv = d.state(&r("media_player.wohnzimmer")).unwrap();
         assert_eq!(&*tv.state, "playing");
+        let sonos_k = d.state(&r("media_player.sonos_kueche")).unwrap();
+        assert_eq!(&*sonos_k.state, "playing");
     }
 
     #[test]

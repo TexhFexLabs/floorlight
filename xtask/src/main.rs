@@ -25,7 +25,7 @@ fn main() -> ExitCode {
                  size-check       <binary>: release binary against the size budget\n  \
                  docker-test      run fmt, clippy and test in the Linux CI container (lavapipe)\n  \
                  gen-bench-house  write examples/houses/bench.ron (deterministic, seed 42)\n  \
-                 web-build        [--dev]: the browser client in dist/\n  \
+                 web-build        [--dev] [--demo]: the browser client in dist/ (or dist-demo/)\n  \
                  doc-links        relative links in README.md and docs/ resolve\n  \
                  dist             --target <triple> --bin <path>: release tarball in target/dist/\n  \
                  macos-app        --bin <path>: unsigned target/dist/floorlight.app and its zip\n  \

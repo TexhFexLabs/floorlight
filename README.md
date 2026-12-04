@@ -1,6 +1,7 @@
 # floorlight
 
 [![CI](https://github.com/TexhFexLabs/floorlight/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TexhFexLabs/floorlight/actions/workflows/ci.yml)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Try%20in%20Browser-38bdf8)](https://texhfexlabs.github.io/floorlight/)
 
 > Version 1.1.0. Raspberry Pi performance is not verified on hardware yet.
 
@@ -14,6 +15,12 @@ the Mac and Linux apps and wall displays connect to it. The look is calm and fla
 (Obsidian, Papier, Graphit Lime, Terminal, Ember, Blueprint Nacht), glass panels and one design system on the
 Mac, Linux and the web. Nothing is tailored to a specific home: everything house-specific lives in configuration
 and house files.
+
+> [!TIP]
+> ### [Try the Live Demo in your browser →](https://texhfexlabs.github.io/floorlight/)
+>
+> **No install, no account, no server required** — runs 100% locally in your browser via WebAssembly (WebGPU / WebGL2).
+> Orbit a furnished flat with an outdoor terrace and double patio doors, toggle & dim lights, inspect room climate heatmaps, active media players & the homelab rack, switch all six themes, or try the built-in house editor. Everything stays in browser memory — refresh the page at any time to reset.
 
 | 3D view | Dashboard |
 |---|---|

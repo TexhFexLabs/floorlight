@@ -1,9 +1,13 @@
 //! Pointer and touch input → camera gestures and taps (SPEC §8.5, ADR 0020).
 //!
 //! - one pointer (primary button or one finger): drag = orbit
-//! - secondary or middle button, or two fingers: drag = pan; two-finger spread = zoom
+//! - secondary or middle button, or two fingers: drag = pan; two-finger spread = zoom;
+//!   two-finger twist = turn (1.1.1). With two fingers each part starts past its
+//!   threshold (10 px spread, 10 px centre move, 8° turn), so resting fingers keep the view
+//!   still.
 //! - wheel: zoom by 1.1^delta
-//! - a press that moves less than 8 logical px is a tap (or a long press after 400 ms)
+//! - a press that moves less than 8 logical px (12 px with a finger) is a tap (or a long
+//!   press after 400 ms)
 //! - a right click that moves less than 8 logical px is a long press (detail panel)
 
 use glam::Vec2;
@@ -118,12 +122,64 @@ enum Mode {
     Two {
         a: Touch,
         b: Touch,
+        /// What the two fingers do (1.1.1): each part starts past its threshold.
+        track: TwoTrack,
     },
     /// A gesture ended; ignore the rest until every pointer is up.
     Done,
 }
 
 const MAX_POINTERS: usize = 4;
+
+/// Two-finger state (1.1.1): where the gesture started, what was last sent, and which of
+/// zoom, pan and rotate have passed their threshold.
+#[derive(Clone, Copy, Debug)]
+struct TwoTrack {
+    start_dist: f32,
+    start_centre: Vec2,
+    start_angle: f32,
+    sent_dist: f32,
+    sent_centre: Vec2,
+    sent_angle: f32,
+    zooming: bool,
+    panning: bool,
+    rotating: bool,
+}
+
+impl TwoTrack {
+    fn new(a: Vec2, b: Vec2) -> Self {
+        let (d, c, ang) = two_metrics(a, b);
+        Self {
+            start_dist: d,
+            start_centre: c,
+            start_angle: ang,
+            sent_dist: d,
+            sent_centre: c,
+            sent_angle: ang,
+            zooming: false,
+            panning: false,
+            rotating: false,
+        }
+    }
+}
+
+/// Distance, centre and angle (radians) of two touches.
+fn two_metrics(a: Vec2, b: Vec2) -> (f32, Vec2, f32) {
+    let d = b - a;
+    (d.length(), (a + b) * 0.5, d.y.atan2(d.x))
+}
+
+/// `a - b` wrapped to (-π, π].
+fn angle_delta(a: f32, b: f32) -> f32 {
+    let mut d = a - b;
+    while d > std::f32::consts::PI {
+        d -= std::f32::consts::TAU;
+    }
+    while d <= -std::f32::consts::PI {
+        d += std::f32::consts::TAU;
+    }
+    d
+}
 
 /// Turns pointer events into [`Gesture`]s. Allocation-free; the caller owns the output.
 #[derive(Debug)]
@@ -146,6 +202,13 @@ fn taps(button: PointerButton) -> bool {
 impl GestureRecognizer {
     /// Movement below this (logical px) still counts as a tap.
     pub const TAP_SLOP_PX: f32 = 8.0;
+    /// A finger wobbles more than a mouse (1.1.1).
+    pub const TOUCH_SLOP_PX: f32 = 12.0;
+    /// Two fingers: the spread change before a pinch zooms, the centre move before it pans,
+    /// and the turn before it rotates (1.1.1).
+    pub const PINCH_START_PX: f32 = 10.0;
+    pub const PAN_START_PX: f32 = 10.0;
+    pub const TWIST_START_DEG: f32 = 8.0;
     pub const LONG_PRESS_MS: u64 = 400;
     pub const DOUBLE_TAP_MS: u64 = 300;
 
@@ -239,6 +302,7 @@ impl GestureRecognizer {
                             pos: start,
                         },
                         b: Touch { id, pos },
+                        track: TwoTrack::new(start, pos),
                     },
                     Mode::Orbit {
                         id: first, last, ..
@@ -248,6 +312,7 @@ impl GestureRecognizer {
                             pos: last,
                         },
                         b: Touch { id, pos },
+                        track: TwoTrack::new(last, pos),
                     },
                     other => other,
                 };
@@ -263,7 +328,12 @@ impl GestureRecognizer {
                         start,
                         ..
                     } if *pid == id => {
-                        if pos.distance(*start) > Self::TAP_SLOP_PX {
+                        let slop = if *button == PointerButton::Touch {
+                            Self::TOUCH_SLOP_PX
+                        } else {
+                            Self::TAP_SLOP_PX
+                        };
+                        if pos.distance(*start) > slop {
                             let origin = *start;
                             let delta = pos - origin;
                             if taps(*button) {
@@ -287,8 +357,7 @@ impl GestureRecognizer {
                         out.push(Gesture::Pan(pos - *last));
                         *last = pos;
                     }
-                    Mode::Two { a, b } => {
-                        let (old_c, old_d) = ((a.pos + b.pos) * 0.5, a.pos.distance(b.pos));
+                    Mode::Two { a, b, track } => {
                         if a.id == id {
                             a.pos = pos;
                         } else if b.id == id {
@@ -296,15 +365,38 @@ impl GestureRecognizer {
                         } else {
                             return;
                         }
-                        let (c, d) = ((a.pos + b.pos) * 0.5, a.pos.distance(b.pos));
-                        if old_d > 1e-3 && (d - old_d).abs() > 1e-3 {
+                        let (d, c, ang) = two_metrics(a.pos, b.pos);
+                        // each part starts past its threshold; then it catches up from the
+                        // last value sent, so the total matches the fingers
+                        track.zooming |= (d - track.start_dist).abs() > Self::PINCH_START_PX;
+                        track.panning |= c.distance(track.start_centre) > Self::PAN_START_PX;
+                        track.rotating |= angle_delta(ang, track.start_angle).abs().to_degrees()
+                            > Self::TWIST_START_DEG;
+                        if track.zooming
+                            && track.sent_dist > 1e-3
+                            && (d - track.sent_dist).abs() > 1e-3
+                        {
                             out.push(Gesture::Zoom {
-                                factor: d / old_d,
+                                factor: d / track.sent_dist,
                                 center: c,
                             });
+                            track.sent_dist = d;
                         }
-                        if c != old_c {
-                            out.push(Gesture::Pan(c - old_c));
+                        if track.panning && c != track.sent_centre {
+                            out.push(Gesture::Pan(c - track.sent_centre));
+                            track.sent_centre = c;
+                        }
+                        if track.rotating {
+                            let turn = angle_delta(ang, track.sent_angle).to_degrees();
+                            if turn.abs() > 1e-3 {
+                                // the house turns with the fingers: Orbit(dx) turns the
+                                // camera by -dx · DEG_PER_PX
+                                out.push(Gesture::Orbit(Vec2::new(
+                                    turn / floorlight_render::OrbitCamera::DEG_PER_PX,
+                                    0.0,
+                                )));
+                                track.sent_angle = ang;
+                            }
                         }
                     }
                     _ => {}
@@ -355,7 +447,7 @@ impl GestureRecognizer {
                         out.push(Gesture::Release);
                         self.mode = Mode::Idle;
                     }
-                    Mode::Two { a, b } if a.id == id || b.id == id => {
+                    Mode::Two { a, b, .. } if a.id == id || b.id == id => {
                         out.push(Gesture::Release);
                         self.mode = Mode::Done;
                     }
@@ -374,7 +466,9 @@ impl GestureRecognizer {
                     Mode::Orbit { id: pid, .. } | Mode::Pan { id: pid, .. } if pid == id => {
                         out.push(Gesture::Release)
                     }
-                    Mode::Two { a, b } if a.id == id || b.id == id => out.push(Gesture::Release),
+                    Mode::Two { a, b, .. } if a.id == id || b.id == id => {
+                        out.push(Gesture::Release)
+                    }
                     _ => {}
                 }
                 self.mode = if self.any_down() {
@@ -544,6 +638,84 @@ mod tests {
         assert_eq!(
             out,
             vec![Gesture::Tap(v(10.0, 10.0)), Gesture::Tap(v(10.0, 10.0))]
+        );
+    }
+
+    fn mv(id: u64, x: f32, y: f32) -> PointerEvent {
+        PointerEvent::Move { id, pos: v(x, y) }
+    }
+
+    fn up(id: u64, x: f32, y: f32) -> PointerEvent {
+        PointerEvent::Up { id, pos: v(x, y) }
+    }
+
+    /// 1.1.1: a finger wobbles more than a mouse; a touch that moves 10 px is still a tap.
+    #[test]
+    fn touch_tap_tolerates_finger_wobble() {
+        let out = run(&[
+            (down(1, 100.0, 100.0, PointerButton::Touch), 0),
+            (mv(1, 109.0, 105.0), 40),
+            (up(1, 109.0, 105.0), 80),
+        ]);
+        assert_eq!(out, vec![Gesture::Tap(v(100.0, 100.0))]);
+        // the mouse keeps its 8 px
+        let out = run(&[
+            (down(1, 100.0, 100.0, PointerButton::Primary), 0),
+            (mv(1, 109.0, 105.0), 40),
+            (up(1, 109.0, 105.0), 80),
+        ]);
+        assert!(
+            out.iter().any(|g| matches!(g, Gesture::Orbit(_))),
+            "{out:?}"
+        );
+    }
+
+    /// 1.1.1: two resting fingers that jitter a few px neither zoom nor pan (the picture
+    /// stays still); zoom, pan and rotate each start past a threshold.
+    #[test]
+    fn two_finger_jitter_is_ignored() {
+        let out = run(&[
+            (down(1, 100.0, 100.0, PointerButton::Touch), 0),
+            (down(2, 200.0, 100.0, PointerButton::Touch), 10),
+            (mv(1, 102.0, 101.0), 20),
+            (mv(2, 197.0, 102.0), 30),
+            (mv(1, 101.0, 99.0), 40),
+            (up(2, 197.0, 102.0), 50),
+            (up(1, 101.0, 99.0), 60),
+        ]);
+        assert!(
+            !out.iter().any(|g| matches!(
+                g,
+                Gesture::Zoom { .. } | Gesture::Pan(_) | Gesture::Orbit(_)
+            )),
+            "{out:?}"
+        );
+    }
+
+    /// 1.1.1: twisting two fingers turns the house (like a map).
+    #[test]
+    fn two_finger_twist_rotates() {
+        let out = run(&[
+            (down(1, 100.0, 100.0, PointerButton::Touch), 0),
+            (down(2, 200.0, 100.0, PointerButton::Touch), 10),
+            // both fingers turn 30° around their centre
+            (mv(1, 106.7, 75.0), 20),
+            (mv(2, 193.3, 125.0), 30),
+            (up(2, 193.3, 125.0), 40),
+            (up(1, 106.7, 75.0), 50),
+        ]);
+        let yaw: f32 = out
+            .iter()
+            .filter_map(|g| match g {
+                Gesture::Orbit(d) => Some(d.x),
+                _ => None,
+            })
+            .sum();
+        assert!(yaw.abs() > 20.0, "{out:?}");
+        assert!(
+            out.iter()
+                .all(|g| !matches!(g, Gesture::Orbit(d) if d.y != 0.0)),
+            "a twist only turns: {out:?}"
         );
     }
 

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Demo: the demo house has only the ground floor (with the terrace); clearer to look at.
+- Phone (web panel and browser): the media pill is a compact bar across the screen (cover,
+  title, back/play/next, volume; the timeline, group and source stay in the detail panel),
+  and the quick access pill hides while the media pill shows.
+- Start view: the camera fits the whole house on any window shape (it used only the vertical
+  field of view, so a portrait phone cut the house off) and follows rotation and resizing until
+  you zoom; a home view saved too close still shows the whole house.
+- Phone layout: the header shows the house only (the tab bar names the page); the 3D tool
+  column keeps home, walls, heatmap and floors (zoom and turn are pinch and twist); the media
+  bar fits its play button; the demo hint moves under the header and hides after 8 s.
+- Touch: a finger tap tolerates 12 px of wobble; two-finger zoom, pan and the new twist-to-turn
+  each start past a threshold, so resting fingers keep the view still; no iOS text magnifier or
+  page bounce under a long press or a pinch.
+
 ## [1.1.0] – 2026-12-02
 
 ### Added

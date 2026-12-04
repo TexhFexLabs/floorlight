@@ -131,16 +131,25 @@ mod tests {
     #[test]
     fn demo_house_loads_and_validates() {
         let h = house().expect("valid");
-        assert_eq!(h.floors.len(), 2, "EG and OG, so All / EG / OG works");
+        assert_eq!(
+            h.floors.len(),
+            1,
+            "the ground floor only (owner, 1.1.1: clearer)"
+        );
         let eg = &h.floors[0];
-        assert_eq!(eg.rooms.len(), 5, "the mockup's five rooms");
+        assert_eq!(
+            eg.rooms.len(),
+            6,
+            "five indoor rooms plus the outdoor terrace"
+        );
+        assert!(eg.rooms.iter().any(|r| r.outdoor), "has an outdoor terrace");
         let lamps = h
             .floors
             .iter()
             .flat_map(|f| &f.objects)
             .filter(|o| matches!(o.kind, floorlight_house::ObjectKind::Lamp(_)))
             .count();
-        assert_eq!(lamps, 9);
+        assert_eq!(lamps, 10, "the ground floor's lamps");
         floorlight_house::build_geometry(&h).expect("geometry builds");
         // every bound entity is one the demo source has
         let demo = source(1_795_953_600_000);
@@ -148,16 +157,22 @@ mod tests {
         for f in &h.floors {
             bound.extend(f.objects.iter().filter_map(|o| o.entity.clone()));
             bound.extend(
+                f.objects
+                    .iter()
+                    .filter_map(|o| o.station.as_ref())
+                    .flat_map(|s| s.entities.iter().chain(&s.shown).cloned()),
+            );
+            bound.extend(
                 f.walls
                     .iter()
                     .flat_map(|w| &w.openings)
-                    .filter_map(|o| o.contact.clone()),
+                    .flat_map(|o| o.contact.iter().chain(o.contact_right.iter()).cloned()),
             );
             for r in &f.rooms {
                 bound.extend(r.climate.iter().flat_map(|c| c.entities().cloned()));
             }
         }
-        assert!(bound.len() > 20);
+        assert!(bound.len() > 25);
         for e in bound {
             assert!(
                 demo.state(&e.to_ref()).is_some(),

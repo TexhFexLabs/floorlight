@@ -123,17 +123,22 @@ impl Header<'_> {
             2.0,
         );
         x += hg.size().x + 26.0;
-        let sep = p.layout_no_wrap("/".to_owned(), font(Weight::Regular, t.size.body), t.faint);
-        p.galley(pos2(x, cy - sep.size().y / 2.0), sep, t.faint);
-        x += 14.0;
-        let pg = p.layout_no_wrap(
-            self.page.to_owned(),
-            font(Weight::Regular, t.size.body),
-            t.dim,
-        );
-        let pg_w = pg.size().x;
-        p.galley(pos2(x, cy - pg.size().y / 2.0), pg, t.dim);
-        let left_end = x + pg_w;
+        // 1.1.1: a phone shows the house only; the tab bar names the page
+        let left_end = if bp == Breakpoint::Phone {
+            x
+        } else {
+            let sep = p.layout_no_wrap("/".to_owned(), font(Weight::Regular, t.size.body), t.faint);
+            p.galley(pos2(x, cy - sep.size().y / 2.0), sep, t.faint);
+            x += 14.0;
+            let pg = p.layout_no_wrap(
+                self.page.to_owned(),
+                font(Weight::Regular, t.size.body),
+                t.dim,
+            );
+            let pg_w = pg.size().x;
+            p.galley(pos2(x, cy - pg.size().y / 2.0), pg, t.dim);
+            x + pg_w
+        };
         // right side, from the right edge
         let mut rx = rect.max.x - t.space[4];
         let child = |rx: &mut f32, w: f32, ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {

@@ -6,6 +6,8 @@
 //! and tested natively.
 
 pub mod bridge;
+#[cfg(feature = "demo-site")]
+pub mod demo_core;
 pub mod mock;
 
 #[cfg(target_arch = "wasm32")]

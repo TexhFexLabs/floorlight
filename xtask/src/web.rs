@@ -95,9 +95,11 @@ fn gzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 pub fn web_build(root: &Path, args: impl Iterator<Item = String>) -> Result<(), String> {
     let mut dev = false;
+    let mut demo = false;
     for a in args {
         match a.as_str() {
             "--dev" => dev = true,
+            "--demo" => demo = true,
             other => return Err(format!("unknown flag `{other}`")),
         }
     }
@@ -127,6 +129,9 @@ pub fn web_build(root: &Path, args: impl Iterator<Item = String>) -> Result<(), 
         "--target",
         "wasm32-unknown-unknown",
     ]);
+    if demo {
+        build.args(["--features", "demo-site"]);
+    }
     let profile = if dev {
         "debug"
     } else {
@@ -138,7 +143,11 @@ pub fn web_build(root: &Path, args: impl Iterator<Item = String>) -> Result<(), 
         .join("target/wasm32-unknown-unknown")
         .join(profile)
         .join("floorlight_web.wasm");
-    let tmp = root.join("target/web-bindgen");
+    let tmp = root.join(if demo {
+        "target/web-bindgen-demo"
+    } else {
+        "target/web-bindgen"
+    });
     let _ = std::fs::remove_dir_all(&tmp);
     run(Command::new("wasm-bindgen")
         .args(["--target", "web", "--no-typescript", "--out-dir"])
@@ -154,7 +163,7 @@ pub fn web_build(root: &Path, args: impl Iterator<Item = String>) -> Result<(), 
             .arg(&bg))?;
     }
 
-    let dist = root.join("dist");
+    let dist = root.join(if demo { "dist-demo" } else { "dist" });
     let _ = std::fs::remove_dir_all(&dist);
     let wasm_bytes = read(&bg)?;
     let wasm_name = format!("floorlight_web-{}.wasm", content_hash(&wasm_bytes));
@@ -164,7 +173,12 @@ pub fn web_build(root: &Path, args: impl Iterator<Item = String>) -> Result<(), 
     }
     let js = js.replace("floorlight_web_bg.wasm", &wasm_name);
     let js_name = format!("floorlight_web-{}.js", content_hash(js.as_bytes()));
-    let index = String::from_utf8(read(&root.join("crates/web/index.html"))?)
+    let html_path = root.join(if demo {
+        "crates/web/demo.html"
+    } else {
+        "crates/web/index.html"
+    });
+    let index = String::from_utf8(read(&html_path)?)
         .map_err(|e| e.to_string())?
         .replace("{{JS}}", &js_name);
 
@@ -173,19 +187,27 @@ pub fn web_build(root: &Path, args: impl Iterator<Item = String>) -> Result<(), 
         ("index.html".into(), index.into_bytes()),
         (js_name.clone(), js.into_bytes()),
         (wasm_name.clone(), wasm_bytes),
-        (
+    ];
+    if demo {
+        files.push((".nojekyll".into(), Vec::new()));
+        let preview = root.join("docs/img/3d.png");
+        if preview.exists() {
+            files.push(("preview.png".into(), read(&preview)?));
+        }
+    } else {
+        files.push((
             "manifest.webmanifest".into(),
             read(&web.join("manifest.webmanifest"))?,
-        ),
-        (
+        ));
+        files.push((
             "sw.js".into(),
             stamp_service_worker(
                 &String::from_utf8(read(&web.join("sw.js"))?).map_err(|e| e.to_string())?,
                 &content_hash(js_name.as_bytes()),
             )?
             .into_bytes(),
-        ),
-    ];
+        ));
+    }
     for icon in ["icon-192.png", "icon-512.png"] {
         files.push((
             format!("icons/{icon}"),
@@ -202,7 +224,9 @@ pub fn web_build(root: &Path, args: impl Iterator<Item = String>) -> Result<(), 
         }
         raw_total += bytes.len() as u64;
         write(&dist.join(name), bytes)?;
-        write(&dist.join(format!("{name}.gz")), &gz)?;
+        if !demo {
+            write(&dist.join(format!("{name}.gz")), &gz)?;
+        }
     }
     let size = format!(
         "{{\n  \"first_load_gz_bytes\": {first_load_gz},\n  \"raw_bytes\": {raw_total},\n  \"profile\": \"{profile}\"\n}}\n"

@@ -223,7 +223,10 @@ pub fn show(ctx: &egui::Context, bar: &mut QuickBar, c: QuickCtx<'_>) -> Vec<Com
         .into_iter()
         .cloned()
         .collect();
-    if entries.is_empty() {
+    // 1.1.1: a phone has room for one bar at the bottom; the media pill wins
+    let phone = crate::ds::layout::Breakpoint::of(ctx.content_rect().size())
+        == crate::ds::layout::Breakpoint::Phone;
+    if entries.is_empty() || (phone && c.media.is_some()) {
         bar.rect = None;
         bar.open = None;
         return out;
@@ -571,6 +574,56 @@ mod tests {
         assert_eq!((&*domain, &*service), ("input_select", "select_option"));
         assert_eq!(data, vec![("option".into(), AttrValue::Str("Away".into()))]);
         assert_eq!(optimistic.and_then(|o| o.state).as_deref(), Some("Away"));
+    }
+
+    /// 1.1.1: on a phone only one bar fits at the bottom: while the media pill shows, the
+    /// quick pill stays hidden; without media it shows.
+    #[test]
+    fn phone_shows_quick_pill_only_without_media() {
+        let mut rep = Replica::new();
+        rep.apply(
+            &ServerMsg::Snapshot {
+                entities: vec![(
+                    r("light.a"),
+                    EntityState {
+                        state: "off".into(),
+                        attributes: vec![],
+                        last_changed: 0.0,
+                        last_updated: 0.0,
+                    },
+                )],
+            },
+            0,
+        );
+        rep.apply(&ServerMsg::QuickList(vec![r("light.a")]), 0);
+        let ctx = egui::Context::default();
+        let screen = egui::vec2(390.0, 844.0);
+        let run = |bar: &mut QuickBar, media: Option<egui::Rect>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                show(
+                    ui.ctx(),
+                    bar,
+                    QuickCtx {
+                        replica: &rep,
+                        free: egui::Rect::from_min_size(egui::Pos2::ZERO, screen),
+                        media,
+                        now_ms: 0,
+                        commands: true,
+                    },
+                );
+            });
+            out.textures_delta.clear();
+        };
+        let mut bar = QuickBar::default();
+        run(&mut bar, None);
+        assert!(bar.rect.is_some(), "no media: the quick pill shows");
+        let pill = egui::Rect::from_min_size(egui::pos2(12.0, 780.0), egui::vec2(366.0, 52.0));
+        run(&mut bar, Some(pill));
+        assert!(bar.rect.is_none(), "media on a phone: no quick pill");
     }
 
     /// Owner screenshot (P8.14.1): a chip is never cut at the pill's edge.

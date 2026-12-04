@@ -200,7 +200,7 @@ fn run(start: Instant) -> Result<(), String> {
     let mut state = AppState::new(OrbitCamera::framing(bounds));
     // start at the ground floor's home view, if the house has one
     if let Some(pose) = floorlight_ui::app::state::home_pose(&house, 0) {
-        state.camera.set_pose(pose);
+        state.camera.set_home_pose(pose);
     }
 
     if let Some(scenario) = args.bench {
