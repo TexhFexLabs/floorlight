@@ -427,6 +427,9 @@ pub struct Shell {
     egui_repaint_at: Option<u64>,
     /// A visible fan spins: the next spin frame (P7.1.2, 30 FPS).
     spin_wake_at: Option<u64>,
+    /// The demo site's idle turn or tour (ADR 0053); `None` everywhere else.
+    showcase: Option<crate::showcase::Showcase>,
+    showcase_wake_at: Option<u64>,
     /// Radar markers and occupied rooms (P7.3.1, P7.3.2).
     presence: crate::presence::Presence,
     /// The open editor (desktop: `E`), if any.
@@ -520,6 +523,8 @@ impl Shell {
             ui,
             egui_repaint_at: None,
             spin_wake_at: None,
+            showcase: None,
+            showcase_wake_at: None,
             presence: crate::presence::Presence::default(),
             editor: None,
             geometry: GeometryCache::new(),
@@ -1948,6 +1953,7 @@ impl Shell {
         if self.kiosk_activity(Activity::Key, now_ms, host) {
             return true;
         }
+        self.showcase_input(now_ms);
         let command = self.modifiers.ctrl || self.modifiers.logo;
         let used = if key == Key::F3 && !repeat {
             self.ui.hud.visible = !self.ui.hud.visible;
@@ -2489,6 +2495,90 @@ impl Shell {
         self.request_redraw();
     }
 
+    /// Starts the demo site's idle turn or tour (ADR 0053).
+    pub fn set_showcase(&mut self, mode: crate::showcase::Mode, now_ms: u64) {
+        let s = crate::showcase::Showcase::new(mode, now_ms);
+        self.showcase_wake_at = Some(s.first_wake());
+        self.showcase = Some(s);
+    }
+
+    fn showcase_input(&mut self, now_ms: u64) {
+        if let Some(s) = &mut self.showcase {
+            self.showcase_wake_at = s.input(now_ms);
+        }
+    }
+
+    /// One step of the idle turn or tour: turn the camera, fire the tour's cues.
+    fn showcase_step(&mut self, now_ms: u64, host: &mut dyn Host) {
+        let Some(mut s) = self.showcase.take() else {
+            self.showcase_wake_at = None;
+            return;
+        };
+        let free = self.editor.is_none()
+            && self.ui.page == Page::Scene3d
+            && self.ui.panel.is_none()
+            && !self.ui.palette.open
+            && !self.state.camera.is_moving();
+        // at most a few cues per step; no allocation per frame
+        let mut cues = [None; 4];
+        let mut n = 0;
+        let step = s.advance(now_ms, free, |c| {
+            if let Some(slot) = cues.get_mut(n) {
+                *slot = Some(c);
+                n += 1;
+            }
+        });
+        self.showcase = Some(s);
+        self.showcase_wake_at = step.wake_at;
+        for c in cues.into_iter().flatten() {
+            self.showcase_cue(c, now_ms, host);
+        }
+        if step.turn_deg != 0.0 && self.state.camera.spin(step.turn_deg) {
+            self.request_redraw();
+        }
+    }
+
+    fn showcase_cue(&mut self, cue: crate::showcase::Cue, now_ms: u64, host: &mut dyn Host) {
+        use crate::showcase::Cue;
+        match cue {
+            Cue::Home => {
+                self.ui.camera_action = Some(crate::scene_chrome::CameraAction::Home);
+            }
+            Cue::FocusRoom => {
+                // closer than the home view, but the whole room and its walls in the picture
+                if let Some((floor, room, _)) = showcase_room(&self.scene.house)
+                    && let Some((centre, size)) = room_extent(&self.scene.house, floor, room)
+                {
+                    self.state.camera.animate_to(floorlight_render::CameraPose {
+                        target: centre,
+                        yaw_deg: self.state.camera.yaw_deg,
+                        pitch_deg: 52.0,
+                        // a portrait screen needs more distance for the same room
+                        distance: size
+                            * 2.6
+                            * floorlight_render::OrbitCamera::aspect_scale(
+                                self.viewport().x / self.viewport().y.max(1.0),
+                            ),
+                    });
+                }
+            }
+            Cue::ToggleLamp(i) => {
+                let lamp = showcase_room(&self.scene.house)
+                    .and_then(|(_, _, lamps)| lamps.into_iter().nth(usize::from(i)));
+                if let Some(e) = lamp {
+                    self.palette_toggle(&e, now_ms);
+                }
+            }
+            Cue::Heatmap(on) => {
+                let mut p = self.prefs.unwrap_or_else(|| host.prefs());
+                p.heatmap = on.then_some(floorlight_render::heat::HeatValue::Temperature);
+                self.prefs = Some(p);
+                host.set_prefs(&p);
+            }
+        }
+        self.request_redraw();
+    }
+
     fn palette_toggle(&mut self, e: &floorlight_protocol::EntityRef, now_ms: u64) {
         if let Some(cmd) = floorlight_core::toggle(&self.state.replica, e) {
             self.state.send_command(cmd, &self.client, now_ms);
@@ -2769,6 +2859,9 @@ impl Shell {
         if self.kiosk_activity(activity, now_ms, host) {
             return;
         }
+        if matches!(ev, PointerEvent::Down { .. } | PointerEvent::Wheel { .. }) {
+            self.showcase_input(now_ms);
+        }
         self.check_touch_lock(now_ms);
         self.touch_lock.on_input(now_ms);
         self.gesture_buf.clear();
@@ -2900,6 +2993,9 @@ impl Shell {
             self.egui_repaint_at = None;
             self.request_redraw();
         }
+        if self.showcase_wake_at.is_some_and(|t| t <= now_ms) {
+            self.showcase_step(now_ms, host);
+        }
         if self.spin_wake_at.is_some_and(|t| t <= now_ms) {
             self.spin_wake_at = None;
             self.request_redraw();
@@ -2933,6 +3029,7 @@ impl Shell {
             self.state.replica.next_deadline_ms(),
             self.egui_repaint_at,
             self.spin_wake_at,
+            self.showcase_wake_at,
             self.state.next_wake_ms(),
             self.idle
                 .as_ref()
@@ -3036,6 +3133,50 @@ pub fn over_egui(layer: Option<egui::LayerId>, free: Option<egui::Rect>, pos: eg
         Some(l) if l.order == egui::Order::Background => free.is_none_or(|r| !r.contains(pos)),
         Some(_) => true,
     }
+}
+
+/// Centre (at floor height) and the larger side of a room's outline.
+fn room_extent(house: &House, floor: usize, room: usize) -> Option<(glam::Vec3, f32)> {
+    let f = house.floors.get(floor)?;
+    let r = f.rooms.get(room)?;
+    let (mut lo, mut hi) = (glam::Vec2::splat(f32::MAX), glam::Vec2::splat(f32::MIN));
+    for p in r.boundary.iter().filter_map(|n| f.nodes.get(n)) {
+        let p = glam::Vec2::new(p.0, p.1);
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    (lo.x <= hi.x).then(|| {
+        (
+            ((lo + hi) / 2.0).extend(f.elevation),
+            (hi - lo).max_element().max(1.0),
+        )
+    })
+}
+
+/// The demo tour's room: the one with the most lamps (lights) on any floor, with them.
+fn showcase_room(house: &House) -> Option<(usize, usize, Vec<floorlight_protocol::EntityRef>)> {
+    let mut best: Option<(usize, usize, Vec<floorlight_protocol::EntityRef>)> = None;
+    for (fi, f) in house.floors.iter().enumerate() {
+        for (ri, r) in f.rooms.iter().enumerate() {
+            if r.outdoor {
+                continue;
+            }
+            let lamps: Vec<_> = f
+                .objects
+                .iter()
+                .filter(|o| {
+                    floorlight_house::rooms::room_at(f, glam::Vec2::new(o.pos.0, o.pos.1))
+                        .is_some_and(|x| x.id == r.id)
+                })
+                .filter_map(|o| o.entity.as_ref().map(floorlight_house::Entity::to_ref))
+                .filter(|e| e.domain() == "light")
+                .collect();
+            if best.as_ref().is_none_or(|b| lamps.len() > b.2.len()) && !lamps.is_empty() {
+                best = Some((fi, ri, lamps));
+            }
+        }
+    }
+    best
 }
 
 /// Safe-area insets in logical px (D23): the browser's `env(safe-area-inset-*)`.
@@ -5067,6 +5208,79 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// ADR 0053: the demo tour turns the house, toggles a lamp of the room with the most
+    /// lamps, switches the heatmap on and off, and a tap ends it.
+    #[test]
+    fn demo_tour_turns_toggles_and_stops_on_a_tap() {
+        let (server, client) = in_proc_pair(Arc::new(NoWake), Arc::new(NoWake), 64);
+        let house =
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
+                .unwrap();
+        assert!(
+            showcase_room(&house).is_some(),
+            "the minimal house has a lamp"
+        );
+        let geometry = floorlight_house::build_geometry(&house).unwrap();
+        let state = AppState::new(floorlight_render::OrbitCamera::framing(
+            house_bounds(&house).unwrap(),
+        ));
+        let mut shell = Shell::new(
+            state,
+            client,
+            Scene {
+                house: house.clone(),
+                geometry,
+                rev: 1,
+            },
+            UiState::new(I18n::new("en")),
+        );
+        let mut host = FakeHost::default();
+        shell.set_window((800, 600), 1.0);
+        server
+            .send(ServerMsg::ConnectionState(ConnectionState::Connected))
+            .unwrap();
+        server
+            .send(ServerMsg::Snapshot {
+                entities: vec![(EntityRef::new(SourceId(0), "light.demo"), light("on"))],
+            })
+            .unwrap();
+        shell.wake(0, &mut host);
+        while server.try_recv().is_some() {}
+        shell.set_showcase(crate::showcase::Mode::Tour, 0);
+        let yaw0 = shell.state.camera.yaw_deg;
+        let (mut commands, mut heat_on) = (0, false);
+        let mut t = 0;
+        while t < 20_000 {
+            let at = shell.next_wake_ms().expect("the tour keeps waking");
+            t = at.max(t + 1);
+            shell.timer(t, &mut host);
+            // let camera flights finish like frames would
+            shell.state.camera.update(33.0);
+            heat_on |= shell.prefs.is_some_and(|p| p.heatmap.is_some());
+            while let Some(m) = server.try_recv() {
+                commands += usize::from(matches!(m, ClientMsg::Command { .. }));
+            }
+        }
+        assert!(commands >= 2, "the lamp went off and on: {commands}");
+        assert!(heat_on, "the heatmap showed");
+        assert!(
+            (shell.state.camera.yaw_deg - yaw0).abs() > 1.0,
+            "the house turned"
+        );
+        // a tap ends the tour
+        let p = Vec2::new(5.0, 5.0);
+        shell.pointer(
+            PointerEvent::Down {
+                id: 1,
+                pos: p,
+                button: PointerButton::Touch,
+            },
+            t + 1,
+            &mut host,
+        );
+        assert_eq!(shell.showcase_wake_at, None);
     }
 
     /// 1.1.2: with no free 3D view (a full page), the root UI owns every position.

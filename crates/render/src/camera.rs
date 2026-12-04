@@ -302,6 +302,16 @@ impl OrbitCamera {
         self.animate_to(to);
     }
 
+    /// Turns the camera around the target by `dyaw_deg` while nothing else moves it (the
+    /// demo site's idle turn and tour, ADR 0053). Keeps the framing. `false`: busy.
+    pub fn spin(&mut self, dyaw_deg: f32) -> bool {
+        if self.motion != Motion::Idle || !dyaw_deg.is_finite() {
+            return false;
+        }
+        self.apply_orbit(dyaw_deg, 0.0);
+        true
+    }
+
     /// A pointer is down on the scene: stop coasting.
     pub fn grab(&mut self) {
         self.motion = Motion::Dragging;
@@ -597,6 +607,23 @@ mod tests {
 
     /// 1.1.1: the framing fits the house on a portrait phone too (the horizontal field of
     /// view is the narrow one there), and follows the window until the user moves.
+    #[test]
+    fn spin_turns_only_an_idle_camera_and_keeps_the_fit() {
+        let b = Aabb {
+            min: Vec3::new(0.0, 0.0, 0.0),
+            max: Vec3::new(10.0, 8.0, 3.0),
+        };
+        let mut c = OrbitCamera::framing(b);
+        let (yaw, dist, pitch) = (c.yaw_deg, c.distance, c.pitch_deg);
+        assert!(c.spin(10.0));
+        assert!((c.yaw_deg - (yaw + 10.0)).rem_euclid(360.0) < 1e-3);
+        assert_eq!((c.distance, c.pitch_deg), (dist, pitch));
+        c.set_aspect(0.5);
+        assert!(c.distance > dist, "the fit survives a spin");
+        c.grab();
+        assert!(!c.spin(10.0), "a drag owns the camera");
+    }
+
     #[test]
     fn framing_fits_portrait_and_follows_the_aspect() {
         let b = Aabb {

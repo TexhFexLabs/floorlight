@@ -5,17 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#10141a">
-  <title>floorlight — Interactive 3D Smart Home Demo</title>
-  <meta name="description" content="Explore a two-storey 3D smart home in your browser: toggle lights, dim lamps, inspect room climate, media players, server racks and try the house editor. Runs 100% locally in WebAssembly.">
+  <title>floorlight · Your smart home in 3D, live demo</title>
+  <meta name="description" content="floorlight is a 3D floor plan dashboard for Home Assistant. This live demo runs fully in your browser via WebAssembly: turn the flat, switch lamps, open the heatmap and try the house editor. A reload resets it.">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="floorlight — Interactive 3D Smart Home Demo">
-  <meta property="og:description" content="Orbit a 3D smart home, tap lamps, check room climate & server racks, and try the built-in editor. Runs 100% in your browser via WebAssembly — refresh to reset.">
+  <meta property="og:site_name" content="floorlight">
+  <meta property="og:title" content="floorlight · Your smart home in 3D, live demo">
+  <meta property="og:description" content="A 3D floor plan dashboard for Home Assistant. Turn the flat, switch lamps, open the heatmap and try the editor, right in your browser.">
   <meta property="og:url" content="https://texhfexlabs.github.io/floorlight/">
-  <meta property="og:image" content="https://texhfexlabs.github.io/floorlight/preview.png">
+  <meta property="og:image" content="https://texhfexlabs.github.io/floorlight/og-preview.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="A flat in 3D with glowing lamps, room temperatures and media players">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="floorlight — Interactive 3D Smart Home Demo">
-  <meta name="twitter:description" content="Interactive 3D smart home UI for Home Assistant, running 100% in your browser via WebAssembly. Refresh to reset.">
-  <meta name="twitter:image" content="https://texhfexlabs.github.io/floorlight/preview.png">
+  <meta name="twitter:title" content="floorlight · Your smart home in 3D, live demo">
+  <meta name="twitter:description" content="A 3D floor plan dashboard for Home Assistant, running fully in your browser via WebAssembly.">
+  <meta name="twitter:image" content="https://texhfexlabs.github.io/floorlight/og-preview.png">
+  <meta name="twitter:image:alt" content="A flat in 3D with glowing lamps, room temperatures and media players">
   <link rel="icon" href="./icons/icon-192.png">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
   <style>
@@ -87,6 +92,10 @@
       start("floorlight");
       loading.classList.add("done");
       setTimeout(() => loading.remove(), 350);
+      // `?tour` (recordings, ADR 0053): no badge over the picture
+      if (new URLSearchParams(window.location.search).has("tour")) {
+        document.getElementById("demo-pill").classList.add("hidden");
+      }
       // phones: the hint gives way to the app after a few seconds
       if (window.matchMedia("(max-width: 599px)").matches) {
         setTimeout(() => document.getElementById("demo-pill").classList.add("hidden"), 8000);
