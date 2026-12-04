@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Touch: a two-finger twist turned the house against the fingers; it now turns with them.
+- Taps and clicks on the settings and list pages no longer reach the hidden 3D view behind
+  them (they switched lamps); the mouse wheel there no longer zooms the camera.
+
 ## [1.1.1] – 2026-12-04
 
 ### Added

@@ -389,10 +389,12 @@ impl GestureRecognizer {
                         if track.rotating {
                             let turn = angle_delta(ang, track.sent_angle).to_degrees();
                             if turn.abs() > 1e-3 {
-                                // the house turns with the fingers: Orbit(dx) turns the
-                                // camera by -dx · DEG_PER_PX
+                                // the house turns with the fingers: a clockwise twist
+                                // (positive, y down) needs the camera's yaw to grow, and
+                                // Orbit(dx) turns it by -dx · DEG_PER_PX (1.1.2: the sign
+                                // was flipped, the house turned against the fingers)
                                 out.push(Gesture::Orbit(Vec2::new(
-                                    turn / floorlight_render::OrbitCamera::DEG_PER_PX,
+                                    -turn / floorlight_render::OrbitCamera::DEG_PER_PX,
                                     0.0,
                                 )));
                                 track.sent_angle = ang;
@@ -717,6 +719,53 @@ mod tests {
                 .all(|g| !matches!(g, Gesture::Orbit(d) if d.y != 0.0)),
             "a twist only turns: {out:?}"
         );
+    }
+
+    /// 1.1.2 (owner): the house turns the way the fingers twist, on the screen. Measured
+    /// through the real camera: a house corner's screen angle around the target moves with
+    /// the finger angle (y down: a positive angle is clockwise), both ways round.
+    #[test]
+    fn twist_turns_the_house_with_the_fingers() {
+        use crate::app::state::{house_bounds, project};
+        let house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .unwrap();
+        let bounds = house_bounds(&house).unwrap();
+        let vp = Vec2::new(800.0, 600.0);
+        // clockwise on screen (left finger up, right finger down), then the owner's case:
+        // left finger down, right finger up (counter-clockwise)
+        for (a1, b1, sign) in [
+            (v(106.7, 75.0), v(193.3, 125.0), 1.0f32),
+            (v(106.7, 125.0), v(193.3, 75.0), -1.0),
+        ] {
+            let out = run(&[
+                (down(1, 100.0, 100.0, PointerButton::Touch), 0),
+                (down(2, 200.0, 100.0, PointerButton::Touch), 10),
+                (mv(1, a1.x, a1.y), 20),
+                (mv(2, b1.x, b1.y), 30),
+                (up(2, b1.x, b1.y), 40),
+                (up(1, a1.x, a1.y), 50),
+            ]);
+            let mut cam = floorlight_render::OrbitCamera::framing(bounds);
+            let corner = bounds.min;
+            let screen_angle = |cam: &floorlight_render::OrbitCamera| {
+                let vpm = cam.view_proj(vp);
+                let c = project(vpm, cam.target, vp).unwrap();
+                let p = project(vpm, corner, vp).unwrap();
+                (p.y - c.y).atan2(p.x - c.x)
+            };
+            let before = screen_angle(&cam);
+            for g in &out {
+                if let Gesture::Orbit(d) = g {
+                    cam.orbit(d.x, d.y);
+                }
+            }
+            let turned = angle_delta(screen_angle(&cam), before);
+            assert!(
+                turned * sign > 0.2,
+                "fingers turned {sign:+}, the house {turned:+} rad: {out:?}"
+            );
+        }
     }
 
     #[test]
