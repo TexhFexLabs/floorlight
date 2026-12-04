@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.2] – 2026-12-04
+
 ### Fixed
 
 - Touch: a two-finger twist turned the house against the fingers; it now turns with them.

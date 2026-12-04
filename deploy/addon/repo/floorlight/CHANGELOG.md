@@ -3,6 +3,10 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 1.1.2
+- Touch: a two-finger twist now turns the house with the fingers (it turned the other way).
+- Taps on the settings and list pages no longer switch lamps in the hidden 3D view behind them.
+
 ## 1.1.1
 - Phone: compact media bar across the screen; the quick access pill hides while media plays; slimmer header and 3D tool column.
 - Start view fits the whole house on any window shape (portrait phones too) and follows rotation.
