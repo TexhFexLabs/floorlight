@@ -3,6 +3,12 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 1.1.1
+- Phone: compact media bar across the screen; the quick access pill hides while media plays; slimmer header and 3D tool column.
+- Start view fits the whole house on any window shape (portrait phones too) and follows rotation.
+- Touch: tap tolerates finger wobble; pinch, pan and the new two-finger twist start past a threshold; no iOS magnifier or page bounce.
+- Live browser demo with a one-floor demo house: https://texhfexlabs.github.io/floorlight/
+
 ## 1.1.0
 - Outdoor areas (terraces and balconies) with area tool, outdoor floor colour, and separate counts.
 - 3D room lighting: sky/sun hemisphere, room-bound lamp light (incl. smart-plug lamps), and contact shadows at High/Ultra.

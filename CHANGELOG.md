@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] – 2026-12-04
+
+### Added
+
+- Live demo in the browser (https://texhfexlabs.github.io/floorlight/): the web client with the
+  built-in demo house runs fully in the browser, no hub or Home Assistant needed
+  (`cargo xtask web-build --demo`; published to GitHub Pages with every release).
+
 ### Changed
 
 - Demo: the demo house has only the ground floor (with the terrace); clearer to look at.
