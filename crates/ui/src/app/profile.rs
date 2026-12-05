@@ -16,7 +16,7 @@ use super::settings::{DeviceSettings, OskMode, format_night, media_ref, parse_ni
 
 /// The profile fields this version keeps in [`DeviceSettings`]. Others (fields of later
 /// to-dos and newer versions) are left untouched when this device writes its layer.
-pub const MANAGED: [FieldKey; 26] = [
+pub const MANAGED: [FieldKey; 30] = [
     FieldKey::ThemeMode,
     FieldKey::ThemeDark,
     FieldKey::ThemeLight,
@@ -43,6 +43,10 @@ pub const MANAGED: [FieldKey; 26] = [
     FieldKey::HiddenFloors,
     FieldKey::HiddenRooms,
     FieldKey::AlertShow,
+    FieldKey::AnnounceMode,
+    FieldKey::AnnounceSpeaker,
+    FieldKey::AnnounceMin,
+    FieldKey::AnnounceQuiet,
 ];
 
 /// Sets the field `key` of `s` from its text. `false` (and `s` unchanged) when the text
@@ -143,11 +147,14 @@ pub fn apply_value(s: &mut DeviceSettings, key: FieldKey, v: &str) -> bool {
             None => return false,
         },
         FieldKey::HiddenRooms => s.hidden_rooms = crate::hidden::parse_ids(v),
+        FieldKey::AnnounceMode
+        | FieldKey::AnnounceSpeaker
+        | FieldKey::AnnounceMin
+        | FieldKey::AnnounceQuiet => return s.announce.set(key, v),
         FieldKey::UiScale => match super::settings::UiScale::parse(v) {
             Some(u) => s.ui_scale = u,
             None => return false,
         },
-        _ => return false,
     }
     true
 }
@@ -190,7 +197,10 @@ pub fn value_of(s: &DeviceSettings, key: FieldKey) -> Option<String> {
         FieldKey::HiddenFloors => crate::hidden::ids_text(&s.hidden_floors),
         FieldKey::AlertShow => s.alert_show.as_str().into(),
         FieldKey::HiddenRooms => crate::hidden::ids_text(&s.hidden_rooms),
-        _ => return None,
+        FieldKey::AnnounceMode
+        | FieldKey::AnnounceSpeaker
+        | FieldKey::AnnounceMin
+        | FieldKey::AnnounceQuiet => return s.announce.text(key),
     })
 }
 
@@ -503,7 +513,7 @@ mod tests {
         assert_eq!(
             own.values.get(&FieldKey::AnnounceMode).map(AsRef::as_ref),
             Some("announce"),
-            "fields this version does not manage stay"
+            "an own value that differs stays"
         );
         // a device that wants the built-in value while the admin set another keeps it
         s.prefs.motion = crate::ds::MotionMode::Subtle;

@@ -346,6 +346,23 @@ impl Core {
         self.cache.get(self.cache.key_of(id)?)
     }
 
+    /// Every known entity in key order (P10.6.5: the core host finds the `tts.*` engine).
+    pub fn entities(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            &floorlight_protocol::EntityRef,
+            &floorlight_protocol::EntityState,
+        ),
+    > {
+        self.cache.iter().map(|(_, id, s)| (id, s))
+    }
+
+    /// The last HA registry list, if one was fetched (P10.6.5: speakers by HA area).
+    pub fn registry(&self) -> Option<&[EntityInfo]> {
+        self.registry.as_deref()
+    }
+
     /// Handles one client message. Replies go to `out`; a request to forward upstream is
     /// returned.
     pub fn on_client(&mut self, msg: ClientMsg, out: &mut Vec<ServerMsg>) -> Option<Upstream> {

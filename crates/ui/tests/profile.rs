@@ -153,7 +153,7 @@ fn offline_edit_is_sent_on_reconnect() {
     settle(&mut shell, &mut host);
     let mut edit = host.device.clone();
     edit.language = Some("de".into());
-    shell.ui.settings_action = Some(SettingsAction::SaveDevice(edit));
+    shell.ui.settings_action = Some(SettingsAction::SaveDevice(Box::new(edit)));
     settle(&mut shell, &mut host);
     assert!(
         set_profiles(&drain(&server)).is_empty(),
@@ -192,7 +192,7 @@ fn online_edit_sends_the_own_layer_and_keeps_unmanaged_fields() {
     drain(&server);
     let mut edit = host.device.clone();
     edit.osk = floorlight_ui::app::settings::OskMode::Never;
-    shell.ui.settings_action = Some(SettingsAction::SaveDevice(edit));
+    shell.ui.settings_action = Some(SettingsAction::SaveDevice(Box::new(edit)));
     settle(&mut shell, &mut host);
     let sent = set_profiles(&drain(&server));
     assert_eq!(sent.len(), 1);

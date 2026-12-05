@@ -84,6 +84,12 @@ pub enum Routed {
     /// 0054); the host writes them to `hub.toml` (`[device_defaults]`). Every session
     /// already has its new profile.
     Defaults(Values),
+    /// To the core host: a test announcement on the speaker of the device that sent it
+    /// (P10.6.5); `view` is that device's profile for the served house.
+    TestAnnounce {
+        session: SessionId,
+        view: Box<ProfileView>,
+    },
 }
 
 /// Hub-level requests from admin sessions.
@@ -384,6 +390,22 @@ impl Fanout {
             self.house_stem = stem.into();
             self.push_profiles(None, core);
         }
+    }
+
+    /// Every stored device's profile for the served house: the core host announces alerts
+    /// for them, online or not (P10.6.5).
+    pub fn device_views(&self) -> Vec<ProfileView> {
+        let Some(store) = self.profiles.as_ref() else {
+            return Vec::new();
+        };
+        store
+            .entries()
+            .map(|(k, _)| {
+                let mut v = store.view(k);
+                v.house.clone_from(&self.house_stem);
+                v
+            })
+            .collect()
     }
 
     /// The profile `key` sees (`None`: an HA panel session without an id), for the
@@ -874,9 +896,7 @@ impl Fanout {
             | ClientMsg::SetProfile { .. }
             | ClientMsg::SetDefaults(_)
             | ClientMsg::SetLocks { .. } => {}
-            ClientMsg::ListProfiles | ClientMsg::DeviceAction { .. } => {}
-            // announcements come with P10.6.5
-            ClientMsg::TestAnnounce => return refuse(self, &msg),
+            ClientMsg::ListProfiles | ClientMsg::DeviceAction { .. } | ClientMsg::TestAnnounce => {}
             _ => return ControlFlow::Continue(msg),
         }
         if self.profiles.is_none() {
@@ -986,6 +1006,15 @@ impl Fanout {
                     self.reply_profile(sid, Some(target), core);
                 }
                 ControlFlow::Break(None)
+            }
+            ClientMsg::TestAnnounce => {
+                let Some(view) = self.view_of(own_key) else {
+                    return ControlFlow::Break(None);
+                };
+                ControlFlow::Break(Some(Routed::TestAnnounce {
+                    session: sid,
+                    view: Box::new(view),
+                }))
             }
             ClientMsg::ListProfiles => {
                 ControlFlow::Break(Some(Routed::Admin(sid, AdminRequest::ListProfiles)))

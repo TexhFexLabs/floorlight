@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Alert announcements through Home Assistant (Settings → Device → Announcements): a new
+  alert is spoken once per speaker with `media_player.play_media` and an HA TTS source
+  (`announce: true`, no chime), in the device's language, from a minimum severity and
+  outside quiet hours (default: the kiosk night). Speaker "Automatic" takes the player in
+  the device's location room, else one in the HA area with the room's name. Devices count
+  while offline. "Play test" speaks a test text on this device's speaker.
 - Settings → Device: Notifications All / Warnings / None per device. The bell's badge and
   list, the title line and the warning tint of callouts follow it.
 - Settings → Device: hidden floors and rooms per house. A hidden floor leaves the floor

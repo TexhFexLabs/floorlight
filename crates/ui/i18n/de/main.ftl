@@ -178,6 +178,17 @@ alert-unavailable = { $n ->
 alert-battery = { $name }: Batterie { $v } %
 alert-threshold = { $server }: { $name } { $value }
 alert-service-down = { $server }: { $name } ausgefallen
+announce-open = { $n ->
+    [one] Achtung: { $name } offen seit 1 Minute
+   *[other] Achtung: { $name } offen seit { $n } Minuten
+}
+announce-unavailable = { $n ->
+    [one] Achtung: { $name } nicht erreichbar seit 1 Minute
+   *[other] Achtung: { $name } nicht erreichbar seit { $n } Minuten
+}
+announce-battery = Achtung: { $name } Batterie bei { $value } Prozent
+announce-threshold = Achtung: { $name } steht bei { $value }
+announce-test = Dies ist eine Testansage von floorlight
 alert-sev-notice = Hinweis
 alert-sev-warning = Warnung
 alert-sev-critical = Kritisch
@@ -685,6 +696,23 @@ settings-hidden-floors = Ausgeblendete Etagen
 settings-hidden-rooms = Ausgeblendete Räume
 settings-hidden-none = Keine
 settings-hidden-hint = Auf diesem Bildschirm nicht sichtbar: nicht gezeichnet, nicht in Listen, Suche, Schnellzugriff oder Meldungen. Nur ein Anzeigefilter, kein Zugriffsschutz.
+settings-section-announce = Ansagen
+settings-announce = Hinweise ansagen
+settings-announce-hint = Home Assistant spricht neue Hinweise auf einem Lautsprecher, auch wenn dieses Gerät aus ist.
+settings-announce-speaker = Lautsprecher
+settings-announce-speaker-hint = Automatisch: der Player im Raum dieses Geräts, sonst einer im Home-Assistant-Bereich mit dem Raumnamen.
+settings-announce-speaker-auto = Automatisch (Raum)
+settings-announce-min = Ansagen ab
+settings-announce-min-hint = Der leichteste Hinweis, der gesprochen wird.
+settings-announce-min-warning = Warnungen
+settings-announce-min-critical = Nur kritische
+settings-announce-quiet = Ruhezeit
+settings-announce-quiet-hint = In diesem Zeitraum keine Ansagen.
+settings-announce-quiet-night = Kiosk-Nacht
+settings-announce-quiet-own = Eigener Zeitraum
+settings-announce-test = Testansage
+settings-announce-test-hint = Spielt einen kurzen Text auf dem Lautsprecher dieses Geräts.
+settings-announce-test-button = Test abspielen
 settings-alert-show = Meldungen
 settings-alert-show-all = Alle
 settings-alert-show-warning = Warnungen

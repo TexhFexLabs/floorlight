@@ -73,7 +73,7 @@ impl Tab {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SettingsAction {
     /// Validate and store these device settings, then apply them.
-    SaveDevice(DeviceSettings),
+    SaveDevice(Box<DeviceSettings>),
     /// Send these admin defaults for every device (P10.5.3).
     SaveDefaults(floorlight_protocol::Profile),
     /// Write another device's profile (P10.5.4): its own layer if a value changed, its
@@ -94,6 +94,8 @@ pub enum SettingsAction {
     Devices(DevicesAction),
     /// Pick a theme file and send it to the core host.
     ImportTheme,
+    /// Play a test announcement on this device's speaker (P10.6.5).
+    TestAnnounce,
     /// Restart with the stored startup role and hub.
     Restart,
     /// Open the dashboards and thresholds editor.
@@ -219,6 +221,10 @@ pub struct SettingsPanel {
     /// The default view's menu is open (P8.6.3).
     view_menu: bool,
     room_menu: bool,
+    /// The announcement speaker menu is open (P10.6.5).
+    speaker_menu: bool,
+    /// "Test announcement" was clicked: send it with the next action.
+    test_announce: bool,
     /// The media pill's pin menu is open (P8.11.1).
     media_pin_open: bool,
     /// "Restart now" was pressed.
@@ -666,7 +672,7 @@ impl SettingsPanel {
                     )),
                     _ => None,
                 };
-                Some(SettingsAction::SaveDevice(candidate))
+                Some(SettingsAction::SaveDevice(Box::new(candidate)))
             }
             Err(e) => {
                 self.error = Some(e);
@@ -1054,6 +1060,9 @@ impl SettingsPanel {
                 if std::mem::take(&mut self.reset_save) {
                     action = self.save_candidate();
                 }
+                if std::mem::take(&mut self.test_announce) && action.is_none() {
+                    action = Some(SettingsAction::TestAnnounce);
+                }
             }
             Tab::HomeAssistant => {
                 self.ha_status(ui, i18n, v);
@@ -1222,6 +1231,8 @@ impl SettingsPanel {
             view: self.view_menu,
             media_pin: self.media_pin_open,
             room: self.room_menu,
+            speaker: self.speaker_menu,
+            test_announce: false,
         };
         form_sections(
             ui,
@@ -1235,6 +1246,8 @@ impl SettingsPanel {
         );
         self.view_menu = menus.view;
         self.room_menu = menus.room;
+        self.speaker_menu = menus.speaker;
+        self.test_announce |= menus.test_announce;
         self.media_pin_open = menus.media_pin;
         let picked = fx.picked;
         track_inherit(
@@ -1729,7 +1742,9 @@ impl SettingsPanel {
                 .clicked()
             {
                 match night.and_then(|_| candidate.validate()) {
-                    Ok(()) => action = Some(SettingsAction::SaveDevice(candidate.clone())),
+                    Ok(()) => {
+                        action = Some(SettingsAction::SaveDevice(Box::new(candidate.clone())))
+                    }
                     Err(e) => self.error = Some(e),
                 }
             }
@@ -2193,6 +2208,9 @@ struct FormMenus {
     view: bool,
     media_pin: bool,
     room: bool,
+    speaker: bool,
+    /// "Test announcement" was clicked this frame (P10.6.5).
+    test_announce: bool,
 }
 
 /// Which profile a form edits (P10.5.2–P10.5.4).
@@ -2560,6 +2578,13 @@ fn form_sections(
     });
     ui.add_space(t.space[4]);
 
+    // --- Announcements (P10.6.5): the core host speaks new alerts; only with a hub's
+    // profile (a device without one has no core host that reads them)
+    if kind != FormKind::This || !fx.defaults.is_empty() {
+        announce_section(ui, i18n, v, d, fx, menus, kind);
+        ui.add_space(t.space[4]);
+    }
+
     if kind == FormKind::This {
         // --- Start
         Section::new(&i18n.t("settings-startup")).show(ui, |ui| {
@@ -2695,6 +2720,146 @@ fn form_sections(
                     .show(ui);
             },
         );
+    });
+}
+
+/// The announcement fields (P10.6.5): on or off, the speaker, the least severe alert,
+/// quiet hours (the kiosk night or an own window) and, on this device, a test.
+fn announce_section(
+    ui: &mut egui::Ui,
+    i18n: &I18n,
+    v: &SettingsView<'_>,
+    d: &mut DeviceSettings,
+    fx: &mut Fields<'_>,
+    menus: &mut FormMenus,
+    kind: FormKind,
+) {
+    use crate::app::settings::AnnounceMin;
+    use crate::ds::surfaces::Section;
+    use crate::ds::widgets::{Button, ButtonKind, Segmented, Stepper, Switch};
+    Section::new(&i18n.t("settings-section-announce")).show(ui, |ui| {
+        fx.row(
+            ui,
+            FieldKey::AnnounceMode,
+            &i18n.t("settings-announce"),
+            Some(&i18n.t("settings-announce-hint")),
+            |ui| {
+                Switch::new(&mut d.announce.on).show(ui);
+            },
+        );
+        Section::separator(ui);
+        let auto = i18n.t("settings-announce-speaker-auto").into_owned();
+        let mut names: Vec<String> = std::iter::once(auto)
+            .chain(v.players.iter().map(|(_, n)| n.clone()))
+            .collect();
+        let at = match &d.announce.speaker {
+            None => 0,
+            Some(id) => match v.players.iter().position(|(e, _)| e.id.as_str() == id) {
+                Some(i) => i + 1,
+                None => {
+                    // a player HA does not list (yet): keep it selectable
+                    names.push(id.clone());
+                    names.len() - 1
+                }
+            },
+        };
+        fx.row(
+            ui,
+            FieldKey::AnnounceSpeaker,
+            &i18n.t("settings-announce-speaker"),
+            Some(&i18n.t("settings-announce-speaker-hint")),
+            |ui| {
+                if let Some(i) = select_menu(
+                    ui,
+                    "set-announce-speaker",
+                    &names[at],
+                    &names,
+                    &mut menus.speaker,
+                ) {
+                    d.announce.speaker = match i {
+                        0 => None,
+                        i if i <= v.players.len() => {
+                            Some(v.players[i - 1].0.id.as_str().to_owned())
+                        }
+                        _ => d.announce.speaker.clone(),
+                    };
+                }
+            },
+        );
+        Section::separator(ui);
+        fx.row(
+            ui,
+            FieldKey::AnnounceMin,
+            &i18n.t("settings-announce-min"),
+            Some(&i18n.t("settings-announce-min-hint")),
+            |ui| {
+                let labels = [
+                    i18n.t("settings-alert-show-all"),
+                    i18n.t("settings-announce-min-warning"),
+                    i18n.t("settings-announce-min-critical"),
+                ];
+                let opts = [
+                    (AnnounceMin::All, labels[0].as_ref()),
+                    (AnnounceMin::Warning, labels[1].as_ref()),
+                    (AnnounceMin::Critical, labels[2].as_ref()),
+                ];
+                Segmented::new("set-announce-min", &mut d.announce.min, &opts).show(ui);
+            },
+        );
+        Section::separator(ui);
+        fx.row(
+            ui,
+            FieldKey::AnnounceQuiet,
+            &i18n.t("settings-announce-quiet"),
+            Some(&i18n.t("settings-announce-quiet-hint")),
+            |ui| {
+                let mut own = d.announce.quiet.is_some();
+                let labels = [
+                    i18n.t("settings-announce-quiet-night"),
+                    i18n.t("settings-announce-quiet-own"),
+                ];
+                let opts = [(false, labels[0].as_ref()), (true, labels[1].as_ref())];
+                if Segmented::new("set-announce-quiet", &mut own, &opts)
+                    .show(ui)
+                    .changed()
+                {
+                    d.announce.quiet = own.then_some((22 * 60, 7 * 60));
+                }
+                if let Some((a, b)) = d.announce.quiet.as_mut() {
+                    let hm = |x: f32| {
+                        let m = x.round() as u16;
+                        format!("{:02}:{:02}", m / 60, m % 60)
+                    };
+                    for m in [a, b] {
+                        let mut x = f32::from(*m);
+                        if Stepper::new(&mut x, 30.0, 0.0..=1410.0, &hm)
+                            .show(ui)
+                            .changed()
+                        {
+                            *m = x.round() as u16;
+                        }
+                    }
+                }
+            },
+        );
+        if kind == FormKind::This {
+            Section::separator(ui);
+            crate::ds::layout::row(
+                ui,
+                &i18n.t("settings-announce-test"),
+                Some(&i18n.t("settings-announce-test-hint")),
+                |ui| {
+                    if Button::new(&i18n.t("settings-announce-test-button"))
+                        .kind(ButtonKind::Secondary)
+                        .icon(crate::ds::icon::Icon::Volume2)
+                        .show(ui)
+                        .clicked()
+                    {
+                        menus.test_announce = true;
+                    }
+                },
+            );
+        }
     });
 }
 
@@ -2978,6 +3143,31 @@ fn shown_value(
             let n = format_night(s.kiosk.night);
             if n.is_empty() { "–".into() } else { n }
         }
+        FieldKey::AnnounceMode => t(if s.announce.on {
+            "panel-state-on"
+        } else {
+            "panel-state-off"
+        }),
+        FieldKey::AnnounceSpeaker => s
+            .announce
+            .speaker
+            .as_ref()
+            .map(|id| {
+                v.players
+                    .iter()
+                    .find(|(e, _)| e.id.as_str() == id)
+                    .map_or_else(|| id.clone(), |(_, n)| n.clone())
+            })
+            .unwrap_or_else(|| t("settings-announce-speaker-auto")),
+        FieldKey::AnnounceMin => t(match s.announce.min {
+            crate::app::settings::AnnounceMin::All => "settings-alert-show-all",
+            crate::app::settings::AnnounceMin::Warning => "settings-announce-min-warning",
+            crate::app::settings::AnnounceMin::Critical => "settings-announce-min-critical",
+        }),
+        FieldKey::AnnounceQuiet => match s.announce.quiet {
+            None => t("settings-announce-quiet-night"),
+            q => format_night(q),
+        },
         _ => return None,
     })
 }

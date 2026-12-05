@@ -606,3 +606,27 @@ fn house_switch_pushes_profiles_with_the_new_stem() {
     assert_eq!(got.len(), 1);
     assert_eq!(&*got[0].2.house, "cabin");
 }
+
+/// P10.6.5: a test announcement goes to the core host with the sender's own profile, and
+/// every stored device is listed for the alert announcements, online or not.
+#[test]
+fn test_announce_targets_own_speaker() {
+    let mut core = Core::new();
+    let mut f = fanout("announce");
+    let (s, _q) = paired(&mut f, &mut core, Role::Viewer, 7);
+    let speaker = own(&[(FieldKey::AnnounceSpeaker, "media_player.hall")]);
+    assert!(f.on_client(&mut core, s, set(None, speaker, 0)).is_none());
+    let routed = f.on_client(&mut core, s, ClientMsg::TestAnnounce);
+    let Some(Routed::TestAnnounce { session, view }) = routed else {
+        panic!("the core host plays it: {routed:?}");
+    };
+    assert_eq!(session, s);
+    assert_eq!(
+        view.current(FieldKey::AnnounceSpeaker).0,
+        Some("media_player.hall")
+    );
+    f.close(s);
+    let views = f.device_views();
+    assert_eq!(views.len(), 1, "offline devices still count");
+    assert_eq!(&*views[0].house, "home");
+}

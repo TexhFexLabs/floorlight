@@ -559,6 +559,11 @@ impl DeviceConfig {
             s.alert_show = text(d, "alert_show")
                 .and_then(|v| floorlight_ui::alerts_ui::AlertShow::parse(&v))
                 .unwrap_or_default();
+            for (_, name) in floorlight_ui::app::settings::Announce::KEYS {
+                if let Some(v) = text(d, name) {
+                    s.announce.load(name, &v);
+                }
+            }
             s.hidden_rooms = text(d, "hidden_rooms")
                 .map(|v| floorlight_ui::hidden::parse_ids(&v))
                 .unwrap_or_default();
@@ -682,6 +687,14 @@ impl DeviceConfig {
             let text = floorlight_ui::hidden::ids_text(ids);
             put(d, k, (!text.is_empty()).then_some(text.as_str()));
         }
+        let announce = s.announce.stored();
+        for (_, name) in floorlight_ui::app::settings::Announce::KEYS {
+            let v = announce
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| v.as_str());
+            put(d, name, v);
+        }
         if s.ui_scale == floorlight_ui::app::settings::UiScale::default() {
             d.remove("ui_scale");
         } else {
@@ -799,6 +812,9 @@ mod tests {
         s.kiosk.dim_level = 0.3;
         s.kiosk.night = Some((1320, 360));
         s.prefs.room_label_dist_m = 20.0;
+        s.announce.on = true;
+        s.announce.speaker = Some("media_player.hall".into());
+        s.announce.quiet = Some((1380, 360));
         s.theme = floorlight_ui::app::theme::ThemeChoice {
             mode: Some(floorlight_protocol::theme::ThemeMode::Dark),
             dark: Some("Neon".into()),
@@ -812,6 +828,7 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("keep = 1"), "{text}");
         assert!(text.contains("night = \"22:00-06:00\""), "{text}");
+        assert!(text.contains("announce_mode = \"announce\""), "{text}");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

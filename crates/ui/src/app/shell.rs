@@ -2074,7 +2074,7 @@ impl Shell {
                             let edits = self.ui.settings.take_profile_edit();
                             self.send_profile_edit(&s, edits);
                             self.apply_device_settings(&s);
-                            self.ui.settings.saved(s);
+                            self.ui.settings.saved(*s);
                         }
                         Err(e) => {
                             tracing::warn!(error = %e, "cannot store the device settings");
@@ -2128,6 +2128,7 @@ impl Shell {
             Some(SettingsAction::ImportTheme) => {
                 host.pick_file(crate::app::host::FilePurpose::Theme)
             }
+            Some(SettingsAction::TestAnnounce) => self.send(ClientMsg::TestAnnounce),
             Some(SettingsAction::Restart) => host.restart(),
             Some(SettingsAction::ExportBundle { with_secrets }) => {
                 self.send(ClientMsg::ExportBundle { with_secrets });

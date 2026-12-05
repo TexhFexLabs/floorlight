@@ -178,6 +178,17 @@ alert-unavailable = { $n ->
 alert-battery = { $name }: battery { $v } %
 alert-threshold = { $server }: { $name } { $value }
 alert-service-down = { $server }: { $name } down
+announce-open = { $n ->
+    [one] Attention: { $name } open for 1 minute
+   *[other] Attention: { $name } open for { $n } minutes
+}
+announce-unavailable = { $n ->
+    [one] Attention: { $name } unavailable for 1 minute
+   *[other] Attention: { $name } unavailable for { $n } minutes
+}
+announce-battery = Attention: { $name } battery at { $value } percent
+announce-threshold = Attention: { $name } is at { $value }
+announce-test = This is a floorlight test announcement
 alert-sev-notice = Notice
 alert-sev-warning = Warning
 alert-sev-critical = Critical
@@ -685,6 +696,23 @@ settings-hidden-floors = Hidden floors
 settings-hidden-rooms = Hidden rooms
 settings-hidden-none = None
 settings-hidden-hint = Not shown on this screen: not drawn, not in lists, search, quick access or notifications. Only a display filter, not a permission.
+settings-section-announce = Announcements
+settings-announce = Announce alerts
+settings-announce-hint = Home Assistant speaks new alerts on a speaker, also while this device is off.
+settings-announce-speaker = Speaker
+settings-announce-speaker-hint = Automatic: the player in this device's room, else one in the Home Assistant area with the room's name.
+settings-announce-speaker-auto = Automatic (room)
+settings-announce-min = Announce from
+settings-announce-min-hint = The least severe alert that is spoken.
+settings-announce-min-warning = Warnings
+settings-announce-min-critical = Critical only
+settings-announce-quiet = Quiet hours
+settings-announce-quiet-hint = No announcements in this window.
+settings-announce-quiet-night = Kiosk night
+settings-announce-quiet-own = Own window
+settings-announce-test = Test announcement
+settings-announce-test-hint = Plays a short text on this device's speaker.
+settings-announce-test-button = Play test
 settings-alert-show = Notifications
 settings-alert-show-all = All
 settings-alert-show-warning = Warnings

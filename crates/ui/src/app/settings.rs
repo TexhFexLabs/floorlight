@@ -3,6 +3,7 @@
 //! the default view and the on-screen keyboard. Native: `config.toml`; web: storage.
 
 use super::host::DevicePrefs;
+use floorlight_protocol::FieldKey;
 
 /// How this process runs (SPEC §3). `Web` is the browser client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -259,6 +260,111 @@ pub fn media_ref(id: &str) -> floorlight_protocol::EntityRef {
     floorlight_protocol::EntityRef::new(floorlight_protocol::SourceId(0), id.trim())
 }
 
+/// The least severe alert a device announces (P10.6.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum AnnounceMin {
+    #[default]
+    All,
+    Warning,
+    Critical,
+}
+
+impl AnnounceMin {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Warning => "warning",
+            Self::Critical => "critical",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "all" => Some(Self::All),
+            "warning" => Some(Self::Warning),
+            "critical" => Some(Self::Critical),
+            _ => None,
+        }
+    }
+}
+
+/// Alert announcements through HA (P10.6.5): the core host reads them from the profile;
+/// the device only edits them.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Announce {
+    pub on: bool,
+    /// A `media_player` id; `None`: automatic (the location room's player).
+    pub speaker: Option<String>,
+    pub min: AnnounceMin,
+    /// Quiet hours as minutes after midnight; `None`: the kiosk night window.
+    pub quiet: Option<(u16, u16)>,
+}
+
+impl Announce {
+    /// The four profile fields with their stored names.
+    pub const KEYS: [(FieldKey, &'static str); 4] = [
+        (FieldKey::AnnounceMode, "announce_mode"),
+        (FieldKey::AnnounceSpeaker, "announce_speaker"),
+        (FieldKey::AnnounceMin, "announce_min"),
+        (FieldKey::AnnounceQuiet, "announce_quiet"),
+    ];
+
+    /// The text of one field (`""` for an unset optional value); `None` for other keys.
+    pub fn text(&self, key: FieldKey) -> Option<String> {
+        Some(match key {
+            FieldKey::AnnounceMode => if self.on { "announce" } else { "off" }.into(),
+            FieldKey::AnnounceSpeaker => self.speaker.clone().unwrap_or_default(),
+            FieldKey::AnnounceMin => self.min.as_str().into(),
+            FieldKey::AnnounceQuiet => format_night(self.quiet),
+            _ => return None,
+        })
+    }
+
+    /// Sets one field from its text; `false` when it does not parse.
+    pub fn set(&mut self, key: FieldKey, v: &str) -> bool {
+        let v = v.trim();
+        match key {
+            FieldKey::AnnounceMode => match v {
+                "announce" => self.on = true,
+                "off" => self.on = false,
+                _ => return false,
+            },
+            FieldKey::AnnounceSpeaker => {
+                self.speaker = (!v.is_empty() && v != "auto").then(|| v.to_owned());
+            }
+            FieldKey::AnnounceMin => match AnnounceMin::parse(v) {
+                Some(m) => self.min = m,
+                None => return false,
+            },
+            FieldKey::AnnounceQuiet => match parse_night(v) {
+                Ok(q) => self.quiet = q,
+                Err(_) => return false,
+            },
+            _ => return false,
+        }
+        true
+    }
+
+    /// The fields that differ from the built-in values, as `(stored name, text)`.
+    pub fn stored(&self) -> Vec<(&'static str, String)> {
+        let builtin = Self::default();
+        Self::KEYS
+            .iter()
+            .filter_map(|&(k, name)| {
+                let t = self.text(k)?;
+                (Some(&t) != builtin.text(k).as_ref()).then_some((name, t))
+            })
+            .collect()
+    }
+
+    /// Reads one stored field by name; unknown names and bad values change nothing.
+    pub fn load(&mut self, name: &str, v: &str) {
+        if let Some(&(k, _)) = Self::KEYS.iter().find(|(_, n)| *n == name) {
+            self.set(k, v);
+        }
+    }
+}
+
 /// Everything this device stores about itself.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct DeviceSettings {
@@ -278,6 +384,8 @@ pub struct DeviceSettings {
     pub hidden_rooms: Vec<String>,
     /// Which alerts this device shows (P10.6.4).
     pub alert_show: crate::alerts_ui::AlertShow,
+    /// Alert announcements on a speaker (P10.6.5).
+    pub announce: Announce,
     /// The role to start with (native; CLI flags win). `None`: standalone.
     pub startup_role: Option<ProcessRole>,
     /// The hub to connect to as a client (native).
@@ -398,6 +506,7 @@ impl DeviceSettings {
                 "alert_show" => {
                     s.alert_show = crate::alerts_ui::AlertShow::parse(v).unwrap_or_default();
                 }
+                k if k.starts_with("announce_") => s.announce.load(k, v),
                 "media_bar" => s.media.show = v != "false",
                 "quick" => s.quick = crate::quick_bar::QuickChoice::parse(v),
                 "profile_synced" => s.profile_synced = v == "true",
@@ -446,6 +555,10 @@ impl DeviceSettings {
                         .filter(|c| !matches!(c, ';' | '=')),
                 );
             }
+        }
+        for (k, v) in self.announce.stored() {
+            out.push_str(&format!(";{k}="));
+            out.extend(v.chars().filter(|c| !matches!(c, ';' | '=')));
         }
         if self.alert_show != crate::alerts_ui::AlertShow::default() {
             out.push_str(";alert_show=");
@@ -576,7 +689,14 @@ mod tests {
         s.hidden_floors = vec!["og".into()];
         s.alert_show = crate::alerts_ui::AlertShow::WarningUp;
         s.hidden_rooms = vec!["r1".into(), "r2".into()];
+        s.announce = Announce {
+            on: true,
+            speaker: Some("media_player.hall".into()),
+            min: AnnounceMin::Warning,
+            quiet: Some((1320, 420)),
+        };
         let back = DeviceSettings::parse_pairs(&s.to_pairs());
+        assert_eq!(back.announce, s.announce);
         assert_eq!(back.hidden_floors, s.hidden_floors);
         assert_eq!(back.alert_show, s.alert_show);
         assert_eq!(back.hidden_rooms, s.hidden_rooms);

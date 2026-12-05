@@ -32,6 +32,11 @@ use tokio::sync::{Notify, mpsc};
 /// The interval of the HA client's clock tick (pings, missed-pong detection).
 const TICK: Duration = Duration::from_secs(1);
 
+/// The id range of the announcement commands (P10.6.5): the hub numbers client commands
+/// from 1 up, so the top of the range never meets them.
+const ANNOUNCE_ID_TOP: u32 = u32::MAX - 1;
+const ANNOUNCE_ID_BOTTOM: u32 = u32::MAX - 1_000_000;
+
 /// The bound on one frame sent to Home Assistant; past it the socket counts as dead, so a
 /// stalled HA never holds up the hub's events for longer (review M1).
 const HA_SEND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -364,6 +369,15 @@ struct Io {
     alerts_dirty: bool,
     /// Unix ms of the last timed alert evaluation.
     last_alert_ms: u64,
+    /// Which alerts were announced (P10.6.5).
+    announcer: floorlight_core::announce::Announcer,
+    /// The core's registry fetch for speakers by HA area was asked for.
+    registry_asked: bool,
+    /// HA's first full snapshot arrived: only then the alerts are real (before it, the
+    /// alerts present at start would count as new).
+    ha_ready: bool,
+    /// Ids of the announcement commands; counted down from the top, far from the hub's.
+    next_announce_id: u32,
 }
 
 impl Io {
@@ -421,6 +435,10 @@ impl Io {
             alerts_stale: true,
             alerts_dirty: false,
             last_alert_ms: 0,
+            announcer: floorlight_core::announce::Announcer::new(),
+            registry_asked: false,
+            ha_ready: false,
+            next_announce_id: ANNOUNCE_ID_TOP,
             url: cfg.ha_url,
             tls,
             wake,
@@ -1123,6 +1141,125 @@ impl Io {
         } else if std::mem::take(&mut self.alerts_dirty) {
             self.core.evaluate_alerts(now, &mut self.msgs);
         }
+        self.announce(now);
+    }
+
+    /// Announces new alerts on the speakers of the devices that want them (P10.6.5).
+    /// Every stored device counts, online or not: the alert concerns the house.
+    fn announce(&mut self, unix_ms: u64) {
+        if !self.ha_ready || self.demo.is_some() || !self.announcer.has_new(self.core.alerts()) {
+            return;
+        }
+        let views = self.fanout.device_views();
+        if self.core.registry().is_none()
+            && !self.registry_asked
+            && views.iter().any(crate::announce_host::wants_auto)
+        {
+            // speakers by HA area need the registry; the first list only primes, so it is
+            // there before the first announcement
+            self.registry_asked = true;
+            let now_ms = self.now_ms();
+            self.ha.handle(
+                Input::ListRegistry {
+                    req: floorlight_core::core::INTERNAL_LIST_REQ,
+                    now_ms,
+                },
+                &mut self.out,
+            );
+        }
+        let house = self.house.as_ref().map(HouseHost::house);
+        let lang = crate::announce_host::hub_language();
+        let listeners: Vec<_> = views
+            .iter()
+            .filter_map(|v| crate::announce_host::listener(v, house, self.core.registry(), lang))
+            .collect();
+        let configured = self
+            .settings
+            .as_ref()
+            .and_then(|f| f.hub.tts_engine.as_deref());
+        let engine = crate::announce_host::engine(configured, self.core.entities().map(|(e, _)| e))
+            .map(str::to_owned);
+        if engine.is_none() && !listeners.is_empty() {
+            tracing::info!("no TTS engine in Home Assistant; alerts are not announced");
+        }
+        let minute =
+            (crate::local_time::day_ms(unix_ms, crate::local_time::offset_s()) / 60_000) as u16;
+        let (de, en) = (
+            floorlight_ui::I18n::new("de"),
+            floorlight_ui::I18n::new("en"),
+        );
+        let core = &self.core;
+        let cmds = self.announcer.on_alerts(
+            core.alerts(),
+            &listeners,
+            minute,
+            engine.as_deref(),
+            &mut |a, l| {
+                let i18n = if l == "de" { &de } else { &en };
+                crate::announce_host::speech(a, core.entity(&a.entity), i18n, unix_ms)
+            },
+        );
+        for cmd in cmds {
+            tracing::info!(target = %cmd.target().id.as_str(), "announcing an alert");
+            self.send_announcement(cmd);
+        }
+    }
+
+    /// Sends one announcement command to HA (the demo has no speakers).
+    fn send_announcement(&mut self, cmd: floorlight_protocol::Command) {
+        if self.demo.is_some() {
+            return;
+        }
+        let id = floorlight_protocol::CommandId(self.next_announce_id);
+        self.next_announce_id = self
+            .next_announce_id
+            .checked_sub(1)
+            .filter(|&n| n > ANNOUNCE_ID_BOTTOM)
+            .unwrap_or(ANNOUNCE_ID_TOP);
+        let now_ms = self.now_ms();
+        self.ha.handle(
+            Input::Command {
+                id,
+                cmd: &cmd,
+                now_ms,
+            },
+            &mut self.out,
+        );
+    }
+
+    /// A test announcement on the speaker of the device that asked (P10.6.5); its mode
+    /// does not matter, so the speaker can be tried before turning announcements on.
+    fn test_announce(&mut self, session: SessionId, view: &floorlight_protocol::ProfileView) {
+        let house = self.house.as_ref().map(HouseHost::house);
+        let speaker = crate::announce_host::speaker(view, house, self.core.registry());
+        let configured = self
+            .settings
+            .as_ref()
+            .and_then(|f| f.hub.tts_engine.as_deref());
+        let engine = crate::announce_host::engine(configured, self.core.entities().map(|(e, _)| e))
+            .map(str::to_owned);
+        let (Some(speaker), Some(engine)) = (speaker, engine) else {
+            tracing::info!("test announcement: no speaker or no TTS engine");
+            self.fanout.send_to(
+                session,
+                ServerMsg::Refused {
+                    what: "test-announce".into(),
+                },
+                &self.core,
+            );
+            return;
+        };
+        let lang = match view.current(floorlight_protocol::FieldKey::Language).0 {
+            Some("de") => "de",
+            Some("en") => "en",
+            _ => crate::announce_host::hub_language(),
+        };
+        let text = floorlight_ui::I18n::new(lang)
+            .t("announce-test")
+            .into_owned();
+        let cmd = floorlight_core::announce::play_media(&speaker, &engine, &text, lang);
+        tracing::info!(target = %speaker.id.as_str(), "test announcement");
+        self.send_announcement(cmd);
     }
 
     /// Recomputes the sun every [`SUN_TICK_MS`]; the core sends it only when it moved
@@ -1830,6 +1967,9 @@ impl Io {
         let up = match routed {
             Some(Routed::Admin(s, req)) => return self.admin(s, req),
             Some(Routed::Defaults(values)) => return self.save_profile_defaults(&values),
+            Some(Routed::TestAnnounce { session, view }) => {
+                return self.test_announce(session, &view);
+            }
             Some(Routed::SaveHouse { session, base, doc }) => {
                 return self.save_house(session, base, &doc);
             }
@@ -1897,6 +2037,11 @@ impl Io {
             }
             let new_location = self.out.core_config.is_some();
             self.alerts_dirty |= !self.out.diffs.is_empty();
+            if self.out.snapshot_complete && !self.ha_ready {
+                // the first evaluation after the snapshot primes the announcer
+                self.ha_ready = true;
+                self.alerts_dirty = true;
+            }
             if let Some(v) = self.out.ha_version.take() {
                 self.core.set_ha_version(&v, &mut self.msgs);
             }
@@ -1990,7 +2135,10 @@ impl Io {
                 }
                 other => {
                     self.socket = other;
-                    break;
+                    // an announcement queued frames after the send above
+                    if self.out.send.is_empty() || self.socket.is_none() {
+                        break;
+                    }
                 }
             }
         }

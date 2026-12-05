@@ -23,7 +23,7 @@ fn layer(pairs: &[(FieldKey, &str)]) -> Profile {
 
 /// The device form of a session with `role` and this device's `own` layer.
 fn open(role: Role, own: Profile) -> (Shell, floorlight_core::ServerEnd, FakeHost) {
-    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 2600), vec![], "en");
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 3400), vec![], "en");
     server
         .send(ServerMsg::Welcome {
             role,
@@ -161,4 +161,27 @@ fn reset_clears_overrides_after_confirm() {
         Some("Hall"),
         "the name is not a default field"
     );
+}
+
+/// P10.6.5: the announcement fields are part of the profile, and "Play test" asks the
+/// core host for a test announcement on this device's speaker.
+#[test]
+fn announce_fields_save_and_test_button_sends_test_announce() {
+    let (mut shell, server, mut host) = open(Role::Viewer, Profile::default());
+    let out = pass(&mut shell, &mut host, 60);
+    assert!(has(&out, "ANNOUNCEMENTS"), "{:?}", texts(&out));
+    assert!(has(&out, "Automatic (room)"), "{:?}", texts(&out));
+    click_label(&mut shell, &mut host, "Play test", 100);
+    pass(&mut shell, &mut host, 200);
+    let msgs = drain(&server);
+    assert!(
+        msgs.iter().any(|m| matches!(m, ClientMsg::TestAnnounce)),
+        "{msgs:?}"
+    );
+    click_label(&mut shell, &mut host, "Critical only", 300);
+    click_label(&mut shell, &mut host, "Save", 400);
+    pass(&mut shell, &mut host, 500);
+    let sent = sent_own(&server);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].value(FieldKey::AnnounceMin, None), Some("critical"));
 }

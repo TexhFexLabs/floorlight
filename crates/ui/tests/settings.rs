@@ -145,7 +145,7 @@ fn language_switch_applies_next_frame() {
     let mut s = host.device.clone();
     s.prefs = host.prefs;
     s.language = Some("de".into());
-    shell.ui.settings_action = Some(SettingsAction::SaveDevice(s));
+    shell.ui.settings_action = Some(SettingsAction::SaveDevice(Box::new(s)));
     shell.ui_pass_for_test(200, &mut host);
     assert_eq!(host.stores, 1);
     let out = shell.ui_pass_for_test(216, &mut host);
@@ -161,7 +161,7 @@ fn invalid_dim_shows_error_and_does_not_store() {
     let (mut shell, _s, mut host) = open_settings((1920, 1080), Role::Admin, "en");
     let mut s = host.device.clone();
     s.kiosk.dim_s = 60;
-    shell.ui.settings_action = Some(SettingsAction::SaveDevice(s));
+    shell.ui.settings_action = Some(SettingsAction::SaveDevice(Box::new(s)));
     shell.ui_pass_for_test(200, &mut host);
     assert_eq!(host.stores, 0);
     assert_eq!(
@@ -207,7 +207,7 @@ fn startup_role_change_offers_restart() {
     host.process.restart_supported = true;
     let mut s = host.device.clone();
     s.startup_role = Some(ProcessRole::HubApp);
-    shell.ui.settings_action = Some(SettingsAction::SaveDevice(s));
+    shell.ui.settings_action = Some(SettingsAction::SaveDevice(Box::new(s)));
     shell.ui_pass_for_test(200, &mut host);
     assert!(shell.ui.settings.restart_needed);
 }

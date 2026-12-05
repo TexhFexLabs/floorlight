@@ -38,7 +38,7 @@ fn entry(key: DeviceKey, name: &str, online: bool, last_seen_ms: u64) -> Profile
 /// An admin's shell on the Devices tab with three devices: this one, a tablet seen an hour
 /// ago and a browser last seen 100 days ago.
 fn open() -> (Shell, floorlight_core::ServerEnd, FakeHost) {
-    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 2600), vec![], "en");
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 3400), vec![], "en");
     host.unix = NOW_MS;
     shell.ui.hub = true;
     for msg in [
