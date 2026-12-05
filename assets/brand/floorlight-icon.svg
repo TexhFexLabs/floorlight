@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 100 100" width="1024" height="1024">
+<!-- floorlight app icon (concept V2, +7) -->
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#141417"/><stop offset="1" stop-color="#070708"/></linearGradient>
+  <radialGradient id="halo" cx="50%" cy="50%" r="50%">
+    <stop offset="0" stop-color="#ffd59a" stop-opacity=".7"/><stop offset=".5" stop-color="#ffb54d" stop-opacity=".2"/><stop offset="1" stop-color="#ffb54d" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="lf" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3a3b42"/><stop offset="1" stop-color="#202126"/></linearGradient>
+  <linearGradient id="rf" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c1d22"/><stop offset="1" stop-color="#121316"/></linearGradient>
+  <clipPath id="rim2"><path d="M50 20 82 38 50 56 18 38z"/></clipPath>
+  <radialGradient id="v2floor" gradientUnits="userSpaceOnUse" cx="50" cy="50" r="16"><stop offset="0" stop-color="#fff6e2"/><stop offset=".55" stop-color="#ffd18a"/><stop offset="1" stop-color="#f0a447"/></radialGradient>
+  <linearGradient id="v2l" gradientUnits="userSpaceOnUse" x1="34" y1="29" x2="34" y2="49"><stop offset="0" stop-color="#b8742e"/><stop offset="1" stop-color="#ffc979"/></linearGradient>
+  <linearGradient id="v2r" gradientUnits="userSpaceOnUse" x1="66" y1="29" x2="66" y2="49"><stop offset="0" stop-color="#e09a4b"/><stop offset="1" stop-color="#ffe3b3"/></linearGradient>
+  <g id="box">
+    <ellipse cx="50" cy="32" rx="42" ry="24" fill="url(#halo)"/>
+    <g clip-path="url(#rim2)">
+      <path d="M50 40 82 58 50 76 18 58z" fill="url(#v2floor)"/>
+      <path d="M18 38 50 20V40L18 58z" fill="url(#v2l)"/>
+      <path d="M50 20 82 38V58L50 40z" fill="url(#v2r)"/>
+      <path d="M50 20V40 M18 58 50 40 82 58" fill="none" stroke="#fff4de" stroke-width="1" opacity=".5"/>
+    </g>
+    <path d="M18 38 50 56v20L18 58z" fill="url(#lf)"/>
+    <path d="M82 38 50 56v20l32-18z" fill="url(#rf)"/>
+    <path d="M50 20 82 38v20L50 76 18 58V38z M18 38l32 18 32-18 M50 56v20" fill="none" stroke="#ededef" stroke-width="2.6" stroke-linejoin="round"/>
+  </g>
+      
+  </defs>
+<rect width="100" height="100" rx="23" fill="url(#bg)"/><use href="#box" transform="translate(0 7)"/>
+</svg>

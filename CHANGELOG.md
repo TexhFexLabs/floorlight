@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A new app icon: an open box with a lit floor. `cargo xtask brand` renders it from the
+  masters in `assets/brand/` into every size (16–1024 px PNGs, a macOS `.icns` on Apple's
+  icon grid, PWA icons with a maskable variant, a favicon, the add-on icon and logo);
+  `cargo xtask brand --check` in CI keeps the files in step with the masters.
 - Alert announcements through Home Assistant (Settings → Device → Announcements): a new
   alert is spoken once per speaker with `media_player.play_media` and an HA TTS source
   (`announce: true`, no chime), in the device's language, from a minimum severity and

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="32" height="32">
+<!-- floorlight app icon, small master for 16 and 32 px (ADR 0057): the same open box as
+     floorlight-icon.svg without the inner corner and floor lines, thicker edges and a flat
+     warm interior, so it stays readable at a few pixels. -->
+<defs>
+  <clipPath id="rim"><path d="M50 20 82 38 50 56 18 38z"/></clipPath>
+</defs>
+<rect width="100" height="100" rx="23" fill="#0e0e10"/>
+<g transform="translate(0 7)">
+  <g clip-path="url(#rim)">
+    <path d="M50 40 82 58 50 76 18 58z" fill="#ffd18a"/>
+    <path d="M18 38 50 20V40L18 58z" fill="#d08a3c"/>
+    <path d="M50 20 82 38V58L50 40z" fill="#f0b366"/>
+  </g>
+  <path d="M18 38 50 56v20L18 58z" fill="#2c2d33"/>
+  <path d="M82 38 50 56v20l32-18z" fill="#17181c"/>
+  <path d="M50 20 82 38v20L50 76 18 58V38z M18 38l32 18 32-18 M50 56v20" fill="none" stroke="#ededef" stroke-width="5" stroke-linejoin="round"/>
+</g>
+</svg>

@@ -62,3 +62,4 @@ Markers: **[U]** Owner · **[C]** Claude (lead dev, open to objection) · **[P]*
 | 0054 | [Device profiles on the hub](0054-device-profiles.md) | Owner (profiles, layers, rights, locks, one device per browser); Claude (storage, sync, migration) | Accepted; extends 0033 and 0048; supersedes the hub-wide theme storage of 0041 |
 | 0055 | [Protocol 4: device profile messages](0055-protocol-4.md) | Owner (device profiles, rights); Claude (wire format) | Accepted; extends 0033, protocol 4 |
 | 0056 | [Themes v3: Neon, Fjord, Sand, and the theme per device](0056-themes-v3.md) | Owner (theme set, glow at Ultra (addendum 2), theme per device); Claude (values, wire format, fallback order) | Accepted; supersedes the theme-set line of 0041; extends 0054 and 0055 |
+| 0057 | [App icon and brand assets](0057-app-icon.md) | Owner (artwork V2 +7); Claude (small master, platform variants, generator) | Accepted |
