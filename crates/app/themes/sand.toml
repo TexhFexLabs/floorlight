@@ -23,4 +23,7 @@ ok = "#3f8a4c"
 alert = "#c0392b"
 info = "#2f6db3"
 glow = "#ff9f45"
+# the blurred glass of pills and cards: the panel, more opaque than the light default
+# (0.72), so the scene behind does not grey it (owner, preview P10.4.2)
+glass = "#fbf8f3db"
 outdoor_floor = "#d2d0bc"

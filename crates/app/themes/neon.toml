@@ -8,7 +8,7 @@ edge_glow = 0.8
 
 [colors]
 background = "#07050f"
-wall = "#7d6cff"
+wall = "#4a3d9c"  # candidate #7d6cff; darker so the cyan edges carry (owner, preview P10.4.2)
 floor = "#120c24"
 block = "#5a4a9c"
 edge = "#3de4ff"

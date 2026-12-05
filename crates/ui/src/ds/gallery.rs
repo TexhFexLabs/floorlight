@@ -76,6 +76,15 @@ pub fn builtin_palettes() -> Vec<ThemePalette> {
                 extra: Vec::new(),
             };
             p.derive_missing(|k| get(k).is_some());
+            // the named extra colours of ADR 0056 (`#rrggbbaa`)
+            if let Some(g) = get("glass").map(|v| v.trim_start_matches('#'))
+                && g.len() == 8
+                && let Ok(v) = u32::from_str_radix(g, 16)
+            {
+                let mut col = floorlight_protocol::theme::rgb(v >> 8);
+                col[3] = (v & 0xff) as f32 / 255.0;
+                p.extra.push(("glass".into(), col));
+            }
             p
         })
         .collect()

@@ -46,6 +46,9 @@ pub fn migrate_theme_name(name: &str) -> &str {
         .map_or(name, |(_, new)| new)
 }
 
+/// Optional colour keys that travel by name in `ThemePalette::extra`.
+const EXTRA_KEYS: [&str; 1] = ["glass"];
+
 #[derive(Deserialize)]
 struct ThemeFile {
     name: Option<String>,
@@ -104,6 +107,15 @@ pub fn parse_theme(
     };
     let mut given: Vec<&str> = Vec::new();
     for (key, value) in &file.colors {
+        // named colours after 1.1 travel in `extra` (ADR 0051): the blurred glass tint,
+        // with its alpha (themes v3, ADR 0056)
+        if EXTRA_KEYS.contains(&key.as_str()) {
+            match parse_hex(value) {
+                Some(c) => p.extra.push((key.as_str().into(), c)),
+                None => warnings.push(format!("{key}: `{value}` is not #rrggbb or #rrggbbaa")),
+            }
+            continue;
+        }
         let slot = match key.as_str() {
             "background" => &mut p.background,
             "wall" => &mut p.wall,
@@ -564,6 +576,21 @@ mod tests {
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(&*spec.default_dark, "Blueprint Nacht");
         assert_eq!(&*spec.default_light, "Papier");
+    }
+
+    /// Themes v3: `glass` (with alpha) is a named extra colour, not a protocol field.
+    #[test]
+    fn glass_key_is_an_extra_colour() {
+        let (p, w) =
+            parse_theme("name = \"G\"\n[colors]\nglass = \"#ffffff80\"\n", builtin).unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        let g = p.extra_colour("glass").unwrap();
+        assert_eq!(g[..3], [1.0, 1.0, 1.0]);
+        assert!((g[3] - 128.0 / 255.0).abs() < 1e-6);
+        let sand = builtins().into_iter().find(|t| &*t.name == "Sand").unwrap();
+        assert!(sand.extra_colour("glass").is_some_and(|g| g[3] > 0.8));
+        let neon = builtins().into_iter().find(|t| &*t.name == "Neon").unwrap();
+        assert_eq!(neon.wall, hex(0x4a3d9c), "owner, preview P10.4.2");
     }
 
     #[test]

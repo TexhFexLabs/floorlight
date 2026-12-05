@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the hub settings set the default for all devices.
 - The theme picked in the rail is saved for this device at once, for every role; a theme an
   admin locked on this device shows a lock and does not switch.
+- Themes may set their own glass tint (`glass = "#rrggbbaa"`); Sand uses it.
 - Web: a browser in the Home Assistant panel keeps a random device id in its storage and
   names itself to the hub with it, so each panel browser has its own settings; a private
   window without storage uses the defaults.
