@@ -1147,6 +1147,8 @@ impl Shell {
             self.ui.media_bar.settings = d.media.clone();
             self.ui.quick_bar.choice = d.quick.clone();
             self.ui.device_name_setting = d.device_name;
+            // the kept theme choice, so the first palette is this device's (no flash)
+            self.state.set_theme_choice(d.theme);
             self.ui.process = host.process_info();
         }
         let prefs = *self.prefs.get_or_insert_with(|| host.prefs());
@@ -1720,6 +1722,7 @@ impl Shell {
         self.ui.media_bar.settings = s.media.clone();
         self.ui.quick_bar.choice = s.quick.clone();
         self.ui.device_name_setting = s.device_name.clone();
+        self.state.set_theme_choice(s.theme.clone());
         self.default_view = s.default_view.clone();
         if self.idle.as_ref().is_some_and(|m| m.settings() != s.kiosk) {
             // new timings start fresh with the next input or timer
@@ -2504,26 +2507,16 @@ impl Shell {
             .cloned()
             .or_else(|| {
                 let spec = self.state.replica.theme()?;
-                if spec.dark.name.as_ref() == name {
-                    Some(spec.dark.clone())
-                } else if spec.light.name.as_ref() == name {
-                    Some(spec.light.clone())
-                } else {
-                    None
-                }
+                spec.palettes
+                    .iter()
+                    .find(|p| p.name.as_ref() == name)
+                    .cloned()
             });
-        let dark = if let Some(pal) = found {
-            let dark = pal.dark;
+        let dark = found.map(|pal| {
             self.apply_theme(&pal);
             self.request_redraw();
-            Some(dark)
-        } else {
-            self.state
-                .replica
-                .theme()
-                .and_then(|s| s.available.iter().find(|e| e.name.as_ref() == name))
-                .map(|e| e.dark)
-        };
+            pal.dark
+        });
         if let Some(dark) = dark
             && self.state.replica.role() == Some(floorlight_protocol::Role::Admin)
             && let Some(cur) = self.state.hub_settings()
@@ -3934,11 +3927,14 @@ fn build_ui(
             let t_dark = ui.i18n.t("nav-theme-dark");
             let t_light = ui.i18n.t("nav-theme-light");
             let t_all = ui.i18n.t("nav-theme-all");
-            let avail = app.replica.theme().map_or(&[][..], |t| &t.available[..]);
+            // every theme the hub knows, with its colours (themes v3); the built-ins offline
+            let pals = app
+                .replica
+                .theme()
+                .map_or(&ui.builtin_palettes[..], |t| &t.palettes[..]);
             let pout = crate::ds::nav::ThemePopover {
                 anchor: theme_anchor,
-                available: avail,
-                palettes: &ui.builtin_palettes,
+                palettes: pals,
                 active_name: ui.active_theme_name.as_deref(),
                 title: t_title.as_ref(),
                 dark_label: t_dark.as_ref(),
@@ -4373,7 +4369,7 @@ fn build_ui(
                     hub: ui.hub,
                     hub_settings: app.hub_settings(),
                     hub_status,
-                    themes: app.replica.theme().map_or(&[][..], |t| &t.available[..]),
+                    themes: app.replica.theme().map_or(&[][..], |t| &t.palettes[..]),
                     devices: app.devices(),
                     pair_code: app.pair_code(),
                     theme_result: app.theme_imported(),
@@ -4439,7 +4435,7 @@ fn build_ui(
                         hub: ui.hub,
                         hub_settings: app.hub_settings(),
                         hub_status,
-                        themes: app.replica.theme().map_or(&[][..], |t| &t.available[..]),
+                        themes: app.replica.theme().map_or(&[][..], |t| &t.palettes[..]),
                         devices: app.devices(),
                         pair_code: app.pair_code(),
                         theme_result: app.theme_imported(),

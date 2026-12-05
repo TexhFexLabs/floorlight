@@ -156,6 +156,8 @@ pub struct AppState {
     sun_pending: bool,
     /// The theme last handed to the shell (P5.3.1).
     theme_shown: Option<floorlight_protocol::theme::ThemePalette>,
+    /// This device's theme choice (themes v3): picks the palette from the hub's spec.
+    theme_choice: super::theme::ThemeChoice,
     /// Entity → what shows it.
     slots_of: HashMap<EntityRef, Vec<Target>>,
     /// The instances as uploaded (emissive off), by slot.
@@ -390,6 +392,7 @@ impl AppState {
             artwork_inbox: Vec::new(),
             sun_pending: false,
             theme_shown: None,
+            theme_choice: super::theme::ThemeChoice::default(),
             scene_floors: Vec::new(),
             presence_floors: Vec::new(),
             presence_drawn: true,
@@ -1482,11 +1485,17 @@ impl AppState {
         changed | self.collect_dirty(now_ms)
     }
 
-    /// The palette to switch to, once per change (P5.3.1): new themes, a new mode, or a
-    /// day/night flip under Auto. Cheap to call every frame.
+    /// This device's theme choice (its profile, themes v3); the next
+    /// [`AppState::take_theme`] follows it.
+    pub fn set_theme_choice(&mut self, choice: super::theme::ThemeChoice) {
+        self.theme_choice = choice;
+    }
+
+    /// The palette to switch to, once per change (P5.3.1): new themes, a new mode or
+    /// theme choice, or a day/night flip under Auto. Cheap to call every frame.
     pub fn take_theme(&mut self) -> Option<floorlight_protocol::theme::ThemePalette> {
         let spec = self.replica.theme()?;
-        let active = super::theme::active_palette(spec, self.replica.sun());
+        let active = super::theme::active_palette(spec, &self.theme_choice, self.replica.sun())?;
         if self.theme_shown.as_ref() == Some(active) {
             return None;
         }

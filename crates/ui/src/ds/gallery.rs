@@ -23,16 +23,19 @@ use super::{Density, MotionMode, Tokens};
 
 /// The built-in theme files (the core host's copies), parsed for the gallery and the
 /// contrast tests.
-const THEMES: [&str; 6] = [
+const THEMES: [&str; 9] = [
     include_str!("../../../app/themes/obsidian.toml"),
     include_str!("../../../app/themes/papier.toml"),
     include_str!("../../../app/themes/graphit-lime.toml"),
     include_str!("../../../app/themes/terminal.toml"),
     include_str!("../../../app/themes/ember.toml"),
     include_str!("../../../app/themes/blueprint-nacht.toml"),
+    include_str!("../../../app/themes/neon.toml"),
+    include_str!("../../../app/themes/fjord.toml"),
+    include_str!("../../../app/themes/sand.toml"),
 ];
 
-/// The six built-in palettes, parsed like the core host does (the given keys, the rest
+/// The nine built-in palettes, parsed like the core host does (the given keys, the rest
 /// derived).
 pub fn builtin_palettes() -> Vec<ThemePalette> {
     THEMES
@@ -171,7 +174,7 @@ impl Gallery {
         self.view = page;
     }
 
-    /// The theme in use (its index into the six built-ins).
+    /// The theme in use (its index into the built-ins).
     pub fn set_theme(&mut self, i: usize) {
         self.theme = i.min(self.palettes.len().saturating_sub(1));
     }

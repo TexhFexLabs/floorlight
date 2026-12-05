@@ -1,0 +1,26 @@
+# Sand (built-in, themes v3, ADR 0056). Values from docs/design/v1.2/themes-candidates.html
+# (`id:'sand'`); colours are sRGB hex, floorlight converts them to linear.
+# `outdoor_floor` is the derivation of ADR 0051 from `floor`.
+name = "Sand"
+dark = false
+
+[colors]
+background = "#efe9df"
+wall = "#5a4d40"
+floor = "#e6dccd"
+block = "#bfae98"
+edge = "#2b241d"
+accent = "#c2562f"
+text = "#231d17"
+panel = "#fbf8f3"
+warn = "#b26d00"
+surface = "#f6f1e9"
+card = "#f2ece2"
+dim = "#6b6056"
+faint = "#8f8479"  # candidate #a3978b, nudged to 3:1 on card (ADR 0056)
+on_accent = "#ffffff"
+ok = "#3f8a4c"
+alert = "#c0392b"
+info = "#2f6db3"
+glow = "#ff9f45"
+outdoor_floor = "#d2d0bc"

@@ -3,7 +3,7 @@
 //! P6.1.1 folds this into the settings UI.
 
 use floorlight_protocol::HubSettings;
-use floorlight_protocol::theme::{ThemeEntry, ThemeMode};
+use floorlight_protocol::theme::{ThemeMode, ThemePalette};
 
 use crate::I18n;
 
@@ -121,7 +121,7 @@ impl HubSettingsPanel {
         ctx: &egui::Context,
         i18n: &I18n,
         current: Option<&HubSettings>,
-        themes: &[ThemeEntry],
+        themes: &[ThemePalette],
     ) -> Option<HubSettingsAction> {
         if !self.open {
             return None;
@@ -176,7 +176,7 @@ impl HubSettingsPanel {
         &mut self,
         ui: &mut egui::Ui,
         i18n: &I18n,
-        themes: &[ThemeEntry],
+        themes: &[ThemePalette],
     ) -> Option<HubSettingsAction> {
         self.body_part(ui, i18n, themes, &[], &[], HubPart::All)
     }
@@ -186,7 +186,7 @@ impl HubSettingsPanel {
         &mut self,
         ui: &mut egui::Ui,
         i18n: &I18n,
-        themes: &[ThemeEntry],
+        themes: &[ThemePalette],
         palettes: &[floorlight_protocol::theme::ThemePalette],
         quick: &[(floorlight_protocol::EntityRef, String)],
         part: HubPart,
@@ -680,9 +680,10 @@ mod tests {
         assert_eq!(p.open(), HubSettingsAction::Refresh);
         let s = settings();
         let mut out = ctx.run_ui(egui::RawInput::default(), |root| {
-            let paper = ThemeEntry {
+            let paper = ThemePalette {
                 name: "Paper".into(),
                 dark: false,
+                ..Default::default()
             };
             assert_eq!(p.show(root.ctx(), &i18n, Some(&s), &[paper]), None);
         });

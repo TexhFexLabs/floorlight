@@ -1,0 +1,31 @@
+# 0056. Themes v3: Neon, Fjord, Sand, and the theme per device
+- Status: Accepted (owner decision, 2026-12-05: the three new themes, edge glow for Neon at High/Ultra only, the theme as part of the device profile)
+- Date: 2026-12-05
+- Decided by: Owner (theme set, glow only at High/Ultra, theme per device); Claude (values within the contrast rules, wire format, fallback order)
+- Supersedes: the theme-set line of [0041](0041-themes-v2.md) (six built-ins). Extends [0054](0054-device-profiles.md) (device profiles) and [0055](0055-protocol-4.md) (protocol 4), which announced the theme payload change.
+
+## Context
+1.1 had one hub-wide theme choice (`theme`, `theme_dark`, `theme_light` in `hub.toml`) and sent clients exactly two palettes. 1.2.0 makes every screen a device with its own settings (ADR 0054); the owner wants the theme picked on a device to stay on that device, and three new themes from the candidates sheet (`docs/design/v1.2/themes-candidates.html`): **Neon** (dark), **Fjord** (dark) and **Sand** (light). Raster, Moos and Nebel were not picked.
+
+## Decision
+- [O] **Nine built-in themes**: Obsidian, Papier (the defaults, first), Graphit Lime, Terminal, Ember, Blueprint Nacht, **Neon**, **Fjord**, **Sand**. Files in `crates/app/themes/`, same format and rules as ADR 0041.
+- [C] **Values** are the candidate sheet's entries `neon`, `fjord`, `sand` (all 19 colour keys; the sheet's `bg` is `background`). `outdoor_floor` is the ADR 0051 derivation from `floor`, written into the file like every built-in.
+- [C] **Contrast nudges** (every built-in keeps `dim` ≥ 4.5:1 and `faint` ≥ 3:1 on `panel`, `card` and `surface`, ADR 0041):
+  - Fjord `faint` `#5f6c7c` → `#647180` (was 2.89:1 on `card`);
+  - Sand `faint` `#a3978b` → `#8f8479` (was 2.43:1 on `card`).
+  - Neon needs none; every `dim` passes as given. The files carry the nudged values (with the candidate value in a comment), so the file is what the screen shows.
+- [O] **Edge glow**: a theme file may set `edge_glow` (top-level key, 0–1, default 0). Neon sets `0.8`. It is drawn only at quality High and Ultra (P10.4.3); until then the key is read by nothing.
+- [C] **Wire format** (protocol 4, still unreleased, so no version bump): `ThemeSpec { palettes, default_mode, default_dark, default_light }` replaces `{ mode, dark, light, available }`. `palettes` holds every built-in and user theme (built-in defaults first); the defaults are the admin defaults (`hub.toml` `[device_defaults]`, ADR 0054), already resolved by the core host to names that exist with the right base.
+- [O] **The theme is part of the device profile**: `theme_mode`, `theme_dark`, `theme_light` (`FieldKey::ThemeMode/ThemeDark/ThemeLight`) are device fields with an admin default and an optional lock. The client keeps them in `DeviceSettings.theme` (`ThemeChoice`) and in its local start cache (`config.toml` `[device]` / browser settings), so the first palette after a start is already this device's.
+- [C] **Picking** (`ThemeSpec::pick`, `app::theme::active_palette`): mode = the device's mode, else the admin default mode; Auto is light by day and dark at night or without a sun. Theme of that base = the device's theme, else the admin default, else the first built-in of that base (Obsidian / Papier), else any palette. A name of the wrong base is skipped. So a removed user theme or a bundle without it never leaves a device without a palette (phase 10 review focus 3).
+- [C] **Migration**: the 1.1 hub-wide theme becomes the admin default only (ADR 0054); a device's first upload never carries theme keys.
+
+## Rationale
+- Sending every palette (≈ 9 × 0.4 KB) once per change is cheap and lets each device switch without another round trip; the UI keeps reading only the replica.
+- Writing nudged values into the files keeps one source of truth; the loader's nudge stays as the safety net for user themes.
+- One fallback order in one function keeps native, web and the demo site consistent.
+
+## Consequences
+- The hub settings' theme pickers now set the admin defaults; a device with its own choice is not affected by them.
+- The rail popover lists every theme with its real colours (user themes too).
+- P10.4.2 makes the rail popover write the device profile instead of the hub settings; P10.4.3 draws `edge_glow`.

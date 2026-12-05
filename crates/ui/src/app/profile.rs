@@ -12,10 +12,12 @@ use floorlight_protocol::{FieldKey, Profile, ProfileView, Values};
 use super::host::ROOM_LABEL_DIST_RANGE_M;
 use super::settings::{DeviceSettings, OskMode, format_night, media_ref, parse_night};
 
-/// The profile fields this version keeps in [`DeviceSettings`]. Others (the theme until
-/// it moves into the device settings, and fields of newer versions) are left untouched
-/// when this device writes its layer.
-pub const MANAGED: [FieldKey; 18] = [
+/// The profile fields this version keeps in [`DeviceSettings`]. Others (fields of later
+/// to-dos and newer versions) are left untouched when this device writes its layer.
+pub const MANAGED: [FieldKey; 21] = [
+    FieldKey::ThemeMode,
+    FieldKey::ThemeDark,
+    FieldKey::ThemeLight,
     FieldKey::Language,
     FieldKey::Motion,
     FieldKey::MarkerDensity,
@@ -42,6 +44,14 @@ pub fn apply_value(s: &mut DeviceSettings, key: FieldKey, v: &str) -> bool {
     let v = v.trim();
     let opt = |v: &str| (!v.is_empty()).then(|| v.to_owned());
     match key {
+        // the name is checked against the hub's palettes when one is picked (the device
+        // falls back to the default then, review focus 3)
+        FieldKey::ThemeMode => match super::theme::ThemeChoice::parse_mode(v) {
+            Ok(m) => s.theme.mode = m,
+            Err(_) => return false,
+        },
+        FieldKey::ThemeDark => s.theme.dark = opt(v),
+        FieldKey::ThemeLight => s.theme.light = opt(v),
         FieldKey::Language => {
             if v.is_empty() {
                 s.language = None;
@@ -128,6 +138,9 @@ pub fn apply_value(s: &mut DeviceSettings, key: FieldKey, v: &str) -> bool {
 /// this version does not keep in [`DeviceSettings`].
 pub fn value_of(s: &DeviceSettings, key: FieldKey) -> Option<String> {
     Some(match key {
+        FieldKey::ThemeMode => s.theme.mode.map_or("", |m| m.as_str()).into(),
+        FieldKey::ThemeDark => s.theme.dark.clone().unwrap_or_default(),
+        FieldKey::ThemeLight => s.theme.light.clone().unwrap_or_default(),
         FieldKey::Language => s.language.clone().unwrap_or_default(),
         FieldKey::Motion => s.prefs.motion.as_str().into(),
         FieldKey::MarkerDensity => s.prefs.marker_density.as_str().into(),
@@ -232,7 +245,13 @@ pub fn first_upload(local: &DeviceSettings, house: &str) -> Profile {
     let builtin = DeviceSettings::default();
     let mut values = Values::new();
     let mut house_values = Values::new();
-    for key in MANAGED {
+    // in 1.1 the theme was hub-wide: it becomes the admin default only (design §4.6)
+    let theme = [
+        FieldKey::ThemeMode,
+        FieldKey::ThemeDark,
+        FieldKey::ThemeLight,
+    ];
+    for key in MANAGED.into_iter().filter(|k| !theme.contains(k)) {
         let (Some(v), b) = (value_of(local, key), value_of(&builtin, key)) else {
             continue;
         };
@@ -329,6 +348,11 @@ mod tests {
         s.kiosk.night = Some((1320, 360));
         s.kiosk.dim_level = 0.35;
         s.media.extra = vec![media_ref("media_player.phone")];
+        s.theme = crate::app::theme::ThemeChoice {
+            mode: Some(floorlight_protocol::theme::ThemeMode::Dark),
+            dark: Some("Neon".into()),
+            light: None,
+        };
         let empty = view(Profile::default(), Profile::default());
         let own = own_layer(&empty, &s);
         assert_eq!(
@@ -346,7 +370,7 @@ mod tests {
     #[test]
     fn own_layer_drops_values_equal_to_what_is_inherited() {
         let v = view(
-            layer(&[(FieldKey::Language, "de"), (FieldKey::ThemeDark, "Neon")]),
+            layer(&[(FieldKey::Language, "de"), (FieldKey::UiScale, "110")]),
             layer(&[(FieldKey::Motion, "reduced")]),
         );
         let mut s = resolve(&DeviceSettings::default(), &v);
@@ -361,8 +385,8 @@ mod tests {
             "equals the admin default"
         );
         assert_eq!(
-            own.values.get(&FieldKey::ThemeDark).map(AsRef::as_ref),
-            Some("Neon"),
+            own.values.get(&FieldKey::UiScale).map(AsRef::as_ref),
+            Some("110"),
             "fields this version does not manage stay"
         );
         // a device that wants the built-in value while the admin set another keeps it
@@ -379,6 +403,11 @@ mod tests {
         let s = DeviceSettings {
             language: Some("de".into()),
             default_view: Some("Kitchen".into()),
+            theme: crate::app::theme::ThemeChoice {
+                mode: Some(floorlight_protocol::theme::ThemeMode::Light),
+                dark: Some("Ember".into()),
+                light: None,
+            },
             ..DeviceSettings::default()
         };
         let p = first_upload(&s, "home");

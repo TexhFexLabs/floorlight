@@ -221,3 +221,56 @@ fn conflict_shows_banner() {
     let t = texts(&out);
     assert!(t.iter().any(|t| t.contains("changed by an admin")), "{t:?}");
 }
+
+/// Themes v3 (P10.4.1): this device's theme from its profile wins over the hub's
+/// default; a theme the hub no longer has falls back to the default.
+#[test]
+fn device_theme_overrides_hub_default() {
+    use floorlight_protocol::theme::{ThemeMode, ThemePalette, ThemeSpec};
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1280, 800), vec![], "en");
+    let pal = |name: &str, dark: bool| {
+        ThemePalette {
+            name: name.into(),
+            dark,
+            ..ThemePalette::default()
+        }
+        .derived()
+    };
+    welcome(&server);
+    server
+        .send(ServerMsg::Theme(Box::new(ThemeSpec {
+            palettes: vec![
+                pal("Obsidian", true),
+                pal("Papier", false),
+                pal("Neon", true),
+            ],
+            default_mode: ThemeMode::Dark,
+            default_dark: "Obsidian".into(),
+            default_light: "Papier".into(),
+        })))
+        .unwrap();
+    profile(
+        &server,
+        layer(&[(FieldKey::ThemeDark, "Neon")]),
+        Profile::default(),
+        1,
+    );
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    assert_eq!(shell.ui.active_theme_name.as_deref(), Some("Neon"));
+    assert_eq!(
+        host.device.theme.dark.as_deref(),
+        Some("Neon"),
+        "kept for the next start"
+    );
+    // the theme was removed: the hub's default again
+    profile(
+        &server,
+        layer(&[(FieldKey::ThemeDark, "Removed")]),
+        Profile::default(),
+        2,
+    );
+    shell.wake(40, &mut host);
+    settle(&mut shell, &mut host);
+    assert_eq!(shell.ui.active_theme_name.as_deref(), Some("Obsidian"));
+}

@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Apps and browsers take their settings from their device profile on the hub, keep the last
   one locally for a flash-free start, upload their 1.1 settings once, and send edits made
   while the hub was away when it is back.
+- Themes v3 (ADR 0056): three new built-in themes, Neon (dark), Fjord (dark) and Sand
+  (light); each device picks its own theme mode and dark and light theme from its profile,
+  the hub settings set the default for all devices.
 - Web: a browser in the Home Assistant panel keeps a random device id in its storage and
   names itself to the hub with it, so each panel browser has its own settings; a private
   window without storage uses the defaults.

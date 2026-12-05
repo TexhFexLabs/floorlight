@@ -2,7 +2,6 @@
 //! Home Assistant, the hub and its devices. Per-device values go through the host, hub-wide
 //! ones through the admin messages. No hand-edit workflow is offered (SPEC §10.2).
 
-use floorlight_protocol::theme::ThemeEntry;
 use floorlight_protocol::{ConnectionState, DeviceInfo, HubSettings};
 
 use super::devices::{DevicesAction, DevicesPanel, ShownCode};
@@ -119,7 +118,7 @@ pub struct SettingsView<'a> {
     pub hub: bool,
     pub hub_settings: Option<&'a HubSettings>,
     pub hub_status: HubStatus,
-    pub themes: &'a [ThemeEntry],
+    pub themes: &'a [floorlight_protocol::theme::ThemePalette],
     pub devices: Option<&'a [DeviceInfo]>,
     pub pair_code: Option<&'a ShownCode>,
     /// The last theme import's answer (`Ok` or the error text).

@@ -1,18 +1,54 @@
-//! The active theme (P5.3.1): dark or light from the mode and the sun, and egui visuals
-//! that follow it. The palettes come resolved from the core host (`ServerMsg::Theme`).
+//! The active theme (P5.3.1, themes v3: ADR 0056): this device's mode and dark and light
+//! theme, dark or light from the mode and the sun, and egui visuals that follow it. The
+//! palettes come resolved from the core host (`ServerMsg::Theme`).
 
 use floorlight_protocol::SunState;
 use floorlight_protocol::theme::{ThemeMode, ThemePalette, ThemeSpec};
 
-/// The palette to show: a manual mode wins; Auto is light by day and dark at night or
-/// without a sun.
-pub fn active_palette(spec: &ThemeSpec, sun: Option<SunState>) -> &ThemePalette {
-    match spec.mode {
-        ThemeMode::Dark => &spec.dark,
-        ThemeMode::Light => &spec.light,
-        ThemeMode::Auto if sun.is_some_and(|s| s.day) => &spec.light,
-        ThemeMode::Auto => &spec.dark,
+/// This device's theme choice (part of its profile); `None` follows the hub's default.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThemeChoice {
+    pub mode: Option<ThemeMode>,
+    pub dark: Option<String>,
+    pub light: Option<String>,
+}
+
+/// A stored theme mode that is not `auto`, `dark`, `light` or empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BadThemeMode;
+
+impl ThemeChoice {
+    /// Parses a stored theme mode: `""` is `None` (follow the default).
+    ///
+    /// # Errors
+    /// [`BadThemeMode`] for anything other than `auto`, `dark`, `light` or `""`.
+    pub fn parse_mode(v: &str) -> Result<Option<ThemeMode>, BadThemeMode> {
+        match v.trim() {
+            "" => Ok(None),
+            "auto" => Ok(Some(ThemeMode::Auto)),
+            "dark" => Ok(Some(ThemeMode::Dark)),
+            "light" => Ok(Some(ThemeMode::Light)),
+            _ => Err(BadThemeMode),
+        }
     }
+}
+
+/// The palette to show: the device's mode (else the hub's default mode) decides dark or
+/// light, Auto by the sun (light by day, dark at night or without a sun); the device's
+/// theme of that base, else the hub's default, else the built-in one (review focus 3).
+/// `None` only for a spec without palettes.
+pub fn active_palette<'a>(
+    spec: &'a ThemeSpec,
+    choice: &ThemeChoice,
+    sun: Option<SunState>,
+) -> Option<&'a ThemePalette> {
+    let dark = match choice.mode.unwrap_or(spec.default_mode) {
+        ThemeMode::Dark => true,
+        ThemeMode::Light => false,
+        ThemeMode::Auto => !sun.is_some_and(|s| s.day),
+    };
+    let own = if dark { &choice.dark } else { &choice.light };
+    spec.pick(own.as_deref(), dark)
 }
 
 /// A linear RGBA colour as egui's sRGB `Color32`.
@@ -87,20 +123,15 @@ pub(crate) mod tests {
 
     pub fn spec(mode: ThemeMode) -> ThemeSpec {
         ThemeSpec {
-            mode,
-            dark: palette("D", true),
-            light: palette("L", false),
-            available: vec![
-                floorlight_protocol::theme::ThemeEntry {
-                    name: "D".into(),
-                    dark: true,
-                },
-                floorlight_protocol::theme::ThemeEntry {
-                    name: "L".into(),
-                    dark: false,
-                },
-            ],
+            palettes: vec![palette("D", true), palette("L", false), palette("N", true)],
+            default_mode: mode,
+            default_dark: "D".into(),
+            default_light: "L".into(),
         }
+    }
+
+    fn name<'a>(s: &'a ThemeSpec, c: &ThemeChoice, sun: Option<SunState>) -> &'a str {
+        &active_palette(s, c, sun).unwrap().name
     }
 
     fn sun(day: bool) -> Option<SunState> {
@@ -113,22 +144,46 @@ pub(crate) mod tests {
 
     #[test]
     fn auto_follows_day() {
-        let s = spec(ThemeMode::Auto);
-        assert_eq!(&*active_palette(&s, sun(true)).name, "L");
-        assert_eq!(&*active_palette(&s, sun(false)).name, "D");
-        assert_eq!(&*active_palette(&s, None).name, "D", "no sun: dark");
+        let (s, c) = (spec(ThemeMode::Auto), ThemeChoice::default());
+        assert_eq!(name(&s, &c, sun(true)), "L");
+        assert_eq!(name(&s, &c, sun(false)), "D");
+        assert_eq!(name(&s, &c, None), "D", "no sun: dark");
     }
 
     #[test]
     fn manual_mode_overrides_the_sun() {
-        assert_eq!(
-            &*active_palette(&spec(ThemeMode::Dark), sun(true)).name,
-            "D"
-        );
-        assert_eq!(
-            &*active_palette(&spec(ThemeMode::Light), sun(false)).name,
-            "L"
-        );
+        let c = ThemeChoice::default();
+        assert_eq!(name(&spec(ThemeMode::Dark), &c, sun(true)), "D");
+        assert_eq!(name(&spec(ThemeMode::Light), &c, sun(false)), "L");
+    }
+
+    /// Themes v3: the device's own mode and theme win over the hub's defaults; a name
+    /// the spec does not have falls back to the default.
+    #[test]
+    fn device_choice_overrides_the_defaults() {
+        let s = spec(ThemeMode::Light);
+        let mut c = ThemeChoice {
+            mode: Some(ThemeMode::Dark),
+            dark: Some("N".into()),
+            light: None,
+        };
+        assert_eq!(name(&s, &c, sun(true)), "N");
+        c.dark = Some("Gone".into());
+        assert_eq!(name(&s, &c, sun(true)), "D");
+        c.mode = None;
+        assert_eq!(name(&s, &c, sun(false)), "L", "the hub's mode");
+        let empty = ThemeSpec {
+            palettes: Vec::new(),
+            ..spec(ThemeMode::Auto)
+        };
+        assert!(active_palette(&empty, &c, None).is_none());
+    }
+
+    #[test]
+    fn stored_mode_parses_strictly() {
+        assert_eq!(ThemeChoice::parse_mode(""), Ok(None));
+        assert_eq!(ThemeChoice::parse_mode("dark"), Ok(Some(ThemeMode::Dark)));
+        assert_eq!(ThemeChoice::parse_mode("blueprint"), Err(BadThemeMode));
     }
 
     /// Review I1: the OS switching light/dark must not take the theme's colours away.
@@ -137,8 +192,8 @@ pub(crate) mod tests {
         let s = spec(ThemeMode::Auto);
         let ctx = egui::Context::default();
         for (p, before, after) in [
-            (&s.light, egui::Theme::Light, egui::Theme::Dark),
-            (&s.dark, egui::Theme::Dark, egui::Theme::Light),
+            (&s.palettes[1], egui::Theme::Light, egui::Theme::Dark),
+            (&s.palettes[0], egui::Theme::Dark, egui::Theme::Light),
         ] {
             // applied while the OS matched, then the OS switches at sunset
             ctx.options_mut(|o| o.fallback_theme = before);
@@ -153,11 +208,12 @@ pub(crate) mod tests {
     #[test]
     fn visuals_follow_the_theme() {
         let s = spec(ThemeMode::Auto);
-        let v = visuals(&s.light);
+        let (dark, light) = (&s.palettes[0], &s.palettes[1]);
+        let v = visuals(light);
         assert!(!v.dark_mode);
-        assert_eq!(v.panel_fill, color(s.light.panel));
-        assert_eq!(v.selection.bg_fill, color(s.light.accent));
-        assert_eq!(v.selection.stroke.color, color(s.light.on_accent));
-        assert!(visuals(&s.dark).dark_mode);
+        assert_eq!(v.panel_fill, color(light.panel));
+        assert_eq!(v.selection.bg_fill, color(light.accent));
+        assert_eq!(v.selection.stroke.color, color(light.on_accent));
+        assert!(visuals(dark).dark_mode);
     }
 }

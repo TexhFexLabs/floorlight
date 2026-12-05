@@ -538,6 +538,12 @@ impl DeviceConfig {
                 .and_then(toml::Value::as_bool)
                 .unwrap_or(false);
             s.device_name = text(d, "name").filter(|n| !n.trim().is_empty());
+            // the theme choice kept from the last profile (themes v3, ADR 0056)
+            s.theme.mode = text(d, "theme_mode")
+                .and_then(|m| floorlight_ui::app::theme::ThemeChoice::parse_mode(&m).ok())
+                .flatten();
+            s.theme.dark = text(d, "theme_dark").filter(|n| !n.is_empty());
+            s.theme.light = text(d, "theme_light").filter(|n| !n.is_empty());
             s.profile_synced = d
                 .get("profile_synced")
                 .and_then(toml::Value::as_bool)
@@ -625,6 +631,9 @@ impl DeviceConfig {
         put(d, "role", s.startup_role.map(|r| r.as_str()));
         put(d, "hub", s.startup_hub.as_deref());
         put(d, "osk", Some(s.osk.as_str()));
+        put(d, "theme_mode", s.theme.mode.map(|m| m.as_str()));
+        put(d, "theme_dark", s.theme.dark.as_deref());
+        put(d, "theme_light", s.theme.light.as_deref());
         match &s.quick {
             floorlight_ui::quick_bar::QuickChoice::Hub => {
                 d.remove("quick");
@@ -725,6 +734,11 @@ mod tests {
         s.kiosk.dim_level = 0.3;
         s.kiosk.night = Some((1320, 360));
         s.prefs.room_label_dist_m = 20.0;
+        s.theme = floorlight_ui::app::theme::ThemeChoice {
+            mode: Some(floorlight_protocol::theme::ThemeMode::Dark),
+            dark: Some("Neon".into()),
+            light: None,
+        };
         let mut c = DeviceConfig::load(&path).unwrap();
         c.set_device_settings(&s);
         c.save(&path).unwrap();

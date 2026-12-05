@@ -232,26 +232,89 @@ impl ThemePalette {
     }
 }
 
-/// What the clients need: the mode, the dark and the light palette, and the names an
-/// admin can pick from.
+/// What the clients need (themes v3, ADR 0056): every theme the core host knows, so each
+/// device picks its own, and the admin defaults a device without its own choice follows.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct ThemeSpec {
-    pub mode: ThemeMode,
-    pub dark: ThemePalette,
-    pub light: ThemePalette,
-    pub available: Vec<ThemeEntry>,
+    /// Every built-in and user theme, the built-in defaults (Obsidian, Papier) first.
+    pub palettes: Vec<ThemePalette>,
+    /// The admin default mode.
+    pub default_mode: ThemeMode,
+    /// The admin default dark theme (a name in `palettes`).
+    pub default_dark: Box<str>,
+    /// The admin default light theme (a name in `palettes`).
+    pub default_light: Box<str>,
 }
 
-/// A theme an admin can pick, with its base (the dark picker lists only dark themes).
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub struct ThemeEntry {
-    pub name: Box<str>,
-    pub dark: bool,
+impl ThemeSpec {
+    /// The palette named `name` with the base `dark`, if the spec has one.
+    pub fn palette(&self, name: &str, dark: bool) -> Option<&ThemePalette> {
+        self.palettes
+            .iter()
+            .find(|p| p.dark == dark && &*p.name == name)
+    }
+
+    /// The palette of base `dark` to show for a device's choice `own`: the device's
+    /// theme, else the admin default, else the first theme of that base (the built-in
+    /// default), else any theme (review focus 3: a removed theme never leaves a device
+    /// without a palette). `None` only for an empty spec.
+    pub fn pick(&self, own: Option<&str>, dark: bool) -> Option<&ThemePalette> {
+        let default = if dark {
+            &self.default_dark
+        } else {
+            &self.default_light
+        };
+        own.and_then(|n| self.palette(n, dark))
+            .or_else(|| self.palette(default, dark))
+            .or_else(|| self.palettes.iter().find(|p| p.dark == dark))
+            .or_else(|| self.palettes.first())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn named(name: &str, dark: bool) -> ThemePalette {
+        ThemePalette {
+            name: name.into(),
+            dark,
+            ..Default::default()
+        }
+    }
+
+    fn spec() -> ThemeSpec {
+        ThemeSpec {
+            palettes: vec![
+                named("Obsidian", true),
+                named("Papier", false),
+                named("Ember", true),
+                named("Neon", true),
+                named("Sand", false),
+            ],
+            default_mode: ThemeMode::Auto,
+            default_dark: "Ember".into(),
+            default_light: "Papier".into(),
+        }
+    }
+
+    /// Review focus 3: a device naming a theme that no longer exists falls back to the
+    /// admin default, then to the built-in default of that base.
+    #[test]
+    fn unknown_theme_name_falls_back_to_default_then_builtin() {
+        let mut s = spec();
+        assert_eq!(&*s.pick(Some("Neon"), true).unwrap().name, "Neon");
+        assert_eq!(&*s.pick(Some("Gone"), true).unwrap().name, "Ember");
+        assert_eq!(&*s.pick(None, true).unwrap().name, "Ember");
+        // a dark name asked for the light base is not taken
+        assert_eq!(&*s.pick(Some("Neon"), false).unwrap().name, "Papier");
+        s.default_dark = "Removed".into();
+        assert_eq!(&*s.pick(Some("Gone"), true).unwrap().name, "Obsidian");
+        s.palettes.retain(|p| !p.dark);
+        assert_eq!(&*s.pick(None, true).unwrap().name, "Papier", "any palette");
+        s.palettes.clear();
+        assert!(s.pick(None, true).is_none());
+    }
 
     #[test]
     fn mode_text_round_trips() {

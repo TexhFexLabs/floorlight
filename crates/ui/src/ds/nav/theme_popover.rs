@@ -2,7 +2,7 @@
 //! three-swatch previews, theme name, dark/light tag, and a link to Settings → Hub.
 
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use floorlight_protocol::theme::{ThemeEntry, ThemePalette};
+use floorlight_protocol::theme::ThemePalette;
 
 use crate::ds::surfaces::{Popover, PopoverPlace};
 use crate::ds::text::{self, Weight, font};
@@ -16,7 +16,6 @@ pub struct ThemePopoverOut {
 
 pub struct ThemePopover<'a> {
     pub anchor: Rect,
-    pub available: &'a [ThemeEntry],
     pub palettes: &'a [ThemePalette],
     pub active_name: Option<&'a str>,
     pub title: &'a str,
@@ -41,17 +40,6 @@ impl ThemePopover<'_> {
         if !*open {
             return out;
         }
-        let entries: Vec<(&str, bool)> = if self.available.is_empty() {
-            self.palettes
-                .iter()
-                .map(|p| (p.name.as_ref(), p.dark))
-                .collect()
-        } else {
-            self.available
-                .iter()
-                .map(|e| (e.name.as_ref(), e.dark))
-                .collect()
-        };
         let t = crate::ds::tokens(ctx);
         let close_after = Popover::new("rail-theme", self.anchor)
             .width(248.0)
@@ -64,32 +52,18 @@ impl ThemePopover<'_> {
                     ui.label(text::eyebrow(self.title, &t));
                 });
                 ui.add_space(6.0);
-                for (name, dark) in &entries {
-                    let active = self.active_name == Some(*name);
+                for pal in self.palettes {
+                    let (name, dark) = (pal.name.as_ref(), &pal.dark);
+                    let active = self.active_name == Some(name);
                     let (r, resp) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
-                    rects.push(((*name).to_owned(), r));
+                    rects.push((name.to_owned(), r));
                     let p = ui.painter();
                     if active || resp.hovered() {
                         p.rect_filled(r, 9.0, t.card);
                     }
                     // 3-swatch strip (bg, card, accent)
-                    let pal = self.palettes.iter().find(|p| p.name.as_ref() == *name);
-                    let (c1, c2, c3) = if let Some(pal) = pal {
-                        (srgb(pal.background), srgb(pal.card), srgb(pal.accent))
-                    } else if *dark {
-                        (
-                            Color32::from_rgb(0x0c, 0x0c, 0x0f),
-                            Color32::from_rgb(0x1b, 0x1b, 0x20),
-                            t.accent,
-                        )
-                    } else {
-                        (
-                            Color32::from_rgb(0xf5, 0xf3, 0xee),
-                            Color32::from_rgb(0xea, 0xe6, 0xde),
-                            t.accent,
-                        )
-                    };
+                    let (c1, c2, c3) = (srgb(pal.background), srgb(pal.card), srgb(pal.accent));
                     let sw = Rect::from_min_size(
                         pos2(r.min.x + 8.0, r.center().y - 11.0),
                         vec2(44.0, 22.0),

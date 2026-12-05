@@ -226,8 +226,8 @@ fn old_blueprint_theme_setting_is_migrated() {
     let ServerMsg::Theme(spec) = theme else {
         unreachable!()
     };
-    assert_eq!(&*spec.dark.name, "Blueprint Nacht");
-    assert_eq!(&*spec.light.name, "Papier");
+    assert_eq!(&*spec.default_dark, "Blueprint Nacht");
+    assert_eq!(&*spec.default_light, "Papier");
     let saved = HubConfig::load(&hub.dir.join("hub.toml")).unwrap();
     assert_eq!(
         saved.device_default(FieldKey::ThemeDark),

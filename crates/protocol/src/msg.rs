@@ -830,13 +830,10 @@ mod tests {
             })),
             ServerMsg::Sun(None),
             ServerMsg::Theme(Box::new(crate::theme::ThemeSpec {
-                mode: crate::theme::ThemeMode::Auto,
-                dark: palette("Blueprint dark", true),
-                light: palette("Blueprint light", false),
-                available: vec![crate::theme::ThemeEntry {
-                    name: "Blueprint dark".into(),
-                    dark: true,
-                }],
+                palettes: vec![palette("Neon", true), palette("Sand", false)],
+                default_mode: crate::theme::ThemeMode::Auto,
+                default_dark: "Neon".into(),
+                default_light: "Sand".into(),
             })),
             ServerMsg::Hello {
                 version: PROTOCOL_VERSION,

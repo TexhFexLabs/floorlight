@@ -218,7 +218,7 @@ mod tests {
     #[test]
     fn all_builtin_themes_meet_contrast() {
         let all = builtin_palettes();
-        assert_eq!(all.len(), 6);
+        assert_eq!(all.len(), 9);
         for p in &all {
             let t = Tokens::from_palette(p, Density::Mouse, MotionMode::Subtle);
             let n = &p.name;
@@ -242,7 +242,7 @@ mod tests {
     }
 
     /// The theme audit (P8.8.4, design spec §4.1): every text tone on every surface it
-    /// sits on, status text on its pill, the accent's label, in all six themes.
+    /// sits on, status text on its pill, the accent's label, in every built-in theme.
     #[test]
     fn contrast_all_themes_all_surfaces() {
         let mut misses = Vec::new();

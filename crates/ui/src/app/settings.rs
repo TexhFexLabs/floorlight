@@ -235,6 +235,8 @@ pub struct DeviceSettings {
     pub media: crate::media_bar::MediaBarSettings,
     /// The quick access pill (P8.11.2): the hub's list, hidden, or an own list.
     pub quick: crate::quick_bar::QuickChoice,
+    /// Theme mode and dark and light theme (themes v3, ADR 0056); `None` follows the hub.
+    pub theme: super::theme::ThemeChoice,
     /// This device got its profile from a 1.2 hub at least once (local only): a device
     /// without the mark uploads its 1.1 settings once (ADR 0054).
     pub profile_synced: bool,
@@ -336,6 +338,11 @@ impl DeviceSettings {
                 "media_bar" => s.media.show = v != "false",
                 "quick" => s.quick = crate::quick_bar::QuickChoice::parse(v),
                 "profile_synced" => s.profile_synced = v == "true",
+                "theme_mode" => {
+                    s.theme.mode = super::theme::ThemeChoice::parse_mode(v).unwrap_or_default();
+                }
+                "theme_dark" if !v.is_empty() => s.theme.dark = Some(v.into()),
+                "theme_light" if !v.is_empty() => s.theme.light = Some(v.into()),
                 "media_pin" if !v.is_empty() => s.media.pin = Some(media_ref(v)),
                 "media_extra" => {
                     s.media.extra = v
@@ -369,6 +376,19 @@ impl DeviceSettings {
         out.push_str(&self.quick.to_text());
         if self.profile_synced {
             out.push_str(";profile_synced=true");
+        }
+        if let Some(m) = self.theme.mode {
+            out.push_str(";theme_mode=");
+            out.push_str(m.as_str());
+        }
+        for (key, name) in [
+            (";theme_dark=", &self.theme.dark),
+            (";theme_light=", &self.theme.light),
+        ] {
+            if let Some(n) = name {
+                out.push_str(key);
+                out.extend(n.chars().filter(|c| !matches!(c, ';' | '=')));
+            }
         }
         if let Some(p) = &self.media.pin {
             out.push_str(";media_pin=");
@@ -453,6 +473,22 @@ mod tests {
         assert_eq!(back.osk, OskMode::Always);
         assert_eq!(back.default_view.as_deref(), Some("Kitchenx"));
         assert_eq!(back.prefs, s.prefs);
+    }
+
+    /// Themes v3: the theme choice is kept in the browser's settings (the start cache).
+    #[test]
+    fn pairs_keep_the_theme_choice() {
+        let mut s = ok();
+        s.theme = crate::app::theme::ThemeChoice {
+            mode: Some(floorlight_protocol::theme::ThemeMode::Light),
+            dark: None,
+            light: Some("Sand".into()),
+        };
+        assert_eq!(DeviceSettings::parse_pairs(&s.to_pairs()).theme, s.theme);
+        assert_eq!(
+            DeviceSettings::parse_pairs("theme_mode=weird").theme,
+            crate::app::theme::ThemeChoice::default()
+        );
     }
 
     #[test]
