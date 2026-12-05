@@ -5,7 +5,7 @@ mod support;
 use std::time::{Duration, Instant};
 
 use floorlight_app::config::HubConfig;
-use floorlight_protocol::{ClientMsg, HubSettings, ServerMsg, encode};
+use floorlight_protocol::{ClientMsg, FieldKey, HubSettings, ServerMsg, encode};
 use floorlight_testkit::{MockHubClient, http};
 use support::{mock, start};
 
@@ -119,7 +119,7 @@ fn settings_save_but_never_redirect_the_token() {
     admin.send(&ClientMsg::SetHubSettings(s.clone())).unwrap();
     assert_eq!(settings_of(&mut admin).theme.as_deref(), Some("dark"));
     let saved = HubConfig::load(&hub.dir.join("hub.toml")).unwrap();
-    assert_eq!(saved.theme.as_deref(), Some("dark"));
+    assert_eq!(saved.device_default(FieldKey::ThemeMode), Some("dark"));
 
     // review I1: an admin (here not even on a secure transport) cannot point the hub at
     // another host: the stored HA token would go there in the auth message
@@ -210,8 +210,11 @@ fn old_blueprint_theme_setting_is_migrated() {
     let hub = support::start_with_config(
         &mock,
         HubConfig {
-            theme_dark: Some("Blueprint dark".into()),
-            theme_light: Some("Blueprint light".into()),
+            device_defaults: [
+                ("theme_dark".to_owned(), "Blueprint dark".to_owned()),
+                ("theme_light".to_owned(), "Blueprint light".to_owned()),
+            ]
+            .into(),
             ..HubConfig::default()
         },
         "",
@@ -226,6 +229,9 @@ fn old_blueprint_theme_setting_is_migrated() {
     assert_eq!(&*spec.dark.name, "Blueprint Nacht");
     assert_eq!(&*spec.light.name, "Papier");
     let saved = HubConfig::load(&hub.dir.join("hub.toml")).unwrap();
-    assert_eq!(saved.theme_dark.as_deref(), Some("Blueprint Nacht"));
-    assert_eq!(saved.theme_light.as_deref(), Some("Papier"));
+    assert_eq!(
+        saved.device_default(FieldKey::ThemeDark),
+        Some("Blueprint Nacht")
+    );
+    assert_eq!(saved.device_default(FieldKey::ThemeLight), Some("Papier"));
 }

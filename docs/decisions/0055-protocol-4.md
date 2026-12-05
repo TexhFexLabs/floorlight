@@ -2,7 +2,7 @@
 - Status: Accepted (owner decision, 2026-12-05: device profiles on the hub, every connection is a device, one device per browser in the HA panel)
 - Date: 2026-12-05
 - Decided by: Owner (what: device profiles, rights, locks); Claude (wire format)
-- Extends: [0033](0033-hub-protocol-pairing-and-roles.md) (role rules) and the protocol version rule of phase 8 (mismatched app and hub refuse each other). Companion of ADR 0054 (device profiles).
+- Extends: [0033](0033-hub-protocol-pairing-and-roles.md) (role rules) and the protocol version rule of phase 8 (mismatched app and hub refuse each other). Companion of [0054](0054-device-profiles.md).
 
 ## Context
 1.2.0 moves every per-device setting onto the hub (ADR 0054). Clients need to read their own profile, edit it, and admins need to see and edit every device, the defaults and the locks. Browsers in the Home Assistant panel have no pairing token, so the hub cannot tell two browsers apart without help.

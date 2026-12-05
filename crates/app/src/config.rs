@@ -7,8 +7,10 @@
 //! An old `config.toml` with hub-wide keys is split on first start ([`split_settings`]);
 //! the original is kept as `config.toml.bak-<unix>`. Unknown keys are kept in both files.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use floorlight_protocol::{FieldKey, Values};
 use serde::{Deserialize, Serialize};
 
 /// Keys that belong in `hub.toml`.
@@ -38,14 +40,19 @@ pub struct HubConfig {
     pub house: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub houses_dir: Option<PathBuf>,
-    /// The theme mode: `auto` (default), `dark` or `light` (P5.3.1).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub theme: Option<String>,
-    /// The dark and the light theme by name (default: Obsidian and Papier, ADR 0041).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub theme_dark: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub theme_light: Option<String>,
+    /// 1.1 keys `theme`, `theme_dark`, `theme_light`: read once, moved into
+    /// `device_defaults` by [`HubConfig::load`] and never written again (ADR 0054).
+    /// Public only so struct literals with `..HubConfig::default()` work in tests.
+    #[serde(default, rename = "theme", skip_serializing)]
+    pub legacy_theme: Option<String>,
+    #[serde(default, rename = "theme_dark", skip_serializing)]
+    pub legacy_theme_dark: Option<String>,
+    #[serde(default, rename = "theme_light", skip_serializing)]
+    pub legacy_theme_light: Option<String>,
+    /// The admin defaults for every device (`[device_defaults]`, ADR 0054), keyed by
+    /// [`FieldKey::as_str`]: theme mode, dark and light theme, language, …
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub device_defaults: BTreeMap<String, String>,
     /// Overlay thresholds (phase 4).
     #[serde(default, skip_serializing_if = "toml::Table::is_empty")]
     pub thresholds: toml::Table,
@@ -236,12 +243,70 @@ impl HubConfig {
         let Some((_, table)) = read_table(path)? else {
             return Ok(Self::default());
         };
-        table
+        let mut hub: Self = table
             .try_into()
             .map_err(|e: toml::de::Error| ConfigError::Parse {
                 path: path.display().to_string(),
                 message: e.to_string(),
-            })
+            })?;
+        hub.migrate_legacy_theme();
+        Ok(hub)
+    }
+
+    /// Moves the 1.1 hub-wide theme keys into `[device_defaults]` (ADR 0054). A value
+    /// already in `[device_defaults]` wins; the old keys are gone on the next save.
+    fn migrate_legacy_theme(&mut self) {
+        let old = [
+            (self.legacy_theme.take(), FieldKey::ThemeMode),
+            (self.legacy_theme_dark.take(), FieldKey::ThemeDark),
+            (self.legacy_theme_light.take(), FieldKey::ThemeLight),
+        ];
+        let mut moved = false;
+        for (value, key) in old {
+            if let Some(v) = value {
+                self.device_defaults
+                    .entry(key.as_str().to_owned())
+                    .or_insert(v);
+                moved = true;
+            }
+        }
+        if moved {
+            tracing::info!("hub.toml: theme settings moved to [device_defaults]");
+        }
+    }
+
+    /// The admin default of `key`, if set.
+    pub fn device_default(&self, key: FieldKey) -> Option<&str> {
+        self.device_defaults.get(key.as_str()).map(String::as_str)
+    }
+
+    /// Sets or (with `None` or an empty value) removes the admin default of `key`.
+    pub fn set_device_default(&mut self, key: FieldKey, value: Option<&str>) {
+        match value.map(str::trim).filter(|v| !v.is_empty()) {
+            Some(v) => {
+                self.device_defaults
+                    .insert(key.as_str().to_owned(), v.to_owned());
+            }
+            None => {
+                self.device_defaults.remove(key.as_str());
+            }
+        }
+    }
+
+    /// The admin defaults as profile values (unknown keys are skipped).
+    pub fn device_default_values(&self) -> Values {
+        self.device_defaults
+            .iter()
+            .filter_map(|(k, v)| Some((FieldKey::parse(k)?, v.as_str().into())))
+            .collect()
+    }
+
+    /// Replaces the admin defaults with `values`.
+    pub fn set_device_default_values(&mut self, values: &Values) {
+        self.device_defaults = values
+            .iter()
+            .map(|(k, v)| (k.as_str().to_owned(), v.to_string()))
+            .collect();
     }
 
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
@@ -260,9 +325,9 @@ impl HubConfig {
             addon: false,
             quick: self.quick.refs(),
             ha_url: self.ha_url.as_deref().map(Into::into),
-            theme: self.theme.as_deref().map(Into::into),
-            theme_dark: self.theme_dark.as_deref().map(Into::into),
-            theme_light: self.theme_light.as_deref().map(Into::into),
+            theme: self.device_default(FieldKey::ThemeMode).map(Into::into),
+            theme_dark: self.device_default(FieldKey::ThemeDark).map(Into::into),
+            theme_light: self.device_default(FieldKey::ThemeLight).map(Into::into),
             port: self.port.unwrap_or(floorlight_hub::server::HUB_PORT),
             web: self.web.unwrap_or(true),
             has_token,
@@ -307,9 +372,9 @@ impl HubConfig {
             unavailable_min: s.alerts.unavailable_min,
             battery_pct: s.alerts.battery_pct as f32,
         };
-        self.theme = s.theme.as_deref().map(Into::into);
-        self.theme_dark = s.theme_dark.as_deref().map(Into::into);
-        self.theme_light = s.theme_light.as_deref().map(Into::into);
+        self.set_device_default(FieldKey::ThemeMode, s.theme.as_deref());
+        self.set_device_default(FieldKey::ThemeDark, s.theme_dark.as_deref());
+        self.set_device_default(FieldKey::ThemeLight, s.theme_light.as_deref());
         self.port = Some(s.port);
         self.web = Some(s.web);
         Ok(())
@@ -676,6 +741,50 @@ mod tests {
         d
     }
 
+    /// Phase 10 (ADR 0054): the 1.1 hub-wide theme becomes the admin default for every
+    /// device, and the old keys are not written again.
+    #[test]
+    fn old_theme_keys_migrate_to_device_defaults() {
+        let dir = tempdir("theme-migrate");
+        let path = dir.join("hub.toml");
+        std::fs::write(
+            &path,
+            "theme = \"dark\"\ntheme_dark = \"Ember\"\nport = 7421\n",
+        )
+        .unwrap();
+        let hub = HubConfig::load(&path).unwrap();
+        assert_eq!(hub.device_default(FieldKey::ThemeMode), Some("dark"));
+        assert_eq!(hub.device_default(FieldKey::ThemeDark), Some("Ember"));
+        assert_eq!(hub.device_default(FieldKey::ThemeLight), None);
+        hub.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let table: toml::Table = text.parse().unwrap();
+        assert!(!table.contains_key("theme_dark"), "{text}");
+        assert!(!table.contains_key("theme"), "{text}");
+        assert_eq!(
+            table["device_defaults"]["theme_dark"].as_str(),
+            Some("Ember")
+        );
+        assert_eq!(
+            HubConfig::load(&path).unwrap(),
+            hub,
+            "stable after the move"
+        );
+    }
+
+    #[test]
+    fn device_defaults_win_over_old_keys() {
+        let dir = tempdir("theme-both");
+        let path = dir.join("hub.toml");
+        std::fs::write(
+            &path,
+            "theme_dark = \"Ember\"\n[device_defaults]\ntheme_dark = \"Neon\"\n",
+        )
+        .unwrap();
+        let hub = HubConfig::load(&path).unwrap();
+        assert_eq!(hub.device_default(FieldKey::ThemeDark), Some("Neon"));
+    }
+
     #[test]
     fn hub_settings_roundtrip_and_validate() {
         let mut h = HubConfig::default();
@@ -687,8 +796,8 @@ mod tests {
         s.theme = Some("dark".into());
         s.theme_light = Some("Paper".into());
         assert_eq!(h.apply(&s), Ok(()));
-        assert_eq!(h.theme.as_deref(), Some("dark"));
-        assert_eq!(h.theme_light.as_deref(), Some("Paper"));
+        assert_eq!(h.device_default(FieldKey::ThemeMode), Some("dark"));
+        assert_eq!(h.device_default(FieldKey::ThemeLight), Some("Paper"));
         assert_eq!(
             h.settings(false, false).theme_light.as_deref(),
             Some("Paper")
@@ -700,7 +809,7 @@ mod tests {
         assert!(h.apply(&s).unwrap_err().contains("token"));
         assert_eq!(h.ha_url.as_deref(), Some("ws://ha:8123/api/websocket"));
         assert_eq!(
-            h.theme.as_deref(),
+            h.device_default(FieldKey::ThemeMode),
             Some("dark"),
             "nothing of a refused change"
         );

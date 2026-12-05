@@ -22,7 +22,7 @@ use crate::hub_cli::unix_ms;
 use floorlight_core::alerts::ALERT_TICK_MS;
 use floorlight_core::sun::SUN_TICK_MS;
 use floorlight_hub::server::{self, HubEvent, ServerConfig, WebSwitch};
-use floorlight_protocol::{HubSettings, Notice, Role, SaveOutcome, ServerMsg, SourceId};
+use floorlight_protocol::{FieldKey, HubSettings, Notice, Role, SaveOutcome, ServerMsg, SourceId};
 
 use crate::config::HubConfig;
 
@@ -1052,9 +1052,16 @@ impl Io {
         // once so the log line does not repeat
         if let Some(files) = self.settings.as_mut() {
             let mut changed = false;
-            for name in [&mut files.hub.theme_dark, &mut files.hub.theme_light]
-                .into_iter()
-                .flatten()
+            for name in files
+                .hub
+                .device_defaults
+                .iter_mut()
+                .filter(|(k, _)| {
+                    [FieldKey::ThemeDark, FieldKey::ThemeLight]
+                        .iter()
+                        .any(|f| f.as_str() == k.as_str())
+                })
+                .map(|(_, v)| v)
             {
                 let new = crate::themes::migrate_theme_name(name);
                 if new != name.as_str() {
