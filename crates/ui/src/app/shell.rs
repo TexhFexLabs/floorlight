@@ -1834,6 +1834,10 @@ impl Shell {
                 }
                 self.request_redraw();
             }
+            Some(SettingsAction::SaveDefaults(p)) => {
+                self.send(ClientMsg::SetDefaults(p));
+                self.request_redraw();
+            }
             Some(SettingsAction::Hub(a)) => self.ui.hub_settings_action = Some(a),
             Some(SettingsAction::Devices(a)) => self.ui.devices_action = Some(a),
             Some(SettingsAction::ImportTheme) => {
@@ -4552,9 +4556,11 @@ fn build_ui(
                 let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
                 let players = crate::media_bar::players(&app.replica);
                 let quick = crate::quick_bar::candidates(&app.replica);
+                let tts = crate::panels::hub_settings::tts_engines(&app.replica);
                 let view = crate::panels::settings::SettingsView {
                     players: &players,
                     quick: &quick,
+                    tts: &tts,
                     info: &ui.process,
                     kiosk: ui.kiosk,
                     admin,
@@ -4623,9 +4629,11 @@ fn build_ui(
                     let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
                     let players = crate::media_bar::players(&app.replica);
                     let quick = crate::quick_bar::candidates(&app.replica);
+                    let tts = crate::panels::hub_settings::tts_engines(&app.replica);
                     let view = crate::panels::settings::SettingsView {
                         players: &players,
                         quick: &quick,
+                        tts: &tts,
                         info: &ui.process,
                         kiosk: ui.kiosk,
                         admin,

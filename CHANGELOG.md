@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Settings: a Defaults tab (admins) sets what every device uses until it picks its own
+  value; it is the device form without the name, quality and per-house fields. Settings →
+  Hub gets the voice (TTS engine) for alert announcements (`tts_engine` in `hub.toml`).
 - Settings: the device form shows "Default (…)" on every field that follows the default,
   a "Use default" link on an own value, "Locked by an admin" on read-only fields, and
   "Reset to defaults" with a confirmation; only the fields you touched are sent.

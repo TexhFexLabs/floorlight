@@ -242,6 +242,7 @@ fn hub_settings() -> floorlight_protocol::HubSettings {
         houses: Vec::new(),
         alerts: Default::default(),
         addon: false,
+        tts_engine: None,
     }
 }
 
@@ -365,6 +366,7 @@ fn alert_thresholds_admin_only() {
     let (mut shell, _s, mut host) = open(Role::Admin);
     let mut hs = floorlight_protocol::HubSettings {
         addon: false,
+        tts_engine: None,
         quick: Vec::new(),
         ha_url: None,
         theme: None,

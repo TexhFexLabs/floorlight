@@ -203,6 +203,7 @@ impl DemoCore {
             // Hide HA URL/token login controls in the browser demo while keeping theme
             // selection and quick-access settings working live in RAM.
             addon: true,
+            tts_engine: None,
         };
 
         Self {

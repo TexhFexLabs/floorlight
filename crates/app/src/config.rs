@@ -81,6 +81,10 @@ pub struct HubConfig {
     /// The quick access default list (`[quick]`, P8.11.2, ADR 0047).
     #[serde(default, skip_serializing_if = "QuickConfig::is_empty")]
     pub quick: QuickConfig,
+    /// The TTS engine of the announcements (a `tts.*` entity, P10.5.3); `None`: the
+    /// first one Home Assistant has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tts_engine: Option<String>,
     /// Keys this version does not know; kept on save.
     #[serde(flatten)]
     pub extra: toml::Table,
@@ -323,6 +327,7 @@ impl HubConfig {
     ) -> floorlight_protocol::HubSettings {
         floorlight_protocol::HubSettings {
             addon: false,
+            tts_engine: self.tts_engine.as_deref().map(Into::into),
             quick: self.quick.refs(),
             ha_url: self.ha_url.as_deref().map(Into::into),
             theme: self.device_default(FieldKey::ThemeMode).map(Into::into),
@@ -364,6 +369,15 @@ impl HubConfig {
             return Err("alert thresholds out of range".into());
         }
         floorlight_protocol::msg::check_quick(&s.quick)?;
+        let tts = s
+            .tts_engine
+            .as_deref()
+            .map(str::trim)
+            .filter(|e| !e.is_empty());
+        if tts.is_some_and(|e| !is_tts_engine(e)) {
+            return Err("the TTS engine must be a tts.* entity".into());
+        }
+        self.tts_engine = tts.map(str::to_owned);
         self.quick = QuickConfig {
             entities: s.quick.iter().map(|e| e.to_stored()).collect(),
         };
@@ -379,6 +393,16 @@ impl HubConfig {
         self.web = Some(s.web);
         Ok(())
     }
+}
+
+/// `true` for a `tts.<object id>` entity id (P10.5.3).
+fn is_tts_engine(id: &str) -> bool {
+    id.strip_prefix("tts.").is_some_and(|rest| {
+        !rest.is_empty()
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    })
 }
 
 /// Moves hub-wide keys from an old `config.toml` into a new `hub.toml` (P3.1.5). Does
@@ -793,6 +817,35 @@ mod tests {
             hub,
             "stable after the move"
         );
+    }
+
+    /// P10.5.3: the announcements' TTS engine is a hub setting; anything but a `tts.*`
+    /// entity id is refused, an empty pick follows the first engine HA has.
+    #[test]
+    fn tts_engine_round_trips_in_hub_toml() {
+        let dir = tempdir("tts");
+        let path = dir.join("hub.toml");
+        let mut h = HubConfig::default();
+        let mut s = h.settings(false, false);
+        assert_eq!(s.tts_engine, None);
+        s.tts_engine = Some("tts.google_translate_en_com".into());
+        assert_eq!(h.apply(&s), Ok(()));
+        h.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("tts_engine = \"tts.google_translate_en_com\""),
+            "{text}"
+        );
+        let back = HubConfig::load(&path).unwrap();
+        assert_eq!(
+            back.settings(false, false).tts_engine.as_deref(),
+            Some("tts.google_translate_en_com")
+        );
+        s.tts_engine = Some("media_player.kitchen".into());
+        assert!(h.apply(&s).is_err(), "not a TTS engine");
+        s.tts_engine = Some("  ".into());
+        assert_eq!(h.apply(&s), Ok(()));
+        assert_eq!(h.tts_engine, None, "blank: the first engine");
     }
 
     #[test]

@@ -66,11 +66,11 @@ fn admin_gets_hub_settings_on_open() {
 #[test]
 fn non_admin_sees_only_this_device() {
     assert_eq!(
-        floorlight_ui::panels::settings::SettingsPanel::tabs(false, true),
+        floorlight_ui::panels::settings::SettingsPanel::tabs(false, true, false),
         [Tab::Device]
     );
     assert_eq!(
-        floorlight_ui::panels::settings::SettingsPanel::tabs(true, true),
+        floorlight_ui::panels::settings::SettingsPanel::tabs(true, true, false),
         [
             Tab::Device,
             Tab::HomeAssistant,
@@ -330,6 +330,7 @@ fn login_form_walks_through_mfa() {
     server
         .send(ServerMsg::HubSettings(floorlight_protocol::HubSettings {
             addon: false,
+            tts_engine: None,
             quick: Vec::new(),
             ha_url: Some("ws://ha.local:8123/api/websocket".into()),
             theme: None,
@@ -493,6 +494,7 @@ fn mfa_prompt_can_be_cancelled() {
 fn hub_settings_with_houses() -> floorlight_protocol::HubSettings {
     floorlight_protocol::HubSettings {
         addon: false,
+        tts_engine: None,
         quick: Vec::new(),
         ha_url: None,
         theme: None,

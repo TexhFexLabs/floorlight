@@ -397,6 +397,7 @@ mod tests {
     fn settings() -> HubSettings {
         HubSettings {
             addon: false,
+            tts_engine: None,
             quick: Vec::new(),
             ha_url: None,
             theme: None,

@@ -42,6 +42,8 @@ struct Draft {
     battery_pct: f32,
     /// The quick access default list (P8.11.2).
     pub(crate) quick: Vec<floorlight_protocol::EntityRef>,
+    /// The announcements' TTS engine (P10.5.3); `None`: the first one HA has.
+    tts_engine: Option<String>,
 }
 
 impl Draft {
@@ -58,6 +60,7 @@ impl Draft {
             unavailable_min: s.alerts.unavailable_min as f32,
             battery_pct: s.alerts.battery_pct as f32,
             quick: s.quick.clone(),
+            tts_engine: s.tts_engine.as_deref().map(Into::into),
         }
     }
 
@@ -71,6 +74,7 @@ impl Draft {
         };
         Some(HubSettings {
             addon: base.addon,
+            tts_engine: self.tts_engine.as_deref().map(Into::into),
             quick: self.quick.clone(),
             // the URL changes only together with the token (`SetCredentials`, review I1)
             ha_url: base.ha_url.clone(),
@@ -104,12 +108,23 @@ pub enum HubPart {
     Hub,
 }
 
+/// The entities the hub form picks from (P8.11.2, P10.5.3), each with its name.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EntityLists<'a> {
+    /// What a quick access chip can show.
+    pub quick: &'a [(floorlight_protocol::EntityRef, String)],
+    /// Home Assistant's TTS engines.
+    pub tts: &'a [(floorlight_protocol::EntityRef, String)],
+}
+
 #[derive(Debug, Default)]
 pub struct HubSettingsPanel {
     pub open: bool,
     draft: Option<Draft>,
     /// The settings the draft was made from (a new answer resets the draft).
     base: Option<HubSettings>,
+    /// The TTS engine's menu is open (P10.5.3).
+    tts_menu: bool,
 }
 
 impl HubSettingsPanel {
@@ -224,9 +239,10 @@ impl HubSettingsPanel {
         i18n: &I18n,
         themes: &[ThemePalette],
         palettes: &[floorlight_protocol::theme::ThemePalette],
-        quick: &[(floorlight_protocol::EntityRef, String)],
+        lists: EntityLists<'_>,
         part: HubPart,
     ) {
+        let EntityLists { quick, tts } = lists;
         let hub_part = part != HubPart::Access;
         let access_part = part != HubPart::Hub;
         let (Some(d), Some(base)) = (self.draft.as_mut(), self.base.as_ref()) else {
@@ -376,6 +392,50 @@ impl HubSettingsPanel {
             );
             crate::quick_bar::list_editor(ui, "hub", &mut d.quick, quick, i18n);
         });
+        // the voice of the announcements (P10.5.3, design §4.5)
+        ui.add_space(12.0);
+        crate::ds::surfaces::Section::new(&i18n.t("hub-settings-section-announce")).show(
+            ui,
+            |ui| {
+                row(
+                    ui,
+                    &i18n.t("hub-settings-tts"),
+                    Some(&i18n.t("hub-settings-tts-hint")),
+                    |ui| {
+                        let mut names = vec![i18n.t("hub-settings-tts-auto").into_owned()];
+                        names.extend(tts.iter().map(|(_, n)| n.clone()));
+                        // a stored engine HA does not list (any more) is still shown
+                        let missing = d
+                            .tts_engine
+                            .as_ref()
+                            .filter(|e| !tts.iter().any(|(r, _)| r.id.as_str() == e.as_str()));
+                        if let Some(e) = missing {
+                            names.push(e.clone());
+                        }
+                        let at = match &d.tts_engine {
+                            None => 0,
+                            Some(e) => tts
+                                .iter()
+                                .position(|(r, _)| r.id.as_str() == e.as_str())
+                                .map_or(names.len() - 1, |i| i + 1),
+                        };
+                        if let Some(i) = super::settings::select_menu(
+                            ui,
+                            "hub-tts-engine",
+                            &names[at],
+                            &names,
+                            &mut self.tts_menu,
+                        ) {
+                            d.tts_engine = match i {
+                                0 => None,
+                                i if i <= tts.len() => Some(tts[i - 1].0.id.as_str().to_owned()),
+                                _ => d.tts_engine.take(),
+                            };
+                        }
+                    },
+                );
+            },
+        );
         // the floating save bar saves (P10.5.1); a bad port is said here
         if d.to_settings(base).is_none() {
             ui.add_space(8.0);
@@ -384,6 +444,25 @@ impl HubSettingsPanel {
             );
         }
     }
+}
+
+/// The TTS engines Home Assistant has (`tts.*` entities), by name (P10.5.3).
+pub fn tts_engines(
+    replica: &floorlight_core::Replica,
+) -> Vec<(floorlight_protocol::EntityRef, String)> {
+    let mut v: Vec<(floorlight_protocol::EntityRef, String)> = replica
+        .entities()
+        .filter(|(e, _)| e.domain() == "tts")
+        .map(|(e, s)| {
+            let name = crate::devices::media::text(s, "friendly_name").unwrap_or(e.id.as_str());
+            (e.clone(), name.to_owned())
+        })
+        .collect();
+    v.sort_by(|a, b| {
+        a.1.cmp(&b.1)
+            .then_with(|| a.0.id.as_str().cmp(b.0.id.as_str()))
+    });
+    v
 }
 
 /// The active house (P7.6.3): a combo of the houses folder; picking another one asks the
@@ -543,6 +622,7 @@ mod tests {
     fn settings() -> HubSettings {
         HubSettings {
             addon: false,
+            tts_engine: None,
             quick: Vec::new(),
             ha_url: Some("ws://ha:8123/api/websocket".into()),
             theme: None,
@@ -632,6 +712,12 @@ mod tests {
         assert_eq!(out.theme.as_deref(), Some("light"));
         assert_eq!(out.theme_dark.as_deref(), Some("Night"));
         assert_eq!(out.theme_light, None);
+        // P10.5.3: the TTS engine reaches the settings
+        t.tts_engine = Some("tts.piper".into());
+        assert_eq!(
+            t.to_settings(&s).unwrap().tts_engine.as_deref(),
+            Some("tts.piper")
+        );
         d.port = "x".into();
         assert_eq!(d.to_settings(&s), None);
         d.port = "0".into();
@@ -694,7 +780,7 @@ mod tests {
                     &i18n,
                     std::slice::from_ref(&paper),
                     &[],
-                    &[],
+                    EntityLists::default(),
                     HubPart::All,
                 );
             });

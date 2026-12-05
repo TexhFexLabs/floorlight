@@ -143,6 +143,10 @@ pub struct HubSettings {
     /// no URL, token or sign-in to show (P8.G.3). Read-only for clients.
     #[serde(default)]
     pub addon: bool,
+    /// The TTS engine announcements speak with (`tts.*` entity, P10.5.3); `None`: the
+    /// first one Home Assistant has.
+    #[serde(default)]
+    pub tts_engine: Option<Box<str>>,
 }
 
 /// When the core's alert rules fire (ADR 0043), editable by admins in Settings → Hub.
@@ -913,6 +917,7 @@ mod tests {
             },
             ServerMsg::HubSettings(HubSettings {
                 addon: false,
+                tts_engine: None,
                 quick: Vec::new(),
                 ha_url: Some("ws://ha:8123/api/websocket".into()),
                 theme: None,
@@ -964,6 +969,7 @@ mod tests {
             ClientMsg::GetHubSettings,
             ClientMsg::SetHubSettings(HubSettings {
                 addon: false,
+                tts_engine: None,
                 quick: Vec::new(),
                 ha_url: None,
                 theme: Some("dark".into()),
