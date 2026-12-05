@@ -272,3 +272,11 @@ fn reload_requests_state_again() {
     assert_eq!(host.page_reloads, Some(1));
     assert!(!drain(&server).contains(&ClientMsg::GetHouse));
 }
+
+/// The sidebar badge counts every device with a profile, not only the paired ones.
+#[test]
+fn devices_badge_counts_every_profile() {
+    let (mut shell, _server, mut host) = open();
+    let out = pass(&mut shell, &mut host, 100);
+    assert!(has(&out, "3"), "{:?}", texts(&out));
+}

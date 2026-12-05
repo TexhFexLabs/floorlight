@@ -630,7 +630,11 @@ impl SettingsPanel {
         self.sync_forms(&v);
         let t = crate::ds::tokens(root.ctx());
         let mut action = None;
-        let devices_badge = v.devices.map(|d| d.len().to_string());
+        // every device with a profile when the hub keeps them, else the paired ones
+        let devices_badge = match v.profiles {
+            Some(p) => Some(p.len().to_string()),
+            None => v.devices.map(|d| d.len().to_string()),
+        };
         let backups_badge = v.backups.map(|b| b.len().to_string());
         let label = |tab: Tab| i18n.t(tab.key()).into_owned();
         let labels: Vec<(Tab, String)> = Tab::ALL.iter().map(|&x| (x, label(x))).collect();
@@ -1777,9 +1781,11 @@ impl OtherActions {
             });
             crate::ds::surfaces::Section::separator(ui);
             crate::ds::layout::row(ui, &i18n.t("devices-rename"), None, |ui| {
+                // the row lays its control out right to left: the button first puts it
+                // to the right of the field
                 ui.horizontal(|ui| {
-                    TextField::new(&mut self.rename).width(200.0).show(ui);
-                    let name = self.rename.trim();
+                    let name = self.rename.trim().to_owned();
+                    let name = name.as_str();
                     let changed = !name.is_empty() && entry.is_none_or(|e| &*e.name != name);
                     let clicked = ui
                         .add_enabled_ui(changed, |ui| {
@@ -1793,6 +1799,7 @@ impl OtherActions {
                     if clicked {
                         picked = Some(A::Rename(name.into()));
                     }
+                    TextField::new(&mut self.rename).width(200.0).show(ui);
                 });
             });
             crate::ds::surfaces::Section::separator(ui);
