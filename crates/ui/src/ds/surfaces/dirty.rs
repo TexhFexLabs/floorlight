@@ -36,25 +36,26 @@ impl<'a> DirtyBar<'a> {
 
     /// Margin between the floating bar and the content's sides and the screen bottom.
     pub const MARGIN: f32 = 16.0;
-    /// The floating bar's height (the form keeps this much room at its end).
-    pub const HEIGHT: f32 = 52.0;
+    /// About the floating bar's height (the form keeps this much room at its end).
+    pub const HEIGHT: f32 = 64.0;
 
     /// The bar floating above the form: `content` is the area it spans (the form column, the
-    /// full screen width on phones) minus [`Self::MARGIN`] on each side, [`Self::MARGIN`]
-    /// above the screen bottom. Draws nothing while the draft is clean.
+    /// page's full width on phones) minus [`Self::MARGIN`] on each side; its bottom sits
+    /// [`Self::MARGIN`] above `content`'s bottom (above a phone's tab bar). Draws nothing
+    /// while the draft is clean.
     pub fn show_floating(self, ctx: &egui::Context, id: &str, content: egui::Rect) -> DirtyAction {
         if !self.dirty {
             return DirtyAction::None;
         }
         let t = crate::ds::tokens(ctx);
-        let screen = ctx.content_rect();
         let left = content.min.x + Self::MARGIN;
         let width = (content.width() - 2.0 * Self::MARGIN).max(200.0);
-        let top = screen.max.y - Self::MARGIN - Self::HEIGHT;
+        let bottom = content.max.y - Self::MARGIN;
         let mut action = DirtyAction::None;
         egui::Area::new(egui::Id::unique(id))
             .order(egui::Order::Foreground)
-            .fixed_pos(egui::pos2(left, top))
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .fixed_pos(egui::pos2(left, bottom))
             .fade_in(false)
             .show(ctx, |ui| {
                 ui.set_width(width);

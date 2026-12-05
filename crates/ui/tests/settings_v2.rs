@@ -439,6 +439,31 @@ fn hub_tab_shows_floating_bar_when_dirty() {
     );
 }
 
+/// P10.5.1 (preview): on a phone the bar floats above the tab bar, never over it.
+#[test]
+fn phone_bar_stays_above_the_tab_bar() {
+    let (mut shell, _s, mut host) = shell_with(minimal_house(), (390, 844), vec![], "en");
+    _s.send(ServerMsg::Welcome {
+        role: Role::Admin,
+        house_rev: 1,
+        device: None,
+    })
+    .unwrap();
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    shell.ui.page_request = Some(Page::Settings(Tab::Device));
+    pass(&mut shell, &mut host, 100);
+    // the first field on the narrow page (lower ones sit behind the tab bar)
+    click_label(&mut shell, &mut host, "Deutsch", 200);
+    pass(&mut shell, &mut host, 300);
+    let out = pass(&mut shell, &mut host, 340);
+    assert!(shell.ui.settings.is_dirty(), "{:?}", texts(&out));
+    let bar = area_rect(&shell, "settings-dirty-bar").expect("bar area");
+    let tabs = shell.ui.tab_bar_rect.expect("tab bar");
+    assert!(bar.max.y <= tabs.min.y, "bar {bar:?} over tab bar {tabs:?}");
+    assert!(bar.width() > 300.0, "{bar:?}");
+}
+
 #[test]
 fn motion_setting_applies_live() {
     let (mut shell, _s, mut host) = open(Role::Admin);

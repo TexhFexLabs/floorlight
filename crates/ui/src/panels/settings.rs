@@ -422,6 +422,8 @@ impl SettingsPanel {
         let (mx, my) = if phone { (16, 12) } else { (28, 22) };
         let mut back = false;
         let mut form: Option<egui::Rect> = None;
+        // the page's area: right of the rail, above a phone's tab bar
+        let page_rect = root.available_rect_before_wrap();
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(t.bg).inner_margin(egui::Margin {
                 left: mx,
@@ -551,9 +553,9 @@ impl SettingsPanel {
             && !self.prompt_open
         {
             let content = if phone {
-                root.ctx().content_rect()
+                page_rect
             } else {
-                form
+                egui::Rect::from_x_y_ranges(form.x_range(), page_rect.y_range())
             };
             let bar = crate::ds::surfaces::DirtyBar::new(
                 self.tab_dirty(self.tab),
