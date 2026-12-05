@@ -1077,6 +1077,7 @@ mod tests {
             own: own.clone(),
             defaults: Profile::default(),
             rev: 9,
+            house: "home".into(),
         };
         let browser = DeviceKey::Browser([7; 16]);
         let client = [

@@ -235,6 +235,9 @@ pub struct DeviceSettings {
     pub media: crate::media_bar::MediaBarSettings,
     /// The quick access pill (P8.11.2): the hub's list, hidden, or an own list.
     pub quick: crate::quick_bar::QuickChoice,
+    /// This device got its profile from a 1.2 hub at least once (local only): a device
+    /// without the mark uploads its 1.1 settings once (ADR 0054).
+    pub profile_synced: bool,
 }
 
 /// Resolves the device name shown in the header (P8.3.3, U13, D22):
@@ -332,6 +335,7 @@ impl DeviceSettings {
                 "default_view" if !v.is_empty() => s.default_view = Some(v.into()),
                 "media_bar" => s.media.show = v != "false",
                 "quick" => s.quick = crate::quick_bar::QuickChoice::parse(v),
+                "profile_synced" => s.profile_synced = v == "true",
                 "media_pin" if !v.is_empty() => s.media.pin = Some(media_ref(v)),
                 "media_extra" => {
                     s.media.extra = v
@@ -363,6 +367,9 @@ impl DeviceSettings {
         out.push_str(&format!(";media_bar={}", self.media.show));
         out.push_str(";quick=");
         out.push_str(&self.quick.to_text());
+        if self.profile_synced {
+            out.push_str(";profile_synced=true");
+        }
         if let Some(p) = &self.media.pin {
             out.push_str(";media_pin=");
             out.push_str(p.id.as_str());

@@ -697,6 +697,7 @@ settings-err-hub-address = Enter the hub as host or host:port.
 settings-err-night = Enter the night as from-to, for example 22:00-06:00.
 settings-err-language = Unknown language.
 settings-err-store = The settings could not be saved.
+profile-conflict = Settings were changed by an admin; this device shows the new ones.
 role-standalone = Standalone
 role-hub = Hub (no window)
 role-hub-app = Hub with app

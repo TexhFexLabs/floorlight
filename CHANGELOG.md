@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stale edits are answered with the current profile and a conflict notice.
 - Hub: admins list every device (paired apps, the hub display, HA panel browsers) and
   reload, identify, reset, rename, remove or copy settings from another device.
+- Apps and browsers take their settings from their device profile on the hub, keep the last
+  one locally for a flash-free start, upload their 1.1 settings once, and send edits made
+  while the hub was away when it is back.
 - Browser demo (ADR 0053): after a few seconds without input the house turns slowly; any
   touch, click or key stops it. `?tour` plays a 26 s tour (a full turn, a flight into a room,
   lamps off and on, the heatmap) for recordings, and `?lang=en|de` picks the language.

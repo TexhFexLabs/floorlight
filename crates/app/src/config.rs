@@ -538,6 +538,10 @@ impl DeviceConfig {
                 .and_then(toml::Value::as_bool)
                 .unwrap_or(false);
             s.device_name = text(d, "name").filter(|n| !n.trim().is_empty());
+            s.profile_synced = d
+                .get("profile_synced")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false);
             // `quick = "hub" | "hidden" | ["light.a", …]` (P8.11.2, ADR 0047)
             s.quick = match d.get("quick") {
                 Some(toml::Value::Array(a)) => floorlight_ui::quick_bar::QuickChoice::parse(
@@ -640,6 +644,11 @@ impl DeviceConfig {
             }
         }
         d.insert("keyring".into(), toml::Value::Boolean(s.keyring));
+        if s.profile_synced {
+            d.insert("profile_synced".into(), toml::Value::Boolean(true));
+        } else {
+            d.remove("profile_synced");
+        }
         put(
             d,
             "name",

@@ -524,7 +524,7 @@ fn remove_paired_revokes_token() {
 fn rename_reset_and_copy_push_to_the_device_and_answer_the_admin() {
     let mut core = Core::new();
     let mut f = fanout("actions");
-    f.set_house_stem("flat");
+    f.set_house_stem("flat", &core);
     let (adm, aq) = paired(&mut f, &mut core, Role::Admin, 1);
     let (src, _) = paired(&mut f, &mut core, Role::Viewer, 2);
     let (_, dq) = paired(&mut f, &mut core, Role::Viewer, 3);
@@ -590,4 +590,19 @@ fn non_admin_cannot_act_on_devices() {
         assert!(matches!(&q.drain()[..], [ServerMsg::Refused { .. }]));
     }
     assert!(t.drain().is_empty());
+}
+
+/// Review focus 4: a house switch hands every device the new house's values.
+#[test]
+fn house_switch_pushes_profiles_with_the_new_stem() {
+    let mut core = Core::new();
+    let mut f = fanout("stem");
+    f.set_house_stem("home", &core);
+    let (_, q) = paired(&mut f, &mut core, Role::Viewer, 2);
+    f.set_house_stem("home", &core);
+    assert!(q.profiles().is_empty(), "no change, no push");
+    f.set_house_stem("cabin", &core);
+    let got = q.profiles();
+    assert_eq!(got.len(), 1);
+    assert_eq!(&*got[0].2.house, "cabin");
 }

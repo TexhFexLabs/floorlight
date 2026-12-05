@@ -128,6 +128,7 @@ impl ProfileStore {
     }
 
     /// What `key` sees: its own layer (empty for an unknown device) and the defaults.
+    /// `house` stays empty: the fanout knows the served house.
     pub fn view(&self, key: &DeviceKey) -> ProfileView {
         let (own, rev) = self
             .devices
@@ -138,6 +139,7 @@ impl ProfileStore {
             own,
             defaults: self.defaults.clone(),
             rev,
+            house: Box::default(),
         }
     }
 

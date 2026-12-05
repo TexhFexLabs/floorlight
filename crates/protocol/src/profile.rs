@@ -171,6 +171,16 @@ pub struct ProfileView {
     /// The admin defaults; `locks` is always empty here.
     pub defaults: Profile,
     pub rev: u64,
+    /// The file stem of the house the hub serves: per-house values are read from
+    /// `houses[house]`.
+    pub house: Box<str>,
+}
+
+impl ProfileView {
+    /// Like [`ProfileView::get`] for the served house.
+    pub fn current(&self, key: FieldKey) -> (Option<&str>, Source) {
+        self.get(key, Some(&self.house))
+    }
 }
 
 /// Which layer answered a lookup.
@@ -284,6 +294,7 @@ mod tests {
                 ..Profile::default()
             },
             rev: 3,
+            house: "home".into(),
         };
         assert_eq!(
             view.get(FieldKey::ThemeDark, None),
@@ -406,6 +417,7 @@ mod tests {
                 ..Profile::default()
             },
             rev: 42,
+            house: "home".into(),
         };
         let bytes = postcard::to_allocvec(&view).expect("encode");
         let back: ProfileView = postcard::from_bytes(&bytes).expect("decode");

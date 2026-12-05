@@ -471,6 +471,13 @@ pub struct Shell {
     overlay_cmds: Vec<floorlight_protocol::Command>,
     /// This device's viewer preferences; read from the host on the first frame.
     prefs: Option<DevicePrefs>,
+    /// `replica.profile_rev()` and `replica.profile_conflicts()` last handled (phase 10).
+    profile_seen: u32,
+    conflicts_seen: u32,
+    /// The last profile of this device: the base of an edit made while the hub is away.
+    last_profile: Option<floorlight_protocol::ProfileView>,
+    /// Settings saved while the hub was away; sent with the next profile (ADR 0054).
+    pending_profile: Option<crate::app::settings::DeviceSettings>,
     /// The heatmap (P4.1.4) and whether the house changed under it.
     heat: crate::heat::HeatState,
     heat_stale: bool,
@@ -547,6 +554,10 @@ impl Shell {
             overlay_memory: OverlayMemory::default(),
             overlay_cmds: Vec::new(),
             prefs: None,
+            profile_seen: 0,
+            conflicts_seen: 0,
+            last_profile: None,
+            pending_profile: None,
             heat: crate::heat::HeatState::default(),
             heat_stale: true,
             artwork: Default::default(),
@@ -1139,6 +1150,17 @@ impl Shell {
             self.ui.process = host.process_info();
         }
         let prefs = *self.prefs.get_or_insert_with(|| host.prefs());
+        // this device's profile from the hub (phase 10): never per frame, only on change
+        if self.state.replica.profile_rev() != self.profile_seen {
+            self.profile_seen = self.state.replica.profile_rev();
+            self.on_profile(host);
+        }
+        if self.state.replica.profile_conflicts() != self.conflicts_seen {
+            self.conflicts_seen = self.state.replica.profile_conflicts();
+            let text = self.ui.i18n.t("profile-conflict").into_owned();
+            self.ui.notice_text = Some((text, now_ms + 6_000));
+        }
+        let prefs = self.prefs.unwrap_or(prefs);
         // the motion preference applies at once, in every frame path (P8.6.3)
         let motion = crate::ds::motion::effective(prefs.motion, prefs.quality);
         crate::ds::set_motion(&self.egui_ctx, motion);
@@ -1617,6 +1639,98 @@ impl Shell {
         full
     }
 
+    /// A new profile of this device (phase 10, ADR 0054): a 1.1 device uploads its own
+    /// settings once, settings saved while the hub was away are sent now, and the
+    /// resolved settings are applied and kept locally (so the next start shows them at
+    /// once, before the hub answers).
+    fn on_profile(&mut self, host: &mut dyn Host) {
+        use crate::app::profile;
+        let Some((key, view)) = self.state.replica.profile() else {
+            return;
+        };
+        let (key, view) = (key.copied(), view.clone());
+        let mut local = host.device_settings();
+        if key.is_some() {
+            if let Some(pending) = self.pending_profile.take() {
+                let base = self.last_profile.as_ref().unwrap_or(&view);
+                self.send(ClientMsg::SetProfile {
+                    target: None,
+                    house: view.house.clone(),
+                    own: profile::own_layer(base, &pending),
+                    base_rev: base.rev,
+                });
+            } else if !local.profile_synced && view.rev == 0 && view.own.is_empty() {
+                let own = profile::first_upload(&local, &view.house);
+                local.profile_synced = true;
+                if let Err(e) = host.set_device_settings(&local) {
+                    tracing::warn!(error = %e, "cannot store the device settings");
+                }
+                if !own.is_empty() {
+                    tracing::info!("uploading this device's settings to the hub once");
+                    self.send(ClientMsg::SetProfile {
+                        target: None,
+                        house: view.house.clone(),
+                        own,
+                        base_rev: 0,
+                    });
+                    // the hub answers with the profile that holds them
+                    self.last_profile = Some(view);
+                    return;
+                }
+            }
+        }
+        let mut eff = profile::resolve(&local, &view);
+        eff.profile_synced |= key.is_some();
+        if eff != local
+            && let Err(e) = host.set_device_settings(&eff)
+        {
+            tracing::warn!(error = %e, "cannot keep the device profile locally");
+        }
+        self.apply_device_settings(&eff);
+        self.last_profile = Some(view);
+    }
+
+    /// The device form was saved: its synced fields go to the hub as this device's own
+    /// layer; while the hub is away they wait for the next profile. An HA panel session
+    /// without an id keeps them for the page only.
+    fn send_profile_edit(&mut self, s: &crate::app::settings::DeviceSettings) {
+        match self.state.replica.profile() {
+            Some((Some(_), view)) => {
+                let msg = ClientMsg::SetProfile {
+                    target: None,
+                    house: view.house.clone(),
+                    own: crate::app::profile::own_layer(view, s),
+                    base_rev: view.rev,
+                };
+                self.send(msg);
+            }
+            Some((None, _)) => {}
+            None => self.pending_profile = Some(s.clone()),
+        }
+    }
+
+    /// Applies device settings to the running UI (a save, a profile from the hub).
+    fn apply_device_settings(&mut self, s: &crate::app::settings::DeviceSettings) {
+        let lang = s.effective_language(&self.ui.process).to_owned();
+        if lang != self.ui.i18n.lang() {
+            self.ui.i18n = crate::I18n::new(&lang);
+        }
+        self.prefs = Some(s.prefs);
+        self.ui.osk_mode = s.osk;
+        self.ui.media_bar.settings = s.media.clone();
+        self.ui.quick_bar.choice = s.quick.clone();
+        self.ui.device_name_setting = s.device_name.clone();
+        self.default_view = s.default_view.clone();
+        if self.idle.as_ref().is_some_and(|m| m.settings() != s.kiosk) {
+            // new timings start fresh with the next input or timer
+            self.idle = None;
+        }
+        if !self.ui.settings.device_dirty() {
+            self.ui.settings.saved(s.clone());
+        }
+        self.request_redraw();
+    }
+
     /// Opens the settings window and carries out what it asked for (P6.1.1).
     fn settings_actions(&mut self, host: &mut dyn Host) {
         use crate::panels::settings::SettingsAction;
@@ -1643,15 +1757,8 @@ impl Shell {
                 } else {
                     match host.set_device_settings(&s) {
                         Ok(()) => {
-                            let lang = s.effective_language(&self.ui.process).to_owned();
-                            if lang != self.ui.i18n.lang() {
-                                self.ui.i18n = crate::I18n::new(&lang);
-                            }
-                            self.prefs = Some(s.prefs);
-                            self.ui.osk_mode = s.osk;
-                            self.ui.media_bar.settings = s.media.clone();
-                            self.ui.quick_bar.choice = s.quick.clone();
-                            self.ui.device_name_setting = s.device_name.clone();
+                            self.send_profile_edit(&s);
+                            self.apply_device_settings(&s);
                             self.ui.settings.saved(s);
                         }
                         Err(e) => {

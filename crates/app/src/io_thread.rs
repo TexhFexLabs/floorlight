@@ -1798,7 +1798,7 @@ impl Io {
             .as_ref()
             .and_then(|h| h.path().file_stem()?.to_str().map(str::to_owned));
         if let Some(stem) = stem {
-            self.fanout.set_house_stem(&stem);
+            self.fanout.set_house_stem(&stem, &self.core);
         }
     }
 

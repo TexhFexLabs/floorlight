@@ -377,9 +377,22 @@ impl Fanout {
         }
     }
 
-    /// The served house's file stem (per-house profile values, ADR 0054).
-    pub fn set_house_stem(&mut self, stem: &str) {
-        self.house_stem = stem.into();
+    /// The served house's file stem (per-house profile values, ADR 0054). On a change
+    /// every session gets its profile again, so it reads the new house's values.
+    pub fn set_house_stem(&mut self, stem: &str, core: &Core) {
+        if *self.house_stem != *stem {
+            self.house_stem = stem.into();
+            self.push_profiles(None, core);
+        }
+    }
+
+    /// The profile `key` sees (`None`: an HA panel session without an id), for the
+    /// served house.
+    fn view_of(&self, key: Option<DeviceKey>) -> Option<ProfileView> {
+        let store = self.profiles.as_ref()?;
+        let mut view = key.map_or_else(|| store.anonymous_view(), |k| store.view(&k));
+        view.house.clone_from(&self.house_stem);
+        Some(view)
     }
 
     /// Forgets a device's profile (its pairing was revoked). Its open sessions get the
@@ -1046,10 +1059,9 @@ impl Fanout {
 
     /// Sends session `s` (if still open) the profile of `key` (`None`: the defaults only).
     fn reply_profile(&mut self, s: SessionId, key: Option<DeviceKey>, core: &Core) {
-        let (Some(store), Some(i)) = (self.profiles.as_ref(), self.index(s)) else {
+        let (Some(view), Some(i)) = (self.view_of(key), self.index(s)) else {
             return;
         };
-        let view = key.map_or_else(|| store.anonymous_view(), |k| store.view(&k));
         let mine = self.sessions[i].key == key;
         self.reply(i, ServerMsg::Profile { key, mine, view }, core);
     }
@@ -1057,29 +1069,31 @@ impl Fanout {
     /// Sends the current profile to every greeted session of `key`, or (with `None`) to
     /// every greeted session.
     fn push_profiles(&mut self, key: Option<DeviceKey>, core: &Core) {
-        let Some(store) = self.profiles.as_ref() else {
+        if self.profiles.is_none() {
             return;
-        };
+        }
         let mut cache: Option<(Option<DeviceKey>, ProfileView)> = None;
-        for s in &mut self.sessions {
-            if !s.greeted || key.is_some_and(|k| s.key != Some(k)) {
+        for i in 0..self.sessions.len() {
+            let session_key = self.sessions[i].key;
+            if !self.sessions[i].greeted || key.is_some_and(|k| session_key != Some(k)) {
                 continue;
             }
             let view = match &cache {
-                Some((k, v)) if *k == s.key => v.clone(),
+                Some((k, v)) if *k == session_key => v.clone(),
                 _ => {
-                    let v = s
-                        .key
-                        .map_or_else(|| store.anonymous_view(), |k| store.view(&k));
-                    cache = Some((s.key, v.clone()));
+                    let Some(v) = self.view_of(session_key) else {
+                        return;
+                    };
+                    cache = Some((session_key, v.clone()));
                     v
                 }
             };
             let msg = ServerMsg::Profile {
-                key: s.key,
+                key: session_key,
                 mine: true,
                 view,
             };
+            let s = &mut self.sessions[i];
             if s.push(msg, core).is_err() {
                 self.gone.push(s.id);
             }

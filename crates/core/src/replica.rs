@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use floorlight_protocol::{
-    ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, DeviceInfo, EntityDiff,
-    EntityRef, EntityState, OptimisticPatch, Role, SaveOutcome, ServerMsg,
+    ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, DeviceInfo, DeviceKey,
+    EntityDiff, EntityRef, EntityState, OptimisticPatch, ProfileView, Role, SaveOutcome, ServerMsg,
 };
 
 /// Home Assistant version and entity count reported by the core host (P8.3.3).
@@ -82,6 +82,10 @@ pub struct Replica {
     /// The themes from the core host (P5.3.1) and a counter bumped on every change.
     theme: Option<floorlight_protocol::theme::ThemeSpec>,
     theme_rev: u32,
+    /// This device's profile and a counter bumped on every one (phase 10).
+    profile: Option<(Option<DeviceKey>, ProfileView)>,
+    profile_rev: u32,
+    profile_conflicts: u32,
     /// The hub's quick access list (P8.11.2).
     quick: Vec<EntityRef>,
     /// The sound and setup entities per player (`ServerMsg::DeviceControls`, P8.G.5).
@@ -125,6 +129,9 @@ impl Replica {
             sun: None,
             theme: None,
             theme_rev: 0,
+            profile: None,
+            profile_rev: 0,
+            profile_conflicts: 0,
             quick: Vec::new(),
             device_controls: Vec::new(),
         }
@@ -151,11 +158,17 @@ impl Replica {
             | ServerMsg::HaLoginState(_)
             | ServerMsg::RestoreFailed(_)
             | ServerMsg::HouseRefused(_)
-            // device profiles reach the replica in P10.3.1
-            | ServerMsg::Profile { .. }
             | ServerMsg::Profiles(_)
-            | ServerMsg::DeviceDo(_)
-            | ServerMsg::ProfileConflict => {}
+            | ServerMsg::DeviceDo(_) => {}
+            ServerMsg::Profile { key, mine, view } => {
+                if *mine {
+                    self.profile = Some((*key, view.clone()));
+                    self.profile_rev = self.profile_rev.wrapping_add(1);
+                }
+            }
+            ServerMsg::ProfileConflict => {
+                self.profile_conflicts = self.profile_conflicts.wrapping_add(1);
+            }
             ServerMsg::DeviceControls { of, controls } => {
                 self.device_controls.retain(|(e, _)| e != of);
                 self.device_controls.push((of.clone(), controls.clone()));
@@ -174,7 +187,13 @@ impl Replica {
                     entity_count: *entity_count,
                 });
             }
-            ServerMsg::HubLink(s) => self.hub_link = Some(*s),
+            ServerMsg::HubLink(s) => {
+                self.hub_link = Some(*s);
+                // edits made while the hub is away wait for the next profile (ADR 0054)
+                if *s != ConnectionState::Connected {
+                    self.profile = None;
+                }
+            }
             ServerMsg::HaEvent(e) => {
                 if self.events.len() == EVENT_RING {
                     self.events.pop_back();
@@ -199,6 +218,8 @@ impl Replica {
             ServerMsg::Welcome { role, device, .. } => {
                 self.role = Some(*role);
                 self.this_device = device.clone();
+                // a new session: its profile follows the welcome
+                self.profile = None;
                 // the UI asks for its series again in the new session
                 self.history.clear();
                 // a new session: a save in flight (or its answer) went down with the old
@@ -376,6 +397,22 @@ impl Replica {
 
     pub fn theme_rev(&self) -> u32 {
         self.theme_rev
+    }
+
+    /// This device's profile (phase 10, ADR 0054) while the session with the hub stands:
+    /// its key (`None` for an HA panel session without an id) and the view.
+    pub fn profile(&self) -> Option<(Option<&DeviceKey>, &ProfileView)> {
+        self.profile.as_ref().map(|(k, v)| (k.as_ref(), v))
+    }
+
+    /// Bumped on every profile of this device.
+    pub fn profile_rev(&self) -> u32 {
+        self.profile_rev
+    }
+
+    /// Bumped on every `ProfileConflict`: an edit lost against a newer one.
+    pub fn profile_conflicts(&self) -> u32 {
+        self.profile_conflicts
     }
 
     /// The live sun (P5.2.1); `None` until the core host knows HA's location.
@@ -1113,5 +1150,61 @@ mod tests {
         rep.apply(&delta("light.a", "unavailable"), 0);
         assert!(toggle(&rep, &r("light.a")).is_none());
         assert!(toggle(&rep, &r("light.missing")).is_none());
+    }
+
+    /// Phase 10: the own profile is kept, another device's is not; a new session or a
+    /// lost hub link forgets it until the next one arrives.
+    #[test]
+    fn profile_follows_session() {
+        use floorlight_protocol::{FieldKey, Profile};
+        let mut r = Replica::new();
+        let mut own = Profile::default();
+        own.values.insert(FieldKey::Language, "de".into());
+        let view = ProfileView {
+            own,
+            house: "home".into(),
+            ..ProfileView::default()
+        };
+        let key = Some(DeviceKey::Local);
+        r.apply(
+            &ServerMsg::Profile {
+                key: Some(DeviceKey::Browser([1; 16])),
+                mine: false,
+                view: ProfileView::default(),
+            },
+            0,
+        );
+        assert!(r.profile().is_none(), "an admin's look at another device");
+        r.apply(
+            &ServerMsg::Profile {
+                key,
+                mine: true,
+                view: view.clone(),
+            },
+            0,
+        );
+        assert_eq!(r.profile(), Some((Some(&DeviceKey::Local), &view)));
+        assert_eq!(r.profile_rev(), 1);
+        r.apply(&ServerMsg::ProfileConflict, 0);
+        assert_eq!(r.profile_conflicts(), 1);
+        r.apply(&ServerMsg::HubLink(ConnectionState::Disconnected), 0);
+        assert!(r.profile().is_none());
+        r.apply(
+            &ServerMsg::Profile {
+                key,
+                mine: true,
+                view,
+            },
+            0,
+        );
+        r.apply(
+            &ServerMsg::Welcome {
+                role: Role::Admin,
+                house_rev: 1,
+                device: None,
+            },
+            0,
+        );
+        assert!(r.profile().is_none());
     }
 }
