@@ -17,4 +17,7 @@ pub use msg::{
     OptimisticPatch, PROTOCOL_VERSION, PairRequest, PairResponse, Role, SaveOutcome, Secret,
     SeriesHistory, ServerMsg, SunState, artwork_key, decode, encode,
 };
-pub use profile::{FieldKey, Profile, ProfileView, Source, Values, strip_builtin};
+pub use profile::{
+    DeviceActionKind, DeviceDoKind, DeviceKey, DeviceKind, FieldKey, Profile, ProfileEntry,
+    ProfileView, Source, Values, strip_builtin,
+};

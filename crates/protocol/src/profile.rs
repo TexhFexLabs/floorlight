@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::msg::{DeviceId, Role};
+
 /// One synced device setting (design §4.2). The variant order is the wire order: append
 /// only, never reorder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -198,6 +200,62 @@ impl ProfileView {
     pub fn is_locked(&self, key: FieldKey) -> bool {
         self.own.locks.contains(&key)
     }
+}
+
+/// Which device a profile belongs to (design §4.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum DeviceKey {
+    /// A native client or paired browser, by its pairing token's device id.
+    Paired(DeviceId),
+    /// The hub's own display (hub+app) and the standalone app.
+    Local,
+    /// A browser in the Home Assistant panel: the 128-bit id it keeps in `localStorage`.
+    Browser([u8; 16]),
+}
+
+/// What kind of screen a device is, for the Devices tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeviceKind {
+    App,
+    Browser,
+    HubDisplay,
+}
+
+/// One row of the Devices tab (`ServerMsg::Profiles`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileEntry {
+    pub key: DeviceKey,
+    pub name: Box<str>,
+    pub kind: DeviceKind,
+    pub role: Role,
+    pub online: bool,
+    /// Unix milliseconds; 0 = never.
+    pub last_seen_ms: u64,
+    /// The HA user who first opened an HA panel browser.
+    pub first_user: Option<Box<str>>,
+}
+
+/// An admin action on a device (`ClientMsg::DeviceAction`, design §4.5).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeviceActionKind {
+    /// The device reloads house, settings and theme.
+    Reload,
+    /// The device shows its name full-screen for 5 s.
+    Identify,
+    /// Clears every override (not the name, not the locks).
+    Reset,
+    /// Copies another device's overrides (not its name, location room or locks).
+    CopyFrom(DeviceKey),
+    /// Forgets the device (a paired device is also revoked).
+    Remove,
+    Rename(Box<str>),
+}
+
+/// What the hub tells a device to do (`ServerMsg::DeviceDo`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeviceDoKind {
+    Reload,
+    Identify,
 }
 
 /// Removes every entry of `values` that equals the built-in value for its key (design

@@ -405,7 +405,15 @@ impl Core {
             | ClientMsg::SelectHouse { .. }
             | ClientMsg::HaLogin { .. }
             | ClientMsg::HaLoginMfa { .. }
-            | ClientMsg::HaLoginCancel => {
+            | ClientMsg::HaLoginCancel
+            | ClientMsg::Identify { .. }
+            | ClientMsg::GetProfile { .. }
+            | ClientMsg::SetProfile { .. }
+            | ClientMsg::SetDefaults(_)
+            | ClientMsg::SetLocks { .. }
+            | ClientMsg::ListProfiles
+            | ClientMsg::DeviceAction { .. }
+            | ClientMsg::TestAnnounce => {
                 // device management is the hub's job (`floorlight_hub::fanout`)
                 tracing::debug!("device message reached the core; ignored");
                 None

@@ -59,3 +59,4 @@ Markers: **[U]** Owner · **[C]** Claude (lead dev, open to objection) · **[P]*
 | 0051 | [Outdoor areas (terrace)](0051-outdoor-areas.md) | Owner (option A: a room marked outdoors); Claude (O1–O6, mechanism) | Accepted; extends 0013 and 0041, protocol 3 |
 | 0052 | [Room lighting: face light, lamp light, contact shadows](0052-room-lighting.md) | Owner (face light, room-bound lamp light, contact shadows at High); Claude (L1–L3 mechanism, numbers, tiers) | Accepted; supersedes the lamp-light line of 0019 and the SSAO line of 0045 |
 | 0053 | [Demo site showcase: idle turn, tour, link preview](0053-demo-site-showcase.md) | Owner (idle turn, tour video, preview, title); Claude (mechanism, timings) | Accepted; extends 0005 and 0024 for the demo site only |
+| 0055 | [Protocol 4: device profile messages](0055-protocol-4.md) | Owner (device profiles, rights); Claude (wire format) | Accepted; extends 0033, protocol 4 |

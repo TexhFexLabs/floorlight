@@ -150,7 +150,12 @@ impl Replica {
             | ServerMsg::Backups(_)
             | ServerMsg::HaLoginState(_)
             | ServerMsg::RestoreFailed(_)
-            | ServerMsg::HouseRefused(_) => {}
+            | ServerMsg::HouseRefused(_)
+            // device profiles reach the replica in P10.3.1
+            | ServerMsg::Profile { .. }
+            | ServerMsg::Profiles(_)
+            | ServerMsg::DeviceDo(_)
+            | ServerMsg::ProfileConflict => {}
             ServerMsg::DeviceControls { of, controls } => {
                 self.device_controls.retain(|(e, _)| e != of);
                 self.device_controls.push((of.clone(), controls.clone()));

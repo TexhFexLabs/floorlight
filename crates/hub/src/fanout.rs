@@ -581,6 +581,22 @@ impl Fanout {
             }
             return None;
         }
+        if matches!(
+            msg,
+            ClientMsg::Identify { .. }
+                | ClientMsg::GetProfile { .. }
+                | ClientMsg::SetProfile { .. }
+                | ClientMsg::SetDefaults(_)
+                | ClientMsg::SetLocks { .. }
+                | ClientMsg::ListProfiles
+                | ClientMsg::DeviceAction { .. }
+                | ClientMsg::TestAnnounce
+        ) {
+            // device profiles are served from P10.2.2 on
+            let what = roles::request_name(&msg).into();
+            self.reply(i, ServerMsg::Refused { what }, core);
+            return None;
+        }
         let admin = match &msg {
             ClientMsg::GetHubSettings => Some(AdminRequest::GetHubSettings),
             ClientMsg::SetHubSettings(s) => Some(AdminRequest::SetHubSettings(s.clone())),

@@ -5,9 +5,12 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::entity::{Attributes, EntityDiff, EntityRef, EntityState};
+use crate::profile::{
+    DeviceActionKind, DeviceDoKind, DeviceKey, FieldKey, Profile, ProfileEntry, ProfileView,
+};
 
 /// Bumped on every incompatible change to [`ServerMsg`] or [`ClientMsg`].
-pub const PROTOCOL_VERSION: u16 = 3;
+pub const PROTOCOL_VERSION: u16 = 4;
 
 /// The largest file a client uploads in one message (`ClientMsg::ImportBundle`): the
 /// hub's 16 MiB message limit minus room for the frame itself (phase 6 review I1).
@@ -431,6 +434,19 @@ pub enum ServerMsg {
         of: EntityRef,
         controls: Vec<EntityRef>,
     },
+    /// A device's profile (phase 10, ADR 0054/0055): the session's own after `Welcome`
+    /// and after every write to it, and the one an admin asked for with `GetProfile`.
+    Profile {
+        key: Option<DeviceKey>,
+        view: ProfileView,
+    },
+    /// The answer to `ClientMsg::ListProfiles` (admin): every known device.
+    Profiles(Vec<ProfileEntry>),
+    /// An admin asked this device to act (Settings → Devices).
+    DeviceDo(DeviceDoKind),
+    /// A `SetProfile` was based on an old revision: the hub's version won and was sent
+    /// right before this message.
+    ProfileConflict,
 }
 
 /// The domains a quick access chip may show (ADR 0047): toggles, runs and modes.
@@ -643,6 +659,42 @@ pub enum ClientMsg {
     GetDeviceControls {
         of: EntityRef,
     },
+    /// An HA panel browser names itself right after `Hello` (phase 10, ADR 0055): its
+    /// stable 128-bit id and its user agent. Other clients never send it.
+    Identify {
+        browser: [u8; 16],
+        agent: Box<str>,
+    },
+    /// A device profile: `None` = this session's own device (any role); `Some` = another
+    /// device (admin).
+    GetProfile {
+        target: Option<DeviceKey>,
+    },
+    /// Writes a device's own layer for `house` (per-house values are taken from
+    /// `own.houses[house]`; `own.locks` is ignored). `base_rev` is the revision the edit
+    /// was based on; an older one is a conflict. `None` = own device (any role).
+    SetProfile {
+        target: Option<DeviceKey>,
+        house: Box<str>,
+        own: Profile,
+        base_rev: u64,
+    },
+    /// Admin: replaces the defaults for all devices (`locks` is ignored).
+    SetDefaults(Profile),
+    /// Admin: the locked fields of one device.
+    SetLocks {
+        target: DeviceKey,
+        locks: std::collections::BTreeSet<FieldKey>,
+    },
+    /// Admin: every known device (`ServerMsg::Profiles`).
+    ListProfiles,
+    /// Admin: an action on one device.
+    DeviceAction {
+        target: DeviceKey,
+        action: DeviceActionKind,
+    },
+    /// Any role: a test announcement on this device's speaker.
+    TestAnnounce,
 }
 
 /// One series of the 24 h history (P4.4.2): 1-minute buckets as `[min, avg, max]`, oldest
@@ -1006,8 +1058,78 @@ mod tests {
     /// the hub settings and more; a 1.0.0-rc client and hub must refuse each other.
     /// 3 since 1.1.0 (P9.2, ADR 0051): `ThemePalette` gained `outdoor_floor`, so a 1.0
     /// client would misread the themes of a 1.1 hub.
-    fn version_is_three() {
-        assert_eq!(PROTOCOL_VERSION, 3);
+    /// 4 since 1.2.0 (phase 10, ADR 0055): device profiles and per-device themes.
+    fn version_is_4() {
+        assert_eq!(PROTOCOL_VERSION, 4);
+    }
+
+    /// Phase 10: every new message survives postcard.
+    #[test]
+    fn new_messages_round_trip() {
+        use crate::profile::DeviceKind;
+        let mut own = Profile::default();
+        own.values.insert(FieldKey::ThemeDark, "Neon".into());
+        own.locks.insert(FieldKey::ThemeMode);
+        let view = ProfileView {
+            own: own.clone(),
+            defaults: Profile::default(),
+            rev: 9,
+        };
+        let browser = DeviceKey::Browser([7; 16]);
+        let client = [
+            ClientMsg::Identify {
+                browser: [7; 16],
+                agent: "Safari iPad".into(),
+            },
+            ClientMsg::GetProfile { target: None },
+            ClientMsg::GetProfile {
+                target: Some(DeviceKey::Paired(DeviceId(3))),
+            },
+            ClientMsg::SetProfile {
+                target: None,
+                house: "home".into(),
+                own: own.clone(),
+                base_rev: 9,
+            },
+            ClientMsg::SetDefaults(own.clone()),
+            ClientMsg::SetLocks {
+                target: browser,
+                locks: own.locks.clone(),
+            },
+            ClientMsg::ListProfiles,
+            ClientMsg::DeviceAction {
+                target: DeviceKey::Local,
+                action: DeviceActionKind::CopyFrom(browser),
+            },
+            ClientMsg::DeviceAction {
+                target: browser,
+                action: DeviceActionKind::Rename("Flur".into()),
+            },
+            ClientMsg::TestAnnounce,
+        ];
+        for m in client {
+            assert_eq!(decode::<ClientMsg>(&encode(&m)).unwrap(), m);
+        }
+        let server = [
+            ServerMsg::Profile {
+                key: Some(browser),
+                view,
+            },
+            ServerMsg::Profiles(vec![ProfileEntry {
+                key: browser,
+                name: "Safari iPad".into(),
+                kind: DeviceKind::Browser,
+                role: Role::Controller,
+                online: true,
+                last_seen_ms: 1_700_000_000_000,
+                first_user: Some("Kim".into()),
+            }]),
+            ServerMsg::DeviceDo(DeviceDoKind::Identify),
+            ServerMsg::ProfileConflict,
+        ];
+        for m in server {
+            assert_eq!(decode::<ServerMsg>(&encode(&m)).unwrap(), m);
+        }
     }
 
     /// P8.3.3: `HaInfo` and `Welcome` with `device` round-trip through postcard.

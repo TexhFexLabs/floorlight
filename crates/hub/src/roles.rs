@@ -13,7 +13,11 @@ pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
         | ClientMsg::GetHouse
         | ClientMsg::GetArtwork { .. }
         | ClientMsg::GetHistory { .. }
-        | ClientMsg::GetDeviceControls { .. } => true,
+        | ClientMsg::GetDeviceControls { .. }
+        | ClientMsg::Identify { .. }
+        | ClientMsg::GetProfile { target: None }
+        | ClientMsg::SetProfile { target: None, .. }
+        | ClientMsg::TestAnnounce => true,
         ClientMsg::Command { .. } => role >= Role::Controller,
         ClientMsg::SaveHouse { .. }
         | ClientMsg::ListEntities { .. }
@@ -32,7 +36,15 @@ pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
         | ClientMsg::HaLogin { .. }
         | ClientMsg::HaLoginMfa { .. }
         | ClientMsg::HaLoginCancel
-        | ClientMsg::SelectHouse { .. } => role == Role::Admin,
+        | ClientMsg::SelectHouse { .. }
+        | ClientMsg::GetProfile { target: Some(_) }
+        | ClientMsg::SetProfile {
+            target: Some(_), ..
+        }
+        | ClientMsg::SetDefaults(_)
+        | ClientMsg::SetLocks { .. }
+        | ClientMsg::ListProfiles
+        | ClientMsg::DeviceAction { .. } => role == Role::Admin,
     }
 }
 
@@ -63,6 +75,14 @@ pub fn request_name(msg: &ClientMsg) -> &'static str {
         ClientMsg::HaLoginMfa { .. } => "ha-login-mfa",
         ClientMsg::HaLoginCancel => "ha-login-cancel",
         ClientMsg::SelectHouse { .. } => "select-house",
+        ClientMsg::Identify { .. } => "identify",
+        ClientMsg::GetProfile { .. } => "get-profile",
+        ClientMsg::SetProfile { .. } => "set-profile",
+        ClientMsg::SetDefaults(_) => "set-defaults",
+        ClientMsg::SetLocks { .. } => "set-locks",
+        ClientMsg::ListProfiles => "list-profiles",
+        ClientMsg::DeviceAction { .. } => "device-action",
+        ClientMsg::TestAnnounce => "test-announce",
     }
 }
 
@@ -217,6 +237,61 @@ mod tests {
         };
         for role in [Role::Viewer, Role::Controller, Role::Admin] {
             assert!(allowed(role, &m), "{role:?}");
+        }
+    }
+
+    /// Phase 10 (ADR 0055): every role edits its own device; other devices, the
+    /// defaults, locks and device actions are admin-only.
+    #[test]
+    fn viewer_may_edit_only_own_profile() {
+        use floorlight_protocol::{DeviceActionKind, DeviceKey, Profile};
+        let other = Some(DeviceKey::Local);
+        let own_set = ClientMsg::SetProfile {
+            target: None,
+            house: "home".into(),
+            own: Profile::default(),
+            base_rev: 0,
+        };
+        let every_role = [
+            ClientMsg::Identify {
+                browser: [1; 16],
+                agent: "x".into(),
+            },
+            ClientMsg::GetProfile { target: None },
+            own_set,
+            ClientMsg::TestAnnounce,
+        ];
+        let admin_only = [
+            ClientMsg::GetProfile { target: other },
+            ClientMsg::SetProfile {
+                target: other,
+                house: "home".into(),
+                own: Profile::default(),
+                base_rev: 0,
+            },
+            ClientMsg::SetDefaults(Profile::default()),
+            ClientMsg::SetLocks {
+                target: DeviceKey::Local,
+                locks: Default::default(),
+            },
+            ClientMsg::ListProfiles,
+            ClientMsg::DeviceAction {
+                target: DeviceKey::Local,
+                action: DeviceActionKind::Reload,
+            },
+        ];
+        for role in [Role::Viewer, Role::Controller, Role::Admin] {
+            for m in &every_role {
+                assert!(allowed(role, m), "{role:?} {}", request_name(m));
+            }
+            for m in &admin_only {
+                assert_eq!(
+                    allowed(role, m),
+                    role == Role::Admin,
+                    "{role:?} {}",
+                    request_name(m)
+                );
+            }
         }
     }
 
