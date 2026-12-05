@@ -226,7 +226,7 @@ pub fn run_bench(
     }
     // a bench-only experiment knob to split the cost of a level (preview 5 performance):
     // `shadow1024`, `noblur`, `nomsaa`, and for `ui-anim` `noblit`, `noegui`, `nopanel`
-    // (P8.14.2), `edgeglow` (Neon's edge glow at 0.5, P10.4.3), comma-separated
+    // (P8.14.2), `edgeglow` (Neon's edge glow at 0.5 at any level, P10.4.3), comma-separated
     let tweak = std::env::var("FLOORLIGHT_BENCH_TWEAK").unwrap_or_default();
     let tweaked = |k: &str| tweak.split(',').any(|t| t.trim() == k);
     if !tweak.is_empty() {
@@ -236,6 +236,8 @@ pub fn run_bench(
                 "shadow1024" => settings.shadow = 1024,
                 "noblur" => settings.backdrop_blur = false,
                 "nomsaa" => settings.msaa = 1,
+                // the glow is an Ultra feature (ADR 0056 addendum 2); measure it anywhere
+                "edgeglow" => settings.edge_glow = true,
                 _ => {}
             }
         }

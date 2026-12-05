@@ -29,8 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The theme picked in the rail is saved for this device at once, for every role; a theme an
   admin locked on this device shows a lock and does not switch.
 - Themes may set their own glass tint (`glass = "#rrggbbaa"`); Sand uses it.
-- Themes may set `edge_glow` (0–1); Neon draws a soft glow on its edge lines at quality High
-  and Ultra (one extra draw call, nothing at Low or Medium).
+- Themes may set `edge_glow` (0–1); Neon draws a soft glow on its edge lines at quality Ultra
+  (one extra draw call, nothing at Low, Medium or High).
 - Settings: one save bar floats over the whole form at the bottom of the screen on every
   settings form (this device, Home Assistant, hub); the old inline save buttons are gone.
   Leaving a form with unsaved changes (another page, another settings tab, closing the

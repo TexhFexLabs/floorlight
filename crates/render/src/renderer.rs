@@ -1981,7 +1981,7 @@ impl Renderer {
             None => (scene_target, None),
         };
         let mut calls = 0;
-        // the theme's edge glow, at High and Ultra only (ADR 0056)
+        // the theme's edge glow, at Ultra only (ADR 0056 addendum 2)
         let glow_edges =
             self.quality.edge_glow && self.palette.edge_glow > 0.0 && self.edges.is_some();
         self.edge_glow_drawn = glow_edges;
@@ -2057,7 +2057,7 @@ impl Renderer {
         encoder.finish()
     }
 
-    /// The last scene pass drew the theme's edge glow (High and Ultra with a glowing
+    /// The last scene pass drew the theme's edge glow (Ultra with a glowing
     /// theme, ADR 0056).
     pub fn edge_glow_drawn(&self) -> bool {
         self.edge_glow_drawn

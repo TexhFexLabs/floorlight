@@ -66,7 +66,7 @@ pub struct QualitySettings {
     /// At most this many lamp lights at once (L2, ADR 0052): 8 at Low and Medium, 32 at
     /// High and Ultra.
     pub lamp_lights: u32,
-    /// The theme's edge glow (High and Ultra, ADR 0056).
+    /// The theme's edge glow (Ultra only, ADR 0056 addendum 2).
     pub edge_glow: bool,
 }
 
@@ -108,12 +108,13 @@ impl QualitySettings {
                 pcf_taps: 9,
                 edge_quads: false,
                 lamp_lights: crate::lamps::MAX_LAMP_LIGHTS as u32,
-                edge_glow: true,
+                edge_glow: false,
             },
             Quality::Ultra => Self {
                 scale: 1.5,
                 pcf_taps: 16,
                 edge_quads: true,
+                edge_glow: true,
                 ..Self::of(Quality::High)
             },
         }
@@ -351,7 +352,6 @@ mod tests {
             QualitySettings::of(Quality::High),
             QualitySettings {
                 ssao: true,
-                edge_glow: true,
                 ..q(4, 2048, 1.0, true, true, 32)
             }
         );
@@ -368,10 +368,12 @@ mod tests {
         assert!(!QualitySettings::of(Quality::Low).ssao);
     }
 
-    /// Themes v3 (P10.4.3, owner): the edge glow only at High and Ultra.
+    /// Themes v3 (P10.4.3; owner at the P10.5.1 preview, ADR 0056 addendum 2): the edge
+    /// glow only at Ultra.
     #[test]
-    fn edge_glow_off_below_high() {
-        assert!(QualitySettings::of(Quality::High).edge_glow);
+    fn edge_glow_only_at_ultra() {
+        assert!(!QualitySettings::of(Quality::High).edge_glow);
+        assert!(!QualitySettings::of(Quality::Auto).edge_glow);
         assert!(QualitySettings::of(Quality::Ultra).edge_glow);
         assert!(!QualitySettings::of(Quality::Medium).edge_glow);
         assert!(!QualitySettings::of(Quality::Low).edge_glow);

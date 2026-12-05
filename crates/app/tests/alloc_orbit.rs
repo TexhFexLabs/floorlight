@@ -103,10 +103,18 @@ fn steady_orbit_render_path_zero_alloc() {
         &gpu,
         OFFSCREEN_FORMAT,
         SIZE,
-        // Neon's edge glow (P10.4.3) is part of every frame at High
+        // Neon's edge glow (P10.4.3) is part of every frame (forced on below)
         Palette {
             edge_glow: 0.8,
             ..Palette::blueprint_dark_placeholder()
+        },
+    );
+    // the glow is drawn at Ultra only (ADR 0056 addendum 2): force it on at High
+    renderer.set_quality(
+        &gpu,
+        floorlight_render::QualitySettings {
+            edge_glow: true,
+            ..floorlight_render::QualitySettings::of(floorlight_render::Quality::High)
         },
     );
     let objects = object_instances(&house, renderer.palette());
