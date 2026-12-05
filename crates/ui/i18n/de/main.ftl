@@ -781,6 +781,25 @@ dash-threshold-crit = kritisch ab { $v }
 list-devices = Geräte
 list-device-unplaced = Noch nicht im Haus platziert: platziere es im Editor (E).
 devices-qr = Oder scanne das mit dem Handy, um es zu koppeln:
+devices-this = Dieses Gerät
+devices-online = Online
+devices-never-seen = Nie gesehen
+devices-first-user = zuerst genutzt von { $user }
+devices-open = Öffnen
+devices-remove = Entfernen
+devices-remove-confirm = Wirklich entfernen
+devices-back = Alle Geräte
+devices-actions = Aktionen
+devices-identify = Identifizieren
+devices-reload = Neu laden
+devices-copy-from = Kopieren von …
+devices-rename = Name
+devices-rename-do = Umbenennen
+devices-reset-confirm = Wirklich zurücksetzen
+devices-remove-device = Gerät entfernen
+field-lock = Sperren
+field-lock-on = Gesperrt
+identify-title = Dieser Bildschirm ist
 
 ## Server messages (phase 6 review I5)
 bundle-note-backup = Die bisherige { $file } wurde als Sicherung behalten.

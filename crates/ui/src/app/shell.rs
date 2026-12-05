@@ -77,6 +77,10 @@ pub struct UiState {
     pub leave_prompt: Option<LeaveTarget>,
     /// What the user answered in the save-or-discard question this frame.
     pub leave_action: Option<LeaveAction>,
+    /// An admin asked this device to identify itself (P10.5.4): its name shows full screen
+    /// until this time (ms, the shell's clock).
+    pub identify_until: Option<u64>,
+    pub identify_name: String,
     /// The save-or-discard question allowed quitting: the host closes the window.
     pub quit_request: bool,
     /// The unsaved-changes state last told to the host (`beforeunload`; P10.5.1).
@@ -238,6 +242,9 @@ pub enum LeaveEditorAction {
     DiscardAndLeave(Page),
 }
 
+/// How long an identified device shows its name (design §4.5).
+pub const IDENTIFY_MS: u64 = 5_000;
+
 /// Where leaving a dirty settings form goes (P10.5.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeaveTarget {
@@ -264,6 +271,8 @@ impl UiState {
             leave_editor_prompt: None,
             leave_prompt: None,
             leave_action: None,
+            identify_until: None,
+            identify_name: String::new(),
             quit_request: false,
             unsaved_reported: false,
             leave_editor_action: None,
@@ -1187,6 +1196,7 @@ impl Shell {
             self.profile_seen = self.state.replica.profile_rev();
             self.on_profile(host);
         }
+        self.device_do(now_ms, host);
         if self.state.replica.profile_conflicts() != self.conflicts_seen {
             self.conflicts_seen = self.state.replica.profile_conflicts();
             let text = self.ui.i18n.t("profile-conflict").into_owned();
@@ -1490,13 +1500,24 @@ impl Shell {
         self.report_unsaved(host);
         if let Some(a) = self.ui.devices_action.take() {
             use crate::panels::devices::DevicesAction;
-            let msg = match a {
-                DevicesAction::Refresh => ClientMsg::ListDevices,
-                DevicesAction::Revoke(id) => ClientMsg::RevokeDevice { id },
-                DevicesAction::IssueCode(role) => ClientMsg::IssueCode { role },
+            let msgs = match a {
+                // the paired devices (pairing tokens) and every device's profile (P10.5.4)
+                DevicesAction::Refresh => vec![ClientMsg::ListDevices, ClientMsg::ListProfiles],
+                DevicesAction::Revoke(id) => vec![ClientMsg::RevokeDevice { id }],
+                DevicesAction::IssueCode(role) => vec![ClientMsg::IssueCode { role }],
+                DevicesAction::Open(key) => vec![ClientMsg::GetProfile { target: Some(key) }],
+                DevicesAction::Remove(target) => vec![
+                    ClientMsg::DeviceAction {
+                        target,
+                        action: floorlight_protocol::DeviceActionKind::Remove,
+                    },
+                    ClientMsg::ListProfiles,
+                ],
             };
-            if let Err(e) = self.client.send(msg) {
-                tracing::warn!(error = %e, "device request could not be queued");
+            for msg in msgs {
+                if let Err(e) = self.client.send(msg) {
+                    tracing::warn!(error = %e, "device request could not be queued");
+                }
             }
         }
         if let Some(a) = self.ui.hub_settings_action.take() {
@@ -1728,6 +1749,33 @@ impl Shell {
         self.last_profile = Some(view);
     }
 
+    /// Carries out what an admin asked this device to do (P10.5.4, design §4.5): Reload
+    /// loads house, settings and theme anew (a browser reloads the page); Identify shows
+    /// the device's name full screen for [`IDENTIFY_MS`].
+    fn device_do(&mut self, now_ms: u64, host: &mut dyn Host) {
+        use floorlight_protocol::DeviceDoKind;
+        match self.state.take_device_do() {
+            Some(DeviceDoKind::Reload) => {
+                if !host.reload_page() {
+                    self.send(ClientMsg::GetHouse);
+                    self.send(ClientMsg::GetProfile { target: None });
+                    if self.state.replica.role() == Some(floorlight_protocol::Role::Admin) {
+                        self.send(ClientMsg::GetHubSettings);
+                    }
+                }
+            }
+            Some(DeviceDoKind::Identify) => {
+                self.ui.identify_name = host
+                    .device_settings()
+                    .device_name
+                    .unwrap_or_else(|| host.process_info().hostname);
+                self.ui.identify_until = Some(now_ms + IDENTIFY_MS);
+                self.request_redraw();
+            }
+            None => {}
+        }
+    }
+
     /// The device form was saved: its synced fields go to the hub as this device's own
     /// layer; while the hub is away they wait for the next profile. An HA panel session
     /// without an id keeps them for the page only.
@@ -1836,6 +1884,39 @@ impl Shell {
             }
             Some(SettingsAction::SaveDefaults(p)) => {
                 self.send(ClientMsg::SetDefaults(p));
+                self.request_redraw();
+            }
+            Some(SettingsAction::SaveProfileOf {
+                target,
+                house,
+                own,
+                base_rev,
+                locks,
+            }) => {
+                if let Some(own) = own {
+                    self.send(ClientMsg::SetProfile {
+                        target: Some(target),
+                        house,
+                        own,
+                        base_rev,
+                    });
+                }
+                if let Some(locks) = locks {
+                    self.send(ClientMsg::SetLocks { target, locks });
+                }
+                self.request_redraw();
+            }
+            Some(SettingsAction::DeviceAction { target, action }) => {
+                let listed = !matches!(
+                    action,
+                    floorlight_protocol::DeviceActionKind::Identify
+                        | floorlight_protocol::DeviceActionKind::Reload
+                );
+                self.send(ClientMsg::DeviceAction { target, action });
+                // names, removals and copies show in the list
+                if listed {
+                    self.send(ClientMsg::ListProfiles);
+                }
                 self.request_redraw();
             }
             Some(SettingsAction::Hub(a)) => self.ui.hub_settings_action = Some(a),
@@ -3723,6 +3804,66 @@ fn timed_notice(ctx: &egui::Context, id: &str, y: f32, text: &str, now: u64, unt
 /// Returns the command buffers and when egui wants the next repaint, if soon.
 #[allow(clippy::too_many_arguments)]
 /// The 2D layer of one frame (no GPU): overlays, chrome, panels and windows.
+/// The device's name full screen while an admin identifies it (P10.5.4): a pulsing
+/// accent frame, steady with reduced motion. Gone after [`IDENTIFY_MS`].
+fn identify_overlay(ctx: &egui::Context, ui: &mut UiState, now_ms: u64) {
+    let Some(until) = ui.identify_until else {
+        return;
+    };
+    if now_ms >= until {
+        ui.identify_until = None;
+        return;
+    }
+    let t = crate::ds::tokens(ctx);
+    let screen = ctx.content_rect();
+    let reduced = t.motion == crate::ds::MotionMode::Reduced;
+    let left = until - now_ms;
+    let pulse = if reduced {
+        1.0
+    } else {
+        let phase = (IDENTIFY_MS - left) as f32 / 1000.0 * std::f32::consts::TAU;
+        0.55 + 0.45 * phase.cos()
+    };
+    egui::Area::new(egui::Id::unique("identify-overlay"))
+        .order(egui::Order::Tooltip)
+        .fixed_pos(screen.min)
+        .interactable(false)
+        .show(ctx, |a| {
+            let p = a.painter();
+            p.rect_filled(screen, 0.0, t.bg.gamma_multiply(0.88));
+            p.rect_stroke(
+                screen.shrink(6.0),
+                12.0,
+                egui::Stroke::new(8.0, t.accent.gamma_multiply(pulse)),
+                egui::StrokeKind::Inside,
+            );
+            let mut child = a.new_child(egui::UiBuilder::new().max_rect(screen).layout(
+                egui::Layout::centered_and_justified(egui::Direction::TopDown),
+            ));
+            child.vertical_centered(|c| {
+                c.add_space((screen.height() / 2.0 - 60.0).max(0.0));
+                c.label(crate::ds::text::eyebrow(
+                    ui.i18n.t("identify-title").as_ref(),
+                    &t,
+                ));
+                c.add_space(t.space[2]);
+                c.label(
+                    egui::RichText::new(&ui.identify_name)
+                        .font(crate::ds::text::font(
+                            crate::ds::text::Weight::Regular,
+                            56.0,
+                        ))
+                        .color(t.text),
+                );
+            });
+        });
+    if reduced {
+        ctx.request_repaint_after(std::time::Duration::from_millis(left));
+    } else {
+        ctx.request_repaint();
+    }
+}
+
 fn build_ui(
     ctx: &egui::Context,
     raw: egui::RawInput,
@@ -4561,6 +4702,9 @@ fn build_ui(
                     players: &players,
                     quick: &quick,
                     tts: &tts,
+                    profiles: app.profiles(),
+                    me: app.replica.profile().and_then(|(k, _)| k.copied()),
+                    other: app.other_profile(),
                     info: &ui.process,
                     kiosk: ui.kiosk,
                     admin,
@@ -4634,6 +4778,9 @@ fn build_ui(
                         players: &players,
                         quick: &quick,
                         tts: &tts,
+                        profiles: app.profiles(),
+                        me: app.replica.profile().and_then(|(k, _)| k.copied()),
+                        other: app.other_profile(),
                         info: &ui.process,
                         kiosk: ui.kiosk,
                         admin,
@@ -4813,6 +4960,8 @@ fn build_ui(
                 }
             }
         }
+        // An admin asked this device to identify itself (P10.5.4)
+        identify_overlay(root.ctx(), ui, now_ms);
         // The save-or-discard question when leaving a dirty settings form (P8.6.3, P10.5.1)
         if ui.leave_prompt.is_some() {
             let tab = ui.settings.dirty_tab().unwrap_or(ui.settings.tab);

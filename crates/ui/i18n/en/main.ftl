@@ -781,6 +781,25 @@ dash-threshold-crit = critical from { $v }
 list-devices = Devices
 list-device-unplaced = Not placed in the house yet: place it in the editor (E).
 devices-qr = Or scan this with the phone to pair it:
+devices-this = This device
+devices-online = Online
+devices-never-seen = Never seen
+devices-first-user = first used by { $user }
+devices-open = Open
+devices-remove = Remove
+devices-remove-confirm = Really remove
+devices-back = All devices
+devices-actions = Actions
+devices-identify = Identify
+devices-reload = Reload
+devices-copy-from = Copy from …
+devices-rename = Name
+devices-rename-do = Rename
+devices-reset-confirm = Really reset
+devices-remove-device = Remove device
+field-lock = Lock
+field-lock-on = Locked
+identify-title = This screen is
 
 ## Server messages (phase 6 review I5)
 bundle-note-backup = The previous { $file } was kept as a backup.

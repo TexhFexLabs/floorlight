@@ -375,6 +375,11 @@ type HouseSlot = Rc<std::cell::RefCell<Option<(String, Option<Vec<u8>>)>>>;
 const HOUSE_FILE_MAX: usize = 16 << 20;
 
 impl Host for WebHost {
+    fn reload_page(&mut self) -> bool {
+        // an admin's Reload (P10.5.4): the page loads house, settings and theme anew
+        web_sys::window().is_some_and(|w| w.location().reload().is_ok())
+    }
+
     fn set_unsaved(&mut self, dirty: bool) {
         let Some(window) = web_sys::window() else {
             return;

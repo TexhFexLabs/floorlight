@@ -141,6 +141,15 @@ pub struct AppState {
     house_error: Option<floorlight_protocol::Notice>,
     /// The hub's paired devices and the last pairing code (admin, P3.1.2).
     devices: Option<Vec<floorlight_protocol::DeviceInfo>>,
+    /// Every device with a profile (admin, `ServerMsg::Profiles`, P10.5.4).
+    profiles: Option<Vec<floorlight_protocol::ProfileEntry>>,
+    /// The profile of another device an admin opened (`Profile { mine: false }`).
+    other_profile: Option<(
+        floorlight_protocol::DeviceKey,
+        floorlight_protocol::ProfileView,
+    )>,
+    /// What the hub asked this device to do (reload, identify), until the shell takes it.
+    device_do: Option<floorlight_protocol::DeviceDoKind>,
     pair_code: Option<crate::panels::devices::ShownCode>,
     /// The hub-wide settings, once the core sent them (admin, P3.1.5).
     hub_settings: Option<floorlight_protocol::HubSettings>,
@@ -432,6 +441,9 @@ impl AppState {
             restore_error: None,
             house_error: None,
             devices: None,
+            profiles: None,
+            other_profile: None,
+            device_do: None,
             pair_code: None,
             hub_settings: None,
             credentials_result: None,
@@ -615,6 +627,26 @@ impl AppState {
     /// The paired devices, once the hub sent them.
     pub fn devices(&self) -> Option<&[floorlight_protocol::DeviceInfo]> {
         self.devices.as_deref()
+    }
+
+    /// Every device with a profile, once the hub sent them (admin, P10.5.4).
+    pub fn profiles(&self) -> Option<&[floorlight_protocol::ProfileEntry]> {
+        self.profiles.as_deref()
+    }
+
+    /// The last profile of another device an admin asked for (P10.5.4).
+    pub fn other_profile(
+        &self,
+    ) -> Option<(
+        floorlight_protocol::DeviceKey,
+        &floorlight_protocol::ProfileView,
+    )> {
+        self.other_profile.as_ref().map(|(k, v)| (*k, v))
+    }
+
+    /// What the hub asked this device to do, once (P10.5.4).
+    pub fn take_device_do(&mut self) -> Option<floorlight_protocol::DeviceDoKind> {
+        self.device_do.take()
     }
 
     /// The hub-wide settings, once the core sent them.
@@ -1395,6 +1427,25 @@ impl AppState {
                 }
                 ServerMsg::HouseRefused(n) => {
                     self.house_error = Some(n);
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::Profiles(list) => {
+                    self.profiles = Some(list);
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::Profile {
+                    key: Some(key),
+                    mine: false,
+                    view,
+                } => {
+                    self.other_profile = Some((key, view));
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::DeviceDo(kind) => {
+                    self.device_do = Some(kind);
                     changed = true;
                     continue;
                 }

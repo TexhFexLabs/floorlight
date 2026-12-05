@@ -76,6 +76,20 @@ pub enum SettingsAction {
     SaveDevice(DeviceSettings),
     /// Send these admin defaults for every device (P10.5.3).
     SaveDefaults(floorlight_protocol::Profile),
+    /// Write another device's profile (P10.5.4): its own layer if a value changed, its
+    /// locks if they changed.
+    SaveProfileOf {
+        target: floorlight_protocol::DeviceKey,
+        house: Box<str>,
+        own: Option<floorlight_protocol::Profile>,
+        base_rev: u64,
+        locks: Option<BTreeSet<FieldKey>>,
+    },
+    /// An admin action on another device (P10.5.4).
+    DeviceAction {
+        target: floorlight_protocol::DeviceKey,
+        action: floorlight_protocol::DeviceActionKind,
+    },
     Hub(HubSettingsAction),
     Devices(DevicesAction),
     /// Pick a theme file and send it to the core host.
@@ -164,6 +178,14 @@ pub struct SettingsView<'a> {
     pub quick: &'a [(floorlight_protocol::EntityRef, String)],
     /// Every TTS engine HA has, with its name (the announcements' voice, P10.5.3).
     pub tts: &'a [(floorlight_protocol::EntityRef, String)],
+    /// Every device with a profile (admin, P10.5.4) and this device's key.
+    pub profiles: Option<&'a [floorlight_protocol::ProfileEntry]>,
+    pub me: Option<floorlight_protocol::DeviceKey>,
+    /// The last profile of another device the hub sent (P10.5.4).
+    pub other: Option<(
+        floorlight_protocol::DeviceKey,
+        &'a floorlight_protocol::ProfileView,
+    )>,
 }
 
 /// The window's state.
@@ -220,7 +242,14 @@ pub struct SettingsPanel {
     /// The reset was confirmed: save at once.
     reset_save: bool,
     /// The Defaults tab's form (P10.5.3).
-    defaults: DefaultsForm,
+    defaults: ProfileForm,
+    /// The device opened in the Devices tab and its form (P10.5.4).
+    other_key: Option<floorlight_protocol::DeviceKey>,
+    other: ProfileForm,
+    other_actions: OtherActions,
+    /// "All devices" was pressed on a dirty form: it closes once the question is answered
+    /// with Save or Discard.
+    leave_other: bool,
 }
 
 /// What saving a settings form gave (the save bar, the leave question, Cmd/Ctrl+S; P10.5.1).
@@ -319,7 +348,10 @@ impl SettingsPanel {
 
     /// The device form or the hub form has unsaved edits (the leave prompt; review M3).
     pub fn is_dirty(&self) -> bool {
-        self.device_dirty() || self.hub.is_dirty() || self.defaults.is_dirty()
+        self.device_dirty()
+            || self.hub.is_dirty()
+            || self.defaults.is_dirty()
+            || self.other.is_dirty()
     }
 
     /// The form on `tab` has unsaved edits (P10.5.1). Tabs without a form are never dirty.
@@ -329,7 +361,8 @@ impl SettingsPanel {
             Tab::HomeAssistant => self.hub.part_dirty(HubPart::Access),
             Tab::Hub => self.hub.part_dirty(HubPart::Hub),
             Tab::Defaults => self.defaults.is_dirty(),
-            Tab::Devices | Tab::Bundle | Tab::Backups => false,
+            Tab::Devices => self.other.is_dirty(),
+            Tab::Bundle | Tab::Backups => false,
         }
     }
 
@@ -358,9 +391,15 @@ impl SettingsPanel {
             Tab::HomeAssistant => hub(self.hub.save_action(HubPart::Access)),
             Tab::Hub => hub(self.hub.save_action(HubPart::Hub)),
             Tab::Defaults => self.defaults.save().map_or(SaveOutcome::Invalid, |p| {
-                SaveOutcome::Saved(Box::new(SettingsAction::SaveDefaults(p)))
+                SaveOutcome::Saved(Box::new(SettingsAction::SaveDefaults(
+                    floorlight_protocol::Profile {
+                        values: p.own.values,
+                        ..Default::default()
+                    },
+                )))
             }),
-            Tab::Devices | Tab::Bundle | Tab::Backups => SaveOutcome::Nothing,
+            Tab::Devices => self.save_other(),
+            Tab::Bundle | Tab::Backups => SaveOutcome::Nothing,
         }
     }
 
@@ -371,8 +410,143 @@ impl SettingsPanel {
             Tab::HomeAssistant => self.hub.discard_part(HubPart::Access),
             Tab::Hub => self.hub.discard_part(HubPart::Hub),
             Tab::Defaults => self.defaults.discard(),
-            Tab::Devices | Tab::Bundle | Tab::Backups => {}
+            Tab::Devices => self.other.discard(),
+            Tab::Bundle | Tab::Backups => {}
         }
+    }
+
+    /// Takes the latest defaults and the opened device's profile (P10.5.3, P10.5.4).
+    fn sync_forms(&mut self, v: &SettingsView<'_>) {
+        self.defaults
+            .set_view(v.profile.map(|p| ProfileForm::defaults_view(&p.defaults)));
+        if let (Some(key), Some((k, view))) = (self.other_key, v.other)
+            && k == key
+        {
+            self.other.set_view(Some(view.clone()));
+        }
+        // "All devices" on a dirty form: Save or Discard closes it, Cancel keeps it
+        if self.leave_other && !self.prompt_open {
+            self.leave_other = false;
+            if !self.other.is_dirty() {
+                self.close_other();
+            }
+        }
+    }
+
+    fn close_other(&mut self) {
+        self.other_key = None;
+        self.other = ProfileForm::default();
+        self.other_actions = OtherActions::default();
+    }
+
+    /// Saves the opened device's form (P10.5.4).
+    fn save_other(&mut self) -> SaveOutcome {
+        let Some(target) = self.other_key else {
+            return SaveOutcome::Nothing;
+        };
+        let (house, base_rev) = match self.other.view.as_ref() {
+            Some(v) => (v.house.clone(), v.rev),
+            None => return SaveOutcome::Nothing,
+        };
+        match self.other.save() {
+            Some(p) => SaveOutcome::Saved(Box::new(SettingsAction::SaveProfileOf {
+                target,
+                house,
+                own: p.values.then_some(p.own),
+                base_rev,
+                locks: p.locks,
+            })),
+            None => SaveOutcome::Invalid,
+        }
+    }
+
+    /// The Devices tab (P10.5.4): every device, or the opened one's form and actions.
+    fn devices_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        v: &SettingsView<'_>,
+    ) -> Option<SettingsAction> {
+        let t = crate::ds::tokens(ui.ctx());
+        let Some(list) = v.profiles else {
+            // a core host without device profiles: the paired devices as before
+            return self
+                .devices
+                .body(
+                    ui,
+                    i18n,
+                    v.devices,
+                    v.pair_code,
+                    v.unix_ms,
+                    v.info.pair_base.as_deref(),
+                )
+                .map(SettingsAction::Devices);
+        };
+        let Some(key) = self.other_key else {
+            let mut action = self
+                .devices
+                .profiles_list(ui, i18n, list, v.me, v.unix_ms)
+                .map(SettingsAction::Devices);
+            if let Some(SettingsAction::Devices(DevicesAction::Open(k))) = action.clone() {
+                if Some(k) == v.me {
+                    // this device: its own form
+                    self.tab = Tab::Device;
+                    action = None;
+                } else {
+                    self.close_other();
+                    self.other_key = Some(k);
+                    self.other_actions.rename = list
+                        .iter()
+                        .find(|e| e.key == k)
+                        .map(|e| e.name.to_string())
+                        .unwrap_or_default();
+                }
+            }
+            ui.add_space(t.space[4]);
+            if let Some(a) = self.devices.pairing(
+                ui,
+                i18n,
+                v.pair_code,
+                v.unix_ms,
+                v.info.pair_base.as_deref(),
+            ) {
+                action = Some(SettingsAction::Devices(a));
+            }
+            return action;
+        };
+        if crate::ds::widgets::Button::new(&i18n.t("devices-back"))
+            .icon(crate::ds::icon::Icon::ChevronLeft)
+            .kind(crate::ds::widgets::ButtonKind::Ghost)
+            .size(crate::ds::widgets::ButtonSize::S)
+            .show(ui)
+            .clicked()
+        {
+            if self.other.is_dirty() {
+                // the shell asks Save / Discard / Cancel first (P10.5.1)
+                self.leave_other = true;
+                self.leave_request = Some(Tab::Devices);
+            } else {
+                self.close_other();
+                return None;
+            }
+        }
+        let entry = list.iter().find(|e| e.key == key);
+        let action = self
+            .other_actions
+            .show(ui, i18n, key, entry, list, v.unix_ms);
+        if matches!(
+            &action,
+            Some(SettingsAction::DeviceAction {
+                action: floorlight_protocol::DeviceActionKind::Remove,
+                ..
+            })
+        ) {
+            self.close_other();
+            return action;
+        }
+        ui.add_space(t.space[4]);
+        self.other.show(ui, i18n, v, FormKind::Other);
+        action
     }
 
     /// The device form differs from what is stored (the unsaved-changes bar).
@@ -397,6 +571,7 @@ impl SettingsPanel {
         self.discard_device();
         self.hub.discard();
         self.defaults.discard();
+        self.other.discard();
     }
 
     /// Drops the device form's changes (the unsaved-changes bar).
@@ -452,7 +627,7 @@ impl SettingsPanel {
         }
         self.hub.sync(v.hub_settings);
         self.sync_profile(v.profile);
-        self.defaults.sync(v.profile.map(|p| &p.defaults));
+        self.sync_forms(&v);
         let t = crate::ds::tokens(root.ctx());
         let mut action = None;
         let devices_badge = v.devices.map(|d| d.len().to_string());
@@ -692,7 +867,7 @@ impl SettingsPanel {
         }
         self.hub.sync(v.hub_settings);
         self.sync_profile(v.profile);
-        self.defaults.sync(v.profile.map(|p| &p.defaults));
+        self.sync_forms(&v);
         let mut action = None;
         let mut open = true;
         let screen = ctx.content_rect();
@@ -882,19 +1057,7 @@ impl SettingsPanel {
                     action = Some(a);
                 }
             }
-            Tab::Devices => {
-                action = self
-                    .devices
-                    .body(
-                        ui,
-                        i18n,
-                        v.devices,
-                        v.pair_code,
-                        v.unix_ms,
-                        v.info.pair_base.as_deref(),
-                    )
-                    .map(SettingsAction::Devices);
-            }
+            Tab::Devices => action = self.devices_tab(ui, i18n, v),
         }
         action
     }
@@ -970,6 +1133,8 @@ impl SettingsPanel {
             locked: &locked,
             use_default: &use_default,
             picked: None,
+            lock_toggle: None,
+            toggled: None,
         };
 
         let mut menus = FormMenus {
@@ -984,7 +1149,7 @@ impl SettingsPanel {
             &mut self.night_text,
             &mut fx,
             &mut menus,
-            true,
+            FormKind::This,
         );
         self.view_menu = menus.view;
         self.media_pin_open = menus.media_pin;
@@ -1079,55 +1244,7 @@ impl SettingsPanel {
         i18n: &I18n,
         v: &SettingsView<'_>,
     ) -> Option<SettingsAction> {
-        let t = crate::ds::tokens(ui.ctx());
-        let f = &mut self.defaults;
-        if let Some(e) = f.error {
-            crate::ds::surfaces::Banner::new(
-                crate::ds::surfaces::BannerKind::Alert,
-                i18n.t(e.key()).as_ref(),
-            )
-            .show(ui);
-            ui.add_space(t.space[2]);
-        }
-        let Some(d) = f.draft.as_mut() else {
-            ui.label(i18n.t("devices-loading"));
-            return None;
-        };
-        // a field without an admin default follows the built-in value
-        let builtin = floorlight_protocol::ProfileView::default();
-        let defaults = default_texts(Some(&builtin), i18n, v);
-        let (locked, use_default) = (i18n.t("field-locked"), i18n.t("field-use-default"));
-        let no_locks = BTreeSet::new();
-        let before = d.clone();
-        let night_before = f.night_text.clone();
-        let mut fx = Fields {
-            inherit: &f.inherit,
-            locks: &no_locks,
-            admin: true,
-            defaults: &defaults,
-            locked: &locked,
-            use_default: &use_default,
-            picked: None,
-        };
-        form_sections(
-            ui,
-            i18n,
-            v,
-            d,
-            &mut f.night_text,
-            &mut fx,
-            &mut f.menus,
-            false,
-        );
-        let picked = fx.picked;
-        track_inherit(
-            &before,
-            &night_before,
-            d,
-            &mut f.night_text,
-            &mut f.inherit,
-            picked.map(|k| (k, &builtin)),
-        );
+        self.defaults.show(ui, i18n, v, FormKind::Defaults);
         None
     }
 
@@ -1581,34 +1698,222 @@ fn track_inherit(
     }
 }
 
-/// The Defaults tab's form (P10.5.3). The admin defaults are held as a profile whose own
-/// layer is the defaults and whose default layer is empty: "Default (…)" then shows the
-/// built-in value, and the device form's helpers work unchanged.
+/// The admin actions on an opened device (P10.5.4, design §4.5).
 #[derive(Default)]
-struct DefaultsForm {
-    /// The latest defaults as such a profile.
+struct OtherActions {
+    /// The new name being typed.
+    rename: String,
+    copy_menu: bool,
+    confirm_reset: bool,
+    confirm_remove: bool,
+}
+
+impl OtherActions {
+    /// The device's title line and its actions: Identify, Reload, Copy from…, Rename,
+    /// Reset, Remove (the last two confirmed).
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        key: floorlight_protocol::DeviceKey,
+        entry: Option<&floorlight_protocol::ProfileEntry>,
+        list: &[floorlight_protocol::ProfileEntry],
+        now_ms: u64,
+    ) -> Option<SettingsAction> {
+        use crate::ds::icon::Icon;
+        use crate::ds::widgets::{Button, ButtonKind, ButtonSize, TextField};
+        use floorlight_protocol::DeviceActionKind as A;
+        let t = crate::ds::tokens(ui.ctx());
+        let mut picked: Option<A> = None;
+        if let Some(e) = entry {
+            ui.horizontal(|ui| {
+                crate::ds::icon::show(ui, super::devices::kind_icon(e.kind), 20.0, t.dim);
+                ui.label(crate::ds::text::title(&*e.name, &t));
+                let state = if e.online {
+                    i18n.t("devices-online").into_owned()
+                } else if e.last_seen_ms == 0 {
+                    i18n.t("devices-never-seen").into_owned()
+                } else {
+                    super::devices::ago(i18n, now_ms, e.last_seen_ms)
+                };
+                crate::ds::surfaces::StatusDot::new(if e.online { t.ok } else { t.faint }).show(ui);
+                ui.label(crate::ds::text::small(state, &t).color(t.dim));
+            });
+        }
+        ui.add_space(t.space[2]);
+        crate::ds::surfaces::Section::new(&i18n.t("devices-actions")).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let button = |ui: &mut egui::Ui, label: &str, icon: Icon| {
+                    Button::new(&i18n.t(label))
+                        .icon(icon)
+                        .kind(ButtonKind::Secondary)
+                        .size(ButtonSize::S)
+                        .show(ui)
+                        .clicked()
+                };
+                if button(ui, "devices-identify", Icon::Eye) {
+                    picked = Some(A::Identify);
+                }
+                if button(ui, "devices-reload", Icon::RotateCcw) {
+                    picked = Some(A::Reload);
+                }
+                // Copy from …: another device's own values (not its name, room or locks)
+                let others: Vec<&floorlight_protocol::ProfileEntry> =
+                    list.iter().filter(|e| e.key != key).collect();
+                if !others.is_empty() {
+                    let mut names = vec![i18n.t("devices-copy-from").into_owned()];
+                    names.extend(others.iter().map(|e| e.name.to_string()));
+                    if let Some(i) = select_menu(
+                        ui,
+                        "devices-copy-from",
+                        &names[0],
+                        &names,
+                        &mut self.copy_menu,
+                    ) && i > 0
+                    {
+                        picked = Some(A::CopyFrom(others[i - 1].key));
+                    }
+                }
+            });
+            crate::ds::surfaces::Section::separator(ui);
+            crate::ds::layout::row(ui, &i18n.t("devices-rename"), None, |ui| {
+                ui.horizontal(|ui| {
+                    TextField::new(&mut self.rename).width(200.0).show(ui);
+                    let name = self.rename.trim();
+                    let changed = !name.is_empty() && entry.is_none_or(|e| &*e.name != name);
+                    let clicked = ui
+                        .add_enabled_ui(changed, |ui| {
+                            Button::new(&i18n.t("devices-rename-do"))
+                                .kind(ButtonKind::Secondary)
+                                .size(ButtonSize::S)
+                                .show(ui)
+                                .clicked()
+                        })
+                        .inner;
+                    if clicked {
+                        picked = Some(A::Rename(name.into()));
+                    }
+                });
+            });
+            crate::ds::surfaces::Section::separator(ui);
+            ui.horizontal_wrapped(|ui| {
+                if confirm_button(
+                    ui,
+                    i18n,
+                    &mut self.confirm_reset,
+                    &i18n.t("settings-reset-defaults"),
+                    &i18n.t("devices-reset-confirm"),
+                    Icon::RotateCcw,
+                ) {
+                    picked = Some(A::Reset);
+                }
+                if confirm_button(
+                    ui,
+                    i18n,
+                    &mut self.confirm_remove,
+                    &i18n.t("devices-remove-device"),
+                    &i18n.t("devices-remove-confirm"),
+                    Icon::Trash2,
+                ) {
+                    picked = Some(A::Remove);
+                }
+            });
+        });
+        picked.map(|action| SettingsAction::DeviceAction {
+            target: key,
+            action,
+        })
+    }
+}
+
+/// A button that asks first: `ask` opens `really` (danger) and Cancel; `true` once confirmed.
+fn confirm_button(
+    ui: &mut egui::Ui,
+    i18n: &I18n,
+    open: &mut bool,
+    ask: &str,
+    really: &str,
+    icon: crate::ds::icon::Icon,
+) -> bool {
+    use crate::ds::widgets::{Button, ButtonKind, ButtonSize};
+    if !*open {
+        if Button::new(ask)
+            .icon(icon)
+            .kind(ButtonKind::Secondary)
+            .size(ButtonSize::S)
+            .show(ui)
+            .clicked()
+        {
+            *open = true;
+        }
+        return false;
+    }
+    let mut yes = false;
+    if Button::new(really)
+        .kind(ButtonKind::Danger)
+        .size(ButtonSize::S)
+        .show(ui)
+        .clicked()
+    {
+        *open = false;
+        yes = true;
+    }
+    if Button::new(&i18n.t("editor-cancel"))
+        .kind(ButtonKind::Ghost)
+        .size(ButtonSize::S)
+        .show(ui)
+        .clicked()
+    {
+        *open = false;
+    }
+    yes
+}
+
+/// A form over one profile (P10.5.3, P10.5.4): the admin defaults or another device's
+/// profile. Its "Default (…)" values come from the view's default layer, so the defaults
+/// are held as a view whose own layer is the defaults and whose default layer is empty.
+#[derive(Default)]
+struct ProfileForm {
+    /// The latest profile the form edits.
     view: Option<floorlight_protocol::ProfileView>,
     draft: Option<DeviceSettings>,
     stored: Option<DeviceSettings>,
     night_text: String,
-    /// The fields without an admin default, in the draft and as stored.
+    /// The fields that follow the default, in the draft and as stored.
     inherit: BTreeSet<FieldKey>,
     stored_inherit: BTreeSet<FieldKey>,
+    /// The admin locks (another device's form only), in the draft and as stored.
+    locks: BTreeSet<FieldKey>,
+    stored_locks: BTreeSet<FieldKey>,
     error: Option<SettingsError>,
     menus: FormMenus,
 }
 
-impl DefaultsForm {
-    /// Takes the latest admin defaults; a clean form follows them, a dirty one keeps its
-    /// edits and saves them onto the latest defaults.
-    fn sync(&mut self, defaults: Option<&floorlight_protocol::Profile>) {
-        let view = defaults.map(|p| floorlight_protocol::ProfileView {
+/// What saving a [`ProfileForm`] gives.
+struct ProfileSave {
+    /// The own layer with the form's edits on top of the latest one.
+    own: floorlight_protocol::Profile,
+    /// A value changed (else only the locks did).
+    values: bool,
+    /// The new locks, if they changed.
+    locks: Option<BTreeSet<FieldKey>>,
+}
+
+impl ProfileForm {
+    /// The defaults `p` as the view a [`ProfileForm`] edits.
+    fn defaults_view(p: &floorlight_protocol::Profile) -> floorlight_protocol::ProfileView {
+        floorlight_protocol::ProfileView {
             own: floorlight_protocol::Profile {
                 values: p.values.clone(),
                 ..Default::default()
             },
             ..Default::default()
-        });
+        }
+    }
+
+    /// Takes the latest profile; a clean form follows it, a dirty one keeps its edits and
+    /// saves them onto the latest profile.
+    fn set_view(&mut self, view: Option<floorlight_protocol::ProfileView>) {
         if view == self.view {
             return;
         }
@@ -1619,11 +1924,10 @@ impl DefaultsForm {
         }
     }
 
-    /// The form as the defaults are now.
+    /// The form as the profile is now.
     fn reload(&mut self) {
         let Some(view) = self.view.as_ref() else {
-            self.draft = None;
-            self.stored = None;
+            *self = Self::default();
             return;
         };
         let s = crate::app::profile::resolve(&DeviceSettings::default(), view);
@@ -1632,6 +1936,8 @@ impl DefaultsForm {
         self.stored = Some(s);
         self.inherit = crate::app::profile::inheriting(view);
         self.stored_inherit = self.inherit.clone();
+        self.locks = view.own.locks.clone();
+        self.stored_locks = self.locks.clone();
         self.error = None;
     }
 
@@ -1639,7 +1945,7 @@ impl DefaultsForm {
         let Some(d) = self.draft.as_ref() else {
             return false;
         };
-        if self.inherit != self.stored_inherit {
+        if self.inherit != self.stored_inherit || self.locks != self.stored_locks {
             return true;
         }
         let Ok(night) = parse_night(&self.night_text) else {
@@ -1656,13 +1962,14 @@ impl DefaultsForm {
             self.draft = Some(s);
         }
         self.inherit = self.stored_inherit.clone();
+        self.locks = self.stored_locks.clone();
         self.error = None;
     }
 
-    /// The defaults to send: the latest ones with this form's edits on top, so fields the
-    /// form does not show (and edits made meanwhile) are kept. `None` (and the form says
-    /// why) while it is invalid.
-    fn save(&mut self) -> Option<floorlight_protocol::Profile> {
+    /// The edits to send: the latest own layer with this form's changes on top, so fields
+    /// the form does not show (and edits made meanwhile) are kept. `None` (and the form
+    /// says why) while it is invalid.
+    fn save(&mut self) -> Option<ProfileSave> {
         use crate::app::profile::{apply_edits, field_edits};
         let (Some(view), Some(stored)) = (self.view.as_ref(), self.stored.as_ref()) else {
             return None;
@@ -1677,14 +1984,75 @@ impl DefaultsForm {
         }
         let edits = field_edits(stored, &self.stored_inherit, &candidate, &self.inherit);
         let own = apply_edits(view, &edits);
+        let locks = (self.locks != self.stored_locks).then(|| self.locks.clone());
         self.stored = Some(candidate.clone());
         self.draft = Some(candidate);
         self.stored_inherit = self.inherit.clone();
+        self.stored_locks = self.locks.clone();
         self.error = None;
-        Some(floorlight_protocol::Profile {
-            values: own.values,
-            ..Default::default()
+        Some(ProfileSave {
+            own,
+            values: !edits.is_empty(),
+            locks,
         })
+    }
+
+    /// Draws the form's sections; `kind` is [`FormKind::Other`] (with a lock per field) or
+    /// [`FormKind::Defaults`].
+    fn show(&mut self, ui: &mut egui::Ui, i18n: &I18n, v: &SettingsView<'_>, kind: FormKind) {
+        let t = crate::ds::tokens(ui.ctx());
+        if let Some(e) = self.error {
+            crate::ds::surfaces::Banner::new(
+                crate::ds::surfaces::BannerKind::Alert,
+                i18n.t(e.key()).as_ref(),
+            )
+            .show(ui);
+            ui.add_space(t.space[2]);
+        }
+        let (Some(d), Some(view)) = (self.draft.as_mut(), self.view.as_ref()) else {
+            ui.label(i18n.t("devices-loading"));
+            return;
+        };
+        let defaults = default_texts(Some(view), i18n, v);
+        let (locked, use_default) = (i18n.t("field-locked"), i18n.t("field-use-default"));
+        let (lock, lock_on) = (i18n.t("field-lock"), i18n.t("field-lock-on"));
+        let before = d.clone();
+        let night_before = self.night_text.clone();
+        let mut fx = Fields {
+            inherit: &self.inherit,
+            locks: &self.locks,
+            admin: true,
+            defaults: &defaults,
+            locked: &locked,
+            use_default: &use_default,
+            picked: None,
+            lock_toggle: (kind == FormKind::Other).then_some((&*lock, &*lock_on)),
+            toggled: None,
+        };
+        form_sections(
+            ui,
+            i18n,
+            v,
+            d,
+            &mut self.night_text,
+            &mut fx,
+            &mut self.menus,
+            kind,
+        );
+        let (picked, toggled) = (fx.picked, fx.toggled);
+        track_inherit(
+            &before,
+            &night_before,
+            d,
+            &mut self.night_text,
+            &mut self.inherit,
+            picked.map(|k| (k, view)),
+        );
+        if let Some(key) = toggled
+            && !self.locks.remove(&key)
+        {
+            self.locks.insert(key);
+        }
     }
 }
 
@@ -1695,8 +2063,20 @@ struct FormMenus {
     media_pin: bool,
 }
 
+/// Which profile a form edits (P10.5.2–P10.5.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FormKind {
+    /// This device: every field, plus the local start settings and the keyring.
+    This,
+    /// Another device (an admin in the Devices tab): no local settings, no name (renamed
+    /// through the action), every quality.
+    Other,
+    /// The admin defaults: no device-only field.
+    Defaults,
+}
+
 /// The sections of the device form (P10.5.2) and of the Defaults tab (P10.5.3): with
-/// `device` false the device-only fields (quality, the per-house default view, the keyring,
+/// [`FormKind::Defaults`] the device-only fields (quality, the per-house default view, the keyring,
 /// the start settings and the name) are left out.
 #[expect(
     clippy::too_many_arguments,
@@ -1710,8 +2090,9 @@ fn form_sections(
     night_text: &mut String,
     fx: &mut Fields<'_>,
     menus: &mut FormMenus,
-    device: bool,
+    kind: FormKind,
 ) {
+    let device = kind != FormKind::Defaults;
     use crate::ds::layout::row;
     use crate::ds::surfaces::Section;
     use crate::ds::widgets::{Segmented, Slider, Stepper, Switch, TextField};
@@ -1751,7 +2132,11 @@ fn form_sections(
                 &i18n.t("settings-quality"),
                 Some(&i18n.t("settings-quality-hint")),
                 |ui| {
-                    let choices = quality_choices(cfg!(target_arch = "wasm32"), v.kiosk);
+                    let choices = if kind == FormKind::This {
+                        quality_choices(cfg!(target_arch = "wasm32"), v.kiosk)
+                    } else {
+                        quality_choices(false, false)
+                    };
                     let labels: Vec<String> = choices
                         .iter()
                         .map(|q| {
@@ -1867,7 +2252,7 @@ fn form_sections(
                 Segmented::new("set-osk", &mut d.osk, &opts).show(ui);
             },
         );
-        if device && v.info.keyring {
+        if kind == FormKind::This && v.info.keyring {
             Section::separator(ui);
             row(
                 ui,
@@ -1963,7 +2348,7 @@ fn form_sections(
     });
     ui.add_space(t.space[4]);
 
-    if device {
+    if kind == FormKind::This {
         // --- Start
         Section::new(&i18n.t("settings-startup")).show(ui, |ui| {
             if v.info.restart_supported {
@@ -2113,6 +2498,10 @@ struct Fields<'a> {
     use_default: &'a str,
     /// The field whose "Use default" was clicked this frame.
     picked: Option<FieldKey>,
+    /// Another device's form (P10.5.4): a lock per field, labelled "Lock" / "Locked".
+    lock_toggle: Option<(&'a str, &'a str)>,
+    /// The field whose lock was clicked this frame.
+    toggled: Option<FieldKey>,
 }
 
 impl Fields<'_> {
@@ -2137,6 +2526,8 @@ impl Fields<'_> {
             && default.is_none()
             && self.defaults.contains_key(&key);
         let mut clicked = false;
+        let mut toggled = false;
+        let lock_toggle = self.lock_toggle;
         crate::ds::layout::row_with(
             ui,
             label,
@@ -2149,7 +2540,24 @@ impl Fields<'_> {
                             .color(t.faint),
                     );
                 }
-                if locked {
+                if let Some((lock, lock_on)) = lock_toggle {
+                    // another device's form: the admin locks or unlocks the field
+                    let (icon, text, c) = if locked {
+                        (crate::ds::icon::Icon::Lock, lock_on, t.accent)
+                    } else {
+                        (crate::ds::icon::Icon::LockOpen, lock, t.dim)
+                    };
+                    ui.horizontal(|ui| {
+                        crate::ds::icon::inline(ui, icon, c);
+                        toggled = ui
+                            .add(
+                                egui::Label::new(crate::ds::text::small(text, &t).color(c))
+                                    .sense(egui::Sense::click()),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked();
+                    });
+                } else if locked {
                     ui.horizontal(|ui| {
                         crate::ds::icon::inline(ui, crate::ds::icon::Icon::Lock, t.dim);
                         ui.label(crate::ds::text::small(self.locked, &t).color(t.dim));
@@ -2181,6 +2589,9 @@ impl Fields<'_> {
         );
         if clicked {
             self.picked = Some(key);
+        }
+        if toggled {
+            self.toggled = Some(key);
         }
     }
 }

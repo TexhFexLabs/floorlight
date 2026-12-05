@@ -54,6 +54,10 @@ pub struct FakeHost {
     pub imports: u32,
     /// The last unsaved-changes state the shell reported (P10.5.1).
     pub unsaved: bool,
+    /// The wall clock the host reports (Unix ms).
+    pub unix: u64,
+    /// How often the page was reloaded (a web host; `None`: a native host that cannot).
+    pub page_reloads: Option<u32>,
 }
 
 impl Host for FakeHost {
@@ -80,7 +84,16 @@ impl Host for FakeHost {
         Ok(String::new())
     }
     fn unix_ms(&self) -> u64 {
-        0
+        self.unix
+    }
+    fn reload_page(&mut self) -> bool {
+        match &mut self.page_reloads {
+            Some(n) => {
+                *n += 1;
+                true
+            }
+            None => false,
+        }
     }
     fn prefs(&mut self) -> DevicePrefs {
         self.prefs

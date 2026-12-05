@@ -2,7 +2,7 @@
 //! Admin only. The panel reads what the hub sent (`ServerMsg::Devices`, `PairCode`) and
 //! returns what the user asked for; the host turns it into a `ClientMsg`.
 
-use floorlight_protocol::{DeviceId, DeviceInfo, Role};
+use floorlight_protocol::{DeviceId, DeviceInfo, DeviceKey, DeviceKind, ProfileEntry, Role};
 
 use crate::{FluentArgs, I18n};
 
@@ -12,6 +12,10 @@ pub enum DevicesAction {
     Refresh,
     Revoke(DeviceId),
     IssueCode(Role),
+    /// Open this device's profile (P10.5.4).
+    Open(DeviceKey),
+    /// Forget a device (confirmed; a paired one is also revoked).
+    Remove(DeviceKey),
 }
 
 /// A pairing code to show large.
@@ -30,6 +34,8 @@ pub struct DevicesPanel {
     pub open: bool,
     /// A revoke waiting for its confirmation.
     confirm: Option<DeviceId>,
+    /// A device removal waiting for its confirmation (P10.5.4).
+    confirm_remove: Option<DeviceKey>,
     /// The QR of the shown code's pairing URL (P6.6.3).
     pub qr: crate::qr::QrCache,
     /// Last frame's copy button (tests).
@@ -56,6 +62,25 @@ pub fn next_tick(code: Option<&ShownCode>, now_ms: u64) -> Option<u64> {
         0 => 1000,
         r => r,
     })
+}
+
+/// After this long without being seen, an offline device shows greyed with a Remove
+/// button (design §4.1; nothing is deleted on its own).
+pub const STALE_MS: u64 = 90 * 86_400_000;
+
+/// `true` for an offline device not seen for [`STALE_MS`] (P10.5.4).
+pub fn is_stale(e: &ProfileEntry, now_ms: u64) -> bool {
+    !e.online && now_ms.saturating_sub(e.last_seen_ms) > STALE_MS
+}
+
+/// The icon of a device kind (P10.5.4).
+pub fn kind_icon(kind: DeviceKind) -> crate::ds::icon::Icon {
+    use crate::ds::icon::Icon;
+    match kind {
+        DeviceKind::App => Icon::Monitor,
+        DeviceKind::Browser => Icon::AppWindow,
+        DeviceKind::HubDisplay => Icon::Server,
+    }
 }
 
 /// The role's label key.
@@ -153,6 +178,152 @@ impl DevicesPanel {
         action
     }
 
+    /// Every device with a profile (P10.5.4): kind, name, role, online state and last seen;
+    /// a click opens its profile, a stale one can be removed. `mine` is this device.
+    pub fn profiles_list(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        list: &[ProfileEntry],
+        mine: Option<DeviceKey>,
+        now_ms: u64,
+    ) -> Option<DevicesAction> {
+        use crate::ds::widgets::{Button, ButtonKind, ButtonSize};
+        let t = crate::ds::tokens(ui.ctx());
+        let mut action = None;
+        if list.is_empty() {
+            crate::ds::surfaces::EmptyState::new(
+                crate::ds::icon::Icon::Smartphone,
+                i18n.t("devices-none").as_ref(),
+                "",
+            )
+            .show(ui);
+            return None;
+        }
+        crate::ds::surfaces::Card::new().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for (i, d) in list.iter().enumerate() {
+                if i > 0 {
+                    crate::ds::surfaces::Section::separator(ui);
+                }
+                let stale = is_stale(d, now_ms);
+                let row = ui.horizontal(|ui| {
+                    ui.set_min_height(t.touch(44.0));
+                    if stale {
+                        ui.multiply_opacity(0.5);
+                    }
+                    crate::ds::icon::show(ui, kind_icon(d.kind), 18.0, t.dim);
+                    let mut open = false;
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.horizontal(|ui| {
+                            open = ui
+                                .add(
+                                    egui::Label::new(crate::ds::text::body(&*d.name, &t))
+                                        .sense(egui::Sense::click()),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked();
+                            if mine == Some(d.key) {
+                                crate::ds::surfaces::Pill::new(&i18n.t("devices-this"), t.dim)
+                                    .show(ui);
+                            }
+                        });
+                        let seen = if d.online {
+                            i18n.t("devices-online").into_owned()
+                        } else if d.last_seen_ms == 0 {
+                            i18n.t("devices-never-seen").into_owned()
+                        } else {
+                            ago(i18n, now_ms, d.last_seen_ms)
+                        };
+                        let line = match &d.first_user {
+                            Some(u) => {
+                                let mut args = FluentArgs::new();
+                                args.set("user", u.to_string());
+                                format!(
+                                    "{seen} · {}",
+                                    i18n.t_args("devices-first-user", Some(&args))
+                                )
+                            }
+                            None => seen,
+                        };
+                        ui.horizontal(|ui| {
+                            crate::ds::surfaces::StatusDot::new(if d.online {
+                                t.ok
+                            } else {
+                                t.faint
+                            })
+                            .show(ui);
+                            ui.label(crate::ds::text::small(line, &t).color(t.dim));
+                        });
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if Button::new(&i18n.t("devices-open"))
+                            .kind(ButtonKind::Ghost)
+                            .size(ButtonSize::S)
+                            .icon(crate::ds::icon::Icon::ChevronRight)
+                            .show(ui)
+                            .clicked()
+                        {
+                            open = true;
+                        }
+                        if stale && mine != Some(d.key) {
+                            if self.confirm_remove == Some(d.key) {
+                                if Button::new(&i18n.t("editor-cancel"))
+                                    .kind(ButtonKind::Ghost)
+                                    .size(ButtonSize::S)
+                                    .show(ui)
+                                    .clicked()
+                                {
+                                    self.confirm_remove = None;
+                                }
+                                if Button::new(&i18n.t("devices-remove-confirm"))
+                                    .kind(ButtonKind::Danger)
+                                    .size(ButtonSize::S)
+                                    .show(ui)
+                                    .clicked()
+                                {
+                                    self.confirm_remove = None;
+                                    action = Some(DevicesAction::Remove(d.key));
+                                }
+                            } else if Button::new(&i18n.t("devices-remove"))
+                                .kind(ButtonKind::Ghost)
+                                .size(ButtonSize::S)
+                                .show(ui)
+                                .clicked()
+                            {
+                                self.confirm_remove = Some(d.key);
+                            }
+                        }
+                        let c = match d.role {
+                            Role::Admin => t.accent,
+                            Role::Controller => t.info,
+                            Role::Viewer => t.dim,
+                        };
+                        crate::ds::surfaces::Pill::new(&i18n.t(role_key(d.role)), c).show(ui);
+                    });
+                    open
+                });
+                if row.inner && action.is_none() {
+                    action = Some(DevicesAction::Open(d.key));
+                }
+            }
+        });
+        action
+    }
+
+    /// The pairing section alone (P10.5.4: the device list comes from the profiles).
+    pub fn pairing(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        code: Option<&ShownCode>,
+        now_ms: u64,
+        pair_base: Option<&str>,
+    ) -> Option<DevicesAction> {
+        self.pairing_section(ui, i18n, code, now_ms, pair_base)
+    }
+
     /// The panel's content, embedded in the settings window (P6.1.1). With `pair_base`
     /// a fresh code is also shown as a QR code of the pairing page (P6.6.3).
     pub fn body(
@@ -247,6 +418,23 @@ impl DevicesPanel {
             }
         }
         ui.add_space(t.space[4]);
+        if let Some(a) = self.pairing_section(ui, i18n, code, now_ms, pair_base) {
+            action = Some(a);
+        }
+        action
+    }
+
+    fn pairing_section(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        code: Option<&ShownCode>,
+        now_ms: u64,
+        pair_base: Option<&str>,
+    ) -> Option<DevicesAction> {
+        use crate::ds::widgets::{Button, ButtonKind, ButtonSize};
+        let t = crate::ds::tokens(ui.ctx());
+        let mut action = None;
         crate::ds::surfaces::Section::new(&i18n.t("devices-new-code")).show(ui, |ui| {
             ui.horizontal(|ui| {
                 for role in [Role::Viewer, Role::Controller, Role::Admin] {
