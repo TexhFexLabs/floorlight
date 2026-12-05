@@ -886,3 +886,4 @@ chrome-tool-layers = Layers
 chrome-sun-status = Sun · Azimuth { $az }° · Altitude { $alt }°
 chrome-hint = Tap toggles · long press opens details
 editor-more = More
+theme-locked = Theme locked by an admin on this device

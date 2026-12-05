@@ -886,3 +886,4 @@ chrome-tool-layers = Ebenen
 chrome-sun-status = Sonne · Azimut { $az }° · Höhe { $alt }°
 chrome-hint = Tippen schaltet · lange drücken öffnet Details
 editor-more = Mehr
+theme-locked = Theme auf diesem Gerät von einem Admin gesperrt

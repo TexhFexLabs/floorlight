@@ -1453,7 +1453,7 @@ impl Shell {
             }
         }
         if let Some(theme_name) = self.ui.theme_pick_request.take() {
-            self.apply_theme_pick(&theme_name);
+            self.apply_theme_pick(&theme_name, host);
         }
         self.settings_actions(host);
         if let Some(a) = self.ui.devices_action.take() {
@@ -2496,40 +2496,59 @@ impl Shell {
         self.request_redraw();
     }
 
-    /// Switches the active theme immediately from the rail popover (P8.3.1).
-    /// Admins also persist the pick to the hub when hub settings are loaded.
-    fn apply_theme_pick(&mut self, name: &str) {
+    /// The rail popover's pick (P8.3.1, P10.4.2): this device's theme, for every role.
+    /// It switches at once and is saved in the device's profile right away (no save
+    /// bar); a theme the admin locked on this device does not switch.
+    fn apply_theme_pick(&mut self, name: &str, host: &mut dyn Host) {
+        use floorlight_protocol::theme::ThemeMode;
         let found = self
-            .ui
-            .builtin_palettes
+            .state
+            .replica
+            .theme()
+            .map_or(&self.ui.builtin_palettes[..], |t| &t.palettes[..])
             .iter()
             .find(|p| p.name.as_ref() == name)
-            .cloned()
-            .or_else(|| {
-                let spec = self.state.replica.theme()?;
-                spec.palettes
-                    .iter()
-                    .find(|p| p.name.as_ref() == name)
-                    .cloned()
-            });
-        let dark = found.map(|pal| {
-            self.apply_theme(&pal);
-            self.request_redraw();
-            pal.dark
-        });
-        if let Some(dark) = dark
-            && self.state.replica.role() == Some(floorlight_protocol::Role::Admin)
-            && let Some(cur) = self.state.hub_settings()
-        {
-            let mut next = cur.clone();
-            next.theme = Some(if dark { "dark" } else { "light" }.into());
-            if dark {
-                next.theme_dark = Some(name.into());
-            } else {
-                next.theme_light = Some(name.into());
-            }
-            self.send(ClientMsg::SetHubSettings(next));
+            .cloned();
+        let Some(pal) = found else {
+            return;
+        };
+        if self.theme_locked(pal.dark) {
+            return;
         }
+        let mut s = host.device_settings();
+        s.theme.mode = Some(if pal.dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        });
+        let slot = if pal.dark {
+            &mut s.theme.dark
+        } else {
+            &mut s.theme.light
+        };
+        *slot = Some(name.to_owned());
+        if let Err(e) = host.set_device_settings(&s) {
+            tracing::warn!(error = %e, "cannot keep the theme pick locally");
+        }
+        self.apply_device_settings(&s);
+        // at once, also without the hub's themes (the built-ins)
+        self.apply_theme(&pal);
+        self.send_profile_edit(&s);
+        self.request_redraw();
+    }
+
+    /// The admin locked this device's theme mode or its theme of base `dark` (ADR 0054).
+    fn theme_locked(&self, dark: bool) -> bool {
+        use floorlight_protocol::FieldKey;
+        let key = if dark {
+            FieldKey::ThemeDark
+        } else {
+            FieldKey::ThemeLight
+        };
+        self.state
+            .replica
+            .profile()
+            .is_some_and(|(_, v)| v.is_locked(FieldKey::ThemeMode) || v.is_locked(key))
     }
 
     /// Switches between top-level pages (P4.4.3, P8.3.1).
@@ -3927,6 +3946,12 @@ fn build_ui(
             let t_dark = ui.i18n.t("nav-theme-dark");
             let t_light = ui.i18n.t("nav-theme-light");
             let t_all = ui.i18n.t("nav-theme-all");
+            let t_locked = ui.i18n.t("theme-locked");
+            let locked = |k| {
+                app.replica.profile().is_some_and(|(_, v)| {
+                    v.is_locked(floorlight_protocol::FieldKey::ThemeMode) || v.is_locked(k)
+                })
+            };
             // every theme the hub knows, with its colours (themes v3); the built-ins offline
             let pals = app
                 .replica
@@ -3940,6 +3965,9 @@ fn build_ui(
                 dark_label: t_dark.as_ref(),
                 light_label: t_light.as_ref(),
                 all_themes_label: admin.then_some(t_all.as_ref()),
+                locked_dark: locked(floorlight_protocol::FieldKey::ThemeDark),
+                locked_light: locked(floorlight_protocol::FieldKey::ThemeLight),
+                locked_hint: t_locked.as_ref(),
             }
             .show(
                 root.ctx(),

@@ -22,6 +22,12 @@ pub struct ThemePopover<'a> {
     pub dark_label: &'a str,
     pub light_label: &'a str,
     pub all_themes_label: Option<&'a str>,
+    /// The admin locked this device's dark / light theme (ADR 0054): those rows show a
+    /// lock instead of their tag and do not pick.
+    pub locked_dark: bool,
+    pub locked_light: bool,
+    /// Shown under the title while a base is locked.
+    pub locked_hint: &'a str,
 }
 
 fn srgb(c: [f32; 4]) -> Color32 {
@@ -52,14 +58,27 @@ impl ThemePopover<'_> {
                     ui.label(text::eyebrow(self.title, &t));
                 });
                 ui.add_space(6.0);
+                if self.locked_dark || self.locked_light {
+                    ui.horizontal(|ui| {
+                        ui.add_space(6.0);
+                        crate::ds::icon::show(ui, crate::ds::icon::Icon::Lock, 14.0, t.dim);
+                        ui.label(text::small(self.locked_hint, &t).color(t.dim));
+                    });
+                    ui.add_space(4.0);
+                }
                 for pal in self.palettes {
                     let (name, dark) = (pal.name.as_ref(), &pal.dark);
+                    let locked = if *dark {
+                        self.locked_dark
+                    } else {
+                        self.locked_light
+                    };
                     let active = self.active_name == Some(name);
                     let (r, resp) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
                     rects.push((name.to_owned(), r));
                     let p = ui.painter();
-                    if active || resp.hovered() {
+                    if active || (resp.hovered() && !locked) {
                         p.rect_filled(r, 9.0, t.card);
                     }
                     // 3-swatch strip (bg, card, accent)
@@ -121,15 +140,23 @@ impl ThemePopover<'_> {
                         ng,
                         t.text,
                     );
-                    p.galley(
-                        pos2(
-                            r.max.x - 8.0 - mg.size().x,
-                            r.center().y - mg.size().y / 2.0,
-                        ),
-                        mg,
-                        t.faint,
-                    );
-                    if resp.clicked() {
+                    if locked {
+                        let ir = Rect::from_center_size(
+                            pos2(r.max.x - 8.0 - 7.0, r.center().y),
+                            vec2(14.0, 14.0),
+                        );
+                        crate::ds::icon::paint(p, crate::ds::icon::Icon::Lock, ir, t.faint, 1.7);
+                    } else {
+                        p.galley(
+                            pos2(
+                                r.max.x - 8.0 - mg.size().x,
+                                r.center().y - mg.size().y / 2.0,
+                            ),
+                            mg,
+                            t.faint,
+                        );
+                    }
+                    if resp.clicked() && !locked {
                         out.picked = Some((*name).to_owned());
                         picked_any = true;
                     }

@@ -274,3 +274,103 @@ fn device_theme_overrides_hub_default() {
     settle(&mut shell, &mut host);
     assert_eq!(shell.ui.active_theme_name.as_deref(), Some("Obsidian"));
 }
+
+fn theme_spec(server: &floorlight_core::ServerEnd) {
+    use floorlight_protocol::theme::{ThemeMode, ThemePalette, ThemeSpec};
+    let pal = |name: &str, dark: bool| {
+        ThemePalette {
+            name: name.into(),
+            dark,
+            ..ThemePalette::default()
+        }
+        .derived()
+    };
+    server
+        .send(ServerMsg::Theme(Box::new(ThemeSpec {
+            palettes: vec![
+                pal("Obsidian", true),
+                pal("Papier", false),
+                pal("Neon", true),
+            ],
+            default_mode: ThemeMode::Dark,
+            default_dark: "Obsidian".into(),
+            default_light: "Papier".into(),
+        })))
+        .unwrap();
+}
+
+/// Opens the rail's theme popover and clicks the theme `name`.
+fn pick_theme(shell: &mut floorlight_ui::app::Shell, host: &mut FakeHost, name: &str) {
+    use floorlight_ui::app::page::NavTarget;
+    let btn = shell
+        .ui
+        .nav_rect(NavTarget::Theme)
+        .expect("theme rail button");
+    click(shell, host, btn.center(), 64);
+    settle(shell, host);
+    let row = shell.ui.theme_popover_rect(name).expect("theme row");
+    click(shell, host, row.center(), 96);
+    settle(shell, host);
+}
+
+/// P10.4.2: any role's pick in the rail popover is this device's theme, saved in its
+/// profile at once (no save bar), never in the hub settings.
+#[test]
+fn viewer_pick_is_saved_for_this_device() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 900), vec![], "en");
+    server
+        .send(ServerMsg::Welcome {
+            role: Role::Viewer,
+            house_rev: 1,
+            device: None,
+        })
+        .unwrap();
+    theme_spec(&server);
+    profile(&server, Profile::default(), Profile::default(), 3);
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    drain(&server);
+    pick_theme(&mut shell, &mut host, "Neon");
+    assert_eq!(shell.ui.active_theme_name.as_deref(), Some("Neon"));
+    let msgs = drain(&server);
+    assert!(
+        !msgs
+            .iter()
+            .any(|m| matches!(m, ClientMsg::SetHubSettings(_))),
+        "{msgs:?}"
+    );
+    let sent = set_profiles(&msgs);
+    assert_eq!(sent.len(), 1, "{msgs:?}");
+    let (own, base) = &sent[0];
+    assert_eq!(*base, 3);
+    let get = |k| own.values.get(&k).map(AsRef::as_ref);
+    assert_eq!(get(FieldKey::ThemeMode), Some("dark"));
+    assert_eq!(get(FieldKey::ThemeDark), Some("Neon"));
+    // the hub's answer keeps it
+    profile(&server, own.clone(), Profile::default(), 4);
+    shell.wake(200, &mut host);
+    settle(&mut shell, &mut host);
+    assert_eq!(shell.ui.active_theme_name.as_deref(), Some("Neon"));
+    assert_eq!(host.device.theme.dark.as_deref(), Some("Neon"));
+}
+
+/// P10.4.2, review focus 1: an admin-locked theme does not switch from the popover; the
+/// popover says why.
+#[test]
+fn locked_theme_does_not_switch() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 900), vec![], "en");
+    welcome(&server);
+    theme_spec(&server);
+    let mut own = layer(&[(FieldKey::ThemeDark, "Obsidian")]);
+    own.locks.insert(FieldKey::ThemeDark);
+    profile(&server, own, Profile::default(), 2);
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    drain(&server);
+    pick_theme(&mut shell, &mut host, "Neon");
+    assert_eq!(shell.ui.active_theme_name.as_deref(), Some("Obsidian"));
+    assert!(set_profiles(&drain(&server)).is_empty());
+    let out = shell.ui_pass_for_test(300, &mut host);
+    let t = texts(&out);
+    assert!(t.iter().any(|s| s.contains("locked")), "{t:?}");
+}
