@@ -514,26 +514,14 @@ impl SettingsPanel {
             }
             return action;
         };
-        if crate::ds::widgets::Button::new(&i18n.t("devices-back"))
-            .icon(crate::ds::icon::Icon::ChevronLeft)
-            .kind(crate::ds::widgets::ButtonKind::Ghost)
-            .size(crate::ds::widgets::ButtonSize::S)
-            .show(ui)
-            .clicked()
-        {
-            if self.other.is_dirty() {
-                // the shell asks Save / Discard / Cancel first (P10.5.1)
-                self.leave_other = true;
-                self.leave_request = Some(Tab::Devices);
-            } else {
-                self.close_other();
-                return None;
-            }
-        }
         let entry = list.iter().find(|e| e.key == key);
-        let action = self
-            .other_actions
-            .show(ui, i18n, key, entry, list, v.unix_ms);
+        let mut action = self.other_actions.show(ui, i18n, key, entry, list);
+        ui.add_space(t.space[4]);
+        self.other.show(ui, i18n, v, FormKind::Other);
+        ui.add_space(t.space[4]);
+        if let Some(a) = self.other_actions.danger(ui, i18n, key) {
+            action = Some(a);
+        }
         if matches!(
             &action,
             Some(SettingsAction::DeviceAction {
@@ -542,11 +530,78 @@ impl SettingsPanel {
             })
         ) {
             self.close_other();
-            return action;
         }
-        ui.add_space(t.space[4]);
-        self.other.show(ui, i18n, v, FormKind::Other);
         action
+    }
+
+    /// The page head of an opened device (P10.5.4): a way back to every device, the
+    /// device's name as the title and its state under it.
+    fn device_head(&mut self, ui: &mut egui::Ui, i18n: &I18n, v: &SettingsView<'_>) {
+        let t = crate::ds::tokens(ui.ctx());
+        let (Some(key), Some(list)) = (self.other_key, v.profiles) else {
+            return;
+        };
+        let entry = list.iter().find(|e| e.key == key);
+        // breadcrumb: "‹ Devices", flush with the title
+        let back = ui
+            .horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = t.space[0];
+                let r1 = crate::ds::icon::show(ui, crate::ds::icon::Icon::ChevronLeft, 14.0, t.dim);
+                let r2 = ui.add(
+                    egui::Label::new(
+                        crate::ds::text::small(i18n.t(Tab::Devices.key()), &t).color(t.dim),
+                    )
+                    .sense(egui::Sense::click()),
+                );
+                r1.union(r2)
+            })
+            .inner
+            .interact(egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if back.clicked() {
+            if self.other.is_dirty() {
+                // the shell asks Save / Discard / Cancel first (P10.5.1)
+                self.leave_other = true;
+                self.leave_request = Some(Tab::Devices);
+            } else {
+                self.close_other();
+                return;
+            }
+        }
+        ui.add_space(t.space[1]);
+        ui.spacing_mut().item_spacing.y = t.space[0];
+        ui.horizontal(|ui| {
+            if let Some(e) = entry {
+                crate::ds::icon::show(ui, super::devices::kind_icon(e.kind), 22.0, t.dim);
+            }
+            ui.label(
+                egui::RichText::new(entry.map_or("", |e| &*e.name))
+                    .font(crate::ds::text::font(
+                        crate::ds::text::Weight::Regular,
+                        t.size.section,
+                    ))
+                    .color(t.text),
+            );
+        });
+        if let Some(e) = entry {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = t.space[1];
+                crate::ds::surfaces::StatusDot::new(if e.online { t.ok } else { t.faint }).show(ui);
+                let mut parts = vec![if e.online {
+                    i18n.t("devices-online").into_owned()
+                } else if e.last_seen_ms == 0 {
+                    i18n.t("devices-never-seen").into_owned()
+                } else {
+                    super::devices::ago(i18n, v.unix_ms, e.last_seen_ms)
+                }];
+                if let Some(u) = &e.first_user {
+                    let mut args = crate::FluentArgs::new();
+                    args.set("user", u.to_string());
+                    parts.push(i18n.t_args("devices-first-user", Some(&args)).into_owned());
+                }
+                ui.label(crate::ds::text::small(parts.join(" · "), &t).color(t.dim));
+            });
+        }
     }
 
     /// The device form differs from what is stored (the unsaved-changes bar).
@@ -719,21 +774,29 @@ impl SettingsPanel {
                                     .auto_shrink([false, false])
                                     .show(ui, |ui| {
                                         ui.set_max_width(ui.available_width().min(FORM_MAX_WIDTH));
-                                        ui.label(
-                                            egui::RichText::new(name_of(this.tab))
-                                                .font(crate::ds::text::font(
-                                                    crate::ds::text::Weight::Regular,
-                                                    t.size.section,
-                                                ))
-                                                .color(t.text),
-                                        );
-                                        let hint_key = format!("{}-hint", this.tab.key());
-                                        let hint = i18n.t(&hint_key);
-                                        if !hint.ends_with("-hint") {
+                                        if this.tab == Tab::Devices
+                                            && this.other_key.is_some()
+                                            && v.profiles.is_some()
+                                        {
+                                            // own spacing for the head only
+                                            ui.scope(|ui| this.device_head(ui, i18n, &v));
+                                        } else {
                                             ui.label(
-                                                crate::ds::text::small(hint.as_ref(), &t)
-                                                    .color(t.dim),
+                                                egui::RichText::new(name_of(this.tab))
+                                                    .font(crate::ds::text::font(
+                                                        crate::ds::text::Weight::Regular,
+                                                        t.size.section,
+                                                    ))
+                                                    .color(t.text),
                                             );
+                                            let hint_key = format!("{}-hint", this.tab.key());
+                                            let hint = i18n.t(&hint_key);
+                                            if !hint.ends_with("-hint") {
+                                                ui.label(
+                                                    crate::ds::text::small(hint.as_ref(), &t)
+                                                        .color(t.dim),
+                                                );
+                                            }
                                         }
                                         ui.add_space(t.space[4]);
                                         if let Some(a) = this.tab_body(ui, i18n, &v) {
@@ -1713,8 +1776,8 @@ struct OtherActions {
 }
 
 impl OtherActions {
-    /// The device's title line and its actions: Identify, Reload, Copy from…, Rename,
-    /// Reset, Remove (the last two confirmed).
+    /// The actions card on top of an opened device (design §4.5): name, copy from,
+    /// identify and reload, each a settings row with its control on the right.
     fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -1722,109 +1785,147 @@ impl OtherActions {
         key: floorlight_protocol::DeviceKey,
         entry: Option<&floorlight_protocol::ProfileEntry>,
         list: &[floorlight_protocol::ProfileEntry],
-        now_ms: u64,
     ) -> Option<SettingsAction> {
         use crate::ds::icon::Icon;
+        use crate::ds::layout::row;
+        use crate::ds::surfaces::Section;
         use crate::ds::widgets::{Button, ButtonKind, ButtonSize, TextField};
         use floorlight_protocol::DeviceActionKind as A;
-        let t = crate::ds::tokens(ui.ctx());
         let mut picked: Option<A> = None;
-        if let Some(e) = entry {
-            ui.horizontal(|ui| {
-                crate::ds::icon::show(ui, super::devices::kind_icon(e.kind), 20.0, t.dim);
-                ui.label(crate::ds::text::title(&*e.name, &t));
-                let state = if e.online {
-                    i18n.t("devices-online").into_owned()
-                } else if e.last_seen_ms == 0 {
-                    i18n.t("devices-never-seen").into_owned()
-                } else {
-                    super::devices::ago(i18n, now_ms, e.last_seen_ms)
-                };
-                crate::ds::surfaces::StatusDot::new(if e.online { t.ok } else { t.faint }).show(ui);
-                ui.label(crate::ds::text::small(state, &t).color(t.dim));
-            });
-        }
-        ui.add_space(t.space[2]);
-        crate::ds::surfaces::Section::new(&i18n.t("devices-actions")).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let button = |ui: &mut egui::Ui, label: &str, icon: Icon| {
-                    Button::new(&i18n.t(label))
-                        .icon(icon)
-                        .kind(ButtonKind::Secondary)
-                        .size(ButtonSize::S)
-                        .show(ui)
-                        .clicked()
-                };
-                if button(ui, "devices-identify", Icon::Eye) {
-                    picked = Some(A::Identify);
-                }
-                if button(ui, "devices-reload", Icon::RotateCcw) {
-                    picked = Some(A::Reload);
-                }
-                // Copy from …: another device's own values (not its name, room or locks)
-                let others: Vec<&floorlight_protocol::ProfileEntry> =
-                    list.iter().filter(|e| e.key != key).collect();
-                if !others.is_empty() {
-                    let mut names = vec![i18n.t("devices-copy-from").into_owned()];
-                    names.extend(others.iter().map(|e| e.name.to_string()));
-                    if let Some(i) = select_menu(
-                        ui,
-                        "devices-copy-from",
-                        &names[0],
-                        &names,
-                        &mut self.copy_menu,
-                    ) && i > 0
-                    {
-                        picked = Some(A::CopyFrom(others[i - 1].key));
-                    }
-                }
-            });
-            crate::ds::surfaces::Section::separator(ui);
-            crate::ds::layout::row(ui, &i18n.t("devices-rename"), None, |ui| {
-                // the row lays its control out right to left: the button first puts it
-                // to the right of the field
-                ui.horizontal(|ui| {
+        let button = |ui: &mut egui::Ui, label: &str, icon: Icon| {
+            Button::new(&i18n.t(label))
+                .icon(icon)
+                .kind(ButtonKind::Secondary)
+                .size(ButtonSize::M)
+                .show(ui)
+                .clicked()
+        };
+        Section::new(&i18n.t("devices-actions")).show(ui, |ui| {
+            row(
+                ui,
+                &i18n.t("devices-rename"),
+                Some(&i18n.t("devices-rename-hint")),
+                |ui| {
+                    // right to left: the button stands right of the field
                     let name = self.rename.trim().to_owned();
-                    let name = name.as_str();
-                    let changed = !name.is_empty() && entry.is_none_or(|e| &*e.name != name);
+                    let changed = !name.is_empty() && entry.is_none_or(|e| *e.name != *name);
                     let clicked = ui
                         .add_enabled_ui(changed, |ui| {
                             Button::new(&i18n.t("devices-rename-do"))
                                 .kind(ButtonKind::Secondary)
-                                .size(ButtonSize::S)
+                                .size(ButtonSize::M)
                                 .show(ui)
                                 .clicked()
                         })
                         .inner;
                     if clicked {
-                        picked = Some(A::Rename(name.into()));
+                        picked = Some(A::Rename(name.as_str().into()));
                     }
-                    TextField::new(&mut self.rename).width(200.0).show(ui);
-                });
-            });
-            crate::ds::surfaces::Section::separator(ui);
-            ui.horizontal_wrapped(|ui| {
-                if confirm_button(
+                    TextField::new(&mut self.rename).width(220.0).show(ui);
+                },
+            );
+            // Copy from …: another device's own values (not its name, room or locks)
+            let others: Vec<&floorlight_protocol::ProfileEntry> =
+                list.iter().filter(|e| e.key != key).collect();
+            if !others.is_empty() {
+                Section::separator(ui);
+                row(
                     ui,
-                    i18n,
-                    &mut self.confirm_reset,
-                    &i18n.t("settings-reset-defaults"),
-                    &i18n.t("devices-reset-confirm"),
-                    Icon::RotateCcw,
-                ) {
-                    picked = Some(A::Reset);
-                }
-                if confirm_button(
-                    ui,
-                    i18n,
-                    &mut self.confirm_remove,
-                    &i18n.t("devices-remove-device"),
-                    &i18n.t("devices-remove-confirm"),
-                    Icon::Trash2,
-                ) {
-                    picked = Some(A::Remove);
-                }
-            });
+                    &i18n.t("devices-copy-from-label"),
+                    Some(&i18n.t("devices-copy-from-hint")),
+                    |ui| {
+                        let mut names = vec![i18n.t("devices-copy-from").into_owned()];
+                        names.extend(others.iter().map(|e| e.name.to_string()));
+                        if let Some(i) = select_menu(
+                            ui,
+                            "devices-copy-from",
+                            &names[0],
+                            &names,
+                            &mut self.copy_menu,
+                        ) && i > 0
+                        {
+                            picked = Some(A::CopyFrom(others[i - 1].key));
+                        }
+                    },
+                );
+            }
+            Section::separator(ui);
+            row(
+                ui,
+                &i18n.t("devices-identify-label"),
+                Some(&i18n.t("devices-identify-hint")),
+                |ui| {
+                    if button(ui, "devices-identify", Icon::Eye) {
+                        picked = Some(A::Identify);
+                    }
+                },
+            );
+            Section::separator(ui);
+            row(
+                ui,
+                &i18n.t("devices-reload-label"),
+                Some(&i18n.t("devices-reload-hint")),
+                |ui| {
+                    if button(ui, "devices-reload", Icon::RotateCcw) {
+                        picked = Some(A::Reload);
+                    }
+                },
+            );
+        });
+        picked.map(|action| SettingsAction::DeviceAction {
+            target: key,
+            action,
+        })
+    }
+
+    /// The card under the form: reset to the defaults and remove, both confirmed.
+    fn danger(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        key: floorlight_protocol::DeviceKey,
+    ) -> Option<SettingsAction> {
+        use crate::ds::icon::Icon;
+        use crate::ds::layout::row;
+        use crate::ds::surfaces::Section;
+        use floorlight_protocol::DeviceActionKind as A;
+        let mut picked: Option<A> = None;
+        Section::new(&i18n.t("devices-danger")).show(ui, |ui| {
+            row(
+                ui,
+                &i18n.t("settings-reset-defaults"),
+                Some(&i18n.t("devices-reset-hint")),
+                |ui| {
+                    if confirm_button(
+                        ui,
+                        i18n,
+                        &mut self.confirm_reset,
+                        &i18n.t("devices-reset"),
+                        &i18n.t("devices-reset-confirm"),
+                        Icon::RotateCcw,
+                    ) {
+                        picked = Some(A::Reset);
+                    }
+                },
+            );
+            Section::separator(ui);
+            row(
+                ui,
+                &i18n.t("devices-remove-device"),
+                Some(&i18n.t("devices-remove-hint")),
+                |ui| {
+                    if confirm_button(
+                        ui,
+                        i18n,
+                        &mut self.confirm_remove,
+                        &i18n.t("devices-remove"),
+                        &i18n.t("devices-remove-confirm"),
+                        Icon::Trash2,
+                    ) {
+                        picked = Some(A::Remove);
+                    }
+                },
+            );
         });
         picked.map(|action| SettingsAction::DeviceAction {
             target: key,
@@ -1847,7 +1948,7 @@ fn confirm_button(
         if Button::new(ask)
             .icon(icon)
             .kind(ButtonKind::Secondary)
-            .size(ButtonSize::S)
+            .size(ButtonSize::M)
             .show(ui)
             .clicked()
         {
@@ -1858,7 +1959,7 @@ fn confirm_button(
     let mut yes = false;
     if Button::new(really)
         .kind(ButtonKind::Danger)
-        .size(ButtonSize::S)
+        .size(ButtonSize::M)
         .show(ui)
         .clicked()
     {
@@ -1867,7 +1968,7 @@ fn confirm_button(
     }
     if Button::new(&i18n.t("editor-cancel"))
         .kind(ButtonKind::Ghost)
-        .size(ButtonSize::S)
+        .size(ButtonSize::M)
         .show(ui)
         .clicked()
     {
@@ -2540,50 +2641,66 @@ impl Fields<'_> {
             label,
             help,
             |ui| {
-                if let Some(d) = default {
-                    ui.label(
-                        crate::ds::text::small(d.as_str(), &t)
-                            .italics()
-                            .color(t.faint),
-                    );
+                // one meta line: the lock first, then where the value comes from
+                if default.is_none() && lock_toggle.is_none() && !locked && !can_use_default {
+                    return;
                 }
-                if let Some((lock, lock_on)) = lock_toggle {
-                    // another device's form: the admin locks or unlocks the field
-                    let (icon, text, c) = if locked {
-                        (crate::ds::icon::Icon::Lock, lock_on, t.accent)
-                    } else {
-                        (crate::ds::icon::Icon::LockOpen, lock, t.dim)
+                ui.add_space(t.space[0]);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = t.space[3];
+                    let chip = |ui: &mut egui::Ui,
+                                icon: crate::ds::icon::Icon,
+                                text: &str,
+                                c: egui::Color32,
+                                sense: bool| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = t.space[1];
+                            crate::ds::icon::inline(ui, icon, c);
+                            let label = egui::Label::new(crate::ds::text::small(text, &t).color(c));
+                            if sense {
+                                ui.add(label.sense(egui::Sense::click()))
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                            } else {
+                                ui.add(label);
+                                false
+                            }
+                        })
+                        .inner
                     };
-                    ui.horizontal(|ui| {
-                        crate::ds::icon::inline(ui, icon, c);
-                        toggled = ui
+                    if let Some((lock, lock_on)) = lock_toggle {
+                        // another device's form: the admin locks or unlocks the field
+                        toggled = if locked {
+                            chip(ui, crate::ds::icon::Icon::Lock, lock_on, t.accent, true)
+                        } else {
+                            chip(ui, crate::ds::icon::Icon::LockOpen, lock, t.dim, true)
+                        };
+                    } else if locked {
+                        chip(ui, crate::ds::icon::Icon::Lock, self.locked, t.dim, false);
+                    }
+                    if let Some(d) = default {
+                        ui.label(
+                            crate::ds::text::small(d.as_str(), &t)
+                                .italics()
+                                .color(t.faint),
+                        );
+                    }
+                    if can_use_default
+                        && ui
                             .add(
-                                egui::Label::new(crate::ds::text::small(text, &t).color(c))
-                                    .sense(egui::Sense::click()),
+                                egui::Label::new(
+                                    crate::ds::text::small(self.use_default, &t)
+                                        .underline()
+                                        .color(t.dim),
+                                )
+                                .sense(egui::Sense::click()),
                             )
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked();
-                    });
-                } else if locked {
-                    ui.horizontal(|ui| {
-                        crate::ds::icon::inline(ui, crate::ds::icon::Icon::Lock, t.dim);
-                        ui.label(crate::ds::text::small(self.locked, &t).color(t.dim));
-                    });
-                }
-                if can_use_default
-                    && ui
-                        .add(
-                            egui::Label::new(
-                                crate::ds::text::small(self.use_default, &t)
-                                    .underline()
-                                    .color(t.dim),
-                            )
-                            .sense(egui::Sense::click()),
-                        )
-                        .clicked()
-                {
-                    clicked = true;
-                }
+                            .clicked()
+                    {
+                        clicked = true;
+                    }
+                });
             },
             |ui| {
                 ui.add_enabled_ui(!read_only, |ui| {

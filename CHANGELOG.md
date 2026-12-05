@@ -13,7 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   HA panel browsers): kind, role, online state and last seen; devices not seen for 90
   days show greyed with a Remove button. Opening one shows its form with a lock per field
   and the actions Identify (its name full screen for 5 s), Reload, Copy from …, Rename,
-  Reset to defaults and Remove.
+  Reset to defaults and Remove. The device's name heads the page under a "Devices"
+  breadcrumb; the actions are settings rows, Reset and Remove sit in their own card at
+  the end.
+- Settings rows line the control up with the label, keep label, help and the lock /
+  default line together, and give every control the same height.
 - Settings: a Defaults tab (admins) sets what every device uses until it picks its own
   value; it is the device form without the name, quality and per-house fields. Settings →
   Hub gets the voice (TTS engine) for alert announcements (`tts_engine` in `hub.toml`).
