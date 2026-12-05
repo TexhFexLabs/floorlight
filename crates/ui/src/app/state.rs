@@ -809,30 +809,17 @@ impl AppState {
         let Some(f) = house.floors.get(floor) else {
             return false;
         };
-        let Some(r) = f.rooms.get(room) else {
+        let Some(pose) = f
+            .rooms
+            .get(room)
+            .and_then(|r| room_frame(f, r, self.camera.yaw_deg))
+        else {
             return false;
         };
-        let pts: Vec<Vec2> = r
-            .boundary
-            .iter()
-            .filter_map(|n| f.nodes.get(n))
-            .map(|p| Vec2::new(p.0, p.1))
-            .collect();
-        if pts.is_empty() {
-            return false;
-        }
-        let lo = pts.iter().fold(Vec2::splat(f32::MAX), |a, p| a.min(*p));
-        let hi = pts.iter().fold(Vec2::splat(f32::MIN), |a, p| a.max(*p));
-        let size = (hi - lo).max_element().max(1.0);
         if self.focus_return.is_none() {
             self.focus_return = Some(self.camera.pose());
         }
-        self.camera.animate_to(floorlight_render::CameraPose {
-            target: ((lo + hi) / 2.0).extend(f.elevation),
-            yaw_deg: self.camera.yaw_deg,
-            pitch_deg: 60.0,
-            distance: size * 1.6,
-        });
+        self.camera.animate_to(pose);
         true
     }
 
@@ -1992,6 +1979,68 @@ pub fn home_pose(
     let f = house.floors.get(floor)?;
     let v = house.views.iter().find(|v| v.home && v.floor == f.id)?;
     Some(view_pose(v))
+}
+
+/// The pose that frames `room` of floor `f` from `yaw_deg` (a double tap on it, the
+/// palette, the location room); `None` for a room without corners.
+pub fn room_frame(
+    f: &floorlight_house::Floor,
+    room: &floorlight_house::Room,
+    yaw_deg: f32,
+) -> Option<floorlight_render::CameraPose> {
+    let mut pts = room
+        .boundary
+        .iter()
+        .filter_map(|n| f.nodes.get(n))
+        .map(|p| Vec2::new(p.0, p.1))
+        .peekable();
+    pts.peek()?;
+    let (lo, hi) = pts.fold(
+        (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)),
+        |(lo, hi), p| (lo.min(p), hi.max(p)),
+    );
+    let size = (hi - lo).max_element().max(1.0);
+    Some(floorlight_render::CameraPose {
+        target: ((lo + hi) / 2.0).extend(f.elevation),
+        yaw_deg,
+        pitch_deg: 60.0,
+        distance: size * 1.6,
+    })
+}
+
+/// Where this device's camera goes at start and when the kiosk returns home (P10.6.1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HomeTarget {
+    /// The device's location room, on its floor.
+    Room {
+        floor: usize,
+        pose: floorlight_render::CameraPose,
+    },
+    /// The device's default view or the floor's home view (widened for the window).
+    View(floorlight_render::CameraPose),
+}
+
+/// This device's home: its location room, else its default view, else the home view of
+/// `floor`. A room or view the house no longer has is skipped (review focus 4).
+pub fn home_target(
+    house: &floorlight_house::House,
+    location_room: Option<&str>,
+    default_view: Option<&str>,
+    floor: usize,
+    yaw_deg: f32,
+) -> Option<HomeTarget> {
+    let room = location_room.and_then(|id| {
+        house.floors.iter().enumerate().find_map(|(fi, f)| {
+            let r = f.rooms.iter().find(|r| r.id.as_str() == id)?;
+            room_frame(f, r, yaw_deg).map(|pose| HomeTarget::Room { floor: fi, pose })
+        })
+    });
+    room.or_else(|| {
+        default_view
+            .and_then(|n| house.views.iter().find(|v| v.name == n))
+            .map(|v| HomeTarget::View(view_pose(v)))
+    })
+    .or_else(|| home_pose(house, floor).map(HomeTarget::View))
 }
 
 /// The camera pose of a saved view.
@@ -3290,6 +3339,55 @@ mod tests {
             !app.on_gesture(Gesture::DoubleTap(Vec2::new(2.0, 2.0)), VP, &c, 2000)
                 .redraw
         );
+    }
+
+    fn house_with_home() -> floorlight_house::House {
+        let mut house =
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
+                .unwrap();
+        house.views[0].home = true;
+        house
+    }
+
+    /// P10.6.1: the location room is framed like a double tap on it.
+    #[test]
+    fn start_frames_location_room() {
+        let house = house_with_home();
+        let t = home_target(&house, Some("r1"), None, 0, 30.0).unwrap();
+        let HomeTarget::Room { floor, pose } = t else {
+            panic!("{t:?}");
+        };
+        assert_eq!(floor, 0);
+        assert_eq!(pose.target, glam::Vec3::new(2.5, 2.0, 0.0), "room centre");
+        assert_eq!(pose.yaw_deg, 30.0);
+        assert!((pose.distance - 8.0).abs() < 1e-4, "5 m room × 1.6");
+    }
+
+    #[test]
+    fn location_room_beats_default_view() {
+        let mut house = house_with_home();
+        let mut v = house.views[0].clone();
+        v.name = "Sofa".into();
+        v.home = false;
+        v.yaw = 200.0;
+        house.views.push(v);
+        assert!(matches!(
+            home_target(&house, Some("r1"), Some("Sofa"), 0, 0.0),
+            Some(HomeTarget::Room { .. })
+        ));
+        let Some(HomeTarget::View(p)) = home_target(&house, None, Some("Sofa"), 0, 0.0) else {
+            panic!("default view");
+        };
+        assert_eq!(p.yaw_deg, 200.0);
+    }
+
+    /// Review focus 4: a deleted room (or another house's room) and a deleted view fall
+    /// back to the floor's home view.
+    #[test]
+    fn deleted_location_room_falls_back_to_home() {
+        let house = house_with_home();
+        let t = home_target(&house, Some("gone"), Some("gone too"), 0, 0.0);
+        assert_eq!(t, Some(HomeTarget::View(home_pose(&house, 0).unwrap())));
     }
 
     #[test]

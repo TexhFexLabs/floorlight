@@ -493,6 +493,10 @@ pub struct Shell {
     power_frame: bool,
     /// The device's start view (its settings), for the kiosk's return home.
     default_view: Option<String>,
+    /// The device's location room (P10.6.1): beats the start view.
+    location_room: Option<String>,
+    /// The camera went to this device's home once (at start, when the house is known).
+    start_view_done: bool,
     /// A picked bundle waiting for "Apply" (P6.1.2).
     pending_bundle: Option<Vec<u8>>,
     /// The object whose panel asked for history last (P5.F.2).
@@ -587,6 +591,8 @@ impl Shell {
             swallow_press: false,
             power_frame: false,
             default_view: None,
+            location_room: None,
+            start_view_done: false,
             climate_kinds: Vec::new(),
             palette: Palette::blueprint_dark_placeholder(),
             overlays: OverlaySet::default(),
@@ -786,6 +792,65 @@ impl Shell {
         }
     }
 
+    /// Sends the camera to this device's home (P10.6.1): its location room on that
+    /// room's floor, else its default view, else the floor's home view. `animate` flies
+    /// there (the kiosk's return); otherwise the camera jumps (the start).
+    fn go_home(&mut self, animate: bool) {
+        use super::state::HomeTarget;
+        let house = &self.scene.house;
+        let floor = self.state.active_floor().unwrap_or(0);
+        let target = super::state::home_target(
+            house,
+            self.location_room.as_deref(),
+            self.default_view.as_deref(),
+            floor,
+            self.state.camera.yaw_deg,
+        );
+        match target {
+            Some(HomeTarget::Room { floor, pose }) => {
+                if house.floors.len() > 1 && self.state.active_floor() != Some(floor) {
+                    self.state.set_active_floor(Some(floor));
+                }
+                if animate {
+                    self.state.camera.animate_to(pose);
+                } else {
+                    self.state.camera.set_pose(pose);
+                }
+            }
+            Some(HomeTarget::View(pose)) => {
+                if animate {
+                    self.state.camera.animate_home(pose);
+                } else {
+                    self.state.camera.set_home_pose(pose);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// The start view (P10.6.1), once: as soon as the house is known (a client waits for
+    /// the hub's) and only when the device has a location room or a default view, so a
+    /// plain start keeps the framing it has.
+    fn start_view(&mut self) {
+        if self.start_view_done || self.scene.rev == 0 {
+            return;
+        }
+        self.start_view_done = true;
+        if self.location_room.is_some() || self.default_view.is_some() {
+            self.go_home(false);
+            self.request_redraw();
+        }
+    }
+
+    /// The location room's entities for the quick pill; on a house or setting change.
+    fn refresh_room_first(&mut self) {
+        self.ui.quick_bar.room_first = self
+            .location_room
+            .as_deref()
+            .map(|r| crate::quick_bar::room_entities(&self.scene.house, r))
+            .unwrap_or_default();
+    }
+
     /// The kiosk's idle machine, created with this device's settings on first use.
     fn idle_machine(
         &mut self,
@@ -798,6 +863,7 @@ impl Shell {
         if self.idle.is_none() {
             let d = host.device_settings();
             self.default_view = d.default_view.clone();
+            self.location_room = d.location_room.clone();
             self.idle = Some(crate::kiosk::IdleMachine::new(
                 d.kiosk,
                 now_ms,
@@ -852,18 +918,7 @@ impl Shell {
                     self.ui.objects.open = false;
                     self.ui.page = Page::Scene3d;
                     self.ui.dashboard.switch_page(Page::Scene3d);
-                    let house = &self.scene.house;
-                    let pose = self
-                        .default_view
-                        .as_deref()
-                        .and_then(|n| house.views.iter().find(|v| v.name == n))
-                        .map(super::state::view_pose)
-                        .or_else(|| {
-                            super::state::home_pose(house, self.state.active_floor().unwrap_or(0))
-                        });
-                    if let Some(p) = pose {
-                        self.state.camera.animate_home(p);
-                    }
+                    self.go_home(true);
                     self.request_redraw();
                 }
                 KioskEffect::SetPower(p) => {
@@ -1186,6 +1241,10 @@ impl Shell {
             self.ui.media_bar.settings = d.media.clone();
             self.ui.quick_bar.choice = d.quick.clone();
             self.ui.device_name_setting = d.device_name;
+            self.default_view = d.default_view;
+            self.location_room = d.location_room;
+            self.refresh_room_first();
+            self.start_view();
             // the kept theme choice, so the first palette is this device's (no flash)
             self.state.set_theme_choice(d.theme);
             self.ui.process = host.process_info();
@@ -1831,6 +1890,10 @@ impl Shell {
         self.ui.device_name_setting = s.device_name.clone();
         self.state.set_theme_choice(s.theme.clone());
         self.default_view = s.default_view.clone();
+        if self.location_room != s.location_room {
+            self.location_room = s.location_room.clone();
+            self.refresh_room_first();
+        }
         if self.idle.as_ref().is_some_and(|m| m.settings() != s.kiosk) {
             // new timings start fresh with the next input or timer
             self.idle = None;
@@ -3100,6 +3163,8 @@ impl Shell {
                 if self.editor.is_some() {
                     self.editor = Some(Editor::new(&self.scene.house, self.viewport()));
                 }
+                self.refresh_room_first();
+                self.start_view();
             }
             Err(e) => tracing::error!(error = %e, rev, "the core host sent an invalid house"),
         }
@@ -4695,6 +4760,7 @@ fn build_ui(
             if ui.settings.open {
                 let hub_status = build_settings_view();
                 let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
+                let rooms = crate::panels::settings::room_choices(house);
                 let players = crate::media_bar::players(&app.replica);
                 let quick = crate::quick_bar::candidates(&app.replica);
                 let tts = crate::panels::hub_settings::tts_engines(&app.replica);
@@ -4724,6 +4790,7 @@ fn build_ui(
                     house_error: app.house_error(),
                     secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),
                     views: &views,
+                    rooms: &rooms,
                     unix_ms,
                     ha_connection: app.replica.connection(),
                     ha_info: app.replica.ha_info().map(|h| (&*h.version, h.entity_count)),
@@ -4771,6 +4838,7 @@ fn build_ui(
                     ui.egui_free_rect = None;
                     let hub_status = build_settings_view();
                     let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
+                    let rooms = crate::panels::settings::room_choices(house);
                     let players = crate::media_bar::players(&app.replica);
                     let quick = crate::quick_bar::candidates(&app.replica);
                     let tts = crate::panels::hub_settings::tts_engines(&app.replica);
@@ -4800,6 +4868,7 @@ fn build_ui(
                         house_error: app.house_error(),
                         secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),
                         views: &views,
+                        rooms: &rooms,
                         unix_ms,
                         ha_connection: app.replica.connection(),
                         ha_info: app.replica.ha_info().map(|h| (&*h.version, h.entity_count)),

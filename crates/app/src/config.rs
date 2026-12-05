@@ -552,6 +552,7 @@ impl DeviceConfig {
             s.language = text(d, "language")
                 .filter(|l| floorlight_ui::i18n::LANGUAGES.contains(&l.as_str()));
             s.default_view = text(d, "default_view").filter(|v| !v.is_empty());
+            s.location_room = text(d, "location_room").filter(|v| !v.is_empty());
             s.startup_role = text(d, "role").and_then(|r| ProcessRole::parse(&r));
             s.startup_hub = text(d, "hub").filter(|h| !h.is_empty());
             s.osk = text(d, "osk")
@@ -652,6 +653,7 @@ impl DeviceConfig {
         let d = self.section_mut("device");
         put(d, "language", s.language.as_deref());
         put(d, "default_view", s.default_view.as_deref());
+        put(d, "location_room", s.location_room.as_deref());
         put(d, "role", s.startup_role.map(|r| r.as_str()));
         put(d, "hub", s.startup_hub.as_deref());
         put(d, "osk", Some(s.osk.as_str()));
@@ -749,6 +751,7 @@ mod tests {
             language: Some("de".into()),
             osk: OskMode::Never,
             default_view: Some("Kitchen".into()),
+            location_room: Some("hall".into()),
             startup_role: Some(ProcessRole::Client),
             startup_hub: Some("server212:7420".into()),
             ..Default::default()

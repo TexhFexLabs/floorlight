@@ -222,6 +222,9 @@ pub struct DeviceSettings {
     pub kiosk: KioskSettings,
     /// A saved view's name; `None`: the house's home view.
     pub default_view: Option<String>,
+    /// The room this device is in (a room id of the current house, P10.6.1): the start
+    /// camera and the kiosk's return frame it, its entities lead the quick pill.
+    pub location_room: Option<String>,
     /// The role to start with (native; CLI flags win). `None`: standalone.
     pub startup_role: Option<ProcessRole>,
     /// The hub to connect to as a client (native).
@@ -335,6 +338,7 @@ impl DeviceSettings {
                 "language" if crate::i18n::LANGUAGES.contains(&v) => s.language = Some(v.into()),
                 "osk" => s.osk = OskMode::parse(v).unwrap_or_default(),
                 "default_view" if !v.is_empty() => s.default_view = Some(v.into()),
+                "location_room" if !v.is_empty() => s.location_room = Some(v.into()),
                 "media_bar" => s.media.show = v != "false",
                 "quick" => s.quick = crate::quick_bar::QuickChoice::parse(v),
                 "profile_synced" => s.profile_synced = v == "true",
@@ -370,6 +374,10 @@ impl DeviceSettings {
             // `;` and `=` would break the format
             out.push_str(";default_view=");
             out.extend(v.chars().filter(|c| !matches!(c, ';' | '=')));
+        }
+        if let Some(r) = &self.location_room {
+            out.push_str(";location_room=");
+            out.extend(r.chars().filter(|c| !matches!(c, ';' | '=')));
         }
         out.push_str(&format!(";media_bar={}", self.media.show));
         out.push_str(";quick=");
@@ -468,7 +476,9 @@ mod tests {
         s.language = Some("de".into());
         s.osk = OskMode::Always;
         s.default_view = Some("Kitchen;x".into());
+        s.location_room = Some("hall".into());
         let back = DeviceSettings::parse_pairs(&s.to_pairs());
+        assert_eq!(back.location_room.as_deref(), Some("hall"));
         assert_eq!(back.language.as_deref(), Some("de"));
         assert_eq!(back.osk, OskMode::Always);
         assert_eq!(back.default_view.as_deref(), Some("Kitchenx"));

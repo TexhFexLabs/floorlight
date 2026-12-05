@@ -16,7 +16,7 @@ use super::settings::{DeviceSettings, OskMode, format_night, media_ref, parse_ni
 
 /// The profile fields this version keeps in [`DeviceSettings`]. Others (fields of later
 /// to-dos and newer versions) are left untouched when this device writes its layer.
-pub const MANAGED: [FieldKey; 21] = [
+pub const MANAGED: [FieldKey; 22] = [
     FieldKey::ThemeMode,
     FieldKey::ThemeDark,
     FieldKey::ThemeLight,
@@ -38,6 +38,7 @@ pub const MANAGED: [FieldKey; 21] = [
     FieldKey::Name,
     FieldKey::Quality,
     FieldKey::DefaultView,
+    FieldKey::LocationRoom,
 ];
 
 /// Sets the field `key` of `s` from its text. `false` (and `s` unchanged) when the text
@@ -131,6 +132,7 @@ pub fn apply_value(s: &mut DeviceSettings, key: FieldKey, v: &str) -> bool {
             None => return false,
         },
         FieldKey::DefaultView => s.default_view = opt(v),
+        FieldKey::LocationRoom => s.location_room = opt(v),
         _ => return false,
     }
     true
@@ -169,6 +171,7 @@ pub fn value_of(s: &DeviceSettings, key: FieldKey) -> Option<String> {
         FieldKey::Name => s.device_name.clone().unwrap_or_default(),
         FieldKey::Quality => s.prefs.quality.as_str().into(),
         FieldKey::DefaultView => s.default_view.clone().unwrap_or_default(),
+        FieldKey::LocationRoom => s.location_room.clone().unwrap_or_default(),
         _ => return None,
     })
 }
@@ -425,6 +428,7 @@ mod tests {
             osk: OskMode::Never,
             device_name: Some("Hall".into()),
             default_view: Some("Kitchen".into()),
+            location_room: Some("hall".into()),
             quick: crate::quick_bar::QuickChoice::Hidden,
             ..DeviceSettings::default()
         };
@@ -448,6 +452,11 @@ mod tests {
             !own.values.contains_key(&FieldKey::DefaultView),
             "per house"
         );
+        assert_eq!(
+            own.value(FieldKey::LocationRoom, Some("home")),
+            Some("hall")
+        );
+        assert_eq!(own.value(FieldKey::LocationRoom, Some("cabin")), None);
         let back = resolve(&DeviceSettings::default(), &view(own, Profile::default()));
         assert_eq!(back, s);
     }

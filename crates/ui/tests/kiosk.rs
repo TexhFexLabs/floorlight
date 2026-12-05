@@ -210,3 +210,62 @@ mod routed {
         ));
     }
 }
+
+/// Runs frames for two seconds so a camera flight lands.
+fn land(shell: &mut floorlight_ui::app::shell::Shell, host: &mut FakeHost, from_ms: u64) {
+    for i in 1..=60 {
+        shell.ui_pass_for_test(from_ms + i * 33, host);
+    }
+}
+
+/// P10.6.1: a device with a location room starts framed on it.
+#[test]
+fn start_camera_frames_location_room() {
+    let (mut shell, _s, mut host) = shell_with(minimal_house(), (800, 480), vec![], "en");
+    host.device.location_room = Some("r1".into());
+    shell.ui_pass_for_test(16, &mut host);
+    let p = shell.state.camera.pose();
+    assert_eq!(p.target, glam::Vec3::new(2.5, 2.0, 0.0), "room centre");
+    assert!((p.distance - 8.0).abs() < 0.5, "{}", p.distance);
+    assert!((p.pitch_deg - 60.0).abs() < 1e-3);
+}
+
+/// P10.6.1: the kiosk's return home flies to the location room, not the house's home view.
+#[test]
+fn kiosk_idle_returns_to_location_room() {
+    let (mut shell, _s, mut host) = shell_with(
+        minimal_house(),
+        (800, 480),
+        vec![(eref("light.demo"), state("off", &[]))],
+        "en",
+    );
+    host.device.location_room = Some("r1".into());
+    shell.ui.kiosk = true;
+    shell.ui_pass_for_test(16, &mut host);
+    shell.timer(0, &mut host);
+    // the user looked elsewhere
+    shell.state.camera.set_pose(floorlight_render::CameraPose {
+        target: glam::Vec3::new(0.0, 0.0, 0.0),
+        yaw_deg: 10.0,
+        pitch_deg: 40.0,
+        distance: 20.0,
+    });
+    shell.timer(120_000, &mut host);
+    land(&mut shell, &mut host, 120_000);
+    let p = shell.state.camera.pose();
+    assert!(
+        (p.target - glam::Vec3::new(2.5, 2.0, 0.0)).length() < 1e-3,
+        "{:?}",
+        p.target
+    );
+    assert!((p.pitch_deg - 60.0).abs() < 1e-3);
+}
+
+/// P10.6.1: the location room's lamp leads the quick pill.
+#[test]
+fn location_room_entities_lead_the_quick_pill() {
+    let (mut shell, _s, mut host) = shell_with(minimal_house(), (800, 480), vec![], "en");
+    host.device.location_room = Some("r1".into());
+    shell.ui_pass_for_test(16, &mut host);
+    assert_eq!(shell.ui.quick_bar.room_first, [eref("light.demo")]);
+}

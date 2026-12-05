@@ -164,6 +164,8 @@ pub struct SettingsView<'a> {
     pub secure: bool,
     /// The saved views of the house (for the default view).
     pub views: &'a [String],
+    /// The rooms of the house as `(id, label)` (for the location room, P10.6.1).
+    pub rooms: &'a [(String, String)],
     /// Home Assistant's connection, version and entity count (the status card, P8.6.3).
     pub ha_connection: ConnectionState,
     pub ha_info: Option<(&'a str, u32)>,
@@ -214,6 +216,7 @@ pub struct SettingsPanel {
     login_code: String,
     /// The default view's menu is open (P8.6.3).
     view_menu: bool,
+    room_menu: bool,
     /// The media pill's pin menu is open (P8.11.1).
     media_pin_open: bool,
     /// "Restart now" was pressed.
@@ -1216,6 +1219,7 @@ impl SettingsPanel {
         let mut menus = FormMenus {
             view: self.view_menu,
             media_pin: self.media_pin_open,
+            room: self.room_menu,
         };
         form_sections(
             ui,
@@ -1228,6 +1232,7 @@ impl SettingsPanel {
             FormKind::This,
         );
         self.view_menu = menus.view;
+        self.room_menu = menus.room;
         self.media_pin_open = menus.media_pin;
         let picked = fx.picked;
         track_inherit(
@@ -2185,6 +2190,7 @@ impl ProfileForm {
 struct FormMenus {
     view: bool,
     media_pin: bool,
+    room: bool,
 }
 
 /// Which profile a form edits (P10.5.2–P10.5.4).
@@ -2348,6 +2354,28 @@ fn form_sections(
                         select_menu(ui, "set-default-view", &current, &names, &mut menus.view)
                     {
                         d.default_view = (i > 0).then(|| names[i].clone());
+                    }
+                },
+            );
+            Section::separator(ui);
+            fx.row(
+                ui,
+                FieldKey::LocationRoom,
+                &i18n.t("settings-location-room"),
+                Some(&i18n.t("settings-location-room-hint")),
+                |ui| {
+                    let none = i18n.t("settings-location-room-none").into_owned();
+                    let mut names: Vec<String> = vec![none];
+                    names.extend(v.rooms.iter().map(|(_, n)| n.clone()));
+                    let at = d
+                        .location_room
+                        .as_deref()
+                        .and_then(|id| v.rooms.iter().position(|(r, _)| r == id))
+                        .map_or(0, |i| i + 1);
+                    if let Some(i) =
+                        select_menu(ui, "set-location-room", &names[at], &names, &mut menus.room)
+                    {
+                        d.location_room = (i > 0).then(|| v.rooms[i - 1].0.clone());
                     }
                 },
             );
@@ -2763,6 +2791,26 @@ fn default_texts(
         .collect()
 }
 
+/// The rooms the location room picker offers (P10.6.1): `(id, name)`, the floor's name
+/// added when the house has more than one floor.
+pub(crate) fn room_choices(house: &floorlight_house::House) -> Vec<(String, String)> {
+    let floors = house.floors.len() > 1;
+    house
+        .floors
+        .iter()
+        .flat_map(|f| {
+            f.rooms.iter().map(move |r| {
+                let label = if floors {
+                    format!("{} · {}", r.name, f.name)
+                } else {
+                    r.name.clone()
+                };
+                (r.id.as_str().to_owned(), label)
+            })
+        })
+        .collect()
+}
+
 /// How the device form shows field `key` of `s` in words (P10.5.2); `None` for fields the
 /// form does not show.
 fn shown_value(
@@ -2791,6 +2839,11 @@ fn shown_value(
             .default_view
             .clone()
             .unwrap_or_else(|| t("settings-default-view-home")),
+        FieldKey::LocationRoom => s
+            .location_room
+            .as_deref()
+            .and_then(|id| v.rooms.iter().find(|(r, _)| r == id))
+            .map_or_else(|| t("settings-location-room-none"), |(_, n)| n.clone()),
         FieldKey::Osk => t(osk_key(s.osk)),
         FieldKey::MediaShow => t(if s.media.show {
             "panel-state-on"

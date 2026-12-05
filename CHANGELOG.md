@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Settings → Device: a location room per house. The camera starts framed on it, the kiosk
+  returns to it (it beats the default view; a room the house no longer has falls back to
+  the default view, then the home view), and its devices lead the quick access pill. The
+  default view now applies at start too.
 - Settings → Devices (admins) lists every device with a profile (apps, the hub display,
   HA panel browsers): kind, role, online state and last seen; devices not seen for 90
   days show greyed with a Remove button. Opening one shows its form with a lock per field
