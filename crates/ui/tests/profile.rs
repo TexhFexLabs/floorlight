@@ -332,6 +332,10 @@ fn viewer_pick_is_saved_for_this_device() {
     drain(&server);
     pick_theme(&mut shell, &mut host, "Neon");
     assert_eq!(shell.ui.active_theme_name.as_deref(), Some("Neon"));
+    assert!(
+        shell.state.take_theme().is_none(),
+        "applied once, not again"
+    );
     let msgs = drain(&server);
     assert!(
         !msgs

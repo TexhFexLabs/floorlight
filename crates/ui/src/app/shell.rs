@@ -2531,8 +2531,9 @@ impl Shell {
             tracing::warn!(error = %e, "cannot keep the theme pick locally");
         }
         self.apply_device_settings(&s);
-        // at once, also without the hub's themes (the built-ins)
+        // at once, also without the hub's themes (the built-ins), and only once
         self.apply_theme(&pal);
+        self.state.mark_theme_shown(&pal);
         self.send_profile_edit(&s);
         self.request_redraw();
     }

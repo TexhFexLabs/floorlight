@@ -1491,6 +1491,12 @@ impl AppState {
         self.theme_choice = choice;
     }
 
+    /// `p` is on screen already (a pick applied at once): the next
+    /// [`AppState::take_theme`] does not hand it out again.
+    pub fn mark_theme_shown(&mut self, p: &floorlight_protocol::theme::ThemePalette) {
+        self.theme_shown = Some(p.clone());
+    }
+
     /// The palette to switch to, once per change (P5.3.1): new themes, a new mode or
     /// theme choice, or a day/night flip under Auto. Cheap to call every frame.
     pub fn take_theme(&mut self) -> Option<floorlight_protocol::theme::ThemePalette> {
