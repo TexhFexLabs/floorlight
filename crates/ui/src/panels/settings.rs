@@ -817,12 +817,17 @@ impl SettingsPanel {
                                     pick = SideNav::new(&eyebrow, &title, &groups, None).show(ui);
                                 });
                         } else if phone {
-                            if crate::ds::widgets::Button::new(&eyebrow)
-                                .icon(Icon::ChevronLeft)
-                                .kind(crate::ds::widgets::ButtonKind::Ghost)
-                                .size(crate::ds::widgets::ButtonSize::S)
-                                .show(ui)
-                                .clicked()
+                            // an opened device has its own way back (to the devices)
+                            let device_open = self.tab == Tab::Devices
+                                && self.other_key.is_some()
+                                && v.profiles.is_some();
+                            if !device_open
+                                && crate::ds::widgets::Button::new(&eyebrow)
+                                    .icon(Icon::ChevronLeft)
+                                    .kind(crate::ds::widgets::ButtonKind::Ghost)
+                                    .size(crate::ds::widgets::ButtonSize::S)
+                                    .show(ui)
+                                    .clicked()
                             {
                                 back = true;
                             }
@@ -1806,7 +1811,12 @@ impl OtherActions {
                 &i18n.t("devices-rename"),
                 Some(&i18n.t("devices-rename-hint")),
                 |ui| {
-                    // right to left: the button stands right of the field
+                    // the button stands right of the field: on a wide row the control
+                    // is laid out right to left, on a narrow one left to right
+                    let rtl = ui.layout().prefer_right_to_left();
+                    if !rtl {
+                        TextField::new(&mut self.rename).width(220.0).show(ui);
+                    }
                     let name = self.rename.trim().to_owned();
                     let changed = !name.is_empty() && entry.is_none_or(|e| *e.name != *name);
                     let clicked = ui
@@ -1821,7 +1831,9 @@ impl OtherActions {
                     if clicked {
                         picked = Some(A::Rename(name.as_str().into()));
                     }
-                    TextField::new(&mut self.rename).width(220.0).show(ui);
+                    if rtl {
+                        TextField::new(&mut self.rename).width(220.0).show(ui);
+                    }
                 },
             );
             // Copy from …: another device's own values (not its name, room or locks)

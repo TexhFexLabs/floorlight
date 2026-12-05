@@ -200,6 +200,7 @@ impl DevicesPanel {
             .show(ui);
             return None;
         }
+        let narrow = ui.available_width() < crate::ds::layout::ROW_WRAP;
         crate::ds::surfaces::Card::new().show(ui, |ui| {
             ui.set_width(ui.available_width());
             for (i, d) in list.iter().enumerate() {
@@ -224,6 +225,14 @@ impl DevicesPanel {
                                 )
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .clicked();
+                            // the role next to the name: the right side keeps only the
+                            // buttons, so a phone row does not overlap
+                            let c = match d.role {
+                                Role::Admin => t.accent,
+                                Role::Controller => t.info,
+                                Role::Viewer => t.dim,
+                            };
+                            crate::ds::surfaces::Pill::new(&i18n.t(role_key(d.role)), c).show(ui);
                             if mine == Some(d.key) {
                                 crate::ds::surfaces::Pill::new(&i18n.t("devices-this"), t.dim)
                                     .show(ui);
@@ -258,13 +267,20 @@ impl DevicesPanel {
                         });
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if Button::new(&i18n.t("devices-open"))
-                            .kind(ButtonKind::Ghost)
-                            .size(ButtonSize::S)
-                            .icon(crate::ds::icon::Icon::ChevronRight)
-                            .show(ui)
-                            .clicked()
-                        {
+                        let opened = if narrow {
+                            crate::ds::widgets::IconButton::new(crate::ds::icon::Icon::ChevronRight)
+                                .tooltip(&i18n.t("devices-open"))
+                                .show(ui)
+                                .clicked()
+                        } else {
+                            Button::new(&i18n.t("devices-open"))
+                                .kind(ButtonKind::Ghost)
+                                .size(ButtonSize::S)
+                                .icon(crate::ds::icon::Icon::ChevronRight)
+                                .show(ui)
+                                .clicked()
+                        };
+                        if opened {
                             open = true;
                         }
                         if stale && mine != Some(d.key) {
@@ -295,12 +311,6 @@ impl DevicesPanel {
                                 self.confirm_remove = Some(d.key);
                             }
                         }
-                        let c = match d.role {
-                            Role::Admin => t.accent,
-                            Role::Controller => t.info,
-                            Role::Viewer => t.dim,
-                        };
-                        crate::ds::surfaces::Pill::new(&i18n.t(role_key(d.role)), c).show(ui);
                     });
                     open
                 });
