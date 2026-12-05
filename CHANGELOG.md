@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Settings → Device: hidden floors and rooms per house. A hidden floor leaves the floor
+  stack and the 3D view; a hidden room's objects, label, badge and door/window markers go,
+  and neither shows in the lists, search, quick access pill or notifications. Walls stay.
+  It is a display filter, not a permission; the editor still shows everything. Ids the
+  house no longer has are ignored.
+- The location room's start view also applies when the device's first profile arrives
+  after start, until the user touches the screen, and stands a little farther back than a
+  double tap.
 - Settings → Device: UI size 90–130 % in 5 % steps (`ui_scale`). Buttons and text grow or
   shrink, layouts follow the scaled width, the 3D view keeps its resolution. egui's own
   Cmd/Ctrl +/- zoom is off, so the setting stays the only source.

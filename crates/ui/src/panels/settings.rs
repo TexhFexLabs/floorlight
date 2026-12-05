@@ -166,6 +166,8 @@ pub struct SettingsView<'a> {
     pub views: &'a [String],
     /// The rooms of the house as `(id, label)` (for the location room, P10.6.1).
     pub rooms: &'a [(String, String)],
+    /// The floors of the house as `(id, name)` (hidden floors, P10.6.3).
+    pub floors: &'a [(String, String)],
     /// Home Assistant's connection, version and entity count (the status card, P8.6.3).
     pub ha_connection: ConnectionState,
     pub ha_info: Option<(&'a str, u32)>,
@@ -2398,6 +2400,24 @@ fn form_sections(
                     }
                 },
             );
+            if v.floors.len() > 1 {
+                Section::separator(ui);
+                fx.row(
+                    ui,
+                    FieldKey::HiddenFloors,
+                    &i18n.t("settings-hidden-floors"),
+                    Some(&i18n.t("settings-hidden-hint")),
+                    |ui| id_checks(ui, v.floors, &mut d.hidden_floors),
+                );
+            }
+            Section::separator(ui);
+            fx.row(
+                ui,
+                FieldKey::HiddenRooms,
+                &i18n.t("settings-hidden-rooms"),
+                Some(&i18n.t("settings-hidden-hint")),
+                |ui| id_checks(ui, v.rooms, &mut d.hidden_rooms),
+            );
         }
     });
     ui.add_space(t.space[4]);
@@ -2810,6 +2830,33 @@ fn default_texts(
         .collect()
 }
 
+/// One checkbox per `(id, label)`; checked ids are in `ids` (hidden floors and rooms,
+/// P10.6.3). Ids of other houses in `ids` stay untouched.
+fn id_checks(ui: &mut egui::Ui, items: &[(String, String)], ids: &mut Vec<String>) {
+    use crate::ds::widgets::Checkbox;
+    ui.vertical(|ui| {
+        for (id, label) in items {
+            let mut on = ids.contains(id);
+            if Checkbox::new(&mut on, label).show(ui).changed() {
+                if on {
+                    ids.push(id.clone());
+                } else {
+                    ids.retain(|x| x != id);
+                }
+            }
+        }
+    });
+}
+
+/// The floors the hidden floors field offers: `(id, name)`.
+pub(crate) fn floor_choices(house: &floorlight_house::House) -> Vec<(String, String)> {
+    house
+        .floors
+        .iter()
+        .map(|f| (f.id.as_str().to_owned(), f.name.clone()))
+        .collect()
+}
+
 /// The rooms the location room picker offers (P10.6.1): `(id, name)`, the floor's name
 /// added when the house has more than one floor.
 pub(crate) fn room_choices(house: &floorlight_house::House) -> Vec<(String, String)> {
@@ -2850,6 +2897,23 @@ fn shown_value(
         FieldKey::MarkerDensity => t(density_key(s.prefs.marker_density)),
         FieldKey::RoomLabelDist => format!("{:.0} m", s.prefs.room_label_dist_m),
         FieldKey::UiScale => format!("{} %", s.ui_scale.pct()),
+        FieldKey::HiddenFloors | FieldKey::HiddenRooms => {
+            let (ids, items) = if key == FieldKey::HiddenFloors {
+                (&s.hidden_floors, v.floors)
+            } else {
+                (&s.hidden_rooms, v.rooms)
+            };
+            let names: Vec<&str> = items
+                .iter()
+                .filter(|(id, _)| ids.contains(id))
+                .map(|(_, n)| n.as_str())
+                .collect();
+            if names.is_empty() {
+                t("settings-hidden-none")
+            } else {
+                names.join(", ")
+            }
+        }
         FieldKey::Motion => t(match s.prefs.motion {
             MotionMode::Subtle => "settings-motion-subtle",
             MotionMode::Expressive => "settings-motion-expressive",

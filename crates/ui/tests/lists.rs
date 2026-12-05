@@ -331,6 +331,7 @@ fn click_device_with_object_selected_assigns() {
                     entities: Some(&list),
                     refused: false,
                     assign_to: Some(("lamp1", &kind)),
+                    hidden: None,
                 },
             ) {
                 action = Some(a);

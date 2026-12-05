@@ -61,6 +61,7 @@ pub fn resolve<'a>(
     choice: &'a QuickChoice,
     hub: &'a [EntityRef],
     room_first: &'a [EntityRef],
+    hidden: &crate::hidden::Hidden,
 ) -> Vec<&'a EntityRef> {
     let list: &[EntityRef] = match choice {
         QuickChoice::Hub => hub,
@@ -72,7 +73,7 @@ pub fn resolve<'a>(
         if out.len() == QUICK_MAX {
             break;
         }
-        if QUICK_DOMAINS.contains(&e.domain()) && !out.contains(&e) {
+        if QUICK_DOMAINS.contains(&e.domain()) && !out.contains(&e) && !hidden.entity(e) {
             out.push(e);
         }
     }
@@ -170,6 +171,8 @@ pub struct QuickBar {
     /// The location room's entities, shown first (P10.6.1); set when the house or the
     /// location room changes, never per frame.
     pub room_first: Vec<EntityRef>,
+    /// Floors and rooms this device hides: their entities get no chip (P10.6.3).
+    pub area: crate::hidden::Hidden,
     /// A run chip flashes until this time (ms).
     pub flash: Option<(EntityRef, u64)>,
     /// The mode chip whose popover is open.
@@ -214,7 +217,7 @@ pub fn fit_width(widths: &[f32], max: f32) -> f32 {
 
 /// The width the pill wants this frame (`None`: no pill), so the media pill can make room.
 pub fn wanted_width(ctx: &egui::Context, bar: &QuickBar, replica: &Replica) -> Option<f32> {
-    let entries: Vec<EntityRef> = resolve(&bar.choice, replica.quick(), &bar.room_first)
+    let entries: Vec<EntityRef> = resolve(&bar.choice, replica.quick(), &bar.room_first, &bar.area)
         .into_iter()
         .cloned()
         .collect();
@@ -253,10 +256,11 @@ fn icon_of(id: &EntityRef) -> crate::ds::icon::Icon {
 #[allow(clippy::too_many_lines)]
 pub fn show(ctx: &egui::Context, bar: &mut QuickBar, c: QuickCtx<'_>) -> Vec<Command> {
     let mut out = Vec::new();
-    let entries: Vec<EntityRef> = resolve(&bar.choice, c.replica.quick(), &bar.room_first)
-        .into_iter()
-        .cloned()
-        .collect();
+    let entries: Vec<EntityRef> =
+        resolve(&bar.choice, c.replica.quick(), &bar.room_first, &bar.area)
+            .into_iter()
+            .cloned()
+            .collect();
     // 1.1.1: a phone has room for one bar at the bottom; the media pill wins
     let phone = crate::ds::layout::Breakpoint::of(ctx.content_rect().size())
         == crate::ds::layout::Breakpoint::Phone;
@@ -566,10 +570,16 @@ mod tests {
     #[test]
     fn quick_device_override_hidden_and_list() {
         let hub = vec![r("light.a"), r("scene.b")];
-        assert_eq!(resolve(&QuickChoice::Hub, &hub, &[]), [&hub[0], &hub[1]]);
-        assert!(resolve(&QuickChoice::Hidden, &hub, &[]).is_empty());
+        assert_eq!(
+            resolve(&QuickChoice::Hub, &hub, &[], &Default::default()),
+            [&hub[0], &hub[1]]
+        );
+        assert!(resolve(&QuickChoice::Hidden, &hub, &[], &Default::default()).is_empty());
         let own = QuickChoice::List(vec![r("switch.c")]);
-        assert_eq!(resolve(&own, &hub, &[]), [&r("switch.c")]);
+        assert_eq!(
+            resolve(&own, &hub, &[], &Default::default()),
+            [&r("switch.c")]
+        );
         // stored spellings
         for c in [QuickChoice::Hub, QuickChoice::Hidden, own] {
             assert_eq!(QuickChoice::parse(&c.to_text()), c);
@@ -581,7 +591,10 @@ mod tests {
         );
         // a hub list from an older build with too many entries is cut
         let many: Vec<EntityRef> = (0..12).map(|i| r(&format!("switch.s{i}"))).collect();
-        assert_eq!(resolve(&QuickChoice::Hub, &many, &[]).len(), QUICK_MAX);
+        assert_eq!(
+            resolve(&QuickChoice::Hub, &many, &[], &Default::default()).len(),
+            QUICK_MAX
+        );
     }
 
     /// P10.6.1: the location room's switchable entities come first, then the list,
@@ -591,15 +604,18 @@ mod tests {
         let hub = vec![r("light.a"), r("scene.b")];
         let room = vec![r("sensor.t"), r("light.desk"), r("light.a")];
         assert_eq!(
-            resolve(&QuickChoice::Hub, &hub, &room),
+            resolve(&QuickChoice::Hub, &hub, &room, &Default::default()),
             [&r("light.desk"), &r("light.a"), &r("scene.b")]
         );
         assert!(
-            resolve(&QuickChoice::Hidden, &hub, &room).is_empty(),
+            resolve(&QuickChoice::Hidden, &hub, &room, &Default::default()).is_empty(),
             "a hidden pill stays hidden"
         );
         let many: Vec<EntityRef> = (0..12).map(|i| r(&format!("switch.s{i}"))).collect();
-        assert_eq!(resolve(&QuickChoice::Hub, &hub, &many).len(), QUICK_MAX);
+        assert_eq!(
+            resolve(&QuickChoice::Hub, &hub, &many, &Default::default()).len(),
+            QUICK_MAX
+        );
     }
 
     #[test]

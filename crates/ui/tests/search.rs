@@ -26,7 +26,14 @@ fn umlauts_fold() {
 fn index_for(house: &floorlight_house::House) -> SearchIndex {
     let replica = floorlight_core::Replica::new();
     let mut idx = SearchIndex::default();
-    idx.ensure(1, house, &replica, &I18n::new("en"), true);
+    idx.ensure(
+        1,
+        house,
+        &Default::default(),
+        &replica,
+        &I18n::new("en"),
+        true,
+    );
     idx
 }
 
@@ -71,13 +78,13 @@ fn index_rebuilds_on_house_rev_only() {
     let replica = floorlight_core::Replica::new();
     let i18n = I18n::new("en");
     let mut idx = SearchIndex::default();
-    assert!(idx.ensure(1, &house, &replica, &i18n, true));
+    assert!(idx.ensure(1, &house, &Default::default(), &replica, &i18n, true));
     assert!(
-        !idx.ensure(1, &house, &replica, &i18n, true),
+        !idx.ensure(1, &house, &Default::default(), &replica, &i18n, true),
         "same revision"
     );
     assert!(
-        idx.ensure(2, &house, &replica, &i18n, true),
+        idx.ensure(2, &house, &Default::default(), &replica, &i18n, true),
         "a new house revision"
     );
     assert_eq!(idx.builds(), 2);
@@ -102,7 +109,14 @@ fn pair_entry_admin_only() {
     let replica = floorlight_core::Replica::new();
     for (admin, expected) in [(true, true), (false, false)] {
         let mut idx = SearchIndex::default();
-        idx.ensure(1, &house, &replica, &I18n::new("en"), admin);
+        idx.ensure(
+            1,
+            &house,
+            &Default::default(),
+            &replica,
+            &I18n::new("en"),
+            admin,
+        );
         let hits = idx.query(&fold("pair"));
         assert_eq!(
             hits.iter().any(|h| h.target == Target::PairDevice),
@@ -111,4 +125,28 @@ fn pair_entry_admin_only() {
             hits.iter().map(|h| &h.label).collect::<Vec<_>>()
         );
     }
+}
+
+/// P10.6.3: hidden rooms, their objects and entities are not found.
+#[test]
+fn hidden_room_is_not_found() {
+    let house =
+        floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+            .unwrap();
+    let hidden = floorlight_ui::hidden::Hidden::resolve(&house, &[], &["r1".to_owned()]);
+    let replica = floorlight_core::Replica::new();
+    let mut idx = SearchIndex::default();
+    idx.ensure(1, &house, &hidden, &replica, &I18n::new("en"), true);
+    assert!(idx.query("living").is_empty());
+    assert!(idx.query("lamp1").is_empty());
+    // shown again after the filter changes
+    assert!(idx.ensure(
+        1,
+        &house,
+        &Default::default(),
+        &replica,
+        &I18n::new("en"),
+        true
+    ));
+    assert!(!idx.query("living").is_empty());
 }

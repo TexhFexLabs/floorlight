@@ -107,6 +107,8 @@ pub struct AppState {
     exploded: bool,
     floors: Vec<(f32, f32)>,
     floor_slots: Vec<u32>,
+    /// Per floor index: hidden on this device (P10.6.3); empty when none is.
+    hidden_floors: Vec<bool>,
     /// The roof slot of every floor and the user's roof toggle (P7.6.1).
     roof_slots: Vec<u32>,
     roofs_on: bool,
@@ -421,6 +423,7 @@ impl AppState {
             exploded: false,
             floors: Vec::new(),
             floor_slots: Vec::new(),
+            hidden_floors: Vec::new(),
             roof_slots: Vec::new(),
             roofs_on: true,
             floor_anims: Vec::new(),
@@ -457,6 +460,11 @@ impl AppState {
 
     /// Takes the uploaded instances (slot = index, as `Renderer::set_house` assigns them),
     /// builds the pick set (one entry per part) and binds every object's entity.
+    /// How many object instances the scene draws (tests, P10.6.3).
+    pub fn instance_count(&self) -> usize {
+        self.base.len()
+    }
+
     pub fn set_scene(&mut self, house: &floorlight_house::House, scene: &SceneObjects) {
         self.base.clone_from(&scene.instances);
         self.bindings.clear();
@@ -945,6 +953,20 @@ impl AppState {
     }
 
     /// The floors the views animate (after every scene upload).
+    /// Hides floors on this device (P10.6.3): their meshes, walls and presence are not
+    /// drawn. `mask` is per floor index; empty hides none.
+    pub fn set_hidden_floors(&mut self, mask: &[bool]) {
+        if self.hidden_floors != mask {
+            self.hidden_floors = mask.to_vec();
+            self.refresh_scene_visibility();
+        }
+    }
+
+    /// Floor `i` is hidden on this device.
+    pub fn floor_hidden(&self, i: usize) -> bool {
+        self.hidden_floors.get(i).copied().unwrap_or(false)
+    }
+
     pub fn set_floors(&mut self, house: &floorlight_house::House) {
         let layout = floorlight_render::slots::SlotLayout::of_house(house);
         self.floors = house
@@ -1036,6 +1058,7 @@ impl AppState {
         let mut animating = false;
         // floors
         floor_states_into(&self.floors, view, &mut self.floor_targets);
+        mask_hidden(&self.hidden_floors, &mut self.floor_targets);
         for (anim, &target) in self.floor_anims.iter_mut().zip(&self.floor_targets) {
             let dim_target = if target.visible { target.dim } else { 0.0 };
             if !anim.placed {
@@ -1158,6 +1181,7 @@ impl AppState {
         }
         let mut states = std::mem::take(&mut self.scene_vis_buf);
         floorlight_render::views::floor_states_into(&self.floors, self.floor_view(), &mut states);
+        mask_hidden(&self.hidden_floors, &mut states);
         for (e, f) in &self.scene_floors {
             // floors not known yet (no `set_floors`): visible
             let on = states.get(*f).is_none_or(|v| v.visible);
@@ -1971,6 +1995,15 @@ impl AppState {
     }
 }
 
+/// Hides the floors `mask` marks (P10.6.3); allocation-free.
+fn mask_hidden(mask: &[bool], visuals: &mut [floorlight_render::views::FloorVisual]) {
+    for (v, &hidden) in visuals.iter_mut().zip(mask) {
+        if hidden {
+            v.visible = false;
+        }
+    }
+}
+
 /// The camera pose of a floor's home view, if it has one.
 pub fn home_pose(
     house: &floorlight_house::House,
@@ -2008,6 +2041,9 @@ pub fn room_frame(
     })
 }
 
+/// How much farther the location room's home view stands than a double tap on the room.
+pub const HOME_ROOM_WIDEN: f32 = 1.4;
+
 /// Where this device's camera goes at start and when the kiosk returns home (P10.6.1).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HomeTarget {
@@ -2032,7 +2068,15 @@ pub fn home_target(
     let room = location_room.and_then(|id| {
         house.floors.iter().enumerate().find_map(|(fi, f)| {
             let r = f.rooms.iter().find(|r| r.id.as_str() == id)?;
-            room_frame(f, r, yaw_deg).map(|pose| HomeTarget::Room { floor: fi, pose })
+            room_frame(f, r, yaw_deg).map(|pose| HomeTarget::Room {
+                floor: fi,
+                // a home view: the room with some of its surroundings, wider than a
+                // double tap (the chrome covers the edges)
+                pose: floorlight_render::CameraPose {
+                    distance: pose.distance * HOME_ROOM_WIDEN,
+                    ..pose
+                },
+            })
         })
     });
     room.or_else(|| {
@@ -3360,7 +3404,10 @@ mod tests {
         assert_eq!(floor, 0);
         assert_eq!(pose.target, glam::Vec3::new(2.5, 2.0, 0.0), "room centre");
         assert_eq!(pose.yaw_deg, 30.0);
-        assert!((pose.distance - 8.0).abs() < 1e-4, "5 m room × 1.6");
+        assert!(
+            (pose.distance - 8.0 * HOME_ROOM_WIDEN).abs() < 1e-4,
+            "5 m room × 1.6, widened"
+        );
     }
 
     #[test]

@@ -12,6 +12,7 @@ pub mod first_run;
 pub mod floor_stack;
 pub mod gesture;
 pub mod heat;
+pub mod hidden;
 pub mod hud;
 pub mod i18n;
 pub mod info_card;

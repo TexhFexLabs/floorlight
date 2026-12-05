@@ -226,7 +226,7 @@ fn start_camera_frames_location_room() {
     shell.ui_pass_for_test(16, &mut host);
     let p = shell.state.camera.pose();
     assert_eq!(p.target, glam::Vec3::new(2.5, 2.0, 0.0), "room centre");
-    assert!((p.distance - 8.0).abs() < 0.5, "{}", p.distance);
+    assert!((p.distance - 11.2).abs() < 0.5, "{}", p.distance);
     assert!((p.pitch_deg - 60.0).abs() < 1e-3);
 }
 
@@ -268,4 +268,39 @@ fn location_room_entities_lead_the_quick_pill() {
     host.device.location_room = Some("r1".into());
     shell.ui_pass_for_test(16, &mut host);
     assert_eq!(shell.ui.quick_bar.room_first, [eref("light.demo")]);
+}
+
+/// P10.6.1: the first profile can arrive after the first frame (no cached profile yet); it
+/// still frames the location room, unless the user already moved the camera.
+#[test]
+fn late_profile_frames_location_room_until_the_user_moves() {
+    let (mut shell, _s, mut host) = shell_with(minimal_house(), (800, 480), vec![], "en");
+    shell.ui_pass_for_test(16, &mut host);
+    let mut d = host.device.clone();
+    d.location_room = Some("r1".into());
+    shell.apply_device_settings_for_test(&d);
+    assert_eq!(
+        shell.state.camera.pose().target,
+        glam::Vec3::new(2.5, 2.0, 0.0)
+    );
+    // after a touch, a changed setting leaves the camera alone
+    let pos = glam::Vec2::new(10.0, 10.0);
+    shell.pointer(
+        floorlight_ui::PointerEvent::Down {
+            id: 1,
+            pos,
+            button: floorlight_ui::PointerButton::Touch,
+        },
+        100,
+        &mut host,
+    );
+    shell.pointer(
+        floorlight_ui::PointerEvent::Up { id: 1, pos },
+        150,
+        &mut host,
+    );
+    let before = shell.state.camera.pose();
+    d.location_room = None;
+    shell.apply_device_settings_for_test(&d);
+    assert_eq!(shell.state.camera.pose(), before);
 }

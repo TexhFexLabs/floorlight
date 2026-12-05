@@ -30,6 +30,8 @@ const LABEL_W: f32 = 30.0;
 
 /// One floor in the stack.
 pub struct StackFloor<'a> {
+    /// The floor's index in the house (hidden floors leave gaps, P10.6.3).
+    pub index: usize,
     /// `short_floor_label` ("EG", "OG").
     pub short: &'a str,
     /// The full name for the hover pill.
@@ -40,8 +42,10 @@ pub struct StackFloor<'a> {
 #[derive(Default)]
 pub struct FloorStackState {
     pub rect: Option<Rect>,
-    /// One plate per floor, in floor order.
+    /// One plate per shown floor, in floor order.
     pub plates: Vec<Rect>,
+    /// The house floor index of each plate.
+    pub floors: Vec<usize>,
     pub all: Option<Rect>,
 }
 
@@ -103,6 +107,8 @@ fn plate(r: Rect) -> Vec<Pos2> {
 pub fn show(ctx: &egui::Context, state: &mut FloorStackState, s: FloorStack<'_>) -> FloorStackOut {
     let mut out = FloorStackOut::default();
     state.plates.clear();
+    state.floors.clear();
+    state.floors.extend(s.floors.iter().map(|f| f.index));
     if s.floors.len() < 2 {
         state.rect = None;
         state.all = None;
@@ -187,7 +193,7 @@ pub fn show(ctx: &egui::Context, state: &mut FloorStackState, s: FloorStack<'_>)
             );
             // plates
             for (i, (r, f)) in state.plates.iter().zip(s.floors).enumerate() {
-                let on = s.active == Some(i);
+                let on = s.active == Some(f.index);
                 let hot = hovered == Some(Some(i));
                 let fill = if on { t.accent } else { t.card };
                 let stroke = if on {
@@ -230,7 +236,8 @@ pub fn show(ctx: &egui::Context, state: &mut FloorStackState, s: FloorStack<'_>)
     } else if resp.clicked()
         && let Some(p) = resp.interact_pointer_pos()
     {
-        out.pick = hit(state, p);
+        // plate positions to house floor indices
+        out.pick = hit(state, p).map(|o| o.and_then(|i| state.floors.get(i).copied()));
     }
     out
 }
@@ -247,6 +254,7 @@ mod tests {
                 Rect::from_min_max(pos2(0.0, 46.0), pos2(44.0, 60.0)),
             ],
             all: Some(Rect::from_min_max(pos2(0.0, 22.0), pos2(44.0, 40.0))),
+            floors: vec![0, 1],
         }
     }
 

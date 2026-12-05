@@ -66,6 +66,11 @@ pub struct UiState {
     pub i18n: I18n,
     /// The safe-area insets (the web client on a phone, D23).
     pub insets: Insets,
+    /// The floors and rooms this device hides (P10.6.3), resolved for the current house.
+    pub hidden: crate::hidden::Hidden,
+    /// The house without what [`UiState::hidden`] hides (`None`: nothing is hidden): what
+    /// the 3D view, overlays and the object list show.
+    pub shown_house: Option<floorlight_house::House>,
     /// Active top-level page (P8.3.1, D9).
     pub page: Page,
     /// Page navigation requested by the rail, header, or tab bar this frame.
@@ -328,6 +333,8 @@ impl UiState {
             chrome: crate::chrome::Chrome::default(),
             scene_chrome: crate::scene_chrome::SceneChromeState::default(),
             insets: Insets::default(),
+            hidden: crate::hidden::Hidden::default(),
+            shown_house: None,
             editor_chrome: Default::default(),
             editor_undo: None,
             editor_save: false,
@@ -495,8 +502,14 @@ pub struct Shell {
     default_view: Option<String>,
     /// The device's location room (P10.6.1): beats the start view.
     location_room: Option<String>,
+    /// The floor and room ids the device hides (P10.6.3), as stored.
+    hidden_ids: (Vec<String>, Vec<String>),
+    /// The filter was last resolved with the editor open (which shows everything).
+    hidden_in_editor: bool,
     /// The camera went to this device's home once (at start, when the house is known).
     start_view_done: bool,
+    /// The user pressed or scrolled once (a late profile then keeps the camera).
+    user_input: bool,
     /// The device's UI size as an egui zoom factor (P10.6.2); logical px are divided by
     /// it, so egui, gestures and overlays share one coordinate space.
     ui_zoom: f32,
@@ -600,7 +613,10 @@ impl Shell {
             power_frame: false,
             default_view: None,
             location_room: None,
+            hidden_ids: (Vec::new(), Vec::new()),
+            hidden_in_editor: false,
             start_view_done: false,
+            user_input: false,
             ui_zoom: 1.0,
             raw_insets: Insets::default(),
             raw_chrome: crate::app::host::ChromeInsets::default(),
@@ -861,6 +877,57 @@ impl Shell {
         self.start_view_done = true;
         if self.location_room.is_some() || self.default_view.is_some() {
             self.go_home(false);
+            self.request_redraw();
+        }
+    }
+
+    /// Resolves the hidden floors and rooms for the current house (P10.6.3); `true` when
+    /// the filter changed (the scene must be bound again).
+    fn refresh_hidden(&mut self) -> bool {
+        // the editor shows and edits everything
+        self.hidden_in_editor = self.editor.is_some();
+        let h = if self.editor.is_some() {
+            crate::hidden::Hidden::default()
+        } else {
+            crate::hidden::Hidden::resolve(
+                &self.scene.house,
+                &self.hidden_ids.0,
+                &self.hidden_ids.1,
+            )
+        };
+        if h == self.ui.hidden {
+            return false;
+        }
+        self.state.set_hidden_floors(h.floor_mask());
+        if let Some(a) = self.state.active_floor()
+            && h.floor(a)
+        {
+            self.state.set_active_floor(None);
+        }
+        self.ui.alerts.area = h.clone();
+        self.ui.quick_bar.area = h.clone();
+        self.ui.hidden = h;
+        true
+    }
+
+    /// The hidden ids changed in the settings: the filter and the scene follow.
+    fn set_hidden_ids(&mut self, floors: &[String], rooms: &[String]) {
+        if self.hidden_ids.0 == floors && self.hidden_ids.1 == rooms {
+            return;
+        }
+        self.hidden_ids = (floors.to_vec(), rooms.to_vec());
+        self.rebind_if_hidden_changed();
+    }
+
+    /// Binds and uploads the scene again when the filter changed (a setting, the editor
+    /// opened or closed). A cheap comparison when nothing did.
+    fn rebind_if_hidden_changed(&mut self) {
+        if self.refresh_hidden() {
+            let objects = self.bind_scene();
+            if let Some(g) = &mut self.gfx {
+                g.renderer.set_house(&g.gpu, &self.scene.geometry, &objects);
+            }
+            self.scene_dirty = true;
             self.request_redraw();
         }
     }
@@ -1294,6 +1361,7 @@ impl Shell {
             self.default_view = d.default_view;
             self.location_room = d.location_room;
             self.set_ui_scale(d.ui_scale);
+            self.set_hidden_ids(&d.hidden_floors, &d.hidden_rooms);
             self.refresh_room_first();
             self.start_view();
             // the kept theme choice, so the first palette is this device's (no flash)
@@ -1307,6 +1375,10 @@ impl Shell {
             self.on_profile(host);
         }
         self.device_do(now_ms, host);
+        // the editor shows hidden floors and rooms; the viewer does not (P10.6.3)
+        if self.editor.is_some() != self.hidden_in_editor {
+            self.rebind_if_hidden_changed();
+        }
         if self.state.replica.profile_conflicts() != self.conflicts_seen {
             self.conflicts_seen = self.state.replica.profile_conflicts();
             let text = self.ui.i18n.t("profile-conflict").into_owned();
@@ -1928,6 +2000,12 @@ impl Shell {
         }
     }
 
+    /// [`Shell::apply_device_settings`] for tests.
+    #[doc(hidden)]
+    pub fn apply_device_settings_for_test(&mut self, s: &crate::app::settings::DeviceSettings) {
+        self.apply_device_settings(s);
+    }
+
     /// Applies device settings to the running UI (a save, a profile from the hub).
     fn apply_device_settings(&mut self, s: &crate::app::settings::DeviceSettings) {
         let lang = s.effective_language(&self.ui.process).to_owned();
@@ -1940,11 +2018,20 @@ impl Shell {
         self.ui.quick_bar.choice = s.quick.clone();
         self.ui.device_name_setting = s.device_name.clone();
         self.state.set_theme_choice(s.theme.clone());
+        // a profile that arrives before the user touched anything still sets the start
+        // view (the first connect, without a cached profile)
+        let home_changed =
+            self.default_view != s.default_view || self.location_room != s.location_room;
         self.default_view = s.default_view.clone();
         self.set_ui_scale(s.ui_scale);
+        self.set_hidden_ids(&s.hidden_floors, &s.hidden_rooms);
         if self.location_room != s.location_room {
             self.location_room = s.location_room.clone();
             self.refresh_room_first();
+        }
+        if home_changed && !self.user_input {
+            self.start_view_done = false;
+            self.start_view();
         }
         if self.idle.as_ref().is_some_and(|m| m.settings() != s.kiosk) {
             // new timings start fresh with the next input or timer
@@ -2158,14 +2245,16 @@ impl Shell {
 
     /// Rebuilds the overlays from the house, the dashboards and the replica.
     fn rebuild_overlays(&mut self) {
+        // hidden floors and rooms show no markers, badges or presence (P10.6.3)
+        let shown = self.ui.shown_house.as_ref().unwrap_or(&self.scene.house);
         self.overlays = OverlaySet::from_house_with_dashboards(
-            &self.scene.house,
+            shown,
             &self.state.registry,
             self.state.replica.dashboards(),
             Some(&self.state.replica),
         );
         self.state.bind_overlays(&self.overlays);
-        self.presence = crate::presence::Presence::from_house(&self.scene.house);
+        self.presence = crate::presence::Presence::from_house(shown);
         self.state.bind_presence(&self.presence);
     }
 
@@ -3285,8 +3374,11 @@ impl Shell {
     /// Binds the house's objects, walls and floors to the state (no GPU needed: the
     /// renderer uses the same palette and slot layout). Returns the object instances.
     fn bind_scene(&mut self) -> floorlight_render::SceneObjects {
-        let objects = object_instances(&self.scene.house, &self.palette);
-        self.state.set_scene(&self.scene.house, &objects);
+        self.refresh_hidden();
+        self.ui.shown_house = self.ui.hidden.display_house(&self.scene.house);
+        let shown = self.ui.shown_house.as_ref().unwrap_or(&self.scene.house);
+        let objects = object_instances(shown, &self.palette);
+        self.state.set_scene(shown, &objects);
         self.state.set_walls(floorlight_render::views::wall_infos(
             &self.scene.house,
             &floorlight_render::slots::SlotLayout::of(&self.scene.geometry),
@@ -3335,6 +3427,10 @@ impl Shell {
 
     /// A pointer event (mouse, touch, wheel) in logical pixels.
     pub fn pointer(&mut self, ev: PointerEvent, now_ms: u64, host: &mut dyn Host) {
+        if matches!(ev, PointerEvent::Down { .. } | PointerEvent::Wheel { .. }) {
+            // from now on a late profile no longer moves the camera (P10.6.1)
+            self.user_input = true;
+        }
         let activity = match ev {
             PointerEvent::Down { button, .. } => Activity::Press {
                 touch: button == crate::PointerButton::Touch,
@@ -4326,7 +4422,7 @@ fn build_ui(
         }
         if ui.palette.open {
             ui.search
-                .ensure(house_rev, house, &app.replica, &ui.i18n, admin);
+                .ensure(house_rev, house, &ui.hidden, &app.replica, &ui.i18n, admin);
             if let Some(i) =
                 crate::ds::nav::palette::show(root.ctx(), &mut ui.palette, &ui.search, &ui.i18n)
             {
@@ -4676,12 +4772,22 @@ fn build_ui(
             && let Some(a) = ui.objects.show(
                 root,
                 &ui.i18n,
-                house,
+                // the editor works on everything; the viewer hides (P10.6.3)
+                if editor.is_none() {
+                    ui.shown_house.as_ref().unwrap_or(house)
+                } else {
+                    house
+                },
                 &app.replica,
                 crate::lists::DeviceSource {
                     entities: app.entities().map(|(_, l)| l),
                     refused: app.entities_refused(),
                     assign_to,
+                    hidden: if editor.is_none() {
+                        Some(&ui.hidden)
+                    } else {
+                        None
+                    },
                 },
             )
         {
@@ -4814,6 +4920,7 @@ fn build_ui(
                 let hub_status = build_settings_view();
                 let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
                 let rooms = crate::panels::settings::room_choices(house);
+                let floors = crate::panels::settings::floor_choices(house);
                 let players = crate::media_bar::players(&app.replica);
                 let quick = crate::quick_bar::candidates(&app.replica);
                 let tts = crate::panels::hub_settings::tts_engines(&app.replica);
@@ -4844,6 +4951,7 @@ fn build_ui(
                     secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),
                     views: &views,
                     rooms: &rooms,
+                    floors: &floors,
                     unix_ms,
                     ha_connection: app.replica.connection(),
                     ha_info: app.replica.ha_info().map(|h| (&*h.version, h.entity_count)),
@@ -4876,12 +4984,13 @@ fn build_ui(
                     if let Some(a) = ui.objects.show_page(
                         root,
                         &ui.i18n,
-                        house,
+                        ui.shown_house.as_ref().unwrap_or(house),
                         &app.replica,
                         crate::lists::DeviceSource {
                             entities: app.entities().map(|(_, l)| l),
                             refused: app.entities_refused(),
                             assign_to: None,
+                            hidden: Some(&ui.hidden),
                         },
                     ) {
                         ui.list_action = Some(a);
@@ -4892,6 +5001,7 @@ fn build_ui(
                     let hub_status = build_settings_view();
                     let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
                     let rooms = crate::panels::settings::room_choices(house);
+                    let floors = crate::panels::settings::floor_choices(house);
                     let players = crate::media_bar::players(&app.replica);
                     let quick = crate::quick_bar::candidates(&app.replica);
                     let tts = crate::panels::hub_settings::tts_engines(&app.replica);
@@ -4922,6 +5032,7 @@ fn build_ui(
                         secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),
                         views: &views,
                         rooms: &rooms,
+                        floors: &floors,
                         unix_ms,
                         ha_connection: app.replica.connection(),
                         ha_info: app.replica.ha_info().map(|h| (&*h.version, h.entity_count)),
@@ -4970,6 +5081,7 @@ fn build_ui(
                             free,
                             stage,
                             house,
+                            hidden: &ui.hidden,
                             replica: &app.replica,
                             i18n: &ui.i18n,
                             active_floor: app.active_floor(),

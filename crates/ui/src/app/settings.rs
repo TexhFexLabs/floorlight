@@ -273,6 +273,9 @@ pub struct DeviceSettings {
     pub location_room: Option<String>,
     /// The size of the 2D UI (P10.6.2).
     pub ui_scale: UiScale,
+    /// Floor and room ids of the current house this device does not show (P10.6.3).
+    pub hidden_floors: Vec<String>,
+    pub hidden_rooms: Vec<String>,
     /// The role to start with (native; CLI flags win). `None`: standalone.
     pub startup_role: Option<ProcessRole>,
     /// The hub to connect to as a client (native).
@@ -388,6 +391,8 @@ impl DeviceSettings {
                 "default_view" if !v.is_empty() => s.default_view = Some(v.into()),
                 "location_room" if !v.is_empty() => s.location_room = Some(v.into()),
                 "ui_scale" => s.ui_scale = UiScale::parse(v).unwrap_or_default(),
+                "hidden_floors" => s.hidden_floors = crate::hidden::parse_ids(v),
+                "hidden_rooms" => s.hidden_rooms = crate::hidden::parse_ids(v),
                 "media_bar" => s.media.show = v != "false",
                 "quick" => s.quick = crate::quick_bar::QuickChoice::parse(v),
                 "profile_synced" => s.profile_synced = v == "true",
@@ -423,6 +428,19 @@ impl DeviceSettings {
             // `;` and `=` would break the format
             out.push_str(";default_view=");
             out.extend(v.chars().filter(|c| !matches!(c, ';' | '=')));
+        }
+        for (k, ids) in [
+            ("hidden_floors", &self.hidden_floors),
+            ("hidden_rooms", &self.hidden_rooms),
+        ] {
+            if !ids.is_empty() {
+                out.push_str(&format!(";{k}="));
+                out.extend(
+                    crate::hidden::ids_text(ids)
+                        .chars()
+                        .filter(|c| !matches!(c, ';' | '=')),
+                );
+            }
         }
         if self.ui_scale != UiScale::default() {
             out.push_str(&format!(";ui_scale={}", self.ui_scale.pct()));
@@ -546,7 +564,11 @@ mod tests {
         s.default_view = Some("Kitchen;x".into());
         s.location_room = Some("hall".into());
         s.ui_scale = UiScale::new(115);
+        s.hidden_floors = vec!["og".into()];
+        s.hidden_rooms = vec!["r1".into(), "r2".into()];
         let back = DeviceSettings::parse_pairs(&s.to_pairs());
+        assert_eq!(back.hidden_floors, s.hidden_floors);
+        assert_eq!(back.hidden_rooms, s.hidden_rooms);
         assert_eq!(back.location_room.as_deref(), Some("hall"));
         assert_eq!(back.ui_scale.pct(), 115);
         assert_eq!(back.language.as_deref(), Some("de"));

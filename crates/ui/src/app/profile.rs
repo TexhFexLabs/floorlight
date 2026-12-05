@@ -16,7 +16,7 @@ use super::settings::{DeviceSettings, OskMode, format_night, media_ref, parse_ni
 
 /// The profile fields this version keeps in [`DeviceSettings`]. Others (fields of later
 /// to-dos and newer versions) are left untouched when this device writes its layer.
-pub const MANAGED: [FieldKey; 23] = [
+pub const MANAGED: [FieldKey; 25] = [
     FieldKey::ThemeMode,
     FieldKey::ThemeDark,
     FieldKey::ThemeLight,
@@ -40,6 +40,8 @@ pub const MANAGED: [FieldKey; 23] = [
     FieldKey::DefaultView,
     FieldKey::LocationRoom,
     FieldKey::UiScale,
+    FieldKey::HiddenFloors,
+    FieldKey::HiddenRooms,
 ];
 
 /// Sets the field `key` of `s` from its text. `false` (and `s` unchanged) when the text
@@ -134,6 +136,8 @@ pub fn apply_value(s: &mut DeviceSettings, key: FieldKey, v: &str) -> bool {
         },
         FieldKey::DefaultView => s.default_view = opt(v),
         FieldKey::LocationRoom => s.location_room = opt(v),
+        FieldKey::HiddenFloors => s.hidden_floors = crate::hidden::parse_ids(v),
+        FieldKey::HiddenRooms => s.hidden_rooms = crate::hidden::parse_ids(v),
         FieldKey::UiScale => match super::settings::UiScale::parse(v) {
             Some(u) => s.ui_scale = u,
             None => return false,
@@ -178,6 +182,8 @@ pub fn value_of(s: &DeviceSettings, key: FieldKey) -> Option<String> {
         FieldKey::DefaultView => s.default_view.clone().unwrap_or_default(),
         FieldKey::LocationRoom => s.location_room.clone().unwrap_or_default(),
         FieldKey::UiScale => s.ui_scale.pct().to_string(),
+        FieldKey::HiddenFloors => crate::hidden::ids_text(&s.hidden_floors),
+        FieldKey::HiddenRooms => crate::hidden::ids_text(&s.hidden_rooms),
         _ => return None,
     })
 }
@@ -435,6 +441,7 @@ mod tests {
             device_name: Some("Hall".into()),
             default_view: Some("Kitchen".into()),
             location_room: Some("hall".into()),
+            hidden_rooms: vec!["attic".into(), "cellar".into()],
             quick: crate::quick_bar::QuickChoice::Hidden,
             ..DeviceSettings::default()
         };

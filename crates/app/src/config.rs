@@ -553,6 +553,12 @@ impl DeviceConfig {
                 .filter(|l| floorlight_ui::i18n::LANGUAGES.contains(&l.as_str()));
             s.default_view = text(d, "default_view").filter(|v| !v.is_empty());
             s.location_room = text(d, "location_room").filter(|v| !v.is_empty());
+            s.hidden_floors = text(d, "hidden_floors")
+                .map(|v| floorlight_ui::hidden::parse_ids(&v))
+                .unwrap_or_default();
+            s.hidden_rooms = text(d, "hidden_rooms")
+                .map(|v| floorlight_ui::hidden::parse_ids(&v))
+                .unwrap_or_default();
             s.ui_scale = d
                 .get("ui_scale")
                 .and_then(|v| v.as_integer())
@@ -660,6 +666,13 @@ impl DeviceConfig {
         put(d, "language", s.language.as_deref());
         put(d, "default_view", s.default_view.as_deref());
         put(d, "location_room", s.location_room.as_deref());
+        for (k, ids) in [
+            ("hidden_floors", &s.hidden_floors),
+            ("hidden_rooms", &s.hidden_rooms),
+        ] {
+            let text = floorlight_ui::hidden::ids_text(ids);
+            put(d, k, (!text.is_empty()).then_some(text.as_str()));
+        }
         if s.ui_scale == floorlight_ui::app::settings::UiScale::default() {
             d.remove("ui_scale");
         } else {
@@ -767,6 +780,7 @@ mod tests {
             default_view: Some("Kitchen".into()),
             location_room: Some("hall".into()),
             ui_scale: floorlight_ui::app::settings::UiScale::new(120),
+            hidden_rooms: vec!["r1".into()],
             startup_role: Some(ProcessRole::Client),
             startup_hub: Some("server212:7420".into()),
             ..Default::default()

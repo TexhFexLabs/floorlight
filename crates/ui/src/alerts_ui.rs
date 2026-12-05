@@ -26,6 +26,8 @@ pub struct AlertsUi {
     pub open: bool,
     /// Keys hidden on this device.
     hidden: Vec<Box<str>>,
+    /// Floors and rooms this device hides: their alerts are not shown (P10.6.3).
+    pub area: crate::hidden::Hidden,
 }
 
 impl AlertsUi {
@@ -48,7 +50,9 @@ impl AlertsUi {
 
     /// The alerts not hidden on this device, most severe first.
     pub fn visible<'a>(&'a self, alerts: &'a [Alert]) -> impl Iterator<Item = &'a Alert> + 'a {
-        alerts.iter().filter(|a| !self.is_hidden(&a.key))
+        alerts
+            .iter()
+            .filter(|a| !self.is_hidden(&a.key) && !self.area.entity(&a.entity))
     }
 }
 
