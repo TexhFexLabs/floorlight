@@ -2286,6 +2286,25 @@ fn form_sections(
         }
         fx.row(
             ui,
+            FieldKey::UiScale,
+            &i18n.t("settings-ui-scale"),
+            Some(&i18n.t("settings-ui-scale-hint")),
+            |ui| {
+                use crate::app::settings::UiScale;
+                let pct = |x: f32| format!("{x:.0} %");
+                let mut x = f32::from(d.ui_scale.pct());
+                let range = f32::from(UiScale::MIN)..=f32::from(UiScale::MAX);
+                if Stepper::new(&mut x, f32::from(UiScale::STEP), range, &pct)
+                    .show(ui)
+                    .changed()
+                {
+                    d.ui_scale = UiScale::new(x.round() as u16);
+                }
+            },
+        );
+        Section::separator(ui);
+        fx.row(
+            ui,
             FieldKey::MarkerDensity,
             &i18n.t("settings-markers"),
             Some(&i18n.t("settings-markers-hint")),
@@ -2830,6 +2849,7 @@ fn shown_value(
         },
         FieldKey::MarkerDensity => t(density_key(s.prefs.marker_density)),
         FieldKey::RoomLabelDist => format!("{:.0} m", s.prefs.room_label_dist_m),
+        FieldKey::UiScale => format!("{} %", s.ui_scale.pct()),
         FieldKey::Motion => t(match s.prefs.motion {
             MotionMode::Subtle => "settings-motion-subtle",
             MotionMode::Expressive => "settings-motion-expressive",

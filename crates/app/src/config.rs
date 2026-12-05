@@ -553,6 +553,12 @@ impl DeviceConfig {
                 .filter(|l| floorlight_ui::i18n::LANGUAGES.contains(&l.as_str()));
             s.default_view = text(d, "default_view").filter(|v| !v.is_empty());
             s.location_room = text(d, "location_room").filter(|v| !v.is_empty());
+            s.ui_scale = d
+                .get("ui_scale")
+                .and_then(|v| v.as_integer())
+                .and_then(|n| u16::try_from(n.clamp(0, i64::from(u16::MAX))).ok())
+                .map(floorlight_ui::app::settings::UiScale::new)
+                .unwrap_or_default();
             s.startup_role = text(d, "role").and_then(|r| ProcessRole::parse(&r));
             s.startup_hub = text(d, "hub").filter(|h| !h.is_empty());
             s.osk = text(d, "osk")
@@ -654,6 +660,14 @@ impl DeviceConfig {
         put(d, "language", s.language.as_deref());
         put(d, "default_view", s.default_view.as_deref());
         put(d, "location_room", s.location_room.as_deref());
+        if s.ui_scale == floorlight_ui::app::settings::UiScale::default() {
+            d.remove("ui_scale");
+        } else {
+            d.insert(
+                "ui_scale".into(),
+                toml::Value::Integer(i64::from(s.ui_scale.pct())),
+            );
+        }
         put(d, "role", s.startup_role.map(|r| r.as_str()));
         put(d, "hub", s.startup_hub.as_deref());
         put(d, "osk", Some(s.osk.as_str()));
@@ -752,6 +766,7 @@ mod tests {
             osk: OskMode::Never,
             default_view: Some("Kitchen".into()),
             location_room: Some("hall".into()),
+            ui_scale: floorlight_ui::app::settings::UiScale::new(120),
             startup_role: Some(ProcessRole::Client),
             startup_hub: Some("server212:7420".into()),
             ..Default::default()

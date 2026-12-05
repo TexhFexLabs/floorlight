@@ -497,6 +497,12 @@ pub struct Shell {
     location_room: Option<String>,
     /// The camera went to this device's home once (at start, when the house is known).
     start_view_done: bool,
+    /// The device's UI size as an egui zoom factor (P10.6.2); logical px are divided by
+    /// it, so egui, gestures and overlays share one coordinate space.
+    ui_zoom: f32,
+    /// Safe-area and window-chrome insets as the host reported them (logical px).
+    raw_insets: Insets,
+    raw_chrome: crate::app::host::ChromeInsets,
     /// A picked bundle waiting for "Apply" (P6.1.2).
     pending_bundle: Option<Vec<u8>>,
     /// The object whose panel asked for history last (P5.F.2).
@@ -545,6 +551,8 @@ impl Shell {
     /// greets the core host at once.
     pub fn new(state: AppState, client: ClientEnd, scene: Scene, ui: UiState) -> Self {
         let egui_ctx = egui::Context::default();
+        // the UI size is a device setting (P10.6.2); Cmd/Ctrl +/- must not drift from it
+        egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         crate::ds::apply(
             &egui_ctx,
             &crate::ds::Tokens::fallback(),
@@ -593,6 +601,9 @@ impl Shell {
             default_view: None,
             location_room: None,
             start_view_done: false,
+            ui_zoom: 1.0,
+            raw_insets: Insets::default(),
+            raw_chrome: crate::app::host::ChromeInsets::default(),
             climate_kinds: Vec::new(),
             palette: Palette::blueprint_dark_placeholder(),
             overlays: OverlaySet::default(),
@@ -625,8 +636,18 @@ impl Shell {
     /// Where the window system draws into the content area (P8.12.2); the rail head and
     /// the header leave that space free from the next frame on.
     pub fn set_chrome_insets(&mut self, insets: crate::app::host::ChromeInsets) {
-        if self.ui.window_chrome != insets {
-            self.ui.window_chrome = insets;
+        self.raw_chrome = insets;
+        let z = self.ui_zoom;
+        let scaled = crate::app::host::ChromeInsets {
+            traffic_lights: insets.traffic_lights.map(|r| {
+                egui::Rect::from_min_max(
+                    (r.min.to_vec2() / z).to_pos2(),
+                    (r.max.to_vec2() / z).to_pos2(),
+                )
+            }),
+        };
+        if self.ui.window_chrome != scaled {
+            self.ui.window_chrome = scaled;
             self.ui.header_out = crate::ds::nav::HeaderOut::default();
         }
     }
@@ -634,6 +655,7 @@ impl Shell {
     /// Whether a press at `p` (logical px) lands on the empty header, so the host should
     /// drag the window (macOS title bar, D38). Always `false` without window chrome.
     pub fn window_drag_at(&self, p: egui::Pos2) -> bool {
+        let p = (p.to_vec2() / self.ui_zoom).to_pos2();
         self.ui.window_chrome.traffic_lights.is_some() && self.ui.header_out.drag_at(p)
     }
 
@@ -767,9 +789,10 @@ impl Shell {
         self.flush(host);
     }
 
-    /// The viewport in logical pixels (gestures, the camera and egui work in these).
+    /// The viewport in logical pixels (gestures, the camera and egui work in these); the
+    /// UI size divides them too (P10.6.2).
     fn viewport(&self) -> Vec2 {
-        Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32) / self.scale as f32
+        Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32) / self.scale() as f32
     }
 
     fn request_redraw(&mut self) {
@@ -968,10 +991,37 @@ impl Shell {
 
     /// The screen edges the chrome keeps clear of (a phone's notch and home bar, D23).
     pub fn set_insets(&mut self, insets: Insets) {
-        if self.ui.insets != insets {
-            self.ui.insets = insets;
+        self.raw_insets = insets;
+        let z = self.ui_zoom;
+        let scaled = Insets {
+            top: insets.top / z,
+            right: insets.right / z,
+            bottom: insets.bottom / z,
+            left: insets.left / z,
+        };
+        if self.ui.insets != scaled {
+            self.ui.insets = scaled;
             self.request_redraw();
         }
+    }
+
+    /// Sets the UI size (P10.6.2): egui's zoom factor, and the logical px the shell and
+    /// the host convert pointer positions with.
+    pub fn set_ui_scale(&mut self, scale: crate::app::settings::UiScale) {
+        let z = scale.factor();
+        if (z - self.ui_zoom).abs() < f32::EPSILON {
+            return;
+        }
+        self.ui_zoom = z;
+        self.egui_ctx.set_zoom_factor(z);
+        self.set_insets(self.raw_insets);
+        self.set_chrome_insets(self.raw_chrome);
+        self.request_redraw();
+    }
+
+    /// The UI size as egui's zoom factor (1.0 = 100 %).
+    pub fn ui_zoom(&self) -> f32 {
+        self.ui_zoom
     }
 
     /// The window's physical size and scale before graphics exist (tests, and hosts
@@ -1243,6 +1293,7 @@ impl Shell {
             self.ui.device_name_setting = d.device_name;
             self.default_view = d.default_view;
             self.location_room = d.location_room;
+            self.set_ui_scale(d.ui_scale);
             self.refresh_room_first();
             self.start_view();
             // the kept theme choice, so the first palette is this device's (no flash)
@@ -1890,6 +1941,7 @@ impl Shell {
         self.ui.device_name_setting = s.device_name.clone();
         self.state.set_theme_choice(s.theme.clone());
         self.default_view = s.default_view.clone();
+        self.set_ui_scale(s.ui_scale);
         if self.location_room != s.location_room {
             self.location_room = s.location_room.clone();
             self.refresh_room_first();
@@ -3275,9 +3327,10 @@ impl Shell {
         self.cursor
     }
 
-    /// The window's scale factor (physical / logical pixels).
+    /// Physical pixels per logical pixel: the window's scale factor times the UI size
+    /// (P10.6.2), so pointer positions land in egui's points.
     pub fn scale(&self) -> f64 {
-        self.scale
+        self.scale * f64::from(self.ui_zoom)
     }
 
     /// A pointer event (mouse, touch, wheel) in logical pixels.

@@ -84,6 +84,52 @@ impl Default for ProcessInfo {
     }
 }
 
+/// The size of the UI in percent (P10.6.2): 90–130 in steps of 5, 100 by default. Only
+/// the 2D chrome scales; the 3D scene keeps its resolution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UiScale(u16);
+
+impl UiScale {
+    pub const MIN: u16 = 90;
+    pub const MAX: u16 = 130;
+    pub const STEP: u16 = 5;
+
+    /// `pct` rounded to the nearest step and clamped to the range.
+    pub fn new(pct: u16) -> Self {
+        let pct = pct.clamp(Self::MIN, Self::MAX);
+        Self((pct + Self::STEP / 2) / Self::STEP * Self::STEP)
+    }
+
+    /// Every allowed size, smallest first.
+    pub fn all() -> impl Iterator<Item = Self> {
+        (Self::MIN..=Self::MAX)
+            .step_by(usize::from(Self::STEP))
+            .map(Self)
+    }
+
+    pub fn pct(self) -> u16 {
+        self.0
+    }
+
+    /// The egui zoom factor.
+    pub fn factor(self) -> f32 {
+        f32::from(self.0) / 100.0
+    }
+
+    /// Reads a stored percentage; an out-of-range number is clamped, text is `None`.
+    pub fn parse(text: &str) -> Option<Self> {
+        let n: f32 = text.trim().trim_end_matches('%').trim().parse().ok()?;
+        n.is_finite()
+            .then(|| Self::new(n.round().clamp(0.0, f32::from(u16::MAX)) as u16))
+    }
+}
+
+impl Default for UiScale {
+    fn default() -> Self {
+        Self(100)
+    }
+}
+
 /// When the on-screen keyboard opens (decision D9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum OskMode {
@@ -225,6 +271,8 @@ pub struct DeviceSettings {
     /// The room this device is in (a room id of the current house, P10.6.1): the start
     /// camera and the kiosk's return frame it, its entities lead the quick pill.
     pub location_room: Option<String>,
+    /// The size of the 2D UI (P10.6.2).
+    pub ui_scale: UiScale,
     /// The role to start with (native; CLI flags win). `None`: standalone.
     pub startup_role: Option<ProcessRole>,
     /// The hub to connect to as a client (native).
@@ -339,6 +387,7 @@ impl DeviceSettings {
                 "osk" => s.osk = OskMode::parse(v).unwrap_or_default(),
                 "default_view" if !v.is_empty() => s.default_view = Some(v.into()),
                 "location_room" if !v.is_empty() => s.location_room = Some(v.into()),
+                "ui_scale" => s.ui_scale = UiScale::parse(v).unwrap_or_default(),
                 "media_bar" => s.media.show = v != "false",
                 "quick" => s.quick = crate::quick_bar::QuickChoice::parse(v),
                 "profile_synced" => s.profile_synced = v == "true",
@@ -374,6 +423,9 @@ impl DeviceSettings {
             // `;` and `=` would break the format
             out.push_str(";default_view=");
             out.extend(v.chars().filter(|c| !matches!(c, ';' | '=')));
+        }
+        if self.ui_scale != UiScale::default() {
+            out.push_str(&format!(";ui_scale={}", self.ui_scale.pct()));
         }
         if let Some(r) = &self.location_room {
             out.push_str(";location_room=");
@@ -461,6 +513,22 @@ mod tests {
         }
     }
 
+    /// P10.6.2: sizes snap to 5 % steps inside 90–130 %.
+    #[test]
+    fn ui_scale_out_of_range_is_clamped() {
+        assert_eq!(UiScale::new(50).pct(), 90);
+        assert_eq!(UiScale::new(200).pct(), 130);
+        assert_eq!(UiScale::new(112).pct(), 110);
+        assert_eq!(UiScale::new(113).pct(), 115);
+        assert_eq!(UiScale::parse("125").map(UiScale::pct), Some(125));
+        assert_eq!(UiScale::parse(" 300 % ").map(UiScale::pct), Some(130));
+        assert_eq!(UiScale::parse("-4").map(UiScale::pct), Some(90));
+        assert_eq!(UiScale::parse("big"), None);
+        assert_eq!(UiScale::parse("NaN"), None);
+        assert_eq!(UiScale::all().count(), 9);
+        assert_eq!(UiScale::default().factor(), 1.0);
+    }
+
     #[test]
     fn night_parses_and_formats() {
         assert_eq!(parse_night("22:00-06:00"), Ok(Some((1320, 360))));
@@ -477,8 +545,10 @@ mod tests {
         s.osk = OskMode::Always;
         s.default_view = Some("Kitchen;x".into());
         s.location_room = Some("hall".into());
+        s.ui_scale = UiScale::new(115);
         let back = DeviceSettings::parse_pairs(&s.to_pairs());
         assert_eq!(back.location_room.as_deref(), Some("hall"));
+        assert_eq!(back.ui_scale.pct(), 115);
         assert_eq!(back.language.as_deref(), Some("de"));
         assert_eq!(back.osk, OskMode::Always);
         assert_eq!(back.default_view.as_deref(), Some("Kitchenx"));

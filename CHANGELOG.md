@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Settings → Device: UI size 90–130 % in 5 % steps (`ui_scale`). Buttons and text grow or
+  shrink, layouts follow the scaled width, the 3D view keeps its resolution. egui's own
+  Cmd/Ctrl +/- zoom is off, so the setting stays the only source.
 - Settings → Device: a location room per house. The camera starts framed on it, the kiosk
   returns to it (it beats the default view; a room the house no longer has falls back to
   the default view, then the home view), and its devices lead the quick access pill. The

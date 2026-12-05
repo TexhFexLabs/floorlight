@@ -58,6 +58,9 @@ pub struct FakeHost {
     pub unix: u64,
     /// How often the page was reloaded (a web host; `None`: a native host that cannot).
     pub page_reloads: Option<u32>,
+    /// egui's zoom factor as egui-winit applies it (`None`: 1.0): the screen in points is
+    /// the window divided by it (P10.6.2).
+    pub zoom: Option<f32>,
 }
 
 impl Host for FakeHost {
@@ -72,7 +75,7 @@ impl Host for FakeHost {
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(self.size.0, self.size.1),
+                egui::vec2(self.size.0, self.size.1) / self.zoom.unwrap_or(1.0),
             )),
             time: Some(self.time),
             events: std::mem::take(&mut self.events),
