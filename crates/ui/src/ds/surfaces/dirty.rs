@@ -39,18 +39,18 @@ impl<'a> DirtyBar<'a> {
     /// About the floating bar's height (the form keeps this much room at its end).
     pub const HEIGHT: f32 = 64.0;
 
-    /// The bar floating above the form: `content` is the area it spans (the form column, the
-    /// page's full width on phones) minus [`Self::MARGIN`] on each side; its bottom sits
-    /// [`Self::MARGIN`] above `content`'s bottom (above a phone's tab bar). Draws nothing
-    /// while the draft is clean.
-    pub fn show_floating(self, ctx: &egui::Context, id: &str, content: egui::Rect) -> DirtyAction {
+    /// The bar floating above the form: it spans `span`'s width (the form's cards; a phone's
+    /// page inside the margins) and its bottom sits [`Self::MARGIN`] above `span`'s bottom
+    /// (above a phone's tab bar). The border and dot use the theme's contrast colour
+    /// (owner at the P10.5.1 preview). Draws nothing while the draft is clean.
+    pub fn show_floating(self, ctx: &egui::Context, id: &str, span: egui::Rect) -> DirtyAction {
         if !self.dirty {
             return DirtyAction::None;
         }
         let t = crate::ds::tokens(ctx);
-        let left = content.min.x + Self::MARGIN;
-        let width = (content.width() - 2.0 * Self::MARGIN).max(200.0);
-        let bottom = content.max.y - Self::MARGIN;
+        let left = span.min.x;
+        let width = span.width().max(200.0);
+        let bottom = span.max.y - Self::MARGIN;
         let mut action = DirtyAction::None;
         egui::Area::new(egui::Id::unique(id))
             .order(egui::Order::Foreground)
@@ -61,7 +61,7 @@ impl<'a> DirtyBar<'a> {
                 ui.set_width(width);
                 egui::Frame::new()
                     .fill(crate::ds::color::alpha(t.panel, 0.92))
-                    .stroke(Stroke::new(1.0, crate::ds::color::alpha(t.warn, 0.45)))
+                    .stroke(Stroke::new(1.0, crate::ds::color::alpha(t.accent, 0.45)))
                     .corner_radius(t.radius.section)
                     .shadow(egui::Shadow {
                         offset: [0, 10],
@@ -76,10 +76,11 @@ impl<'a> DirtyBar<'a> {
                         bottom: 9,
                     })
                     .show(ui, |ui| {
-                        ui.set_width(width - 26.0);
+                        // the inner margins (16 + 10) and the 1 px border on both sides
+                        ui.set_width(width - 28.0);
                         ui.set_min_height(Self::HEIGHT - 20.0);
                         ui.horizontal_centered(|ui| {
-                            crate::ds::surfaces::StatusDot::new(t.warn).show(ui);
+                            crate::ds::surfaces::StatusDot::new(t.accent).show(ui);
                             ui.label(
                                 text::body(self.text, &t)
                                     .font(text::font(text::Weight::Medium, t.size.body)),

@@ -12,6 +12,9 @@ use crate::app::settings::{
 };
 use crate::overlay::MarkerDensity;
 
+/// The widest the settings' form column gets; the floating save bar lines up with it.
+pub const FORM_MAX_WIDTH: f32 = 880.0;
+
 /// A tab of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Tab {
@@ -445,7 +448,7 @@ impl SettingsPanel {
                                 egui::ScrollArea::vertical()
                                     .auto_shrink([false, false])
                                     .show(ui, |ui| {
-                                        ui.set_max_width(ui.available_width().min(880.0));
+                                        ui.set_max_width(ui.available_width().min(FORM_MAX_WIDTH));
                                         ui.label(
                                             egui::RichText::new(name_of(this.tab))
                                                 .font(crate::ds::text::font(
@@ -552,10 +555,13 @@ impl SettingsPanel {
             && shown
             && !self.prompt_open
         {
-            let content = if phone {
-                page_rect
+            // phone: the page's width inside the margins; wide: exactly the form's cards
+            let margin = crate::ds::surfaces::DirtyBar::MARGIN;
+            let span = if phone {
+                page_rect.shrink2(egui::vec2(margin, 0.0))
             } else {
-                egui::Rect::from_x_y_ranges(form.x_range(), page_rect.y_range())
+                let right = form.min.x + form.width().min(FORM_MAX_WIDTH);
+                egui::Rect::from_x_y_ranges(form.min.x..=right, page_rect.y_range())
             };
             let bar = crate::ds::surfaces::DirtyBar::new(
                 self.tab_dirty(self.tab),
@@ -563,7 +569,7 @@ impl SettingsPanel {
                 &i18n.t("settings-discard"),
                 &i18n.t("settings-save"),
             )
-            .show_floating(root.ctx(), "settings-dirty-bar", content);
+            .show_floating(root.ctx(), "settings-dirty-bar", span);
             match bar {
                 crate::ds::surfaces::DirtyAction::Save => {
                     if let SaveOutcome::Saved(a) = self.save_tab(self.tab) {
