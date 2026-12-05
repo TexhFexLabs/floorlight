@@ -7,6 +7,8 @@
 //! (review focus 3). Bootstrap settings (startup role, hub address, keyring) and the
 //! `profile_synced` mark stay local.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use floorlight_protocol::{FieldKey, Profile, ProfileView, Values};
 
 use super::host::ROOM_LABEL_DIST_RANGE_M;
@@ -239,6 +241,89 @@ pub fn own_layer(view: &ProfileView, s: &DeviceSettings) -> Profile {
     own
 }
 
+/// What the device form changed (P10.5.2): per field its new own value, or `None` when it
+/// follows the default again. Fields the form did not touch are absent.
+pub type FieldEdits = BTreeMap<FieldKey, Option<Box<str>>>;
+
+/// The managed fields with an own value in the current house; every other field follows
+/// the admin default or the built-in value.
+pub fn own_keys(view: &ProfileView) -> BTreeSet<FieldKey> {
+    MANAGED
+        .into_iter()
+        .filter(|&k| view.own.value(k, Some(&view.house)).is_some())
+        .collect()
+}
+
+/// The fields that follow the default (the device form's "Default (…)" state): every
+/// defaultable managed field without an own value.
+pub fn inheriting(view: &ProfileView) -> BTreeSet<FieldKey> {
+    let own = own_keys(view);
+    MANAGED
+        .into_iter()
+        .filter(|k| k.defaultable() && !own.contains(k))
+        .collect()
+}
+
+/// The text field `key` shows while it follows the default (the admin default if it
+/// parses, else the built-in value); `None` for keys not kept in [`DeviceSettings`].
+pub fn inherited_value(view: Option<&ProfileView>, key: FieldKey) -> Option<String> {
+    match view {
+        Some(v) => inherited(v, key),
+        None => value_of(&DeviceSettings::default(), key),
+    }
+}
+
+/// Sets field `key` of `s` to what it inherits (choosing "Default" in the form).
+pub fn set_inherited(s: &mut DeviceSettings, view: &ProfileView, key: FieldKey) {
+    if let Some(v) = inherited(view, key) {
+        apply_value(s, key, &v);
+    }
+}
+
+/// The edits between the form as opened and as saved: a field is sent when its value or
+/// its "follows the default" state changed.
+pub fn field_edits(
+    before: &DeviceSettings,
+    before_inherit: &BTreeSet<FieldKey>,
+    after: &DeviceSettings,
+    after_inherit: &BTreeSet<FieldKey>,
+) -> FieldEdits {
+    let mut edits = FieldEdits::new();
+    for key in MANAGED {
+        let (old, new) = (value_of(before, key), value_of(after, key));
+        let inherits = after_inherit.contains(&key) && key.defaultable();
+        if old == new && before_inherit.contains(&key) == inherits {
+            continue;
+        }
+        let Some(new) = new else { continue };
+        edits.insert(key, (!inherits).then(|| new.into()));
+    }
+    edits
+}
+
+/// The own layer to send for `edits` on top of the latest profile; locks are the hub's.
+pub fn apply_edits(view: &ProfileView, edits: &FieldEdits) -> Profile {
+    let mut own = view.own.clone();
+    for (&key, value) in edits {
+        let target = if key.per_house() {
+            own.houses.entry(view.house.clone()).or_default()
+        } else {
+            &mut own.values
+        };
+        match value {
+            Some(v) => {
+                target.insert(key, v.clone());
+            }
+            None => {
+                target.remove(&key);
+            }
+        }
+    }
+    own.houses.retain(|_, v| !v.is_empty());
+    own.locks.clear();
+    own
+}
+
 /// The first upload of a device that ran 1.1 (design §4.6): only the values that differ
 /// from the built-in ones; the theme is never among them.
 pub fn first_upload(local: &DeviceSettings, house: &str) -> Profile {
@@ -431,5 +516,79 @@ mod tests {
             assert!(apply_value(&mut s, key, &v), "{key:?} = {v:?}");
             assert_eq!(s, d, "{key:?}");
         }
+    }
+
+    /// P10.5.2: fields without an own value follow the default; the others do not.
+    #[test]
+    fn own_keys_are_the_managed_fields_with_an_own_value() {
+        let mut own = layer(&[(FieldKey::Language, "de")]);
+        own.houses
+            .entry("home".into())
+            .or_default()
+            .insert(FieldKey::DefaultView, "Kitchen".into());
+        own.houses
+            .entry("cabin".into())
+            .or_default()
+            .insert(FieldKey::LocationRoom, "x".into());
+        let keys = own_keys(&view(own, Profile::default()));
+        assert_eq!(
+            keys,
+            BTreeSet::from([FieldKey::Language, FieldKey::DefaultView])
+        );
+    }
+
+    /// P10.5.2: choosing "Default" removes the override; an explicit value equal to the
+    /// default stays an override; untouched fields are not sent at all.
+    #[test]
+    fn choosing_default_removes_override() {
+        let v = view(
+            layer(&[(FieldKey::Language, "de"), (FieldKey::Osk, "never")]),
+            layer(&[(FieldKey::Motion, "reduced")]),
+        );
+        let before = resolve(&DeviceSettings::default(), &v);
+        let before_inherit = inheriting(&v);
+        assert!(before_inherit.contains(&FieldKey::Motion));
+        assert!(!before_inherit.contains(&FieldKey::Language));
+        let mut after = before.clone();
+        let mut after_inherit = before_inherit.clone();
+        // Language back to the default
+        after_inherit.insert(FieldKey::Language);
+        set_inherited(&mut after, &v, FieldKey::Language);
+        assert_eq!(after.language, None, "the built-in: follow the system");
+        // Motion explicitly set to its default value
+        after_inherit.remove(&FieldKey::Motion);
+        let edits = field_edits(&before, &before_inherit, &after, &after_inherit);
+        assert_eq!(
+            edits,
+            FieldEdits::from([
+                (FieldKey::Language, None),
+                (FieldKey::Motion, Some("reduced".into())),
+            ])
+        );
+        let own = apply_edits(&v, &edits);
+        assert_eq!(own.value(FieldKey::Language, None), None);
+        assert_eq!(own.value(FieldKey::Motion, None), Some("reduced"));
+        assert_eq!(own.value(FieldKey::Osk, None), Some("never"), "untouched");
+    }
+
+    /// P10.5.2: an edit made while the form was open does not overwrite a field the form
+    /// did not touch (the rail's theme pick).
+    #[test]
+    fn edits_leave_untouched_fields_to_the_latest_profile() {
+        let old = view(Profile::default(), Profile::default());
+        let before = resolve(&DeviceSettings::default(), &old);
+        let inherit = inheriting(&old);
+        let mut after = before.clone();
+        after.osk = OskMode::Always;
+        // the form takes an edited field out of the "follows the default" set
+        let mut after_inherit = inherit.clone();
+        after_inherit.remove(&FieldKey::Osk);
+        let edits = field_edits(&before, &inherit, &after, &after_inherit);
+        assert_eq!(edits.len(), 1);
+        // meanwhile the rail set Neon
+        let newer = view(layer(&[(FieldKey::ThemeDark, "Neon")]), Profile::default());
+        let own = apply_edits(&newer, &edits);
+        assert_eq!(own.value(FieldKey::ThemeDark, None), Some("Neon"));
+        assert_eq!(own.value(FieldKey::Osk, None), Some("always"));
     }
 }

@@ -6,7 +6,12 @@ use floorlight_protocol::{ConnectionState, DeviceInfo, HubSettings};
 
 use super::devices::{DevicesAction, DevicesPanel, ShownCode};
 use super::hub_settings::{HubPart, HubSettingsAction, HubSettingsPanel};
+use std::collections::{BTreeMap, BTreeSet};
+
+use floorlight_protocol::FieldKey;
+
 use crate::I18n;
+use crate::app::profile::FieldEdits;
 use crate::app::settings::{
     DeviceSettings, OskMode, ProcessInfo, ProcessRole, SettingsError, format_night, parse_night,
 };
@@ -143,6 +148,8 @@ pub struct SettingsView<'a> {
     pub ha_connection: ConnectionState,
     pub ha_info: Option<(&'a str, u32)>,
     /// The built-in palettes, for the theme cards' previews (preview 3).
+    /// This device's profile (P10.5.2): the form shows defaults and locks from it.
+    pub profile: Option<&'a floorlight_protocol::ProfileView>,
     pub palettes: &'a [floorlight_protocol::theme::ThemePalette],
     pub unix_ms: u64,
     /// Every media player HA knows, with its name (the media pill's pin and extras).
@@ -191,6 +198,19 @@ pub struct SettingsPanel {
     pub leave_request: Option<Tab>,
     /// The leave question is open: the save bar hides behind it (P10.5.1).
     pub prompt_open: bool,
+    /// This device's profile as last seen (P10.5.2): defaults, own values and locks.
+    profile: Option<floorlight_protocol::ProfileView>,
+    /// The fields that follow the default in the draft and as stored (P10.5.2).
+    inherit: BTreeSet<FieldKey>,
+    stored_inherit: BTreeSet<FieldKey>,
+    /// The fields an admin locked on this device.
+    locks: BTreeSet<FieldKey>,
+    /// The fields the last save changed, for the hub (taken by the shell).
+    profile_edit: Option<FieldEdits>,
+    /// "Reset to defaults" waits for its confirmation.
+    confirm_reset: bool,
+    /// The reset was confirmed: save at once.
+    reset_save: bool,
 }
 
 /// What saving a settings form gave (the save bar, the leave question, Cmd/Ctrl+S; P10.5.1).
@@ -215,6 +235,37 @@ impl SettingsPanel {
         self.draft = Some(current.clone());
         self.stored = Some(current);
         self.error = None;
+        let inherit = self
+            .profile
+            .as_ref()
+            .map(crate::app::profile::inheriting)
+            .unwrap_or_default();
+        self.inherit = inherit.clone();
+        self.stored_inherit = inherit;
+        self.confirm_reset = false;
+    }
+
+    /// Takes a new profile of this device (P10.5.2): a clean form follows its defaults,
+    /// own values and locks; a form with edits keeps them.
+    pub fn sync_profile(&mut self, view: Option<&floorlight_protocol::ProfileView>) {
+        if view == self.profile.as_ref() {
+            return;
+        }
+        let clean = !self.device_dirty();
+        self.profile = view.cloned();
+        self.locks = view.map(|v| v.own.locks.clone()).unwrap_or_default();
+        if clean {
+            let inherit = view
+                .map(crate::app::profile::inheriting)
+                .unwrap_or_default();
+            self.inherit = inherit.clone();
+            self.stored_inherit = inherit;
+        }
+    }
+
+    /// What the last save changed, for the hub (P10.5.2); `None` without a profile.
+    pub fn take_profile_edit(&mut self) -> Option<FieldEdits> {
+        self.profile_edit.take()
     }
 
     /// The host stored `s`.
@@ -224,6 +275,7 @@ impl SettingsPanel {
             .is_some_and(|b| b.startup_role != s.startup_role || b.startup_hub != s.startup_hub);
         self.stored = Some(s.clone());
         self.draft = Some(s);
+        self.stored_inherit = self.inherit.clone();
         self.error = None;
     }
 
@@ -309,6 +361,9 @@ impl SettingsPanel {
         let Some(d) = self.draft.as_ref() else {
             return false;
         };
+        if self.inherit != self.stored_inherit {
+            return true;
+        }
         let mut candidate = d.clone();
         if let Ok(n) = parse_night(&self.night_text) {
             candidate.kiosk.night = n;
@@ -330,6 +385,7 @@ impl SettingsPanel {
             self.night_text = format_night(s.kiosk.night);
             self.draft = Some(s);
         }
+        self.inherit = self.stored_inherit.clone();
         self.error = None;
     }
 
@@ -340,7 +396,19 @@ impl SettingsPanel {
             candidate.kiosk.night = n;
             candidate.validate()
         }) {
-            Ok(()) => Some(SettingsAction::SaveDevice(candidate)),
+            Ok(()) => {
+                // the fields this save changes, for the hub (P10.5.2)
+                self.profile_edit = match (&self.profile, &self.stored) {
+                    (Some(_), Some(before)) => Some(crate::app::profile::field_edits(
+                        before,
+                        &self.stored_inherit,
+                        &candidate,
+                        &self.inherit,
+                    )),
+                    _ => None,
+                };
+                Some(SettingsAction::SaveDevice(candidate))
+            }
             Err(e) => {
                 self.error = Some(e);
                 None
@@ -363,6 +431,7 @@ impl SettingsPanel {
             self.tab = Tab::Device;
         }
         self.hub.sync(v.hub_settings);
+        self.sync_profile(v.profile);
         let t = crate::ds::tokens(root.ctx());
         let mut action = None;
         let devices_badge = v.devices.map(|d| d.len().to_string());
@@ -600,6 +669,7 @@ impl SettingsPanel {
             self.tab = Tab::Device;
         }
         self.hub.sync(v.hub_settings);
+        self.sync_profile(v.profile);
         let mut action = None;
         let mut open = true;
         let screen = ctx.content_rect();
@@ -700,7 +770,12 @@ impl SettingsPanel {
     ) -> Option<SettingsAction> {
         let mut action = None;
         match self.tab {
-            Tab::Device => self.device_tab(ui, i18n, v),
+            Tab::Device => {
+                self.device_tab(ui, i18n, v);
+                if std::mem::take(&mut self.reset_save) {
+                    action = self.save_candidate();
+                }
+            }
             Tab::HomeAssistant => {
                 self.ha_status(ui, i18n, v);
                 // the add-on reaches HA through the Supervisor: nothing to sign in (P8.G.3)
@@ -840,6 +915,21 @@ impl SettingsPanel {
             ui.label(i18n.t("devices-loading"));
             return;
         };
+        // P10.5.2: "Default (…)" per field, locks, "Use default"
+        let defaults = default_texts(self.profile.as_ref(), i18n, v);
+        let locked = i18n.t("field-locked");
+        let use_default = i18n.t("field-use-default");
+        let before = d.clone();
+        let night_before = self.night_text.clone();
+        let mut fx = Fields {
+            inherit: &self.inherit,
+            locks: &self.locks,
+            admin: v.admin,
+            defaults: &defaults,
+            locked: &locked,
+            use_default: &use_default,
+            picked: None,
+        };
 
         // --- Display
         Section::new(&i18n.t("settings-section-display")).show(ui, |ui| {
@@ -849,8 +939,9 @@ impl SettingsPanel {
                 Some(_) => 2,
                 None => 0,
             };
-            row(
+            fx.row(
                 ui,
+                FieldKey::Language,
                 &i18n.t("settings-language"),
                 Some(&i18n.t("settings-language-hint")),
                 |ui| {
@@ -868,8 +959,9 @@ impl SettingsPanel {
                 },
             );
             Section::separator(ui);
-            row(
+            fx.row(
                 ui,
+                FieldKey::Quality,
                 &i18n.t("settings-quality"),
                 Some(&i18n.t("settings-quality-hint")),
                 |ui| {
@@ -890,8 +982,9 @@ impl SettingsPanel {
                 },
             );
             Section::separator(ui);
-            row(
+            fx.row(
                 ui,
+                FieldKey::MarkerDensity,
                 &i18n.t("settings-markers"),
                 Some(&i18n.t("settings-markers-hint")),
                 |ui| {
@@ -909,8 +1002,9 @@ impl SettingsPanel {
                 },
             );
             Section::separator(ui);
-            row(
+            fx.row(
                 ui,
+                FieldKey::RoomLabelDist,
                 &i18n.t("settings-label-distance"),
                 Some(&i18n.t("settings-label-distance-hint")),
                 |ui| {
@@ -922,8 +1016,9 @@ impl SettingsPanel {
                 },
             );
             Section::separator(ui);
-            row(
+            fx.row(
                 ui,
+                FieldKey::Motion,
                 &i18n.t("settings-motion"),
                 Some(&i18n.t("settings-motion-hint")),
                 |ui| {
@@ -942,8 +1037,9 @@ impl SettingsPanel {
                 },
             );
             Section::separator(ui);
-            row(
+            fx.row(
                 ui,
+                FieldKey::DefaultView,
                 &i18n.t("settings-default-view"),
                 Some(&i18n.t("settings-default-view-hint")),
                 |ui| {
@@ -967,8 +1063,9 @@ impl SettingsPanel {
 
         // --- Input & security
         Section::new(&i18n.t("settings-section-input")).show(ui, |ui| {
-            row(
+            fx.row(
                 ui,
+                FieldKey::Osk,
                 &i18n.t("settings-osk"),
                 Some(&i18n.t("settings-osk-hint")),
                 |ui| {
@@ -1001,8 +1098,9 @@ impl SettingsPanel {
 
         // --- Bottom bars (P8.11.1, design §11.4)
         Section::new(&i18n.t("settings-bottom-bars")).show(ui, |ui| {
-            row(
+            fx.row(
                 ui,
+                FieldKey::MediaShow,
                 &i18n.t("settings-media-bar"),
                 Some(&i18n.t("settings-media-bar-hint")),
                 |ui| {
@@ -1010,8 +1108,9 @@ impl SettingsPanel {
                 },
             );
             Section::separator(ui);
-            row(
+            fx.row(
                 ui,
+                FieldKey::Quick,
                 &i18n.t("settings-quick"),
                 Some(&i18n.t("settings-quick-hint")),
                 |ui| {
@@ -1058,8 +1157,9 @@ impl SettingsPanel {
                     .as_ref()
                     .and_then(|p| v.players.iter().position(|(e, _)| e == p))
                     .map_or(0, |i| i + 1);
-                row(
+                fx.row(
                     ui,
+                    FieldKey::MediaPin,
                     &i18n.t("settings-media-pin"),
                     Some(&i18n.t("settings-media-pin-hint")),
                     |ui| {
@@ -1126,8 +1226,9 @@ impl SettingsPanel {
                 }
                 Section::separator(ui);
             }
-            row(
+            fx.row(
                 ui,
+                FieldKey::Name,
                 &i18n.t("settings-device-name"),
                 Some(&i18n.t("settings-device-name-hint")),
                 |ui| {
@@ -1148,40 +1249,59 @@ impl SettingsPanel {
         // --- Kiosk
         Section::new(&i18n.t("settings-kiosk")).show(ui, |ui| {
             let secs = |v: f32| format!("{v:.0} s");
-            row(ui, &i18n.t("settings-kiosk-home"), None, |ui| {
-                let mut x = d.kiosk.idle_home_s as f32;
-                if Stepper::new(&mut x, 10.0, 10.0..=3600.0, &secs)
-                    .show(ui)
-                    .changed()
-                {
-                    d.kiosk.idle_home_s = x.round() as u32;
-                }
-            });
-            Section::separator(ui);
-            row(ui, &i18n.t("settings-kiosk-dim"), None, |ui| {
-                let mut x = d.kiosk.dim_s as f32;
-                if Stepper::new(&mut x, 10.0, 20.0..=7200.0, &secs)
-                    .show(ui)
-                    .changed()
-                {
-                    d.kiosk.dim_s = x.round() as u32;
-                }
-            });
-            Section::separator(ui);
-            row(ui, &i18n.t("settings-kiosk-dim-level"), None, |ui| {
-                let mut pct = (d.kiosk.dim_level * 100.0).round();
-                if Slider::new(&mut pct, 5.0..=100.0)
-                    .suffix(" %")
-                    .width(220.0)
-                    .show(ui)
-                    .changed()
-                {
-                    d.kiosk.dim_level = pct / 100.0;
-                }
-            });
-            Section::separator(ui);
-            row(
+            fx.row(
                 ui,
+                FieldKey::KioskIdleHome,
+                &i18n.t("settings-kiosk-home"),
+                None,
+                |ui| {
+                    let mut x = d.kiosk.idle_home_s as f32;
+                    if Stepper::new(&mut x, 10.0, 10.0..=3600.0, &secs)
+                        .show(ui)
+                        .changed()
+                    {
+                        d.kiosk.idle_home_s = x.round() as u32;
+                    }
+                },
+            );
+            Section::separator(ui);
+            fx.row(
+                ui,
+                FieldKey::KioskDim,
+                &i18n.t("settings-kiosk-dim"),
+                None,
+                |ui| {
+                    let mut x = d.kiosk.dim_s as f32;
+                    if Stepper::new(&mut x, 10.0, 20.0..=7200.0, &secs)
+                        .show(ui)
+                        .changed()
+                    {
+                        d.kiosk.dim_s = x.round() as u32;
+                    }
+                },
+            );
+            Section::separator(ui);
+            fx.row(
+                ui,
+                FieldKey::KioskDimLevel,
+                &i18n.t("settings-kiosk-dim-level"),
+                None,
+                |ui| {
+                    let mut pct = (d.kiosk.dim_level * 100.0).round();
+                    if Slider::new(&mut pct, 5.0..=100.0)
+                        .suffix(" %")
+                        .width(220.0)
+                        .show(ui)
+                        .changed()
+                    {
+                        d.kiosk.dim_level = pct / 100.0;
+                    }
+                },
+            );
+            Section::separator(ui);
+            fx.row(
+                ui,
+                FieldKey::KioskNight,
                 &i18n.t("settings-kiosk-night"),
                 Some(&i18n.t("settings-kiosk-night-hint")),
                 |ui| {
@@ -1193,6 +1313,81 @@ impl SettingsPanel {
                 },
             );
         });
+        let picked = fx.picked;
+        // a changed control makes the field this device's own value (P10.5.2)
+        for key in crate::app::profile::MANAGED {
+            let changed = if key == FieldKey::KioskNight {
+                self.night_text != night_before
+            } else {
+                crate::app::profile::value_of(&before, key) != crate::app::profile::value_of(d, key)
+            };
+            if changed {
+                self.inherit.remove(&key);
+            }
+        }
+        if let (Some(key), Some(view)) = (picked, self.profile.as_ref()) {
+            self.inherit.insert(key);
+            crate::app::profile::set_inherited(d, view, key);
+            if key == FieldKey::KioskNight {
+                self.night_text = format_night(d.kiosk.night);
+            }
+        }
+        // "Reset to defaults" (P10.5.2): every field this device may change follows the
+        // defaults again, after a confirmation
+        if let Some(view) = self.profile.as_ref() {
+            ui.add_space(t.space[4]);
+            if crate::ds::widgets::Button::new(&i18n.t("settings-reset-defaults"))
+                .kind(crate::ds::widgets::ButtonKind::Secondary)
+                .icon(crate::ds::icon::Icon::RotateCcw)
+                .show(ui)
+                .clicked()
+            {
+                self.confirm_reset = true;
+            }
+            if self.confirm_reset {
+                let title = i18n.t("settings-reset-title");
+                let mut answer = None;
+                crate::ds::surfaces::Dialog::new("settings-reset-confirm", &title)
+                    .width(380.0)
+                    .show(ui.ctx(), |w| {
+                        w.label(
+                            crate::ds::text::body(i18n.t("settings-reset-body").as_ref(), &t)
+                                .color(t.dim),
+                        );
+                        w.add_space(t.space[3]);
+                        w.with_layout(egui::Layout::right_to_left(egui::Align::Center), |w| {
+                            if crate::ds::widgets::Button::new(&i18n.t("settings-reset-confirm"))
+                                .kind(crate::ds::widgets::ButtonKind::Primary)
+                                .show(w)
+                                .clicked()
+                            {
+                                answer = Some(true);
+                            }
+                            if crate::ds::widgets::Button::new(&i18n.t("settings-cancel"))
+                                .kind(crate::ds::widgets::ButtonKind::Ghost)
+                                .show(w)
+                                .clicked()
+                            {
+                                answer = Some(false);
+                            }
+                        });
+                    });
+                if let Some(yes) = answer {
+                    self.confirm_reset = false;
+                    if yes {
+                        for key in crate::app::profile::MANAGED {
+                            let read_only = self.locks.contains(&key) && !v.admin;
+                            if key.defaultable() && !read_only {
+                                self.inherit.insert(key);
+                                crate::app::profile::set_inherited(d, view, key);
+                            }
+                        }
+                        self.night_text = format_night(d.kiosk.night);
+                        self.reset_save = true;
+                    }
+                }
+            }
+        }
         if self.restart_needed && v.info.restart_supported {
             ui.add_space(t.space[3]);
             ui.horizontal(|ui| {
@@ -1629,6 +1824,173 @@ impl SettingsPanel {
         }
         action
     }
+}
+
+/// One device-form row's profile state (P10.5.2): "Default (…)" while the field follows
+/// the default, a lock an admin set, and the "Use default" link on an own value.
+struct Fields<'a> {
+    inherit: &'a BTreeSet<FieldKey>,
+    locks: &'a BTreeSet<FieldKey>,
+    admin: bool,
+    /// "Default (…)" per field; empty without a profile (nothing to follow then).
+    defaults: &'a BTreeMap<FieldKey, String>,
+    locked: &'a str,
+    use_default: &'a str,
+    /// The field whose "Use default" was clicked this frame.
+    picked: Option<FieldKey>,
+}
+
+impl Fields<'_> {
+    fn row(
+        &mut self,
+        ui: &mut egui::Ui,
+        key: FieldKey,
+        label: &str,
+        help: Option<&str>,
+        control: impl FnOnce(&mut egui::Ui),
+    ) {
+        let t = crate::ds::tokens(ui.ctx());
+        let locked = self.locks.contains(&key);
+        let read_only = locked && !self.admin;
+        let default = self
+            .inherit
+            .contains(&key)
+            .then(|| self.defaults.get(&key))
+            .flatten();
+        let can_use_default = !read_only
+            && key.defaultable()
+            && default.is_none()
+            && self.defaults.contains_key(&key);
+        let mut clicked = false;
+        crate::ds::layout::row_with(
+            ui,
+            label,
+            help,
+            |ui| {
+                if let Some(d) = default {
+                    ui.label(
+                        crate::ds::text::small(d.as_str(), &t)
+                            .italics()
+                            .color(t.faint),
+                    );
+                }
+                if locked {
+                    ui.horizontal(|ui| {
+                        crate::ds::icon::inline(ui, crate::ds::icon::Icon::Lock, t.dim);
+                        ui.label(crate::ds::text::small(self.locked, &t).color(t.dim));
+                    });
+                }
+                if can_use_default
+                    && ui
+                        .add(
+                            egui::Label::new(
+                                crate::ds::text::small(self.use_default, &t)
+                                    .underline()
+                                    .color(t.dim),
+                            )
+                            .sense(egui::Sense::click()),
+                        )
+                        .clicked()
+                {
+                    clicked = true;
+                }
+            },
+            |ui| {
+                ui.add_enabled_ui(!read_only, |ui| {
+                    if default.is_some() {
+                        ui.multiply_opacity(0.6);
+                    }
+                    control(ui);
+                });
+            },
+        );
+        if clicked {
+            self.picked = Some(key);
+        }
+    }
+}
+
+/// "Default (…)" for every defaultable field, with the value it inherits from `view`
+/// (P10.5.2); empty without a profile.
+fn default_texts(
+    view: Option<&floorlight_protocol::ProfileView>,
+    i18n: &I18n,
+    v: &SettingsView<'_>,
+) -> BTreeMap<FieldKey, String> {
+    use crate::app::profile::{MANAGED, apply_value, inherited_value};
+    let Some(view) = view else {
+        return BTreeMap::new();
+    };
+    MANAGED
+        .into_iter()
+        .filter(|k| k.defaultable())
+        .filter_map(|key| {
+            let mut probe = DeviceSettings::default();
+            if let Some(text) = inherited_value(Some(view), key) {
+                apply_value(&mut probe, key, &text);
+            }
+            let shown = shown_value(key, &probe, i18n, v)?;
+            let mut args = crate::FluentArgs::new();
+            args.set("value", shown);
+            Some((key, i18n.t_args("field-default", Some(&args)).into_owned()))
+        })
+        .collect()
+}
+
+/// How the device form shows field `key` of `s` in words (P10.5.2); `None` for fields the
+/// form does not show.
+fn shown_value(
+    key: FieldKey,
+    s: &DeviceSettings,
+    i18n: &I18n,
+    v: &SettingsView<'_>,
+) -> Option<String> {
+    use crate::ds::MotionMode;
+    use crate::quick_bar::QuickChoice;
+    let t = |k: &str| i18n.t(k).into_owned();
+    Some(match key {
+        FieldKey::Language => match s.language.as_deref() {
+            Some("de") => "Deutsch".into(),
+            Some(_) => "English".into(),
+            None => t("settings-language-system"),
+        },
+        FieldKey::MarkerDensity => t(density_key(s.prefs.marker_density)),
+        FieldKey::RoomLabelDist => format!("{:.0} m", s.prefs.room_label_dist_m),
+        FieldKey::Motion => t(match s.prefs.motion {
+            MotionMode::Subtle => "settings-motion-subtle",
+            MotionMode::Expressive => "settings-motion-expressive",
+            MotionMode::Reduced => "settings-motion-reduced",
+        }),
+        FieldKey::DefaultView => s
+            .default_view
+            .clone()
+            .unwrap_or_else(|| t("settings-default-view-home")),
+        FieldKey::Osk => t(osk_key(s.osk)),
+        FieldKey::MediaShow => t(if s.media.show {
+            "panel-state-on"
+        } else {
+            "panel-state-off"
+        }),
+        FieldKey::Quick => t(match s.quick {
+            QuickChoice::Hub => "settings-quick-hub",
+            QuickChoice::Hidden => "settings-quick-hidden",
+            QuickChoice::List(_) => "settings-quick-own",
+        }),
+        FieldKey::MediaPin => s
+            .media
+            .pin
+            .as_ref()
+            .and_then(|p| v.players.iter().find(|(e, _)| e == p))
+            .map_or_else(|| t("settings-media-pin-auto"), |(_, n)| n.clone()),
+        FieldKey::KioskIdleHome => format!("{} s", s.kiosk.idle_home_s),
+        FieldKey::KioskDim => format!("{} s", s.kiosk.dim_s),
+        FieldKey::KioskDimLevel => format!("{:.0} %", s.kiosk.dim_level * 100.0),
+        FieldKey::KioskNight => {
+            let n = format_night(s.kiosk.night);
+            if n.is_empty() { "–".into() } else { n }
+        }
+        _ => return None,
+    })
 }
 
 fn density_key(m: MarkerDensity) -> &'static str {

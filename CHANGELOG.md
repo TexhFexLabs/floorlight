@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Settings: the device form shows "Default (…)" on every field that follows the default,
+  a "Use default" link on an own value, "Locked by an admin" on read-only fields, and
+  "Reset to defaults" with a confirmation; only the fields you touched are sent.
 - Device profiles (phase 10): a typed profile model with three layers (device override,
   admin default, built-in), per-house values and admin locks (`floorlight-protocol::profile`).
 - Protocol 4 (ADR 0055): messages to read and write device profiles, defaults and locks,

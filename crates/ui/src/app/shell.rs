@@ -504,7 +504,10 @@ pub struct Shell {
     /// The last profile of this device: the base of an edit made while the hub is away.
     last_profile: Option<floorlight_protocol::ProfileView>,
     /// Settings saved while the hub was away; sent with the next profile (ADR 0054).
-    pending_profile: Option<crate::app::settings::DeviceSettings>,
+    pending_profile: Option<(
+        crate::app::settings::DeviceSettings,
+        Option<crate::app::profile::FieldEdits>,
+    )>,
     /// The heatmap (P4.1.4) and whether the house changed under it.
     heat: crate::heat::HeatState,
     heat_stale: bool,
@@ -1682,12 +1685,16 @@ impl Shell {
         let (key, view) = (key.copied(), view.clone());
         let mut local = host.device_settings();
         if key.is_some() {
-            if let Some(pending) = self.pending_profile.take() {
+            if let Some((pending, edits)) = self.pending_profile.take() {
                 let base = self.last_profile.as_ref().unwrap_or(&view);
+                let own = match &edits {
+                    Some(e) => profile::apply_edits(base, e),
+                    None => profile::own_layer(base, &pending),
+                };
                 self.send(ClientMsg::SetProfile {
                     target: None,
                     house: view.house.clone(),
-                    own: profile::own_layer(base, &pending),
+                    own,
                     base_rev: base.rev,
                 });
             } else if !local.profile_synced && view.rev == 0 && view.own.is_empty() {
@@ -1724,19 +1731,42 @@ impl Shell {
     /// The device form was saved: its synced fields go to the hub as this device's own
     /// layer; while the hub is away they wait for the next profile. An HA panel session
     /// without an id keeps them for the page only.
-    fn send_profile_edit(&mut self, s: &crate::app::settings::DeviceSettings) {
+    ///
+    /// `edits` are the fields the device form changed (P10.5.2); they go on top of the
+    /// latest own layer, so a field the form did not touch keeps its newer value. Without
+    /// them (a save from elsewhere) every managed field is written from `s`.
+    fn send_profile_edit(
+        &mut self,
+        s: &crate::app::settings::DeviceSettings,
+        edits: Option<crate::app::profile::FieldEdits>,
+    ) {
+        use crate::app::profile;
         match self.state.replica.profile() {
             Some((Some(_), view)) => {
+                let own = match &edits {
+                    Some(e) => profile::apply_edits(view, e),
+                    None => profile::own_layer(view, s),
+                };
                 let msg = ClientMsg::SetProfile {
                     target: None,
                     house: view.house.clone(),
-                    own: crate::app::profile::own_layer(view, s),
+                    own,
                     base_rev: view.rev,
                 };
                 self.send(msg);
             }
             Some((None, _)) => {}
-            None => self.pending_profile = Some(s.clone()),
+            None => {
+                // offline: the later edit of a field wins
+                let merged = match (self.pending_profile.take(), edits) {
+                    (Some((_, Some(mut old))), Some(new)) => {
+                        old.extend(new);
+                        Some(old)
+                    }
+                    (_, e) => e,
+                };
+                self.pending_profile = Some((s.clone(), merged));
+            }
         }
     }
 
@@ -1789,7 +1819,8 @@ impl Shell {
                 } else {
                     match host.set_device_settings(&s) {
                         Ok(()) => {
-                            self.send_profile_edit(&s);
+                            let edits = self.ui.settings.take_profile_edit();
+                            self.send_profile_edit(&s, edits);
                             self.apply_device_settings(&s);
                             self.ui.settings.saved(s);
                         }
@@ -2666,7 +2697,7 @@ impl Shell {
         // at once, also without the hub's themes (the built-ins), and only once
         self.apply_theme(&pal);
         self.state.mark_theme_shown(&pal);
-        self.send_profile_edit(&s);
+        self.send_profile_edit(&s, None);
         self.request_redraw();
     }
 
@@ -4547,6 +4578,7 @@ fn build_ui(
                     ha_connection: app.replica.connection(),
                     ha_info: app.replica.ha_info().map(|h| (&*h.version, h.entity_count)),
                     palettes: &ui.builtin_palettes,
+                    profile: app.replica.profile().map(|(_, v)| v),
                 };
                 if let Some(a) = ui.settings.show(root.ctx(), &ui.i18n, view) {
                     ui.settings_action = Some(a);
@@ -4617,6 +4649,7 @@ fn build_ui(
                         ha_connection: app.replica.connection(),
                         ha_info: app.replica.ha_info().map(|h| (&*h.version, h.entity_count)),
                         palettes: &ui.builtin_palettes,
+                        profile: app.replica.profile().map(|(_, v)| v),
                     };
                     ui.settings.prompt_open = ui.leave_prompt.is_some();
                     if let Some(a) = ui.settings.show_page(root, &ui.i18n, view) {

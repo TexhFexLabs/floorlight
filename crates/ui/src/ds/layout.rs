@@ -78,6 +78,17 @@ pub fn row(
     help: Option<&str>,
     control: impl FnOnce(&mut egui::Ui),
 ) {
+    row_with(ui, label, help, |_| {}, control);
+}
+
+/// [`row`] with more under the help text (P10.5.2: "Default (…)", a lock, a link).
+pub fn row_with(
+    ui: &mut egui::Ui,
+    label: &str,
+    help: Option<&str>,
+    below: impl FnOnce(&mut egui::Ui),
+    control: impl FnOnce(&mut egui::Ui),
+) {
     let t = super::tokens(ui.ctx());
     let text = |ui: &mut egui::Ui| {
         ui.vertical(|ui| {
@@ -85,6 +96,7 @@ pub fn row(
             if let Some(h) = help {
                 ui.label(super::text::small(h, &t));
             }
+            below(ui);
         });
     };
     if ui.available_width() < ROW_WRAP {
