@@ -26,6 +26,59 @@ pub struct HubBridge {
     framed: bool,
     /// The hub speaks another major protocol version: retrying cannot help (review M3).
     fatal: bool,
+    /// An HA panel browser's device id and user agent, sent after every `Hello`
+    /// (P10.3.2, ADR 0054).
+    identity: Option<([u8; 16], Box<str>)>,
+}
+
+/// The `localStorage` item that keeps an HA panel browser's device id (32 hex digits).
+pub const BROWSER_ID_KEY: &str = "floorlight.browser";
+
+/// Lower-case hex of a browser id.
+pub fn browser_id_hex(id: &[u8; 16]) -> String {
+    use std::fmt::Write as _;
+    id.iter().fold(String::with_capacity(32), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+/// A stored browser id, if it is exactly 32 hex digits.
+pub fn parse_browser_id(s: &str) -> Option<[u8; 16]> {
+    let s = s.as_bytes();
+    if s.len() != 32 {
+        return None;
+    }
+    let mut id = [0u8; 16];
+    for (out, &[hi, lo]) in id.iter_mut().zip(s.as_chunks::<2>().0) {
+        let hi = char::from(hi).to_digit(16)?;
+        let lo = char::from(lo).to_digit(16)?;
+        *out = u8::try_from(hi * 16 + lo).ok()?;
+    }
+    Some(id)
+}
+
+/// Where an HA panel browser's id comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrowserId {
+    /// Read from storage.
+    Known([u8; 16]),
+    /// Missing or invalid in storage: use this fresh one and store it.
+    New([u8; 16]),
+    /// No storage (a private window): no id, no `Identify`; the session uses the
+    /// defaults and creates no device entry (ADR 0054).
+    Unavailable,
+}
+
+/// Decides the browser id. `storage` is `None` without `localStorage`, else the stored
+/// item; `fresh` is a new random id for the case that none is stored yet.
+pub fn browser_id(storage: Option<Option<&str>>, fresh: [u8; 16]) -> BrowserId {
+    match storage {
+        None => BrowserId::Unavailable,
+        Some(stored) => stored
+            .and_then(parse_browser_id)
+            .map_or(BrowserId::New(fresh), BrowserId::Known),
+    }
 }
 
 /// What to do after the socket closed.
@@ -132,7 +185,24 @@ impl HubBridge {
             last_frame_ms: 0.0,
             framed: false,
             fatal: false,
+            identity: None,
         }
+    }
+
+    /// An HA panel browser: send `Identify` with this id right after every `Hello`.
+    pub fn with_identity(mut self, browser: [u8; 16], agent: &str) -> Self {
+        self.identity = Some((browser, agent.into()));
+        self
+    }
+
+    /// The frame that follows the greeting, if this browser has an id.
+    pub fn identify(&self) -> Option<Vec<u8>> {
+        self.identity.as_ref().map(|(browser, agent)| {
+            encode(&ClientMsg::Identify {
+                browser: *browser,
+                agent: agent.clone(),
+            })
+        })
     }
 
     pub fn is_open(&self) -> bool {
@@ -277,6 +347,69 @@ mod tests {
     use floorlight_protocol::{CommandId, Role};
 
     use super::*;
+
+    #[test]
+    fn browser_id_hex_round_trip() {
+        let id = [
+            0x00, 0x01, 0x7f, 0x80, 0xab, 0xcd, 0xef, 0xff, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60,
+            0x70, 0x9a,
+        ];
+        let hex = browser_id_hex(&id);
+        assert_eq!(hex, "00017f80abcdefff102030405060709a");
+        assert_eq!(parse_browser_id(&hex), Some(id));
+        assert_eq!(
+            parse_browser_id(&hex.to_uppercase()),
+            Some(id),
+            "case does not matter"
+        );
+        assert_eq!(
+            browser_id(Some(Some(&hex)), [7; 16]),
+            BrowserId::Known(id),
+            "a stored id is kept"
+        );
+    }
+
+    #[test]
+    fn invalid_stored_id_is_replaced() {
+        for bad in [
+            "",
+            "abc",
+            "00017f80abcdefff102030405060709",
+            "00017f80abcdefff102030405060709a0",
+            "zz017f80abcdefff102030405060709a",
+            "+0017f80abcdefff102030405060709a",
+            // 32 bytes, but not 32 hex digits
+            "00017f80abcdefff10203040506070\u{e4}",
+        ] {
+            assert_eq!(parse_browser_id(bad), None, "{bad:?}");
+            assert_eq!(
+                browser_id(Some(Some(bad)), [7; 16]),
+                BrowserId::New([7; 16])
+            );
+        }
+        assert_eq!(
+            browser_id(Some(None), [9; 16]),
+            BrowserId::New([9; 16]),
+            "nothing stored yet"
+        );
+    }
+
+    #[test]
+    fn no_storage_means_no_identify() {
+        assert_eq!(browser_id(None, [7; 16]), BrowserId::Unavailable);
+        let mut plain = HubBridge::new(1);
+        plain.opened(0.0);
+        assert_eq!(plain.identify(), None, "a paired browser sends nothing");
+        let mut panel = HubBridge::new(1).with_identity([3; 16], "Firefox");
+        panel.opened(0.0);
+        assert_eq!(
+            decode::<ClientMsg>(&panel.identify().unwrap()).unwrap(),
+            ClientMsg::Identify {
+                browser: [3; 16],
+                agent: "Firefox".into()
+            }
+        );
+    }
 
     #[test]
     fn greets_on_every_connect_and_drops_the_uis_hello() {

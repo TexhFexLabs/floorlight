@@ -46,6 +46,7 @@ web-sys = { workspace = true, features = [
   "ClipboardEvent",
   "CloseEvent",
   "console",
+  "Crypto",
   "CssStyleDeclaration",
   "DataTransfer",
   "Document",

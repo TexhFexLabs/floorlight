@@ -187,13 +187,17 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
             Backend::Demo(MockCore::new(&house, rev))
         } else {
             let location = window.location();
+            let pathname = location.pathname().unwrap_or_default();
             let url = ws_url(
                 &location.protocol().unwrap_or_default(),
                 &location.host().unwrap_or_default(),
-                &location.pathname().unwrap_or_default(),
+                &pathname,
             );
             let seed = (js_sys::Math::random() * u64::MAX as f64) as u64;
-            Backend::Hub(WsLink::connect(url, server.clone(), seed))
+            let identity = crate::bridge::is_ingress(&pathname)
+                .then(|| panel_identity(&window))
+                .flatten();
+            Backend::Hub(WsLink::connect(url, server.clone(), seed, identity))
         };
         (house, rev, backend, !demo)
     };
@@ -300,6 +304,34 @@ const PREFS_KEY: &str = "floorlight.prefs";
 #[cfg(not(feature = "demo-site"))]
 pub(crate) fn local_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok().flatten()
+}
+
+/// An HA panel browser's device id (kept in `localStorage`, ADR 0054) and user agent.
+/// `None` without storage or randomness: the session then uses the defaults (P10.3.2).
+#[cfg(not(feature = "demo-site"))]
+fn panel_identity(window: &web_sys::Window) -> Option<([u8; 16], String)> {
+    use crate::bridge::{BROWSER_ID_KEY, BrowserId, browser_id, browser_id_hex};
+    let storage = local_storage();
+    let stored = storage
+        .as_ref()
+        .map(|s| s.get_item(BROWSER_ID_KEY).ok().flatten());
+    let mut fresh = [0u8; 16];
+    let random = window
+        .crypto()
+        .and_then(|c| c.get_random_values_with_u8_array(&mut fresh))
+        .is_ok();
+    let id = match browser_id(stored.as_ref().map(|s| s.as_deref()), fresh) {
+        BrowserId::Known(id) => id,
+        // a fresh id that cannot be kept would make a new device on every load
+        BrowserId::New(id) if random => {
+            let st = storage?;
+            st.set_item(BROWSER_ID_KEY, &browser_id_hex(&id)).ok()?;
+            id
+        }
+        BrowserId::New(_) | BrowserId::Unavailable => return None,
+    };
+    let agent = window.navigator().user_agent().unwrap_or_default();
+    Some((id, agent))
 }
 
 /// Private windows may refuse storage: the settings then last for this page only.

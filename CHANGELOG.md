@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Apps and browsers take their settings from their device profile on the hub, keep the last
   one locally for a flash-free start, upload their 1.1 settings once, and send edits made
   while the hub was away when it is back.
+- Web: a browser in the Home Assistant panel keeps a random device id in its storage and
+  names itself to the hub with it, so each panel browser has its own settings; a private
+  window without storage uses the defaults.
 - Browser demo (ADR 0053): after a few seconds without input the house turns slowly; any
   touch, click or key stops it. `?tour` plays a 26 s tour (a full turn, a flight into a room,
   lamps off and on, the heatmap) for recordings, and `?lang=en|de` picks the language.

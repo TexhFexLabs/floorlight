@@ -323,3 +323,8 @@ Implementation note (P8.12.2, 2026-12-01): AppKit's view getters and frame sette
 
 ## Addendum 22 (2026-12-02, rc.8 feedback) [C]
 No new crate. `floorlight-app` enables tokio's `signal` feature (tokio is already in the tree): the headless hub ends with exit code 0 on SIGTERM/SIGINT. In the add-on container the hub is PID 1, which ignores SIGTERM without a handler, so the Supervisor killed it after 10 s on every stop and update (exit 137).
+
+## Addendum 23 (2026-12-05, P10.3.2) [C]
+No new crate. One more `web-sys` feature in `floorlight-web` (wasm32 only), at the pinned `=0.3.107`: `Crypto`, for `getRandomValues`. An HA panel browser creates its 128-bit device id (ADR 0054) once from the browser's secure random source and keeps it in `localStorage`. The feature only generates bindings.
+
+Rejected: `getrandom` with its `js` backend (a new crate for one call), and `Math.random()` (not meant for ids that must not collide or be guessed).
