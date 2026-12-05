@@ -3,6 +3,7 @@
 pub mod dash;
 pub mod entity;
 pub mod msg;
+pub mod profile;
 pub mod theme;
 
 pub use entity::{
@@ -16,3 +17,4 @@ pub use msg::{
     OptimisticPatch, PROTOCOL_VERSION, PairRequest, PairResponse, Role, SaveOutcome, Secret,
     SeriesHistory, ServerMsg, SunState, artwork_key, decode, encode,
 };
+pub use profile::{FieldKey, Profile, ProfileView, Source, Values, strip_builtin};
