@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Settings rows line the control up with the label, keep label, help and the lock /
   default line together, and give every control the same height. On a phone the device
   list keeps the role next to the name and opens with a chevron.
+- Settings → Devices starts with "Add a device": a tile per role (icon, what the role may
+  do, "Create code"), the one-time code with its countdown and the QR code beside it; all
+  devices follow below.
 - Settings: a Defaults tab (admins) sets what every device uses until it picks its own
   value; it is the device form without the name, quality and per-house fields. Settings →
   Hub gets the voice (TTS engine) for alert announcements (`tts_engine` in `hub.toml`).

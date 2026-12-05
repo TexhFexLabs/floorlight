@@ -483,6 +483,17 @@ impl SettingsPanel {
                 .map(SettingsAction::Devices);
         };
         let Some(key) = self.other_key else {
+            // adding a device first, then every device there is
+            let pairing = self.devices.pairing(
+                ui,
+                i18n,
+                v.pair_code,
+                v.unix_ms,
+                v.info.pair_base.as_deref(),
+            );
+            ui.add_space(t.space[4]);
+            ui.label(crate::ds::text::eyebrow(&i18n.t("devices-all"), &t));
+            ui.add_space(t.space[1]);
             let mut action = self
                 .devices
                 .profiles_list(ui, i18n, list, v.me, v.unix_ms)
@@ -502,14 +513,7 @@ impl SettingsPanel {
                         .unwrap_or_default();
                 }
             }
-            ui.add_space(t.space[4]);
-            if let Some(a) = self.devices.pairing(
-                ui,
-                i18n,
-                v.pair_code,
-                v.unix_ms,
-                v.info.pair_base.as_deref(),
-            ) {
+            if let Some(a) = pairing {
                 action = Some(SettingsAction::Devices(a));
             }
             return action;

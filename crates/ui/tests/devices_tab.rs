@@ -280,3 +280,25 @@ fn devices_badge_counts_every_profile() {
     let out = pass(&mut shell, &mut host, 100);
     assert!(has(&out, "3"), "{:?}", texts(&out));
 }
+
+/// "Add a device" sits above the list: a tile per role with what it may do, and each
+/// tile's button issues a code for its role.
+#[test]
+fn add_a_device_tiles_issue_a_code_per_role() {
+    let (mut shell, server, mut host) = open();
+    let out = pass(&mut shell, &mut host, 100);
+    for s in ["Pair a new device", "Create code"] {
+        assert!(has(&out, s), "{s}: {:?}", texts(&out));
+    }
+    let add = text_pos(&out, "Pair a new device").unwrap();
+    let list = text_pos(&out, "Kitchen tablet").unwrap();
+    assert!(add.y < list.y, "adding comes before the list");
+    drain(&server);
+    // text_pos takes the last match: the Admin tile's button
+    click_label(&mut shell, &mut host, "Create code", 200);
+    let sent = drain(&server);
+    assert!(
+        sent.contains(&ClientMsg::IssueCode { role: Role::Admin }),
+        "{sent:?}"
+    );
+}
