@@ -16,7 +16,7 @@ use super::settings::{DeviceSettings, OskMode, format_night, media_ref, parse_ni
 
 /// The profile fields this version keeps in [`DeviceSettings`]. Others (fields of later
 /// to-dos and newer versions) are left untouched when this device writes its layer.
-pub const MANAGED: [FieldKey; 25] = [
+pub const MANAGED: [FieldKey; 26] = [
     FieldKey::ThemeMode,
     FieldKey::ThemeDark,
     FieldKey::ThemeLight,
@@ -42,6 +42,7 @@ pub const MANAGED: [FieldKey; 25] = [
     FieldKey::UiScale,
     FieldKey::HiddenFloors,
     FieldKey::HiddenRooms,
+    FieldKey::AlertShow,
 ];
 
 /// Sets the field `key` of `s` from its text. `false` (and `s` unchanged) when the text
@@ -137,6 +138,10 @@ pub fn apply_value(s: &mut DeviceSettings, key: FieldKey, v: &str) -> bool {
         FieldKey::DefaultView => s.default_view = opt(v),
         FieldKey::LocationRoom => s.location_room = opt(v),
         FieldKey::HiddenFloors => s.hidden_floors = crate::hidden::parse_ids(v),
+        FieldKey::AlertShow => match crate::alerts_ui::AlertShow::parse(v) {
+            Some(a) => s.alert_show = a,
+            None => return false,
+        },
         FieldKey::HiddenRooms => s.hidden_rooms = crate::hidden::parse_ids(v),
         FieldKey::UiScale => match super::settings::UiScale::parse(v) {
             Some(u) => s.ui_scale = u,
@@ -183,6 +188,7 @@ pub fn value_of(s: &DeviceSettings, key: FieldKey) -> Option<String> {
         FieldKey::LocationRoom => s.location_room.clone().unwrap_or_default(),
         FieldKey::UiScale => s.ui_scale.pct().to_string(),
         FieldKey::HiddenFloors => crate::hidden::ids_text(&s.hidden_floors),
+        FieldKey::AlertShow => s.alert_show.as_str().into(),
         FieldKey::HiddenRooms => crate::hidden::ids_text(&s.hidden_rooms),
         _ => return None,
     })
@@ -477,7 +483,10 @@ mod tests {
     #[test]
     fn own_layer_drops_values_equal_to_what_is_inherited() {
         let v = view(
-            layer(&[(FieldKey::Language, "de"), (FieldKey::AlertShow, "none")]),
+            layer(&[
+                (FieldKey::Language, "de"),
+                (FieldKey::AnnounceMode, "announce"),
+            ]),
             layer(&[(FieldKey::Motion, "reduced")]),
         );
         let mut s = resolve(&DeviceSettings::default(), &v);
@@ -492,8 +501,8 @@ mod tests {
             "equals the admin default"
         );
         assert_eq!(
-            own.values.get(&FieldKey::AlertShow).map(AsRef::as_ref),
-            Some("none"),
+            own.values.get(&FieldKey::AnnounceMode).map(AsRef::as_ref),
+            Some("announce"),
             "fields this version does not manage stay"
         );
         // a device that wants the built-in value while the admin set another keeps it

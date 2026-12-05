@@ -126,6 +126,9 @@ pub struct OverlayCtx<'a> {
     pub mirrored: bool,
     /// The object of the open detail panel (its lamp gets the accent ring).
     pub selected: Option<&'a ObjectId>,
+    /// Callouts may show a warning or alert tint (off when the device shows no alerts,
+    /// P10.6.4).
+    pub status_tint: bool,
     pub memory: &'a mut OverlayMemory,
     /// Commands the widget's controls produced this frame.
     pub commands: &'a mut Vec<Command>,
@@ -834,6 +837,7 @@ mod tests {
                     angle: 0.0,
                     mirrored: false,
                     selected: None,
+                    status_tint: true,
                     memory: &mut memory,
                     commands: &mut commands,
                     open_panel: &mut open,

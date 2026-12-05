@@ -556,6 +556,9 @@ impl DeviceConfig {
             s.hidden_floors = text(d, "hidden_floors")
                 .map(|v| floorlight_ui::hidden::parse_ids(&v))
                 .unwrap_or_default();
+            s.alert_show = text(d, "alert_show")
+                .and_then(|v| floorlight_ui::alerts_ui::AlertShow::parse(&v))
+                .unwrap_or_default();
             s.hidden_rooms = text(d, "hidden_rooms")
                 .map(|v| floorlight_ui::hidden::parse_ids(&v))
                 .unwrap_or_default();
@@ -666,6 +669,12 @@ impl DeviceConfig {
         put(d, "language", s.language.as_deref());
         put(d, "default_view", s.default_view.as_deref());
         put(d, "location_room", s.location_room.as_deref());
+        put(
+            d,
+            "alert_show",
+            (s.alert_show != floorlight_ui::alerts_ui::AlertShow::default())
+                .then(|| s.alert_show.as_str()),
+        );
         for (k, ids) in [
             ("hidden_floors", &s.hidden_floors),
             ("hidden_rooms", &s.hidden_rooms),

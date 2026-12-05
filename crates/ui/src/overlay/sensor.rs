@@ -103,7 +103,11 @@ impl OverlayWidget for SensorBadge {
         }
         let name = state.map_or(id.id.as_str(), |s| crate::panel::display_name(id, s));
         let t = crate::ds::tokens(ui.ctx());
-        let (tone, border) = status_tone(&t, self.status(ctx.replica));
+        let status = match self.status(ctx.replica) {
+            Status::Warn | Status::Alert if !ctx.status_tint => Status::Normal,
+            s => s,
+        };
+        let (tone, border) = status_tone(&t, status);
         let r = super::callout::show(
             ui,
             ("sensor-badge", ctx.id.0),

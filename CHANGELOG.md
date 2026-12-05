@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Settings → Device: Notifications All / Warnings / None per device. The bell's badge and
+  list, the title line and the warning tint of callouts follow it.
 - Settings → Device: hidden floors and rooms per house. A hidden floor leaves the floor
   stack and the 3D view; a hidden room's objects, label, badge and door/window markers go,
   and neither shows in the lists, search, quick access pill or notifications. Walls stay.

@@ -19,6 +19,45 @@ pub enum AlertAction {
     Dashboard(Box<str>),
 }
 
+/// Which alerts this device shows (P10.6.4): badge, list, title line and the callouts'
+/// warning tint follow it. Announcements are separate (P10.6.5).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AlertShow {
+    #[default]
+    All,
+    /// Warnings and critical alerts only.
+    WarningUp,
+    None,
+}
+
+impl AlertShow {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::WarningUp => "warning",
+            Self::None => "none",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim() {
+            "all" => Some(Self::All),
+            "warning" => Some(Self::WarningUp),
+            "none" => Some(Self::None),
+            _ => None,
+        }
+    }
+
+    /// An alert of severity `s` is shown.
+    pub fn shows(self, s: AlertSeverity) -> bool {
+        match self {
+            Self::All => true,
+            Self::WarningUp => s >= AlertSeverity::Warning,
+            Self::None => false,
+        }
+    }
+}
+
 /// The bell's state on this device.
 #[derive(Clone, Debug, Default)]
 pub struct AlertsUi {
@@ -28,6 +67,8 @@ pub struct AlertsUi {
     hidden: Vec<Box<str>>,
     /// Floors and rooms this device hides: their alerts are not shown (P10.6.3).
     pub area: crate::hidden::Hidden,
+    /// Which severities this device shows (P10.6.4).
+    pub show: AlertShow,
 }
 
 impl AlertsUi {
@@ -50,9 +91,9 @@ impl AlertsUi {
 
     /// The alerts not hidden on this device, most severe first.
     pub fn visible<'a>(&'a self, alerts: &'a [Alert]) -> impl Iterator<Item = &'a Alert> + 'a {
-        alerts
-            .iter()
-            .filter(|a| !self.is_hidden(&a.key) && !self.area.entity(&a.entity))
+        alerts.iter().filter(|a| {
+            self.show.shows(a.severity) && !self.is_hidden(&a.key) && !self.area.entity(&a.entity)
+        })
     }
 }
 

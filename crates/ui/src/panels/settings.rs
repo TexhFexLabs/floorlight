@@ -2327,6 +2327,27 @@ fn form_sections(
         Section::separator(ui);
         fx.row(
             ui,
+            FieldKey::AlertShow,
+            &i18n.t("settings-alert-show"),
+            Some(&i18n.t("settings-alert-show-hint")),
+            |ui| {
+                use crate::alerts_ui::AlertShow;
+                let labels = [
+                    i18n.t("settings-alert-show-all"),
+                    i18n.t("settings-alert-show-warning"),
+                    i18n.t("settings-alert-show-none"),
+                ];
+                let opts = [
+                    (AlertShow::All, labels[0].as_ref()),
+                    (AlertShow::WarningUp, labels[1].as_ref()),
+                    (AlertShow::None, labels[2].as_ref()),
+                ];
+                Segmented::new("set-alert-show", &mut d.alert_show, &opts).show(ui);
+            },
+        );
+        Section::separator(ui);
+        fx.row(
+            ui,
             FieldKey::RoomLabelDist,
             &i18n.t("settings-label-distance"),
             Some(&i18n.t("settings-label-distance-hint")),
@@ -2897,6 +2918,11 @@ fn shown_value(
         FieldKey::MarkerDensity => t(density_key(s.prefs.marker_density)),
         FieldKey::RoomLabelDist => format!("{:.0} m", s.prefs.room_label_dist_m),
         FieldKey::UiScale => format!("{} %", s.ui_scale.pct()),
+        FieldKey::AlertShow => t(match s.alert_show {
+            crate::alerts_ui::AlertShow::All => "settings-alert-show-all",
+            crate::alerts_ui::AlertShow::WarningUp => "settings-alert-show-warning",
+            crate::alerts_ui::AlertShow::None => "settings-alert-show-none",
+        }),
         FieldKey::HiddenFloors | FieldKey::HiddenRooms => {
             let (ids, items) = if key == FieldKey::HiddenFloors {
                 (&s.hidden_floors, v.floors)

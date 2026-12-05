@@ -276,6 +276,8 @@ pub struct DeviceSettings {
     /// Floor and room ids of the current house this device does not show (P10.6.3).
     pub hidden_floors: Vec<String>,
     pub hidden_rooms: Vec<String>,
+    /// Which alerts this device shows (P10.6.4).
+    pub alert_show: crate::alerts_ui::AlertShow,
     /// The role to start with (native; CLI flags win). `None`: standalone.
     pub startup_role: Option<ProcessRole>,
     /// The hub to connect to as a client (native).
@@ -393,6 +395,9 @@ impl DeviceSettings {
                 "ui_scale" => s.ui_scale = UiScale::parse(v).unwrap_or_default(),
                 "hidden_floors" => s.hidden_floors = crate::hidden::parse_ids(v),
                 "hidden_rooms" => s.hidden_rooms = crate::hidden::parse_ids(v),
+                "alert_show" => {
+                    s.alert_show = crate::alerts_ui::AlertShow::parse(v).unwrap_or_default();
+                }
                 "media_bar" => s.media.show = v != "false",
                 "quick" => s.quick = crate::quick_bar::QuickChoice::parse(v),
                 "profile_synced" => s.profile_synced = v == "true",
@@ -441,6 +446,10 @@ impl DeviceSettings {
                         .filter(|c| !matches!(c, ';' | '=')),
                 );
             }
+        }
+        if self.alert_show != crate::alerts_ui::AlertShow::default() {
+            out.push_str(";alert_show=");
+            out.push_str(self.alert_show.as_str());
         }
         if self.ui_scale != UiScale::default() {
             out.push_str(&format!(";ui_scale={}", self.ui_scale.pct()));
@@ -565,9 +574,11 @@ mod tests {
         s.location_room = Some("hall".into());
         s.ui_scale = UiScale::new(115);
         s.hidden_floors = vec!["og".into()];
+        s.alert_show = crate::alerts_ui::AlertShow::WarningUp;
         s.hidden_rooms = vec!["r1".into(), "r2".into()];
         let back = DeviceSettings::parse_pairs(&s.to_pairs());
         assert_eq!(back.hidden_floors, s.hidden_floors);
+        assert_eq!(back.alert_show, s.alert_show);
         assert_eq!(back.hidden_rooms, s.hidden_rooms);
         assert_eq!(back.location_room.as_deref(), Some("hall"));
         assert_eq!(back.ui_scale.pct(), 115);

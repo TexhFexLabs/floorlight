@@ -1361,6 +1361,7 @@ impl Shell {
             self.default_view = d.default_view;
             self.location_room = d.location_room;
             self.set_ui_scale(d.ui_scale);
+            self.ui.alerts.show = d.alert_show;
             self.set_hidden_ids(&d.hidden_floors, &d.hidden_rooms);
             self.refresh_room_first();
             self.start_view();
@@ -2024,6 +2025,7 @@ impl Shell {
             self.default_view != s.default_view || self.location_room != s.location_room;
         self.default_view = s.default_view.clone();
         self.set_ui_scale(s.ui_scale);
+        self.ui.alerts.show = s.alert_show;
         self.set_hidden_ids(&s.hidden_floors, &s.hidden_rooms);
         if self.location_room != s.location_room {
             self.location_room = s.location_room.clone();
@@ -4156,6 +4158,7 @@ fn build_ui(
                 angle: 0.0,
                 mirrored: false,
                 selected: ui.panel.as_ref().map(|p| &p.object),
+                status_tint: ui.alerts.show != crate::alerts_ui::AlertShow::None,
                 memory: overlay_memory,
                 commands: overlay_cmds,
                 open_panel: &mut *overlay_open,
