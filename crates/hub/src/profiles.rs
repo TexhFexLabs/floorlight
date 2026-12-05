@@ -227,6 +227,75 @@ impl ProfileStore {
         self.commit(key, next)
     }
 
+    /// Clears `key`'s overrides: the global values except the name, and the values for
+    /// `house` (other houses and the locks stay). Returns the new revision.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the file cannot be written (memory stays unchanged).
+    pub fn reset(&mut self, key: DeviceKey, house: &str) -> Result<u64, StoreError> {
+        let mut next = self.devices.get(&key).cloned().unwrap_or_default();
+        next.own.values.retain(|k, _| *k == FieldKey::Name);
+        next.own.houses.remove(house);
+        next.rev += 1;
+        self.commit(key, next)
+    }
+
+    /// Copies `src`'s overrides onto `dst` (design §4.5): the global values without the
+    /// name, and the values for `house` without the location room. `dst` keeps its name,
+    /// location room, other houses and locks. Returns `dst`'s new revision.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the file cannot be written (memory stays unchanged).
+    pub fn copy_from(
+        &mut self,
+        src: &DeviceKey,
+        dst: DeviceKey,
+        house: &str,
+    ) -> Result<u64, StoreError> {
+        let from = self.devices.get(src).cloned().unwrap_or_default();
+        let mut next = self.devices.get(&dst).cloned().unwrap_or_default();
+        let name = next.own.values.remove(&FieldKey::Name);
+        next.own.values = from.own.values;
+        next.own.values.remove(&FieldKey::Name);
+        if let Some(n) = name {
+            next.own.values.insert(FieldKey::Name, n);
+        }
+        let location = next
+            .own
+            .houses
+            .get(house)
+            .and_then(|h| h.get(&FieldKey::LocationRoom).cloned());
+        let mut house_values = from.own.houses.get(house).cloned().unwrap_or_default();
+        house_values.remove(&FieldKey::LocationRoom);
+        if let Some(l) = location {
+            house_values.insert(FieldKey::LocationRoom, l);
+        }
+        if house_values.is_empty() {
+            next.own.houses.remove(house);
+        } else {
+            next.own.houses.insert(house.into(), house_values);
+        }
+        next.rev += 1;
+        self.commit(dst, next)
+    }
+
+    /// Renames `key` (an empty name removes it, so the device's default label shows).
+    /// Returns the new revision.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the file cannot be written (memory stays unchanged).
+    pub fn rename(&mut self, key: DeviceKey, name: &str) -> Result<u64, StoreError> {
+        let mut next = self.devices.get(&key).cloned().unwrap_or_default();
+        let name: String = name.trim().chars().take(64).collect();
+        if name.is_empty() {
+            next.own.values.remove(&FieldKey::Name);
+        } else {
+            next.own.values.insert(FieldKey::Name, name.into());
+        }
+        next.rev += 1;
+        self.commit(key, next)
+    }
+
     /// Records that a device connected: creates its entry on the first connect (with the
     /// HA user and user agent of an HA panel browser). Returns `true` if it was new. The
     /// time reaches the file at most every [`LAST_SEEN_WRITE_MS`].
@@ -701,6 +770,80 @@ mod tests {
         assert!(s.remove(&TABLET).unwrap());
         assert!(!s.remove(&TABLET).unwrap());
         assert!(ProfileStore::open(path).unwrap().get(&TABLET).is_none());
+    }
+
+    fn full_device(s: &mut ProfileStore, key: DeviceKey, name: &str, room: &str, theme: &str) {
+        let mut p = own(&[(FieldKey::Name, name), (FieldKey::ThemeDark, theme)]);
+        p.houses.insert(
+            "home".into(),
+            [
+                (FieldKey::LocationRoom, room.into()),
+                (FieldKey::HiddenRooms, "attic".into()),
+            ]
+            .into(),
+        );
+        let rev = s.view(&key).rev;
+        s.set_own(key, "home", p, rev, Writer::Admin, 1).unwrap();
+    }
+
+    #[test]
+    fn copy_from_skips_name_location_and_locks() {
+        let mut s = ProfileStore::open(temp_file("copy")).unwrap();
+        let src = DeviceKey::Paired(DeviceId(1));
+        full_device(&mut s, src, "Kitchen", "kitchen", "Neon");
+        s.set_locks(src, [FieldKey::ThemeDark].into()).unwrap();
+        full_device(&mut s, TABLET, "Hall", "hall", "Ember");
+        s.set_locks(TABLET, [FieldKey::Language].into()).unwrap();
+        let before = s.view(&TABLET).rev;
+        let rev = s.copy_from(&src, TABLET, "home").unwrap();
+        assert_eq!(rev, before + 1);
+        let v = s.view(&TABLET);
+        assert_eq!(v.get(FieldKey::ThemeDark, None).0, Some("Neon"), "copied");
+        assert_eq!(v.get(FieldKey::HiddenRooms, Some("home")).0, Some("attic"));
+        assert_eq!(v.get(FieldKey::Name, None).0, Some("Hall"), "own name kept");
+        assert_eq!(v.get(FieldKey::LocationRoom, Some("home")).0, Some("hall"));
+        assert_eq!(v.own.locks, [FieldKey::Language].into(), "own locks kept");
+    }
+
+    #[test]
+    fn reset_keeps_name_and_locks() {
+        let mut s = ProfileStore::open(temp_file("reset")).unwrap();
+        full_device(&mut s, TABLET, "Hall", "hall", "Neon");
+        // a write sends the whole global layer plus the values of one house
+        let mut cabin = s.view(&TABLET).own;
+        cabin.houses.insert(
+            "cabin".into(),
+            [(FieldKey::LocationRoom, "loft".into())].into(),
+        );
+        let rev = s.view(&TABLET).rev;
+        s.set_own(TABLET, "cabin", cabin, rev, Writer::Admin, 2)
+            .unwrap();
+        s.set_locks(TABLET, [FieldKey::ThemeDark].into()).unwrap();
+        s.reset(TABLET, "home").unwrap();
+        let v = s.view(&TABLET);
+        assert_eq!(
+            v.own.values.keys().copied().collect::<Vec<_>>(),
+            [FieldKey::Name]
+        );
+        assert_eq!(v.get(FieldKey::LocationRoom, Some("home")).0, None);
+        assert_eq!(
+            v.get(FieldKey::LocationRoom, Some("cabin")).0,
+            Some("loft"),
+            "other house kept"
+        );
+        assert!(v.is_locked(FieldKey::ThemeDark));
+    }
+
+    #[test]
+    fn rename_sets_and_clears_the_name() {
+        let mut s = ProfileStore::open(temp_file("rename")).unwrap();
+        s.rename(TABLET, "  Wall tablet ").unwrap();
+        assert_eq!(
+            s.view(&TABLET).get(FieldKey::Name, None).0,
+            Some("Wall tablet")
+        );
+        s.rename(TABLET, "").unwrap();
+        assert_eq!(s.view(&TABLET).get(FieldKey::Name, None).0, None);
     }
 
     #[test]

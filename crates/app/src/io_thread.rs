@@ -841,6 +841,7 @@ impl Io {
         let (rev, doc) = (new.rev(), new.doc().to_owned());
         tracing::info!(path = %path.display(), rev, "serving another house");
         self.house = Some(new);
+        self.sync_house_stem();
         self.fanout.house_replaced(rev, &doc, &self.core);
         self.rebind_history();
         if let Some(f) = self.settings.as_mut() {
@@ -1743,6 +1744,17 @@ impl Io {
                 with_secrets,
                 apply,
             } => return self.import_bundle(s, &bytes, with_secrets, apply),
+            AdminRequest::ListProfiles => {
+                let paired = self
+                    .registry
+                    .as_ref()
+                    .map(Registry::devices)
+                    .unwrap_or_default();
+                let rows = self.fanout.profile_entries(&paired);
+                self.fanout
+                    .send_to(s, ServerMsg::Profiles(rows), &self.core);
+                return;
+            }
             _ => {}
         }
         let (reply, revoked) = match self.registry.as_mut() {
@@ -1753,6 +1765,8 @@ impl Io {
         self.fanout.send_to(s, reply, &self.core);
         if let Some(device) = revoked {
             self.fanout.close_device(device);
+            self.fanout
+                .remove_profile(floorlight_protocol::DeviceKey::Paired(device), &self.core);
         }
     }
 
@@ -1773,6 +1787,18 @@ impl Io {
                 self.fanout.set_profiles(store, unix_ms);
             }
             Err(e) => tracing::error!(error = %e, "device profiles unavailable"),
+        }
+        self.sync_house_stem();
+    }
+
+    /// Per-house profile values belong to the served house's file stem.
+    fn sync_house_stem(&mut self) {
+        let stem = self
+            .house
+            .as_ref()
+            .and_then(|h| h.path().file_stem()?.to_str().map(str::to_owned));
+        if let Some(stem) = stem {
+            self.fanout.set_house_stem(&stem);
         }
     }
 

@@ -8,11 +8,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use floorlight_core::{ClientEnd, Core, SendError, Waker, in_proc_pair};
-use floorlight_hub::fanout::{Fanout, Lane, Outlet, Routed, SessionId};
+use floorlight_hub::fanout::{AdminRequest, Fanout, Lane, Outlet, Routed, SessionId};
 use floorlight_hub::profiles::ProfileStore;
 use floorlight_protocol::{
-    ClientMsg, DeviceId, DeviceKey, FieldKey, PROTOCOL_VERSION, Profile, ProfileView, Role,
-    ServerMsg, Source,
+    ClientMsg, DeviceActionKind, DeviceDoKind, DeviceId, DeviceInfo, DeviceKey, DeviceKind,
+    FieldKey, PROTOCOL_VERSION, Profile, ProfileView, Role, ServerMsg, Source,
 };
 
 #[derive(Clone)]
@@ -419,4 +419,175 @@ fn without_a_store_profile_requests_are_refused() {
     let (s, q) = paired(&mut f, &mut core, Role::Admin, 1);
     f.on_client(&mut core, s, ClientMsg::GetProfile { target: None });
     assert!(matches!(&q.drain()[..], [ServerMsg::Refused { .. }]));
+}
+
+fn action(target: DeviceKey, action: DeviceActionKind) -> ClientMsg {
+    ClientMsg::DeviceAction { target, action }
+}
+
+#[test]
+fn reload_reaches_only_target_sessions() {
+    let mut core = Core::new();
+    let mut f = fanout("reload");
+    let (adm, aq) = paired(&mut f, &mut core, Role::Admin, 1);
+    let (_, t1) = paired(&mut f, &mut core, Role::Viewer, 4);
+    let (_, t2) = paired(&mut f, &mut core, Role::Viewer, 4);
+    let (_, other) = paired(&mut f, &mut core, Role::Viewer, 5);
+    let target = DeviceKey::Paired(DeviceId(4));
+    for (kind, want) in [
+        (DeviceActionKind::Reload, DeviceDoKind::Reload),
+        (DeviceActionKind::Identify, DeviceDoKind::Identify),
+    ] {
+        assert_eq!(f.on_client(&mut core, adm, action(target, kind)), None);
+        for q in [&t1, &t2] {
+            assert_eq!(q.drain(), [ServerMsg::DeviceDo(want)]);
+        }
+        assert!(other.drain().is_empty());
+        assert!(aq.drain().is_empty());
+    }
+}
+
+#[test]
+fn list_orders_online_first() {
+    let mut core = Core::new();
+    let mut f = fanout("list");
+    let (adm, _) = paired(&mut f, &mut core, Role::Admin, 1);
+    // a browser seen earlier, now offline
+    let (b, _) = ingress(&mut f, &mut core, Role::Controller, "kim");
+    f.on_client(
+        &mut core,
+        b,
+        ClientMsg::Identify {
+            browser: [3; 16],
+            agent: "Firefox Linux".into(),
+        },
+    );
+    f.close(b);
+    assert_eq!(
+        f.on_client(&mut core, adm, ClientMsg::ListProfiles),
+        Some(Routed::Admin(adm, AdminRequest::ListProfiles)),
+        "the host adds the paired devices"
+    );
+    let paired_list = [
+        DeviceInfo {
+            id: DeviceId(1),
+            name: "Mac".into(),
+            role: Role::Admin,
+            paired_ms: 1,
+            last_seen_ms: 10,
+        },
+        DeviceInfo {
+            id: DeviceId(9),
+            name: "Old phone".into(),
+            role: Role::Viewer,
+            paired_ms: 1,
+            last_seen_ms: clock() + 5,
+        },
+    ];
+    let rows = f.profile_entries(&paired_list);
+    let keys: Vec<_> = rows.iter().map(|r| r.key).collect();
+    assert_eq!(
+        keys,
+        [
+            DeviceKey::Paired(DeviceId(1)),
+            DeviceKey::Paired(DeviceId(9)),
+            DeviceKey::Browser([3; 16]),
+        ],
+        "{rows:?}"
+    );
+    assert!(rows[0].online && !rows[1].online && !rows[2].online);
+    assert_eq!(rows[2].kind, DeviceKind::Browser);
+    assert_eq!(&*rows[2].name, "Firefox Linux");
+    assert_eq!(rows[2].first_user.as_deref(), Some("kim"));
+}
+
+#[test]
+fn remove_paired_revokes_token() {
+    let mut core = Core::new();
+    let mut f = fanout("remove");
+    let (adm, _) = paired(&mut f, &mut core, Role::Admin, 1);
+    let (dev, _) = paired(&mut f, &mut core, Role::Viewer, 6);
+    f.on_client(
+        &mut core,
+        dev,
+        set(None, own(&[(FieldKey::Language, "de")]), 0),
+    );
+    let target = DeviceKey::Paired(DeviceId(6));
+    assert_eq!(
+        f.on_client(&mut core, adm, action(target, DeviceActionKind::Remove)),
+        Some(Routed::Admin(adm, AdminRequest::RevokeDevice(DeviceId(6))))
+    );
+    assert!(f.profiles().unwrap().get(&target).is_none());
+}
+
+#[test]
+fn rename_reset_and_copy_push_to_the_device_and_answer_the_admin() {
+    let mut core = Core::new();
+    let mut f = fanout("actions");
+    f.set_house_stem("flat");
+    let (adm, aq) = paired(&mut f, &mut core, Role::Admin, 1);
+    let (src, _) = paired(&mut f, &mut core, Role::Viewer, 2);
+    let (_, dq) = paired(&mut f, &mut core, Role::Viewer, 3);
+    let mut p = own(&[(FieldKey::ThemeDark, "Neon")]);
+    p.houses.insert(
+        "flat".into(),
+        [(FieldKey::HiddenRooms, "attic".into())].into(),
+    );
+    f.on_client(
+        &mut core,
+        src,
+        ClientMsg::SetProfile {
+            target: None,
+            house: "flat".into(),
+            own: p,
+            base_rev: 0,
+        },
+    );
+    let target = DeviceKey::Paired(DeviceId(3));
+    f.on_client(
+        &mut core,
+        adm,
+        action(
+            target,
+            DeviceActionKind::CopyFrom(DeviceKey::Paired(DeviceId(2))),
+        ),
+    );
+    let got = dq.profiles();
+    assert_eq!(got[0].2.get(FieldKey::ThemeDark, None).0, Some("Neon"));
+    assert_eq!(
+        got[0].2.get(FieldKey::HiddenRooms, Some("flat")).0,
+        Some("attic")
+    );
+    let admin_got = aq.profiles();
+    assert_eq!((admin_got[0].0, admin_got[0].1), (Some(target), false));
+
+    f.on_client(
+        &mut core,
+        adm,
+        action(target, DeviceActionKind::Rename("Hall".into())),
+    );
+    assert_eq!(dq.profiles()[0].2.get(FieldKey::Name, None).0, Some("Hall"));
+    aq.drain();
+    f.on_client(&mut core, adm, action(target, DeviceActionKind::Reset));
+    let v = &dq.profiles()[0].2;
+    assert_eq!(v.get(FieldKey::ThemeDark, None).0, None);
+    assert_eq!(v.get(FieldKey::HiddenRooms, Some("flat")).0, None);
+    assert_eq!(v.get(FieldKey::Name, None).0, Some("Hall"));
+}
+
+#[test]
+fn non_admin_cannot_act_on_devices() {
+    let mut core = Core::new();
+    let mut f = fanout("noact");
+    let (s, q) = paired(&mut f, &mut core, Role::Controller, 1);
+    let (_, t) = paired(&mut f, &mut core, Role::Viewer, 2);
+    for msg in [
+        ClientMsg::ListProfiles,
+        action(DeviceKey::Paired(DeviceId(2)), DeviceActionKind::Identify),
+        action(DeviceKey::Paired(DeviceId(2)), DeviceActionKind::Remove),
+    ] {
+        assert_eq!(f.on_client(&mut core, s, msg), None);
+        assert!(matches!(&q.drain()[..], [ServerMsg::Refused { .. }]));
+    }
+    assert!(t.drain().is_empty());
 }

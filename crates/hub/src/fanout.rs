@@ -16,8 +16,8 @@ use std::ops::ControlFlow;
 
 use floorlight_core::{Core, SendError, ServerEnd, Upstream};
 use floorlight_protocol::{
-    ClientMsg, CommandId, CommandOutcome, DeviceId, DeviceKey, HubSettings, ProfileView, Role,
-    Secret, ServerMsg, Values,
+    ClientMsg, CommandId, CommandOutcome, DeviceActionKind, DeviceDoKind, DeviceId, DeviceInfo,
+    DeviceKey, DeviceKind, HubSettings, ProfileEntry, ProfileView, Role, Secret, ServerMsg, Values,
 };
 
 use crate::profiles::{ProfileStore, SetError, Writer};
@@ -90,6 +90,9 @@ pub enum Routed {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AdminRequest {
     ListDevices,
+    /// Every device with a profile (phase 10): the host adds the paired devices from its
+    /// registry and answers with [`Fanout::profile_entries`].
+    ListProfiles,
     RevokeDevice(DeviceId),
     IssueCode(Role),
     GetHubSettings,
@@ -222,6 +225,8 @@ pub struct Fanout {
     profiles: Option<ProfileStore>,
     /// Unix milliseconds, for the profiles' last-seen times.
     clock: fn() -> u64,
+    /// The served house's file stem: per-house profile values belong to it.
+    house_stem: Box<str>,
 }
 
 impl Default for Fanout {
@@ -368,7 +373,89 @@ impl Fanout {
             gone: Vec::new(),
             profiles: None,
             clock: || 0,
+            house_stem: "home".into(),
         }
+    }
+
+    /// The served house's file stem (per-house profile values, ADR 0054).
+    pub fn set_house_stem(&mut self, stem: &str) {
+        self.house_stem = stem.into();
+    }
+
+    /// Forgets a device's profile (its pairing was revoked). Its open sessions get the
+    /// empty profile.
+    pub fn remove_profile(&mut self, key: DeviceKey, core: &Core) {
+        let Some(store) = self.profiles.as_mut() else {
+            return;
+        };
+        match store.remove(&key) {
+            Ok(true) => self.push_profiles(Some(key), core),
+            Ok(false) => {}
+            Err(e) => tracing::error!(error = %e, "cannot remove the device profile"),
+        }
+    }
+
+    /// The rows of Settings → Devices: the `paired` devices from the registry, the hub
+    /// display and every HA panel browser; online first, then the most recently seen.
+    pub fn profile_entries(&self, paired: &[DeviceInfo]) -> Vec<ProfileEntry> {
+        let online = |key: DeviceKey| self.sessions.iter().find(|x| x.key == Some(key));
+        let store = self.profiles.as_ref();
+        let stored_name = |key: &DeviceKey| {
+            store
+                .and_then(|st| st.get(key))
+                .and_then(|d| d.own.values.get(&floorlight_protocol::FieldKey::Name))
+                .cloned()
+        };
+        let mut rows: Vec<ProfileEntry> = paired
+            .iter()
+            .map(|d| {
+                let key = DeviceKey::Paired(d.id);
+                let seen = store
+                    .and_then(|st| st.get(&key))
+                    .map_or(0, |x| x.last_seen_ms);
+                ProfileEntry {
+                    key,
+                    name: stored_name(&key).unwrap_or_else(|| d.name.clone()),
+                    kind: DeviceKind::App,
+                    role: d.role,
+                    online: online(key).is_some(),
+                    last_seen_ms: d.last_seen_ms.max(seen),
+                    first_user: None,
+                }
+            })
+            .collect();
+        if let Some(st) = store {
+            for (key, d) in st.entries() {
+                let kind = match key {
+                    DeviceKey::Paired(_) => continue,
+                    DeviceKey::Local => DeviceKind::HubDisplay,
+                    DeviceKey::Browser(_) => DeviceKind::Browser,
+                };
+                let session = online(*key);
+                let role = match (key, session) {
+                    (DeviceKey::Local, _) => Role::Admin,
+                    (_, Some(x)) => x.role,
+                    (_, None) => Role::Controller,
+                };
+                rows.push(ProfileEntry {
+                    key: *key,
+                    name: stored_name(key)
+                        .or_else(|| d.agent.clone())
+                        .unwrap_or_default(),
+                    kind,
+                    role,
+                    online: session.is_some(),
+                    last_seen_ms: d.last_seen_ms,
+                    first_user: d.first_user.clone(),
+                });
+            }
+        }
+        rows.sort_by(|a, b| {
+            b.online
+                .cmp(&a.online)
+                .then(b.last_seen_ms.cmp(&a.last_seen_ms))
+        });
+        rows
     }
 
     /// Serves device profiles from `store` (phase 10). `clock` gives Unix milliseconds.
@@ -774,10 +861,9 @@ impl Fanout {
             | ClientMsg::SetProfile { .. }
             | ClientMsg::SetDefaults(_)
             | ClientMsg::SetLocks { .. } => {}
-            // admin device actions (P10.2.3) and announcements (P10.6.5) come later
-            ClientMsg::ListProfiles | ClientMsg::DeviceAction { .. } | ClientMsg::TestAnnounce => {
-                return refuse(self, &msg);
-            }
+            ClientMsg::ListProfiles | ClientMsg::DeviceAction { .. } => {}
+            // announcements come with P10.6.5
+            ClientMsg::TestAnnounce => return refuse(self, &msg),
             _ => return ControlFlow::Continue(msg),
         }
         if self.profiles.is_none() {
@@ -888,8 +974,74 @@ impl Fanout {
                 }
                 ControlFlow::Break(None)
             }
+            ClientMsg::ListProfiles => {
+                ControlFlow::Break(Some(Routed::Admin(sid, AdminRequest::ListProfiles)))
+            }
+            ClientMsg::DeviceAction { target, action } => {
+                ControlFlow::Break(self.device_action(core, sid, target, action))
+            }
             other => ControlFlow::Continue(other),
         }
+    }
+
+    /// An admin's action on one device (Settings → Devices, design §4.5).
+    fn device_action(
+        &mut self,
+        core: &Core,
+        admin: SessionId,
+        target: DeviceKey,
+        action: DeviceActionKind,
+    ) -> Option<Routed> {
+        let house = self.house_stem.clone();
+        let store = self.profiles.as_mut()?;
+        let written = match action {
+            DeviceActionKind::Reload | DeviceActionKind::Identify => {
+                let kind = if action == DeviceActionKind::Reload {
+                    DeviceDoKind::Reload
+                } else {
+                    DeviceDoKind::Identify
+                };
+                for x in &mut self.sessions {
+                    if x.greeted
+                        && x.key == Some(target)
+                        && x.push(ServerMsg::DeviceDo(kind), core).is_err()
+                    {
+                        self.gone.push(x.id);
+                    }
+                }
+                self.close_gone();
+                return None;
+            }
+            DeviceActionKind::Reset => store.reset(target, &house),
+            DeviceActionKind::CopyFrom(src) => store.copy_from(&src, target, &house),
+            DeviceActionKind::Rename(name) => store.rename(target, &name),
+            DeviceActionKind::Remove => {
+                if let Err(e) = store.remove(&target) {
+                    tracing::error!(error = %e, "cannot remove the device profile");
+                    return None;
+                }
+                self.push_profiles(Some(target), core);
+                // a paired device also loses its token; the host closes its sessions
+                return match target {
+                    DeviceKey::Paired(id) => {
+                        Some(Routed::Admin(admin, AdminRequest::RevokeDevice(id)))
+                    }
+                    DeviceKey::Local | DeviceKey::Browser(_) => {
+                        Some(Routed::Admin(admin, AdminRequest::ListProfiles))
+                    }
+                };
+            }
+        };
+        match written {
+            Ok(_) => {
+                self.push_profiles(Some(target), core);
+                if self.device_key(admin) != Some(target) {
+                    self.reply_profile(admin, Some(target), core);
+                }
+            }
+            Err(e) => tracing::error!(error = %e, "cannot save the device profile"),
+        }
+        None
     }
 
     /// Sends session `s` (if still open) the profile of `key` (`None`: the defaults only).

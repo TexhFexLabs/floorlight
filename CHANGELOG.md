@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Hub: every session gets its device profile after the greeting and after every change;
   devices edit their own unlocked fields, admins every device, the defaults and the locks;
   stale edits are answered with the current profile and a conflict notice.
+- Hub: admins list every device (paired apps, the hub display, HA panel browsers) and
+  reload, identify, reset, rename, remove or copy settings from another device.
 - Browser demo (ADR 0053): after a few seconds without input the house turns slowly; any
   touch, click or key stops it. `?tour` plays a 26 s tour (a full turn, a flight into a room,
   lamps off and on, the heatmap) for recordings, and `?lang=en|de` picks the language.
