@@ -4,7 +4,7 @@
 # `edge_glow` lights the edges at quality High and Ultra (ADR 0056).
 name = "Neon"
 dark = true
-edge_glow = 0.8
+edge_glow = 0.5
 
 [colors]
 background = "#07050f"

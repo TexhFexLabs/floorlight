@@ -603,7 +603,7 @@ mod tests {
         );
         assert_eq!(
             all.iter().find(|t| &*t.name == "Neon").unwrap().edge_glow,
-            0.8
+            0.5
         );
     }
 
