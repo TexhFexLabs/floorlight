@@ -88,6 +88,28 @@ async fn user_role(
         .ok_or((StatusCode::SERVICE_UNAVAILABLE, "the hub is stopping"))
 }
 
+/// The HA user's name for the Devices tab: the display name the Supervisor forwards,
+/// else the user name, else the user id (ADR 0054).
+fn ingress_user_name(headers: &HeaderMap) -> String {
+    [
+        "x-remote-user-display-name",
+        "x-remote-user-name",
+        "x-remote-user-id",
+    ]
+    .iter()
+    .find_map(|h| {
+        headers
+            .get(*h)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    })
+    .unwrap_or("")
+    .chars()
+    .take(64)
+    .collect()
+}
+
 async fn ws(
     State(st): State<IngressState>,
     axum::Extension(conn): axum::Extension<ConnInfo>,
@@ -102,12 +124,14 @@ async fn ws(
     };
     // the proxy is inside HA; the browser's leg is HA's own (HTTPS through Nabu Casa or
     // the user's setup), so this session counts as neither secure nor local
+    let user = ingress_user_name(req.headers());
     accept_upgrade(
         req,
         &key,
         role,
         INGRESS_DEVICE,
         Transport::default(),
+        Some(user),
         st.hub,
     )
 }

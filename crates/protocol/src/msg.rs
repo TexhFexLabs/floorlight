@@ -438,6 +438,9 @@ pub enum ServerMsg {
     /// and after every write to it, and the one an admin asked for with `GetProfile`.
     Profile {
         key: Option<DeviceKey>,
+        /// `true` for the receiving session's own device (`key` is `None` for an HA panel
+        /// session that has not identified).
+        mine: bool,
         view: ProfileView,
     },
     /// The answer to `ClientMsg::ListProfiles` (admin): every known device.
@@ -1113,6 +1116,7 @@ mod tests {
         let server = [
             ServerMsg::Profile {
                 key: Some(browser),
+                mine: true,
                 view,
             },
             ServerMsg::Profiles(vec![ProfileEntry {

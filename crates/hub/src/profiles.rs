@@ -39,9 +39,19 @@ pub enum SetError {
     /// The device tried to change a field an admin locked.
     #[error("{} is locked", .0.as_str())]
     Locked(FieldKey),
+    /// A value, a house name or the number of houses is over the limits.
+    #[error("the profile is too large")]
+    TooLarge,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
+
+/// The longest value a profile field may hold (a list of hidden rooms fits easily).
+pub const MAX_VALUE_BYTES: usize = 4096;
+/// The most houses one device keeps per-house values for.
+pub const MAX_HOUSES: usize = 64;
+/// The longest stored user agent.
+pub const MAX_AGENT_CHARS: usize = 200;
 
 /// Who writes a device's own layer: the device itself is bound by the locks, an admin
 /// is not (design §4.3).
@@ -159,7 +169,15 @@ impl ProfileStore {
         writer: Writer,
         now_ms: u64,
     ) -> Result<u64, SetError> {
+        let too_long = |v: &Values| v.values().any(|x| x.len() > MAX_VALUE_BYTES);
+        if house.len() > 128 || too_long(&own.values) || own.houses.get(house).is_some_and(too_long)
+        {
+            return Err(SetError::TooLarge);
+        }
         let current = self.devices.get(&key).cloned().unwrap_or_default();
+        if !current.own.houses.contains_key(house) && current.own.houses.len() >= MAX_HOUSES {
+            return Err(SetError::TooLarge);
+        }
         if base_rev != current.rev {
             return Err(SetError::Conflict { base: base_rev });
         }
@@ -223,8 +241,8 @@ impl ProfileStore {
         let d = self.devices.entry(key).or_default();
         d.last_seen_ms = d.last_seen_ms.max(now_ms);
         if created {
-            d.first_user = first_user.map(Into::into);
-            d.agent = agent.map(Into::into);
+            d.first_user = first_user.map(|u| u.chars().take(64).collect::<String>().into());
+            d.agent = agent.map(|a| a.chars().take(MAX_AGENT_CHARS).collect::<String>().into());
         }
         let written = self.seen_written.get(&key).copied().unwrap_or(0);
         if created || now_ms.saturating_sub(written) >= LAST_SEEN_WRITE_MS {
@@ -683,6 +701,24 @@ mod tests {
         assert!(s.remove(&TABLET).unwrap());
         assert!(!s.remove(&TABLET).unwrap());
         assert!(ProfileStore::open(path).unwrap().get(&TABLET).is_none());
+    }
+
+    #[test]
+    fn oversized_values_are_refused() {
+        let mut s = ProfileStore::open(temp_file("big")).unwrap();
+        let big = "x".repeat(MAX_VALUE_BYTES + 1);
+        let err = s
+            .set_own(
+                TABLET,
+                "home",
+                own(&[(FieldKey::Name, &big)]),
+                0,
+                Writer::Device,
+                1,
+            )
+            .unwrap_err();
+        assert!(matches!(err, SetError::TooLarge));
+        assert!(s.get(&TABLET).is_none());
     }
 
     #[test]

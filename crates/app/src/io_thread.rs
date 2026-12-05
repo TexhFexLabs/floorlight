@@ -263,6 +263,7 @@ impl IoThread {
                     .map(|s| s.hub.dashboards.clone())
                     .unwrap_or_default();
                 io.settings = settings;
+                io.open_profiles();
                 io.fanout.set_dashboards(dash, &io.core);
                 io.load_themes();
                 io.rebind_history();
@@ -953,6 +954,7 @@ impl Io {
                             notes.extend(n);
                             self.load_themes();
                             if self.reload_after_bundle() {
+                                self.sync_profile_defaults();
                                 notes.push(Notice::new("bundle-note-reloaded"));
                             }
                             notes.push(Notice::new("bundle-note-restart"));
@@ -1436,6 +1438,7 @@ impl Io {
                 role,
                 device,
                 transport,
+                ingress_user,
                 outlet,
                 reply,
             } => {
@@ -1451,6 +1454,8 @@ impl Io {
                     // an HA user through the panel: no paired device behind it; the
                     // marker lets a role change close these sessions (review I4)
                     self.fanout.bind_device(s, device);
+                    self.fanout
+                        .set_ingress(s, ingress_user.as_deref().unwrap_or_default());
                 } else if let Some(info) =
                     self.registry.as_ref().and_then(|r| r.device_info(device))
                 {
@@ -1616,6 +1621,7 @@ impl Io {
         if changed {
             // theme mode or picks may have changed: user theme files are read again too
             self.load_themes();
+            self.sync_profile_defaults();
         }
         self.fanout
             .send_to(s, ServerMsg::HubSettings(reply), &self.core);
@@ -1750,11 +1756,54 @@ impl Io {
         }
     }
 
+    /// Serves the device profiles from `hub/device-profiles.toml` next to `hub.toml`
+    /// (ADR 0054), with the admin defaults from `hub.toml`. Without settings files
+    /// (tests) or with an unreadable store the profile requests are refused.
+    fn open_profiles(&mut self) {
+        let Some(files) = self.settings.as_ref() else {
+            return;
+        };
+        let Some(dir) = files.hub_toml.parent() else {
+            return;
+        };
+        let path = dir.join("hub").join("device-profiles.toml");
+        match floorlight_hub::profiles::ProfileStore::open(path) {
+            Ok(mut store) => {
+                store.load_defaults(files.hub.device_default_values());
+                self.fanout.set_profiles(store, unix_ms);
+            }
+            Err(e) => tracing::error!(error = %e, "device profiles unavailable"),
+        }
+    }
+
+    /// `hub.toml`'s `[device_defaults]` changed on this host (hub settings, a bundle):
+    /// every session gets its new profile.
+    fn sync_profile_defaults(&mut self) {
+        if let Some(files) = self.settings.as_ref() {
+            let values = files.hub.device_default_values();
+            self.fanout.set_profile_defaults(values, &self.core);
+        }
+    }
+
+    /// An admin changed the defaults for every device: they go to `hub.toml`, and the
+    /// themes follow (the theme defaults are among them).
+    fn save_profile_defaults(&mut self, values: &floorlight_protocol::Values) {
+        let Some(files) = self.settings.as_mut() else {
+            return;
+        };
+        files.hub.set_device_default_values(values);
+        if let Err(e) = files.hub.save(&files.hub_toml) {
+            tracing::error!(error = %e, "cannot save the device defaults to hub.toml");
+        }
+        self.load_themes();
+    }
+
     /// Hands a client request to the HA client or the hub host.
     fn forward(&mut self, routed: Option<Routed>) {
         let now_ms = self.now_ms();
         let up = match routed {
             Some(Routed::Admin(s, req)) => return self.admin(s, req),
+            Some(Routed::Defaults(values)) => return self.save_profile_defaults(&values),
             Some(Routed::SaveHouse { session, base, doc }) => {
                 return self.save_house(session, base, &doc);
             }

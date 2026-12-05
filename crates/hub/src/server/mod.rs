@@ -91,6 +91,8 @@ pub enum HubEvent {
         role: Role,
         device: DeviceId,
         transport: Transport,
+        /// The HA user's display name on an HA panel (ingress) session (ADR 0054).
+        ingress_user: Option<String>,
         outlet: RemoteOutlet,
         reply: oneshot::Sender<SessionId>,
     },
@@ -445,7 +447,7 @@ async fn ws_upgrade(
     let Some((device, role)) = st.hub.authenticate(token).await else {
         return (StatusCode::UNAUTHORIZED, "unknown or revoked device").into_response();
     };
-    accept_upgrade(req, &key, role, device, transport, st.hub)
+    accept_upgrade(req, &key, role, device, transport, None, st.hub)
 }
 
 /// The client's `Sec-WebSocket-Key` when the request is a version-13 WebSocket upgrade.
@@ -470,6 +472,7 @@ fn accept_upgrade(
     role: Role,
     device: DeviceId,
     transport: Transport,
+    ingress_user: Option<String>,
     hub: HubHandle,
 ) -> Response {
     let accept = derive_accept_key(key.as_bytes());
@@ -486,7 +489,7 @@ fn accept_upgrade(
                     Some(config),
                 )
                 .await;
-                run_session(ws, role, device, transport, hub).await;
+                run_session(ws, role, device, transport, ingress_user, hub).await;
             }
             Err(e) => tracing::debug!(error = %e, "WebSocket upgrade failed"),
         }
@@ -531,6 +534,7 @@ async fn run_session<S>(
     role: Role,
     device: DeviceId,
     transport: Transport,
+    ingress_user: Option<String>,
     hub: HubHandle,
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -541,6 +545,7 @@ async fn run_session<S>(
         role,
         device,
         transport,
+        ingress_user,
         outlet: RemoteOutlet(out_tx),
         reply,
     };

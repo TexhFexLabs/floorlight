@@ -16,7 +16,7 @@
   - `GetProfile { target }`, `SetProfile { target, house, own, base_rev }`: `target: None` = the session's own device; `Some` = another device.
   - `SetDefaults(Profile)`, `SetLocks { target, locks }`, `ListProfiles`, `DeviceAction { target, action }` with `DeviceActionKind::{Reload, Identify, Reset, CopyFrom, Remove, Rename}`.
   - `TestAnnounce`: a test announcement on the device's own speaker.
-- [C] **Hub → client:** `Profile { key: Option<DeviceKey>, view }` (the key is `None` for an HA panel session that has not identified: it gets the defaults only), `Profiles(Vec<ProfileEntry>)`, `DeviceDo(Reload | Identify)`, `ProfileConflict` (sent right after the hub's current `Profile` when a write was based on an old revision).
+- [C] **Hub → client:** `Profile { key: Option<DeviceKey>, mine, view }` (`mine` marks the receiving session's own device; the key is `None` for an HA panel session that has not identified: it gets the defaults only), `Profiles(Vec<ProfileEntry>)`, `DeviceDo(Reload | Identify)`, `ProfileConflict` (sent right after the hub's current `Profile` when a write was based on an old revision).
 - [O] **Rights** (`roles::allowed`): `Identify`, `GetProfile { None }`, `SetProfile { None }` and `TestAnnounce` are allowed for every role (everyone edits their own device); every other new message is admin-only. Locks are enforced by the hub on the device's own writes (ADR 0054), not by the role table.
 - [C] **Themes** (announced here, done in P10.4.1 / ADR 0056): `ServerMsg::Theme` will carry every available palette, so each device picks its own theme from its profile.
 
