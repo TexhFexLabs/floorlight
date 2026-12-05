@@ -678,6 +678,11 @@ impl ApplicationHandler<UserEvent> for Native {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // the save-or-discard question allowed closing the window (P10.5.1)
+        if self.shell.take_quit() {
+            event_loop.exit();
+            return;
+        }
         let shell = self
             .shell
             .next_wake_ms()

@@ -276,6 +276,10 @@ pub trait Host {
     /// Restarts with the stored startup settings (native; only if `restart_supported`).
     fn restart(&mut self) {}
 
+    /// A settings form has unsaved edits (`true`) or not any more (P10.5.1); called on
+    /// change only. The web client asks before the page unloads while it is `true`.
+    fn set_unsaved(&mut self, _dirty: bool) {}
+
     fn host_ui(&mut self, ctx: &egui::Context, i18n: &I18n) {
         let _ = (ctx, i18n);
     }

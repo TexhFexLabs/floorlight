@@ -52,6 +52,8 @@ pub struct FakeHost {
     pub saved_files: Vec<(String, Vec<u8>)>,
     /// How often the house import picker was asked for (P8.6.5).
     pub imports: u32,
+    /// The last unsaved-changes state the shell reported (P10.5.1).
+    pub unsaved: bool,
 }
 
 impl Host for FakeHost {
@@ -112,6 +114,9 @@ impl Host for FakeHost {
     fn save_file(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), String> {
         self.saved_files.push((name.to_owned(), bytes));
         Ok(())
+    }
+    fn set_unsaved(&mut self, dirty: bool) {
+        self.unsaved = dirty;
     }
 }
 

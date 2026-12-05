@@ -31,6 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Themes may set their own glass tint (`glass = "#rrggbbaa"`); Sand uses it.
 - Themes may set `edge_glow` (0–1); Neon draws a soft glow on its edge lines at quality High
   and Ultra (one extra draw call, nothing at Low or Medium).
+- Settings: one save bar floats over the whole form at the bottom of the screen on every
+  settings form (this device, Home Assistant, hub); the old inline save buttons are gone.
+  Leaving a form with unsaved changes (another page, another settings tab, closing the
+  window) asks "Save changes?" with Save, Discard and Cancel; Cmd/Ctrl+S saves the form, and
+  the browser asks before it leaves or reloads the page while a form is unsaved.
 - Web: a browser in the Home Assistant panel keeps a random device id in its storage and
   names itself to the hub with it, so each panel browser has its own settings; a private
   window without storage uses the defaults.

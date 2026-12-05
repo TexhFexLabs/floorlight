@@ -5,7 +5,7 @@
 use floorlight_protocol::{ConnectionState, DeviceInfo, HubSettings};
 
 use super::devices::{DevicesAction, DevicesPanel, ShownCode};
-use super::hub_settings::{HubSettingsAction, HubSettingsPanel};
+use super::hub_settings::{HubPart, HubSettingsAction, HubSettingsPanel};
 use crate::I18n;
 use crate::app::settings::{
     DeviceSettings, OskMode, ProcessInfo, ProcessRole, SettingsError, format_night, parse_night,
@@ -45,7 +45,7 @@ impl Tab {
         self.key()
     }
 
-    fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             Self::Device => "settings-tab-device",
             Self::HomeAssistant => "settings-tab-ha",
@@ -184,6 +184,21 @@ pub struct SettingsPanel {
     pub phone_detail: bool,
     /// The next `open_with` shows the phone list (the tab bar's Settings).
     pub phone_list: bool,
+    /// Another tab was picked while this tab's form is dirty: the shell asks first (P10.5.1).
+    pub leave_request: Option<Tab>,
+    /// The leave question is open: the save bar hides behind it (P10.5.1).
+    pub prompt_open: bool,
+}
+
+/// What saving a settings form gave (the save bar, the leave question, Cmd/Ctrl+S; P10.5.1).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SaveOutcome {
+    /// The form was clean.
+    Nothing,
+    /// Carry this out to save it (boxed: the device settings are large).
+    Saved(Box<SettingsAction>),
+    /// The form is invalid; it shows why and keeps its edits.
+    Invalid,
 }
 
 impl SettingsPanel {
@@ -236,6 +251,54 @@ impl SettingsPanel {
     /// The device form or the hub form has unsaved edits (the leave prompt; review M3).
     pub fn is_dirty(&self) -> bool {
         self.device_dirty() || self.hub.is_dirty()
+    }
+
+    /// The form on `tab` has unsaved edits (P10.5.1). Tabs without a form are never dirty.
+    pub fn tab_dirty(&self, tab: Tab) -> bool {
+        match tab {
+            Tab::Device => self.device_dirty(),
+            Tab::HomeAssistant => self.hub.part_dirty(HubPart::Access),
+            Tab::Hub => self.hub.part_dirty(HubPart::Hub),
+            Tab::Devices | Tab::Bundle | Tab::Backups => false,
+        }
+    }
+
+    /// The tab whose form is dirty: the current one first, then the others in the side
+    /// navigation's order. The leave question names it.
+    pub fn dirty_tab(&self) -> Option<Tab> {
+        std::iter::once(self.tab)
+            .chain(Tab::ALL)
+            .find(|&t| self.tab_dirty(t))
+    }
+
+    /// Saves the form on `tab` (P10.5.1).
+    pub fn save_tab(&mut self, tab: Tab) -> SaveOutcome {
+        if !self.tab_dirty(tab) {
+            return SaveOutcome::Nothing;
+        }
+        let hub = |r: Result<Option<HubSettingsAction>, _>| match r {
+            Ok(Some(a)) => SaveOutcome::Saved(Box::new(SettingsAction::Hub(a))),
+            Ok(None) => SaveOutcome::Nothing,
+            Err(super::hub_settings::InvalidDraft) => SaveOutcome::Invalid,
+        };
+        match tab {
+            Tab::Device => self
+                .save_candidate()
+                .map_or(SaveOutcome::Invalid, |a| SaveOutcome::Saved(Box::new(a))),
+            Tab::HomeAssistant => hub(self.hub.save_action(HubPart::Access)),
+            Tab::Hub => hub(self.hub.save_action(HubPart::Hub)),
+            Tab::Devices | Tab::Bundle | Tab::Backups => SaveOutcome::Nothing,
+        }
+    }
+
+    /// Drops the edits of the form on `tab` (P10.5.1).
+    pub fn discard_tab(&mut self, tab: Tab) {
+        match tab {
+            Tab::Device => self.discard_device(),
+            Tab::HomeAssistant => self.hub.discard_part(HubPart::Access),
+            Tab::Hub => self.hub.discard_part(HubPart::Hub),
+            Tab::Devices | Tab::Bundle | Tab::Backups => {}
+        }
     }
 
     /// The device form differs from what is stored (the unsaved-changes bar).
@@ -358,6 +421,7 @@ impl SettingsPanel {
             == crate::ds::layout::Breakpoint::Phone;
         let (mx, my) = if phone { (16, 12) } else { (28, 22) };
         let mut back = false;
+        let mut form: Option<egui::Rect> = None;
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(t.bg).inner_margin(egui::Margin {
                 left: mx,
@@ -373,7 +437,9 @@ impl SettingsPanel {
                         let content =
                             |ui: &mut egui::Ui,
                              this: &mut Self,
-                             action: &mut Option<SettingsAction>| {
+                             action: &mut Option<SettingsAction>,
+                             form: &mut Option<egui::Rect>| {
+                                *form = Some(ui.max_rect());
                                 egui::ScrollArea::vertical()
                                     .auto_shrink([false, false])
                                     .show(ui, |ui| {
@@ -398,8 +464,11 @@ impl SettingsPanel {
                                         if let Some(a) = this.tab_body(ui, i18n, &v) {
                                             *action = Some(a);
                                         }
-                                        // room for the unsaved-changes bar
-                                        ui.add_space(72.0);
+                                        // room for the floating save bar
+                                        ui.add_space(
+                                            crate::ds::surfaces::DirtyBar::HEIGHT
+                                                + 2.0 * crate::ds::surfaces::DirtyBar::MARGIN,
+                                        );
                                     });
                             };
                         if phone && !self.phone_detail {
@@ -420,7 +489,7 @@ impl SettingsPanel {
                                 back = true;
                             }
                             ui.add_space(t.space[1]);
-                            content(ui, self, &mut action);
+                            content(ui, self, &mut action, &mut form);
                         } else if wide {
                             ui.horizontal_top(|ui| {
                                 ui.allocate_ui_with_layout(
@@ -434,7 +503,7 @@ impl SettingsPanel {
                                     },
                                 );
                                 ui.add_space(40.0);
-                                ui.vertical(|ui| content(ui, self, &mut action));
+                                ui.vertical(|ui| content(ui, self, &mut action, &mut form));
                             });
                         } else {
                             let opts: Vec<(Tab, &str)> =
@@ -453,7 +522,7 @@ impl SettingsPanel {
                                 }
                             });
                             ui.add_space(t.space[3]);
-                            content(ui, self, &mut action);
+                            content(ui, self, &mut action, &mut form);
                         }
                     },
                 );
@@ -462,48 +531,44 @@ impl SettingsPanel {
             self.phone_detail = false;
         }
         if let Some(tab) = pick {
-            if phone {
-                self.phone_detail = true;
-            }
-            if tab != self.tab {
+            if tab == self.tab {
+                self.phone_detail |= phone;
+            } else if self.tab_dirty(self.tab) {
+                // leaving a dirty form asks first (P10.5.1)
+                self.leave_request = Some(tab);
+            } else {
+                self.phone_detail |= phone;
                 self.tab = tab;
                 if tab == Tab::Backups {
                     action = Some(SettingsAction::RefreshBackups);
                 }
             }
         }
-        // the unsaved-changes bar, floating at the bottom of the page
-        if self.tab == Tab::Device {
-            let dirty = self.device_dirty();
-            let screen = root.ctx().content_rect();
-            let w = 560.0_f32.min(screen.width() - 32.0);
-            let mut bar = crate::ds::surfaces::DirtyAction::None;
-            if dirty {
-                egui::Area::new(egui::Id::unique("settings-dirty-bar"))
-                    .order(egui::Order::Foreground)
-                    .fixed_pos(egui::pos2(
-                        screen.center().x - w / 2.0 + 32.0,
-                        screen.max.y - 72.0,
-                    ))
-                    .fade_in(false)
-                    .show(root.ctx(), |ui| {
-                        ui.set_width(w);
-                        bar = crate::ds::surfaces::DirtyBar::new(
-                            true,
-                            &i18n.t("settings-dirty"),
-                            &i18n.t("settings-discard"),
-                            &i18n.t("settings-save"),
-                        )
-                        .show(ui);
-                    });
-            }
+        // the save bar floats over the form column at the bottom of the screen (P10.5.1)
+        let shown = !phone || self.phone_detail;
+        if let Some(form) = form
+            && shown
+            && !self.prompt_open
+        {
+            let content = if phone {
+                root.ctx().content_rect()
+            } else {
+                form
+            };
+            let bar = crate::ds::surfaces::DirtyBar::new(
+                self.tab_dirty(self.tab),
+                &i18n.t("settings-dirty"),
+                &i18n.t("settings-discard"),
+                &i18n.t("settings-save"),
+            )
+            .show_floating(root.ctx(), "settings-dirty-bar", content);
             match bar {
                 crate::ds::surfaces::DirtyAction::Save => {
-                    if let Some(a) = self.save_candidate() {
-                        action = Some(a);
+                    if let SaveOutcome::Saved(a) = self.save_tab(self.tab) {
+                        action = Some(*a);
                     }
                 }
-                crate::ds::surfaces::DirtyAction::Discard => self.discard_device(),
+                crate::ds::surfaces::DirtyAction::Discard => self.discard_tab(self.tab),
                 crate::ds::surfaces::DirtyAction::None => {}
             }
         }
@@ -562,9 +627,14 @@ impl SettingsPanel {
                 let b = egui::Button::selectable(self.tab == *t, i18n.t(t.key()))
                     .min_size(egui::vec2(44.0, 36.0));
                 if ui.add(b).clicked() && self.tab != *t {
-                    self.tab = *t;
-                    if *t == Tab::Backups {
-                        action = Some(SettingsAction::RefreshBackups);
+                    if self.tab_dirty(self.tab) {
+                        // leaving a dirty form asks first (P10.5.1)
+                        self.leave_request = Some(*t);
+                    } else {
+                        self.tab = *t;
+                        if *t == Tab::Backups {
+                            action = Some(SettingsAction::RefreshBackups);
+                        }
                     }
                 }
             }
@@ -577,6 +647,24 @@ impl SettingsPanel {
                 action = Some(a);
             }
             ui.separator();
+        } else {
+            // the hub forms' save bar (P10.5.1: no inline save buttons any more)
+            let bar = crate::ds::surfaces::DirtyBar::new(
+                self.tab_dirty(self.tab),
+                &i18n.t("settings-dirty"),
+                &i18n.t("settings-discard"),
+                &i18n.t("settings-save"),
+            )
+            .show(ui);
+            match bar {
+                crate::ds::surfaces::DirtyAction::Save => {
+                    if let SaveOutcome::Saved(a) = self.save_tab(self.tab) {
+                        action = Some(*a);
+                    }
+                }
+                crate::ds::surfaces::DirtyAction::Discard => self.discard_tab(self.tab),
+                crate::ds::surfaces::DirtyAction::None => {}
+            }
         }
         let mut scroll = egui::ScrollArea::vertical();
         if let Some(h) = window_h {
@@ -612,18 +700,9 @@ impl SettingsPanel {
                 if !addon && let Some(a) = self.login_form(ui, i18n, v) {
                     action = Some(a);
                 }
-                if !addon
-                    && v.hub_settings.is_some()
-                    && let Some(a) = self.hub.body_part(
-                        ui,
-                        i18n,
-                        v.themes,
-                        v.palettes,
-                        v.quick,
-                        super::hub_settings::HubPart::Access,
-                    )
-                {
-                    action = Some(SettingsAction::Hub(a));
+                if !addon && v.hub_settings.is_some() {
+                    self.hub
+                        .body_part(ui, i18n, v.themes, v.palettes, v.quick, HubPart::Access);
                 }
             }
             Tab::Hub => {
@@ -640,15 +719,9 @@ impl SettingsPanel {
                 }
                 if v.hub_settings.is_none() {
                     ui.label(i18n.t("devices-loading"));
-                } else if let Some(a) = self.hub.body_part(
-                    ui,
-                    i18n,
-                    v.themes,
-                    v.palettes,
-                    v.quick,
-                    super::hub_settings::HubPart::Hub,
-                ) {
-                    action = Some(SettingsAction::Hub(a));
+                } else {
+                    self.hub
+                        .body_part(ui, i18n, v.themes, v.palettes, v.quick, HubPart::Hub);
                 }
                 let t = crate::ds::tokens(ui.ctx());
                 ui.add_space(t.space[3]);

@@ -266,6 +266,7 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
             local_clipboard: Rc::new(RefCell::new(String::new())),
             last_dom_paste_ms: Rc::new(Cell::new(-1.0)),
             proxy: proxy.clone(),
+            before_unload: None,
             #[cfg(feature = "demo-site")]
             memory_settings: floorlight_ui::app::settings::DeviceSettings::default(),
         },
@@ -361,6 +362,8 @@ struct WebHost {
     /// `navigator.clipboard.readText()` on browsers (Safari on `<canvas>`) that suppress it.
     last_dom_paste_ms: Rc<Cell<f64>>,
     proxy: EventLoopProxy<WebEvent>,
+    /// The `beforeunload` handler while a settings form has unsaved edits (P10.5.1).
+    before_unload: Option<Closure<dyn FnMut(web_sys::Event)>>,
     /// Ephemeral settings for the static browser demo (discarded on browser reload).
     #[cfg(feature = "demo-site")]
     memory_settings: floorlight_ui::app::settings::DeviceSettings,
@@ -372,6 +375,25 @@ type HouseSlot = Rc<std::cell::RefCell<Option<(String, Option<Vec<u8>>)>>>;
 const HOUSE_FILE_MAX: usize = 16 << 20;
 
 impl Host for WebHost {
+    fn set_unsaved(&mut self, dirty: bool) {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        if dirty {
+            // the browser asks before it leaves or reloads the page (P10.5.1)
+            let cb = Closure::<dyn FnMut(web_sys::Event)>::new(|e: web_sys::Event| {
+                e.prevent_default();
+                // older engines ask only when `returnValue` is set
+                let _ = js_sys::Reflect::set(&e, &"returnValue".into(), &"".into());
+            });
+            window.set_onbeforeunload(Some(cb.as_ref().unchecked_ref()));
+            self.before_unload = Some(cb);
+        } else {
+            window.set_onbeforeunload(None);
+            self.before_unload = None;
+        }
+    }
+
     fn request_redraw(&mut self) {
         if let Some(w) = &self.window {
             w.request_redraw();

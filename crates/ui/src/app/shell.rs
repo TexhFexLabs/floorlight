@@ -72,8 +72,15 @@ pub struct UiState {
     pub page_request: Option<Page>,
     /// Target page waiting for the user's answer on unsaved editor changes (P8.3.1).
     pub leave_editor_prompt: Option<Page>,
-    /// Target page waiting while the settings form has unsaved changes (P8.6.3).
-    pub leave_settings_prompt: Option<Page>,
+    /// Where the user wants to go while a settings form has unsaved changes: the
+    /// save-or-discard question is open (P8.6.3, P10.5.1).
+    pub leave_prompt: Option<LeaveTarget>,
+    /// What the user answered in the save-or-discard question this frame.
+    pub leave_action: Option<LeaveAction>,
+    /// The save-or-discard question allowed quitting: the host closes the window.
+    pub quit_request: bool,
+    /// The unsaved-changes state last told to the host (`beforeunload`; P10.5.1).
+    unsaved_reported: bool,
     /// What the user chose in the leave-editor prompt this frame.
     pub leave_editor_action: Option<LeaveEditorAction>,
     /// Whether the rail's theme switcher popover is open.
@@ -231,6 +238,23 @@ pub enum LeaveEditorAction {
     DiscardAndLeave(Page),
 }
 
+/// Where leaving a dirty settings form goes (P10.5.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeaveTarget {
+    /// Another page or settings tab.
+    Page(Page),
+    /// The window closes.
+    Quit,
+}
+
+/// The answer to the save-or-discard question (P10.5.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeaveAction {
+    Save,
+    Discard,
+    Cancel,
+}
+
 impl UiState {
     pub fn new(i18n: I18n) -> Self {
         Self {
@@ -238,7 +262,10 @@ impl UiState {
             page: Page::Scene3d,
             page_request: None,
             leave_editor_prompt: None,
-            leave_settings_prompt: None,
+            leave_prompt: None,
+            leave_action: None,
+            quit_request: false,
+            unsaved_reported: false,
             leave_editor_action: None,
             theme_popover_open: false,
             conn_popover_open: false,
@@ -1456,6 +1483,8 @@ impl Shell {
             self.apply_theme_pick(&theme_name, host);
         }
         self.settings_actions(host);
+        self.leave_answer(now_ms, host);
+        self.report_unsaved(host);
         if let Some(a) = self.ui.devices_action.take() {
             use crate::panels::devices::DevicesAction;
             let msg = match a {
@@ -2068,6 +2097,17 @@ impl Shell {
         let used = if key == Key::F3 && !repeat {
             self.ui.hud.visible = !self.ui.hud.visible;
             true
+        } else if matches!(key, Key::Char(c) if c.eq_ignore_ascii_case("s"))
+            && command
+            && matches!(self.ui.page, Page::Settings(_))
+        {
+            // ⌘S / Ctrl+S saves the open settings form (P10.5.1)
+            let tab = self.ui.settings.tab;
+            if let crate::panels::settings::SaveOutcome::Saved(a) = self.ui.settings.save_tab(tab) {
+                self.ui.settings_action = Some(*a);
+                self.settings_actions(host);
+            }
+            true
         } else if matches!(key, Key::Char(c) if c.eq_ignore_ascii_case("k")) && command {
             // ⌘K / Ctrl+K: the command palette (P8.5.3)
             self.ui.palette.toggle();
@@ -2394,9 +2434,84 @@ impl Shell {
     }
 
     /// The window is closing: edits are never lost.
-    pub fn close_requested(&mut self) {
+    /// The window wants to close. `false`: a settings form has unsaved edits, so the
+    /// save-or-discard question opens and the window stays; [`Self::take_quit`] tells when
+    /// the answer allows closing (P10.5.1). Unsaved editor changes are saved.
+    pub fn close_requested(&mut self) -> bool {
+        if matches!(self.ui.page, Page::Settings(_)) && self.ui.settings.is_dirty() {
+            self.ui.leave_prompt = Some(LeaveTarget::Quit);
+            self.request_redraw();
+            return false;
+        }
         if self.editor.as_ref().is_some_and(|e| e.dirty) {
             self.save_house();
+        }
+        true
+    }
+
+    /// The save-or-discard question allowed closing the window (P10.5.1).
+    pub fn take_quit(&mut self) -> bool {
+        std::mem::take(&mut self.ui.quit_request)
+    }
+
+    /// Carries out the answer to the save-or-discard question (P10.5.1). Runs after the
+    /// settings actions, so a save is handed on before the page changes.
+    fn leave_answer(&mut self, now_ms: u64, host: &mut dyn Host) {
+        use crate::panels::settings::SaveOutcome;
+        let Some(answer) = self.ui.leave_action.take() else {
+            return;
+        };
+        let Some(target) = self.ui.leave_prompt.take() else {
+            return;
+        };
+        match answer {
+            LeaveAction::Cancel => {}
+            LeaveAction::Discard => {
+                self.ui.settings.discard();
+                self.leave_to(target, now_ms, host);
+            }
+            LeaveAction::Save => {
+                let tab = self.ui.settings.dirty_tab();
+                match tab.map(|t| self.ui.settings.save_tab(t)) {
+                    Some(SaveOutcome::Saved(a)) => {
+                        self.ui.settings_action = Some(*a);
+                        self.settings_actions(host);
+                        if self.ui.settings.error().is_none() {
+                            self.leave_to(target, now_ms, host);
+                        }
+                    }
+                    // the form shows why it cannot be saved; stay on it
+                    Some(SaveOutcome::Invalid) => {}
+                    Some(SaveOutcome::Nothing) | None => self.leave_to(target, now_ms, host),
+                }
+            }
+        }
+        self.request_redraw();
+    }
+
+    fn leave_to(&mut self, target: LeaveTarget, now_ms: u64, host: &mut dyn Host) {
+        match target {
+            // the settings window over the editor only switches its tab
+            LeaveTarget::Page(Page::Settings(tab))
+                if !matches!(self.ui.page, Page::Settings(_)) =>
+            {
+                self.ui.settings.tab = tab;
+            }
+            LeaveTarget::Page(p) => self.navigate_unguarded(p, now_ms, host),
+            LeaveTarget::Quit => {
+                self.close_requested();
+                self.ui.quit_request = true;
+            }
+        }
+    }
+
+    /// Tells the host when unsaved settings edits appear or go (the web client's
+    /// `beforeunload`; P10.5.1).
+    fn report_unsaved(&mut self, host: &mut dyn Host) {
+        let dirty = matches!(self.ui.page, Page::Settings(_)) && self.ui.settings.is_dirty();
+        if dirty != self.ui.unsaved_reported {
+            self.ui.unsaved_reported = dirty;
+            host.set_unsaved(dirty);
         }
     }
 
@@ -2426,22 +2541,39 @@ impl Shell {
         if self.ui.page == target {
             return;
         }
-        // Settings → Settings (the header's HA chip, a banner link) only switches the tab,
-        // so unsaved edits stay (review M2).
+        // Every move away from a dirty settings form asks first: another settings tab
+        // (the side navigation, the header's HA chip, a banner link) or another page
+        // (P8.6.3, P10.5.1).
+        let away = match (self.ui.page, target) {
+            (Page::Settings(_), Page::Settings(_)) => {
+                self.ui.settings.tab_dirty(self.ui.settings.tab)
+            }
+            (Page::Settings(_), _) => self.ui.settings.is_dirty(),
+            _ => false,
+        };
+        if away {
+            self.ui.leave_prompt = Some(LeaveTarget::Page(target));
+            self.request_redraw();
+            return;
+        }
+        self.navigate_unguarded(target, now_ms, host);
+    }
+
+    /// [`Self::navigate_to`] once the settings forms were saved or discarded.
+    fn navigate_unguarded(&mut self, target: Page, now_ms: u64, host: &mut dyn Host) {
+        if self.ui.page == target {
+            return;
+        }
+        // Settings → Settings only switches the tab (review M2)
         if let (Page::Settings(_), Page::Settings(tab)) = (self.ui.page, target) {
             self.ui.settings.tab = tab;
             self.ui.settings.phone_detail = !std::mem::take(&mut self.ui.settings.phone_list);
             self.ui.page = target;
             self.ui.dashboard.switch_page(target);
-            self.request_redraw();
-            return;
-        }
-        // Leaving the settings with unsaved changes asks first (P8.6.3).
-        if matches!(self.ui.page, Page::Settings(_))
-            && !matches!(target, Page::Settings(_))
-            && self.ui.settings.is_dirty()
-        {
-            self.ui.leave_settings_prompt = Some(target);
+            if tab == crate::panels::settings::Tab::Backups {
+                self.ui.settings_action =
+                    Some(crate::panels::settings::SettingsAction::RefreshBackups);
+            }
             self.request_redraw();
             return;
         }
@@ -4419,6 +4551,10 @@ fn build_ui(
                 if let Some(a) = ui.settings.show(root.ctx(), &ui.i18n, view) {
                     ui.settings_action = Some(a);
                 }
+                // the window over the editor switches its tab itself once answered
+                if let Some(tab) = ui.settings.leave_request.take() {
+                    ui.leave_prompt = Some(LeaveTarget::Page(Page::Settings(tab)));
+                }
             }
         } else {
             match ui.page {
@@ -4482,8 +4618,12 @@ fn build_ui(
                         ha_info: app.replica.ha_info().map(|h| (&*h.version, h.entity_count)),
                         palettes: &ui.builtin_palettes,
                     };
+                    ui.settings.prompt_open = ui.leave_prompt.is_some();
                     if let Some(a) = ui.settings.show_page(root, &ui.i18n, view) {
                         ui.settings_action = Some(a);
+                    }
+                    if let Some(tab) = ui.settings.leave_request.take() {
+                        ui.leave_prompt = Some(LeaveTarget::Page(Page::Settings(tab)));
                     }
                     ui.page = Page::Settings(ui.settings.tab);
                 }
@@ -4632,45 +4772,50 @@ fn build_ui(
                 }
             }
         }
-        // Unsaved settings prompt when navigating away from the settings (P8.6.3)
-        if let Some(target) = ui.leave_settings_prompt {
-            let mut close = false;
+        // The save-or-discard question when leaving a dirty settings form (P8.6.3, P10.5.1)
+        if ui.leave_prompt.is_some() {
+            let tab = ui.settings.dirty_tab().unwrap_or(ui.settings.tab);
+            let page = ui.i18n.t(tab.key()).into_owned();
+            let mut args = crate::FluentArgs::new();
+            args.set("page", page);
             let title = ui.i18n.t("settings-leave-title");
-            let body = ui.i18n.t("settings-leave-body");
-            let leave = ui.i18n.t("settings-leave");
-            let stay = ui.i18n.t("settings-stay");
-            let screen = root.ctx().content_rect();
-            let w = 420.0_f32.min(screen.width() - 32.0);
-            crate::ds::surfaces::GlassPanel::new("settings-leave-prompt")
-                .rect(egui::Rect::from_center_size(
-                    screen.center(),
-                    egui::vec2(w, 170.0),
-                ))
-                .show(root.ctx(), |p| {
-                    p.label(crate::ds::text::title(title.as_ref(), &tk));
-                    p.label(crate::ds::text::small(body.as_ref(), &tk).color(tk.dim));
-                    p.add_space(tk.space[3]);
-                    p.horizontal(|p| {
-                        if crate::ds::widgets::Button::new(leave.as_ref())
-                            .kind(crate::ds::widgets::ButtonKind::Danger)
-                            .show(p)
+            let body = ui.i18n.t_args("settings-leave-body", Some(&args));
+            let cancel = ui.i18n.t("settings-cancel");
+            let discard = ui.i18n.t("settings-discard");
+            let save = ui.i18n.t("settings-save");
+            let mut answer = None;
+            crate::ds::surfaces::Dialog::new("settings-leave-prompt", &title)
+                .width(380.0)
+                .show(root.ctx(), |w| {
+                    w.label(crate::ds::text::body(body.as_ref(), &tk).color(tk.dim));
+                    w.add_space(tk.space[3]);
+                    w.with_layout(egui::Layout::right_to_left(egui::Align::Center), |w| {
+                        if crate::ds::widgets::Button::new(save.as_ref())
+                            .icon(crate::ds::icon::Icon::Save)
+                            .kind(crate::ds::widgets::ButtonKind::Primary)
+                            .show(w)
                             .clicked()
                         {
-                            ui.settings.discard();
-                            ui.page_request = Some(target);
-                            close = true;
+                            answer = Some(LeaveAction::Save);
                         }
-                        if crate::ds::widgets::Button::new(stay.as_ref())
-                            .kind(crate::ds::widgets::ButtonKind::Ghost)
-                            .show(p)
+                        if crate::ds::widgets::Button::new(discard.as_ref())
+                            .kind(crate::ds::widgets::ButtonKind::Secondary)
+                            .show(w)
                             .clicked()
                         {
-                            close = true;
+                            answer = Some(LeaveAction::Discard);
+                        }
+                        if crate::ds::widgets::Button::new(cancel.as_ref())
+                            .kind(crate::ds::widgets::ButtonKind::Ghost)
+                            .show(w)
+                            .clicked()
+                        {
+                            answer = Some(LeaveAction::Cancel);
                         }
                     });
                 });
-            if close {
-                ui.leave_settings_prompt = None;
+            if answer.is_some() {
+                ui.leave_action = answer;
             }
         }
         // Unsaved editor changes prompt when navigating away from Page::Editor (P8.3.1, D9)
