@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The theme picked in the rail is saved for this device at once, for every role; a theme an
   admin locked on this device shows a lock and does not switch.
 - Themes may set their own glass tint (`glass = "#rrggbbaa"`); Sand uses it.
+- Themes may set `edge_glow` (0–1); Neon draws a soft glow on its edge lines at quality High
+  and Ultra (one extra draw call, nothing at Low or Medium).
 - Web: a browser in the Home Assistant panel keeps a random device id in its storage and
   names itself to the hub with it, so each panel browser has its own settings; a private
   window without storage uses the defaults.

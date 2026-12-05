@@ -16,7 +16,7 @@
   - Neon needs none; every `dim` passes as given. The files carry the nudged values (with the candidate value in a comment), so the file is what the screen shows.
 - [O] **Preview P10.4.2 changes** (owner, 2026-12-05): Neon `wall` `#7d6cff` → `#4a3d9c` (darker, so the cyan edges and later the glow carry the look); Sand gets its own glass tint `glass = "#fbf8f3db"` (the panel at 0.86 instead of the light default 0.72), so the scene behind does not grey its pills. Fjord and the nudges stay.
 - [C] **`glass`** is an optional theme colour with alpha (`#rrggbbaa`): the tint over blurred glass. It travels as a named extra colour (`ThemePalette::extra`, ADR 0051), so it needs no protocol change; themes without it keep the derived tint (dark 0.55, light 0.72 of `panel`).
-- [O] **Edge glow**: a theme file may set `edge_glow` (top-level key, 0–1, default 0). Neon sets `0.8`. It is drawn only at quality High and Ultra (P10.4.3); until then the key is read by nothing.
+- [O] **Edge glow**: a theme file may set `edge_glow` (top-level key, 0–1, default 0). Neon sets `0.8`. It is drawn only at quality High and Ultra (P10.4.3, see addendum 1).
 - [C] **Wire format** (protocol 4, still unreleased, so no version bump): `ThemeSpec { palettes, default_mode, default_dark, default_light }` replaces `{ mode, dark, light, available }`. `palettes` holds every built-in and user theme (built-in defaults first); the defaults are the admin defaults (`hub.toml` `[device_defaults]`, ADR 0054), already resolved by the core host to names that exist with the right base.
 - [O] **The theme is part of the device profile**: `theme_mode`, `theme_dark`, `theme_light` (`FieldKey::ThemeMode/ThemeDark/ThemeLight`) are device fields with an admin default and an optional lock. The client keeps them in `DeviceSettings.theme` (`ThemeChoice`) and in its local start cache (`config.toml` `[device]` / browser settings), so the first palette after a start is already this device's.
 - [C] **Picking** (`ThemeSpec::pick`, `app::theme::active_palette`): mode = the device's mode, else the admin default mode; Auto is light by day and dark at night or without a sun. Theme of that base = the device's theme, else the admin default, else the first built-in of that base (Obsidian / Papier), else any palette. A name of the wrong base is skipped. So a removed user theme or a bundle without it never leaves a device without a palette (phase 10 review focus 3).
@@ -31,3 +31,13 @@
 - The hub settings' theme pickers now set the admin defaults; a device with its own choice is not affected by them.
 - The rail popover lists every theme with its real colours (user themes too).
 - P10.4.2 makes the rail popover write the device profile instead of the hub settings; P10.4.3 draws `edge_glow`.
+
+## Addendum 1 (P10.4.3, 2026-12-05): how the edge glow is drawn
+- [C] **Technique**: the edge segments are drawn a second time as wide soft quads (`GLOW_HALF` = 7 px half-width, Gaussian falloff `exp(-4d²)`) with additive blend (colour One/One, alpha Zero/One), no depth write, in the same scene pass right after the edges. Strength = `edge_glow` × 0.55, carried in the colours uniform (`edge.w`).
+- [C] **Not** the half-resolution blur chain the step plan suggested: no extra render targets, no extra passes, no extra memory, one extra draw call. The look is close enough for thin lines, and the Pi budget is untouched because it is only drawn at High/Ultra (`QualitySettings::edge_glow`; Low/Medium never draw it).
+- [C] Drawn only when `quality.edge_glow` **and** the palette's `edge_glow > 0`; every other theme pays nothing. The dhat orbit test runs with glow on and stays allocation-free.
+- **Measured** (Mac M4 Pro, 1920×1080, quality High, bench house; tweak `none` → `edgeglow`):
+  - orbit frame p50 0.62 → 0.88 ms, p95 0.88 → 0.88 ms;
+  - toggle frame p50 3.62 → 4.62 ms, p95 4.88 → 6.38 ms; input→present p95 5.12 → 6.12 ms;
+  - ui-anim p95 0.38 → 0.38 ms.
+  - All inside the budgets. ZimaBoard numbers come from the bench workflow on `wp/10-v1.2` (reported in the phase summary).

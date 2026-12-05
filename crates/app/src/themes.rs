@@ -55,6 +55,8 @@ struct ThemeFile {
     dark: Option<bool>,
     /// `"sans"` (default) or `"mono"`.
     font: Option<String>,
+    /// Glow on the edge lines, 0–1 (ADR 0056).
+    edge_glow: Option<f32>,
     #[serde(default)]
     colors: BTreeMap<String, String>,
 }
@@ -103,6 +105,14 @@ pub fn parse_theme(
         Some(other) => {
             warnings.push(format!("font: `{other}` is not sans or mono"));
             false
+        }
+    };
+    p.edge_glow = match file.edge_glow {
+        None => 0.0,
+        Some(g) if g.is_finite() => g.clamp(0.0, 1.0),
+        Some(_) => {
+            warnings.push("edge_glow: not a number between 0 and 1".into());
+            0.0
         }
     };
     let mut given: Vec<&str> = Vec::new();
@@ -576,6 +586,25 @@ mod tests {
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(&*spec.default_dark, "Blueprint Nacht");
         assert_eq!(&*spec.default_light, "Papier");
+    }
+
+    /// Themes v3 (P10.4.3): `edge_glow` is read and kept within 0–1; Neon sets it.
+    #[test]
+    fn edge_glow_is_read_and_clamped() {
+        let glow = |text: &str| parse_theme(text, builtin).unwrap().0.edge_glow;
+        assert_eq!(glow("name = \"A\"\n"), 0.0);
+        assert_eq!(glow("name = \"A\"\nedge_glow = 0.4\n"), 0.4);
+        assert_eq!(glow("name = \"A\"\nedge_glow = 3.0\n"), 1.0);
+        assert_eq!(glow("name = \"A\"\nedge_glow = -1.0\n"), 0.0);
+        let all = builtins();
+        assert!(
+            all.iter()
+                .all(|t| (t.edge_glow > 0.0) == (&*t.name == "Neon"))
+        );
+        assert_eq!(
+            all.iter().find(|t| &*t.name == "Neon").unwrap().edge_glow,
+            0.8
+        );
     }
 
     /// Themes v3: `glass` (with alpha) is a named extra colour, not a protocol field.

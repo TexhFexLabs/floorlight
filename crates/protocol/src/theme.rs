@@ -62,6 +62,9 @@ pub struct ThemePalette {
     pub outdoor_floor: [f32; 4],
     /// Every font family is the monospace one (the Terminal theme).
     pub mono: bool,
+    /// Glow on the edge lines, 0–1 (themes v3, ADR 0056): drawn at quality High and Ultra
+    /// only. 0 for every theme but Neon.
+    pub edge_glow: f32,
     /// Named colours added after 1.1 (protocol 3, ADR 0051): a later palette colour goes
     /// here instead of into a new field, so it needs no protocol bump. A client ignores
     /// names it does not know and derives the ones that are missing. Empty in 1.1.

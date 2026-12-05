@@ -78,7 +78,8 @@ impl From<&Palette> for ColorsUniform {
         Self {
             wall: p.wall,
             floor: p.floor,
-            edge: p.edge,
+            // w: the edge glow's strength (edges.wgsl `fs_glow`)
+            edge: [p.edge[0], p.edge[1], p.edge[2], p.edge_glow],
             params: [0.0; 4],
             background: p.background,
             heat: [0.0; 4],
@@ -186,9 +187,7 @@ pub struct Renderer {
     heat_on: bool,
     slot_layout: crate::slots::SlotLayout,
     bind_group: wgpu::BindGroup,
-    wall_pipeline: wgpu::RenderPipeline,
-    block_pipeline: wgpu::RenderPipeline,
-    edge_pipeline: wgpu::RenderPipeline,
+    pipes: ScenePipelines,
     /// Every part shape in one buffer pair (P8.10.1, D34).
     atlas: crate::atlas::Atlas,
     /// The scene's shape groups (instance range per shape).
@@ -233,6 +232,8 @@ pub struct Renderer {
     targets: Targets,
     scene_renders: u64,
     draw_calls: u32,
+    /// The last scene pass drew the edge glow.
+    edge_glow_drawn: bool,
 }
 
 /// The sun's cached shadow map (P5.2.2).
@@ -955,6 +956,8 @@ struct PipelineSpec<'a> {
     cull: Option<wgpu::Face>,
     blend: Option<wgpu::BlendState>,
     depth_write: bool,
+    /// Vertex and fragment entry points.
+    entries: (&'a str, &'a str),
 }
 
 fn pipeline(
@@ -971,7 +974,7 @@ fn pipeline(
             layout: Some(layout),
             vertex: wgpu::VertexState {
                 module: &module,
-                entry_point: Some("vs_main"),
+                entry_point: Some(spec.entries.0),
                 compilation_options: Default::default(),
                 buffers: spec.buffers,
             },
@@ -992,7 +995,7 @@ fn pipeline(
             },
             fragment: Some(wgpu::FragmentState {
                 module: &module,
-                entry_point: Some("fs_main"),
+                entry_point: Some(spec.entries.1),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
@@ -1069,11 +1072,7 @@ fn scene_pipelines(
     layout: &wgpu::PipelineLayout,
     format: wgpu::TextureFormat,
     msaa: u32,
-) -> (
-    wgpu::RenderPipeline,
-    wgpu::RenderPipeline,
-    wgpu::RenderPipeline,
-) {
+) -> ScenePipelines {
     let mesh_layout = wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<MeshVertex>() as u64,
         step_mode: wgpu::VertexStepMode::Vertex,
@@ -1106,6 +1105,7 @@ fn scene_pipelines(
             cull: Some(wgpu::Face::Back),
             blend: None,
             depth_write: true,
+            entries: ("vs_main", "fs_main"),
         },
     );
     let block_pipeline = pipeline(
@@ -1120,6 +1120,7 @@ fn scene_pipelines(
             cull: Some(wgpu::Face::Back),
             blend: None,
             depth_write: true,
+            entries: ("vs_main", "fs_main"),
         },
     );
     let edge_pipeline = pipeline(
@@ -1130,13 +1131,54 @@ fn scene_pipelines(
         &PipelineSpec {
             label: "edges",
             body: include_str!("shaders/edges.wgsl"),
-            buffers: &[Some(edge_layout)],
+            buffers: &[Some(edge_layout.clone())],
             cull: None,
             blend: Some(wgpu::BlendState::ALPHA_BLENDING),
             depth_write: false,
+            entries: ("vs_main", "fs_main"),
         },
     );
-    (wall_pipeline, block_pipeline, edge_pipeline)
+    // the edge glow (ADR 0056): the same segments, wide and soft, added on top
+    let edge_glow_pipeline = pipeline(
+        gpu,
+        layout,
+        format,
+        msaa,
+        &PipelineSpec {
+            label: "edge glow",
+            body: include_str!("shaders/edges.wgsl"),
+            buffers: &[Some(edge_layout)],
+            cull: None,
+            blend: Some(wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                },
+                alpha: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Zero,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                },
+            }),
+            depth_write: false,
+            entries: ("vs_glow", "fs_glow"),
+        },
+    );
+    ScenePipelines {
+        wall: wall_pipeline,
+        block: block_pipeline,
+        edge: edge_pipeline,
+        edge_glow: edge_glow_pipeline,
+    }
+}
+
+/// The scene pipelines that depend on the MSAA count.
+struct ScenePipelines {
+    wall: wgpu::RenderPipeline,
+    block: wgpu::RenderPipeline,
+    edge: wgpu::RenderPipeline,
+    edge_glow: wgpu::RenderPipeline,
 }
 
 /// Stretches the scaled scene onto the surface (P5.3.2).
@@ -1408,8 +1450,7 @@ impl Renderer {
                 bind_group_layouts: &[Some(&bgl)],
                 immediate_size: 0,
             });
-        let (wall_pipeline, block_pipeline, edge_pipeline) =
-            scene_pipelines(gpu, &layout, color_format, msaa);
+        let pipes = scene_pipelines(gpu, &layout, color_format, msaa);
         let glow = GlowPass::new(gpu, &layout, color_format, msaa);
         let grid = crate::grid::GridPass::new(gpu, &bgl, color_format, msaa, &palette);
         let atlas = crate::atlas::Atlas::new(gpu, &floorlight_house::presets::kit_shapes());
@@ -1445,9 +1486,7 @@ impl Renderer {
             heat_on: false,
             slot_layout: crate::slots::SlotLayout::default(),
             bind_group,
-            wall_pipeline,
-            block_pipeline,
-            edge_pipeline,
+            pipes,
             atlas,
             groups: Vec::new(),
             draws: Vec::new(),
@@ -1478,6 +1517,7 @@ impl Renderer {
             targets,
             scene_renders: 0,
             draw_calls: 0,
+            edge_glow_drawn: false,
         }
     }
 
@@ -1507,8 +1547,7 @@ impl Renderer {
         }
         if msaa != self.msaa {
             self.msaa = msaa;
-            (self.wall_pipeline, self.block_pipeline, self.edge_pipeline) =
-                scene_pipelines(gpu, &self.layout, self.color_format, msaa);
+            self.pipes = scene_pipelines(gpu, &self.layout, self.color_format, msaa);
             self.glow
                 .rebuild(gpu, &self.layout, self.color_format, msaa);
             self.grid.rebuild(gpu, self.color_format, msaa);
@@ -1942,6 +1981,10 @@ impl Renderer {
             None => (scene_target, None),
         };
         let mut calls = 0;
+        // the theme's edge glow, at High and Ultra only (ADR 0056)
+        let glow_edges =
+            self.quality.edge_glow && self.palette.edge_glow > 0.0 && self.edges.is_some();
+        self.edge_glow_drawn = glow_edges;
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("scene"),
@@ -1974,7 +2017,7 @@ impl Renderer {
             pass.set_bind_group(0, &self.bind_group, &[]);
             self.grid.draw(&mut pass);
             calls += 1;
-            pass.set_pipeline(&self.wall_pipeline);
+            pass.set_pipeline(&self.pipes.wall);
             for c in &self.chunks {
                 pass.set_vertex_buffer(0, c.vertices.buffer.slice(..));
                 pass.set_index_buffer(c.indices.buffer.slice(..), c.format);
@@ -1982,15 +2025,20 @@ impl Renderer {
                 calls += 1;
             }
             if let Some(buf) = &self.instance_buf {
-                pass.set_pipeline(&self.block_pipeline);
+                pass.set_pipeline(&self.pipes.block);
                 pass.set_vertex_buffer(1, buf.buffer.slice(..));
                 calls += self.draw_parts(&mut pass);
             }
             if let Some((buf, count)) = &self.edges {
-                pass.set_pipeline(&self.edge_pipeline);
+                pass.set_pipeline(&self.pipes.edge);
                 pass.set_vertex_buffer(0, buf.buffer.slice(..));
                 pass.draw(0..6, 0..*count);
                 calls += 1;
+                if glow_edges {
+                    pass.set_pipeline(&self.pipes.edge_glow);
+                    pass.draw(0..6, 0..*count);
+                    calls += 1;
+                }
             }
             calls += self.glow.draw(&mut pass);
         }
@@ -2007,6 +2055,12 @@ impl Renderer {
         self.draw_calls = calls;
         self.scene_renders += 1;
         encoder.finish()
+    }
+
+    /// The last scene pass drew the theme's edge glow (High and Ultra with a glowing
+    /// theme, ADR 0056).
+    pub fn edge_glow_drawn(&self) -> bool {
+        self.edge_glow_drawn
     }
 
     /// Blurs the cached scene under the glass `regions` (window pixels) into the backdrop

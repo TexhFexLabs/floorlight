@@ -66,6 +66,8 @@ pub struct QualitySettings {
     /// At most this many lamp lights at once (L2, ADR 0052): 8 at Low and Medium, 32 at
     /// High and Ultra.
     pub lamp_lights: u32,
+    /// The theme's edge glow (High and Ultra, ADR 0056).
+    pub edge_glow: bool,
 }
 
 impl QualitySettings {
@@ -82,6 +84,7 @@ impl QualitySettings {
                 pcf_taps: 9,
                 edge_quads: false,
                 lamp_lights: 8,
+                edge_glow: false,
             },
             Quality::Medium => Self {
                 msaa: 4,
@@ -93,6 +96,7 @@ impl QualitySettings {
                 pcf_taps: 9,
                 edge_quads: false,
                 lamp_lights: 8,
+                edge_glow: false,
             },
             Quality::High | Quality::Auto => Self {
                 msaa: 4,
@@ -104,6 +108,7 @@ impl QualitySettings {
                 pcf_taps: 9,
                 edge_quads: false,
                 lamp_lights: crate::lamps::MAX_LAMP_LIGHTS as u32,
+                edge_glow: true,
             },
             Quality::Ultra => Self {
                 scale: 1.5,
@@ -332,6 +337,7 @@ mod tests {
             pcf_taps: 9,
             edge_quads: false,
             lamp_lights,
+            edge_glow: false,
         };
         assert_eq!(
             QualitySettings::of(Quality::Low),
@@ -345,6 +351,7 @@ mod tests {
             QualitySettings::of(Quality::High),
             QualitySettings {
                 ssao: true,
+                edge_glow: true,
                 ..q(4, 2048, 1.0, true, true, 32)
             }
         );
@@ -359,6 +366,15 @@ mod tests {
         assert!(QualitySettings::of(Quality::Auto).ssao);
         assert!(!QualitySettings::of(Quality::Medium).ssao);
         assert!(!QualitySettings::of(Quality::Low).ssao);
+    }
+
+    /// Themes v3 (P10.4.3, owner): the edge glow only at High and Ultra.
+    #[test]
+    fn edge_glow_off_below_high() {
+        assert!(QualitySettings::of(Quality::High).edge_glow);
+        assert!(QualitySettings::of(Quality::Ultra).edge_glow);
+        assert!(!QualitySettings::of(Quality::Medium).edge_glow);
+        assert!(!QualitySettings::of(Quality::Low).edge_glow);
     }
 
     /// P8.2.2: backdrop blur is enabled only at High quality.

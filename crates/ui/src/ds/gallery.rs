@@ -73,6 +73,11 @@ pub fn builtin_palettes() -> Vec<ThemePalette> {
                 info: hex("info"),
                 glow: hex("glow"),
                 outdoor_floor: hex("outdoor_floor"),
+                edge_glow: text
+                    .lines()
+                    .find_map(|l| l.trim().strip_prefix("edge_glow"))
+                    .and_then(|v| v.trim().strip_prefix('=')?.trim().parse::<f32>().ok())
+                    .unwrap_or(0.0),
                 extra: Vec::new(),
             };
             p.derive_missing(|k| get(k).is_some());
