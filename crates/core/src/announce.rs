@@ -9,7 +9,7 @@
 //! Sans-io: the host resolves speakers, the TTS engine and the texts and sends the
 //! commands.
 
-use floorlight_protocol::{Alert, AlertSeverity, AttrValue, Command, EntityRef};
+use floorlight_protocol::{Alert, AlertRule, AlertSeverity, AttrValue, Command, EntityRef};
 
 /// One device that wants announcements, with everything resolved by the host.
 #[derive(Clone, Debug, PartialEq)]
@@ -72,10 +72,29 @@ pub fn play_media(speaker: &EntityRef, engine: &str, text: &str, lang: &str) -> 
     }
 }
 
+/// How long a spoken alert's rule and entity are remembered after the alert ended: a
+/// new alert of the same rule on the same entity within this time is not spoken again
+/// unless it is more severe (review M5: an HA restart resets `last_changed`, so a window
+/// open for hours comes back as a new alert after `open_min`).
+pub const REANNOUNCE_AFTER_MS: u64 = 30 * 60_000;
+
+/// A rule on an entity that was spoken.
+#[derive(Debug)]
+struct Spoken {
+    rule: AlertRule,
+    entity: EntityRef,
+    /// The most severe alert spoken for it.
+    severity: AlertSeverity,
+    /// When an alert of it was last present.
+    last_ms: u64,
+}
+
 /// Remembers which alerts were announced, so a re-evaluation never repeats one.
 #[derive(Debug, Default)]
 pub struct Announcer {
+    /// The keys of the current list.
     seen: Vec<Box<str>>,
+    spoken: Vec<Spoken>,
     primed: bool,
 }
 
@@ -84,39 +103,70 @@ impl Announcer {
         Self::default()
     }
 
-    /// Whether [`Announcer::on_alerts`] has anything to do: the first list, or an alert
-    /// not seen before. The host resolves its listeners only then.
-    pub fn has_new(&self, alerts: &[Alert]) -> bool {
+    /// Takes the current list at `now_ms` (every evaluation, so the time an alert ended is
+    /// known) and tells whether [`Announcer::on_alerts`] has anything to do: the first
+    /// list, or an alert not seen before. The host resolves its listeners only then.
+    pub fn note(&mut self, alerts: &[Alert], now_ms: u64) -> bool {
+        // expire first: an alert back after the time is new again
+        self.spoken
+            .retain(|s| now_ms.saturating_sub(s.last_ms) <= REANNOUNCE_AFTER_MS);
+        for s in &mut self.spoken {
+            if alerts
+                .iter()
+                .any(|a| a.rule == s.rule && a.entity == s.entity)
+            {
+                s.last_ms = s.last_ms.max(now_ms);
+            }
+        }
         !self.primed || alerts.iter().any(|a| !self.seen.contains(&a.key))
     }
 
     /// The commands for the alerts of `alerts` not seen before. The first call only
     /// remembers the list: alerts that exist when the host starts are not announced again
-    /// on every restart. `text(alert, lang)` gives the spoken text; `engine` is the TTS
-    /// entity (`None`: nothing is announced).
+    /// on every restart. An alert whose rule and entity were spoken in the last
+    /// [`REANNOUNCE_AFTER_MS`] is spoken only if it is more severe. `text(alert, lang)`
+    /// gives the spoken text; `engine` is the TTS entity (`None`: nothing is announced).
     pub fn on_alerts(
         &mut self,
         alerts: &[Alert],
         listeners: &[Listener],
         minute: u16,
+        now_ms: u64,
         engine: Option<&str>,
         text: &mut dyn FnMut(&Alert, &str) -> String,
     ) -> Vec<Command> {
         let mut out = Vec::new();
-        if self.primed {
-            for a in alerts.iter().filter(|a| !self.seen.contains(&a.key)) {
-                let Some(engine) = engine else { break };
-                let mut speakers: Vec<&EntityRef> = Vec::new();
-                for l in listeners {
-                    if a.severity < l.min
-                        || l.quiet.is_some_and(|q| in_window(minute, q))
-                        || speakers.contains(&&l.speaker)
-                    {
-                        continue;
-                    }
-                    speakers.push(&l.speaker);
-                    out.push(play_media(&l.speaker, engine, &text(a, &l.lang), &l.lang));
+        for a in alerts {
+            if self.seen.contains(&a.key) {
+                continue;
+            }
+            let known = self
+                .spoken
+                .iter()
+                .position(|s| s.rule == a.rule && s.entity == a.entity);
+            if !self.primed {
+                // present at the start: taken as spoken before
+                self.remember(known, a, now_ms);
+                continue;
+            }
+            if known.is_some_and(|i| self.spoken[i].severity >= a.severity) {
+                continue;
+            }
+            let Some(engine) = engine else { break };
+            let before = out.len();
+            let mut speakers: Vec<&EntityRef> = Vec::new();
+            for l in listeners {
+                if a.severity < l.min
+                    || l.quiet.is_some_and(|q| in_window(minute, q))
+                    || speakers.contains(&&l.speaker)
+                {
+                    continue;
                 }
+                speakers.push(&l.speaker);
+                out.push(play_media(&l.speaker, engine, &text(a, &l.lang), &l.lang));
+            }
+            if out.len() > before {
+                self.remember(known, a, now_ms);
             }
         }
         self.primed = true;
@@ -124,12 +174,27 @@ impl Announcer {
         self.seen.extend(alerts.iter().map(|a| a.key.clone()));
         out
     }
+
+    fn remember(&mut self, known: Option<usize>, a: &Alert, now_ms: u64) {
+        match known.and_then(|i| self.spoken.get_mut(i)) {
+            Some(s) => {
+                s.severity = s.severity.max(a.severity);
+                s.last_ms = s.last_ms.max(now_ms);
+            }
+            None => self.spoken.push(Spoken {
+                rule: a.rule,
+                entity: a.entity.clone(),
+                severity: a.severity,
+                last_ms: now_ms,
+            }),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use floorlight_protocol::{AlertRule, SourceId};
+    use floorlight_protocol::SourceId;
 
     fn e(id: &str) -> EntityRef {
         EntityRef::new(SourceId(0), id)
@@ -157,10 +222,35 @@ mod tests {
         }
     }
 
+    /// One evaluation at `minute` (also the clock: one minute = 60 s).
     fn run(a: &mut Announcer, alerts: &[Alert], ls: &[Listener], minute: u16) -> Vec<Command> {
-        a.on_alerts(alerts, ls, minute, Some("tts.piper"), &mut |al, lang| {
-            format!("{lang}:{}", al.key)
-        })
+        run_at(a, alerts, ls, minute, u64::from(minute) * 60_000)
+    }
+
+    fn run_at(
+        a: &mut Announcer,
+        alerts: &[Alert],
+        ls: &[Listener],
+        minute: u16,
+        now_ms: u64,
+    ) -> Vec<Command> {
+        a.note(alerts, now_ms);
+        a.on_alerts(
+            alerts,
+            ls,
+            minute,
+            now_ms,
+            Some("tts.piper"),
+            &mut |al, lang| format!("{lang}:{}", al.key),
+        )
+    }
+
+    fn alert_on(key: &str, severity: AlertSeverity, rule: AlertRule, entity: &str) -> Alert {
+        Alert {
+            rule,
+            entity: e(entity),
+            ..alert(key, severity)
+        }
     }
 
     fn primed() -> Announcer {
@@ -210,15 +300,67 @@ mod tests {
         let mut a = primed();
         let ls = [listener("media_player.kitchen", AlertSeverity::Notice)];
         let al = [alert("w1", AlertSeverity::Warning)];
-        assert!(a.has_new(&al));
+        assert!(a.note(&al, 600 * 60_000));
         assert_eq!(run(&mut a, &al, &ls, 600).len(), 1);
-        assert!(!a.has_new(&al));
+        assert!(!a.note(&al, 601 * 60_000));
         assert!(run(&mut a, &al, &ls, 601).is_empty());
-        // a new episode has a new key
+        // over, and a new episode of the same window long after
+        assert!(run(&mut a, &[], &ls, 602).is_empty());
+        let later = 602 * 60_000 + REANNOUNCE_AFTER_MS + 1;
         assert_eq!(
-            run(&mut a, &[alert("w2", AlertSeverity::Warning)], &ls, 602).len(),
+            run_at(
+                &mut a,
+                &[alert("w2", AlertSeverity::Warning)],
+                &ls,
+                700,
+                later
+            )
+            .len(),
             1
         );
+    }
+
+    /// Review M5: an HA restart resets `last_changed`, so a window open for hours drops
+    /// below `open_min` and comes back with a new key: it is not announced again.
+    #[test]
+    fn restart_does_not_reannounce_same_entity_rule() {
+        let mut a = primed();
+        let ls = [listener("media_player.kitchen", AlertSeverity::Notice)];
+        assert_eq!(
+            run(&mut a, &[alert("open:1", AlertSeverity::Notice)], &ls, 600).len(),
+            1
+        );
+        // the restart: gone for 12 minutes, then back with a new `since`
+        assert!(run(&mut a, &[], &ls, 601).is_empty());
+        assert!(run(&mut a, &[alert("open:2", AlertSeverity::Notice)], &ls, 613).is_empty());
+        // another window is a new alert
+        let other = alert_on(
+            "open:3",
+            AlertSeverity::Notice,
+            AlertRule::Open,
+            "binary_sensor.door",
+        );
+        let both = [alert("open:2", AlertSeverity::Notice), other];
+        assert_eq!(run(&mut a, &both, &ls, 614).len(), 1);
+    }
+
+    /// Review M5: a threshold that falls from critical to warning got better: no new
+    /// announcement; one that rises again above what was spoken is announced.
+    #[test]
+    fn only_a_rising_severity_is_announced_again() {
+        let mut a = primed();
+        let ls = [listener("media_player.kitchen", AlertSeverity::Notice)];
+        let at = |key: &str, sev| alert_on(key, sev, AlertRule::Threshold, "sensor.cpu");
+        assert_eq!(
+            run(&mut a, &[at("t:warn", AlertSeverity::Warning)], &ls, 600).len(),
+            1
+        );
+        assert_eq!(
+            run(&mut a, &[at("t:crit", AlertSeverity::Critical)], &ls, 601).len(),
+            1
+        );
+        assert!(run(&mut a, &[at("t:warn2", AlertSeverity::Warning)], &ls, 602).is_empty());
+        assert!(run(&mut a, &[at("t:crit2", AlertSeverity::Critical)], &ls, 603).is_empty());
     }
 
     #[test]
@@ -262,6 +404,7 @@ mod tests {
             &[alert("w1", AlertSeverity::Warning)],
             &ls,
             600,
+            600 * 60_000,
             None,
             &mut |_, _| String::new(),
         );

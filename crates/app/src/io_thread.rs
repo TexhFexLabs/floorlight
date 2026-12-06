@@ -1160,7 +1160,9 @@ impl Io {
     /// Announces new alerts on the speakers of the devices that want them (P10.6.5).
     /// Every stored device counts, online or not: the alert concerns the house.
     fn announce(&mut self, unix_ms: u64) {
-        if !self.ha_ready || self.demo.is_some() || !self.announcer.has_new(self.core.alerts()) {
+        // every evaluation, so the announcer knows when an alert ended (review M5)
+        let new = self.announcer.note(self.core.alerts(), unix_ms);
+        if !self.ha_ready || self.demo.is_some() || !new {
             return;
         }
         let views = self.fanout.device_views();
@@ -1206,6 +1208,7 @@ impl Io {
             core.alerts(),
             &listeners,
             minute,
+            unix_ms,
             engine.as_deref(),
             &mut |a, l| {
                 let i18n = if l == "de" { &de } else { &en };

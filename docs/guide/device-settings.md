@@ -57,7 +57,7 @@ Home Assistant can speak new alerts on a speaker, for example "Attention: bedroo
 | **Quiet hours** | **Kiosk night** (the default) or an own window |
 | **Test announcement** | **Play test** speaks a short text on this device's speaker (controllers and admins, once every 10 s) |
 
-Each alert is spoken once per speaker, in the device's language, even if several devices share the speaker. The voice is the TTS engine in **Settings → Hub → Announcements → Voice** (the first engine HA offers if none is set).
+Each alert is spoken once per speaker, in the device's language, even if several devices share the speaker. The same alert on the same device (for example a window that is still open after Home Assistant restarted) is not spoken again within 30 minutes after it ended, unless it got more severe. The voice is the TTS engine in **Settings → Hub → Announcements → Voice** (the first engine HA offers if none is set).
 
 ## Settings → Defaults (admins)
 
