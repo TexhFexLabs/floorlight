@@ -305,7 +305,7 @@ impl Host for NativeHost {
             let Some(path) = rfd::FileDialog::new().set_file_name(name).save_file() else {
                 return Ok(());
             };
-            std::fs::write(&path, bytes).map_err(|e| e.to_string())
+            write_download(&path, &bytes).map_err(|e| e.to_string())
         }
         #[cfg(not(feature = "file-dialog"))]
         {
@@ -753,8 +753,50 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
         .block_on(f)
 }
 
+/// Writes a file the user saved (a bundle, which may hold credentials) readable by the
+/// owner only, also when it replaces an existing file (Q-APP-2). In place, not through
+/// a temp file: the target's folder is the user's, not ours.
+#[cfg_attr(not(feature = "file-dialog"), allow(dead_code))]
+fn write_download(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(path)?;
+    #[cfg(unix)]
+    {
+        // `mode` applies to a new file only
+        use std::os::unix::fs::PermissionsExt;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    f.write_all(bytes)?;
+    f.sync_all()
+}
+
 #[cfg(test)]
 mod tests {
+
+    /// Quality Q-APP-2: a downloaded bundle may hold credentials: only the owner reads it,
+    /// also when it replaces a world-readable file.
+    #[cfg(unix)]
+    #[test]
+    fn downloads_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("floorlight-download-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("home.flbundle");
+        std::fs::write(&path, b"old, longer content").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        super::write_download(&path, b"new").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{mode:o}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn size_arg_sets_the_window_and_keeps_a_kiosk_windowed() {

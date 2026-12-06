@@ -125,6 +125,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Alerts: an entity of an extra source that drops out counts as unavailable from that moment;
   the two-minute grace time is no longer skipped, so a short blip raises no alert or
   announcement.
+- A downloaded bundle (it may hold credentials) is written readable by you only (0600).
 
 ## [1.1.2] – 2026-12-04
 
