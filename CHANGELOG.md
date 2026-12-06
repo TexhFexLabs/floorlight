@@ -140,6 +140,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rename; an admin save of the defaults keeps keys written by a newer hub.
 - The hub display's form in the Devices tab offers no locks any more: the hub display writes
   as an admin, so a lock there had no effect.
+- Hub: at most 256 HA panel browsers are stored; when the list is full, a browser unseen for
+  90 days makes room, else a new browser works without a stored profile. A device keeps
+  per-house settings for at most 16 houses.
 
 ## [1.1.2] – 2026-12-04
 

@@ -49,9 +49,14 @@ pub enum SetError {
 /// The longest value a profile field may hold (a list of hidden rooms fits easily).
 pub const MAX_VALUE_BYTES: usize = 4096;
 /// The most houses one device keeps per-house values for.
-pub const MAX_HOUSES: usize = 64;
+pub const MAX_HOUSES: usize = 16;
 /// The longest device name (an admin's rename and a device's own `Name`).
 pub const MAX_NAME_CHARS: usize = 64;
+/// The most HA panel browsers the store keeps; anyone signed in to HA can make up a new
+/// browser id, and each one is a file write (review M2).
+pub const MAX_BROWSERS: usize = 256;
+/// A browser unseen this long may make room for a new one when the store is full.
+pub const STALE_BROWSER_MS: u64 = 90 * 86_400_000;
 /// The longest stored user agent.
 pub const MAX_AGENT_CHARS: usize = 200;
 
@@ -335,6 +340,40 @@ impl ProfileStore {
             }
         }
         created
+    }
+
+    /// Whether `key` may have an entry: always for a known device and for paired ones; a
+    /// new browser only below [`MAX_BROWSERS`], else in place of the browser that was
+    /// seen least recently, if that one is [`STALE_BROWSER_MS`] old (review M2). The
+    /// next [`Self::touch`] writes the file.
+    pub fn admit(&mut self, key: DeviceKey, now_ms: u64) -> bool {
+        if !matches!(key, DeviceKey::Browser(_)) || self.devices.contains_key(&key) {
+            return true;
+        }
+        let browsers = self
+            .devices
+            .keys()
+            .filter(|k| matches!(k, DeviceKey::Browser(_)))
+            .count();
+        if browsers < MAX_BROWSERS {
+            return true;
+        }
+        let stale = self
+            .devices
+            .iter()
+            .filter(|(k, _)| matches!(k, DeviceKey::Browser(_)))
+            .min_by_key(|(_, d)| d.last_seen_ms)
+            .filter(|(_, d)| now_ms.saturating_sub(d.last_seen_ms) >= STALE_BROWSER_MS)
+            .map(|(k, _)| *k);
+        match stale {
+            Some(old) => {
+                tracing::info!("device list full: dropping the browser seen least recently");
+                self.devices.remove(&old);
+                self.seen_written.remove(&old);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Forgets a device. `false` if it was not stored.
@@ -941,6 +980,41 @@ mod tests {
         for (agent, label) in cases {
             assert_eq!(agent_label(agent), label, "{agent}");
         }
+    }
+
+    /// Review M2: past [`MAX_BROWSERS`] a new HA panel browser gets no entry, unless a
+    /// browser unseen for [`STALE_BROWSER_MS`] makes room.
+    #[test]
+    fn identify_beyond_max_devices_creates_no_entry() {
+        let mut s = ProfileStore::open(temp_file("cap")).unwrap();
+        let browser = |n: usize| {
+            let mut id = [0u8; 16];
+            id[..8].copy_from_slice(&(n as u64).to_le_bytes());
+            DeviceKey::Browser(id)
+        };
+        for n in 0..MAX_BROWSERS {
+            // the first one was last seen at 1, the others recently
+            let seen = if n == 0 { 1 } else { STALE_BROWSER_MS };
+            assert!(s.admit(browser(n), seen));
+            s.touch(browser(n), Some("kim"), None, seen);
+        }
+        let new = browser(MAX_BROWSERS);
+        assert!(!s.admit(new, STALE_BROWSER_MS), "full, nothing stale");
+        assert!(s.get(&new).is_none());
+        assert!(s.admit(browser(5), STALE_BROWSER_MS), "a known one stays");
+        assert!(
+            s.admit(
+                DeviceKey::Paired(floorlight_protocol::DeviceId(1)),
+                STALE_BROWSER_MS
+            ),
+            "paired devices are not capped"
+        );
+
+        let later = STALE_BROWSER_MS + 1;
+        assert!(s.admit(new, later), "the stale browser makes room");
+        assert!(s.get(&browser(0)).is_none(), "the stale one is gone");
+        s.touch(new, Some("kim"), None, later);
+        assert!(s.get(&new).is_some());
     }
 
     /// Review N1: a device's own name is capped like an admin's rename.

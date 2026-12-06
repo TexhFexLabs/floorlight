@@ -932,9 +932,20 @@ impl Fanout {
                     return ControlFlow::Break(None);
                 }
                 let key = DeviceKey::Browser(browser);
-                if let Some(store) = self.profiles.as_mut()
-                    && store.touch(key, Some(&user), Some(&agent), now)
-                {
+                let Some(store) = self.profiles.as_mut() else {
+                    return ControlFlow::Break(None);
+                };
+                // the device list is full: the page works without a stored profile, like a
+                // browser that never identified (review M2)
+                if !store.admit(key, now) {
+                    tracing::warn!(
+                        session = self.sessions[i].id.0,
+                        "device list full; HA panel browser not stored"
+                    );
+                    self.reply_profile(sid, None, core);
+                    return ControlFlow::Break(None);
+                }
+                if store.touch(key, Some(&user), Some(&agent), now) {
                     tracing::info!(session = self.sessions[i].id.0, "new HA panel device");
                 }
                 self.sessions[i].key = Some(key);
