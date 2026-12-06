@@ -452,3 +452,41 @@ fn theme_pick_keeps_an_own_value_equal_to_the_default() {
     assert_eq!(get(FieldKey::ThemeDark), Some("Neon"));
     assert_eq!(get(FieldKey::Motion), Some("reduced"));
 }
+
+/// Review M1: a second edit before the hub answered the first waits for that answer and
+/// goes out on top of it, instead of being refused as a conflict.
+#[test]
+fn two_quick_edits_both_apply() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 900), vec![], "en");
+    welcome(&server);
+    theme_spec(&server);
+    profile(&server, Profile::default(), Profile::default(), 3);
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    drain(&server);
+    pick_theme(&mut shell, &mut host, "Neon");
+    let mut edit = host.device.clone();
+    edit.osk = floorlight_ui::app::settings::OskMode::Never;
+    shell.ui.settings_action = Some(SettingsAction::SaveDevice(Box::new(edit)));
+    settle(&mut shell, &mut host);
+    let sent = set_profiles(&drain(&server));
+    assert_eq!(sent.len(), 1, "the second edit waits: {sent:?}");
+    let (first, base) = sent[0].clone();
+    assert_eq!(base, 3);
+    // the hub's answer to the first edit
+    profile(&server, first, Profile::default(), 4);
+    shell.wake(300, &mut host);
+    settle(&mut shell, &mut host);
+    let sent = set_profiles(&drain(&server));
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let (own, base) = &sent[0];
+    assert_eq!(*base, 4);
+    let get = |k| own.values.get(&k).map(AsRef::as_ref);
+    assert_eq!(get(FieldKey::ThemeDark), Some("Neon"));
+    assert_eq!(get(FieldKey::Osk), Some("never"));
+    assert_eq!(host.device.theme.dark.as_deref(), Some("Neon"));
+    assert_eq!(
+        host.device.osk,
+        floorlight_ui::app::settings::OskMode::Never
+    );
+}

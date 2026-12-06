@@ -533,6 +533,9 @@ pub struct Shell {
     /// `replica.profile_rev()` and `replica.profile_conflicts()` last handled (phase 10).
     profile_seen: u32,
     conflicts_seen: u32,
+    /// A profile edit was sent and the hub has not answered yet: the next edits wait in
+    /// `pending_profile` and go out on top of its answer (review M1).
+    profile_in_flight: bool,
     /// Settings saved while the hub was away; sent with the next profile (ADR 0054).
     pending_profile: Option<(
         crate::app::settings::DeviceSettings,
@@ -639,6 +642,7 @@ impl Shell {
             prefs: None,
             profile_seen: 0,
             conflicts_seen: 0,
+            profile_in_flight: false,
             pending_profile: None,
             heat: crate::heat::HeatState::default(),
             heat_stale: true,
@@ -1913,6 +1917,8 @@ impl Shell {
         };
         let (key, mut view) = (key.copied(), view.clone());
         let mut local = host.device_settings();
+        // every answer to a profile write is a profile
+        self.profile_in_flight = false;
         if key.is_some() {
             if let Some((pending, edits)) = self.pending_profile.take() {
                 // onto the profile the hub just sent, so edits an admin made meanwhile do
@@ -1927,6 +1933,7 @@ impl Shell {
                     own: own.clone(),
                     base_rev: view.rev,
                 });
+                self.profile_in_flight = true;
                 // show what the hub will answer with, not its values from before the save
                 view.own = own;
             } else if !local.profile_synced && view.rev == 0 && view.own.is_empty() {
@@ -1943,6 +1950,7 @@ impl Shell {
                         own,
                         base_rev: 0,
                     });
+                    self.profile_in_flight = true;
                     // the hub answers with the profile that holds them
                     return;
                 }
@@ -1999,6 +2007,9 @@ impl Shell {
     ) {
         use crate::app::profile;
         match self.state.replica.profile() {
+            // the hub has not answered the last edit: this one goes out on top of the
+            // answer, else its base revision would be stale (review M1)
+            Some((Some(_), _)) if self.profile_in_flight => self.queue_profile_edit(s, edits),
             Some((Some(_), view)) => {
                 let own = match &edits {
                     Some(e) => profile::apply_edits(view, e),
@@ -2011,20 +2022,28 @@ impl Shell {
                     base_rev: view.rev,
                 };
                 self.send(msg);
+                self.profile_in_flight = true;
             }
             Some((None, _)) => {}
-            None => {
-                // offline: the later edit of a field wins
-                let merged = match (self.pending_profile.take(), edits) {
-                    (Some((_, Some(mut old))), Some(new)) => {
-                        old.extend(new);
-                        Some(old)
-                    }
-                    (_, e) => e,
-                };
-                self.pending_profile = Some((s.clone(), merged));
-            }
+            None => self.queue_profile_edit(s, edits),
         }
+    }
+
+    /// Keeps an edit for the next profile from the hub (offline, or while an edit is in
+    /// flight); the later edit of a field wins.
+    fn queue_profile_edit(
+        &mut self,
+        s: &crate::app::settings::DeviceSettings,
+        edits: Option<crate::app::profile::FieldEdits>,
+    ) {
+        let merged = match (self.pending_profile.take(), edits) {
+            (Some((_, Some(mut old))), Some(new)) => {
+                old.extend(new);
+                Some(old)
+            }
+            (_, e) => e,
+        };
+        self.pending_profile = Some((s.clone(), merged));
     }
 
     /// [`Shell::apply_device_settings`] for tests.

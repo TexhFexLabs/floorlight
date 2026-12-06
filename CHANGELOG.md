@@ -146,6 +146,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Announcements: an alert that comes back for the same device within 30 minutes (for example
   an open window after a Home Assistant restart) is not spoken again, and a threshold that
   falls from critical to warning is not announced; only a rise in severity is.
+- Two quick settings changes on one device (for example two theme picks over a slow link)
+  no longer end in a false "changed by an admin" notice: the second waits for the hub's
+  answer to the first.
 
 ## [1.1.2] – 2026-12-04
 
