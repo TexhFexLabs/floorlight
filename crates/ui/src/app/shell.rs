@@ -557,6 +557,19 @@ pub struct Shell {
     scene_renders_no_gfx: u64,
     /// Whether the most recent frame rendered the 3D scene (tests, P8.2.1).
     last_frame_rendered_scene: bool,
+    /// When the first frame was drawn; guards the lost-device recovery (Q-RENDER-1).
+    first_frame_ms: Option<u64>,
+    /// The lost-device recovery was asked for once already.
+    gpu_recovery_asked: bool,
+}
+
+/// How long the first frame must lie back before a lost GPU device is recovered.
+const GPU_RECOVERY_AFTER_MS: u64 = 10_000;
+
+/// Whether a lost GPU device should be recovered now: only after a stable start, so a
+/// device that is lost on every start does not reload or restart in a loop.
+fn gpu_recovery_due(first_frame_ms: Option<u64>, now_ms: u64) -> bool {
+    first_frame_ms.is_some_and(|t| now_ms.saturating_sub(t) >= GPU_RECOVERY_AFTER_MS)
 }
 
 impl Shell {
@@ -638,6 +651,8 @@ impl Shell {
             last_camera: None,
             last_desaturation: -1.0,
             scene_renders_no_gfx: 0,
+            first_frame_ms: None,
+            gpu_recovery_asked: false,
             last_frame_rendered_scene: false,
         };
         shell.bind_scene();
@@ -1133,6 +1148,19 @@ impl Shell {
         if self.suspended || self.gfx.is_none() {
             return false;
         }
+        // Nothing drawn on a lost device shows any more (Q-RENDER-1). The loss is seen on
+        // the next frame, which any state change or input asks for.
+        if self.gfx.as_ref().is_some_and(|g| g.gpu.health.is_lost()) {
+            if !self.gpu_recovery_asked && gpu_recovery_due(self.first_frame_ms, now_ms) {
+                self.gpu_recovery_asked = true;
+                tracing::error!("GPU device lost: reloading");
+                if !host.reload_page() {
+                    host.restart();
+                }
+            }
+            return false;
+        }
+        self.first_frame_ms.get_or_insert(now_ms);
         // After an idle pause the first frame advances time by one nominal frame, not by
         // the length of the pause (inertia would jump otherwise).
         let dt_ms = match self.last_frame_ms {
@@ -5694,6 +5722,16 @@ mod tests {
     use super::*;
     use crate::PointerButton;
     use crate::app::state::{first_lamp_centre, house_bounds, project};
+
+    /// Quality Q-RENDER-1: a lost GPU device is recovered (page reload or restart), but
+    /// not while the first frame is under 10 s old, so a device lost at every start
+    /// cannot loop.
+    #[test]
+    fn lost_gpu_recovers_only_after_a_stable_start() {
+        assert!(!gpu_recovery_due(None, 60_000));
+        assert!(!gpu_recovery_due(Some(1_000), 10_999));
+        assert!(gpu_recovery_due(Some(1_000), 11_000));
+    }
 
     /// Design §5.2 "In the room": opening a panel asks for the 24 h history of the room's
     /// sensors (their sparklines) next to the object's own sensor; a lamp in a room

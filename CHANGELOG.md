@@ -113,6 +113,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hub; attribute values from Home Assistant nest at most 32 levels.
 - Home Assistant: an entity list request pending when the connection drops fails at once;
   after the reconnect it no longer swallows replies meant for new commands.
+- A GPU error no longer crashes the app or freezes the page: it is logged and counted. A
+  lost GPU device reloads the page (browser) or restarts the app (native).
 
 ## [1.1.2] – 2026-12-04
 
