@@ -214,8 +214,9 @@ Every role edits its own device's unlocked fields; admins edit every device, the
 - **Hidden floors / rooms**: a display filter for this screen only, not a permission.
 - **Announcements**: HA speaks new alerts on a speaker (`media_player.play_media` + TTS), once per
   speaker, in the device's language, outside quiet hours (default: kiosk night); works while the
-  screen is off. Nothing spoken? Check **Voice** in Settings → Hub, the speaker, **Announce from**
-  and quiet hours, then **Play test**.
+  screen is off. Open windows, low batteries and unavailable devices are notices: they are only
+  spoken with **Announce from** = **All**. Nothing spoken? Check **Voice** in Settings → Hub, the
+  speaker, **Announce from** and quiet hours, then **Play test**.
 - **Defaults** tab (admins): the device form without name, quality and per-house fields.
 - **Devices** tab (admins): **Add a device** (role tile → **Create code**, code + QR), then
   **All devices** with online state and last seen (greyed after 90 days, **Remove**). A device's

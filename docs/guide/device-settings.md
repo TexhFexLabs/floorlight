@@ -53,7 +53,7 @@ Home Assistant can speak new alerts on a speaker, for example "Attention: bedroo
 |---|---|
 | **Announce alerts** | on or off for this device |
 | **Speaker** | a media player, or **Automatic (room)**: the player in the device's location room, else one in the Home Assistant area with the room's name |
-| **Announce from** | **Warnings** or **Critical only** |
+| **Announce from** | **All**, **Warnings** or **Critical only**. Open doors and windows, low batteries and unavailable devices are notices, so they are spoken only with **All** |
 | **Quiet hours** | **Kiosk night** (the default) or an own window |
 | **Test announcement** | **Play test** speaks a short text on this device's speaker (controllers and admins, once every 10 s) |
 
