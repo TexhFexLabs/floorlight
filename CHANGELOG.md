@@ -111,6 +111,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Hub: a client frame with deeply nested attribute values is rejected instead of crashing the
   hub; attribute values from Home Assistant nest at most 32 levels.
+- Home Assistant: an entity list request pending when the connection drops fails at once;
+  after the reconnect it no longer swallows replies meant for new commands.
 
 ## [1.1.2] – 2026-12-04
 

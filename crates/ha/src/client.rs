@@ -575,6 +575,11 @@ impl HaClient {
         if self.auth_list.take().is_some() {
             out.auth_list = Some(Err("disconnected".into()));
         }
+        // ids restart after the next `auth_ok`; a registry request left here would take
+        // the replies meant for new commands
+        if let Some(r) = self.registry.take() {
+            out.entity_list = Some((r.req, Err("disconnected".into())));
+        }
         for (_, cmd) in self.in_flight.drain(..) {
             out.results.push((
                 cmd,
@@ -1452,6 +1457,42 @@ mod tests {
         assert!(out.results.iter().all(
             |(_, o)| matches!(o, CommandOutcome::Err { code, .. } if &**code == "disconnected")
         ));
+    }
+
+    /// Quality Q-HUB-1: a registry request pending at a disconnect fails, and after the
+    /// reconnect a reply to a reused id reaches its command.
+    #[test]
+    fn disconnect_fails_a_pending_registry_request() {
+        let mut c = connected(0);
+        let (ents, _, _) = registry_req(&mut c);
+        let out = input(&mut c, Input::Closed { now_ms: 20 });
+        assert_eq!(out.entity_list, Some((7, Err("disconnected".into()))));
+
+        input(&mut c, Input::Opened { now_ms: 10_000 });
+        text(&mut c, json!({"type":"auth_required"}), 10_000);
+        text(
+            &mut c,
+            json!({"type":"auth_ok","ha_version":"2026.11.0"}),
+            10_000,
+        );
+        let cmd = toggle_cmd();
+        let out = input(
+            &mut c,
+            Input::Command {
+                id: CommandId(9),
+                cmd: &cmd,
+                now_ms: 10_001,
+            },
+        );
+        let ha_id = sent(&out)[0]["id"].as_u64().expect("command id") as u32;
+        assert_eq!(ha_id, ents, "the test needs a reused id");
+        let out = text(
+            &mut c,
+            json!({"id":ha_id,"type":"result","success":true,"result":null}),
+            10_002,
+        );
+        assert_eq!(out.results, vec![(CommandId(9), CommandOutcome::Ok)]);
+        assert!(out.entity_list.is_none());
     }
 
     #[test]
