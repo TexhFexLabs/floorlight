@@ -163,11 +163,14 @@ fn lost_source_marks_its_entities_unavailable() {
         &mut out,
     );
     out.clear();
-    core.mark_unavailable(SourceId(2), &mut out);
+    core.mark_unavailable(SourceId(2), 1_800_000_000.0, &mut out);
     let office = core
         .entity(&EntityRef::new(SourceId(2), "light.office"))
         .unwrap();
     assert_eq!(&*office.state, "unavailable");
+    // quality Q-CORE-2: the alert grace time counts from the loss, not the last change
+    assert_eq!(office.last_changed, 1_800_000_000.0);
+    assert_eq!(office.last_updated, 1_800_000_000.0);
     assert_eq!(
         &*core
             .entity(&EntityRef::new(SourceId(0), "light.a"))
@@ -178,6 +181,6 @@ fn lost_source_marks_its_entities_unavailable() {
     assert!(matches!(&out[0], ServerMsg::EntityDelta(d) if d.len() == 1));
     // a second call changes nothing and sends nothing
     out.clear();
-    core.mark_unavailable(SourceId(2), &mut out);
+    core.mark_unavailable(SourceId(2), 1_800_000_060.0, &mut out);
     assert!(out.is_empty());
 }

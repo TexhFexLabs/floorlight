@@ -1546,7 +1546,8 @@ impl Io {
         if let Some(state) = ev.state
             && state != floorlight_protocol::ConnectionState::Connected
         {
-            self.core.mark_unavailable(ev.source, &mut self.msgs);
+            self.core
+                .mark_unavailable(ev.source, unix_ms() as f64 / 1000.0, &mut self.msgs);
         }
         self.core.on_source(
             ev.source,

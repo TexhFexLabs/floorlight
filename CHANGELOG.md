@@ -122,6 +122,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   back to the old values while the hub answers.
 - A theme pick in the rail (and Save in the editor's settings window) changes only the
   fields it touches; own values that equal the admin default stay own.
+- Alerts: an entity of an extra source that drops out counts as unavailable from that moment;
+  the two-minute grace time is no longer skipped, so a short blip raises no alert or
+  announcement.
 
 ## [1.1.2] – 2026-12-04
 

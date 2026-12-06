@@ -314,10 +314,13 @@ impl Core {
     }
 
     /// Marks every entity of `source` unavailable (an extra HA instance lost its
-    /// connection; review I2). Its next snapshot restores them. Sends only real changes.
+    /// connection; review I2) as of `now_s` (Unix seconds), so the alert grace time
+    /// counts from the loss (Q-CORE-2). Its next snapshot restores them. Sends only real
+    /// changes.
     pub fn mark_unavailable(
         &mut self,
         source: floorlight_protocol::SourceId,
+        now_s: f64,
         out: &mut Vec<ServerMsg>,
     ) {
         let diffs: Vec<EntityDiff> = self
@@ -328,7 +331,9 @@ impl Core {
                 id: id.clone(),
                 state: floorlight_protocol::EntityState {
                     state: "unavailable".into(),
-                    ..s.clone()
+                    attributes: s.attributes.clone(),
+                    last_changed: now_s,
+                    last_updated: now_s,
                 },
             })
             .collect();
