@@ -280,6 +280,10 @@ impl IoThread {
                     demo,
                 } = parts;
                 let mut io = Io::new(cfg, tls, local, house, w);
+                if demo.is_some() {
+                    // the demo's engines speak like HA's do (the voice picker, 1.2.1)
+                    io.tts_voices = floorlight_sources::demo::tts_voices();
+                }
                 io.demo = demo;
                 io.ca_pem = ca;
                 io.reset_artwork();
@@ -1290,7 +1294,7 @@ impl Io {
             self.fanout.send_to(
                 session,
                 ServerMsg::Refused {
-                    what: "test-announce".into(),
+                    what: "test-announce-no-speaker".into(),
                 },
                 &self.core,
             );

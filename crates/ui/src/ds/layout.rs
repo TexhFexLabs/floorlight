@@ -81,6 +81,13 @@ pub fn row(
     row_with(ui, label, help, |_| {}, control);
 }
 
+/// The width of a settings-row text field or select, so the right edge column reads as
+/// one (1.2.1).
+pub const FIELD_W: f32 = 240.0;
+
+/// A field for long values (URLs, tokens); its neighbours in the same card use it too.
+pub const FIELD_W_WIDE: f32 = 320.0;
+
 /// The height every settings-row control lines up on: a text field, a select and a
 /// segmented control are this tall (44 at Touch).
 pub fn control_h(t: &Tokens) -> f32 {

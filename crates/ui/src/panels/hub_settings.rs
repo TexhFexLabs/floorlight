@@ -131,6 +131,9 @@ pub struct HubSettingsPanel {
     base: Option<HubSettings>,
     /// The TTS engine's menu is open (P10.5.3).
     tts_menu: bool,
+    /// The voice language's menu is open and its search text (1.2.1).
+    lang_menu: bool,
+    lang_query: String,
 }
 
 impl HubSettingsPanel {
@@ -352,7 +355,7 @@ impl HubSettingsPanel {
                     row(ui, &i18n.t("hub-settings-new-token"), None, |ui| {
                         TextField::new(&mut d.token)
                             .password()
-                            .width(220.0)
+                            .width(crate::ds::layout::FIELD_W_WIDE)
                             .show(ui);
                     });
                 } else {
@@ -440,6 +443,42 @@ impl HubSettingsPanel {
                         }
                     },
                 );
+                // the language that voice speaks (1.2.1): HA Cloud knows `de-DE`, not `de`
+                let engine = d.tts_engine.clone().or_else(|| {
+                    tts.iter()
+                        .map(|(r, _)| r.id.as_str())
+                        .min()
+                        .map(str::to_owned)
+                });
+                let codes: &[Box<str>] = engine
+                    .as_deref()
+                    .and_then(|e| base.tts_voices.iter().find(|v| &*v.engine == e))
+                    .map_or(&[], |v| v.languages.as_slice());
+                // a language the new engine does not speak goes back to Automatic
+                if !codes.is_empty()
+                    && let Some(l) = &d.tts_language
+                    && !codes.iter().any(|c| c.eq_ignore_ascii_case(l))
+                {
+                    d.tts_language = None;
+                }
+                crate::ds::surfaces::Section::separator(ui);
+                row(
+                    ui,
+                    &i18n.t("hub-settings-tts-language"),
+                    Some(&i18n.t("hub-settings-tts-language-hint")),
+                    |ui| {
+                        if let Some(pick) = language_menu(
+                            ui,
+                            i18n,
+                            d.tts_language.as_deref(),
+                            codes,
+                            &mut self.lang_menu,
+                            &mut self.lang_query,
+                        ) {
+                            d.tts_language = pick;
+                        }
+                    },
+                );
             },
         );
         // the floating save bar saves (P10.5.1); a bad port is said here
@@ -450,6 +489,113 @@ impl HubSettingsPanel {
             );
         }
     }
+}
+
+/// The voice language's select (1.2.1): "Automatic" and every language of the engine,
+/// by name, searchable, the common ones first. `Some(pick)` when one was picked
+/// (`None` = Automatic).
+fn language_menu(
+    ui: &mut egui::Ui,
+    i18n: &I18n,
+    current: Option<&str>,
+    codes: &[Box<str>],
+    open: &mut bool,
+    query: &mut String,
+) -> Option<Option<String>> {
+    use crate::ds::widgets::{MenuItem, Select, TextField};
+    use crate::lang_names::{display, matches, ordered};
+    let t = crate::ds::tokens(ui.ctx());
+    let lang = i18n.lang();
+    let auto = i18n.t("hub-settings-tts-language-auto").into_owned();
+    let shown = current.map_or_else(|| auto.clone(), |c| display(c, lang));
+    let w = crate::ds::layout::FIELD_W.min(ui.available_width());
+    let r = ui
+        .allocate_ui(egui::vec2(w, 40.0), |ui| {
+            ui.set_width(w);
+            Select::new(&shown).open(*open).show(ui)
+        })
+        .inner;
+    if r.clicked() {
+        *open = !*open;
+        query.clear();
+    }
+    let mut pick = None;
+    let search_id = egui::Id::unique("hub-tts-language-search");
+    // as wide as a name with its code, flush with the select's right edge
+    let pw = 320.0_f32.max(w);
+    let anchor = egui::Rect::from_x_y_ranges(r.rect.max.x - pw..=r.rect.max.x, r.rect.y_range());
+    crate::ds::surfaces::Popover::new("hub-tts-language", anchor)
+        .width(pw)
+        .show(ui.ctx(), open, |ui| {
+            if codes.len() > 8 {
+                let f = TextField::new(query)
+                    .id(search_id)
+                    .placeholder(&i18n.t("hub-settings-tts-language-search"))
+                    .show(ui);
+                if r.clicked() {
+                    f.request_focus();
+                }
+                ui.add_space(t.space[1]);
+            }
+            let (top, rest) = ordered(codes, lang);
+            let hit = |i: &usize| matches(&codes[*i], query);
+            let top: Vec<usize> = top.into_iter().filter(hit).collect();
+            let rest: Vec<usize> = rest.into_iter().filter(hit).collect();
+            egui::ScrollArea::vertical()
+                .max_height(340.0)
+                // one height while searching, so the list does not jump above/below
+                .auto_shrink([false, codes.len() <= 8])
+                .show(ui, |ui| {
+                    if query.trim().is_empty()
+                        && MenuItem::new(&auto)
+                            .selected(current.is_none())
+                            .show(ui)
+                            .clicked()
+                    {
+                        pick = Some(None);
+                    }
+                    let mut group = |ui: &mut egui::Ui, key: &str, ix: &[usize]| {
+                        if ix.is_empty() {
+                            return;
+                        }
+                        ui.add_space(t.space[1]);
+                        ui.label(crate::ds::text::eyebrow(&i18n.t(key), &t));
+                        for &i in ix {
+                            let code = &*codes[i];
+                            let name = display(code, lang);
+                            let on = current.is_some_and(|c| c.eq_ignore_ascii_case(code));
+                            if MenuItem::new(&name)
+                                .detail(code)
+                                .selected(on)
+                                .show(ui)
+                                .clicked()
+                            {
+                                pick = Some(Some(code.to_owned()));
+                            }
+                        }
+                    };
+                    group(ui, "hub-settings-tts-language-common", &top);
+                    group(ui, "hub-settings-tts-language-all", &rest);
+                    if top.is_empty() && rest.is_empty() {
+                        ui.label(
+                            crate::ds::text::small(
+                                i18n.t(if codes.is_empty() {
+                                    "hub-settings-tts-language-unknown"
+                                } else {
+                                    "hub-settings-tts-language-none"
+                                })
+                                .as_ref(),
+                                &t,
+                            )
+                            .color(t.dim),
+                        );
+                    }
+                });
+        });
+    if pick.is_some() {
+        *open = false;
+    }
+    pick
 }
 
 /// The TTS engines Home Assistant has (`tts.*` entities), by name (P10.5.3).

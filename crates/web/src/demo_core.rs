@@ -205,7 +205,7 @@ impl DemoCore {
             addon: true,
             tts_engine: None,
             tts_language: None,
-            tts_voices: Vec::new(),
+            tts_voices: floorlight_sources::demo::tts_voices(),
         };
 
         Self {

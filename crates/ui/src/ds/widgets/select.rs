@@ -74,9 +74,11 @@ impl<'a> Select<'a> {
 }
 
 /// One row of a popover menu: full width, 32 px (44 at Touch); the selected row has a card
-/// fill and an accent dot.
+/// fill and an accent dot. A long label is cut at the row's end; an optional detail
+/// (a code, a count) stands dim at the right.
 pub struct MenuItem<'a> {
     label: &'a str,
+    detail: Option<&'a str>,
     selected: bool,
 }
 
@@ -84,8 +86,15 @@ impl<'a> MenuItem<'a> {
     pub fn new(label: &'a str) -> Self {
         Self {
             label,
+            detail: None,
             selected: false,
         }
+    }
+
+    /// A dim text at the row's right end, e.g. the language code `de-DE`.
+    pub fn detail(mut self, detail: &'a str) -> Self {
+        self.detail = Some(detail);
+        self
     }
 
     pub fn selected(mut self, selected: bool) -> Self {
@@ -117,14 +126,30 @@ impl<'a> MenuItem<'a> {
         } else {
             mix_oklab(t.dim, t.text, hover)
         };
+        // the dot's room stays free, selected or not, so details line up
+        let mut end = rect.max.x - 26.0;
+        if let Some(d) = self.detail {
+            let dg = galley(ui, d, font(Weight::Regular, t.size.small), t.dim);
+            let x = end - dg.size().x;
+            ui.painter().galley(
+                pos2(x, rect.center().y - dg.size().y / 2.0),
+                dg,
+                fade(t.dim, enabled),
+            );
+            end = x - 12.0;
+        }
         let g = galley(ui, self.label, font(Weight::Regular, t.size.body), fg);
-        p.galley(
-            pos2(rect.min.x + 10.0, rect.center().y - g.size().y / 2.0),
-            g,
-            fade(fg, enabled),
-        );
+        let clip = egui::Rect::from_min_max(rect.min, pos2(end.max(rect.min.x), rect.max.y));
+        ui.painter()
+            .with_clip_rect(clip.intersect(ui.clip_rect()))
+            .galley(
+                pos2(rect.min.x + 10.0, rect.center().y - g.size().y / 2.0),
+                g,
+                fade(fg, enabled),
+            );
         if self.selected {
-            p.circle_filled(pos2(rect.max.x - 14.0, rect.center().y), 3.0, t.accent);
+            ui.painter()
+                .circle_filled(pos2(rect.max.x - 14.0, rect.center().y), 3.0, t.accent);
         }
         focus_ring(ui, &resp, rect, t.radius.button, &t);
         resp

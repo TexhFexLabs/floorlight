@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Announcements on Home Assistant Cloud stayed silent: the hub sent the bare language
+  (`de`), which HA Cloud refuses ("Language de is not supported"). The hub now asks HA
+  which languages each TTS engine speaks and sends one of them (`de-DE`).
+- "Play test" now says whether Home Assistant played the announcement, with HA's message
+  if it did not, or that the device has no speaker. A failed alert announcement is logged.
+
+### Changed
+
+- Settings → Hub → Announcements: pick the voice (engine) first, then its language by
+  name ("German (Austria)"), searchable, with the seven most used languages on top.
+- Settings: every section spans the window, text fields and selects share one width, and
+  the backup file tab uses the same rows as the other tabs.
+- The demo has two TTS engines, so the voice picker can be tried without Home Assistant.
+- Protocol 5 (ADR 0058): update the add-on and every app together.
+
 ## [1.2.0] – 2026-12-06
 
 ### Added

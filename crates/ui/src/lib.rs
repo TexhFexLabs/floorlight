@@ -17,6 +17,8 @@ pub mod hud;
 pub mod i18n;
 pub mod info_card;
 pub mod kiosk;
+pub mod lang_names;
+mod lang_names_gen;
 pub mod lists;
 pub mod media_bar;
 pub mod osk;

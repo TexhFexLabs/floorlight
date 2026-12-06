@@ -126,6 +126,8 @@ pub struct AppState {
     entity_req: u32,
     /// The hub refused the entity list (not an admin; P5.F.5).
     entities_refused: bool,
+    /// The last test announcement's state (1.2.1).
+    announce_test: Option<crate::panels::settings::AnnounceTest>,
     /// The last theme import's answer (P6.1.1).
     theme_imported: Option<Result<(), floorlight_protocol::Notice>>,
     /// Bundles (P6.1.2): an export to save, a preview, the last apply's notes.
@@ -434,6 +436,7 @@ impl AppState {
             entities: None,
             entity_req: 0,
             entities_refused: false,
+            announce_test: None,
             theme_imported: None,
             bundle_download: None,
             backups: None,
@@ -758,6 +761,22 @@ impl AppState {
     /// The hub refused the last entity list request: this device is not an admin.
     pub fn entities_refused(&self) -> bool {
         self.entities_refused
+    }
+
+    /// The last test announcement's state (1.2.1).
+    pub fn announce_test(&self) -> Option<&crate::panels::settings::AnnounceTest> {
+        self.announce_test.as_ref()
+    }
+
+    /// Sends a test announcement and waits for the hub's answer.
+    pub fn send_announce_test(&mut self, end: &ClientEnd) {
+        use crate::panels::settings::AnnounceTest;
+        self.announce_test = Some(
+            match end.send(floorlight_protocol::ClientMsg::TestAnnounce) {
+                Ok(()) => AnnounceTest::Pending,
+                Err(e) => AnnounceTest::Failed(e.to_string().into()),
+            },
+        );
     }
 
     /// Flies to the object `id` (the object list, P5.F.5): its room framed around it, the
@@ -1482,6 +1501,13 @@ impl AppState {
                     changed = true;
                     continue;
                 }
+                ServerMsg::TestAnnounceResult { error } => {
+                    use crate::panels::settings::AnnounceTest;
+                    self.announce_test =
+                        Some(error.map_or(AnnounceTest::Played, AnnounceTest::Failed));
+                    changed = true;
+                    continue;
+                }
                 ServerMsg::CredentialsResult { ok, error } => {
                     self.credentials_result = Some((ok, error));
                     changed = true;
@@ -1490,6 +1516,12 @@ impl AppState {
                 ServerMsg::Refused { what } => {
                     if &*what == "list-entities" {
                         self.entities_refused = true;
+                    }
+                    if &*what == "test-announce" {
+                        self.announce_test = Some(crate::panels::settings::AnnounceTest::Refused);
+                    }
+                    if &*what == "test-announce-no-speaker" {
+                        self.announce_test = Some(crate::panels::settings::AnnounceTest::NoSpeaker);
                     }
                     changed = true;
                     continue;

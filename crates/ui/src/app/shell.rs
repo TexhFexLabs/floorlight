@@ -2180,7 +2180,7 @@ impl Shell {
             Some(SettingsAction::ImportTheme) => {
                 host.pick_file(crate::app::host::FilePurpose::Theme)
             }
-            Some(SettingsAction::TestAnnounce) => self.send(ClientMsg::TestAnnounce),
+            Some(SettingsAction::TestAnnounce) => self.state.send_announce_test(&self.client),
             Some(SettingsAction::Restart) => host.restart(),
             Some(SettingsAction::ExportBundle { with_secrets }) => {
                 self.send(ClientMsg::ExportBundle { with_secrets });
@@ -5029,6 +5029,7 @@ fn build_ui(
                     profiles: app.profiles(),
                     me: app.replica.profile().and_then(|(k, _)| k.copied()),
                     other: app.other_profile(),
+                    announce_test: app.announce_test(),
                     info: &ui.process,
                     kiosk: ui.kiosk,
                     admin,
@@ -5114,6 +5115,7 @@ fn build_ui(
                         profiles: app.profiles(),
                         me: app.replica.profile().and_then(|(k, _)| k.copied()),
                         other: app.other_profile(),
+                        announce_test: app.announce_test(),
                         info: &ui.process,
                         kiosk: ui.kiosk,
                         admin,
