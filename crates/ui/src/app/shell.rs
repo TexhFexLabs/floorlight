@@ -4938,6 +4938,10 @@ fn build_ui(
                     info: &ui.process,
                     kiosk: ui.kiosk,
                     admin,
+                    control: app
+                        .replica
+                        .role()
+                        .is_some_and(|r| r >= floorlight_protocol::Role::Controller),
                     hub: ui.hub,
                     hub_settings: app.hub_settings(),
                     hub_status,
@@ -5019,6 +5023,10 @@ fn build_ui(
                         info: &ui.process,
                         kiosk: ui.kiosk,
                         admin,
+                        control: app
+                            .replica
+                            .role()
+                            .is_some_and(|r| r >= floorlight_protocol::Role::Controller),
                         hub: ui.hub,
                         hub_settings: app.hub_settings(),
                         hub_status,

@@ -35,3 +35,7 @@ Until 1.1 every device kept its own settings locally (`config.toml` or `localSto
 ## Consequences
 - The hub gains a second private store next to `devices.toml`. Removing a paired device also removes its profile.
 - The hub settings' theme fields now read and write the admin defaults; the device form (P10.5.x) takes over the per-device choice.
+
+## Addendum 1 (phase 10 review I1, 2026-12-06): test announcements
+- [C] `TestAnnounce` needs the controller role (it drives `media_player.play_media`, like a command), a device key (an HA panel session without an id is refused) and at most one per device every 10 s (`TEST_ANNOUNCE_GAP_MS`); a refused test is answered with `Refused { what: "test-announce" }`. The form hides **Play test** for viewers.
+- Every role still picks its own device's speaker for real alerts; that only chooses where the house's alerts play for that device, and each alert is spoken once per speaker.

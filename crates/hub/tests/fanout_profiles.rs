@@ -613,7 +613,7 @@ fn house_switch_pushes_profiles_with_the_new_stem() {
 fn test_announce_targets_own_speaker() {
     let mut core = Core::new();
     let mut f = fanout("announce");
-    let (s, _q) = paired(&mut f, &mut core, Role::Viewer, 7);
+    let (s, _q) = paired(&mut f, &mut core, Role::Controller, 7);
     let speaker = own(&[(FieldKey::AnnounceSpeaker, "media_player.hall")]);
     assert!(f.on_client(&mut core, s, set(None, speaker, 0)).is_none());
     let routed = f.on_client(&mut core, s, ClientMsg::TestAnnounce);
@@ -629,4 +629,48 @@ fn test_announce_targets_own_speaker() {
     let views = f.device_views();
     assert_eq!(views.len(), 1, "offline devices still count");
     assert_eq!(&*views[0].house, "home");
+}
+
+/// Phase 10 review I1: a device cannot make a speaker talk in a loop; a second test within
+/// the window is refused and never reaches the core host.
+#[test]
+fn test_announce_is_rate_limited() {
+    let mut core = Core::new();
+    let mut f = fanout("announce-limit");
+    let (s, q) = paired(&mut f, &mut core, Role::Controller, 7);
+    assert!(matches!(
+        f.on_client(&mut core, s, ClientMsg::TestAnnounce),
+        Some(Routed::TestAnnounce { .. })
+    ));
+    q.drain();
+    for _ in 0..3 {
+        assert!(f.on_client(&mut core, s, ClientMsg::TestAnnounce).is_none());
+    }
+    let refused = q
+        .drain()
+        .into_iter()
+        .filter(|m| matches!(m, ServerMsg::Refused { what } if &**what == "test-announce"))
+        .count();
+    assert_eq!(refused, 3);
+    // Another device has its own window.
+    let (other, _) = paired(&mut f, &mut core, Role::Controller, 8);
+    assert!(matches!(
+        f.on_client(&mut core, other, ClientMsg::TestAnnounce),
+        Some(Routed::TestAnnounce { .. })
+    ));
+}
+
+/// Phase 10 review I1: an HA panel session without a device id has no speaker of its own,
+/// so its test is refused instead of playing on the default speaker.
+#[test]
+fn test_announce_without_device_is_refused() {
+    let mut core = Core::new();
+    let mut f = fanout("announce-anon");
+    let (s, q) = ingress(&mut f, &mut core, Role::Controller, "kim");
+    assert!(f.on_client(&mut core, s, ClientMsg::TestAnnounce).is_none());
+    assert!(
+        q.drain()
+            .iter()
+            .any(|m| matches!(m, ServerMsg::Refused { what } if &**what == "test-announce"))
+    );
 }

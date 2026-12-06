@@ -144,6 +144,9 @@ pub struct SettingsView<'a> {
     pub kiosk: bool,
     /// The session may change hub-wide settings.
     pub admin: bool,
+    /// The session may switch things (controller or admin); a viewer gets no test
+    /// announcement (review I1).
+    pub control: bool,
     /// Paired devices exist on this core host (hub roles and clients of a hub).
     pub hub: bool,
     pub hub_settings: Option<&'a HubSettings>,
@@ -2842,7 +2845,7 @@ fn announce_section(
                 }
             },
         );
-        if kind == FormKind::This {
+        if kind == FormKind::This && v.control {
             Section::separator(ui);
             crate::ds::layout::row(
                 ui,

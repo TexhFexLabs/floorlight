@@ -55,7 +55,7 @@ Home Assistant can speak new alerts on a speaker, for example "Attention: bedroo
 | **Speaker** | a media player, or **Automatic (room)**: the player in the device's location room, else one in the Home Assistant area with the room's name |
 | **Announce from** | **Warnings** or **Critical only** |
 | **Quiet hours** | **Kiosk night** (the default) or an own window |
-| **Test announcement** | **Play test** speaks a short text on this device's speaker |
+| **Test announcement** | **Play test** speaks a short text on this device's speaker (controllers and admins, once every 10 s) |
 
 Each alert is spoken once per speaker, in the device's language, even if several devices share the speaker. The voice is the TTS engine in **Settings → Hub → Announcements → Voice** (the first engine HA offers if none is set).
 

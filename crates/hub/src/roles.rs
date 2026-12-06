@@ -5,7 +5,7 @@ use floorlight_protocol::{ClientMsg, Role};
 /// `true` if a session with `role` may send `msg`.
 ///
 /// - viewer: `Hello`, `GetHouse`, `GetArtwork` and `GetHistory` (it receives state)
-/// - controller: plus `Command`
+/// - controller: plus `Command` and `TestAnnounce`
 /// - admin: everything (house edits, the entity list for the editor, settings, devices)
 pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
     match msg {
@@ -16,9 +16,9 @@ pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
         | ClientMsg::GetDeviceControls { .. }
         | ClientMsg::Identify { .. }
         | ClientMsg::GetProfile { target: None }
-        | ClientMsg::SetProfile { target: None, .. }
-        | ClientMsg::TestAnnounce => true,
-        ClientMsg::Command { .. } => role >= Role::Controller,
+        | ClientMsg::SetProfile { target: None, .. } => true,
+        // A test announcement plays on a speaker through HA, like a command (review I1).
+        ClientMsg::Command { .. } | ClientMsg::TestAnnounce => role >= Role::Controller,
         ClientMsg::SaveHouse { .. }
         | ClientMsg::ListEntities { .. }
         | ClientMsg::ListDevices
@@ -259,7 +259,6 @@ mod tests {
             },
             ClientMsg::GetProfile { target: None },
             own_set,
-            ClientMsg::TestAnnounce,
         ];
         let admin_only = [
             ClientMsg::GetProfile { target: other },
@@ -293,6 +292,15 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Phase 10 review I1: a test announcement drives an HA service on a speaker, so it
+    /// needs the controller right, like any command.
+    #[test]
+    fn test_announce_needs_controller() {
+        assert!(!allowed(Role::Viewer, &ClientMsg::TestAnnounce));
+        assert!(allowed(Role::Controller, &ClientMsg::TestAnnounce));
+        assert!(allowed(Role::Admin, &ClientMsg::TestAnnounce));
     }
 
     /// P7.6.3: only an admin switches the served house.

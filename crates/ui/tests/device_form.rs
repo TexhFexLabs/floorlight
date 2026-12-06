@@ -167,7 +167,7 @@ fn reset_clears_overrides_after_confirm() {
 /// core host for a test announcement on this device's speaker.
 #[test]
 fn announce_fields_save_and_test_button_sends_test_announce() {
-    let (mut shell, server, mut host) = open(Role::Viewer, Profile::default());
+    let (mut shell, server, mut host) = open(Role::Controller, Profile::default());
     let out = pass(&mut shell, &mut host, 60);
     assert!(has(&out, "ANNOUNCEMENTS"), "{:?}", texts(&out));
     assert!(has(&out, "Automatic (room)"), "{:?}", texts(&out));
@@ -184,4 +184,14 @@ fn announce_fields_save_and_test_button_sends_test_announce() {
     let sent = sent_own(&server);
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(sent[0].value(FieldKey::AnnounceMin, None), Some("critical"));
+}
+
+/// Phase 10 review I1: the hub refuses a viewer's test announcement, so the form does not
+/// offer the button; the viewer still picks its speaker and severity.
+#[test]
+fn viewer_has_no_test_button() {
+    let (mut shell, _s, mut host) = open(Role::Viewer, Profile::default());
+    let out = pass(&mut shell, &mut host, 60);
+    assert!(has(&out, "ANNOUNCEMENTS"), "{:?}", texts(&out));
+    assert!(!has(&out, "Play test"), "{:?}", texts(&out));
 }

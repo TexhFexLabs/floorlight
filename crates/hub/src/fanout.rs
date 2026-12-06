@@ -233,7 +233,13 @@ pub struct Fanout {
     clock: fn() -> u64,
     /// The served house's file stem: per-house profile values belong to it.
     house_stem: Box<str>,
+    /// The last test announcement per device (Unix ms), for [`TEST_ANNOUNCE_GAP_MS`].
+    last_test: Vec<(DeviceKey, u64)>,
 }
+
+/// The least time between two test announcements of one device (review I1): a device must
+/// not be able to make a speaker talk in a loop.
+pub const TEST_ANNOUNCE_GAP_MS: u64 = 10_000;
 
 impl Default for Fanout {
     fn default() -> Self {
@@ -379,6 +385,7 @@ impl Fanout {
             gone: Vec::new(),
             profiles: None,
             clock: || 0,
+            last_test: Vec::new(),
             house_stem: "home".into(),
         }
     }
@@ -1008,7 +1015,16 @@ impl Fanout {
                 ControlFlow::Break(None)
             }
             ClientMsg::TestAnnounce => {
-                let Some(view) = self.view_of(own_key) else {
+                // A session without a device (an HA panel browser without storage) has no
+                // speaker of its own; a device gets one test per gap.
+                let now = (self.clock)();
+                let allowed = own_key.is_some_and(|k| self.claim_test_slot(k, now));
+                let view = if allowed { self.view_of(own_key) } else { None };
+                let Some(view) = view else {
+                    if let Some(i) = self.index(sid) {
+                        let what = "test-announce".into();
+                        self.reply(i, ServerMsg::Refused { what }, core);
+                    }
                     return ControlFlow::Break(None);
                 };
                 ControlFlow::Break(Some(Routed::TestAnnounce {
@@ -1023,6 +1039,21 @@ impl Fanout {
                 ControlFlow::Break(self.device_action(core, sid, target, action))
             }
             other => ControlFlow::Continue(other),
+        }
+    }
+
+    /// `true` (and records `now`) if `key` may play a test announcement now.
+    fn claim_test_slot(&mut self, key: DeviceKey, now: u64) -> bool {
+        match self.last_test.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, last)) if now.saturating_sub(*last) < TEST_ANNOUNCE_GAP_MS => false,
+            Some((_, last)) => {
+                *last = now;
+                true
+            }
+            None => {
+                self.last_test.push((key, now));
+                true
+            }
         }
     }
 
