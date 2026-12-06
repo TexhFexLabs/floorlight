@@ -459,7 +459,7 @@ fn list_orders_online_first() {
         b,
         ClientMsg::Identify {
             browser: [3; 16],
-            agent: "Firefox Linux".into(),
+            agent: "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0".into(),
         },
     );
     f.close(b);
@@ -497,7 +497,10 @@ fn list_orders_online_first() {
     );
     assert!(rows[0].online && !rows[1].online && !rows[2].online);
     assert_eq!(rows[2].kind, DeviceKind::Browser);
-    assert_eq!(&*rows[2].name, "Firefox Linux");
+    assert_eq!(
+        &*rows[2].name, "Firefox Linux",
+        "review M3: a label, not the raw agent"
+    );
     assert_eq!(rows[2].first_user.as_deref(), Some("kim"));
 }
 

@@ -482,7 +482,11 @@ impl Fanout {
                 rows.push(ProfileEntry {
                     key: *key,
                     name: stored_name(key)
-                        .or_else(|| d.agent.clone())
+                        .or_else(|| {
+                            d.agent
+                                .as_deref()
+                                .map(|a| crate::profiles::agent_label(a).into())
+                        })
                         .unwrap_or_default(),
                     kind,
                     role,

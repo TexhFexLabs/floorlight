@@ -135,6 +135,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   blocks per UI pass).
 - Save in the save-or-discard question saves every settings form with edits, not only the
   first one; closing the window no longer drops the others.
+- Devices tab: an HA panel browser is listed as "Safari iPad", "Chrome Windows" and so on
+  instead of its raw user agent; a device's own name is capped at 64 characters like a
+  rename; an admin save of the defaults keeps keys written by a newer hub.
 
 ## [1.1.2] – 2026-12-04
 

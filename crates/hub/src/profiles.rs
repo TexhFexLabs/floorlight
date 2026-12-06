@@ -518,6 +518,41 @@ impl FileDevice {
     }
 }
 
+/// A short label for an HA panel browser's user agent: "<browser> <platform>" such as
+/// "Safari iPad" (design §4.1, review M3); "Browser" for anything unknown.
+pub fn agent_label(agent: &str) -> String {
+    let has = |s: &str| agent.contains(s);
+    let browser = if has("Home Assistant/") {
+        "HA app"
+    } else if has("Edg/") || has("EdgiOS/") || has("EdgA/") {
+        "Edge"
+    } else if has("Firefox/") || has("FxiOS/") {
+        "Firefox"
+    } else if has("Chrome/") || has("CriOS/") {
+        "Chrome"
+    } else if has("Safari/") || has("AppleWebKit/") {
+        "Safari"
+    } else {
+        return "Browser".to_owned();
+    };
+    let platform = if has("iPad") {
+        "iPad"
+    } else if has("iPhone") {
+        "iPhone"
+    } else if has("Android") {
+        "Android"
+    } else if has("Windows") {
+        "Windows"
+    } else if has("Macintosh") || has("Mac OS X") {
+        "Mac"
+    } else if has("Linux") || has("X11") {
+        "Linux"
+    } else {
+        return browser.to_owned();
+    };
+    format!("{browser} {platform}")
+}
+
 /// `name` trimmed and cut to [`MAX_NAME_CHARS`].
 fn capped_name(name: &str) -> String {
     name.trim().chars().take(MAX_NAME_CHARS).collect()
@@ -861,6 +896,51 @@ mod tests {
         );
         s.rename(TABLET, "").unwrap();
         assert_eq!(s.view(&TABLET).get(FieldKey::Name, None).0, None);
+    }
+
+    /// Review M3: an HA panel browser is listed as "<browser> <platform>", not with its
+    /// raw user agent.
+    #[test]
+    fn agent_label_is_browser_and_platform() {
+        let cases = [
+            (
+                "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+                "Safari iPad",
+            ),
+            (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1",
+                "Chrome iPhone",
+            ),
+            (
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+                "Safari Mac",
+            ),
+            (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
+                "Edge Windows",
+            ),
+            (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                "Chrome Windows",
+            ),
+            (
+                "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0",
+                "Firefox Linux",
+            ),
+            (
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+                "Chrome Android",
+            ),
+            (
+                "Home Assistant/2024.11.1 (io.robbie.HomeAssistant; build:2024.1103; iOS 18.1.0) Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+                "HA app iPhone",
+            ),
+            ("curl/8.0", "Browser"),
+            ("", "Browser"),
+        ];
+        for (agent, label) in cases {
+            assert_eq!(agent_label(agent), label, "{agent}");
+        }
     }
 
     /// Review N1: a device's own name is capped like an admin's rename.
