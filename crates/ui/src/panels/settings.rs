@@ -18,7 +18,8 @@ use crate::app::settings::{
 use crate::overlay::MarkerDensity;
 
 /// The widest the settings' form column gets; the floating save bar lines up with it.
-pub const FORM_MAX_WIDTH: f32 = 880.0;
+/// No cap since 1.2.1 (owner): every section spans the window.
+pub const FORM_MAX_WIDTH: f32 = f32::INFINITY;
 
 /// A tab of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -195,6 +196,24 @@ pub struct SettingsView<'a> {
         floorlight_protocol::DeviceKey,
         &'a floorlight_protocol::ProfileView,
     )>,
+    /// The last test announcement's state (1.2.1).
+    pub announce_test: Option<&'a AnnounceTest>,
+}
+
+/// How the last test announcement went (1.2.1): Home Assistant's own words when it did
+/// not play it, so a voice that does not speak the language shows up here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AnnounceTest {
+    /// Sent; the hub has not answered yet.
+    Pending,
+    /// Home Assistant played it.
+    Played,
+    /// Home Assistant (or the queue) refused it, with the message.
+    Failed(Box<str>),
+    /// The hub refused it: too soon after the last test, or not allowed.
+    Refused,
+    /// No speaker for this device, or Home Assistant has no TTS engine.
+    NoSpeaker,
 }
 
 /// The window's state.
@@ -1472,55 +1491,64 @@ impl SettingsPanel {
                     TextField::new(&mut self.login_url)
                         .mono()
                         .placeholder("ws://homeassistant.local:8123/api/websocket") // i18n-ok: an example value
-                        .width(320.0)
+                        .width(crate::ds::layout::FIELD_W_WIDE)
                         .show(ui);
                 });
                 crate::ds::surfaces::Section::separator(ui);
                 row(ui, &i18n.t("ha-login-user"), None, |ui| {
-                    TextField::new(&mut self.login_user).width(220.0).show(ui);
+                    TextField::new(&mut self.login_user)
+                        .width(crate::ds::layout::FIELD_W_WIDE)
+                        .show(ui);
                 });
                 crate::ds::surfaces::Section::separator(ui);
                 row(ui, &i18n.t("ha-login-password"), None, |ui| {
                     TextField::new(&mut self.login_password)
                         .password()
-                        .width(220.0)
+                        .width(crate::ds::layout::FIELD_W_WIDE)
                         .show(ui);
                 });
                 let ready = !self.login_url.trim().is_empty()
                     && !self.login_user.trim().is_empty()
                     && !self.login_password.is_empty();
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled_ui(ready, |ui| {
-                            Button::new(&i18n.t("ha-login-sign-in"))
-                                .kind(ButtonKind::Primary)
-                                .show(ui)
-                        })
-                        .inner
-                        .clicked()
-                    {
-                        action = Some(SettingsAction::HaLogin {
-                            url: self.login_url.trim().to_owned(),
-                            username: self.login_user.trim().to_owned(),
-                            password: std::mem::take(&mut self.login_password),
-                        });
-                    }
-                    match state {
-                        Some(HaLoginState::Done) => {
-                            ui.label(
-                                crate::ds::text::small(i18n.t("ha-login-done").as_ref(), &t)
-                                    .color(t.ok),
-                            );
+                // the action sits in the controls' column, its answer to its left
+                let row_h = crate::ds::layout::control_h(&t);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), row_h),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        if ui
+                            .add_enabled_ui(ready, |ui| {
+                                Button::new(&i18n.t("ha-login-sign-in"))
+                                    .kind(ButtonKind::Primary)
+                                    .show(ui)
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            action = Some(SettingsAction::HaLogin {
+                                url: self.login_url.trim().to_owned(),
+                                username: self.login_user.trim().to_owned(),
+                                password: std::mem::take(&mut self.login_password),
+                            });
                         }
-                        Some(HaLoginState::Failed { code }) => {
-                            let key = format!("ha-login-failed-{code}");
-                            ui.label(
-                                crate::ds::text::small(i18n.t(&key).as_ref(), &t).color(t.alert),
-                            );
+                        match state {
+                            Some(HaLoginState::Done) => {
+                                ui.label(
+                                    crate::ds::text::small(i18n.t("ha-login-done").as_ref(), &t)
+                                        .color(t.ok),
+                                );
+                            }
+                            Some(HaLoginState::Failed { code }) => {
+                                let key = format!("ha-login-failed-{code}");
+                                ui.label(
+                                    crate::ds::text::small(i18n.t(&key).as_ref(), &t)
+                                        .color(t.alert),
+                                );
+                            }
+                            _ => {}
                         }
-                        _ => {}
-                    }
-                });
+                    },
+                );
             }
         });
         ui.label(crate::ds::text::small(i18n.t("ha-login-or-token").as_ref(), &t).color(t.faint));
@@ -1627,46 +1655,71 @@ impl SettingsPanel {
         use crate::ds::widgets::{Button, ButtonKind, Checkbox};
         let t = crate::ds::tokens(ui.ctx());
         let mut action = None;
+        // rows like every other tab: label and help left, the control right (1.2.1)
         Section::new(&i18n.t("bundle-export")).show(ui, |ui| {
-            Checkbox::new(
-                &mut self.export_secrets,
+            let with = self.export_secrets;
+            crate::ds::layout::row_with(
+                ui,
                 &i18n.t("bundle-include-credentials"),
-            )
-            .show(ui);
-            if self.export_secrets {
-                ui.label(
-                    crate::ds::text::small(i18n.t("bundle-secrets-warning").as_ref(), &t)
-                        .color(t.warn),
-                );
-                if !v.secure {
-                    ui.label(
-                        crate::ds::text::small(i18n.t("bundle-secrets-insecure").as_ref(), &t)
-                            .color(t.dim),
-                    );
-                }
-            }
-            if Button::new(&i18n.t("bundle-export-button"))
-                .kind(ButtonKind::Secondary)
-                .icon(crate::ds::icon::Icon::Download)
-                .show(ui)
-                .clicked()
-            {
-                action = Some(SettingsAction::ExportBundle {
-                    with_secrets: self.export_secrets,
-                });
-            }
+                None,
+                |ui| {
+                    if with {
+                        ui.label(
+                            crate::ds::text::small(i18n.t("bundle-secrets-warning").as_ref(), &t)
+                                .color(t.warn),
+                        );
+                        if !v.secure {
+                            ui.label(
+                                crate::ds::text::small(
+                                    i18n.t("bundle-secrets-insecure").as_ref(),
+                                    &t,
+                                )
+                                .color(t.dim),
+                            );
+                        }
+                    }
+                },
+                |ui| {
+                    crate::ds::widgets::Switch::new(&mut self.export_secrets).show(ui);
+                },
+            );
+            Section::separator(ui);
+            crate::ds::layout::row(
+                ui,
+                &i18n.t("bundle-export-row"),
+                Some(&i18n.t("bundle-export-row-hint")),
+                |ui| {
+                    if Button::new(&i18n.t("bundle-export-button"))
+                        .kind(ButtonKind::Secondary)
+                        .icon(crate::ds::icon::Icon::Download)
+                        .show(ui)
+                        .clicked()
+                    {
+                        action = Some(SettingsAction::ExportBundle {
+                            with_secrets: self.export_secrets,
+                        });
+                    }
+                },
+            );
         });
         ui.add_space(t.space[4]);
         Section::new(&i18n.t("bundle-import")).show(ui, |ui| match v.bundle_preview {
             None => {
-                if Button::new(&i18n.t("bundle-import-button"))
-                    .kind(ButtonKind::Secondary)
-                    .icon(crate::ds::icon::Icon::Upload)
-                    .show(ui)
-                    .clicked()
-                {
-                    action = Some(SettingsAction::ImportBundle);
-                }
+                crate::ds::layout::row(
+                    ui,
+                    &i18n.t("bundle-import-row"),
+                    Some(&i18n.t("bundle-import-row-hint")),
+                    |ui| {
+                        if Button::new(&i18n.t("bundle-import-button"))
+                            .kind(ButtonKind::Secondary)
+                            .icon(crate::ds::icon::Icon::Upload)
+                            .show(ui)
+                            .clicked()
+                        {
+                            action = Some(SettingsAction::ImportBundle);
+                        }
+                    },
+                );
             }
             Some(d) => {
                 let mut args = crate::FluentArgs::new();
@@ -1846,7 +1899,9 @@ impl OtherActions {
                     // is laid out right to left, on a narrow one left to right
                     let rtl = ui.layout().prefer_right_to_left();
                     if !rtl {
-                        TextField::new(&mut self.rename).width(220.0).show(ui);
+                        TextField::new(&mut self.rename)
+                            .width(crate::ds::layout::FIELD_W)
+                            .show(ui);
                     }
                     let name = self.rename.trim().to_owned();
                     let changed = !name.is_empty() && entry.is_none_or(|e| *e.name != *name);
@@ -1863,7 +1918,9 @@ impl OtherActions {
                         picked = Some(A::Rename(name.as_str().into()));
                     }
                     if rtl {
-                        TextField::new(&mut self.rename).width(220.0).show(ui);
+                        TextField::new(&mut self.rename)
+                            .width(crate::ds::layout::FIELD_W)
+                            .show(ui);
                     }
                 },
             );
@@ -2383,7 +2440,7 @@ fn form_sections(
                 let (lo, hi) = crate::app::host::ROOM_LABEL_DIST_RANGE_M;
                 Slider::new(&mut d.prefs.room_label_dist_m, lo..=hi)
                     .suffix(" m")
-                    .width(220.0)
+                    .width(crate::ds::layout::FIELD_W)
                     .show(ui);
             },
         );
@@ -2640,7 +2697,7 @@ fn form_sections(
                         if TextField::new(&mut text)
                             .mono()
                             .placeholder("server:7420") // i18n-ok: an example value
-                            .width(220.0)
+                            .width(crate::ds::layout::FIELD_W)
                             .show(ui)
                             .changed()
                         {
@@ -2660,7 +2717,7 @@ fn form_sections(
                     let mut text = d.device_name.clone().unwrap_or_default();
                     if TextField::new(&mut text)
                         .placeholder(&v.info.hostname)
-                        .width(220.0)
+                        .width(crate::ds::layout::FIELD_W)
                         .show(ui)
                         .changed()
                     {
@@ -2715,7 +2772,7 @@ fn form_sections(
                 let mut pct = (d.kiosk.dim_level * 100.0).round();
                 if Slider::new(&mut pct, 5.0..=100.0)
                     .suffix(" %")
-                    .width(220.0)
+                    .width(crate::ds::layout::FIELD_W)
                     .show(ui)
                     .changed()
                 {
@@ -2733,7 +2790,7 @@ fn form_sections(
                 TextField::new(night_text)
                     .mono()
                     .placeholder("22:00-06:00")
-                    .width(160.0)
+                    .width(crate::ds::layout::FIELD_W)
                     .show(ui);
             },
         );
@@ -2934,10 +2991,35 @@ fn announce_section(
         );
         if kind == FormKind::This && v.control {
             Section::separator(ui);
-            crate::ds::layout::row(
+            let t = crate::ds::tokens(ui.ctx());
+            crate::ds::layout::row_with(
                 ui,
                 &i18n.t("settings-announce-test"),
                 Some(&i18n.t("settings-announce-test-hint")),
+                |ui| {
+                    let (text, color) = match v.announce_test {
+                        None => return,
+                        Some(AnnounceTest::Pending) => {
+                            (i18n.t("settings-announce-test-pending").into_owned(), t.dim)
+                        }
+                        Some(AnnounceTest::Played) => {
+                            (i18n.t("settings-announce-test-played").into_owned(), t.ok)
+                        }
+                        Some(AnnounceTest::Refused) => (
+                            i18n.t("settings-announce-test-refused").into_owned(),
+                            t.alert,
+                        ),
+                        Some(AnnounceTest::NoSpeaker) => (
+                            i18n.t("settings-announce-test-no-speaker").into_owned(),
+                            t.alert,
+                        ),
+                        Some(AnnounceTest::Failed(e)) => (
+                            format!("{}: {e}", i18n.t("settings-announce-test-failed")),
+                            t.alert,
+                        ),
+                    };
+                    ui.label(crate::ds::text::small(&text, &t).color(color));
+                },
                 |ui| {
                     if Button::new(&i18n.t("settings-announce-test-button"))
                         .kind(ButtonKind::Secondary)
@@ -3323,7 +3405,7 @@ pub(crate) fn select_menu(
     open: &mut bool,
 ) -> Option<usize> {
     use crate::ds::widgets::{MenuItem, Select};
-    let w = 240.0_f32.min(ui.available_width());
+    let w = crate::ds::layout::FIELD_W.min(ui.available_width());
     let r = ui
         .allocate_ui(egui::vec2(w, 40.0), |ui| {
             ui.set_width(w);

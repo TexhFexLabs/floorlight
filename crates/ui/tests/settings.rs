@@ -331,6 +331,8 @@ fn login_form_walks_through_mfa() {
         .send(ServerMsg::HubSettings(floorlight_protocol::HubSettings {
             addon: false,
             tts_engine: None,
+            tts_language: None,
+            tts_voices: Vec::new(),
             quick: Vec::new(),
             ha_url: Some("ws://ha.local:8123/api/websocket".into()),
             theme: None,
@@ -495,6 +497,8 @@ fn hub_settings_with_houses() -> floorlight_protocol::HubSettings {
     floorlight_protocol::HubSettings {
         addon: false,
         tts_engine: None,
+        tts_language: None,
+        tts_voices: Vec::new(),
         quick: Vec::new(),
         ha_url: None,
         theme: None,

@@ -243,6 +243,8 @@ fn hub_settings() -> floorlight_protocol::HubSettings {
         alerts: Default::default(),
         addon: false,
         tts_engine: None,
+        tts_language: None,
+        tts_voices: Vec::new(),
     }
 }
 
@@ -367,6 +369,8 @@ fn alert_thresholds_admin_only() {
     let mut hs = floorlight_protocol::HubSettings {
         addon: false,
         tts_engine: None,
+        tts_language: None,
+        tts_voices: Vec::new(),
         quick: Vec::new(),
         ha_url: None,
         theme: None,
@@ -426,12 +430,10 @@ fn hub_tab_shows_floating_bar_when_dirty() {
     click_label(&mut shell, &mut host, "Light", 200);
     let out = pass(&mut shell, &mut host, 300);
     assert!(has(&out, "Unsaved changes"), "{:?}", texts(&out));
-    // the bar lines up with the form's cards (owner at the P10.5.1 preview)
+    // the bar lines up with the form's cards (owner at the P10.5.1 preview), which span
+    // the page since 1.2.1
     let bar = area_rect(&shell, "settings-dirty-bar").expect("bar area");
-    assert!(
-        (bar.width() - floorlight_ui::panels::settings::FORM_MAX_WIDTH).abs() < 1.0,
-        "{bar:?}"
-    );
+    assert!(bar.width() > 1000.0, "{bar:?}");
     assert!(bar.max.y <= 900.0 - 16.0 + 0.5, "{bar:?}");
     drain(&s);
     click_label(&mut shell, &mut host, "Save", 400);
@@ -514,4 +516,52 @@ fn save_on_close_saves_every_dirty_tab() {
         "the hub form was saved: {sent:?}"
     );
     assert!(shell.take_quit(), "everything saved: the window closes");
+}
+
+/// 1.2.1: the voice's language is picked by name from the engine's own list, the common
+/// languages first, and saved with the hub settings as the engine's code.
+#[test]
+fn voice_language_is_picked_by_name() {
+    // tall, so the announcements at the end of the hub tab are on screen
+    let (mut shell, s, mut host) = shell_with(minimal_house(), (1440, 3000), vec![], "en");
+    s.send(ServerMsg::Welcome {
+        role: Role::Admin,
+        house_rev: 1,
+        device: None,
+    })
+    .unwrap();
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    let mut hub = hub_settings();
+    hub.tts_engine = Some("tts.cloud".into());
+    hub.tts_voices = vec![floorlight_protocol::TtsVoice {
+        engine: "tts.cloud".into(),
+        languages: vec!["de-AT".into(), "de-DE".into(), "en-US".into()],
+    }];
+    s.send(ServerMsg::HubSettings(hub)).unwrap();
+    shell.wake(90, &mut host);
+    shell.ui.page_request = Some(Page::Settings(Tab::Hub));
+    pass(&mut shell, &mut host, 100);
+    click_label(&mut shell, &mut host, "Automatic (device language)", 200);
+    let out = pass(&mut shell, &mut host, 300);
+    let all = texts(&out);
+    let at = |s: &str| {
+        all.iter()
+            .position(|t| t == s)
+            .unwrap_or_else(|| panic!("{s}: {all:?}"))
+    };
+    // English and German lead in their usual country, Austria follows under all languages
+    assert!(at("English (United States)") < at("German (Germany)"));
+    assert!(at("German (Germany)") < at("ALL LANGUAGES"));
+    assert!(at("ALL LANGUAGES") < at("German (Austria)"));
+    assert!(has(&out, "de-AT"), "the code stands beside the name");
+    click_label(&mut shell, &mut host, "German (Austria)", 400);
+    drain(&s);
+    click_label(&mut shell, &mut host, "Save", 500);
+    pass(&mut shell, &mut host, 600);
+    let saved = drain(&s).into_iter().find_map(|m| match m {
+        floorlight_protocol::ClientMsg::SetHubSettings(h) => Some(h),
+        _ => None,
+    });
+    assert_eq!(saved.expect("saved").tts_language.as_deref(), Some("de-AT"));
 }

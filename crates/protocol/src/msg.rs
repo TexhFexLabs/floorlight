@@ -10,7 +10,7 @@ use crate::profile::{
 };
 
 /// Bumped on every incompatible change to [`ServerMsg`] or [`ClientMsg`].
-pub const PROTOCOL_VERSION: u16 = 4;
+pub const PROTOCOL_VERSION: u16 = 5;
 
 /// The largest file a client uploads in one message (`ClientMsg::ImportBundle`): the
 /// hub's 16 MiB message limit minus room for the frame itself (phase 6 review I1).
@@ -107,7 +107,7 @@ impl std::fmt::Debug for Secret {
 
 /// Hub-wide settings as admins see and edit them: `hub.toml` without the paths that never
 /// leave the hub, and never the HA token (only whether one is stored).
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct HubSettings {
     pub ha_url: Option<Box<str>>,
     /// The theme mode: `"auto"` (default), `"dark"` or `"light"` (P5.3.1).
@@ -147,6 +147,23 @@ pub struct HubSettings {
     /// first one Home Assistant has.
     #[serde(default)]
     pub tts_engine: Option<Box<str>>,
+    /// The language the announcements are spoken in, a code of the engine's list
+    /// (`de-DE`, 1.2.1); `None`: each device's language, matched to the engine.
+    #[serde(default)]
+    pub tts_language: Option<Box<str>>,
+    /// Read-only: Home Assistant's TTS engines and the languages each speaks (1.2.1);
+    /// empty until HA answered. `SetHubSettings` ignores it.
+    #[serde(default)]
+    pub tts_voices: Vec<TtsVoice>,
+}
+
+/// A TTS engine and the language codes it speaks, as Home Assistant lists them (1.2.1).
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct TtsVoice {
+    /// The `tts.*` entity.
+    pub engine: Box<str>,
+    /// BCP 47 codes as HA writes them (`de-DE`, `de`, `en-us`).
+    pub languages: Vec<Box<str>>,
 }
 
 /// When the core's alert rules fire (ADR 0043), editable by admins in Settings → Hub.
@@ -454,6 +471,11 @@ pub enum ServerMsg {
     /// A `SetProfile` was based on an old revision: the hub's version won and was sent
     /// right before this message.
     ProfileConflict,
+    /// The answer to [`ClientMsg::TestAnnounce`] once Home Assistant answered (1.2.1):
+    /// `None` when HA played it, else HA's message.
+    TestAnnounceResult {
+        error: Option<Box<str>>,
+    },
 }
 
 /// The domains a quick access chip may show (ADR 0047): toggles, runs and modes.
@@ -918,6 +940,8 @@ mod tests {
             ServerMsg::HubSettings(HubSettings {
                 addon: false,
                 tts_engine: None,
+                tts_language: None,
+                tts_voices: Vec::new(),
                 quick: Vec::new(),
                 ha_url: Some("ws://ha:8123/api/websocket".into()),
                 theme: None,
@@ -970,6 +994,8 @@ mod tests {
             ClientMsg::SetHubSettings(HubSettings {
                 addon: false,
                 tts_engine: None,
+                tts_language: None,
+                tts_voices: Vec::new(),
                 quick: Vec::new(),
                 ha_url: None,
                 theme: Some("dark".into()),
@@ -1065,8 +1091,34 @@ mod tests {
     /// 3 since 1.1.0 (P9.2, ADR 0051): `ThemePalette` gained `outdoor_floor`, so a 1.0
     /// client would misread the themes of a 1.1 hub.
     /// 4 since 1.2.0 (phase 10, ADR 0055): device profiles and per-device themes.
-    fn version_is_4() {
-        assert_eq!(PROTOCOL_VERSION, 4);
+    /// 5 since 1.2.1 (ADR 0055 addendum 1): the hub settings carry the announcement
+    /// voice's language and the engines' languages; `TestAnnounceResult`.
+    fn version_is_5() {
+        assert_eq!(PROTOCOL_VERSION, 5);
+    }
+
+    /// 1.2.1: the voice language, the engines' languages and the test result round-trip.
+    #[test]
+    fn voice_settings_round_trip() {
+        let s = HubSettings {
+            tts_engine: Some("tts.home_assistant_cloud".into()),
+            tts_language: Some("de-AT".into()),
+            tts_voices: vec![TtsVoice {
+                engine: "tts.home_assistant_cloud".into(),
+                languages: vec!["de-AT".into(), "de-DE".into()],
+            }],
+            ..HubSettings::default()
+        };
+        let m = ServerMsg::HubSettings(s);
+        assert_eq!(decode::<ServerMsg>(&encode(&m)).unwrap(), m);
+        for m in [
+            ServerMsg::TestAnnounceResult { error: None },
+            ServerMsg::TestAnnounceResult {
+                error: Some("Language de is not supported".into()),
+            },
+        ] {
+            assert_eq!(decode::<ServerMsg>(&encode(&m)).unwrap(), m);
+        }
     }
 
     /// Phase 10: every new message survives postcard.

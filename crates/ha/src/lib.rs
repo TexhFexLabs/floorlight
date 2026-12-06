@@ -12,7 +12,7 @@ pub mod wire;
 pub use backoff::Backoff;
 pub use client::{
     AuthListResult, HISTORY_TIMEOUT_MS, HaClient, HaClientConfig, HaUser, HistoryResult, Input,
-    Outputs, PING_INTERVAL_MS, Token,
+    Outputs, PING_INTERVAL_MS, Token, TtsEngine, TtsEnginesResult,
 };
 pub use compressed::decode_compressed;
 pub use wire::{HaCoreConfig, HaError, Incoming, parse_incoming};

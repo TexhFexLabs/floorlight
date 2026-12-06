@@ -21,6 +21,65 @@ pub struct Listener {
     pub quiet: Option<(u16, u16)>,
     /// The language of its texts (`de`, `en`).
     pub lang: Box<str>,
+    /// The language code the engine speaks them in (`de-DE`, see [`voice_language`]);
+    /// `None`: the engine's own default.
+    pub voice: Option<Box<str>>,
+}
+
+/// The usual country of a language, for engines that list only regional variants (HA
+/// Cloud has `de-AT`, `de-CH`, `de-DE`).
+const USUAL_REGION: [(&str, &str); 12] = [
+    ("de", "de"),
+    ("en", "us"),
+    ("es", "es"),
+    ("fr", "fr"),
+    ("it", "it"),
+    ("nl", "nl"),
+    ("pt", "pt"),
+    ("sv", "se"),
+    ("da", "dk"),
+    ("nb", "no"),
+    ("pl", "pl"),
+    ("ja", "jp"),
+];
+
+/// The code of `supported` that speaks the language `lang` (`de`): `lang` itself, else
+/// its usual country (`de-DE`), else its first variant; `None` when the engine does not
+/// speak it. Without a list (HA did not answer yet) `lang` itself, as before 1.2.1.
+pub fn voice_language(lang: &str, supported: Option<&[Box<str>]>) -> Option<Box<str>> {
+    let Some(list) = supported else {
+        return Some(lang.into());
+    };
+    let region_of = |code: &str| -> Option<String> {
+        let (base, rest) = code.split_once(['-', '_'])?;
+        base.eq_ignore_ascii_case(lang)
+            .then(|| rest.to_ascii_lowercase())
+    };
+    let usual = USUAL_REGION
+        .iter()
+        .find(|(l, _)| l.eq_ignore_ascii_case(lang))
+        .map(|(_, r)| *r);
+    list.iter()
+        .find(|c| c.eq_ignore_ascii_case(lang))
+        .or_else(|| usual.and_then(|u| list.iter().find(|c| region_of(c).as_deref() == Some(u))))
+        .or_else(|| list.iter().find(|c| region_of(c).is_some()))
+        .cloned()
+}
+
+/// The language of the spoken texts: German for a German voice set on the hub, English
+/// for any other voice; without one the device's language `device`.
+pub fn text_language(voice: Option<&str>, device: &str) -> Box<str> {
+    match voice {
+        Some(v) => {
+            let base = v.split(['-', '_']).next().unwrap_or(v);
+            if base.eq_ignore_ascii_case("de") {
+                "de".into()
+            } else {
+                "en".into()
+            }
+        }
+        None => device.into(),
+    }
 }
 
 /// Whether `minute` (after local midnight) lies in the window `(start, end)`; a window
@@ -50,13 +109,19 @@ fn url_encode(s: &str) -> String {
     out
 }
 
-/// `media_player.play_media` on `speaker` with `text` spoken by the TTS entity `engine`.
-pub fn play_media(speaker: &EntityRef, engine: &str, text: &str, lang: &str) -> Command {
-    let id = format!(
-        "media-source://tts/{engine}?message={}&language={}",
-        url_encode(text),
-        url_encode(lang)
-    );
+/// `media_player.play_media` on `speaker` with `text` spoken by the TTS entity `engine`
+/// in `language` (a code of the engine's list; `None`: the engine's default).
+pub fn play_media(
+    speaker: &EntityRef,
+    engine: &str,
+    text: &str,
+    language: Option<&str>,
+) -> Command {
+    let mut id = format!("media-source://tts/{engine}?message={}", url_encode(text));
+    if let Some(l) = language {
+        id.push_str("&language=");
+        id.push_str(&url_encode(l));
+    }
     // key-sorted, like every attribute list
     let data = vec![
         ("announce".into(), AttrValue::Bool(true)),
@@ -163,7 +228,12 @@ impl Announcer {
                     continue;
                 }
                 speakers.push(&l.speaker);
-                out.push(play_media(&l.speaker, engine, &text(a, &l.lang), &l.lang));
+                out.push(play_media(
+                    &l.speaker,
+                    engine,
+                    &text(a, &l.lang),
+                    l.voice.as_deref(),
+                ));
             }
             if out.len() > before {
                 self.remember(known, a, now_ms);
@@ -219,6 +289,7 @@ mod tests {
             min,
             quiet: None,
             lang: "en".into(),
+            voice: Some("en".into()),
         }
     }
 
@@ -261,6 +332,76 @@ mod tests {
 
     fn targets(cmds: &[Command]) -> Vec<&str> {
         cmds.iter().map(|c| c.target().id.as_str()).collect()
+    }
+
+    fn codes(list: &[&str]) -> Vec<Box<str>> {
+        list.iter().map(|&c| c.into()).collect()
+    }
+
+    /// 1.2.1: HA Cloud speaks `de-DE`, not `de`: the device's language is matched to the
+    /// engine's list, the usual country first.
+    #[test]
+    fn voice_language_matches_the_engines_list() {
+        let cloud = codes(&[
+            "de-AT", "de-CH", "de-DE", "en-AU", "en-GB", "en-US", "fr-CA",
+        ]);
+        assert_eq!(
+            voice_language("de", Some(cloud.as_slice())).as_deref(),
+            Some("de-DE")
+        );
+        assert_eq!(
+            voice_language("en", Some(cloud.as_slice())).as_deref(),
+            Some("en-US")
+        );
+        // no usual country in the list: the first variant
+        assert_eq!(
+            voice_language("fr", Some(cloud.as_slice())).as_deref(),
+            Some("fr-CA")
+        );
+        let google = codes(&["de", "en", "en-us", "en-uk"]);
+        assert_eq!(
+            voice_language("de", Some(google.as_slice())).as_deref(),
+            Some("de")
+        );
+        assert_eq!(
+            voice_language("en", Some(google.as_slice())).as_deref(),
+            Some("en")
+        );
+        let lower = codes(&["en-gb", "en-us"]);
+        assert_eq!(
+            voice_language("en", Some(lower.as_slice())).as_deref(),
+            Some("en-us")
+        );
+        // the engine does not speak it: no language, HA takes the engine's own
+        assert_eq!(
+            voice_language("de", Some(codes(&["en-US"]).as_slice())),
+            None
+        );
+        // the list is not known (yet): the plain code, as before
+        assert_eq!(voice_language("de", None).as_deref(), Some("de"));
+    }
+
+    /// 1.2.1: a voice language set on the hub picks the text language too: German texts
+    /// for a German voice, English ones for any other.
+    #[test]
+    fn text_language_follows_a_set_voice() {
+        assert_eq!(&*text_language(Some("de-AT"), "en"), "de");
+        assert_eq!(&*text_language(Some("en-GB"), "de"), "en");
+        assert_eq!(&*text_language(Some("fr-FR"), "de"), "en");
+        assert_eq!(&*text_language(None, "de"), "de");
+    }
+
+    /// Without a language the media id has no `language` parameter.
+    #[test]
+    fn play_media_without_language() {
+        let Command::CallService { data, .. } =
+            play_media(&e("media_player.k"), "tts.cloud", "Hi", None);
+        assert_eq!(
+            floorlight_protocol::attr(&data, "media_content_id"),
+            Some(&AttrValue::Str(
+                "media-source://tts/tts.cloud?message=Hi".into()
+            ))
+        );
     }
 
     #[test]

@@ -88,7 +88,9 @@ fn every_drawn_character_has_a_glyph() {
 fn ui_strings_use_only_covered_typographic_glyphs() {
     let bad: Vec<char> = ui_chars()
         .into_iter()
-        .filter(|&c| !ALLOWED.contains(c))
+        // letters are text, not symbols: language and country names (1.2.1) spell
+        // "Curaçao" and "Bokmål"; the glyph test above checks Geist draws them
+        .filter(|&c| !ALLOWED.contains(c) && !c.is_alphabetic())
         .collect();
     assert!(
         bad.is_empty(),

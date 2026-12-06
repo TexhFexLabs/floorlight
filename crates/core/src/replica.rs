@@ -146,6 +146,7 @@ impl Replica {
             | ServerMsg::Devices(_)
             | ServerMsg::PairCode { .. }
             | ServerMsg::HubSettings(_)
+            | ServerMsg::TestAnnounceResult { .. }
             | ServerMsg::CredentialsResult { .. }
             | ServerMsg::Heartbeat
             | ServerMsg::Artwork { .. }

@@ -21,6 +21,10 @@ pub struct Scenario {
     /// `config/auth/list` (P8.13.2): `(user id, admin)`. Empty: the request is refused
     /// (like a token that may not read the user list).
     pub auth_list: Vec<(String, bool)>,
+    /// `tts/engine/list` (1.2.1): `(engine entity, languages)`. A `media_player.play_media`
+    /// with a `media-source://tts/<engine>` id whose `language` the engine does not list
+    /// fails like Home Assistant ("Language de is not supported").
+    pub tts_engines: Vec<(String, Vec<String>)>,
 }
 
 /// A Home Assistant user for the login flow (P6.2.1).
@@ -44,6 +48,7 @@ impl Default for Scenario {
             users: Vec::new(),
             access_ttl_s: 1800,
             auth_list: Vec::new(),
+            tts_engines: Vec::new(),
         }
     }
 }

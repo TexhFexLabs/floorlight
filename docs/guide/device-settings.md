@@ -55,9 +55,9 @@ Home Assistant can speak new alerts on a speaker, for example "Attention: bedroo
 | **Speaker** | a media player, or **Automatic (room)**: the player in the device's location room, else one in the Home Assistant area with the room's name |
 | **Announce from** | **All**, **Warnings** or **Critical only**. Open doors and windows, low batteries and unavailable devices are notices, so they are spoken only with **All** |
 | **Quiet hours** | **Kiosk night** (the default) or an own window |
-| **Test announcement** | **Play test** speaks a short text on this device's speaker (controllers and admins, once every 10 s) |
+| **Test announcement** | **Play test** speaks a short text on this device's speaker (controllers and admins, once every 10 s) and says below the button whether Home Assistant played it, with Home Assistant's message if not |
 
-Each alert is spoken once per speaker, in the device's language, even if several devices share the speaker. The same alert on the same device (for example a window that is still open after Home Assistant restarted) is not spoken again within 30 minutes after it ended, unless it got more severe. The voice is the TTS engine in **Settings → Hub → Announcements → Voice** (the first engine HA offers if none is set).
+Each alert is spoken once per speaker, in the device's language, even if several devices share the speaker. The same alert on the same device (for example a window that is still open after Home Assistant restarted) is not spoken again within 30 minutes after it ended, unless it got more severe. The voice is the TTS engine in **Settings → Hub → Announcements → Voice** (the first engine HA offers if none is set). **Language** below it lists every language that engine speaks, by name, with a search field; the seven most used languages come first. **Automatic (device language)** takes each device's language in the engine's usual variant, for example `de-DE` for German on Home Assistant Cloud and `de` on Google Translate.
 
 ## Settings → Defaults (admins)
 

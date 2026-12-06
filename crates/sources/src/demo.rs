@@ -550,6 +550,91 @@ const SERVERS: &[(&str, &str, i64)] = &[
 /// `media_player` features: pause, volume set, previous, next, select source, play.
 const MEDIA_FEATURES: f64 = (1 + 4 + 16 + 32 + 2048 + 16_384) as f64;
 /// The demo's quick access chips (P8.11.2): two lamps, a scene and a mode.
+/// The demo's TTS engines and their names (1.2.1).
+pub const TTS: [(&str, &str); 2] = [
+    ("tts.google_translate_de_com", "Google Translate"),
+    ("tts.home_assistant_cloud", "Home Assistant Cloud"),
+];
+
+/// The languages the demo's TTS engines speak, as Home Assistant lists them: Google
+/// with bare codes, Home Assistant Cloud with regions (1.2.1).
+pub fn tts_languages(engine: &str) -> &'static [&'static str] {
+    match engine {
+        "tts.google_translate_de_com" => &[
+            "af", "ar", "bg", "bn", "bs", "ca", "cs", "da", "de", "el", "en", "en-au", "en-ca",
+            "en-gb", "en-in", "en-us", "es", "es-es", "es-us", "et", "fi", "fr", "fr-ca", "fr-fr",
+            "hi", "hr", "hu", "id", "is", "it", "ja", "ko", "lt", "lv", "nl", "no", "pl", "pt",
+            "pt-br", "pt-pt", "ro", "ru", "sk", "sr", "sv", "sw", "ta", "th", "tr", "uk", "vi",
+            "zh-CN", "zh-TW",
+        ],
+        "tts.home_assistant_cloud" => &[
+            "ar-EG",
+            "ar-SA",
+            "bg-BG",
+            "ca-ES",
+            "cs-CZ",
+            "da-DK",
+            "de-AT",
+            "de-CH",
+            "de-DE",
+            "el-GR",
+            "en-AU",
+            "en-CA",
+            "en-GB",
+            "en-IE",
+            "en-IN",
+            "en-US",
+            "es-AR",
+            "es-ES",
+            "es-MX",
+            "es-US",
+            "fi-FI",
+            "fr-BE",
+            "fr-CA",
+            "fr-CH",
+            "fr-FR",
+            "he-IL",
+            "hi-IN",
+            "hr-HR",
+            "hu-HU",
+            "id-ID",
+            "it-IT",
+            "ja-JP",
+            "ko-KR",
+            "nb-NO",
+            "nl-BE",
+            "nl-NL",
+            "pl-PL",
+            "pt-BR",
+            "pt-PT",
+            "ro-RO",
+            "ru-RU",
+            "sk-SK",
+            "sl-SI",
+            "sr-Latn-RS",
+            "sv-SE",
+            "th-TH",
+            "tr-TR",
+            "uk-UA",
+            "vi-VN",
+            "zh-CN",
+            "zh-HK",
+            "zh-TW",
+        ],
+        _ => &[],
+    }
+}
+
+/// The demo's engines with their languages, as the hub sends them (1.2.1).
+pub fn tts_voices() -> Vec<floorlight_protocol::TtsVoice> {
+    TTS.iter()
+        .map(|(id, _)| floorlight_protocol::TtsVoice {
+            engine: (*id).into(),
+            languages: tts_languages(id).iter().map(|&l| l.into()).collect(),
+        })
+        .collect()
+}
+
 pub const QUICK: [&str; 4] = [
     "light.wohnzimmer_decke",
     "light.kueche_pendel",
@@ -781,6 +866,17 @@ impl DemoSource {
                 t - 3600.0,
             ),
         ));
+        // two TTS engines for the announcements' voice (1.2.1)
+        for (id, name) in TTS {
+            states.push((
+                r(id),
+                state(
+                    "unknown",
+                    sorted(vec![("friendly_name", s(name))]),
+                    t - 86_400.0,
+                ),
+            ));
+        }
         // the Apple TV's remote (the panel's d-pad, P4.2.3)
         states.push((
             r("remote.wohnzimmer"),

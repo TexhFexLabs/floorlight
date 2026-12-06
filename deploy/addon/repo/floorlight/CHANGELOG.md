@@ -3,6 +3,13 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 1.2.1
+- Announcements on Home Assistant Cloud work: the hub sends a language the TTS engine speaks (`de-DE`, not `de`).
+- Settings → Hub → Announcements: pick the voice, then its language by name, searchable, common languages on top.
+- "Play test" says whether Home Assistant played it, with HA's message if not.
+- Settings: every section spans the window; fields line up.
+- Protocol 5: update the add-on and every app together.
+
 ## 1.2.0
 - Device profiles on the hub: every app, kiosk and panel browser has its own settings (theme, UI size, location room, notifications, hidden floors and rooms); admins set defaults and locks for all devices in Settings → Devices and Defaults.
 - Alert announcements: a new alert can be spoken on a Home Assistant speaker (TTS, music ducks), in the device's language, outside quiet hours.

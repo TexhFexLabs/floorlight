@@ -212,3 +212,37 @@ fn theme_mode_row_saves_to_own_layer() {
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(sent[0].value(FieldKey::ThemeMode, None), Some("dark"));
 }
+
+/// 1.2.1: "Play test" says how it went, in Home Assistant's words when HA refused it
+/// (HA Cloud's "Language de is not supported" used to fail silently).
+#[test]
+fn test_announcement_shows_home_assistants_answer() {
+    let (mut shell, server, mut host) = open(Role::Admin, Profile::default());
+    click_label(&mut shell, &mut host, "Play test", 100);
+    assert!(
+        drain(&server)
+            .iter()
+            .any(|m| matches!(m, ClientMsg::TestAnnounce)),
+        "the test is sent"
+    );
+    let out = pass(&mut shell, &mut host, 300);
+    assert!(
+        texts(&out).iter().any(|t| t.starts_with("Sent")),
+        "{:?}",
+        texts(&out)
+    );
+    server
+        .send(ServerMsg::TestAnnounceResult {
+            error: Some("Language de is not supported".into()),
+        })
+        .unwrap();
+    shell.wake(350, &mut host);
+    let out = pass(&mut shell, &mut host, 400);
+    assert!(
+        texts(&out)
+            .iter()
+            .any(|t| t.contains("Language de is not supported")),
+        "{:?}",
+        texts(&out)
+    );
+}

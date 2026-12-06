@@ -39,7 +39,7 @@ impl Card {
     }
 }
 
-/// An eyebrow title over a card whose rows are separated by hairlines (call
+/// An eyebrow title over a full-width card whose rows are separated by hairlines (call
 /// [`Section::separator`] between rows).
 pub struct Section<'a> {
     eyebrow: &'a str,
@@ -55,6 +55,8 @@ impl<'a> Section<'a> {
         ui.label(text::eyebrow(self.eyebrow, &t));
         ui.add_space(t.space[1]);
         Card::new().show(ui, |ui| {
+            // every section spans the form, however narrow its rows (1.2.1)
+            ui.set_min_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = t.space[2];
             add(ui)
         })

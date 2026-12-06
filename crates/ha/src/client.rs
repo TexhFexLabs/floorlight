@@ -91,6 +91,46 @@ pub enum Input<'a> {
     AuthList {
         now_ms: u64,
     },
+    /// The TTS engines and their languages (`tts/engine/list`, 1.2.1). One request at a
+    /// time.
+    TtsEngines {
+        now_ms: u64,
+    },
+}
+
+/// One TTS engine of `tts/engine/list` and the language codes it speaks, as HA writes
+/// them (`de-DE`, `de`, `en-us`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TtsEngine {
+    pub id: Box<str>,
+    pub languages: Vec<Box<str>>,
+}
+
+/// The engines, or the HA error code.
+pub type TtsEnginesResult = Result<Vec<TtsEngine>, Box<str>>;
+
+/// The engines of a `tts/engine/list` result.
+fn tts_engines(result: &serde_json::Value) -> Vec<TtsEngine> {
+    result
+        .get("providers")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let id = p.get("engine_id")?.as_str()?;
+            let languages = p
+                .get("supported_languages")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|l| l.as_str().map(Into::into))
+                .collect();
+            Some(TtsEngine {
+                id: id.into(),
+                languages,
+            })
+        })
+        .collect()
 }
 
 /// One HA user of `config/auth/list`.
@@ -198,6 +238,8 @@ pub struct Outputs {
     pub ha_version: Option<Box<str>>,
     /// The answer to `Input::AuthList` (P8.13.1).
     pub auth_list: Option<AuthListResult>,
+    /// The answer to `Input::TtsEngines` (1.2.1).
+    pub tts_engines: Option<TtsEnginesResult>,
 }
 
 impl Outputs {
@@ -215,6 +257,7 @@ impl Outputs {
         self.core_config = None;
         self.entity_list = None;
         self.auth_list = None;
+        self.tts_engines = None;
     }
 }
 
@@ -333,6 +376,8 @@ pub struct HaClient {
     history: Option<HistoryReq>,
     /// The HA id of the pending `config/auth/list`.
     auth_list: Option<u32>,
+    /// The HA id of the pending `tts/engine/list`.
+    tts_engines: Option<u32>,
     last_ping_ms: u64,
     missed_pongs: u32,
     opened_ms: u64,
@@ -354,6 +399,7 @@ impl HaClient {
             registry: None,
             history: None,
             auth_list: None,
+            tts_engines: None,
             last_ping_ms: 0,
             missed_pongs: 0,
             opened_ms: 0,
@@ -416,6 +462,15 @@ impl HaClient {
                     let id = self.alloc_id();
                     out.send.push(wire::auth_list(id));
                     self.auth_list = Some(id);
+                }
+            }
+            Input::TtsEngines { now_ms: _ } => {
+                if self.phase != Phase::Connected {
+                    out.tts_engines = Some(Err("not_connected".into()));
+                } else {
+                    let id = self.alloc_id();
+                    out.send.push(wire::list(id, "tts/engine/list"));
+                    self.tts_engines = Some(id);
                 }
             }
         }
@@ -489,7 +544,16 @@ impl HaClient {
                 result,
                 error,
             } => {
-                if self.auth_list == Some(id) {
+                if self.tts_engines == Some(id) {
+                    self.tts_engines = None;
+                    out.tts_engines = Some(if success {
+                        Ok(tts_engines(
+                            result.as_ref().unwrap_or(&serde_json::Value::Null),
+                        ))
+                    } else {
+                        Err(error.map_or_else(|| "unknown".into(), |e| e.code))
+                    });
+                } else if self.auth_list == Some(id) {
                     self.auth_list = None;
                     out.auth_list = Some(if success {
                         Ok(auth_users(
@@ -574,6 +638,9 @@ impl HaClient {
         }
         if self.auth_list.take().is_some() {
             out.auth_list = Some(Err("disconnected".into()));
+        }
+        if self.tts_engines.take().is_some() {
+            out.tts_engines = Some(Err("disconnected".into()));
         }
         // ids restart after the next `auth_ok`; a registry request left here would take
         // the replies meant for new commands
@@ -1068,6 +1135,57 @@ mod tests {
         let mut down = client();
         let out = input(&mut down, Input::AuthList { now_ms: 0 });
         assert_eq!(out.auth_list, Some(Err("not_connected".into())));
+    }
+
+    /// 1.2.1: the TTS engines and the languages each speaks (`tts/engine/list`), so the
+    /// announcements send a language the engine knows (HA Cloud wants `de-DE`, not `de`).
+    #[test]
+    fn tts_engine_list_maps_languages() {
+        let mut c = connected(0);
+        let out = input(&mut c, Input::TtsEngines { now_ms: 5 });
+        let msg = &sent(&out)[0];
+        assert_eq!(msg["type"], "tts/engine/list");
+        let id = msg["id"].as_u64().unwrap();
+        let out = text(
+            &mut c,
+            json!({"id":id,"type":"result","success":true,"result":{"providers":[
+                {"engine_id":"tts.home_assistant_cloud","supported_languages":["de-DE","en-US"]},
+                {"engine_id":"tts.google_translate_en_com","supported_languages":["de","en"]},
+                {"engine_id":"tts.broken"}
+            ]}}),
+            6,
+        );
+        let engines = out.tts_engines.clone().unwrap().unwrap();
+        assert_eq!(
+            engines,
+            vec![
+                TtsEngine {
+                    id: "tts.home_assistant_cloud".into(),
+                    languages: vec!["de-DE".into(), "en-US".into()],
+                },
+                TtsEngine {
+                    id: "tts.google_translate_en_com".into(),
+                    languages: vec!["de".into(), "en".into()],
+                },
+                TtsEngine {
+                    id: "tts.broken".into(),
+                    languages: vec![],
+                },
+            ]
+        );
+        // refused: the error code
+        let out = input(&mut c, Input::TtsEngines { now_ms: 7 });
+        let id = sent(&out)[0]["id"].as_u64().unwrap();
+        let out = text(
+            &mut c,
+            json!({"id":id,"type":"result","success":false,"error":{"code":"unknown_command","message":"no"}}),
+            8,
+        );
+        assert_eq!(out.tts_engines, Some(Err("unknown_command".into())));
+        // not connected: answered at once
+        let mut down = client();
+        let out = input(&mut down, Input::TtsEngines { now_ms: 0 });
+        assert_eq!(out.tts_engines, Some(Err("not_connected".into())));
     }
 
     #[test]

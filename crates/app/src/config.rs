@@ -85,6 +85,10 @@ pub struct HubConfig {
     /// first one Home Assistant has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tts_engine: Option<String>,
+    /// The language the announcements are spoken in (a code of the engine's list such as
+    /// `de-DE`, 1.2.1); `None`: each device's language, matched to the engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tts_language: Option<String>,
     /// Keys this version does not know; kept on save.
     #[serde(flatten)]
     pub extra: toml::Table,
@@ -332,6 +336,9 @@ impl HubConfig {
         floorlight_protocol::HubSettings {
             addon: false,
             tts_engine: self.tts_engine.as_deref().map(Into::into),
+            tts_language: self.tts_language.as_deref().map(Into::into),
+            // filled in by the core host from Home Assistant (1.2.1)
+            tts_voices: Vec::new(),
             quick: self.quick.refs(),
             ha_url: self.ha_url.as_deref().map(Into::into),
             theme: self.device_default(FieldKey::ThemeMode).map(Into::into),
@@ -381,7 +388,16 @@ impl HubConfig {
         if tts.is_some_and(|e| !is_tts_engine(e)) {
             return Err("the TTS engine must be a tts.* entity".into());
         }
+        let lang = s
+            .tts_language
+            .as_deref()
+            .map(str::trim)
+            .filter(|l| !l.is_empty());
+        if lang.is_some_and(|l| !is_language_code(l)) {
+            return Err("the voice language must be a code such as de-DE".into());
+        }
         self.tts_engine = tts.map(str::to_owned);
+        self.tts_language = lang.map(str::to_owned);
         self.quick = QuickConfig {
             entities: s.quick.iter().map(|e| e.to_stored()).collect(),
         };
@@ -397,6 +413,16 @@ impl HubConfig {
         self.web = Some(s.web);
         Ok(())
     }
+}
+
+/// `true` for a language code as TTS engines list them (`de`, `de-DE`, `en-us`,
+/// `zh-Hans-CN`): ASCII letters and digits in parts of 1–8 joined by `-` or `_`, at most
+/// 35 characters (1.2.1).
+fn is_language_code(code: &str) -> bool {
+    code.len() <= 35
+        && code.split(['-', '_']).all(|part| {
+            (1..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
 }
 
 /// `true` for a `tts.<object id>` entity id (P10.5.3).
@@ -908,6 +934,34 @@ mod tests {
         s.tts_engine = Some("  ".into());
         assert_eq!(h.apply(&s), Ok(()));
         assert_eq!(h.tts_engine, None, "blank: the first engine");
+    }
+
+    /// 1.2.1: the voice's language is a hub setting (a BCP 47 code such as `de-DE`);
+    /// anything else is refused, blank means each device's language.
+    #[test]
+    fn tts_language_round_trips_in_hub_toml() {
+        let dir = tempdir("tts-lang");
+        let path = dir.join("hub.toml");
+        let mut h = HubConfig::default();
+        let mut s = h.settings(false, false);
+        assert_eq!(s.tts_language, None);
+        s.tts_language = Some("de-AT".into());
+        assert_eq!(h.apply(&s), Ok(()));
+        h.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("tts_language = \"de-AT\""), "{text}");
+        let back = HubConfig::load(&path).unwrap();
+        assert_eq!(
+            back.settings(false, false).tts_language.as_deref(),
+            Some("de-AT")
+        );
+        for bad in ["de AT", "de-DE; rm", "x".repeat(40).as_str(), "-de"] {
+            s.tts_language = Some(bad.into());
+            assert!(h.apply(&s).is_err(), "{bad}");
+        }
+        s.tts_language = Some(" ".into());
+        assert_eq!(h.apply(&s), Ok(()));
+        assert_eq!(h.tts_language, None, "blank: each device's language");
     }
 
     #[test]

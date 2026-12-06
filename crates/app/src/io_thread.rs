@@ -280,6 +280,10 @@ impl IoThread {
                     demo,
                 } = parts;
                 let mut io = Io::new(cfg, tls, local, house, w);
+                if demo.is_some() {
+                    // the demo's engines speak like HA's do (the voice picker, 1.2.1)
+                    io.tts_voices = floorlight_sources::demo::tts_voices();
+                }
                 io.demo = demo;
                 io.ca_pem = ca;
                 io.reset_artwork();
@@ -395,6 +399,11 @@ struct Io {
     announcer: floorlight_core::announce::Announcer,
     /// The core's registry fetch for speakers by HA area was asked for.
     registry_asked: bool,
+    /// Home Assistant's TTS engines and their languages (1.2.1); asked after every
+    /// snapshot, empty until HA answers.
+    tts_voices: Vec<floorlight_protocol::TtsVoice>,
+    /// Test announcements waiting for HA's answer, by command id (1.2.1).
+    test_pending: Vec<(floorlight_protocol::CommandId, SessionId)>,
     /// HA's first full snapshot arrived: only then the alerts are real (before it, the
     /// alerts present at start would count as new).
     ha_ready: bool,
@@ -453,6 +462,8 @@ impl Io {
             last_alert_ms: 0,
             announcer: floorlight_core::announce::Announcer::new(),
             registry_asked: false,
+            tts_voices: Vec::new(),
+            test_pending: Vec::new(),
             ha_ready: false,
             next_announce_id: ANNOUNCE_ID_TOP,
             url: cfg.ha_url,
@@ -1184,16 +1195,19 @@ impl Io {
         }
         let house = self.house.as_ref().map(HouseHost::house);
         let lang = crate::announce_host::hub_language();
-        let listeners: Vec<_> = views
-            .iter()
-            .filter_map(|v| crate::announce_host::listener(v, house, self.core.registry(), lang))
-            .collect();
         let configured = self
             .settings
             .as_ref()
             .and_then(|f| f.hub.tts_engine.as_deref());
         let engine = crate::announce_host::engine(configured, self.core.entities().map(|(e, _)| e))
             .map(str::to_owned);
+        let voice = self.voice(engine.as_deref());
+        let listeners: Vec<_> = views
+            .iter()
+            .filter_map(|v| {
+                crate::announce_host::listener(v, house, self.core.registry(), lang, voice)
+            })
+            .collect();
         if engine.is_none() && !listeners.is_empty() {
             tracing::info!("no TTS engine in Home Assistant; alerts are not announced");
         }
@@ -1221,10 +1235,30 @@ impl Io {
         }
     }
 
-    /// Sends one announcement command to HA (the demo has no speakers).
-    fn send_announcement(&mut self, cmd: floorlight_protocol::Command) {
+    /// The hub's voice settings for `engine` (1.2.1): the set language and the languages
+    /// HA says the engine speaks.
+    fn voice(&self, engine: Option<&str>) -> crate::announce_host::Voice<'_> {
+        crate::announce_host::Voice {
+            language: self
+                .settings
+                .as_ref()
+                .and_then(|f| f.hub.tts_language.as_deref()),
+            supported: engine.and_then(|e| {
+                self.tts_voices
+                    .iter()
+                    .find(|v| &*v.engine == e)
+                    .map(|v| v.languages.as_slice())
+            }),
+        }
+    }
+
+    /// Sends one announcement command to HA (the demo has no speakers); its id, if sent.
+    fn send_announcement(
+        &mut self,
+        cmd: floorlight_protocol::Command,
+    ) -> Option<floorlight_protocol::CommandId> {
         if self.demo.is_some() {
-            return;
+            return None;
         }
         let id = floorlight_protocol::CommandId(self.next_announce_id);
         self.next_announce_id = self
@@ -1241,6 +1275,7 @@ impl Io {
             },
             &mut self.out,
         );
+        Some(id)
     }
 
     /// A test announcement on the speaker of the device that asked (P10.6.5); its mode
@@ -1259,23 +1294,61 @@ impl Io {
             self.fanout.send_to(
                 session,
                 ServerMsg::Refused {
-                    what: "test-announce".into(),
+                    what: "test-announce-no-speaker".into(),
                 },
                 &self.core,
             );
             return;
         };
-        let lang = match view.current(floorlight_protocol::FieldKey::Language).0 {
+        let device = match view.current(floorlight_protocol::FieldKey::Language).0 {
             Some("de") => "de",
             Some("en") => "en",
             _ => crate::announce_host::hub_language(),
         };
-        let text = floorlight_ui::I18n::new(lang)
+        let (lang, code) = self.voice(Some(&engine)).resolve(device);
+        let text = floorlight_ui::I18n::new(&lang)
             .t("announce-test")
             .into_owned();
-        let cmd = floorlight_core::announce::play_media(&speaker, &engine, &text, lang);
-        tracing::info!(target = %speaker.id.as_str(), "test announcement");
-        self.send_announcement(cmd);
+        let cmd = floorlight_core::announce::play_media(&speaker, &engine, &text, code.as_deref());
+        tracing::info!(target = %speaker.id.as_str(), language = ?code, "test announcement");
+        match self.send_announcement(cmd) {
+            Some(id) => {
+                // one answer per session is enough; a quick second press replaces the first
+                self.test_pending.retain(|(_, s)| *s != session);
+                self.test_pending.push((id, session));
+            }
+            None => self.fanout.send_to(
+                session,
+                ServerMsg::TestAnnounceResult { error: None },
+                &self.core,
+            ),
+        }
+    }
+
+    /// HA's answers to announcements (1.2.1): a test's goes back to the device that
+    /// asked; a failed alert announcement is logged (it used to fail silently).
+    fn announcement_results(&mut self) {
+        for (id, outcome) in &self.out.results {
+            if id.0 <= ANNOUNCE_ID_BOTTOM {
+                continue;
+            }
+            let error = match outcome {
+                floorlight_protocol::CommandOutcome::Ok => None,
+                floorlight_protocol::CommandOutcome::Err { code, message } => {
+                    tracing::warn!(%code, %message, "Home Assistant did not play an announcement");
+                    Some(if message.is_empty() {
+                        code.clone()
+                    } else {
+                        message.clone()
+                    })
+                }
+            };
+            if let Some(i) = self.test_pending.iter().position(|(t, _)| t == id) {
+                let (_, session) = self.test_pending.swap_remove(i);
+                self.fanout
+                    .send_to(session, ServerMsg::TestAnnounceResult { error }, &self.core);
+            }
+        }
     }
 
     /// Recomputes the sun every [`SUN_TICK_MS`]; the core sends it only when it moved
@@ -1764,6 +1837,7 @@ impl Io {
             }
         }
         let mut reply = cfg.settings(has_token, allowed);
+        reply.tts_voices.clone_from(&self.tts_voices);
         // the add-on connects through the Supervisor's proxy (P8.G.3)
         reply.addon = self.url == crate::addon::SUPERVISOR_WS;
         if let Some(dir) = self.houses_dir() {
@@ -2059,6 +2133,29 @@ impl Io {
                 self.ha_ready = true;
                 self.alerts_dirty = true;
             }
+            if self.out.snapshot_complete && self.demo.is_none() {
+                // the engines' languages, so announcements send a code they know (1.2.1)
+                let now_ms = self.now_ms();
+                self.ha.handle(Input::TtsEngines { now_ms }, &mut self.out);
+            }
+            if let Some(r) = self.out.tts_engines.take() {
+                match r {
+                    Ok(engines) => {
+                        tracing::info!(engines = engines.len(), "TTS engines from Home Assistant");
+                        self.tts_voices = engines
+                            .into_iter()
+                            .map(|e| floorlight_protocol::TtsVoice {
+                                engine: e.id,
+                                languages: e.languages,
+                            })
+                            .collect();
+                    }
+                    Err(code) => {
+                        tracing::warn!(%code, "Home Assistant did not list its TTS engines")
+                    }
+                }
+            }
+            self.announcement_results();
             if let Some(v) = self.out.ha_version.take() {
                 self.core.set_ha_version(&v, &mut self.msgs);
             }
