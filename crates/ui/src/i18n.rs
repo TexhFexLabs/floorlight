@@ -104,7 +104,8 @@ impl I18n {
                 if !errors.is_empty() {
                     tracing::warn!(key, ?errors, "Fluent formatting errors");
                 }
-                return Cow::Owned(s.into_owned());
+                // a plain message stays borrowed from the bundle: no allocation (Q-UIX-1)
+                return s;
             }
         }
         tracing::warn!(key, lang = self.lang, "missing translation");
@@ -143,6 +144,15 @@ mod tests {
                 .starts_with("Etwas ist schiefgegangen")
         );
         assert!(de.has("settings-title") && !de.has("no-such-key"));
+    }
+
+    /// Quality Q-UIX-1: a plain message is borrowed from the bundle, not copied (most
+    /// calls run every frame).
+    #[test]
+    fn plain_messages_do_not_allocate() {
+        let en = I18n::new("en");
+        assert!(matches!(en.t("settings-title"), Cow::Borrowed(_)));
+        assert!(matches!(en.t("no-such-key"), Cow::Borrowed("no-such-key")));
     }
 
     #[test]

@@ -128,6 +128,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A downloaded bundle (it may hold credentials) is written readable by you only (0600).
 - Web client: a cached house whose geometry no longer builds is dropped instead of leaving
   the page blank on every load.
+- Fewer allocations per frame: plain UI texts are no longer copied (heap blocks per UI pass
+  with the demo house: 3D 644 → 599, List 1958 → 1902, Dashboard 147 → 131).
 
 ## [1.1.2] – 2026-12-04
 
