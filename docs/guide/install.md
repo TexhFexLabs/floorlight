@@ -118,12 +118,12 @@ The start role can also be stored in **Settings → This device → Start**, so 
 
 | What | Path (Linux and macOS) |
 |---|---|
-| per-device settings | `~/.config/floorlight/config.toml` |
+| this device's settings (a local copy when it is a hub client) | `~/.config/floorlight/config.toml` |
 | hub-wide settings (HA address, dashboards, thresholds) | `~/.config/floorlight/hub.toml` |
 | HA token, hub pairing (0600) | `~/.config/floorlight/credentials.toml` (or the macOS keychain, see ADR 0039) |
 | houses | `~/.config/floorlight/houses/*.ron` |
 | themes | `~/.config/floorlight/themes/*.toml` |
-| paired devices, hub certificate | `~/.config/floorlight/hub/` |
+| paired devices, device settings ([device-settings.md](device-settings.md)), hub certificate | `~/.config/floorlight/hub/` |
 | backups | `~/.local/share/floorlight/backups/` |
 | cache (artwork) | `~/.cache/floorlight/` |
 

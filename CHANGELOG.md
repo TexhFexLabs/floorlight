@@ -17,15 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the Linux tarball (a desktop entry with a 256 px icon), the web client's manifest (with a
   maskable icon for Android home screens) and a favicon. The rail logo is now a line
   drawing of the same open box, and the HA sidebar entry uses `mdi:cube-outline`.
-- Alert announcements through Home Assistant (Settings → Device → Announcements): a new
+- Alert announcements through Home Assistant (Settings → This device → Announcements): a new
   alert is spoken once per speaker with `media_player.play_media` and an HA TTS source
   (`announce: true`, no chime), in the device's language, from a minimum severity and
   outside quiet hours (default: the kiosk night). Speaker "Automatic" takes the player in
   the device's location room, else one in the HA area with the room's name. Devices count
   while offline. "Play test" speaks a test text on this device's speaker.
-- Settings → Device: Notifications All / Warnings / None per device. The bell's badge and
+- Settings → This device: Notifications All / Warnings / None per device. The bell's badge and
   list, the title line and the warning tint of callouts follow it.
-- Settings → Device: hidden floors and rooms per house. A hidden floor leaves the floor
+- Settings → This device: hidden floors and rooms per house. A hidden floor leaves the floor
   stack and the 3D view; a hidden room's objects, label, badge and door/window markers go,
   and neither shows in the lists, search, quick access pill or notifications. Walls stay.
   It is a display filter, not a permission; the editor still shows everything. Ids the
@@ -33,10 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The location room's start view also applies when the device's first profile arrives
   after start, until the user touches the screen, and stands a little farther back than a
   double tap.
-- Settings → Device: UI size 90–130 % in 5 % steps (`ui_scale`). Buttons and text grow or
+- Settings → This device: UI size 90–130 % in 5 % steps (`ui_scale`). Buttons and text grow or
   shrink, layouts follow the scaled width, the 3D view keeps its resolution. egui's own
   Cmd/Ctrl +/- zoom is off, so the setting stays the only source.
-- Settings → Device: a location room per house. The camera starts framed on it, the kiosk
+- Settings → This device: a location room per house. The camera starts framed on it, the kiosk
   returns to it (it beats the default view; a room the house no longer has falls back to
   the default view, then the home view), and its devices lead the quick access pill. The
   default view now applies at start too.
@@ -95,6 +95,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Docs: a new guide [Device settings](docs/guide/device-settings.md) (layers, rights, locks,
+  the Devices and Defaults tabs, location room, UI size, hidden rooms, announcements); the hub
+  guide, the README and the help skill list the nine themes, the per-device theme and
+  `edge_glow`; the README shows the new icon.
 - Browser demo: new link preview (one floor, English) and title "floorlight · Your smart home
   in 3D, live demo"; new description. README screenshots show the one-floor demo flat.
 

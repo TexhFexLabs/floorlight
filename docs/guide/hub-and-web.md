@@ -47,13 +47,15 @@ The hub setting `web` (on by default) switches the browser client off; native cl
 
 ## Settings: hub-wide and per device
 
-| Hub-wide (`hub.toml`, admins only) | Per device (`config.toml` or the browser) |
+| Hub-wide (`hub.toml`, admins only) | Per device (kept by the hub, [device-settings.md](device-settings.md)) |
 |---|---|
-| HA connection, houses, dashboards, themes, thresholds | role and hub address, language, quality, marker density, kiosk settings, start view |
+| HA connection, houses, dashboards, own themes, thresholds, the defaults for every device | name, language, quality, theme, marker density, kiosk settings, start view, location room, UI size, hidden rooms, notifications, announcements |
+
+The role and the hub address stay in the device's own `config.toml` (or the browser), because the device needs them before it reaches the hub.
 
 ### Themes
 
-The hub ships six themes: Obsidian (the default dark theme), Graphit Lime, Terminal, Ember, Blueprint Nacht and Papier (the default light theme). An admin picks the dark and the light theme and the mode (Auto, Dark, Light) in Settings → Hub. Settings that still name the old "Blueprint dark" or "Blueprint light" switch to Blueprint Nacht and Papier on the next start.
+The hub ships nine themes: Obsidian (the default dark theme), Papier (the default light theme), Graphit Lime, Terminal, Ember, Blueprint Nacht, Neon, Fjord and Sand. Neon, Fjord and Blueprint Nacht are dark, Sand is light. Each device picks its own mode (Auto, Dark, Light) and its dark and light theme, in the rail's **Theme** menu; Auto is light by day and dark after sunset. The pickers in Settings → Hub set the default for every device that has not picked its own. Settings that still name the old "Blueprint dark" or "Blueprint light" switch to Blueprint Nacht and Papier on the next start.
 
 Your own themes are TOML files in `themes/` next to `hub.toml` (or imported in the settings):
 
@@ -75,7 +77,10 @@ warn = "#f5a524"
 # optional; derived from the core colours when missing:
 # surface, card, dim, faint, on_accent, ok, alert, info, glow,
 # outdoor_floor (the floor of outdoor areas such as a terrace)
+# glass = "#rrggbbaa"    # the tint over blurred glass panels, with alpha
 ```
+
+Two optional top-level keys go above `[colors]`: `edge_glow = 0.5` (0–1) draws a soft glow on the edge lines at quality Ultra, as Neon does; nothing is drawn at Low, Medium or High.
 
 A missing core colour comes from the default theme of the same base. Dimmed and faint text are lightened or darkened as needed so they stay readable on the panel.
 

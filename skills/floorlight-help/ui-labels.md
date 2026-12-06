@@ -68,15 +68,16 @@ in the house yet: place it in the editor (E)."
 ## Settings tabs
 | Tab | Labels |
 |---|---|
-| **This device** | **Display**: **Language**, **Quality** (**Auto**, **Low**, **Medium**, **High**, **Ultra**), **Markers**, **Room names from**, **Motion** (**Subtle**, **Expressive**, **Reduced**), **Default view**; **Input & security**: **On-screen keyboard**, **Secrets**; **Start**: **Start as**, **Hub address**, **Device name**, **Restart now**; **Kiosk**: **Back home after**, **Dim after**, **Dimmed brightness**, **Screen off at night**; **Bottom bars**; **Version** |
+| **This device** | **Display**: **Language**, **Quality** (**Auto**, **Low**, **Medium**, **High**, **Ultra**), **UI size**, **Markers**, **Room names from**, **Notifications** (**All**, **Warnings**, **None**), **Motion** (**Subtle**, **Expressive**, **Reduced**), **Default view**, **Location room**, **Hidden floors**, **Hidden rooms**; **Input & security**: **On-screen keyboard**, **Secrets**; **Start**: **Start as**, **Hub address**, **Device name**, **Restart now**; **Kiosk**: **Back home after**, **Dim after**, **Dimmed brightness**, **Screen off at night**; **Bottom bars**; **Announcements**: **Announce alerts**, **Speaker** (**Automatic (room)**), **Announce from** (**Warnings**, **Critical only**), **Quiet hours** (**Kiosk night**, **Own window**), **Test announcement** → **Play test**; **Reset to defaults**; **Version**. Field marks: **Default (…)**, **Use default**, **Locked by an admin** |
 | **Home Assistant** | **Sign in to Home Assistant**: **Username**, **Password**, **Sign in**, **Confirm** (2FA); **New access token**, **Store on the hub**; add-on: "Through the Home Assistant add-on (Supervisor). No sign-in needed." |
-| **Hub** | **Active house**, **Theme mode** (**Auto (sun)**, **Dark**, **Light**), **Dark theme**, **Light theme**, **Import theme …**, **Port**, **Web client**, **Notifications** (**Door or window open after**, **Unavailable after**, **Battery below**), **Quick access** |
-| **Devices** | "Paired devices", **Revoke** → **Really revoke**; section "New pairing code for:" with **Viewer**, **Controller**, **Admin**; **Copy code**; "Or scan this with the phone to pair it:" |
+| **Hub** | **Active house**, **Theme mode** (**Auto (sun)**, **Dark**, **Light**), **Dark theme**, **Light theme** (the defaults for every device), **Import theme …**, **Port**, **Web client**, **Notifications** (**Door or window open after**, **Unavailable after**, **Battery below**), **Quick access**, **Announcements** → **Voice** (**Automatic (first engine)**) |
+| **Defaults** (admins) | the **This device** form without name, quality and per-house fields |
+| **Devices** (admins) | **Add a device**: role tiles **Viewer**, **Controller**, **Admin** → **Create code**, "Or scan it with a phone:", **New code**; **All devices** (**This device**, **Online**, **Never seen**, **Open**, **Remove** → **Really remove**); a device's page: its form with **Lock** per field, **Actions**: **Identify**, **Reload**, **Copy from …**, **Name** → **Rename**; **Reset and remove**: **Reset** → **Really reset**, **Remove device** |
 | **Backups** | **Restore** → **Really restore (the current house is backed up)** |
 | **Backup file** | **Export …**, **Include credentials (HA token, hub pairing)**, **Choose file …**, **Apply** |
 
-Unsaved settings: "Unsaved changes", **Discard**, **Save**; leaving asks "Leave without saving?"
-(**Leave** / **Stay**).
+Unsaved settings: the save bar at the bottom with **Discard** / **Save**; leaving asks "Save changes?"
+(**Save** / **Discard** / **Cancel**).
 
 ## Pairing dialog (native app and browser)
 "Pair with the hub", **Pairing code**, **Name of this device**, **Pair**; "Compare this

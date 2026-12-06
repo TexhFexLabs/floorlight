@@ -1,6 +1,6 @@
 ---
 name: floorlight-help
-description: Answer user questions about floorlight (the 3D smart-home dashboard for Home Assistant) and guide them through setup and everyday use. Use when someone asks how to install floorlight (Home Assistant add-on, standalone hub, kiosk wall display), connect a browser, phone, Mac or Linux app, pair devices, pick roles, connect Home Assistant, import or draw a house, bind entities to objects, use the media pill, quick access, notifications, themes, quality presets, backups or remote access, or when something does not work (protocol mismatch, cannot connect, port 7420, certificate fingerprint, add-on logs).
+description: Answer user questions about floorlight (the 3D smart-home dashboard for Home Assistant) and guide them through setup and everyday use. Use when someone asks how to install floorlight (Home Assistant add-on, standalone hub, kiosk wall display), connect a browser, phone, Mac or Linux app, pair devices, pick roles, connect Home Assistant, import or draw a house, bind entities to objects, use the media pill, quick access, notifications, themes, device settings (defaults, locks, location room, UI size, hidden rooms, announcements), quality presets, backups or remote access, or when something does not work (protocol mismatch, cannot connect, port 7420, certificate fingerprint, add-on logs).
 ---
 
 # floorlight help
@@ -32,7 +32,7 @@ if the user runs it in German, the labels differ, so describe the place instead)
 | File | Covers |
 |---|---|
 | [setup.md](setup.md) | The three setups, roles of the binary, connecting devices, pairing, user roles, HA connection, remote access, file locations, updating |
-| [using.md](using.md) | Houses, editor, import (`.sh3`, `.ron`, `.floorlight`), binding entities, views, media pill, quick access, notifications, themes, quality, kiosk settings, backups, more data sources |
+| [using.md](using.md) | Houses, editor, import (`.sh3`, `.ron`, `.floorlight`), binding entities, views, media pill, quick access, notifications, themes, device settings, announcements, quality, kiosk settings, backups, more data sources |
 | [troubleshooting.md](troubleshooting.md) | Symptoms and fixes: protocol mismatch, cannot connect, certificate changed, sign-in refused, add-on logs, port 7420, browser slowness |
 | [ui-labels.md](ui-labels.md) | Exact English UI labels grouped by screen, so you can say "press **X**" |
 
