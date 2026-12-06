@@ -530,6 +530,8 @@ impl Native {
                 .create_window(attrs)
                 .map_err(|e| format!("cannot create the window: {e}"))?,
         );
+        #[cfg(target_os = "macos")]
+        crate::macos_window::set_dock_icon();
         let instance = create_instance(
             wgpu::Backends::PRIMARY,
             Some(Box::new(event_loop.owned_display_handle())),

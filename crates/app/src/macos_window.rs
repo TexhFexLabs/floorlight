@@ -67,6 +67,48 @@ impl DoubleClick {
     }
 }
 
+/// `true` when the app runs as a bare binary rather than from `<name>.app/Contents/MacOS/`.
+/// Only a bundle has an icon macOS shows in the Dock; a bare binary gets the generic
+/// "exec" icon unless the app sets one ([`set_dock_icon`]).
+pub fn needs_dock_icon(exe: &std::path::Path) -> bool {
+    let mut parts = exe.components().rev().skip(1).map(|c| c.as_os_str());
+    let in_bundle = parts.next().is_some_and(|c| c == "MacOS")
+        && parts.next().is_some_and(|c| c == "Contents")
+        && parts
+            .next()
+            .and_then(|c| c.to_str())
+            .is_some_and(|c| c.ends_with(".app"));
+    !in_bundle
+}
+
+/// The bundle's icon (Apple's icon grid, built by `cargo xtask brand`).
+#[cfg(target_os = "macos")]
+const ICNS: &[u8] = include_bytes!("../../../assets/brand/floorlight.icns");
+
+/// Sets the Dock icon when the app runs as a bare binary (see [`needs_dock_icon`]).
+/// Must run on the main thread (winit's event loop); does nothing elsewhere.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn set_dock_icon() {
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::{MainThreadMarker, NSData};
+
+    let bare = std::env::current_exe().is_ok_and(|exe| needs_dock_icon(&exe));
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    if !bare {
+        return;
+    }
+    let data = NSData::with_bytes(ICNS);
+    let Some(image) = NSImage::initWithData(mtm.alloc::<NSImage>(), &data) else {
+        tracing::warn!("cannot decode the Dock icon");
+        return;
+    };
+    // SAFETY: a plain AppKit setter on the main thread (checked by `MainThreadMarker`).
+    unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
+}
+
 /// The window attributes of the unified title bar.
 #[cfg(target_os = "macos")]
 pub fn attributes(attrs: winit::window::WindowAttributes) -> winit::window::WindowAttributes {
@@ -183,6 +225,22 @@ fn probe(frame_view: &objc2_app_kit::NSView, height: f64, content: &objc2_app_ki
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A bare binary (`cargo run`, `target/release/floorlight`) has no bundle icon, so the
+    /// app sets the Dock icon itself; inside `floorlight.app` the bundle's icon is used.
+    #[test]
+    fn dock_icon_only_outside_a_bundle() {
+        use std::path::Path;
+        assert!(needs_dock_icon(Path::new(
+            "/Users/me/floorlight/target/release/floorlight"
+        )));
+        assert!(!needs_dock_icon(Path::new(
+            "/Applications/floorlight.app/Contents/MacOS/floorlight"
+        )));
+        assert!(!needs_dock_icon(Path::new(
+            "/Users/me/Apps/Floorlight Beta.app/Contents/MacOS/floorlight"
+        )));
+    }
 
     /// P8.12.2: no insets on Linux or Windows, in the kiosk and in fullscreen.
     #[test]
