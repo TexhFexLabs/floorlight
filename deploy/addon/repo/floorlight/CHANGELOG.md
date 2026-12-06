@@ -3,6 +3,9 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 1.2.2
+- Maintenance release: no add-on changes (the Mac app shows its icon in the Dock when started from source).
+
 ## 1.2.1
 - Announcements on Home Assistant Cloud work: the hub sends a language the TTS engine speaks (`de-DE`, not `de`).
 - Settings → Hub → Announcements: pick the voice, then its language by name, searchable, common languages on top.

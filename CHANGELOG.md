@@ -7,10 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.2] – 2026-12-06
+
 ### Fixed
 
 - macOS: the Mac app shows the floorlight icon in the Dock when started as a bare binary
   (`cargo run`, `target/release/floorlight`), not the generic "exec" icon.
+- CI: the vertical-slice tests no longer crash now and then on Linux (lavapipe); they use
+  the GPU one test at a time.
 
 ## [1.2.1] – 2026-12-06
 
