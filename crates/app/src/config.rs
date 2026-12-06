@@ -305,12 +305,16 @@ impl HubConfig {
             .collect()
     }
 
-    /// Replaces the admin defaults with `values`.
+    /// Replaces the admin defaults this version knows with `values`; keys it does not
+    /// know (from a newer hub) stay (review N2).
     pub fn set_device_default_values(&mut self, values: &Values) {
-        self.device_defaults = values
-            .iter()
-            .map(|(k, v)| (k.as_str().to_owned(), v.to_string()))
-            .collect();
+        self.device_defaults
+            .retain(|k, _| FieldKey::parse(k).is_none());
+        self.device_defaults.extend(
+            values
+                .iter()
+                .map(|(k, v)| (k.as_str().to_owned(), v.to_string())),
+        );
     }
 
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
@@ -1143,5 +1147,27 @@ mod tests {
         let odd = DeviceConfig::load(&path).unwrap().prefs();
         assert_eq!(odd.marker_density, MarkerDensity::All);
         assert_eq!(odd.room_label_dist_m, 9.0);
+    }
+
+    /// Review N2: an admin save keeps `[device_defaults]` keys this version does not know
+    /// (written by a newer hub), and still removes known keys that are no longer set.
+    #[test]
+    fn admin_defaults_save_keeps_unknown_keys() {
+        let mut hub = HubConfig::default();
+        hub.device_defaults
+            .insert("future_field".into(), "x".into());
+        hub.set_device_default(FieldKey::Motion, Some("reduced"));
+        hub.set_device_default(FieldKey::Language, Some("de"));
+        let values: Values = [(FieldKey::Language, "en".into())].into_iter().collect();
+        hub.set_device_default_values(&values);
+        assert_eq!(
+            hub.device_defaults.get("future_field").map(String::as_str),
+            Some("x")
+        );
+        assert_eq!(
+            hub.device_defaults.get("language").map(String::as_str),
+            Some("en")
+        );
+        assert!(!hub.device_defaults.contains_key("motion"));
     }
 }
