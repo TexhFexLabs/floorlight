@@ -77,7 +77,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (light); each device picks its own theme mode and dark and light theme from its profile,
   the hub settings set the default for all devices.
 - The theme picked in the rail is saved for this device at once, for every role; a theme an
-  admin locked on this device shows a lock and does not switch.
+  admin locked on this device shows a lock and does not switch. The device form has the same
+  choice in a Themes section, so an admin can set and lock another device's theme.
+- A test announcement needs the controller role, a device of its own and waits 10 s between
+  two tests; viewers do not see Play test.
 - Themes may set their own glass tint (`glass = "#rrggbbaa"`); Sand uses it.
 - Themes may set `edge_glow` (0–1); Neon draws a soft glow on its edge lines at quality Ultra
   (one extra draw call, nothing at Low, Medium or High).
@@ -99,6 +102,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the Devices and Defaults tabs, location room, UI size, hidden rooms, announcements); the hub
   guide, the README and the help skill list the nine themes, the per-device theme and
   `edge_glow`; the README shows the new icon.
+- An HA panel browser no longer flashes the default theme on load and no longer copies the
+  admin defaults into its own settings on its first connect.
 - Browser demo: new link preview (one floor, English) and title "floorlight · Your smart home
   in 3D, live demo"; new description. README screenshots show the one-floor demo flat.
 

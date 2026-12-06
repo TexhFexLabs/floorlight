@@ -31,7 +31,7 @@ Each device keeps the last settings it got from the hub, so it starts with its o
 
 ## Settings → This device
 
-The form for this device. Its theme is picked in the rail's **Theme** menu; the pick is saved for this device at once.
+The form for this device. The **Themes** section holds its theme mode and its dark and light theme; the rail's **Theme** menu changes the same values and saves them at once.
 
 Next to language, quality, markers, motion, the start view, the kiosk times and the bottom bars there are:
 
@@ -69,7 +69,7 @@ The page starts with **Add a device**: pick a role, press **Create code**, then 
 
 Below it are **All devices**: paired apps and browsers, the hub's own display, and every browser in the HA panel, with kind, role, online state and last seen. A device not seen for 90 days shows greyed with a **Remove** button; nothing is removed automatically.
 
-Opening a device shows its form with a **Lock** per field and these actions:
+Opening a device shows its form (with the theme) and a **Lock** per field, and these actions:
 
 | Action | What it does |
 |---|---|

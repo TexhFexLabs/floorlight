@@ -607,7 +607,8 @@ pub fn theme_cards(
     centres
 }
 
-fn mode_key(m: ThemeMode) -> &'static str {
+/// The label key of a theme mode (also used by the device form's theme row).
+pub(crate) fn mode_key(m: ThemeMode) -> &'static str {
     match m {
         ThemeMode::Auto => "hub-settings-theme-auto",
         ThemeMode::Dark => "hub-settings-theme-dark-mode",

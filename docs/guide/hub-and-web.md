@@ -55,7 +55,7 @@ The role and the hub address stay in the device's own `config.toml` (or the brow
 
 ### Themes
 
-The hub ships nine themes: Obsidian (the default dark theme), Papier (the default light theme), Graphit Lime, Terminal, Ember, Blueprint Nacht, Neon, Fjord and Sand. Neon, Fjord and Blueprint Nacht are dark, Sand is light. Each device picks its own mode (Auto, Dark, Light) and its dark and light theme, in the rail's **Theme** menu; Auto is light by day and dark after sunset. The pickers in Settings → Hub set the default for every device that has not picked its own. Settings that still name the old "Blueprint dark" or "Blueprint light" switch to Blueprint Nacht and Papier on the next start.
+The hub ships nine themes: Obsidian (the default dark theme), Papier (the default light theme), Graphit Lime, Terminal, Ember, Blueprint Nacht, Neon, Fjord and Sand. Neon, Fjord and Blueprint Nacht are dark, Sand is light. Each device picks its own mode (Auto, Dark, Light) and its dark and light theme, in the rail's **Theme** menu or in Settings → This device; Auto is light by day and dark after sunset. The pickers in Settings → Hub set the default for every device that has not picked its own. Settings that still name the old "Blueprint dark" or "Blueprint light" switch to Blueprint Nacht and Papier on the next start.
 
 Your own themes are TOML files in `themes/` next to `hub.toml` (or imported in the settings):
 

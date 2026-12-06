@@ -226,6 +226,8 @@ pub struct SettingsPanel {
     room_menu: bool,
     /// The announcement speaker menu is open (P10.6.5).
     speaker_menu: bool,
+    /// The device form's dark and light theme menus are open (review I3).
+    theme_menus: (bool, bool),
     /// "Test announcement" was clicked: send it with the next action.
     test_announce: bool,
     /// The media pill's pin menu is open (P8.11.1).
@@ -1235,6 +1237,8 @@ impl SettingsPanel {
             media_pin: self.media_pin_open,
             room: self.room_menu,
             speaker: self.speaker_menu,
+            theme_dark: self.theme_menus.0,
+            theme_light: self.theme_menus.1,
             test_announce: false,
         };
         form_sections(
@@ -1250,6 +1254,7 @@ impl SettingsPanel {
         self.view_menu = menus.view;
         self.room_menu = menus.room;
         self.speaker_menu = menus.speaker;
+        self.theme_menus = (menus.theme_dark, menus.theme_light);
         self.test_announce |= menus.test_announce;
         self.media_pin_open = menus.media_pin;
         let picked = fx.picked;
@@ -2209,6 +2214,8 @@ impl ProfileForm {
 #[derive(Default)]
 struct FormMenus {
     view: bool,
+    theme_dark: bool,
+    theme_light: bool,
     media_pin: bool,
     room: bool,
     speaker: bool,
@@ -2463,6 +2470,13 @@ fn form_sections(
         }
     });
     ui.add_space(t.space[4]);
+
+    // --- Theme (design §1, review I3): the rail's choice as rows with default and lock;
+    // the defaults of every device stay in the Hub tab (owner, 2026-12-05)
+    if device {
+        theme_section(ui, i18n, v, d, fx, menus);
+        ui.add_space(t.space[4]);
+    }
 
     // --- Input & security
     Section::new(&i18n.t("settings-section-input")).show(ui, |ui| {
@@ -2723,6 +2737,79 @@ fn form_sections(
                     .show(ui);
             },
         );
+    });
+}
+
+/// The theme rows of a device form: mode, dark theme, light theme. A theme of the other
+/// base or one the hub no longer has is not offered; an empty choice shows the first one.
+fn theme_section(
+    ui: &mut egui::Ui,
+    i18n: &I18n,
+    v: &SettingsView<'_>,
+    d: &mut DeviceSettings,
+    fx: &mut Fields<'_>,
+    menus: &mut FormMenus,
+) {
+    use crate::ds::surfaces::Section;
+    use crate::ds::widgets::Segmented;
+    use crate::panels::hub_settings::mode_key;
+    use floorlight_protocol::theme::ThemeMode;
+    Section::new(&i18n.t("hub-settings-section-themes")).show(ui, |ui| {
+        fx.row(
+            ui,
+            FieldKey::ThemeMode,
+            &i18n.t("hub-settings-theme-mode"),
+            Some(&i18n.t("hub-settings-theme-mode-hint")),
+            |ui| {
+                let labels = [ThemeMode::Auto, ThemeMode::Dark, ThemeMode::Light]
+                    .map(|m| (m, i18n.t(mode_key(m)).into_owned()));
+                let opts: Vec<(ThemeMode, &str)> =
+                    labels.iter().map(|(m, l)| (*m, l.as_str())).collect();
+                let mut mode = d.theme.mode.unwrap_or_default();
+                if Segmented::new("set-theme-mode", &mut mode, &opts)
+                    .show(ui)
+                    .changed()
+                {
+                    d.theme.mode = Some(mode);
+                }
+            },
+        );
+        for (key, label, dark) in [
+            (FieldKey::ThemeDark, "hub-settings-theme-dark", true),
+            (FieldKey::ThemeLight, "hub-settings-theme-light", false),
+        ] {
+            Section::separator(ui);
+            fx.row(ui, key, &i18n.t(label), None, |ui| {
+                let names: Vec<String> = v
+                    .themes
+                    .iter()
+                    .filter(|p| p.dark == dark)
+                    .map(|p| p.name.to_string())
+                    .collect();
+                let (pick, open) = if dark {
+                    (&mut d.theme.dark, &mut menus.theme_dark)
+                } else {
+                    (&mut d.theme.light, &mut menus.theme_light)
+                };
+                let Some(first) = names.first() else {
+                    ui.label(crate::ds::text::mono("–", &crate::ds::tokens(ui.ctx())));
+                    return;
+                };
+                let current = pick
+                    .as_ref()
+                    .filter(|n| names.contains(n))
+                    .unwrap_or(first)
+                    .clone();
+                let id = if dark {
+                    "set-theme-dark"
+                } else {
+                    "set-theme-light"
+                };
+                if let Some(i) = select_menu(ui, id, &current, &names, open) {
+                    *pick = Some(names[i].clone());
+                }
+            });
+        }
     });
 }
 
@@ -3171,6 +3258,18 @@ fn shown_value(
             None => t("settings-announce-quiet-night"),
             q => format_night(q),
         },
+        FieldKey::ThemeMode => t(crate::panels::hub_settings::mode_key(
+            s.theme.mode.unwrap_or_default(),
+        )),
+        FieldKey::ThemeDark | FieldKey::ThemeLight => {
+            // no default set: the row shows the first theme of that base
+            let dark = key == FieldKey::ThemeDark;
+            let pick = if dark { &s.theme.dark } else { &s.theme.light };
+            match pick {
+                Some(name) => name.clone(),
+                None => v.themes.iter().find(|p| p.dark == dark)?.name.to_string(),
+            }
+        }
         _ => return None,
     })
 }

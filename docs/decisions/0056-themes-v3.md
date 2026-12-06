@@ -46,3 +46,7 @@
 - [O] The edge glow is drawn **only at quality Ultra** (`QualitySettings::of(Ultra).edge_glow`); High, Auto, Medium and Low draw plain edges. This narrows the owner decision above ("High and Ultra").
 - **Why** (ZimaBoard, bench workflow run 47538322550, 1920×1080, forced High, bench house; tweak `none` → `edgeglow`): orbit frame p95 25.12 → 29.12 ms, toggle input→present p95 24.12 → 28.12 ms, ui-anim p95 9.12 → 9.12 ms. At forced High the ZimaBoard already misses the orbit (16.7 ms) and toggle (20 ms) budgets without the glow; Auto never picks High there. The owner chose to keep High devices free of the +4 ms instead of making the glow cheaper. Budgets unchanged.
 - The bench tweak `edgeglow` now forces the glow at any level, so its cost stays measurable; the dhat orbit test forces it on at High; the Metal snapshot is `neon_glow_ultra`.
+
+## Addendum 3 (phase 10 review I3, 2026-12-06): the theme rows in the device form
+- [C] The device form (Settings → This device, and an admin's form of another device under Devices) has a **Themes** section with theme mode, dark theme and light theme, each with "Default (…)", "Use default" and a lock, like every other field (design §1: "the same choice editable in Settings → Device"). Before, the only place was the rail popover, so an admin could neither set nor lock another device's theme.
+- The Defaults tab keeps no theme rows: the default theme stays in Settings → Hub (owner, 2026-12-05).

@@ -24,7 +24,7 @@ fn layer(pairs: &[(FieldKey, &str)]) -> Profile {
 
 /// The Defaults tab of a session with `role` and the admin `defaults`.
 fn open(role: Role, defaults: Profile) -> (Shell, floorlight_core::ServerEnd, FakeHost) {
-    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 2600), vec![], "en");
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 3400), vec![], "en");
     server
         .send(ServerMsg::Welcome {
             role,
@@ -164,4 +164,13 @@ fn dirty_defaults_tab_counts_as_a_dirty_form() {
     assert_eq!(shell.ui.settings.dirty_tab(), Some(Tab::Defaults));
     shell.ui.settings.discard_tab(Tab::Defaults);
     assert!(!shell.ui.settings.is_dirty());
+}
+
+/// Phase 10 review I3: the theme defaults stay in the Hub tab (owner, 2026-12-05), so the
+/// Defaults form has no theme rows.
+#[test]
+fn defaults_form_has_no_theme_rows() {
+    let (mut shell, _server, mut host) = open(Role::Admin, Profile::default());
+    let out = pass(&mut shell, &mut host, 60);
+    assert!(!has(&out, "Theme mode"), "{:?}", texts(&out));
 }

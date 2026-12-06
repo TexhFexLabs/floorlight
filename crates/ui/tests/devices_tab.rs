@@ -38,7 +38,7 @@ fn entry(key: DeviceKey, name: &str, online: bool, last_seen_ms: u64) -> Profile
 /// An admin's shell on the Devices tab with three devices: this one, a tablet seen an hour
 /// ago and a browser last seen 100 days ago.
 fn open() -> (Shell, floorlight_core::ServerEnd, FakeHost) {
-    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 3400), vec![], "en");
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 4000), vec![], "en");
     host.unix = NOW_MS;
     shell.ui.hub = true;
     for msg in [
@@ -301,4 +301,47 @@ fn add_a_device_tiles_issue_a_code_per_role() {
         sent.contains(&ClientMsg::IssueCode { role: Role::Admin }),
         "{sent:?}"
     );
+}
+
+/// The "Lock" toggle in the row of `label` (the first one below the label).
+fn lock_of(out: &egui::FullOutput, label: &str) -> egui::Pos2 {
+    fn walk(s: &egui::Shape, v: &mut Vec<egui::Pos2>) {
+        match s {
+            egui::Shape::Text(t) if t.galley.text() == "Lock" => {
+                v.push(t.visual_bounding_rect().center());
+            }
+            egui::Shape::Vec(x) => x.iter().for_each(|s| walk(s, v)),
+            _ => {}
+        }
+    }
+    let at = text_pos(out, label).unwrap_or_else(|| panic!("{label}: {:?}", texts(out)));
+    let mut locks = Vec::new();
+    for c in &out.shapes {
+        walk(&c.shape, &mut locks);
+    }
+    locks
+        .into_iter()
+        .filter(|p| p.y > at.y)
+        .min_by(|a, b| a.y.total_cmp(&b.y))
+        .unwrap_or_else(|| panic!("no lock below {label}"))
+}
+
+/// Phase 10 review I3: an admin locks another device's theme in its form.
+#[test]
+fn admin_locks_another_devices_theme() {
+    let (mut shell, server, mut host) = open();
+    open_tablet(&mut shell, &server, &mut host);
+    let out = pass(&mut shell, &mut host, 300);
+    let at = lock_of(&out, "Theme mode");
+    click(&mut shell, &mut host, at, 340);
+    shell.ui_pass_for_test(380, &mut host);
+    click_label(&mut shell, &mut host, "Save", 500);
+    pass(&mut shell, &mut host, 600);
+    let sent = drain(&server);
+    let locks = sent.iter().find_map(|m| match m {
+        ClientMsg::SetLocks { target, locks } if *target == TABLET => Some(locks.clone()),
+        _ => None,
+    });
+    let locks = locks.unwrap_or_else(|| panic!("{sent:?}"));
+    assert!(locks.contains(&FieldKey::ThemeMode), "{locks:?}");
 }

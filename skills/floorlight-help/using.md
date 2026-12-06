@@ -179,8 +179,9 @@ stations, server dashboards. Anything else shows as a generic block with its sta
 
 - Nine built-in themes: **Obsidian** (default dark), **Papier** (default light), **Graphit Lime**,
   **Terminal**, **Ember**, **Blueprint Nacht**, **Neon**, **Fjord** (dark) and **Sand** (light).
-- Each device picks its own look in the **Theme** item of the rail (mode **Auto (sun)**, **Dark**,
-  **Light**, and the dark and light theme); the pick is saved for that device on the hub. Auto
+- Each device picks its own look in the **Theme** item of the rail or in **Settings → This device
+  → Themes** (mode **Auto (sun)**, **Dark**, **Light**, and the dark and light theme); the pick is
+  saved for that device on the hub. Admins can set and lock it per device under **Devices**. Auto
   switches at sunrise and sunset. "Theme locked by an admin on this device" means an admin fixed it.
 - Admins set the default for every device that has not picked its own in **Settings → Hub**
   (**Theme mode**, **Dark theme**, **Light theme**).

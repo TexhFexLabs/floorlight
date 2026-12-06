@@ -195,3 +195,20 @@ fn viewer_has_no_test_button() {
     assert!(has(&out, "ANNOUNCEMENTS"), "{:?}", texts(&out));
     assert!(!has(&out, "Play test"), "{:?}", texts(&out));
 }
+
+/// Phase 10 review I3 (design §1): the theme picked in the rail is also a row of the device
+/// form, with "Default (…)", the default link and a lock like every other field.
+#[test]
+fn theme_mode_row_saves_to_own_layer() {
+    let (mut shell, server, mut host) = open(Role::Controller, Profile::default());
+    let out = pass(&mut shell, &mut host, 60);
+    assert!(has(&out, "Theme mode"), "{:?}", texts(&out));
+    assert!(has(&out, "Dark theme"), "{:?}", texts(&out));
+    assert!(has(&out, "Light theme"), "{:?}", texts(&out));
+    click_label(&mut shell, &mut host, "Dark", 100);
+    click_label(&mut shell, &mut host, "Save", 200);
+    pass(&mut shell, &mut host, 300);
+    let sent = sent_own(&server);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].value(FieldKey::ThemeMode, None), Some("dark"));
+}
