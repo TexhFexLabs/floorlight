@@ -335,3 +335,8 @@ Rejected: `getrandom` with its `js` backend (a new crate for one call), and `Mat
 Rejected:
 - the `icns` crate the step plan named: the `.icns` container is a 8-byte header plus typed PNG entries, about 30 lines in `xtask/src/brand.rs`, verified with macOS `iconutil`. One crate less, and it still runs in Linux CI.
 - `iconutil`/`sips` (macOS only, so CI could not check the files) and hand-exported PNGs (not reproducible).
+
+## Addendum 25 (2026-12-06, Dock icon fix) [C]
+`objc2-foundation` `=0.2.2` as a direct macOS-only dependency of `floorlight-app`, features `std` and `NSData`. It is already in the tree at this version (through `objc2-app-kit` and winit), so the lockfile gains no crate. `objc2-app-kit` gains the features `NSApplication` and `NSImage`. A bare binary (`cargo run`, `target/release/floorlight`) has no bundle icon, so macOS showed the generic "exec" icon in the Dock; the app now sets the Dock icon at start from the embedded `floorlight.icns` (the same file as the bundle) when it does not run from a `.app`. The `unsafe` setter call sits in `crates/app/src/macos_window.rs` next to the title-bar code, with a SAFETY note.
+
+Rejected: the `.png` masters (no Apple-grid margin, so the icon would look larger than every other Dock icon), and only documenting "start the `.app`" (owners and contributors run `cargo run`).
