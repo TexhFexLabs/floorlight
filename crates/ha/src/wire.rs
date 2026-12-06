@@ -1,6 +1,6 @@
 //! HA WebSocket API messages: parsing incoming frames and building outgoing ones.
 
-use floorlight_protocol::{AttrValue, Attributes};
+use floorlight_protocol::{ATTR_MAX_DEPTH, AttrValue, Attributes};
 use serde::Deserialize;
 use serde_json::{Map, Number, Value, json};
 
@@ -250,23 +250,36 @@ pub fn attr_to_json(v: &AttrValue) -> Value {
     }
 }
 
-/// JSON → attribute value. Objects become key-sorted maps.
+/// JSON → attribute value. Objects become key-sorted maps. A list or object that
+/// would nest deeper than [`ATTR_MAX_DEPTH`] becomes `Null`, so every forwarded value
+/// decodes again on the clients (quality Q-HUB-2).
 pub fn json_to_attr(v: &Value) -> AttrValue {
+    json_to_attr_at(v, 0)
+}
+
+fn json_to_attr_at(v: &Value, depth: usize) -> AttrValue {
     match v {
         Value::Null => AttrValue::Null,
         Value::Bool(b) => AttrValue::Bool(*b),
         Value::Number(n) => AttrValue::Num(n.as_f64().unwrap_or(f64::NAN)),
         Value::String(s) => AttrValue::Str(s.as_str().into()),
-        Value::Array(a) => AttrValue::List(a.iter().map(json_to_attr).collect()),
-        Value::Object(o) => AttrValue::Map(json_to_attrs(o)),
+        Value::Array(_) | Value::Object(_) if depth >= ATTR_MAX_DEPTH => AttrValue::Null,
+        Value::Array(a) => {
+            AttrValue::List(a.iter().map(|v| json_to_attr_at(v, depth + 1)).collect())
+        }
+        Value::Object(o) => AttrValue::Map(json_to_attrs_at(o, depth + 1)),
     }
 }
 
 /// A JSON object → key-sorted attributes.
 pub fn json_to_attrs(o: &Map<String, Value>) -> Attributes {
+    json_to_attrs_at(o, 0)
+}
+
+fn json_to_attrs_at(o: &Map<String, Value>, depth: usize) -> Attributes {
     let mut attrs: Attributes = o
         .iter()
-        .map(|(k, v)| (k.as_str().into(), json_to_attr(v)))
+        .map(|(k, v)| (k.as_str().into(), json_to_attr_at(v, depth)))
         .collect();
     attrs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     attrs
@@ -299,5 +312,60 @@ mod time_tests {
             Some(1_709_164_800.25)
         );
         assert_eq!(parse_iso8601("nonsense"), None);
+    }
+}
+
+#[cfg(test)]
+mod attr_tests {
+    use floorlight_protocol::{ATTR_MAX_DEPTH, AttrValue, decode, encode};
+    use serde_json::{Value, json};
+
+    use super::json_to_attr;
+
+    fn depth(v: &AttrValue) -> usize {
+        match v {
+            AttrValue::List(l) => 1 + l.iter().map(depth).max().unwrap_or(0),
+            AttrValue::Map(m) => 1 + m.iter().map(|(_, v)| depth(v)).max().unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    /// Quality Q-HUB-2: HA may send deeper JSON than a client decodes; the hub caps it
+    /// so every value it forwards decodes again.
+    #[test]
+    fn json_deeper_than_the_limit_is_capped_and_still_decodes() {
+        let deep = (0..ATTR_MAX_DEPTH + 10).fold(json!(1), |inner, i| {
+            if i % 2 == 0 {
+                json!([inner])
+            } else {
+                json!({ "k": inner })
+            }
+        });
+        let attr = json_to_attr(&deep);
+        assert!(depth(&attr) <= ATTR_MAX_DEPTH);
+        assert_eq!(decode::<AttrValue>(&encode(&attr)), Ok(attr));
+    }
+
+    #[test]
+    fn shallow_json_is_unchanged() {
+        let v: Value = json!({ "b": [1, "x", null, true], "a": { "c": [] } });
+        assert_eq!(
+            json_to_attr(&v),
+            AttrValue::Map(vec![
+                (
+                    "a".into(),
+                    AttrValue::Map(vec![("c".into(), AttrValue::List(vec![]))])
+                ),
+                (
+                    "b".into(),
+                    AttrValue::List(vec![
+                        AttrValue::Num(1.0),
+                        AttrValue::Str("x".into()),
+                        AttrValue::Null,
+                        AttrValue::Bool(true),
+                    ])
+                ),
+            ])
+        );
     }
 }

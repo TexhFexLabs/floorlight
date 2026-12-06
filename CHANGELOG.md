@@ -107,6 +107,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Browser demo: new link preview (one floor, English) and title "floorlight · Your smart home
   in 3D, live demo"; new description. README screenshots show the one-floor demo flat.
 
+### Fixed
+
+- Hub: a client frame with deeply nested attribute values is rejected instead of crashing the
+  hub; attribute values from Home Assistant nest at most 32 levels.
+
 ## [1.1.2] – 2026-12-04
 
 ### Fixed

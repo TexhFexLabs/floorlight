@@ -7,8 +7,8 @@ pub mod profile;
 pub mod theme;
 
 pub use entity::{
-    AttrValue, Attributes, EntityDiff, EntityId, EntityRef, EntityState, HaEvent, SourceId, attr,
-    attr_map,
+    ATTR_MAX_DEPTH, AttrValue, Attributes, EntityDiff, EntityId, EntityRef, EntityState, HaEvent,
+    SourceId, attr, attr_map,
 };
 pub use msg::{
     Alert, AlertRule, AlertSeverity, AlertThresholds, BackupEntry, BackupKind, BundleDiff,
