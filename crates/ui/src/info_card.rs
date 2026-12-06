@@ -226,13 +226,7 @@ fn media_card(
         "unavailable" => Tone::Alert,
         _ => Tone::Neutral,
     };
-    let key = format!("panel-state-{}", s.state);
-    let word = i18n.t(&key);
-    let pill = if word.starts_with("panel-state-") {
-        s.state.to_string()
-    } else {
-        word.into_owned()
-    };
+    let pill = i18n.state_word(&s.state).into_owned();
     let text = |k| crate::devices::media::text(s, k).map(str::to_owned);
     Some(CardModel {
         title: crate::panel::display_name(&e, s).to_owned(),

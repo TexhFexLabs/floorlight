@@ -130,6 +130,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the page blank on every load.
 - Fewer allocations per frame: plain UI texts are no longer copied (heap blocks per UI pass
   with the demo house: 3D 644 → 599, List 1958 → 1902, Dashboard 147 → 131).
+- An entity state without a translation (e.g. `heat_cool`) no longer logs "missing
+  translation" on every frame; the state words share one lookup (List: 1902 → 1889 heap
+  blocks per UI pass).
 
 ## [1.1.2] – 2026-12-04
 

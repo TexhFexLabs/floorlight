@@ -105,13 +105,7 @@ pub fn state_text(state: &EntityState, i18n: &crate::I18n) -> String {
         format_value(&mut out, state, kind_of(state), i18n.lang());
         return out;
     }
-    let key = format!("panel-state-{}", state.state);
-    let word = i18n.t(&key);
-    if word.starts_with("panel-state-") {
-        state.state.to_string()
-    } else {
-        word.into_owned()
-    }
+    i18n.state_word(&state.state).into_owned()
 }
 
 /// Writes `state` into `out` (cleared first): the number with the kind's decimals, the

@@ -834,17 +834,9 @@ fn state_word(
     i18n: &I18n,
     t: &crate::ds::Tokens,
 ) -> (String, egui::Color32) {
-    let word = |key: String, fallback: &str| {
-        let w = i18n.t(&key);
-        if w.starts_with("panel-state-") {
-            fallback.to_owned()
-        } else {
-            w.into_owned()
-        }
-    };
     match &*s.state {
         "unavailable" | "unknown" => (i18n.t("panel-state-unavailable").into_owned(), t.alert),
-        "on" | "playing" | "open" => (word(format!("panel-state-{}", s.state), &s.state), t.ok),
+        "on" | "playing" | "open" => (i18n.state_word(&s.state).into_owned(), t.ok),
         _ if crate::overlay::format::numeric(s).is_some() => {
             let mut v = String::new();
             crate::overlay::format::format_value(
@@ -855,6 +847,6 @@ fn state_word(
             );
             (v, t.dim)
         }
-        other => (word(format!("panel-state-{other}"), other), t.dim),
+        other => (i18n.state_word(other).into_owned(), t.dim),
     }
 }
