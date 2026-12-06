@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] – 2026-12-06
+
 ### Added
 
 - A new app icon: an open box with a lit floor. `cargo xtask brand` renders it from the

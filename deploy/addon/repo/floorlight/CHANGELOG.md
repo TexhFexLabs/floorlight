@@ -3,6 +3,14 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 1.2.0
+- Device profiles on the hub: every app, kiosk and panel browser has its own settings (theme, UI size, location room, notifications, hidden floors and rooms); admins set defaults and locks for all devices in Settings → Devices and Defaults.
+- Alert announcements: a new alert can be spoken on a Home Assistant speaker (TTS, music ducks), in the device's language, outside quiet hours.
+- Three new themes: Neon, Fjord and Sand.
+- New app icon (open box with a lit floor) everywhere, incl. the add-on.
+- Settings: one save bar for the whole form, clearer rows, "Add a device" tiles for pairing.
+- Protocol 4: update the add-on and every app together.
+
 ## 1.1.2
 - Touch: a two-finger twist now turns the house with the fingers (it turned the other way).
 - Taps on the settings and list pages no longer switch lamps in the hidden 3D view behind them.

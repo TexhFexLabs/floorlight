@@ -1009,7 +1009,7 @@ checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 
 [[package]]
 name = "floorlight-app"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "apple-native-keyring-store",
  "dhat",
@@ -1053,7 +1053,7 @@ dependencies = [
 
 [[package]]
 name = "floorlight-core"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "dhat",
  "floorlight-protocol",
@@ -1065,7 +1065,7 @@ dependencies = [
 
 [[package]]
 name = "floorlight-ha"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "floorlight-protocol",
  "futures-util",
@@ -1081,7 +1081,7 @@ dependencies = [
 
 [[package]]
 name = "floorlight-house"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "earcut",
  "floorlight-protocol",
@@ -1095,7 +1095,7 @@ dependencies = [
 
 [[package]]
 name = "floorlight-hub"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "axum",
  "floorlight-core",
@@ -1118,7 +1118,7 @@ dependencies = [
 
 [[package]]
 name = "floorlight-protocol"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "postcard",
  "serde",
@@ -1126,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "floorlight-render"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "bytemuck",
  "floorlight-house",
@@ -1141,7 +1141,7 @@ dependencies = [
 
 [[package]]
 name = "floorlight-sources"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "floorlight-core",
  "floorlight-protocol",
@@ -1151,7 +1151,7 @@ dependencies = [
 
 [[package]]
 name = "floorlight-testkit"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "floorlight-ha",
  "floorlight-protocol",
@@ -1162,7 +1162,7 @@ dependencies = [
 
 [[package]]
 name = "floorlight-ui"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "egui",
  "egui-wgpu",
@@ -1182,7 +1182,7 @@ dependencies = [
 
 [[package]]
 name = "floorlight-web"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "egui",
  "egui-winit",
@@ -4863,7 +4863,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "flate2",
  "floorlight-core",
