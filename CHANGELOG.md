@@ -115,6 +115,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after the reconnect it no longer swallows replies meant for new commands.
 - A GPU error no longer crashes the app or freezes the page: it is logged and counted. A
   lost GPU device reloads the page (browser) or restarts the app (native).
+- Home Assistant login: a token renewal that finishes after a new sign-in is ignored; it can
+  no longer replace the new token or mark the new login as revoked.
 
 ## [1.1.2] – 2026-12-04
 

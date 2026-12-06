@@ -50,7 +50,11 @@ const REFRESH_RETRY_MS: u64 = 30_000;
 
 /// Results of the blocking login and refresh calls (P6.2.1).
 enum AuthEvent {
-    Refreshed(Result<floorlight_ha::login::Tokens, floorlight_ha::login::LoginError>),
+    /// The renewal's [`RefreshState::seq`] and its result.
+    Refreshed(
+        u64,
+        Result<floorlight_ha::login::Tokens, floorlight_ha::login::LoginError>,
+    ),
     /// The login's sequence number and its step's result.
     Login(
         u64,
@@ -76,6 +80,8 @@ const LOGIN_TIMEOUT_MS: u64 = 5 * 60_000;
 /// The renewal of a login's access token.
 struct RefreshState {
     refresh: Token,
+    /// Tags the worker's result: a renewal of a replaced login is dropped (Q-APP-1).
+    seq: u64,
     /// When the current access token was issued (the loop's monotonic ms).
     issued_ms: u64,
     /// 0: unknown (renew at once).
@@ -98,6 +104,20 @@ pub struct IoConfig {
     /// A login's refresh token (P6.2.1): `token` is then a short-lived access token that
     /// is renewed in the background.
     pub refresh: Option<Token>,
+}
+
+impl RefreshState {
+    fn new(refresh: Token, seq: u64, issued_ms: u64, expires_in_s: u64) -> Self {
+        Self {
+            refresh,
+            seq,
+            issued_ms,
+            expires_in_s,
+            inflight: false,
+            retry_at_ms: None,
+            dead: false,
+        }
+    }
 }
 
 impl IoConfig {
@@ -359,6 +379,8 @@ struct Io {
     auth_tx: tokio::sync::mpsc::UnboundedSender<AuthEvent>,
     auth_rx: tokio::sync::mpsc::UnboundedReceiver<AuthEvent>,
     refresh: Option<RefreshState>,
+    /// The last [`RefreshState::seq`] handed out.
+    refresh_seq: u64,
     login: Option<LoginSlot>,
     login_seq: u64,
     /// `--demo` (P8.0.2): answers in place of Home Assistant.
@@ -421,14 +443,8 @@ impl Io {
             auth_tx,
             auth_rx,
             // due at once: the stored access token may have expired while we were off
-            refresh: cfg.refresh.clone().map(|r| RefreshState {
-                refresh: r,
-                issued_ms: 0,
-                expires_in_s: 0,
-                inflight: false,
-                retry_at_ms: None,
-                dead: false,
-            }),
+            refresh: cfg.refresh.clone().map(|r| RefreshState::new(r, 0, 0, 0)),
+            refresh_seq: 0,
             login: None,
             login_seq: 0,
             demo: None,
@@ -555,13 +571,23 @@ impl Io {
             return;
         };
         r.inflight = true;
-        let (token, tx, ca) = (r.refresh.clone(), self.auth_tx.clone(), self.ca_pem.clone());
+        let (token, seq) = (r.refresh.clone(), r.seq);
+        let (tx, ca) = (self.auth_tx.clone(), self.ca_pem.clone());
         tokio::task::spawn_blocking(move || {
             let agent = crate::ha_auth::agent(ca.as_deref());
-            let _ = tx.send(AuthEvent::Refreshed(crate::ha_auth::refresh(
-                &agent, &base, &token,
-            )));
+            let _ = tx.send(AuthEvent::Refreshed(
+                seq,
+                crate::ha_auth::refresh(&agent, &base, &token),
+            ));
         });
+    }
+
+    /// Replaces the login's renewal state; a renewal still running for the old one is
+    /// dropped when it answers.
+    fn set_refresh(&mut self, refresh: Option<Token>, issued_ms: u64, expires_in_s: u64) {
+        self.refresh_seq += 1;
+        let seq = self.refresh_seq;
+        self.refresh = refresh.map(|r| RefreshState::new(r, seq, issued_ms, expires_in_s));
     }
 
     fn start_login(&mut self, s: SessionId, url: &str, user: &str, password: String) {
@@ -648,8 +674,9 @@ impl Io {
         use floorlight_protocol::HaLoginState;
         let now_ms = self.now_ms();
         match ev {
-            AuthEvent::Refreshed(r) => {
-                let Some(st) = self.refresh.as_mut() else {
+            AuthEvent::Refreshed(seq, r) => {
+                // a renewal of a login that was replaced meanwhile (Q-APP-1)
+                let Some(st) = self.refresh.as_mut().filter(|st| st.seq == seq) else {
                     return;
                 };
                 st.inflight = false;
@@ -733,14 +760,7 @@ impl Io {
                         match self.store_login(&url, &t) {
                             Ok(()) => {
                                 self.token = t.access.clone();
-                                self.refresh = t.refresh.clone().map(|r| RefreshState {
-                                    refresh: r,
-                                    issued_ms: now_ms,
-                                    expires_in_s: t.expires_in_s,
-                                    inflight: false,
-                                    retry_at_ms: None,
-                                    dead: false,
-                                });
+                                self.set_refresh(t.refresh.clone(), now_ms, t.expires_in_s);
                                 self.restart_ha(url);
                                 HaLoginState::Done
                             }
@@ -1010,14 +1030,7 @@ impl Io {
         match crate::credentials::load_credentials(&files.credentials) {
             Ok(c) => {
                 self.token = c.ha_token;
-                self.refresh = c.ha_refresh.map(|r| RefreshState {
-                    refresh: r,
-                    issued_ms: 0,
-                    expires_in_s: 0,
-                    inflight: false,
-                    retry_at_ms: None,
-                    dead: false,
-                });
+                self.set_refresh(c.ha_refresh, 0, 0);
             }
             Err(e) => tracing::info!(error = %e, "no credentials after the bundle import"),
         }
@@ -1805,7 +1818,7 @@ impl Io {
         if ok {
             self.token = Token::new(token.trim());
             // a long-lived token replaces a login (P6.2.1)
-            self.refresh = None;
+            self.set_refresh(None, 0, 0);
             self.restart_ha(url.trim().to_string());
         }
     }
@@ -2199,5 +2212,32 @@ mod tests {
         assert!(!sun_due(t, t + SUN_TICK_MS - 1));
         assert!(sun_due(t, t + SUN_TICK_MS));
         assert!(sun_due(t, t - 1), "the clock jumped back");
+    }
+
+    /// Quality Q-APP-1: a renewal that answers after a new login neither sets its token
+    /// nor marks the new login dead.
+    #[tokio::test]
+    async fn a_late_refresh_does_not_touch_a_newer_login() {
+        use floorlight_ha::login::{LoginError, Tokens};
+        let tls = tokio_transport::tls_config(None).expect("tls");
+        let cfg = IoConfig {
+            token: Token::new("old-access"),
+            refresh: Some(Token::new("old-refresh")),
+            ..IoConfig::without_ha()
+        };
+        let mut io = Io::new(cfg, tls, None, None, IoWake::new());
+        let old = io.refresh.as_ref().expect("a login").seq;
+        io.set_refresh(Some(Token::new("new-refresh")), 0, 1800);
+        io.token = Token::new("new-access");
+
+        let stale = Tokens {
+            access: Token::new("stale-access"),
+            refresh: None,
+            expires_in_s: 1800,
+        };
+        io.on_auth(AuthEvent::Refreshed(old, Ok(stale)));
+        assert_eq!(io.token.expose(), "new-access");
+        io.on_auth(AuthEvent::Refreshed(old, Err(LoginError::InvalidAuth)));
+        assert!(!io.refresh.as_ref().expect("still a login").dead);
     }
 }
