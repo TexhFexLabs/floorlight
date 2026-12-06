@@ -9,6 +9,8 @@
 	<string>floorlight</string>
 	<key>CFBundleExecutable</key>
 	<string>floorlight</string>
+	<key>CFBundleIconFile</key>
+	<string>floorlight</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.texhfexlabs.floorlight</string>
 	<key>CFBundleInfoDictionaryVersion</key>

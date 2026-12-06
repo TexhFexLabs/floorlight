@@ -105,6 +105,8 @@ assets = [
     ["../../packaging/systemd/floorlight-hub.service", "lib/systemd/system/", "644"],
     ["../../packaging/systemd/floorlight-kiosk.service", "lib/systemd/system/", "644"],
     ["../../packaging/udev/90-floorlight-backlight.rules", "lib/udev/rules.d/", "644"],
+    ["../../packaging/linux/floorlight.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/linux/floorlight.png", "usr/share/icons/hicolor/256x256/apps/floorlight.png", "644"],
     ["../../README.md", "usr/share/doc/floorlight/", "644"],
     ["../../CHANGELOG.md", "usr/share/doc/floorlight/", "644"],
     ["../../LICENSE-APACHE", "usr/share/doc/floorlight/", "644"],

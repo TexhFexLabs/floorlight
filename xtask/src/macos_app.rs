@@ -2,7 +2,8 @@
 //! `target/dist/` plus `floorlight-<version>-macos.zip`.
 //!
 //! Layout: `Contents/Info.plist` (from `packaging/macos/Info.plist`, version filled in)
-//! and `Contents/MacOS/floorlight`. No icon yet (Finder shows the generic app icon).
+//! `Contents/MacOS/floorlight` and `Contents/Resources/floorlight.icns` (the icon from
+//! `cargo xtask brand`, P10.7.2).
 //! Zipping shells out to `ditto` on macOS (keeps the bundle's metadata, as Apple
 //! recommends) and to `zip` elsewhere, so xtask needs no zip crate.
 
@@ -52,6 +53,11 @@ pub fn write_bundle(
         info_plist(&template, version)?,
     )
     .map_err(|e| format!("Info.plist: {e}"))?;
+    let resources = app.join("Contents/Resources");
+    std::fs::create_dir_all(&resources).map_err(|e| format!("{}: {e}", resources.display()))?;
+    let icns = root.join(crate::brand::ICNS);
+    std::fs::copy(&icns, resources.join("floorlight.icns"))
+        .map_err(|e| format!("{}: {e}", icns.display()))?;
     let exe = macos.join("floorlight");
     std::fs::copy(bin, &exe).map_err(|e| format!("{}: {e}", bin.display()))?;
     #[cfg(unix)]
@@ -132,9 +138,26 @@ mod tests {
         assert_eq!(value(&plist, "CFBundleVersion"), Some("1.2.3"));
         assert_eq!(value(&plist, "CFBundleExecutable"), Some("floorlight"));
         assert_eq!(value(&plist, "CFBundlePackageType"), Some("APPL"));
+        assert_eq!(value(&plist, "CFBundleIconFile"), Some("floorlight"));
         assert!(!plist.contains(VERSION_SLOT));
         assert!(info_plist("<plist/>", "1.0.0").is_err());
         assert!(info_plist("<string>@VERSION@</string>", "1.0.0").is_err());
+    }
+
+    /// The bundle carries the generated icon where `CFBundleIconFile` points (P10.7.2).
+    #[test]
+    fn macos_app_bundle_has_icon() {
+        let out = std::env::temp_dir().join(format!("floorlight-app-icon-{}", std::process::id()));
+        std::fs::create_dir_all(&out).unwrap();
+        let bin = out.join("fake-bin");
+        std::fs::write(&bin, b"#!/bin/sh\n").unwrap();
+        let app = write_bundle(&crate::repo_root(), &bin, "9.9.9", &out).unwrap();
+        let icns = std::fs::read(app.join("Contents/Resources/floorlight.icns")).unwrap();
+        assert_eq!(
+            icns,
+            std::fs::read(crate::repo_root().join(crate::brand::ICNS)).unwrap()
+        );
+        std::fs::remove_dir_all(&out).unwrap();
     }
 
     #[test]

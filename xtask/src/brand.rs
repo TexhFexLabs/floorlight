@@ -66,6 +66,7 @@ pub const TARGETS: &[Target] = &[
         512,
     ),
     Target::png("crates/hub/web/icons/favicon.png", Source::Small, 32),
+    Target::png("packaging/linux/floorlight.png", Source::Main, 256),
     Target::png("deploy/addon/repo/floorlight/icon.png", Source::Main, 128),
     Target::png("deploy/addon/repo/floorlight/logo.png", Source::Main, 250),
 ];

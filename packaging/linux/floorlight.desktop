@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=floorlight
+Comment=3D smart-home dashboard for Home Assistant
+Exec=floorlight
+Icon=floorlight
+Terminal=false
+Categories=Utility;

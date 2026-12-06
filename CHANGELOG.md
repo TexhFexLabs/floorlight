@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   masters in `assets/brand/` into every size (16–1024 px PNGs, a macOS `.icns` on Apple's
   icon grid, PWA icons with a maskable variant, a favicon, the add-on icon and logo);
   `cargo xtask brand --check` in CI keeps the files in step with the masters.
+- The new icon in every package: the macOS app bundle (`floorlight.icns`), the `.deb` and
+  the Linux tarball (a desktop entry with a 256 px icon), the web client's manifest (with a
+  maskable icon for Android home screens) and a favicon. The rail logo is now a line
+  drawing of the same open box, and the HA sidebar entry uses `mdi:cube-outline`.
 - Alert announcements through Home Assistant (Settings → Device → Announcements): a new
   alert is spoken once per speaker with `media_player.play_media` and an HA TTS source
   (`announce: true`, no chime), in the device's language, from a minimum severity and
