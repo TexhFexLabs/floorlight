@@ -50,6 +50,8 @@ pub enum SetError {
 pub const MAX_VALUE_BYTES: usize = 4096;
 /// The most houses one device keeps per-house values for.
 pub const MAX_HOUSES: usize = 64;
+/// The longest device name (an admin's rename and a device's own `Name`).
+pub const MAX_NAME_CHARS: usize = 64;
 /// The longest stored user agent.
 pub const MAX_AGENT_CHARS: usize = 200;
 
@@ -184,7 +186,15 @@ impl ProfileStore {
             return Err(SetError::Conflict { base: base_rev });
         }
         let mut next = current.clone();
-        let (values, house_values) = split(own, house);
+        let (mut values, house_values) = split(own, house);
+        // the same cap as an admin's rename (review N1)
+        if let Some(name) = values.get(&FieldKey::Name).map(|n| capped_name(n)) {
+            if name.is_empty() {
+                values.remove(&FieldKey::Name);
+            } else {
+                values.insert(FieldKey::Name, name.into());
+            }
+        }
         next.own.values = values;
         if house_values.is_empty() {
             next.own.houses.remove(house);
@@ -288,7 +298,7 @@ impl ProfileStore {
     /// [`StoreError`] when the file cannot be written (memory stays unchanged).
     pub fn rename(&mut self, key: DeviceKey, name: &str) -> Result<u64, StoreError> {
         let mut next = self.devices.get(&key).cloned().unwrap_or_default();
-        let name: String = name.trim().chars().take(64).collect();
+        let name = capped_name(name);
         if name.is_empty() {
             next.own.values.remove(&FieldKey::Name);
         } else {
@@ -506,6 +516,11 @@ impl FileDevice {
                 .collect(),
         }
     }
+}
+
+/// `name` trimmed and cut to [`MAX_NAME_CHARS`].
+fn capped_name(name: &str) -> String {
+    name.trim().chars().take(MAX_NAME_CHARS).collect()
 }
 
 #[cfg(test)]
@@ -846,6 +861,28 @@ mod tests {
         );
         s.rename(TABLET, "").unwrap();
         assert_eq!(s.view(&TABLET).get(FieldKey::Name, None).0, None);
+    }
+
+    /// Review N1: a device's own name is capped like an admin's rename.
+    #[test]
+    fn own_name_is_capped_like_a_rename() {
+        let mut s = ProfileStore::open(temp_file("ownname")).unwrap();
+        let long = format!("  {}  ", "n".repeat(100));
+        s.set_own(
+            TABLET,
+            "home",
+            own(&[(FieldKey::Name, &long)]),
+            0,
+            Writer::Device,
+            1,
+        )
+        .unwrap();
+        let name = s
+            .view(&TABLET)
+            .get(FieldKey::Name, None)
+            .0
+            .map(str::to_owned);
+        assert_eq!(name, Some("n".repeat(MAX_NAME_CHARS)));
     }
 
     #[test]
