@@ -126,6 +126,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the two-minute grace time is no longer skipped, so a short blip raises no alert or
   announcement.
 - A downloaded bundle (it may hold credentials) is written readable by you only (0600).
+- Web client: a cached house whose geometry no longer builds is dropped instead of leaving
+  the page blank on every load.
 
 ## [1.1.2] – 2026-12-04
 

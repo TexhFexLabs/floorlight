@@ -344,9 +344,14 @@ pub fn should_cache(doc: &str) -> bool {
     doc.len() <= MAX_CACHED_HOUSE
 }
 
-/// The cached house, if there is one and it still parses.
-pub fn cached_house(doc: Option<&str>) -> Option<floorlight_house::House> {
-    floorlight_house::from_ron_str(doc?).ok()
+/// The cached house with its geometry, if there is one, it still parses and its
+/// geometry builds; otherwise the page starts without it (Q-WEB-2).
+pub fn cached_house(
+    doc: Option<&str>,
+) -> Option<(floorlight_house::House, floorlight_house::HouseGeometry)> {
+    let house = floorlight_house::from_ron_str(doc?).ok()?;
+    let geometry = floorlight_house::build_geometry(&house).ok()?;
+    Some((house, geometry))
 }
 
 #[cfg(test)]
@@ -676,8 +681,9 @@ mod tests {
     fn cached_house_shows_before_connect() {
         let doc = include_str!("../../../examples/houses/minimal.ron");
         assert!(should_cache(doc));
-        let h = cached_house(Some(doc)).expect("the cached house");
+        let (h, geometry) = cached_house(Some(doc)).expect("the cached house");
         assert!(!h.floors.is_empty());
+        assert_eq!(geometry.floors.len(), h.floors.len());
         assert!(cached_house(None).is_none());
         assert!(
             cached_house(Some("not ron")).is_none(),
@@ -685,5 +691,18 @@ mod tests {
         );
         let huge = "x".repeat(MAX_CACHED_HOUSE + 1);
         assert!(!should_cache(&huge));
+    }
+
+    /// Quality Q-WEB-2: a cached house that parses but whose geometry no longer builds
+    /// is ignored, so the page still starts.
+    #[test]
+    fn cached_house_without_geometry_is_ignored() {
+        let doc = include_str!("../../../examples/houses/minimal.ron")
+            .replace("offset: 1.4, width: 1.2", "offset: 1.4, width: 40.0");
+        assert!(
+            floorlight_house::from_ron_str(&doc).is_ok(),
+            "the test needs a house that still parses"
+        );
+        assert!(cached_house(Some(&doc)).is_none());
     }
 }

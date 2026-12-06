@@ -154,34 +154,51 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
     );
     let server = Rc::new(server);
     #[cfg(feature = "demo-site")]
-    let (house, rev, backend, hub_ui) = {
+    let (house, geometry, rev, backend, hub_ui) = {
         let house = floorlight_house::from_ron_str(crate::demo_core::DEMO_HOUSE_RON)
             .map_err(|e| e.to_string())?;
+        let geometry = floorlight_house::build_geometry(&house).map_err(|e| e.to_string())?;
         let now_ms = js_sys::Date::now() as u64;
         let palettes = floorlight_ui::ds::gallery::builtin_palettes();
         let core = crate::demo_core::DemoCore::new(&house, palettes, now_ms);
-        (house, 1u64, Backend::DemoSite(core), true)
+        (house, geometry, 1u64, Backend::DemoSite(core), true)
     };
     #[cfg(not(feature = "demo-site"))]
-    let (house, rev, backend, hub_ui) = {
+    let (house, geometry, rev, backend, hub_ui) = {
         // `?demo`: a scripted house without a hub (development and screenshots); otherwise
         // the house and every state come from the hub that served this page
         let demo = query_param(&query, "demo").is_some();
-        let (house, rev) = if demo {
+        let (house, geometry, rev) = if demo {
             let house = floorlight_house::from_ron_str(include_str!(
                 "../../../examples/houses/minimal.ron"
             ))
             .map_err(|e| e.to_string())?;
-            (house, 1)
+            let geometry = floorlight_house::build_geometry(&house).map_err(|e| e.to_string())?;
+            (house, geometry, 1)
         } else {
             // the last house from this browser's cache shows at once (a panel that HA mounts
             // again after navigation, P8.13.3); rev 0, so the hub's house replaces it
-            let cached = local_storage()
+            let storage = local_storage();
+            let cached = storage
+                .as_ref()
                 .and_then(|s| s.get_item(crate::bridge::HOUSE_CACHE_KEY).ok().flatten());
-            (
-                crate::bridge::cached_house(cached.as_deref()).unwrap_or_else(empty_house),
-                0,
-            )
+            let (house, geometry) = match crate::bridge::cached_house(cached.as_deref()) {
+                Some(found) => found,
+                None => {
+                    // a cache that no longer builds would block every start (Q-WEB-2)
+                    if cached.is_some()
+                        && let Some(s) = &storage
+                    {
+                        tracing::warn!("dropping a cached house that no longer builds");
+                        let _ = s.remove_item(crate::bridge::HOUSE_CACHE_KEY);
+                    }
+                    let house = empty_house();
+                    let geometry =
+                        floorlight_house::build_geometry(&house).map_err(|e| e.to_string())?;
+                    (house, geometry)
+                }
+            };
+            (house, geometry, 0)
         };
         let backend = if demo {
             Backend::Demo(MockCore::new(&house, rev))
@@ -199,9 +216,8 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
                 .flatten();
             Backend::Hub(WsLink::connect(url, server.clone(), seed, identity))
         };
-        (house, rev, backend, !demo)
+        (house, geometry, rev, backend, !demo)
     };
-    let geometry = floorlight_house::build_geometry(&house).map_err(|e| e.to_string())?;
     let mut state = AppState::new(OrbitCamera::framing(bounds_or_default(&house)));
     if let Some(pose) = home_pose(&house, 0) {
         state.camera.set_home_pose(pose);
