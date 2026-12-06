@@ -199,6 +199,7 @@ mod ws {
             let bytes = js_sys::Uint8Array::new(&buf).to_vec();
             let mut i = inner.borrow_mut();
             match i.bridge.frame(&bytes, now_ms()) {
+                Ok(msg) if !i.bridge.wanted(&msg) => {}
                 Ok(msg) => {
                     if let floorlight_protocol::ServerMsg::House { doc, .. } = &msg {
                         cache_house(doc);

@@ -245,6 +245,13 @@ impl HubBridge {
         Ok(msg)
     }
 
+    /// `false` for a message the UI must not see: the anonymous profile the hub greets an
+    /// HA panel session with before it has read this browser's `Identify` (review I2).
+    /// Its own profile follows right after.
+    pub fn wanted(&self, msg: &ServerMsg) -> bool {
+        self.identity.is_none() || !matches!(msg, ServerMsg::Profile { key: None, .. })
+    }
+
     /// A message from the UI: its bytes for the socket, or `None` (the UI's `Hello`,
     /// which the link sends itself, or anything while the socket is closed; the UI
     /// blocks commands while disconnected).
@@ -409,6 +416,31 @@ mod tests {
                 agent: "Firefox".into()
             }
         );
+    }
+
+    /// Phase 10 review I2: the hub greets an HA panel session with the anonymous profile
+    /// (defaults only) before it has read `Identify`. A browser that identifies drops it,
+    /// so it neither flashes the default theme nor copies the defaults into its own layer
+    /// on the first upload; its own profile follows. A browser without an id keeps it.
+    #[test]
+    fn identified_browser_drops_the_anonymous_profile() {
+        use floorlight_protocol::{DeviceKey, ProfileView};
+        let anon = ServerMsg::Profile {
+            key: None,
+            mine: true,
+            view: ProfileView::default(),
+        };
+        let own = ServerMsg::Profile {
+            key: Some(DeviceKey::Browser([3; 16])),
+            mine: true,
+            view: ProfileView::default(),
+        };
+        let panel = HubBridge::new(1).with_identity([3; 16], "Firefox");
+        assert!(!panel.wanted(&anon));
+        assert!(panel.wanted(&own));
+        assert!(panel.wanted(&ServerMsg::ProfileConflict));
+        let private = HubBridge::new(1);
+        assert!(private.wanted(&anon), "no id: the defaults are its profile");
     }
 
     #[test]
