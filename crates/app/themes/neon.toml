@@ -1,0 +1,28 @@
+# Neon (built-in, themes v3, ADR 0056). Values from docs/design/v1.2/themes-candidates.html
+# (`id:'neon'`); colours are sRGB hex, floorlight converts them to linear.
+# `outdoor_floor` is the derivation of ADR 0051 from `floor`.
+# `edge_glow` lights the edges at quality Ultra (ADR 0056).
+name = "Neon"
+dark = true
+edge_glow = 0.5
+
+[colors]
+background = "#07050f"
+wall = "#4a3d9c"  # candidate #7d6cff; darker so the cyan edges carry (owner, preview P10.4.2)
+floor = "#120c24"
+block = "#5a4a9c"
+edge = "#3de4ff"
+accent = "#ff3dc8"
+text = "#f2ecff"
+panel = "#110c20"
+warn = "#ffc23d"
+surface = "#0b0816"
+card = "#191230"
+dim = "#a59bc4"
+faint = "#6a5f8c"
+on_accent = "#16031a"
+ok = "#3dffa8"
+alert = "#ff4d6d"
+info = "#3de4ff"
+glow = "#ff7ad9"
+outdoor_floor = "#1f212e"

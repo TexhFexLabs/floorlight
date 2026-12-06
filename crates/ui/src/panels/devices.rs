@@ -2,7 +2,7 @@
 //! Admin only. The panel reads what the hub sent (`ServerMsg::Devices`, `PairCode`) and
 //! returns what the user asked for; the host turns it into a `ClientMsg`.
 
-use floorlight_protocol::{DeviceId, DeviceInfo, Role};
+use floorlight_protocol::{DeviceId, DeviceInfo, DeviceKey, DeviceKind, ProfileEntry, Role};
 
 use crate::{FluentArgs, I18n};
 
@@ -12,6 +12,10 @@ pub enum DevicesAction {
     Refresh,
     Revoke(DeviceId),
     IssueCode(Role),
+    /// Open this device's profile (P10.5.4).
+    Open(DeviceKey),
+    /// Forget a device (confirmed; a paired one is also revoked).
+    Remove(DeviceKey),
 }
 
 /// A pairing code to show large.
@@ -30,6 +34,8 @@ pub struct DevicesPanel {
     pub open: bool,
     /// A revoke waiting for its confirmation.
     confirm: Option<DeviceId>,
+    /// A device removal waiting for its confirmation (P10.5.4).
+    confirm_remove: Option<DeviceKey>,
     /// The QR of the shown code's pairing URL (P6.6.3).
     pub qr: crate::qr::QrCache,
     /// Last frame's copy button (tests).
@@ -56,6 +62,25 @@ pub fn next_tick(code: Option<&ShownCode>, now_ms: u64) -> Option<u64> {
         0 => 1000,
         r => r,
     })
+}
+
+/// After this long without being seen, an offline device shows greyed with a Remove
+/// button (design §4.1; nothing is deleted on its own).
+pub const STALE_MS: u64 = 90 * 86_400_000;
+
+/// `true` for an offline device not seen for [`STALE_MS`] (P10.5.4).
+pub fn is_stale(e: &ProfileEntry, now_ms: u64) -> bool {
+    !e.online && now_ms.saturating_sub(e.last_seen_ms) > STALE_MS
+}
+
+/// The icon of a device kind (P10.5.4).
+pub fn kind_icon(kind: DeviceKind) -> crate::ds::icon::Icon {
+    use crate::ds::icon::Icon;
+    match kind {
+        DeviceKind::App => Icon::Monitor,
+        DeviceKind::Browser => Icon::AppWindow,
+        DeviceKind::HubDisplay => Icon::Server,
+    }
 }
 
 /// The role's label key.
@@ -153,6 +178,162 @@ impl DevicesPanel {
         action
     }
 
+    /// Every device with a profile (P10.5.4): kind, name, role, online state and last seen;
+    /// a click opens its profile, a stale one can be removed. `mine` is this device.
+    pub fn profiles_list(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        list: &[ProfileEntry],
+        mine: Option<DeviceKey>,
+        now_ms: u64,
+    ) -> Option<DevicesAction> {
+        use crate::ds::widgets::{Button, ButtonKind, ButtonSize};
+        let t = crate::ds::tokens(ui.ctx());
+        let mut action = None;
+        if list.is_empty() {
+            crate::ds::surfaces::EmptyState::new(
+                crate::ds::icon::Icon::Smartphone,
+                i18n.t("devices-none").as_ref(),
+                "",
+            )
+            .show(ui);
+            return None;
+        }
+        let narrow = ui.available_width() < crate::ds::layout::ROW_WRAP;
+        crate::ds::surfaces::Card::new().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for (i, d) in list.iter().enumerate() {
+                if i > 0 {
+                    crate::ds::surfaces::Section::separator(ui);
+                }
+                let stale = is_stale(d, now_ms);
+                let row = ui.horizontal(|ui| {
+                    ui.set_min_height(t.touch(44.0));
+                    if stale {
+                        ui.multiply_opacity(0.5);
+                    }
+                    crate::ds::icon::show(ui, kind_icon(d.kind), 18.0, t.dim);
+                    let mut open = false;
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.horizontal(|ui| {
+                            open = ui
+                                .add(
+                                    egui::Label::new(crate::ds::text::body(&*d.name, &t))
+                                        .sense(egui::Sense::click()),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked();
+                            // the role next to the name: the right side keeps only the
+                            // buttons, so a phone row does not overlap
+                            let c = match d.role {
+                                Role::Admin => t.accent,
+                                Role::Controller => t.info,
+                                Role::Viewer => t.dim,
+                            };
+                            crate::ds::surfaces::Pill::new(&i18n.t(role_key(d.role)), c).show(ui);
+                            if mine == Some(d.key) {
+                                crate::ds::surfaces::Pill::new(&i18n.t("devices-this"), t.dim)
+                                    .show(ui);
+                            }
+                        });
+                        let seen = if d.online {
+                            i18n.t("devices-online").into_owned()
+                        } else if d.last_seen_ms == 0 {
+                            i18n.t("devices-never-seen").into_owned()
+                        } else {
+                            ago(i18n, now_ms, d.last_seen_ms)
+                        };
+                        let line = match &d.first_user {
+                            Some(u) => {
+                                let mut args = FluentArgs::new();
+                                args.set("user", u.to_string());
+                                format!(
+                                    "{seen} · {}",
+                                    i18n.t_args("devices-first-user", Some(&args))
+                                )
+                            }
+                            None => seen,
+                        };
+                        ui.horizontal(|ui| {
+                            crate::ds::surfaces::StatusDot::new(if d.online {
+                                t.ok
+                            } else {
+                                t.faint
+                            })
+                            .show(ui);
+                            ui.label(crate::ds::text::small(line, &t).color(t.dim));
+                        });
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let opened = if narrow {
+                            crate::ds::widgets::IconButton::new(crate::ds::icon::Icon::ChevronRight)
+                                .tooltip(&i18n.t("devices-open"))
+                                .show(ui)
+                                .clicked()
+                        } else {
+                            Button::new(&i18n.t("devices-open"))
+                                .kind(ButtonKind::Ghost)
+                                .size(ButtonSize::S)
+                                .icon(crate::ds::icon::Icon::ChevronRight)
+                                .show(ui)
+                                .clicked()
+                        };
+                        if opened {
+                            open = true;
+                        }
+                        if stale && mine != Some(d.key) {
+                            if self.confirm_remove == Some(d.key) {
+                                if Button::new(&i18n.t("editor-cancel"))
+                                    .kind(ButtonKind::Ghost)
+                                    .size(ButtonSize::S)
+                                    .show(ui)
+                                    .clicked()
+                                {
+                                    self.confirm_remove = None;
+                                }
+                                if Button::new(&i18n.t("devices-remove-confirm"))
+                                    .kind(ButtonKind::Danger)
+                                    .size(ButtonSize::S)
+                                    .show(ui)
+                                    .clicked()
+                                {
+                                    self.confirm_remove = None;
+                                    action = Some(DevicesAction::Remove(d.key));
+                                }
+                            } else if Button::new(&i18n.t("devices-remove"))
+                                .kind(ButtonKind::Ghost)
+                                .size(ButtonSize::S)
+                                .show(ui)
+                                .clicked()
+                            {
+                                self.confirm_remove = Some(d.key);
+                            }
+                        }
+                    });
+                    open
+                });
+                if row.inner && action.is_none() {
+                    action = Some(DevicesAction::Open(d.key));
+                }
+            }
+        });
+        action
+    }
+
+    /// The pairing section alone (P10.5.4: the device list comes from the profiles).
+    pub fn pairing(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        code: Option<&ShownCode>,
+        now_ms: u64,
+        pair_base: Option<&str>,
+    ) -> Option<DevicesAction> {
+        self.pairing_section(ui, i18n, code, now_ms, pair_base)
+    }
+
     /// The panel's content, embedded in the settings window (P6.1.1). With `pair_base`
     /// a fresh code is also shown as a QR code of the pairing page (P6.6.3).
     pub fn body(
@@ -167,6 +348,11 @@ impl DevicesPanel {
         use crate::ds::widgets::{Button, ButtonKind, ButtonSize};
         let t = crate::ds::tokens(ui.ctx());
         let mut action = None;
+        // adding a device first, then the paired ones
+        let pairing = self.pairing_section(ui, i18n, code, now_ms, pair_base);
+        ui.add_space(t.space[4]);
+        ui.label(crate::ds::text::eyebrow(&i18n.t("devices-all"), &t));
+        ui.add_space(t.space[1]);
         match devices {
             None => {
                 ui.label(
@@ -246,84 +432,261 @@ impl DevicesPanel {
                 });
             }
         }
-        ui.add_space(t.space[4]);
-        crate::ds::surfaces::Section::new(&i18n.t("devices-new-code")).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for role in [Role::Viewer, Role::Controller, Role::Admin] {
-                    if Button::new(&i18n.t(role_key(role)))
-                        .kind(ButtonKind::Secondary)
-                        .size(ButtonSize::S)
-                        .show(ui)
-                        .clicked()
-                    {
-                        action = Some(DevicesAction::IssueCode(role));
-                    }
-                }
+        if pairing.is_some() {
+            action = pairing;
+        }
+        action
+    }
+
+    /// "Add a device" (P10.5.4 rework): a tile per role with what it may do and a button
+    /// that issues a one-time code; the code shows under the tiles with its countdown and,
+    /// with `pair_base`, the QR code of the pairing page next to it (P6.6.3).
+    fn pairing_section(
+        &mut self,
+        ui: &mut egui::Ui,
+        i18n: &I18n,
+        code: Option<&ShownCode>,
+        now_ms: u64,
+        pair_base: Option<&str>,
+    ) -> Option<DevicesAction> {
+        let t = crate::ds::tokens(ui.ctx());
+        let mut action = None;
+        let shown = code.and_then(|c| countdown(c, now_ms).map(|cd| (c, cd)));
+        crate::ds::surfaces::Section::new(&i18n.t("devices-add")).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            // the head: what this does
+            ui.horizontal_top(|ui| {
+                badge(ui, crate::ds::icon::Icon::QrCode, t.accent);
+                ui.add_space(t.space[1]);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.label(crate::ds::text::title(i18n.t("devices-add-title"), &t));
+                    ui.label(crate::ds::text::small(i18n.t("devices-add-hint"), &t).color(t.dim));
+                });
             });
-            self.copy_rect = None;
-            if let Some(c) = code
-                && let Some((left, part)) = countdown(c, now_ms)
-            {
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(group_code(&c.code))
-                            .font(crate::ds::text::font(crate::ds::text::Weight::Mono, 40.0))
-                            .color(t.text),
-                    );
-                    ui.add_space(t.space[2]);
-                    let copy = crate::ds::widgets::IconButton::new(crate::ds::icon::Icon::Copy)
-                        .size(32.0)
-                        .tooltip(i18n.t("devices-copy").as_ref())
-                        .show(ui);
-                    self.copy_rect = Some(copy.rect);
-                    if copy.clicked() {
-                        ui.ctx().copy_text(c.code.to_string());
+            ui.add_space(t.space[3]);
+            // a tile per role, as many side by side as fit
+            let gap = t.space[2];
+            let roles = [Role::Viewer, Role::Controller, Role::Admin];
+            let avail = ui.available_width();
+            // never more columns than roles: the tiles fill the row
+            let n = crate::ds::layout::columns(avail, 200.0, gap)
+                .0
+                .min(roles.len());
+            let w = (avail - gap * (n as f32 - 1.0)) / n as f32;
+            for (i, chunk) in roles.chunks(n).enumerate() {
+                if i > 0 {
+                    ui.add_space(gap - ui.spacing().item_spacing.y);
+                }
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for &role in chunk {
+                        let active = shown.as_ref().is_some_and(|(c, _)| c.role == role);
+                        if role_tile(ui, i18n, role, w, active, n == 1) {
+                            action = Some(DevicesAction::IssueCode(role));
+                        }
                     }
                 });
-                // the expiry bar and the live mm:ss
-                ui.horizontal(|ui| {
-                    let (r, _) =
-                        ui.allocate_exact_size(egui::vec2(200.0, 4.0), egui::Sense::hover());
-                    let p = ui.painter();
-                    p.rect_filled(r, 2.0, t.line);
-                    let mut fill = r;
-                    fill.set_width(r.width() * part);
-                    p.rect_filled(fill, 2.0, if part < 0.2 { t.warn } else { t.accent });
-                    ui.add_space(t.space[2]);
-                    ui.label(crate::ds::text::mono(left, &t).color(t.dim));
-                });
+            }
+            self.copy_rect = None;
+            if let Some((c, (left, part))) = shown {
+                crate::ds::surfaces::Section::separator(ui);
+                let qr =
+                    pair_base.and_then(|base| self.qr.get(&crate::qr::pair_url(base, &c.code)));
+                let wide = qr.is_some() && ui.available_width() >= 560.0;
+                let mut copy_rect = None;
+                let mut code_block = |ui: &mut egui::Ui| {
+                    let mut args = FluentArgs::new();
+                    args.set("role", i18n.t(role_key(c.role)).into_owned());
+                    ui.label(crate::ds::text::eyebrow(
+                        i18n.t_args("devices-code-title", Some(&args)).as_ref(),
+                        &t,
+                    ));
+                    ui.add_space(t.space[1]);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(group_code(&c.code))
+                                .font(crate::ds::text::font(crate::ds::text::Weight::Mono, 40.0))
+                                .color(t.text),
+                        );
+                        ui.add_space(t.space[2]);
+                        let copy = crate::ds::widgets::IconButton::new(crate::ds::icon::Icon::Copy)
+                            .size(32.0)
+                            .tooltip(i18n.t("devices-copy").as_ref())
+                            .show(ui);
+                        copy_rect = Some(copy.rect);
+                        if copy.clicked() {
+                            ui.ctx().copy_text(c.code.to_string());
+                        }
+                    });
+                    // the expiry bar and the live mm:ss
+                    ui.horizontal(|ui| {
+                        let (r, _) =
+                            ui.allocate_exact_size(egui::vec2(220.0, 4.0), egui::Sense::hover());
+                        let p = ui.painter();
+                        p.rect_filled(r, 2.0, t.line);
+                        let mut fill = r;
+                        fill.set_width(r.width() * part);
+                        p.rect_filled(fill, 2.0, if part < 0.2 { t.warn } else { t.accent });
+                        ui.add_space(t.space[1]);
+                        ui.label(crate::ds::text::mono(left.clone(), &t).color(t.dim));
+                    });
+                    ui.add_space(t.space[1]);
+                    ui.label(
+                        crate::ds::text::small(i18n.t_args("devices-code-for", Some(&args)), &t)
+                            .color(t.dim),
+                    );
+                    if let Some(fp) = &c.fingerprint {
+                        ui.add_space(t.space[2]);
+                        ui.label(
+                            crate::ds::text::small(i18n.t("devices-fingerprint"), &t).color(t.dim),
+                        );
+                        ui.label(crate::ds::text::mono(fingerprint_lines(fp), &t));
+                    }
+                };
+                let qr_block = |ui: &mut egui::Ui| {
+                    if let Some(img) = qr {
+                        ui.vertical(|ui| {
+                            ui.label(crate::ds::text::small(i18n.t("devices-qr"), &t).color(t.dim));
+                            ui.add_space(t.space[1]);
+                            crate::qr::paint(ui, img, 180.0);
+                        });
+                    }
+                };
+                if wide {
+                    ui.horizontal_top(|ui| {
+                        let qr_w = 200.0;
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(ui.available_width() - qr_w - t.space[4], 0.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            &mut code_block,
+                        );
+                        // the QR code flush with the card's right edge
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), qr_block);
+                    });
+                } else {
+                    code_block(ui);
+                    ui.add_space(t.space[3]);
+                    qr_block(ui);
+                }
+                self.copy_rect = copy_rect;
                 if let Some(ms) = next_tick(Some(c), now_ms) {
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_millis(ms));
-                }
-                let mut args = FluentArgs::new();
-                args.set("role", i18n.t(role_key(c.role)).into_owned());
-                ui.label(
-                    crate::ds::text::small(
-                        i18n.t_args("devices-code-for", Some(&args)).as_ref(),
-                        &t,
-                    )
-                    .color(t.dim),
-                );
-                if let Some(base) = pair_base
-                    && let Some(img) = self.qr.get(&crate::qr::pair_url(base, &c.code))
-                {
-                    ui.add_space(8.0);
-                    ui.label(crate::ds::text::eyebrow(i18n.t("devices-qr").as_ref(), &t));
-                    crate::qr::paint(ui, img, 240.0);
-                }
-                if let Some(fp) = &c.fingerprint {
-                    ui.label(crate::ds::text::eyebrow(
-                        i18n.t("devices-fingerprint").as_ref(),
-                        &t,
-                    ));
-                    ui.label(crate::ds::text::mono(fingerprint_lines(fp), &t));
                 }
             }
         });
         action
     }
+}
+
+/// An icon on a tinted rounded square (the head of "Add a device", the role tiles).
+fn badge(ui: &mut egui::Ui, icon: crate::ds::icon::Icon, c: egui::Color32) {
+    let t = crate::ds::tokens(ui.ctx());
+    let (r, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(r, t.radius.input, c.gamma_multiply(0.16));
+    let inner = egui::Rect::from_center_size(r.center(), egui::vec2(18.0, 18.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+    crate::ds::icon::show(&mut child, icon, 18.0, c);
+}
+
+/// A role's tile: icon, name, what the role may do and "Create code"; `active` while a
+/// code for this role is shown. `true` when the button was clicked.
+fn role_tile(
+    ui: &mut egui::Ui,
+    i18n: &I18n,
+    role: Role,
+    w: f32,
+    active: bool,
+    compact: bool,
+) -> bool {
+    use crate::ds::widgets::{Button, ButtonKind, ButtonSize};
+    let t = crate::ds::tokens(ui.ctx());
+    let (icon, c, hint) = match role {
+        Role::Viewer => (
+            crate::ds::icon::Icon::Eye,
+            t.dim,
+            "devices-role-viewer-hint",
+        ),
+        Role::Controller => (
+            crate::ds::icon::Icon::SlidersHorizontal,
+            t.info,
+            "devices-role-controller-hint",
+        ),
+        Role::Admin => (
+            crate::ds::icon::Icon::ShieldCheck,
+            t.accent,
+            "devices-role-admin-hint",
+        ),
+    };
+    let pad = t.space[3];
+    let mut clicked = false;
+    egui::Frame::new()
+        .fill(t.bg)
+        .stroke(egui::Stroke::new(
+            1.0,
+            if active { t.accent } else { t.line },
+        ))
+        .corner_radius(t.radius.input)
+        .inner_margin(pad)
+        .show(ui, |ui| {
+            let label = if active {
+                i18n.t("devices-code-again")
+            } else {
+                i18n.t("devices-create-code")
+            };
+            let button = |ui: &mut egui::Ui| {
+                Button::new(&label)
+                    .icon(crate::ds::icon::Icon::Plus)
+                    .kind(if active {
+                        ButtonKind::Secondary
+                    } else {
+                        ButtonKind::Primary
+                    })
+                    .size(ButtonSize::M)
+                    .show(ui)
+                    .clicked()
+            };
+            if compact {
+                // one column (a phone): the icon beside the text, the button under it
+                ui.horizontal_top(|ui| {
+                    ui.set_width(w - 2.0 * pad - 2.0);
+                    badge(ui, icon, c);
+                    ui.add_space(t.space[1]);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = t.space[0];
+                        ui.label(crate::ds::text::body(i18n.t(role_key(role)), &t));
+                        ui.label(crate::ds::text::small(i18n.t(hint), &t).color(t.dim));
+                        ui.add_space(t.space[1]);
+                        clicked = button(ui);
+                    });
+                });
+                return;
+            }
+            // the tiles sit in a row; the tile's content stacks
+            ui.vertical(|ui| {
+                ui.set_width(w - 2.0 * pad - 2.0);
+                ui.spacing_mut().item_spacing.y = t.space[0];
+                badge(ui, icon, c);
+                ui.add_space(t.space[1]);
+                ui.label(crate::ds::text::body(i18n.t(role_key(role)), &t));
+                // three lines for every hint, so the buttons line up
+                let (r, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), (t.size.small * 1.35 * 3.0).ceil()),
+                    egui::Sense::hover(),
+                );
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(r)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                child.label(crate::ds::text::small(i18n.t(hint), &t).color(t.dim));
+                ui.add_space(t.space[1]);
+                clicked = button(ui);
+            });
+        });
+    clicked
 }
 
 #[cfg(test)]

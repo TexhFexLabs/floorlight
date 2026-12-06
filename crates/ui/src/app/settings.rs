@@ -3,6 +3,7 @@
 //! the default view and the on-screen keyboard. Native: `config.toml`; web: storage.
 
 use super::host::DevicePrefs;
+use floorlight_protocol::FieldKey;
 
 /// How this process runs (SPEC §3). `Web` is the browser client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -81,6 +82,52 @@ impl Default for ProcessInfo {
             pair_base: None,
             hostname: "floorlight".into(),
         }
+    }
+}
+
+/// The size of the UI in percent (P10.6.2): 90–130 in steps of 5, 100 by default. Only
+/// the 2D chrome scales; the 3D scene keeps its resolution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UiScale(u16);
+
+impl UiScale {
+    pub const MIN: u16 = 90;
+    pub const MAX: u16 = 130;
+    pub const STEP: u16 = 5;
+
+    /// `pct` rounded to the nearest step and clamped to the range.
+    pub fn new(pct: u16) -> Self {
+        let pct = pct.clamp(Self::MIN, Self::MAX);
+        Self((pct + Self::STEP / 2) / Self::STEP * Self::STEP)
+    }
+
+    /// Every allowed size, smallest first.
+    pub fn all() -> impl Iterator<Item = Self> {
+        (Self::MIN..=Self::MAX)
+            .step_by(usize::from(Self::STEP))
+            .map(Self)
+    }
+
+    pub fn pct(self) -> u16 {
+        self.0
+    }
+
+    /// The egui zoom factor.
+    pub fn factor(self) -> f32 {
+        f32::from(self.0) / 100.0
+    }
+
+    /// Reads a stored percentage; an out-of-range number is clamped, text is `None`.
+    pub fn parse(text: &str) -> Option<Self> {
+        let n: f32 = text.trim().trim_end_matches('%').trim().parse().ok()?;
+        n.is_finite()
+            .then(|| Self::new(n.round().clamp(0.0, f32::from(u16::MAX)) as u16))
+    }
+}
+
+impl Default for UiScale {
+    fn default() -> Self {
+        Self(100)
     }
 }
 
@@ -213,6 +260,111 @@ pub fn media_ref(id: &str) -> floorlight_protocol::EntityRef {
     floorlight_protocol::EntityRef::new(floorlight_protocol::SourceId(0), id.trim())
 }
 
+/// The least severe alert a device announces (P10.6.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum AnnounceMin {
+    #[default]
+    All,
+    Warning,
+    Critical,
+}
+
+impl AnnounceMin {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Warning => "warning",
+            Self::Critical => "critical",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "all" => Some(Self::All),
+            "warning" => Some(Self::Warning),
+            "critical" => Some(Self::Critical),
+            _ => None,
+        }
+    }
+}
+
+/// Alert announcements through HA (P10.6.5): the core host reads them from the profile;
+/// the device only edits them.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Announce {
+    pub on: bool,
+    /// A `media_player` id; `None`: automatic (the location room's player).
+    pub speaker: Option<String>,
+    pub min: AnnounceMin,
+    /// Quiet hours as minutes after midnight; `None`: the kiosk night window.
+    pub quiet: Option<(u16, u16)>,
+}
+
+impl Announce {
+    /// The four profile fields with their stored names.
+    pub const KEYS: [(FieldKey, &'static str); 4] = [
+        (FieldKey::AnnounceMode, "announce_mode"),
+        (FieldKey::AnnounceSpeaker, "announce_speaker"),
+        (FieldKey::AnnounceMin, "announce_min"),
+        (FieldKey::AnnounceQuiet, "announce_quiet"),
+    ];
+
+    /// The text of one field (`""` for an unset optional value); `None` for other keys.
+    pub fn text(&self, key: FieldKey) -> Option<String> {
+        Some(match key {
+            FieldKey::AnnounceMode => if self.on { "announce" } else { "off" }.into(),
+            FieldKey::AnnounceSpeaker => self.speaker.clone().unwrap_or_default(),
+            FieldKey::AnnounceMin => self.min.as_str().into(),
+            FieldKey::AnnounceQuiet => format_night(self.quiet),
+            _ => return None,
+        })
+    }
+
+    /// Sets one field from its text; `false` when it does not parse.
+    pub fn set(&mut self, key: FieldKey, v: &str) -> bool {
+        let v = v.trim();
+        match key {
+            FieldKey::AnnounceMode => match v {
+                "announce" => self.on = true,
+                "off" => self.on = false,
+                _ => return false,
+            },
+            FieldKey::AnnounceSpeaker => {
+                self.speaker = (!v.is_empty() && v != "auto").then(|| v.to_owned());
+            }
+            FieldKey::AnnounceMin => match AnnounceMin::parse(v) {
+                Some(m) => self.min = m,
+                None => return false,
+            },
+            FieldKey::AnnounceQuiet => match parse_night(v) {
+                Ok(q) => self.quiet = q,
+                Err(_) => return false,
+            },
+            _ => return false,
+        }
+        true
+    }
+
+    /// The fields that differ from the built-in values, as `(stored name, text)`.
+    pub fn stored(&self) -> Vec<(&'static str, String)> {
+        let builtin = Self::default();
+        Self::KEYS
+            .iter()
+            .filter_map(|&(k, name)| {
+                let t = self.text(k)?;
+                (Some(&t) != builtin.text(k).as_ref()).then_some((name, t))
+            })
+            .collect()
+    }
+
+    /// Reads one stored field by name; unknown names and bad values change nothing.
+    pub fn load(&mut self, name: &str, v: &str) {
+        if let Some(&(k, _)) = Self::KEYS.iter().find(|(_, n)| *n == name) {
+            self.set(k, v);
+        }
+    }
+}
+
 /// Everything this device stores about itself.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct DeviceSettings {
@@ -222,6 +374,18 @@ pub struct DeviceSettings {
     pub kiosk: KioskSettings,
     /// A saved view's name; `None`: the house's home view.
     pub default_view: Option<String>,
+    /// The room this device is in (a room id of the current house, P10.6.1): the start
+    /// camera and the kiosk's return frame it, its entities lead the quick pill.
+    pub location_room: Option<String>,
+    /// The size of the 2D UI (P10.6.2).
+    pub ui_scale: UiScale,
+    /// Floor and room ids of the current house this device does not show (P10.6.3).
+    pub hidden_floors: Vec<String>,
+    pub hidden_rooms: Vec<String>,
+    /// Which alerts this device shows (P10.6.4).
+    pub alert_show: crate::alerts_ui::AlertShow,
+    /// Alert announcements on a speaker (P10.6.5).
+    pub announce: Announce,
     /// The role to start with (native; CLI flags win). `None`: standalone.
     pub startup_role: Option<ProcessRole>,
     /// The hub to connect to as a client (native).
@@ -235,6 +399,11 @@ pub struct DeviceSettings {
     pub media: crate::media_bar::MediaBarSettings,
     /// The quick access pill (P8.11.2): the hub's list, hidden, or an own list.
     pub quick: crate::quick_bar::QuickChoice,
+    /// Theme mode and dark and light theme (themes v3, ADR 0056); `None` follows the hub.
+    pub theme: super::theme::ThemeChoice,
+    /// This device got its profile from a 1.2 hub at least once (local only): a device
+    /// without the mark uploads its 1.1 settings once (ADR 0054).
+    pub profile_synced: bool,
 }
 
 /// Resolves the device name shown in the header (P8.3.3, U13, D22):
@@ -330,8 +499,22 @@ impl DeviceSettings {
                 "language" if crate::i18n::LANGUAGES.contains(&v) => s.language = Some(v.into()),
                 "osk" => s.osk = OskMode::parse(v).unwrap_or_default(),
                 "default_view" if !v.is_empty() => s.default_view = Some(v.into()),
+                "location_room" if !v.is_empty() => s.location_room = Some(v.into()),
+                "ui_scale" => s.ui_scale = UiScale::parse(v).unwrap_or_default(),
+                "hidden_floors" => s.hidden_floors = crate::hidden::parse_ids(v),
+                "hidden_rooms" => s.hidden_rooms = crate::hidden::parse_ids(v),
+                "alert_show" => {
+                    s.alert_show = crate::alerts_ui::AlertShow::parse(v).unwrap_or_default();
+                }
+                k if k.starts_with("announce_") => s.announce.load(k, v),
                 "media_bar" => s.media.show = v != "false",
                 "quick" => s.quick = crate::quick_bar::QuickChoice::parse(v),
+                "profile_synced" => s.profile_synced = v == "true",
+                "theme_mode" => {
+                    s.theme.mode = super::theme::ThemeChoice::parse_mode(v).unwrap_or_default();
+                }
+                "theme_dark" if !v.is_empty() => s.theme.dark = Some(v.into()),
+                "theme_light" if !v.is_empty() => s.theme.light = Some(v.into()),
                 "media_pin" if !v.is_empty() => s.media.pin = Some(media_ref(v)),
                 "media_extra" => {
                     s.media.extra = v
@@ -360,9 +543,53 @@ impl DeviceSettings {
             out.push_str(";default_view=");
             out.extend(v.chars().filter(|c| !matches!(c, ';' | '=')));
         }
+        for (k, ids) in [
+            ("hidden_floors", &self.hidden_floors),
+            ("hidden_rooms", &self.hidden_rooms),
+        ] {
+            if !ids.is_empty() {
+                out.push_str(&format!(";{k}="));
+                out.extend(
+                    crate::hidden::ids_text(ids)
+                        .chars()
+                        .filter(|c| !matches!(c, ';' | '=')),
+                );
+            }
+        }
+        for (k, v) in self.announce.stored() {
+            out.push_str(&format!(";{k}="));
+            out.extend(v.chars().filter(|c| !matches!(c, ';' | '=')));
+        }
+        if self.alert_show != crate::alerts_ui::AlertShow::default() {
+            out.push_str(";alert_show=");
+            out.push_str(self.alert_show.as_str());
+        }
+        if self.ui_scale != UiScale::default() {
+            out.push_str(&format!(";ui_scale={}", self.ui_scale.pct()));
+        }
+        if let Some(r) = &self.location_room {
+            out.push_str(";location_room=");
+            out.extend(r.chars().filter(|c| !matches!(c, ';' | '=')));
+        }
         out.push_str(&format!(";media_bar={}", self.media.show));
         out.push_str(";quick=");
         out.push_str(&self.quick.to_text());
+        if self.profile_synced {
+            out.push_str(";profile_synced=true");
+        }
+        if let Some(m) = self.theme.mode {
+            out.push_str(";theme_mode=");
+            out.push_str(m.as_str());
+        }
+        for (key, name) in [
+            (";theme_dark=", &self.theme.dark),
+            (";theme_light=", &self.theme.light),
+        ] {
+            if let Some(n) = name {
+                out.push_str(key);
+                out.extend(n.chars().filter(|c| !matches!(c, ';' | '=')));
+            }
+        }
         if let Some(p) = &self.media.pin {
             out.push_str(";media_pin=");
             out.push_str(p.id.as_str());
@@ -426,6 +653,22 @@ mod tests {
         }
     }
 
+    /// P10.6.2: sizes snap to 5 % steps inside 90–130 %.
+    #[test]
+    fn ui_scale_out_of_range_is_clamped() {
+        assert_eq!(UiScale::new(50).pct(), 90);
+        assert_eq!(UiScale::new(200).pct(), 130);
+        assert_eq!(UiScale::new(112).pct(), 110);
+        assert_eq!(UiScale::new(113).pct(), 115);
+        assert_eq!(UiScale::parse("125").map(UiScale::pct), Some(125));
+        assert_eq!(UiScale::parse(" 300 % ").map(UiScale::pct), Some(130));
+        assert_eq!(UiScale::parse("-4").map(UiScale::pct), Some(90));
+        assert_eq!(UiScale::parse("big"), None);
+        assert_eq!(UiScale::parse("NaN"), None);
+        assert_eq!(UiScale::all().count(), 9);
+        assert_eq!(UiScale::default().factor(), 1.0);
+    }
+
     #[test]
     fn night_parses_and_formats() {
         assert_eq!(parse_night("22:00-06:00"), Ok(Some((1320, 360))));
@@ -441,11 +684,44 @@ mod tests {
         s.language = Some("de".into());
         s.osk = OskMode::Always;
         s.default_view = Some("Kitchen;x".into());
+        s.location_room = Some("hall".into());
+        s.ui_scale = UiScale::new(115);
+        s.hidden_floors = vec!["og".into()];
+        s.alert_show = crate::alerts_ui::AlertShow::WarningUp;
+        s.hidden_rooms = vec!["r1".into(), "r2".into()];
+        s.announce = Announce {
+            on: true,
+            speaker: Some("media_player.hall".into()),
+            min: AnnounceMin::Warning,
+            quiet: Some((1320, 420)),
+        };
         let back = DeviceSettings::parse_pairs(&s.to_pairs());
+        assert_eq!(back.announce, s.announce);
+        assert_eq!(back.hidden_floors, s.hidden_floors);
+        assert_eq!(back.alert_show, s.alert_show);
+        assert_eq!(back.hidden_rooms, s.hidden_rooms);
+        assert_eq!(back.location_room.as_deref(), Some("hall"));
+        assert_eq!(back.ui_scale.pct(), 115);
         assert_eq!(back.language.as_deref(), Some("de"));
         assert_eq!(back.osk, OskMode::Always);
         assert_eq!(back.default_view.as_deref(), Some("Kitchenx"));
         assert_eq!(back.prefs, s.prefs);
+    }
+
+    /// Themes v3: the theme choice is kept in the browser's settings (the start cache).
+    #[test]
+    fn pairs_keep_the_theme_choice() {
+        let mut s = ok();
+        s.theme = crate::app::theme::ThemeChoice {
+            mode: Some(floorlight_protocol::theme::ThemeMode::Light),
+            dark: None,
+            light: Some("Sand".into()),
+        };
+        assert_eq!(DeviceSettings::parse_pairs(&s.to_pairs()).theme, s.theme);
+        assert_eq!(
+            DeviceSettings::parse_pairs("theme_mode=weird").theme,
+            crate::app::theme::ThemeChoice::default()
+        );
     }
 
     #[test]

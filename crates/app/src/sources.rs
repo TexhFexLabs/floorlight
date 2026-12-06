@@ -540,16 +540,19 @@ fn poll_once(
     }
 }
 
-/// The last known entities with the state `unavailable` (a failed poll must not leave
-/// stale values on screen).
-pub fn unavailable(last: &[EntityDiff]) -> Vec<EntityDiff> {
+/// The last known entities with the state `unavailable` as of `now_s` (Unix seconds): a
+/// failed poll must not leave stale values on screen, and the alert grace time counts
+/// from the failure (Q-CORE-2).
+pub fn unavailable(last: &[EntityDiff], now_s: f64) -> Vec<EntityDiff> {
     last.iter()
         .filter_map(|d| match d {
             EntityDiff::Add { id, state } => Some(EntityDiff::Add {
                 id: id.clone(),
                 state: EntityState {
                     state: "unavailable".into(),
-                    ..state.clone()
+                    attributes: state.attributes.clone(),
+                    last_changed: now_s,
+                    last_updated: now_s,
                 },
             }),
             _ => None,
@@ -568,6 +571,8 @@ async fn run_poll(
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let kind = Arc::new(kind);
     let mut last: Vec<EntityDiff> = Vec::new();
+    // what a failing source shows; built once per outage, so the time of the loss stays
+    let mut down: Vec<EntityDiff> = Vec::new();
     let mut failing = false;
     loop {
         tick.tick().await;
@@ -591,9 +596,10 @@ async fn run_poll(
             Err(e) => {
                 if !failing {
                     tracing::warn!(source = source.0, error = %e, "data source poll failed");
+                    down = unavailable(&last, unix_s());
                 }
                 failing = true;
-                unavailable(&last)
+                down.clone()
             }
         };
         let _ = tx.send(SourceEvent {
@@ -720,10 +726,12 @@ mod tests {
                 last_updated: 0.0,
             },
         }];
-        let u = unavailable(&last);
+        let u = unavailable(&last, 1_800_000_000.0);
         let EntityDiff::Add { state, .. } = &u[0] else {
             panic!()
         };
         assert_eq!(&*state.state, "unavailable");
+        // quality Q-CORE-2: the alert grace time counts from the failure
+        assert_eq!(state.last_changed, 1_800_000_000.0);
     }
 }

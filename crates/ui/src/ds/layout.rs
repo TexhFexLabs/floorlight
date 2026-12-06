@@ -78,25 +78,65 @@ pub fn row(
     help: Option<&str>,
     control: impl FnOnce(&mut egui::Ui),
 ) {
+    row_with(ui, label, help, |_| {}, control);
+}
+
+/// The height every settings-row control lines up on: a text field, a select and a
+/// segmented control are this tall (44 at Touch).
+pub fn control_h(t: &Tokens) -> f32 {
+    t.touch(34.0)
+}
+
+/// [`row`] with more under the help text (P10.5.2: "Default (…)", a lock, a link).
+///
+/// The label's first line and the control share one centre line, whatever stands under
+/// the label: the control sits in a [`control_h`] box at the top right, the label is
+/// padded down to its middle.
+pub fn row_with(
+    ui: &mut egui::Ui,
+    label: &str,
+    help: Option<&str>,
+    below: impl FnOnce(&mut egui::Ui),
+    control: impl FnOnce(&mut egui::Ui),
+) {
     let t = super::tokens(ui.ctx());
-    let text = |ui: &mut egui::Ui| {
+    let ctl = control_h(&t);
+    let font = super::text::font(super::text::Weight::Regular, t.size.body);
+    let line = ui.fonts_mut(|f| f.row_height(&font));
+    let text = |ui: &mut egui::Ui, pad: f32| {
         ui.vertical(|ui| {
+            // label, help and the meta line read as one block
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add_space(pad);
             ui.label(super::text::body(label, &t));
             if let Some(h) = help {
                 ui.label(super::text::small(h, &t));
             }
+            below(ui);
         });
     };
     if ui.available_width() < ROW_WRAP {
         ui.vertical(|ui| {
-            text(ui);
-            ui.add_space(t.space[0]);
-            control(ui);
+            text(ui, 0.0);
+            ui.add_space(t.space[1]);
+            ui.horizontal(|ui| {
+                ui.set_min_height(ctl);
+                control(ui);
+            });
         });
     } else {
-        ui.horizontal(|ui| {
-            text(ui);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+        ui.horizontal_top(|ui| {
+            // the text wraps at a bit over half the row; the control keeps the rest
+            let full = ui.available_width();
+            ui.scope(|ui| {
+                ui.set_max_width((full * 0.55).max(200.0));
+                text(ui, ((ctl - line) / 2.0).max(0.0));
+            });
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), ctl),
+                egui::Layout::right_to_left(egui::Align::Center),
+                control,
+            );
         });
     }
 }

@@ -12,11 +12,15 @@
 //!
 //! The I/O loop is the only owner, so there are no locks.
 
+use std::ops::ControlFlow;
+
 use floorlight_core::{Core, SendError, ServerEnd, Upstream};
 use floorlight_protocol::{
-    ClientMsg, CommandId, CommandOutcome, DeviceId, HubSettings, Role, Secret, ServerMsg,
+    ClientMsg, CommandId, CommandOutcome, DeviceActionKind, DeviceDoKind, DeviceId, DeviceInfo,
+    DeviceKey, DeviceKind, HubSettings, ProfileEntry, ProfileView, Role, Secret, ServerMsg, Values,
 };
 
+use crate::profiles::{ProfileStore, SetError, Writer};
 use crate::roles;
 
 /// Messages a remote session may have queued before it counts as stalled.
@@ -76,12 +80,25 @@ pub enum Routed {
         session: SessionId,
         entities: Vec<floorlight_protocol::EntityRef>,
     },
+    /// To the core host: an admin changed the defaults for every device (phase 10, ADR
+    /// 0054); the host writes them to `hub.toml` (`[device_defaults]`). Every session
+    /// already has its new profile.
+    Defaults(Values),
+    /// To the core host: a test announcement on the speaker of the device that sent it
+    /// (P10.6.5); `view` is that device's profile for the served house.
+    TestAnnounce {
+        session: SessionId,
+        view: Box<ProfileView>,
+    },
 }
 
 /// Hub-level requests from admin sessions.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AdminRequest {
     ListDevices,
+    /// Every device with a profile (phase 10): the host adds the paired devices from its
+    /// registry and answers with [`Fanout::profile_entries`].
+    ListProfiles,
     RevokeDevice(DeviceId),
     IssueCode(Role),
     GetHubSettings,
@@ -176,6 +193,13 @@ struct Session {
     lost_dash: Option<ServerMsg>,
     lost_theme: Option<ServerMsg>,
     lost_quick: Option<ServerMsg>,
+    lost_profile: Option<ServerMsg>,
+    /// The device whose profile this session uses (ADR 0054): `Local` for the in-process
+    /// UI, `Paired` for a paired client, `Browser` for an HA panel browser after
+    /// `Identify`; `None` for an HA panel session without an id.
+    key: Option<DeviceKey>,
+    /// An HA panel session (ingress) and the HA user who opened it.
+    ingress: Option<Box<str>>,
 }
 
 /// A request in flight upstream: the hub-wide id and who asked under which id.
@@ -203,7 +227,19 @@ pub struct Fanout {
     quick: Vec<floorlight_protocol::EntityRef>,
     scratch: Vec<ServerMsg>,
     gone: Vec<SessionId>,
+    /// The device profiles (phase 10); without a store the profile requests are refused.
+    profiles: Option<ProfileStore>,
+    /// Unix milliseconds, for the profiles' last-seen times.
+    clock: fn() -> u64,
+    /// The served house's file stem: per-house profile values belong to it.
+    house_stem: Box<str>,
+    /// The last test announcement per device (Unix ms), for [`TEST_ANNOUNCE_GAP_MS`].
+    last_test: Vec<(DeviceKey, u64)>,
 }
+
+/// The least time between two test announcements of one device (review I1): a device must
+/// not be able to make a speaker talk in a loop.
+pub const TEST_ANNOUNCE_GAP_MS: u64 = 10_000;
 
 impl Default for Fanout {
     fn default() -> Self {
@@ -243,6 +279,7 @@ impl Session {
                 | ServerMsg::Dashboards(_)
                 | ServerMsg::Theme(_)
                 | ServerMsg::QuickList(_)
+                | ServerMsg::Profile { mine: true, .. }
         )
         .then(|| msg.clone());
         match self.outlet.try_send(msg) {
@@ -269,6 +306,7 @@ impl Session {
             ServerMsg::Dashboards(_) => self.lost_dash = Some(msg),
             ServerMsg::Theme(_) => self.lost_theme = Some(msg),
             ServerMsg::QuickList(_) => self.lost_quick = Some(msg),
+            ServerMsg::Profile { mine: true, .. } => self.lost_profile = Some(msg),
             _ => {}
         }
     }
@@ -313,6 +351,7 @@ impl Session {
             &mut self.lost_dash,
             &mut self.lost_theme,
             &mut self.lost_quick,
+            &mut self.lost_profile,
         ] {
             if let Some(msg) = slot.take() {
                 match self.outlet.try_send(msg.clone()) {
@@ -344,6 +383,144 @@ impl Fanout {
             quick: Vec::new(),
             scratch: Vec::new(),
             gone: Vec::new(),
+            profiles: None,
+            clock: || 0,
+            last_test: Vec::new(),
+            house_stem: "home".into(),
+        }
+    }
+
+    /// The served house's file stem (per-house profile values, ADR 0054). On a change
+    /// every session gets its profile again, so it reads the new house's values.
+    pub fn set_house_stem(&mut self, stem: &str, core: &Core) {
+        if *self.house_stem != *stem {
+            self.house_stem = stem.into();
+            self.push_profiles(None, core);
+        }
+    }
+
+    /// Every stored device's profile for the served house: the core host announces alerts
+    /// for them, online or not (P10.6.5).
+    pub fn device_views(&self) -> Vec<ProfileView> {
+        let Some(store) = self.profiles.as_ref() else {
+            return Vec::new();
+        };
+        store
+            .entries()
+            .map(|(k, _)| {
+                let mut v = store.view(k);
+                v.house.clone_from(&self.house_stem);
+                v
+            })
+            .collect()
+    }
+
+    /// The profile `key` sees (`None`: an HA panel session without an id), for the
+    /// served house.
+    fn view_of(&self, key: Option<DeviceKey>) -> Option<ProfileView> {
+        let store = self.profiles.as_ref()?;
+        let mut view = key.map_or_else(|| store.anonymous_view(), |k| store.view(&k));
+        view.house.clone_from(&self.house_stem);
+        Some(view)
+    }
+
+    /// Forgets a device's profile (its pairing was revoked). Its open sessions get the
+    /// empty profile.
+    pub fn remove_profile(&mut self, key: DeviceKey, core: &Core) {
+        let Some(store) = self.profiles.as_mut() else {
+            return;
+        };
+        match store.remove(&key) {
+            Ok(true) => self.push_profiles(Some(key), core),
+            Ok(false) => {}
+            Err(e) => tracing::error!(error = %e, "cannot remove the device profile"),
+        }
+    }
+
+    /// The rows of Settings → Devices: the `paired` devices from the registry, the hub
+    /// display and every HA panel browser; online first, then the most recently seen.
+    pub fn profile_entries(&self, paired: &[DeviceInfo]) -> Vec<ProfileEntry> {
+        let online = |key: DeviceKey| self.sessions.iter().find(|x| x.key == Some(key));
+        let store = self.profiles.as_ref();
+        let stored_name = |key: &DeviceKey| {
+            store
+                .and_then(|st| st.get(key))
+                .and_then(|d| d.own.values.get(&floorlight_protocol::FieldKey::Name))
+                .cloned()
+        };
+        let mut rows: Vec<ProfileEntry> = paired
+            .iter()
+            .map(|d| {
+                let key = DeviceKey::Paired(d.id);
+                let seen = store
+                    .and_then(|st| st.get(&key))
+                    .map_or(0, |x| x.last_seen_ms);
+                ProfileEntry {
+                    key,
+                    name: stored_name(&key).unwrap_or_else(|| d.name.clone()),
+                    kind: DeviceKind::App,
+                    role: d.role,
+                    online: online(key).is_some(),
+                    last_seen_ms: d.last_seen_ms.max(seen),
+                    first_user: None,
+                }
+            })
+            .collect();
+        if let Some(st) = store {
+            for (key, d) in st.entries() {
+                let kind = match key {
+                    DeviceKey::Paired(_) => continue,
+                    DeviceKey::Local => DeviceKind::HubDisplay,
+                    DeviceKey::Browser(_) => DeviceKind::Browser,
+                };
+                let session = online(*key);
+                let role = match (key, session) {
+                    (DeviceKey::Local, _) => Role::Admin,
+                    (_, Some(x)) => x.role,
+                    (_, None) => Role::Controller,
+                };
+                rows.push(ProfileEntry {
+                    key: *key,
+                    name: stored_name(key)
+                        .or_else(|| {
+                            d.agent
+                                .as_deref()
+                                .map(|a| crate::profiles::agent_label(a).into())
+                        })
+                        .unwrap_or_default(),
+                    kind,
+                    role,
+                    online: session.is_some(),
+                    last_seen_ms: d.last_seen_ms,
+                    first_user: d.first_user.clone(),
+                });
+            }
+        }
+        rows.sort_by(|a, b| {
+            b.online
+                .cmp(&a.online)
+                .then(b.last_seen_ms.cmp(&a.last_seen_ms))
+        });
+        rows
+    }
+
+    /// Serves device profiles from `store` (phase 10). `clock` gives Unix milliseconds.
+    pub fn set_profiles(&mut self, store: ProfileStore, clock: fn() -> u64) {
+        self.profiles = Some(store);
+        self.clock = clock;
+    }
+
+    /// The device profiles, if served.
+    pub fn profiles(&self) -> Option<&ProfileStore> {
+        self.profiles.as_ref()
+    }
+
+    /// The admin defaults changed on the core host (hub settings, a bundle): every
+    /// session gets its new profile. Nothing is written here.
+    pub fn set_profile_defaults(&mut self, values: Values, core: &Core) {
+        if let Some(store) = self.profiles.as_mut() {
+            store.load_defaults(values);
+            self.push_profiles(None, core);
         }
     }
 
@@ -432,9 +609,14 @@ impl Fanout {
     pub fn open(&mut self, role: Role, lane: Lane) -> SessionId {
         let id = SessionId(self.next_session);
         self.next_session = self.next_session.wrapping_add(1).max(1);
-        let (role, outlet, transport) = match lane {
-            Lane::Local(end) => (Role::Admin, Out::Local(end), Transport::LOCAL),
-            Lane::Remote(outlet) => (role, Out::Remote(outlet), Transport::default()),
+        let (role, outlet, transport, key) = match lane {
+            Lane::Local(end) => (
+                Role::Admin,
+                Out::Local(end),
+                Transport::LOCAL,
+                Some(DeviceKey::Local),
+            ),
+            Lane::Remote(outlet) => (role, Out::Remote(outlet), Transport::default(), None),
         };
         self.sessions.push(Session {
             id,
@@ -450,6 +632,9 @@ impl Fanout {
             lost_dash: None,
             lost_theme: None,
             lost_quick: None,
+            lost_profile: None,
+            key,
+            ingress: None,
         });
         id
     }
@@ -464,16 +649,35 @@ impl Fanout {
     /// Ties a session to the paired device it authenticated as.
     pub fn bind_device(&mut self, s: SessionId, device: DeviceId) {
         if let Some(i) = self.index(s) {
-            self.sessions[i].device = Some(device);
+            let session = &mut self.sessions[i];
+            session.device = Some(device);
+            if session.ingress.is_none() {
+                session.key = Some(DeviceKey::Paired(device));
+            }
         }
     }
 
     /// Records the paired device's identity so `Welcome` carries it (P8.3.3).
     pub fn set_device_info(&mut self, s: SessionId, info: floorlight_protocol::DeviceInfo) {
         if let Some(i) = self.index(s) {
-            self.sessions[i].device = Some(info.id);
+            self.bind_device(s, info.id);
             self.sessions[i].device_info = Some(info);
         }
+    }
+
+    /// Marks an HA panel session (ingress) of the HA user `user`: it has no device until
+    /// the browser sends `Identify` (ADR 0054).
+    pub fn set_ingress(&mut self, s: SessionId, user: &str) {
+        if let Some(i) = self.index(s) {
+            let session = &mut self.sessions[i];
+            session.ingress = Some(user.chars().take(64).collect::<String>().into());
+            session.key = None;
+        }
+    }
+
+    /// The device whose profile a session uses.
+    pub fn device_key(&self, s: SessionId) -> Option<DeviceKey> {
+        self.index(s).and_then(|i| self.sessions[i].key)
     }
 
     /// Records how a remote session reached the hub.
@@ -581,6 +785,10 @@ impl Fanout {
             }
             return None;
         }
+        let msg = match self.profile_msg(core, i, msg) {
+            ControlFlow::Break(routed) => return routed,
+            ControlFlow::Continue(other) => other,
+        };
         let admin = match &msg {
             ClientMsg::GetHubSettings => Some(AdminRequest::GetHubSettings),
             ClientMsg::SetHubSettings(s) => Some(AdminRequest::SetHubSettings(s.clone())),
@@ -680,6 +888,294 @@ impl Fanout {
         up.map(Routed::Upstream)
     }
 
+    /// The device profile messages (phase 10, ADR 0054). `Continue` hands any other
+    /// message back. The role check already ran.
+    fn profile_msg(
+        &mut self,
+        core: &Core,
+        i: usize,
+        msg: ClientMsg,
+    ) -> ControlFlow<Option<Routed>, ClientMsg> {
+        let refuse = |f: &mut Self, msg: &ClientMsg| {
+            let what = roles::request_name(msg).into();
+            f.reply(i, ServerMsg::Refused { what }, core);
+            ControlFlow::Break(None)
+        };
+        match &msg {
+            ClientMsg::Identify { .. }
+            | ClientMsg::GetProfile { .. }
+            | ClientMsg::SetProfile { .. }
+            | ClientMsg::SetDefaults(_)
+            | ClientMsg::SetLocks { .. } => {}
+            ClientMsg::ListProfiles | ClientMsg::DeviceAction { .. } | ClientMsg::TestAnnounce => {}
+            _ => return ControlFlow::Continue(msg),
+        }
+        if self.profiles.is_none() {
+            return refuse(self, &msg);
+        }
+        let now = (self.clock)();
+        let sid = self.sessions[i].id;
+        let own_key = self.sessions[i].key;
+        let admin = self.sessions[i].role == Role::Admin;
+        match msg {
+            ClientMsg::Identify { browser, agent } => {
+                let session = &self.sessions[i];
+                let Some(user) = session.ingress.clone() else {
+                    tracing::debug!(
+                        session = session.id.0,
+                        "identify from a non-panel session; ignored"
+                    );
+                    return ControlFlow::Break(None);
+                };
+                if session.key.is_some() {
+                    tracing::debug!(session = session.id.0, "second identify; ignored");
+                    return ControlFlow::Break(None);
+                }
+                let key = DeviceKey::Browser(browser);
+                let Some(store) = self.profiles.as_mut() else {
+                    return ControlFlow::Break(None);
+                };
+                // the device list is full: the page works without a stored profile, like a
+                // browser that never identified (review M2)
+                if !store.admit(key, now) {
+                    tracing::warn!(
+                        session = self.sessions[i].id.0,
+                        "device list full; HA panel browser not stored"
+                    );
+                    self.reply_profile(sid, None, core);
+                    return ControlFlow::Break(None);
+                }
+                if store.touch(key, Some(&user), Some(&agent), now) {
+                    tracing::info!(session = self.sessions[i].id.0, "new HA panel device");
+                }
+                self.sessions[i].key = Some(key);
+                self.reply_profile(sid, Some(key), core);
+                ControlFlow::Break(None)
+            }
+            ClientMsg::GetProfile { target } => {
+                self.reply_profile(sid, target.or(own_key), core);
+                ControlFlow::Break(None)
+            }
+            ClientMsg::SetProfile {
+                target,
+                house,
+                own,
+                base_rev,
+            } => {
+                let (key, writer) = match (target, own_key) {
+                    (Some(k), _) => (k, Writer::Admin),
+                    (None, Some(k)) if admin => (k, Writer::Admin),
+                    (None, Some(k)) => (k, Writer::Device),
+                    // an HA panel session without an id keeps its edits for the page only
+                    (None, None) => {
+                        return refuse(
+                            self,
+                            &ClientMsg::SetProfile {
+                                target,
+                                house,
+                                own,
+                                base_rev,
+                            },
+                        );
+                    }
+                };
+                let Some(store) = self.profiles.as_mut() else {
+                    return ControlFlow::Break(None);
+                };
+                match store.set_own(key, &house, own, base_rev, writer, now) {
+                    Ok(_) => {
+                        self.push_profiles(Some(key), core);
+                        if own_key != Some(key) {
+                            self.reply_profile(sid, Some(key), core);
+                        }
+                    }
+                    Err(e) => {
+                        tracing::info!(session = sid.0, error = %e, "profile write refused");
+                        self.reply_profile(sid, Some(key), core);
+                        let answer = match e {
+                            SetError::Conflict { .. } => ServerMsg::ProfileConflict,
+                            SetError::Locked(_) | SetError::TooLarge | SetError::Store(_) => {
+                                ServerMsg::Refused {
+                                    what: "set-profile".into(),
+                                }
+                            }
+                        };
+                        if let Some(i) = self.index(sid) {
+                            self.reply(i, answer, core);
+                        }
+                    }
+                }
+                ControlFlow::Break(None)
+            }
+            ClientMsg::SetDefaults(p) => {
+                let Some(store) = self.profiles.as_mut() else {
+                    return ControlFlow::Break(None);
+                };
+                store.set_defaults(p);
+                let values = store.defaults().values.clone();
+                self.push_profiles(None, core);
+                ControlFlow::Break(Some(Routed::Defaults(values)))
+            }
+            ClientMsg::SetLocks { target, locks } => {
+                let Some(store) = self.profiles.as_mut() else {
+                    return ControlFlow::Break(None);
+                };
+                match store.set_locks(target, locks) {
+                    Ok(_) => self.push_profiles(Some(target), core),
+                    Err(e) => tracing::error!(error = %e, "cannot save the device locks"),
+                }
+                if own_key != Some(target) {
+                    self.reply_profile(sid, Some(target), core);
+                }
+                ControlFlow::Break(None)
+            }
+            ClientMsg::TestAnnounce => {
+                // A session without a device (an HA panel browser without storage) has no
+                // speaker of its own; a device gets one test per gap.
+                let now = (self.clock)();
+                let allowed = own_key.is_some_and(|k| self.claim_test_slot(k, now));
+                let view = if allowed { self.view_of(own_key) } else { None };
+                let Some(view) = view else {
+                    if let Some(i) = self.index(sid) {
+                        let what = "test-announce".into();
+                        self.reply(i, ServerMsg::Refused { what }, core);
+                    }
+                    return ControlFlow::Break(None);
+                };
+                ControlFlow::Break(Some(Routed::TestAnnounce {
+                    session: sid,
+                    view: Box::new(view),
+                }))
+            }
+            ClientMsg::ListProfiles => {
+                ControlFlow::Break(Some(Routed::Admin(sid, AdminRequest::ListProfiles)))
+            }
+            ClientMsg::DeviceAction { target, action } => {
+                ControlFlow::Break(self.device_action(core, sid, target, action))
+            }
+            other => ControlFlow::Continue(other),
+        }
+    }
+
+    /// `true` (and records `now`) if `key` may play a test announcement now.
+    fn claim_test_slot(&mut self, key: DeviceKey, now: u64) -> bool {
+        match self.last_test.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, last)) if now.saturating_sub(*last) < TEST_ANNOUNCE_GAP_MS => false,
+            Some((_, last)) => {
+                *last = now;
+                true
+            }
+            None => {
+                self.last_test.push((key, now));
+                true
+            }
+        }
+    }
+
+    /// An admin's action on one device (Settings → Devices, design §4.5).
+    fn device_action(
+        &mut self,
+        core: &Core,
+        admin: SessionId,
+        target: DeviceKey,
+        action: DeviceActionKind,
+    ) -> Option<Routed> {
+        let house = self.house_stem.clone();
+        let store = self.profiles.as_mut()?;
+        let written = match action {
+            DeviceActionKind::Reload | DeviceActionKind::Identify => {
+                let kind = if action == DeviceActionKind::Reload {
+                    DeviceDoKind::Reload
+                } else {
+                    DeviceDoKind::Identify
+                };
+                for x in &mut self.sessions {
+                    if x.greeted
+                        && x.key == Some(target)
+                        && x.push(ServerMsg::DeviceDo(kind), core).is_err()
+                    {
+                        self.gone.push(x.id);
+                    }
+                }
+                self.close_gone();
+                return None;
+            }
+            DeviceActionKind::Reset => store.reset(target, &house),
+            DeviceActionKind::CopyFrom(src) => store.copy_from(&src, target, &house),
+            DeviceActionKind::Rename(name) => store.rename(target, &name),
+            DeviceActionKind::Remove => {
+                if let Err(e) = store.remove(&target) {
+                    tracing::error!(error = %e, "cannot remove the device profile");
+                    return None;
+                }
+                self.push_profiles(Some(target), core);
+                // a paired device also loses its token; the host closes its sessions
+                return match target {
+                    DeviceKey::Paired(id) => {
+                        Some(Routed::Admin(admin, AdminRequest::RevokeDevice(id)))
+                    }
+                    DeviceKey::Local | DeviceKey::Browser(_) => {
+                        Some(Routed::Admin(admin, AdminRequest::ListProfiles))
+                    }
+                };
+            }
+        };
+        match written {
+            Ok(_) => {
+                self.push_profiles(Some(target), core);
+                if self.device_key(admin) != Some(target) {
+                    self.reply_profile(admin, Some(target), core);
+                }
+            }
+            Err(e) => tracing::error!(error = %e, "cannot save the device profile"),
+        }
+        None
+    }
+
+    /// Sends session `s` (if still open) the profile of `key` (`None`: the defaults only).
+    fn reply_profile(&mut self, s: SessionId, key: Option<DeviceKey>, core: &Core) {
+        let (Some(view), Some(i)) = (self.view_of(key), self.index(s)) else {
+            return;
+        };
+        let mine = self.sessions[i].key == key;
+        self.reply(i, ServerMsg::Profile { key, mine, view }, core);
+    }
+
+    /// Sends the current profile to every greeted session of `key`, or (with `None`) to
+    /// every greeted session.
+    fn push_profiles(&mut self, key: Option<DeviceKey>, core: &Core) {
+        if self.profiles.is_none() {
+            return;
+        }
+        let mut cache: Option<(Option<DeviceKey>, ProfileView)> = None;
+        for i in 0..self.sessions.len() {
+            let session_key = self.sessions[i].key;
+            if !self.sessions[i].greeted || key.is_some_and(|k| session_key != Some(k)) {
+                continue;
+            }
+            let view = match &cache {
+                Some((k, v)) if *k == session_key => v.clone(),
+                _ => {
+                    let Some(v) = self.view_of(session_key) else {
+                        return;
+                    };
+                    cache = Some((session_key, v.clone()));
+                    v
+                }
+            };
+            let msg = ServerMsg::Profile {
+                key: session_key,
+                mine: true,
+                view,
+            };
+            let s = &mut self.sessions[i];
+            if s.push(msg, core).is_err() {
+                self.gone.push(s.id);
+            }
+        }
+        self.close_gone();
+    }
+
     fn hello(&mut self, core: &mut Core, i: usize, msg: ClientMsg) {
         let mut out = std::mem::take(&mut self.scratch);
         core.on_client(msg, &mut out);
@@ -702,6 +1198,15 @@ impl Fanout {
                 if let Some(i) = self.index(s) {
                     let version = env!("CARGO_PKG_VERSION").into();
                     self.reply(i, ServerMsg::HubInfo { version }, core);
+                }
+                // the device's own settings, before the theme so nothing flashes (ADR 0054)
+                if let Some(i) = self.index(s) {
+                    let key = self.sessions[i].key;
+                    let now = (self.clock)();
+                    if let (Some(k), Some(store)) = (key, self.profiles.as_mut()) {
+                        store.touch(k, None, None, now);
+                    }
+                    self.reply_profile(s, key, core);
                 }
                 // every role needs the house to render it
                 if let (Some(m), Some(i)) = (self.house_msg(), self.index(s)) {

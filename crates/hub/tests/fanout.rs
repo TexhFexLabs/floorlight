@@ -710,13 +710,10 @@ fn theme(name: &str) -> floorlight_protocol::theme::ThemeSpec {
         ..Default::default()
     };
     floorlight_protocol::theme::ThemeSpec {
-        mode: floorlight_protocol::theme::ThemeMode::Auto,
-        dark: p.clone(),
-        light: p,
-        available: vec![floorlight_protocol::theme::ThemeEntry {
-            name: name.into(),
-            dark: true,
-        }],
+        palettes: vec![p],
+        default_mode: floorlight_protocol::theme::ThemeMode::Auto,
+        default_dark: name.into(),
+        default_light: name.into(),
     }
 }
 

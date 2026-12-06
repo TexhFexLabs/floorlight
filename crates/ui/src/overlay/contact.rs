@@ -76,7 +76,13 @@ impl OverlayWidget for ContactCallout {
             return;
         };
         let t = crate::ds::tokens(ui.ctx());
-        let tone = if self.door { t.alert } else { t.warn };
+        let tone = if !ctx.status_tint {
+            t.text
+        } else if self.door {
+            t.alert
+        } else {
+            t.warn
+        };
         let sub = open_for(ctx.i18n, state.last_changed, ctx.unix_ms);
         let r = super::callout::show(
             ui,
@@ -90,7 +96,7 @@ impl OverlayWidget for ContactCallout {
                     crate::ds::icon::Icon::AppWindow
                 },
                 tone,
-                border: Some(super::callout::status_border(tone)),
+                border: ctx.status_tint.then(|| super::callout::status_border(tone)),
                 name: crate::panel::display_name(id, state),
                 lines: &[sub.as_str()],
             },

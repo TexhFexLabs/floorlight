@@ -276,6 +276,16 @@ pub trait Host {
     /// Restarts with the stored startup settings (native; only if `restart_supported`).
     fn restart(&mut self) {}
 
+    /// Reloads the page (a browser; an admin's Reload in Settings → Devices, P10.5.4).
+    /// `false` where there is no page: the shell asks the core for its state again.
+    fn reload_page(&mut self) -> bool {
+        false
+    }
+
+    /// A settings form has unsaved edits (`true`) or not any more (P10.5.1); called on
+    /// change only. The web client asks before the page unloads while it is `true`.
+    fn set_unsaved(&mut self, _dirty: bool) {}
+
     fn host_ui(&mut self, ctx: &egui::Context, i18n: &I18n) {
         let _ = (ctx, i18n);
     }

@@ -84,11 +84,11 @@ fn hub_config_keeps_unknown_keys() {
     std::fs::write(&hub, "web = false\nfuture_key = 3\n").unwrap();
     let mut h = HubConfig::load(&hub).unwrap();
     assert_eq!(h.web, Some(false));
-    h.theme = Some("dark".into());
+    h.set_device_default(floorlight_protocol::FieldKey::ThemeMode, Some("dark"));
     h.save(&hub).unwrap();
     let text = std::fs::read_to_string(&hub).unwrap();
     assert!(
-        text.contains("future_key = 3") && text.contains("theme = \"dark\""),
+        text.contains("future_key = 3") && text.contains("theme_mode = \"dark\""),
         "{text}"
     );
     let _ = std::fs::remove_dir_all(&d);

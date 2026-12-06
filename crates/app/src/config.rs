@@ -7,8 +7,10 @@
 //! An old `config.toml` with hub-wide keys is split on first start ([`split_settings`]);
 //! the original is kept as `config.toml.bak-<unix>`. Unknown keys are kept in both files.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use floorlight_protocol::{FieldKey, Values};
 use serde::{Deserialize, Serialize};
 
 /// Keys that belong in `hub.toml`.
@@ -38,14 +40,19 @@ pub struct HubConfig {
     pub house: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub houses_dir: Option<PathBuf>,
-    /// The theme mode: `auto` (default), `dark` or `light` (P5.3.1).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub theme: Option<String>,
-    /// The dark and the light theme by name (default: Obsidian and Papier, ADR 0041).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub theme_dark: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub theme_light: Option<String>,
+    /// 1.1 keys `theme`, `theme_dark`, `theme_light`: read once, moved into
+    /// `device_defaults` by [`HubConfig::load`] and never written again (ADR 0054).
+    /// Public only so struct literals with `..HubConfig::default()` work in tests.
+    #[serde(default, rename = "theme", skip_serializing)]
+    pub legacy_theme: Option<String>,
+    #[serde(default, rename = "theme_dark", skip_serializing)]
+    pub legacy_theme_dark: Option<String>,
+    #[serde(default, rename = "theme_light", skip_serializing)]
+    pub legacy_theme_light: Option<String>,
+    /// The admin defaults for every device (`[device_defaults]`, ADR 0054), keyed by
+    /// [`FieldKey::as_str`]: theme mode, dark and light theme, language, …
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub device_defaults: BTreeMap<String, String>,
     /// Overlay thresholds (phase 4).
     #[serde(default, skip_serializing_if = "toml::Table::is_empty")]
     pub thresholds: toml::Table,
@@ -74,6 +81,10 @@ pub struct HubConfig {
     /// The quick access default list (`[quick]`, P8.11.2, ADR 0047).
     #[serde(default, skip_serializing_if = "QuickConfig::is_empty")]
     pub quick: QuickConfig,
+    /// The TTS engine of the announcements (a `tts.*` entity, P10.5.3); `None`: the
+    /// first one Home Assistant has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tts_engine: Option<String>,
     /// Keys this version does not know; kept on save.
     #[serde(flatten)]
     pub extra: toml::Table,
@@ -236,12 +247,74 @@ impl HubConfig {
         let Some((_, table)) = read_table(path)? else {
             return Ok(Self::default());
         };
-        table
+        let mut hub: Self = table
             .try_into()
             .map_err(|e: toml::de::Error| ConfigError::Parse {
                 path: path.display().to_string(),
                 message: e.to_string(),
-            })
+            })?;
+        hub.migrate_legacy_theme();
+        Ok(hub)
+    }
+
+    /// Moves the 1.1 hub-wide theme keys into `[device_defaults]` (ADR 0054). A value
+    /// already in `[device_defaults]` wins; the old keys are gone on the next save.
+    fn migrate_legacy_theme(&mut self) {
+        let old = [
+            (self.legacy_theme.take(), FieldKey::ThemeMode),
+            (self.legacy_theme_dark.take(), FieldKey::ThemeDark),
+            (self.legacy_theme_light.take(), FieldKey::ThemeLight),
+        ];
+        let mut moved = false;
+        for (value, key) in old {
+            if let Some(v) = value {
+                self.device_defaults
+                    .entry(key.as_str().to_owned())
+                    .or_insert(v);
+                moved = true;
+            }
+        }
+        if moved {
+            tracing::info!("hub.toml: theme settings moved to [device_defaults]");
+        }
+    }
+
+    /// The admin default of `key`, if set.
+    pub fn device_default(&self, key: FieldKey) -> Option<&str> {
+        self.device_defaults.get(key.as_str()).map(String::as_str)
+    }
+
+    /// Sets or (with `None` or an empty value) removes the admin default of `key`.
+    pub fn set_device_default(&mut self, key: FieldKey, value: Option<&str>) {
+        match value.map(str::trim).filter(|v| !v.is_empty()) {
+            Some(v) => {
+                self.device_defaults
+                    .insert(key.as_str().to_owned(), v.to_owned());
+            }
+            None => {
+                self.device_defaults.remove(key.as_str());
+            }
+        }
+    }
+
+    /// The admin defaults as profile values (unknown keys are skipped).
+    pub fn device_default_values(&self) -> Values {
+        self.device_defaults
+            .iter()
+            .filter_map(|(k, v)| Some((FieldKey::parse(k)?, v.as_str().into())))
+            .collect()
+    }
+
+    /// Replaces the admin defaults this version knows with `values`; keys it does not
+    /// know (from a newer hub) stay (review N2).
+    pub fn set_device_default_values(&mut self, values: &Values) {
+        self.device_defaults
+            .retain(|k, _| FieldKey::parse(k).is_none());
+        self.device_defaults.extend(
+            values
+                .iter()
+                .map(|(k, v)| (k.as_str().to_owned(), v.to_string())),
+        );
     }
 
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
@@ -258,11 +331,12 @@ impl HubConfig {
     ) -> floorlight_protocol::HubSettings {
         floorlight_protocol::HubSettings {
             addon: false,
+            tts_engine: self.tts_engine.as_deref().map(Into::into),
             quick: self.quick.refs(),
             ha_url: self.ha_url.as_deref().map(Into::into),
-            theme: self.theme.as_deref().map(Into::into),
-            theme_dark: self.theme_dark.as_deref().map(Into::into),
-            theme_light: self.theme_light.as_deref().map(Into::into),
+            theme: self.device_default(FieldKey::ThemeMode).map(Into::into),
+            theme_dark: self.device_default(FieldKey::ThemeDark).map(Into::into),
+            theme_light: self.device_default(FieldKey::ThemeLight).map(Into::into),
             port: self.port.unwrap_or(floorlight_hub::server::HUB_PORT),
             web: self.web.unwrap_or(true),
             has_token,
@@ -299,6 +373,15 @@ impl HubConfig {
             return Err("alert thresholds out of range".into());
         }
         floorlight_protocol::msg::check_quick(&s.quick)?;
+        let tts = s
+            .tts_engine
+            .as_deref()
+            .map(str::trim)
+            .filter(|e| !e.is_empty());
+        if tts.is_some_and(|e| !is_tts_engine(e)) {
+            return Err("the TTS engine must be a tts.* entity".into());
+        }
+        self.tts_engine = tts.map(str::to_owned);
         self.quick = QuickConfig {
             entities: s.quick.iter().map(|e| e.to_stored()).collect(),
         };
@@ -307,13 +390,23 @@ impl HubConfig {
             unavailable_min: s.alerts.unavailable_min,
             battery_pct: s.alerts.battery_pct as f32,
         };
-        self.theme = s.theme.as_deref().map(Into::into);
-        self.theme_dark = s.theme_dark.as_deref().map(Into::into);
-        self.theme_light = s.theme_light.as_deref().map(Into::into);
+        self.set_device_default(FieldKey::ThemeMode, s.theme.as_deref());
+        self.set_device_default(FieldKey::ThemeDark, s.theme_dark.as_deref());
+        self.set_device_default(FieldKey::ThemeLight, s.theme_light.as_deref());
         self.port = Some(s.port);
         self.web = Some(s.web);
         Ok(())
     }
+}
+
+/// `true` for a `tts.<object id>` entity id (P10.5.3).
+fn is_tts_engine(id: &str) -> bool {
+    id.strip_prefix("tts.").is_some_and(|rest| {
+        !rest.is_empty()
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    })
 }
 
 /// Moves hub-wide keys from an old `config.toml` into a new `hub.toml` (P3.1.5). Does
@@ -463,6 +556,27 @@ impl DeviceConfig {
             s.language = text(d, "language")
                 .filter(|l| floorlight_ui::i18n::LANGUAGES.contains(&l.as_str()));
             s.default_view = text(d, "default_view").filter(|v| !v.is_empty());
+            s.location_room = text(d, "location_room").filter(|v| !v.is_empty());
+            s.hidden_floors = text(d, "hidden_floors")
+                .map(|v| floorlight_ui::hidden::parse_ids(&v))
+                .unwrap_or_default();
+            s.alert_show = text(d, "alert_show")
+                .and_then(|v| floorlight_ui::alerts_ui::AlertShow::parse(&v))
+                .unwrap_or_default();
+            for (_, name) in floorlight_ui::app::settings::Announce::KEYS {
+                if let Some(v) = text(d, name) {
+                    s.announce.load(name, &v);
+                }
+            }
+            s.hidden_rooms = text(d, "hidden_rooms")
+                .map(|v| floorlight_ui::hidden::parse_ids(&v))
+                .unwrap_or_default();
+            s.ui_scale = d
+                .get("ui_scale")
+                .and_then(|v| v.as_integer())
+                .and_then(|n| u16::try_from(n.clamp(0, i64::from(u16::MAX))).ok())
+                .map(floorlight_ui::app::settings::UiScale::new)
+                .unwrap_or_default();
             s.startup_role = text(d, "role").and_then(|r| ProcessRole::parse(&r));
             s.startup_hub = text(d, "hub").filter(|h| !h.is_empty());
             s.osk = text(d, "osk")
@@ -473,6 +587,16 @@ impl DeviceConfig {
                 .and_then(toml::Value::as_bool)
                 .unwrap_or(false);
             s.device_name = text(d, "name").filter(|n| !n.trim().is_empty());
+            // the theme choice kept from the last profile (themes v3, ADR 0056)
+            s.theme.mode = text(d, "theme_mode")
+                .and_then(|m| floorlight_ui::app::theme::ThemeChoice::parse_mode(&m).ok())
+                .flatten();
+            s.theme.dark = text(d, "theme_dark").filter(|n| !n.is_empty());
+            s.theme.light = text(d, "theme_light").filter(|n| !n.is_empty());
+            s.profile_synced = d
+                .get("profile_synced")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false);
             // `quick = "hub" | "hidden" | ["light.a", …]` (P8.11.2, ADR 0047)
             s.quick = match d.get("quick") {
                 Some(toml::Value::Array(a)) => floorlight_ui::quick_bar::QuickChoice::parse(
@@ -553,9 +677,42 @@ impl DeviceConfig {
         let d = self.section_mut("device");
         put(d, "language", s.language.as_deref());
         put(d, "default_view", s.default_view.as_deref());
+        put(d, "location_room", s.location_room.as_deref());
+        put(
+            d,
+            "alert_show",
+            (s.alert_show != floorlight_ui::alerts_ui::AlertShow::default())
+                .then(|| s.alert_show.as_str()),
+        );
+        for (k, ids) in [
+            ("hidden_floors", &s.hidden_floors),
+            ("hidden_rooms", &s.hidden_rooms),
+        ] {
+            let text = floorlight_ui::hidden::ids_text(ids);
+            put(d, k, (!text.is_empty()).then_some(text.as_str()));
+        }
+        let announce = s.announce.stored();
+        for (_, name) in floorlight_ui::app::settings::Announce::KEYS {
+            let v = announce
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| v.as_str());
+            put(d, name, v);
+        }
+        if s.ui_scale == floorlight_ui::app::settings::UiScale::default() {
+            d.remove("ui_scale");
+        } else {
+            d.insert(
+                "ui_scale".into(),
+                toml::Value::Integer(i64::from(s.ui_scale.pct())),
+            );
+        }
         put(d, "role", s.startup_role.map(|r| r.as_str()));
         put(d, "hub", s.startup_hub.as_deref());
         put(d, "osk", Some(s.osk.as_str()));
+        put(d, "theme_mode", s.theme.mode.map(|m| m.as_str()));
+        put(d, "theme_dark", s.theme.dark.as_deref());
+        put(d, "theme_light", s.theme.light.as_deref());
         match &s.quick {
             floorlight_ui::quick_bar::QuickChoice::Hub => {
                 d.remove("quick");
@@ -575,6 +732,11 @@ impl DeviceConfig {
             }
         }
         d.insert("keyring".into(), toml::Value::Boolean(s.keyring));
+        if s.profile_synced {
+            d.insert("profile_synced".into(), toml::Value::Boolean(true));
+        } else {
+            d.remove("profile_synced");
+        }
         put(
             d,
             "name",
@@ -642,6 +804,9 @@ mod tests {
             language: Some("de".into()),
             osk: OskMode::Never,
             default_view: Some("Kitchen".into()),
+            location_room: Some("hall".into()),
+            ui_scale: floorlight_ui::app::settings::UiScale::new(120),
+            hidden_rooms: vec!["r1".into()],
             startup_role: Some(ProcessRole::Client),
             startup_hub: Some("server212:7420".into()),
             ..Default::default()
@@ -651,6 +816,14 @@ mod tests {
         s.kiosk.dim_level = 0.3;
         s.kiosk.night = Some((1320, 360));
         s.prefs.room_label_dist_m = 20.0;
+        s.announce.on = true;
+        s.announce.speaker = Some("media_player.hall".into());
+        s.announce.quiet = Some((1380, 360));
+        s.theme = floorlight_ui::app::theme::ThemeChoice {
+            mode: Some(floorlight_protocol::theme::ThemeMode::Dark),
+            dark: Some("Neon".into()),
+            light: None,
+        };
         let mut c = DeviceConfig::load(&path).unwrap();
         c.set_device_settings(&s);
         c.save(&path).unwrap();
@@ -659,6 +832,7 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("keep = 1"), "{text}");
         assert!(text.contains("night = \"22:00-06:00\""), "{text}");
+        assert!(text.contains("announce_mode = \"announce\""), "{text}");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -676,6 +850,79 @@ mod tests {
         d
     }
 
+    /// Phase 10 (ADR 0054): the 1.1 hub-wide theme becomes the admin default for every
+    /// device, and the old keys are not written again.
+    #[test]
+    fn old_theme_keys_migrate_to_device_defaults() {
+        let dir = tempdir("theme-migrate");
+        let path = dir.join("hub.toml");
+        std::fs::write(
+            &path,
+            "theme = \"dark\"\ntheme_dark = \"Ember\"\nport = 7421\n",
+        )
+        .unwrap();
+        let hub = HubConfig::load(&path).unwrap();
+        assert_eq!(hub.device_default(FieldKey::ThemeMode), Some("dark"));
+        assert_eq!(hub.device_default(FieldKey::ThemeDark), Some("Ember"));
+        assert_eq!(hub.device_default(FieldKey::ThemeLight), None);
+        hub.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let table: toml::Table = text.parse().unwrap();
+        assert!(!table.contains_key("theme_dark"), "{text}");
+        assert!(!table.contains_key("theme"), "{text}");
+        assert_eq!(
+            table["device_defaults"]["theme_dark"].as_str(),
+            Some("Ember")
+        );
+        assert_eq!(
+            HubConfig::load(&path).unwrap(),
+            hub,
+            "stable after the move"
+        );
+    }
+
+    /// P10.5.3: the announcements' TTS engine is a hub setting; anything but a `tts.*`
+    /// entity id is refused, an empty pick follows the first engine HA has.
+    #[test]
+    fn tts_engine_round_trips_in_hub_toml() {
+        let dir = tempdir("tts");
+        let path = dir.join("hub.toml");
+        let mut h = HubConfig::default();
+        let mut s = h.settings(false, false);
+        assert_eq!(s.tts_engine, None);
+        s.tts_engine = Some("tts.google_translate_en_com".into());
+        assert_eq!(h.apply(&s), Ok(()));
+        h.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("tts_engine = \"tts.google_translate_en_com\""),
+            "{text}"
+        );
+        let back = HubConfig::load(&path).unwrap();
+        assert_eq!(
+            back.settings(false, false).tts_engine.as_deref(),
+            Some("tts.google_translate_en_com")
+        );
+        s.tts_engine = Some("media_player.kitchen".into());
+        assert!(h.apply(&s).is_err(), "not a TTS engine");
+        s.tts_engine = Some("  ".into());
+        assert_eq!(h.apply(&s), Ok(()));
+        assert_eq!(h.tts_engine, None, "blank: the first engine");
+    }
+
+    #[test]
+    fn device_defaults_win_over_old_keys() {
+        let dir = tempdir("theme-both");
+        let path = dir.join("hub.toml");
+        std::fs::write(
+            &path,
+            "theme_dark = \"Ember\"\n[device_defaults]\ntheme_dark = \"Neon\"\n",
+        )
+        .unwrap();
+        let hub = HubConfig::load(&path).unwrap();
+        assert_eq!(hub.device_default(FieldKey::ThemeDark), Some("Neon"));
+    }
+
     #[test]
     fn hub_settings_roundtrip_and_validate() {
         let mut h = HubConfig::default();
@@ -687,8 +934,8 @@ mod tests {
         s.theme = Some("dark".into());
         s.theme_light = Some("Paper".into());
         assert_eq!(h.apply(&s), Ok(()));
-        assert_eq!(h.theme.as_deref(), Some("dark"));
-        assert_eq!(h.theme_light.as_deref(), Some("Paper"));
+        assert_eq!(h.device_default(FieldKey::ThemeMode), Some("dark"));
+        assert_eq!(h.device_default(FieldKey::ThemeLight), Some("Paper"));
         assert_eq!(
             h.settings(false, false).theme_light.as_deref(),
             Some("Paper")
@@ -700,7 +947,7 @@ mod tests {
         assert!(h.apply(&s).unwrap_err().contains("token"));
         assert_eq!(h.ha_url.as_deref(), Some("ws://ha:8123/api/websocket"));
         assert_eq!(
-            h.theme.as_deref(),
+            h.device_default(FieldKey::ThemeMode),
             Some("dark"),
             "nothing of a refused change"
         );
@@ -900,5 +1147,27 @@ mod tests {
         let odd = DeviceConfig::load(&path).unwrap().prefs();
         assert_eq!(odd.marker_density, MarkerDensity::All);
         assert_eq!(odd.room_label_dist_m, 9.0);
+    }
+
+    /// Review N2: an admin save keeps `[device_defaults]` keys this version does not know
+    /// (written by a newer hub), and still removes known keys that are no longer set.
+    #[test]
+    fn admin_defaults_save_keeps_unknown_keys() {
+        let mut hub = HubConfig::default();
+        hub.device_defaults
+            .insert("future_field".into(), "x".into());
+        hub.set_device_default(FieldKey::Motion, Some("reduced"));
+        hub.set_device_default(FieldKey::Language, Some("de"));
+        let values: Values = [(FieldKey::Language, "en".into())].into_iter().collect();
+        hub.set_device_default_values(&values);
+        assert_eq!(
+            hub.device_defaults.get("future_field").map(String::as_str),
+            Some("x")
+        );
+        assert_eq!(
+            hub.device_defaults.get("language").map(String::as_str),
+            Some("en")
+        );
+        assert!(!hub.device_defaults.contains_key("motion"));
     }
 }

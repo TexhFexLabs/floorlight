@@ -6,6 +6,7 @@ pub mod host;
 #[cfg(feature = "winit")]
 pub mod input;
 pub mod page;
+pub mod profile;
 pub mod quality;
 pub mod redraw;
 pub mod settings;

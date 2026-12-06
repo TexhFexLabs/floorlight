@@ -37,6 +37,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       # German and English stay complete and no UI string skips Fluent (P6.4.1)
       - run: cargo xtask i18n-check
+      # the shipped icons match their masters in assets/brand/ (P10.7.1)
+      - run: cargo xtask brand --check
 
   test:
     runs-on: ubuntu-latest

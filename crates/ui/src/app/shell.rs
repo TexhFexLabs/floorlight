@@ -66,14 +66,30 @@ pub struct UiState {
     pub i18n: I18n,
     /// The safe-area insets (the web client on a phone, D23).
     pub insets: Insets,
+    /// The floors and rooms this device hides (P10.6.3), resolved for the current house.
+    pub hidden: crate::hidden::Hidden,
+    /// The house without what [`UiState::hidden`] hides (`None`: nothing is hidden): what
+    /// the 3D view, overlays and the object list show.
+    pub shown_house: Option<floorlight_house::House>,
     /// Active top-level page (P8.3.1, D9).
     pub page: Page,
     /// Page navigation requested by the rail, header, or tab bar this frame.
     pub page_request: Option<Page>,
     /// Target page waiting for the user's answer on unsaved editor changes (P8.3.1).
     pub leave_editor_prompt: Option<Page>,
-    /// Target page waiting while the settings form has unsaved changes (P8.6.3).
-    pub leave_settings_prompt: Option<Page>,
+    /// Where the user wants to go while a settings form has unsaved changes: the
+    /// save-or-discard question is open (P8.6.3, P10.5.1).
+    pub leave_prompt: Option<LeaveTarget>,
+    /// What the user answered in the save-or-discard question this frame.
+    pub leave_action: Option<LeaveAction>,
+    /// An admin asked this device to identify itself (P10.5.4): its name shows full screen
+    /// until this time (ms, the shell's clock).
+    pub identify_until: Option<u64>,
+    pub identify_name: String,
+    /// The save-or-discard question allowed quitting: the host closes the window.
+    pub quit_request: bool,
+    /// The unsaved-changes state last told to the host (`beforeunload`; P10.5.1).
+    unsaved_reported: bool,
     /// What the user chose in the leave-editor prompt this frame.
     pub leave_editor_action: Option<LeaveEditorAction>,
     /// Whether the rail's theme switcher popover is open.
@@ -231,6 +247,26 @@ pub enum LeaveEditorAction {
     DiscardAndLeave(Page),
 }
 
+/// How long an identified device shows its name (design §4.5).
+pub const IDENTIFY_MS: u64 = 5_000;
+
+/// Where leaving a dirty settings form goes (P10.5.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeaveTarget {
+    /// Another page or settings tab.
+    Page(Page),
+    /// The window closes.
+    Quit,
+}
+
+/// The answer to the save-or-discard question (P10.5.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeaveAction {
+    Save,
+    Discard,
+    Cancel,
+}
+
 impl UiState {
     pub fn new(i18n: I18n) -> Self {
         Self {
@@ -238,7 +274,12 @@ impl UiState {
             page: Page::Scene3d,
             page_request: None,
             leave_editor_prompt: None,
-            leave_settings_prompt: None,
+            leave_prompt: None,
+            leave_action: None,
+            identify_until: None,
+            identify_name: String::new(),
+            quit_request: false,
+            unsaved_reported: false,
             leave_editor_action: None,
             theme_popover_open: false,
             conn_popover_open: false,
@@ -292,6 +333,8 @@ impl UiState {
             chrome: crate::chrome::Chrome::default(),
             scene_chrome: crate::scene_chrome::SceneChromeState::default(),
             insets: Insets::default(),
+            hidden: crate::hidden::Hidden::default(),
+            shown_house: None,
             editor_chrome: Default::default(),
             editor_undo: None,
             editor_save: false,
@@ -457,6 +500,22 @@ pub struct Shell {
     power_frame: bool,
     /// The device's start view (its settings), for the kiosk's return home.
     default_view: Option<String>,
+    /// The device's location room (P10.6.1): beats the start view.
+    location_room: Option<String>,
+    /// The floor and room ids the device hides (P10.6.3), as stored.
+    hidden_ids: (Vec<String>, Vec<String>),
+    /// The filter was last resolved with the editor open (which shows everything).
+    hidden_in_editor: bool,
+    /// The camera went to this device's home once (at start, when the house is known).
+    start_view_done: bool,
+    /// The user pressed or scrolled once (a late profile then keeps the camera).
+    user_input: bool,
+    /// The device's UI size as an egui zoom factor (P10.6.2); logical px are divided by
+    /// it, so egui, gestures and overlays share one coordinate space.
+    ui_zoom: f32,
+    /// Safe-area and window-chrome insets as the host reported them (logical px).
+    raw_insets: Insets,
+    raw_chrome: crate::app::host::ChromeInsets,
     /// A picked bundle waiting for "Apply" (P6.1.2).
     pending_bundle: Option<Vec<u8>>,
     /// The object whose panel asked for history last (P5.F.2).
@@ -471,6 +530,17 @@ pub struct Shell {
     overlay_cmds: Vec<floorlight_protocol::Command>,
     /// This device's viewer preferences; read from the host on the first frame.
     prefs: Option<DevicePrefs>,
+    /// `replica.profile_rev()` and `replica.profile_conflicts()` last handled (phase 10).
+    profile_seen: u32,
+    conflicts_seen: u32,
+    /// A profile edit was sent and the hub has not answered yet: the next edits wait in
+    /// `pending_profile` and go out on top of its answer (review M1).
+    profile_in_flight: bool,
+    /// Settings saved while the hub was away; sent with the next profile (ADR 0054).
+    pending_profile: Option<(
+        crate::app::settings::DeviceSettings,
+        Option<crate::app::profile::FieldEdits>,
+    )>,
     /// The heatmap (P4.1.4) and whether the house changed under it.
     heat: crate::heat::HeatState,
     heat_stale: bool,
@@ -488,6 +558,19 @@ pub struct Shell {
     scene_renders_no_gfx: u64,
     /// Whether the most recent frame rendered the 3D scene (tests, P8.2.1).
     last_frame_rendered_scene: bool,
+    /// When the first frame was drawn; guards the lost-device recovery (Q-RENDER-1).
+    first_frame_ms: Option<u64>,
+    /// The lost-device recovery was asked for once already.
+    gpu_recovery_asked: bool,
+}
+
+/// How long the first frame must lie back before a lost GPU device is recovered.
+const GPU_RECOVERY_AFTER_MS: u64 = 10_000;
+
+/// Whether a lost GPU device should be recovered now: only after a stable start, so a
+/// device that is lost on every start does not reload or restart in a loop.
+fn gpu_recovery_due(first_frame_ms: Option<u64>, now_ms: u64) -> bool {
+    first_frame_ms.is_some_and(|t| now_ms.saturating_sub(t) >= GPU_RECOVERY_AFTER_MS)
 }
 
 impl Shell {
@@ -495,6 +578,8 @@ impl Shell {
     /// greets the core host at once.
     pub fn new(state: AppState, client: ClientEnd, scene: Scene, ui: UiState) -> Self {
         let egui_ctx = egui::Context::default();
+        // the UI size is a device setting (P10.6.2); Cmd/Ctrl +/- must not drift from it
+        egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         crate::ds::apply(
             &egui_ctx,
             &crate::ds::Tokens::fallback(),
@@ -541,12 +626,24 @@ impl Shell {
             swallow_press: false,
             power_frame: false,
             default_view: None,
+            location_room: None,
+            hidden_ids: (Vec::new(), Vec::new()),
+            hidden_in_editor: false,
+            start_view_done: false,
+            user_input: false,
+            ui_zoom: 1.0,
+            raw_insets: Insets::default(),
+            raw_chrome: crate::app::host::ChromeInsets::default(),
             climate_kinds: Vec::new(),
             palette: Palette::blueprint_dark_placeholder(),
             overlays: OverlaySet::default(),
             overlay_memory: OverlayMemory::default(),
             overlay_cmds: Vec::new(),
             prefs: None,
+            profile_seen: 0,
+            conflicts_seen: 0,
+            profile_in_flight: false,
+            pending_profile: None,
             heat: crate::heat::HeatState::default(),
             heat_stale: true,
             artwork: Default::default(),
@@ -555,6 +652,8 @@ impl Shell {
             last_camera: None,
             last_desaturation: -1.0,
             scene_renders_no_gfx: 0,
+            first_frame_ms: None,
+            gpu_recovery_asked: false,
             last_frame_rendered_scene: false,
         };
         shell.bind_scene();
@@ -569,8 +668,18 @@ impl Shell {
     /// Where the window system draws into the content area (P8.12.2); the rail head and
     /// the header leave that space free from the next frame on.
     pub fn set_chrome_insets(&mut self, insets: crate::app::host::ChromeInsets) {
-        if self.ui.window_chrome != insets {
-            self.ui.window_chrome = insets;
+        self.raw_chrome = insets;
+        let z = self.ui_zoom;
+        let scaled = crate::app::host::ChromeInsets {
+            traffic_lights: insets.traffic_lights.map(|r| {
+                egui::Rect::from_min_max(
+                    (r.min.to_vec2() / z).to_pos2(),
+                    (r.max.to_vec2() / z).to_pos2(),
+                )
+            }),
+        };
+        if self.ui.window_chrome != scaled {
+            self.ui.window_chrome = scaled;
             self.ui.header_out = crate::ds::nav::HeaderOut::default();
         }
     }
@@ -578,6 +687,7 @@ impl Shell {
     /// Whether a press at `p` (logical px) lands on the empty header, so the host should
     /// drag the window (macOS title bar, D38). Always `false` without window chrome.
     pub fn window_drag_at(&self, p: egui::Pos2) -> bool {
+        let p = (p.to_vec2() / self.ui_zoom).to_pos2();
         self.ui.window_chrome.traffic_lights.is_some() && self.ui.header_out.drag_at(p)
     }
 
@@ -711,9 +821,10 @@ impl Shell {
         self.flush(host);
     }
 
-    /// The viewport in logical pixels (gestures, the camera and egui work in these).
+    /// The viewport in logical pixels (gestures, the camera and egui work in these); the
+    /// UI size divides them too (P10.6.2).
     fn viewport(&self) -> Vec2 {
-        Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32) / self.scale as f32
+        Vec2::new(self.window_size.0 as f32, self.window_size.1 as f32) / self.scale() as f32
     }
 
     fn request_redraw(&mut self) {
@@ -736,6 +847,116 @@ impl Shell {
         }
     }
 
+    /// Sends the camera to this device's home (P10.6.1): its location room on that
+    /// room's floor, else its default view, else the floor's home view. `animate` flies
+    /// there (the kiosk's return); otherwise the camera jumps (the start).
+    fn go_home(&mut self, animate: bool) {
+        use super::state::HomeTarget;
+        let house = &self.scene.house;
+        let floor = self.state.active_floor().unwrap_or(0);
+        let target = super::state::home_target(
+            house,
+            self.location_room.as_deref(),
+            self.default_view.as_deref(),
+            floor,
+            self.state.camera.yaw_deg,
+        );
+        match target {
+            Some(HomeTarget::Room { floor, pose }) => {
+                if house.floors.len() > 1 && self.state.active_floor() != Some(floor) {
+                    self.state.set_active_floor(Some(floor));
+                }
+                if animate {
+                    self.state.camera.animate_to(pose);
+                } else {
+                    self.state.camera.set_pose(pose);
+                }
+            }
+            Some(HomeTarget::View(pose)) => {
+                if animate {
+                    self.state.camera.animate_home(pose);
+                } else {
+                    self.state.camera.set_home_pose(pose);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// The start view (P10.6.1), once: as soon as the house is known (a client waits for
+    /// the hub's) and only when the device has a location room or a default view, so a
+    /// plain start keeps the framing it has.
+    fn start_view(&mut self) {
+        if self.start_view_done || self.scene.rev == 0 {
+            return;
+        }
+        self.start_view_done = true;
+        if self.location_room.is_some() || self.default_view.is_some() {
+            self.go_home(false);
+            self.request_redraw();
+        }
+    }
+
+    /// Resolves the hidden floors and rooms for the current house (P10.6.3); `true` when
+    /// the filter changed (the scene must be bound again).
+    fn refresh_hidden(&mut self) -> bool {
+        // the editor shows and edits everything
+        self.hidden_in_editor = self.editor.is_some();
+        let h = if self.editor.is_some() {
+            crate::hidden::Hidden::default()
+        } else {
+            crate::hidden::Hidden::resolve(
+                &self.scene.house,
+                &self.hidden_ids.0,
+                &self.hidden_ids.1,
+            )
+        };
+        if h == self.ui.hidden {
+            return false;
+        }
+        self.state.set_hidden_floors(h.floor_mask());
+        if let Some(a) = self.state.active_floor()
+            && h.floor(a)
+        {
+            self.state.set_active_floor(None);
+        }
+        self.ui.alerts.area = h.clone();
+        self.ui.quick_bar.area = h.clone();
+        self.ui.hidden = h;
+        true
+    }
+
+    /// The hidden ids changed in the settings: the filter and the scene follow.
+    fn set_hidden_ids(&mut self, floors: &[String], rooms: &[String]) {
+        if self.hidden_ids.0 == floors && self.hidden_ids.1 == rooms {
+            return;
+        }
+        self.hidden_ids = (floors.to_vec(), rooms.to_vec());
+        self.rebind_if_hidden_changed();
+    }
+
+    /// Binds and uploads the scene again when the filter changed (a setting, the editor
+    /// opened or closed). A cheap comparison when nothing did.
+    fn rebind_if_hidden_changed(&mut self) {
+        if self.refresh_hidden() {
+            let objects = self.bind_scene();
+            if let Some(g) = &mut self.gfx {
+                g.renderer.set_house(&g.gpu, &self.scene.geometry, &objects);
+            }
+            self.scene_dirty = true;
+            self.request_redraw();
+        }
+    }
+
+    /// The location room's entities for the quick pill; on a house or setting change.
+    fn refresh_room_first(&mut self) {
+        self.ui.quick_bar.room_first = self
+            .location_room
+            .as_deref()
+            .map(|r| crate::quick_bar::room_entities(&self.scene.house, r))
+            .unwrap_or_default();
+    }
+
     /// The kiosk's idle machine, created with this device's settings on first use.
     fn idle_machine(
         &mut self,
@@ -748,6 +969,7 @@ impl Shell {
         if self.idle.is_none() {
             let d = host.device_settings();
             self.default_view = d.default_view.clone();
+            self.location_room = d.location_room.clone();
             self.idle = Some(crate::kiosk::IdleMachine::new(
                 d.kiosk,
                 now_ms,
@@ -802,18 +1024,7 @@ impl Shell {
                     self.ui.objects.open = false;
                     self.ui.page = Page::Scene3d;
                     self.ui.dashboard.switch_page(Page::Scene3d);
-                    let house = &self.scene.house;
-                    let pose = self
-                        .default_view
-                        .as_deref()
-                        .and_then(|n| house.views.iter().find(|v| v.name == n))
-                        .map(super::state::view_pose)
-                        .or_else(|| {
-                            super::state::home_pose(house, self.state.active_floor().unwrap_or(0))
-                        });
-                    if let Some(p) = pose {
-                        self.state.camera.animate_home(p);
-                    }
+                    self.go_home(true);
                     self.request_redraw();
                 }
                 KioskEffect::SetPower(p) => {
@@ -863,10 +1074,37 @@ impl Shell {
 
     /// The screen edges the chrome keeps clear of (a phone's notch and home bar, D23).
     pub fn set_insets(&mut self, insets: Insets) {
-        if self.ui.insets != insets {
-            self.ui.insets = insets;
+        self.raw_insets = insets;
+        let z = self.ui_zoom;
+        let scaled = Insets {
+            top: insets.top / z,
+            right: insets.right / z,
+            bottom: insets.bottom / z,
+            left: insets.left / z,
+        };
+        if self.ui.insets != scaled {
+            self.ui.insets = scaled;
             self.request_redraw();
         }
+    }
+
+    /// Sets the UI size (P10.6.2): egui's zoom factor, and the logical px the shell and
+    /// the host convert pointer positions with.
+    pub fn set_ui_scale(&mut self, scale: crate::app::settings::UiScale) {
+        let z = scale.factor();
+        if (z - self.ui_zoom).abs() < f32::EPSILON {
+            return;
+        }
+        self.ui_zoom = z;
+        self.egui_ctx.set_zoom_factor(z);
+        self.set_insets(self.raw_insets);
+        self.set_chrome_insets(self.raw_chrome);
+        self.request_redraw();
+    }
+
+    /// The UI size as egui's zoom factor (1.0 = 100 %).
+    pub fn ui_zoom(&self) -> f32 {
+        self.ui_zoom
     }
 
     /// The window's physical size and scale before graphics exist (tests, and hosts
@@ -911,6 +1149,19 @@ impl Shell {
         if self.suspended || self.gfx.is_none() {
             return false;
         }
+        // Nothing drawn on a lost device shows any more (Q-RENDER-1). The loss is seen on
+        // the next frame, which any state change or input asks for.
+        if self.gfx.as_ref().is_some_and(|g| g.gpu.health.is_lost()) {
+            if !self.gpu_recovery_asked && gpu_recovery_due(self.first_frame_ms, now_ms) {
+                self.gpu_recovery_asked = true;
+                tracing::error!("GPU device lost: reloading");
+                if !host.reload_page() {
+                    host.restart();
+                }
+            }
+            return false;
+        }
+        self.first_frame_ms.get_or_insert(now_ms);
         // After an idle pause the first frame advances time by one nominal frame, not by
         // the length of the pause (inertia would jump otherwise).
         let dt_ms = match self.last_frame_ms {
@@ -1136,9 +1387,34 @@ impl Shell {
             self.ui.media_bar.settings = d.media.clone();
             self.ui.quick_bar.choice = d.quick.clone();
             self.ui.device_name_setting = d.device_name;
+            self.default_view = d.default_view;
+            self.location_room = d.location_room;
+            self.set_ui_scale(d.ui_scale);
+            self.ui.alerts.show = d.alert_show;
+            self.set_hidden_ids(&d.hidden_floors, &d.hidden_rooms);
+            self.refresh_room_first();
+            self.start_view();
+            // the kept theme choice, so the first palette is this device's (no flash)
+            self.state.set_theme_choice(d.theme);
             self.ui.process = host.process_info();
         }
         let prefs = *self.prefs.get_or_insert_with(|| host.prefs());
+        // this device's profile from the hub (phase 10): never per frame, only on change
+        if self.state.replica.profile_rev() != self.profile_seen {
+            self.profile_seen = self.state.replica.profile_rev();
+            self.on_profile(host);
+        }
+        self.device_do(now_ms, host);
+        // the editor shows hidden floors and rooms; the viewer does not (P10.6.3)
+        if self.editor.is_some() != self.hidden_in_editor {
+            self.rebind_if_hidden_changed();
+        }
+        if self.state.replica.profile_conflicts() != self.conflicts_seen {
+            self.conflicts_seen = self.state.replica.profile_conflicts();
+            let text = self.ui.i18n.t("profile-conflict").into_owned();
+            self.ui.notice_text = Some((text, now_ms + 6_000));
+        }
+        let prefs = self.prefs.unwrap_or(prefs);
         // the motion preference applies at once, in every frame path (P8.6.3)
         let motion = crate::ds::motion::effective(prefs.motion, prefs.quality);
         crate::ds::set_motion(&self.egui_ctx, motion);
@@ -1429,18 +1705,31 @@ impl Shell {
             }
         }
         if let Some(theme_name) = self.ui.theme_pick_request.take() {
-            self.apply_theme_pick(&theme_name);
+            self.apply_theme_pick(&theme_name, host);
         }
         self.settings_actions(host);
+        self.leave_answer(now_ms, host);
+        self.report_unsaved(host);
         if let Some(a) = self.ui.devices_action.take() {
             use crate::panels::devices::DevicesAction;
-            let msg = match a {
-                DevicesAction::Refresh => ClientMsg::ListDevices,
-                DevicesAction::Revoke(id) => ClientMsg::RevokeDevice { id },
-                DevicesAction::IssueCode(role) => ClientMsg::IssueCode { role },
+            let msgs = match a {
+                // the paired devices (pairing tokens) and every device's profile (P10.5.4)
+                DevicesAction::Refresh => vec![ClientMsg::ListDevices, ClientMsg::ListProfiles],
+                DevicesAction::Revoke(id) => vec![ClientMsg::RevokeDevice { id }],
+                DevicesAction::IssueCode(role) => vec![ClientMsg::IssueCode { role }],
+                DevicesAction::Open(key) => vec![ClientMsg::GetProfile { target: Some(key) }],
+                DevicesAction::Remove(target) => vec![
+                    ClientMsg::DeviceAction {
+                        target,
+                        action: floorlight_protocol::DeviceActionKind::Remove,
+                    },
+                    ClientMsg::ListProfiles,
+                ],
             };
-            if let Err(e) = self.client.send(msg) {
-                tracing::warn!(error = %e, "device request could not be queued");
+            for msg in msgs {
+                if let Err(e) = self.client.send(msg) {
+                    tracing::warn!(error = %e, "device request could not be queued");
+                }
             }
         }
         if let Some(a) = self.ui.hub_settings_action.take() {
@@ -1617,6 +1906,190 @@ impl Shell {
         full
     }
 
+    /// A new profile of this device (phase 10, ADR 0054): a 1.1 device uploads its own
+    /// settings once, settings saved while the hub was away are sent now, and the
+    /// resolved settings are applied and kept locally (so the next start shows them at
+    /// once, before the hub answers).
+    fn on_profile(&mut self, host: &mut dyn Host) {
+        use crate::app::profile;
+        let Some((key, view)) = self.state.replica.profile() else {
+            return;
+        };
+        let (key, mut view) = (key.copied(), view.clone());
+        let mut local = host.device_settings();
+        // every answer to a profile write is a profile
+        self.profile_in_flight = false;
+        if key.is_some() {
+            if let Some((pending, edits)) = self.pending_profile.take() {
+                // onto the profile the hub just sent, so edits an admin made meanwhile do
+                // not turn the offline save into a conflict (Q-UI-1)
+                let own = match &edits {
+                    Some(e) => profile::apply_edits(&view, e),
+                    None => profile::own_layer(&view, &pending),
+                };
+                self.send(ClientMsg::SetProfile {
+                    target: None,
+                    house: view.house.clone(),
+                    own: own.clone(),
+                    base_rev: view.rev,
+                });
+                self.profile_in_flight = true;
+                // show what the hub will answer with, not its values from before the save
+                view.own = own;
+            } else if !local.profile_synced && view.rev == 0 && view.own.is_empty() {
+                let own = profile::first_upload(&local, &view.house);
+                local.profile_synced = true;
+                if let Err(e) = host.set_device_settings(&local) {
+                    tracing::warn!(error = %e, "cannot store the device settings");
+                }
+                if !own.is_empty() {
+                    tracing::info!("uploading this device's settings to the hub once");
+                    self.send(ClientMsg::SetProfile {
+                        target: None,
+                        house: view.house.clone(),
+                        own,
+                        base_rev: 0,
+                    });
+                    self.profile_in_flight = true;
+                    // the hub answers with the profile that holds them
+                    return;
+                }
+            }
+        }
+        let mut eff = profile::resolve(&local, &view);
+        eff.profile_synced |= key.is_some();
+        if eff != local
+            && let Err(e) = host.set_device_settings(&eff)
+        {
+            tracing::warn!(error = %e, "cannot keep the device profile locally");
+        }
+        self.apply_device_settings(&eff);
+    }
+
+    /// Carries out what an admin asked this device to do (P10.5.4, design §4.5): Reload
+    /// loads house, settings and theme anew (a browser reloads the page); Identify shows
+    /// the device's name full screen for [`IDENTIFY_MS`].
+    fn device_do(&mut self, now_ms: u64, host: &mut dyn Host) {
+        use floorlight_protocol::DeviceDoKind;
+        match self.state.take_device_do() {
+            Some(DeviceDoKind::Reload) => {
+                if !host.reload_page() {
+                    self.send(ClientMsg::GetHouse);
+                    self.send(ClientMsg::GetProfile { target: None });
+                    if self.state.replica.role() == Some(floorlight_protocol::Role::Admin) {
+                        self.send(ClientMsg::GetHubSettings);
+                    }
+                }
+            }
+            Some(DeviceDoKind::Identify) => {
+                self.ui.identify_name = host
+                    .device_settings()
+                    .device_name
+                    .unwrap_or_else(|| host.process_info().hostname);
+                self.ui.identify_until = Some(now_ms + IDENTIFY_MS);
+                self.request_redraw();
+            }
+            None => {}
+        }
+    }
+
+    /// The device form was saved: its synced fields go to the hub as this device's own
+    /// layer; while the hub is away they wait for the next profile. An HA panel session
+    /// without an id keeps them for the page only.
+    ///
+    /// `edits` are the fields the device form changed (P10.5.2); they go on top of the
+    /// latest own layer, so a field the form did not touch keeps its newer value. Without
+    /// them (a save from elsewhere) every managed field is written from `s`.
+    fn send_profile_edit(
+        &mut self,
+        s: &crate::app::settings::DeviceSettings,
+        edits: Option<crate::app::profile::FieldEdits>,
+    ) {
+        use crate::app::profile;
+        match self.state.replica.profile() {
+            // the hub has not answered the last edit: this one goes out on top of the
+            // answer, else its base revision would be stale (review M1)
+            Some((Some(_), _)) if self.profile_in_flight => self.queue_profile_edit(s, edits),
+            Some((Some(_), view)) => {
+                let own = match &edits {
+                    Some(e) => profile::apply_edits(view, e),
+                    None => profile::own_layer(view, s),
+                };
+                let msg = ClientMsg::SetProfile {
+                    target: None,
+                    house: view.house.clone(),
+                    own,
+                    base_rev: view.rev,
+                };
+                self.send(msg);
+                self.profile_in_flight = true;
+            }
+            Some((None, _)) => {}
+            None => self.queue_profile_edit(s, edits),
+        }
+    }
+
+    /// Keeps an edit for the next profile from the hub (offline, or while an edit is in
+    /// flight); the later edit of a field wins.
+    fn queue_profile_edit(
+        &mut self,
+        s: &crate::app::settings::DeviceSettings,
+        edits: Option<crate::app::profile::FieldEdits>,
+    ) {
+        let merged = match (self.pending_profile.take(), edits) {
+            (Some((_, Some(mut old))), Some(new)) => {
+                old.extend(new);
+                Some(old)
+            }
+            (_, e) => e,
+        };
+        self.pending_profile = Some((s.clone(), merged));
+    }
+
+    /// [`Shell::apply_device_settings`] for tests.
+    #[doc(hidden)]
+    pub fn apply_device_settings_for_test(&mut self, s: &crate::app::settings::DeviceSettings) {
+        self.apply_device_settings(s);
+    }
+
+    /// Applies device settings to the running UI (a save, a profile from the hub).
+    fn apply_device_settings(&mut self, s: &crate::app::settings::DeviceSettings) {
+        let lang = s.effective_language(&self.ui.process).to_owned();
+        if lang != self.ui.i18n.lang() {
+            self.ui.i18n = crate::I18n::new(&lang);
+        }
+        self.prefs = Some(s.prefs);
+        self.ui.osk_mode = s.osk;
+        self.ui.media_bar.settings = s.media.clone();
+        self.ui.quick_bar.choice = s.quick.clone();
+        self.ui.device_name_setting = s.device_name.clone();
+        self.state.set_theme_choice(s.theme.clone());
+        // a profile that arrives before the user touched anything still sets the start
+        // view (the first connect, without a cached profile)
+        let home_changed =
+            self.default_view != s.default_view || self.location_room != s.location_room;
+        self.default_view = s.default_view.clone();
+        self.set_ui_scale(s.ui_scale);
+        self.ui.alerts.show = s.alert_show;
+        self.set_hidden_ids(&s.hidden_floors, &s.hidden_rooms);
+        if self.location_room != s.location_room {
+            self.location_room = s.location_room.clone();
+            self.refresh_room_first();
+        }
+        if home_changed && !self.user_input {
+            self.start_view_done = false;
+            self.start_view();
+        }
+        if self.idle.as_ref().is_some_and(|m| m.settings() != s.kiosk) {
+            // new timings start fresh with the next input or timer
+            self.idle = None;
+        }
+        if !self.ui.settings.device_dirty() {
+            self.ui.settings.saved(s.clone());
+        }
+        self.request_redraw();
+    }
+
     /// Opens the settings window and carries out what it asked for (P6.1.1).
     fn settings_actions(&mut self, host: &mut dyn Host) {
         use crate::panels::settings::SettingsAction;
@@ -1641,18 +2114,19 @@ impl Shell {
                 if let Err(e) = s.validate() {
                     self.ui.settings.failed(e);
                 } else {
+                    let before = host.device_settings();
                     match host.set_device_settings(&s) {
                         Ok(()) => {
-                            let lang = s.effective_language(&self.ui.process).to_owned();
-                            if lang != self.ui.i18n.lang() {
-                                self.ui.i18n = crate::I18n::new(&lang);
-                            }
-                            self.prefs = Some(s.prefs);
-                            self.ui.osk_mode = s.osk;
-                            self.ui.media_bar.settings = s.media.clone();
-                            self.ui.quick_bar.choice = s.quick.clone();
-                            self.ui.device_name_setting = s.device_name.clone();
-                            self.ui.settings.saved(s);
+                            // without a profile (hub away) the changed fields, so the
+                            // reconnect does not override an admin's edits (Q-UI-1)
+                            let edits = self.ui.settings.take_profile_edit().or_else(|| {
+                                before
+                                    .profile_synced
+                                    .then(|| crate::app::profile::changed_fields(&before, &s))
+                            });
+                            self.send_profile_edit(&s, edits);
+                            self.apply_device_settings(&s);
+                            self.ui.settings.saved(*s);
                         }
                         Err(e) => {
                             tracing::warn!(error = %e, "cannot store the device settings");
@@ -1664,11 +2138,49 @@ impl Shell {
                 }
                 self.request_redraw();
             }
+            Some(SettingsAction::SaveDefaults(p)) => {
+                self.send(ClientMsg::SetDefaults(p));
+                self.request_redraw();
+            }
+            Some(SettingsAction::SaveProfileOf {
+                target,
+                house,
+                own,
+                base_rev,
+                locks,
+            }) => {
+                if let Some(own) = own {
+                    self.send(ClientMsg::SetProfile {
+                        target: Some(target),
+                        house,
+                        own,
+                        base_rev,
+                    });
+                }
+                if let Some(locks) = locks {
+                    self.send(ClientMsg::SetLocks { target, locks });
+                }
+                self.request_redraw();
+            }
+            Some(SettingsAction::DeviceAction { target, action }) => {
+                let listed = !matches!(
+                    action,
+                    floorlight_protocol::DeviceActionKind::Identify
+                        | floorlight_protocol::DeviceActionKind::Reload
+                );
+                self.send(ClientMsg::DeviceAction { target, action });
+                // names, removals and copies show in the list
+                if listed {
+                    self.send(ClientMsg::ListProfiles);
+                }
+                self.request_redraw();
+            }
             Some(SettingsAction::Hub(a)) => self.ui.hub_settings_action = Some(a),
             Some(SettingsAction::Devices(a)) => self.ui.devices_action = Some(a),
             Some(SettingsAction::ImportTheme) => {
                 host.pick_file(crate::app::host::FilePurpose::Theme)
             }
+            Some(SettingsAction::TestAnnounce) => self.send(ClientMsg::TestAnnounce),
             Some(SettingsAction::Restart) => host.restart(),
             Some(SettingsAction::ExportBundle { with_secrets }) => {
                 self.send(ClientMsg::ExportBundle { with_secrets });
@@ -1788,14 +2300,16 @@ impl Shell {
 
     /// Rebuilds the overlays from the house, the dashboards and the replica.
     fn rebuild_overlays(&mut self) {
+        // hidden floors and rooms show no markers, badges or presence (P10.6.3)
+        let shown = self.ui.shown_house.as_ref().unwrap_or(&self.scene.house);
         self.overlays = OverlaySet::from_house_with_dashboards(
-            &self.scene.house,
+            shown,
             &self.state.registry,
             self.state.replica.dashboards(),
             Some(&self.state.replica),
         );
         self.state.bind_overlays(&self.overlays);
-        self.presence = crate::presence::Presence::from_house(&self.scene.house);
+        self.presence = crate::presence::Presence::from_house(shown);
         self.state.bind_presence(&self.presence);
     }
 
@@ -1957,6 +2471,17 @@ impl Shell {
         let command = self.modifiers.ctrl || self.modifiers.logo;
         let used = if key == Key::F3 && !repeat {
             self.ui.hud.visible = !self.ui.hud.visible;
+            true
+        } else if matches!(key, Key::Char(c) if c.eq_ignore_ascii_case("s"))
+            && command
+            && matches!(self.ui.page, Page::Settings(_))
+        {
+            // ⌘S / Ctrl+S saves the open settings form (P10.5.1)
+            let tab = self.ui.settings.tab;
+            if let crate::panels::settings::SaveOutcome::Saved(a) = self.ui.settings.save_tab(tab) {
+                self.ui.settings_action = Some(*a);
+                self.settings_actions(host);
+            }
             true
         } else if matches!(key, Key::Char(c) if c.eq_ignore_ascii_case("k")) && command {
             // ⌘K / Ctrl+K: the command palette (P8.5.3)
@@ -2284,9 +2809,115 @@ impl Shell {
     }
 
     /// The window is closing: edits are never lost.
-    pub fn close_requested(&mut self) {
+    /// The window wants to close. `false`: a settings form has unsaved edits, so the
+    /// save-or-discard question opens and the window stays; [`Self::take_quit`] tells when
+    /// the answer allows closing (P10.5.1). Unsaved editor changes are saved.
+    pub fn close_requested(&mut self) -> bool {
+        if matches!(self.ui.page, Page::Settings(_)) && self.ui.settings.is_dirty() {
+            self.ui.leave_prompt = Some(LeaveTarget::Quit);
+            self.request_redraw();
+            return false;
+        }
         if self.editor.as_ref().is_some_and(|e| e.dirty) {
             self.save_house();
+        }
+        true
+    }
+
+    /// The save-or-discard question allowed closing the window (P10.5.1).
+    pub fn take_quit(&mut self) -> bool {
+        std::mem::take(&mut self.ui.quit_request)
+    }
+
+    /// Carries out the answer to the save-or-discard question (P10.5.1). Runs after the
+    /// settings actions, so a save is handed on before the page changes.
+    fn leave_answer(&mut self, now_ms: u64, host: &mut dyn Host) {
+        use crate::panels::settings::SaveOutcome;
+        let Some(answer) = self.ui.leave_action.take() else {
+            return;
+        };
+        let Some(target) = self.ui.leave_prompt.take() else {
+            return;
+        };
+        match answer {
+            LeaveAction::Cancel => {}
+            LeaveAction::Discard => {
+                self.ui.settings.discard();
+                self.leave_to(target, now_ms, host);
+            }
+            LeaveAction::Save => {
+                // every dirty form, not only the one the question names (Q-UI-3); a list
+                // taken first, as a hub form stays dirty until the hub answers
+                let mut dirty = Vec::new();
+                for t in
+                    std::iter::once(self.ui.settings.tab).chain(crate::panels::settings::Tab::ALL)
+                {
+                    if self.ui.settings.tab_dirty(t) && !dirty.contains(&t) {
+                        dirty.push(t);
+                    }
+                }
+                let mut saved = true;
+                for tab in dirty {
+                    match self.ui.settings.save_tab(tab) {
+                        SaveOutcome::Saved(a) => {
+                            self.ui.settings_action = Some(*a);
+                            self.settings_actions(host);
+                            if self.ui.settings.error().is_some() {
+                                saved = false;
+                                break;
+                            }
+                        }
+                        // the form shows why it cannot be saved: stay on it
+                        SaveOutcome::Invalid => {
+                            if matches!(self.ui.page, Page::Settings(_)) {
+                                self.navigate_unguarded(Page::Settings(tab), now_ms, host);
+                            } else {
+                                self.ui.settings.tab = tab;
+                            }
+                            saved = false;
+                            break;
+                        }
+                        SaveOutcome::Nothing => {}
+                    }
+                }
+                match target {
+                    // every save is sent; a hub form stays dirty until the hub answers,
+                    // so do not ask again
+                    LeaveTarget::Quit if saved => {
+                        if self.editor.as_ref().is_some_and(|e| e.dirty) {
+                            self.save_house();
+                        }
+                        self.ui.quit_request = true;
+                    }
+                    _ if saved => self.leave_to(target, now_ms, host),
+                    _ => {}
+                }
+            }
+        }
+        self.request_redraw();
+    }
+
+    fn leave_to(&mut self, target: LeaveTarget, now_ms: u64, host: &mut dyn Host) {
+        match target {
+            // the settings window over the editor only switches its tab
+            LeaveTarget::Page(Page::Settings(tab))
+                if !matches!(self.ui.page, Page::Settings(_)) =>
+            {
+                self.ui.settings.tab = tab;
+            }
+            LeaveTarget::Page(p) => self.navigate_unguarded(p, now_ms, host),
+            // only with nothing left unsaved; otherwise the question opens again
+            LeaveTarget::Quit => self.ui.quit_request = self.close_requested(),
+        }
+    }
+
+    /// Tells the host when unsaved settings edits appear or go (the web client's
+    /// `beforeunload`; P10.5.1).
+    fn report_unsaved(&mut self, host: &mut dyn Host) {
+        let dirty = matches!(self.ui.page, Page::Settings(_)) && self.ui.settings.is_dirty();
+        if dirty != self.ui.unsaved_reported {
+            self.ui.unsaved_reported = dirty;
+            host.set_unsaved(dirty);
         }
     }
 
@@ -2316,22 +2947,39 @@ impl Shell {
         if self.ui.page == target {
             return;
         }
-        // Settings → Settings (the header's HA chip, a banner link) only switches the tab,
-        // so unsaved edits stay (review M2).
+        // Every move away from a dirty settings form asks first: another settings tab
+        // (the side navigation, the header's HA chip, a banner link) or another page
+        // (P8.6.3, P10.5.1).
+        let away = match (self.ui.page, target) {
+            (Page::Settings(_), Page::Settings(_)) => {
+                self.ui.settings.tab_dirty(self.ui.settings.tab)
+            }
+            (Page::Settings(_), _) => self.ui.settings.is_dirty(),
+            _ => false,
+        };
+        if away {
+            self.ui.leave_prompt = Some(LeaveTarget::Page(target));
+            self.request_redraw();
+            return;
+        }
+        self.navigate_unguarded(target, now_ms, host);
+    }
+
+    /// [`Self::navigate_to`] once the settings forms were saved or discarded.
+    fn navigate_unguarded(&mut self, target: Page, now_ms: u64, host: &mut dyn Host) {
+        if self.ui.page == target {
+            return;
+        }
+        // Settings → Settings only switches the tab (review M2)
         if let (Page::Settings(_), Page::Settings(tab)) = (self.ui.page, target) {
             self.ui.settings.tab = tab;
             self.ui.settings.phone_detail = !std::mem::take(&mut self.ui.settings.phone_list);
             self.ui.page = target;
             self.ui.dashboard.switch_page(target);
-            self.request_redraw();
-            return;
-        }
-        // Leaving the settings with unsaved changes asks first (P8.6.3).
-        if matches!(self.ui.page, Page::Settings(_))
-            && !matches!(target, Page::Settings(_))
-            && self.ui.settings.is_dirty()
-        {
-            self.ui.leave_settings_prompt = Some(target);
+            if tab == crate::panels::settings::Tab::Backups {
+                self.ui.settings_action =
+                    Some(crate::panels::settings::SettingsAction::RefreshBackups);
+            }
             self.request_redraw();
             return;
         }
@@ -2386,50 +3034,71 @@ impl Shell {
         self.request_redraw();
     }
 
-    /// Switches the active theme immediately from the rail popover (P8.3.1).
-    /// Admins also persist the pick to the hub when hub settings are loaded.
-    fn apply_theme_pick(&mut self, name: &str) {
+    /// The rail popover's pick (P8.3.1, P10.4.2): this device's theme, for every role.
+    /// It switches at once and is saved in the device's profile right away (no save
+    /// bar); a theme the admin locked on this device does not switch.
+    fn apply_theme_pick(&mut self, name: &str, host: &mut dyn Host) {
+        use floorlight_protocol::theme::ThemeMode;
         let found = self
-            .ui
-            .builtin_palettes
+            .state
+            .replica
+            .theme()
+            .map_or(&self.ui.builtin_palettes[..], |t| &t.palettes[..])
             .iter()
             .find(|p| p.name.as_ref() == name)
-            .cloned()
-            .or_else(|| {
-                let spec = self.state.replica.theme()?;
-                if spec.dark.name.as_ref() == name {
-                    Some(spec.dark.clone())
-                } else if spec.light.name.as_ref() == name {
-                    Some(spec.light.clone())
-                } else {
-                    None
-                }
-            });
-        let dark = if let Some(pal) = found {
-            let dark = pal.dark;
-            self.apply_theme(&pal);
-            self.request_redraw();
-            Some(dark)
-        } else {
-            self.state
-                .replica
-                .theme()
-                .and_then(|s| s.available.iter().find(|e| e.name.as_ref() == name))
-                .map(|e| e.dark)
+            .cloned();
+        let Some(pal) = found else {
+            return;
         };
-        if let Some(dark) = dark
-            && self.state.replica.role() == Some(floorlight_protocol::Role::Admin)
-            && let Some(cur) = self.state.hub_settings()
-        {
-            let mut next = cur.clone();
-            next.theme = Some(if dark { "dark" } else { "light" }.into());
-            if dark {
-                next.theme_dark = Some(name.into());
-            } else {
-                next.theme_light = Some(name.into());
-            }
-            self.send(ClientMsg::SetHubSettings(next));
+        if self.theme_locked(pal.dark) {
+            return;
         }
+        let mut s = host.device_settings();
+        s.theme.mode = Some(if pal.dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        });
+        let slot = if pal.dark {
+            &mut s.theme.dark
+        } else {
+            &mut s.theme.light
+        };
+        *slot = Some(name.to_owned());
+        if let Err(e) = host.set_device_settings(&s) {
+            tracing::warn!(error = %e, "cannot keep the theme pick locally");
+        }
+        self.apply_device_settings(&s);
+        // at once, also without the hub's themes (the built-ins), and only once
+        self.apply_theme(&pal);
+        self.state.mark_theme_shown(&pal);
+        // only the theme fields: the whole layer would drop own values that equal the
+        // admin default (Q-UI-2)
+        let slot_key = if pal.dark {
+            floorlight_protocol::FieldKey::ThemeDark
+        } else {
+            floorlight_protocol::FieldKey::ThemeLight
+        };
+        let edits = [floorlight_protocol::FieldKey::ThemeMode, slot_key]
+            .into_iter()
+            .map(|k| (k, crate::app::profile::value_of(&s, k).map(Into::into)))
+            .collect();
+        self.send_profile_edit(&s, Some(edits));
+        self.request_redraw();
+    }
+
+    /// The admin locked this device's theme mode or its theme of base `dark` (ADR 0054).
+    fn theme_locked(&self, dark: bool) -> bool {
+        use floorlight_protocol::FieldKey;
+        let key = if dark {
+            FieldKey::ThemeDark
+        } else {
+            FieldKey::ThemeLight
+        };
+        self.state
+            .replica
+            .profile()
+            .is_some_and(|(_, v)| v.is_locked(FieldKey::ThemeMode) || v.is_locked(key))
     }
 
     /// Switches between top-level pages (P4.4.3, P8.3.1).
@@ -2732,6 +3401,8 @@ impl Shell {
                 if self.editor.is_some() {
                     self.editor = Some(Editor::new(&self.scene.house, self.viewport()));
                 }
+                self.refresh_room_first();
+                self.start_view();
             }
             Err(e) => tracing::error!(error = %e, rev, "the core host sent an invalid house"),
         }
@@ -2800,8 +3471,11 @@ impl Shell {
     /// Binds the house's objects, walls and floors to the state (no GPU needed: the
     /// renderer uses the same palette and slot layout). Returns the object instances.
     fn bind_scene(&mut self) -> floorlight_render::SceneObjects {
-        let objects = object_instances(&self.scene.house, &self.palette);
-        self.state.set_scene(&self.scene.house, &objects);
+        self.refresh_hidden();
+        self.ui.shown_house = self.ui.hidden.display_house(&self.scene.house);
+        let shown = self.ui.shown_house.as_ref().unwrap_or(&self.scene.house);
+        let objects = object_instances(shown, &self.palette);
+        self.state.set_scene(shown, &objects);
         self.state.set_walls(floorlight_render::views::wall_infos(
             &self.scene.house,
             &floorlight_render::slots::SlotLayout::of(&self.scene.geometry),
@@ -2842,13 +3516,18 @@ impl Shell {
         self.cursor
     }
 
-    /// The window's scale factor (physical / logical pixels).
+    /// Physical pixels per logical pixel: the window's scale factor times the UI size
+    /// (P10.6.2), so pointer positions land in egui's points.
     pub fn scale(&self) -> f64 {
-        self.scale
+        self.scale * f64::from(self.ui_zoom)
     }
 
     /// A pointer event (mouse, touch, wheel) in logical pixels.
     pub fn pointer(&mut self, ev: PointerEvent, now_ms: u64, host: &mut dyn Host) {
+        if matches!(ev, PointerEvent::Down { .. } | PointerEvent::Wheel { .. }) {
+            // from now on a late profile no longer moves the camera (P10.6.1)
+            self.user_input = true;
+        }
         let activity = match ev {
             PointerEvent::Down { button, .. } => Activity::Press {
                 touch: button == crate::PointerButton::Touch,
@@ -3436,6 +4115,66 @@ fn timed_notice(ctx: &egui::Context, id: &str, y: f32, text: &str, now: u64, unt
 /// Returns the command buffers and when egui wants the next repaint, if soon.
 #[allow(clippy::too_many_arguments)]
 /// The 2D layer of one frame (no GPU): overlays, chrome, panels and windows.
+/// The device's name full screen while an admin identifies it (P10.5.4): a pulsing
+/// accent frame, steady with reduced motion. Gone after [`IDENTIFY_MS`].
+fn identify_overlay(ctx: &egui::Context, ui: &mut UiState, now_ms: u64) {
+    let Some(until) = ui.identify_until else {
+        return;
+    };
+    if now_ms >= until {
+        ui.identify_until = None;
+        return;
+    }
+    let t = crate::ds::tokens(ctx);
+    let screen = ctx.content_rect();
+    let reduced = t.motion == crate::ds::MotionMode::Reduced;
+    let left = until - now_ms;
+    let pulse = if reduced {
+        1.0
+    } else {
+        let phase = (IDENTIFY_MS - left) as f32 / 1000.0 * std::f32::consts::TAU;
+        0.55 + 0.45 * phase.cos()
+    };
+    egui::Area::new(egui::Id::unique("identify-overlay"))
+        .order(egui::Order::Tooltip)
+        .fixed_pos(screen.min)
+        .interactable(false)
+        .show(ctx, |a| {
+            let p = a.painter();
+            p.rect_filled(screen, 0.0, t.bg.gamma_multiply(0.88));
+            p.rect_stroke(
+                screen.shrink(6.0),
+                12.0,
+                egui::Stroke::new(8.0, t.accent.gamma_multiply(pulse)),
+                egui::StrokeKind::Inside,
+            );
+            let mut child = a.new_child(egui::UiBuilder::new().max_rect(screen).layout(
+                egui::Layout::centered_and_justified(egui::Direction::TopDown),
+            ));
+            child.vertical_centered(|c| {
+                c.add_space((screen.height() / 2.0 - 60.0).max(0.0));
+                c.label(crate::ds::text::eyebrow(
+                    ui.i18n.t("identify-title").as_ref(),
+                    &t,
+                ));
+                c.add_space(t.space[2]);
+                c.label(
+                    egui::RichText::new(&ui.identify_name)
+                        .font(crate::ds::text::font(
+                            crate::ds::text::Weight::Regular,
+                            56.0,
+                        ))
+                        .color(t.text),
+                );
+            });
+        });
+    if reduced {
+        ctx.request_repaint_after(std::time::Duration::from_millis(left));
+    } else {
+        ctx.request_repaint();
+    }
+}
+
 fn build_ui(
     ctx: &egui::Context,
     raw: egui::RawInput,
@@ -3514,6 +4253,7 @@ fn build_ui(
                 angle: 0.0,
                 mirrored: false,
                 selected: ui.panel.as_ref().map(|p| &p.object),
+                status_tint: ui.alerts.show != crate::alerts_ui::AlertShow::None,
                 memory: overlay_memory,
                 commands: overlay_cmds,
                 open_panel: &mut *overlay_open,
@@ -3780,7 +4520,7 @@ fn build_ui(
         }
         if ui.palette.open {
             ui.search
-                .ensure(house_rev, house, &app.replica, &ui.i18n, admin);
+                .ensure(house_rev, house, &ui.hidden, &app.replica, &ui.i18n, admin);
             if let Some(i) =
                 crate::ds::nav::palette::show(root.ctx(), &mut ui.palette, &ui.search, &ui.i18n)
             {
@@ -3827,16 +4567,28 @@ fn build_ui(
             let t_dark = ui.i18n.t("nav-theme-dark");
             let t_light = ui.i18n.t("nav-theme-light");
             let t_all = ui.i18n.t("nav-theme-all");
-            let avail = app.replica.theme().map_or(&[][..], |t| &t.available[..]);
+            let t_locked = ui.i18n.t("theme-locked");
+            let locked = |k| {
+                app.replica.profile().is_some_and(|(_, v)| {
+                    v.is_locked(floorlight_protocol::FieldKey::ThemeMode) || v.is_locked(k)
+                })
+            };
+            // every theme the hub knows, with its colours (themes v3); the built-ins offline
+            let pals = app
+                .replica
+                .theme()
+                .map_or(&ui.builtin_palettes[..], |t| &t.palettes[..]);
             let pout = crate::ds::nav::ThemePopover {
                 anchor: theme_anchor,
-                available: avail,
-                palettes: &ui.builtin_palettes,
+                palettes: pals,
                 active_name: ui.active_theme_name.as_deref(),
                 title: t_title.as_ref(),
                 dark_label: t_dark.as_ref(),
                 light_label: t_light.as_ref(),
                 all_themes_label: admin.then_some(t_all.as_ref()),
+                locked_dark: locked(floorlight_protocol::FieldKey::ThemeDark),
+                locked_light: locked(floorlight_protocol::FieldKey::ThemeLight),
+                locked_hint: t_locked.as_ref(),
             }
             .show(
                 root.ctx(),
@@ -4118,12 +4870,22 @@ fn build_ui(
             && let Some(a) = ui.objects.show(
                 root,
                 &ui.i18n,
-                house,
+                // the editor works on everything; the viewer hides (P10.6.3)
+                if editor.is_none() {
+                    ui.shown_house.as_ref().unwrap_or(house)
+                } else {
+                    house
+                },
                 &app.replica,
                 crate::lists::DeviceSource {
                     entities: app.entities().map(|(_, l)| l),
                     refused: app.entities_refused(),
                     assign_to,
+                    hidden: if editor.is_none() {
+                        Some(&ui.hidden)
+                    } else {
+                        None
+                    },
                 },
             )
         {
@@ -4255,18 +5017,29 @@ fn build_ui(
             if ui.settings.open {
                 let hub_status = build_settings_view();
                 let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
+                let rooms = crate::panels::settings::room_choices(house);
+                let floors = crate::panels::settings::floor_choices(house);
                 let players = crate::media_bar::players(&app.replica);
                 let quick = crate::quick_bar::candidates(&app.replica);
+                let tts = crate::panels::hub_settings::tts_engines(&app.replica);
                 let view = crate::panels::settings::SettingsView {
                     players: &players,
                     quick: &quick,
+                    tts: &tts,
+                    profiles: app.profiles(),
+                    me: app.replica.profile().and_then(|(k, _)| k.copied()),
+                    other: app.other_profile(),
                     info: &ui.process,
                     kiosk: ui.kiosk,
                     admin,
+                    control: app
+                        .replica
+                        .role()
+                        .is_some_and(|r| r >= floorlight_protocol::Role::Controller),
                     hub: ui.hub,
                     hub_settings: app.hub_settings(),
                     hub_status,
-                    themes: app.replica.theme().map_or(&[][..], |t| &t.available[..]),
+                    themes: app.replica.theme().map_or(&[][..], |t| &t.palettes[..]),
                     devices: app.devices(),
                     pair_code: app.pair_code(),
                     theme_result: app.theme_imported(),
@@ -4279,13 +5052,20 @@ fn build_ui(
                     house_error: app.house_error(),
                     secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),
                     views: &views,
+                    rooms: &rooms,
+                    floors: &floors,
                     unix_ms,
                     ha_connection: app.replica.connection(),
                     ha_info: app.replica.ha_info().map(|h| (&*h.version, h.entity_count)),
                     palettes: &ui.builtin_palettes,
+                    profile: app.replica.profile().map(|(_, v)| v),
                 };
                 if let Some(a) = ui.settings.show(root.ctx(), &ui.i18n, view) {
                     ui.settings_action = Some(a);
+                }
+                // the window over the editor switches its tab itself once answered
+                if let Some(tab) = ui.settings.leave_request.take() {
+                    ui.leave_prompt = Some(LeaveTarget::Page(Page::Settings(tab)));
                 }
             }
         } else {
@@ -4306,12 +5086,13 @@ fn build_ui(
                     if let Some(a) = ui.objects.show_page(
                         root,
                         &ui.i18n,
-                        house,
+                        ui.shown_house.as_ref().unwrap_or(house),
                         &app.replica,
                         crate::lists::DeviceSource {
                             entities: app.entities().map(|(_, l)| l),
                             refused: app.entities_refused(),
                             assign_to: None,
+                            hidden: Some(&ui.hidden),
                         },
                     ) {
                         ui.list_action = Some(a);
@@ -4321,18 +5102,29 @@ fn build_ui(
                     ui.egui_free_rect = None;
                     let hub_status = build_settings_view();
                     let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
+                    let rooms = crate::panels::settings::room_choices(house);
+                    let floors = crate::panels::settings::floor_choices(house);
                     let players = crate::media_bar::players(&app.replica);
                     let quick = crate::quick_bar::candidates(&app.replica);
+                    let tts = crate::panels::hub_settings::tts_engines(&app.replica);
                     let view = crate::panels::settings::SettingsView {
                         players: &players,
                         quick: &quick,
+                        tts: &tts,
+                        profiles: app.profiles(),
+                        me: app.replica.profile().and_then(|(k, _)| k.copied()),
+                        other: app.other_profile(),
                         info: &ui.process,
                         kiosk: ui.kiosk,
                         admin,
+                        control: app
+                            .replica
+                            .role()
+                            .is_some_and(|r| r >= floorlight_protocol::Role::Controller),
                         hub: ui.hub,
                         hub_settings: app.hub_settings(),
                         hub_status,
-                        themes: app.replica.theme().map_or(&[][..], |t| &t.available[..]),
+                        themes: app.replica.theme().map_or(&[][..], |t| &t.palettes[..]),
                         devices: app.devices(),
                         pair_code: app.pair_code(),
                         theme_result: app.theme_imported(),
@@ -4345,13 +5137,20 @@ fn build_ui(
                         house_error: app.house_error(),
                         secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),
                         views: &views,
+                        rooms: &rooms,
+                        floors: &floors,
                         unix_ms,
                         ha_connection: app.replica.connection(),
                         ha_info: app.replica.ha_info().map(|h| (&*h.version, h.entity_count)),
                         palettes: &ui.builtin_palettes,
+                        profile: app.replica.profile().map(|(_, v)| v),
                     };
+                    ui.settings.prompt_open = ui.leave_prompt.is_some();
                     if let Some(a) = ui.settings.show_page(root, &ui.i18n, view) {
                         ui.settings_action = Some(a);
+                    }
+                    if let Some(tab) = ui.settings.leave_request.take() {
+                        ui.leave_prompt = Some(LeaveTarget::Page(Page::Settings(tab)));
                     }
                     ui.page = Page::Settings(ui.settings.tab);
                 }
@@ -4388,6 +5187,7 @@ fn build_ui(
                             free,
                             stage,
                             house,
+                            hidden: &ui.hidden,
                             replica: &app.replica,
                             i18n: &ui.i18n,
                             active_floor: app.active_floor(),
@@ -4500,45 +5300,52 @@ fn build_ui(
                 }
             }
         }
-        // Unsaved settings prompt when navigating away from the settings (P8.6.3)
-        if let Some(target) = ui.leave_settings_prompt {
-            let mut close = false;
+        // An admin asked this device to identify itself (P10.5.4)
+        identify_overlay(root.ctx(), ui, now_ms);
+        // The save-or-discard question when leaving a dirty settings form (P8.6.3, P10.5.1)
+        if ui.leave_prompt.is_some() {
+            let tab = ui.settings.dirty_tab().unwrap_or(ui.settings.tab);
+            let page = ui.i18n.t(tab.key()).into_owned();
+            let mut args = crate::FluentArgs::new();
+            args.set("page", page);
             let title = ui.i18n.t("settings-leave-title");
-            let body = ui.i18n.t("settings-leave-body");
-            let leave = ui.i18n.t("settings-leave");
-            let stay = ui.i18n.t("settings-stay");
-            let screen = root.ctx().content_rect();
-            let w = 420.0_f32.min(screen.width() - 32.0);
-            crate::ds::surfaces::GlassPanel::new("settings-leave-prompt")
-                .rect(egui::Rect::from_center_size(
-                    screen.center(),
-                    egui::vec2(w, 170.0),
-                ))
-                .show(root.ctx(), |p| {
-                    p.label(crate::ds::text::title(title.as_ref(), &tk));
-                    p.label(crate::ds::text::small(body.as_ref(), &tk).color(tk.dim));
-                    p.add_space(tk.space[3]);
-                    p.horizontal(|p| {
-                        if crate::ds::widgets::Button::new(leave.as_ref())
-                            .kind(crate::ds::widgets::ButtonKind::Danger)
-                            .show(p)
+            let body = ui.i18n.t_args("settings-leave-body", Some(&args));
+            let cancel = ui.i18n.t("settings-cancel");
+            let discard = ui.i18n.t("settings-discard");
+            let save = ui.i18n.t("settings-save");
+            let mut answer = None;
+            crate::ds::surfaces::Dialog::new("settings-leave-prompt", &title)
+                .width(380.0)
+                .show(root.ctx(), |w| {
+                    w.label(crate::ds::text::body(body.as_ref(), &tk).color(tk.dim));
+                    w.add_space(tk.space[3]);
+                    w.with_layout(egui::Layout::right_to_left(egui::Align::Center), |w| {
+                        if crate::ds::widgets::Button::new(save.as_ref())
+                            .icon(crate::ds::icon::Icon::Save)
+                            .kind(crate::ds::widgets::ButtonKind::Primary)
+                            .show(w)
                             .clicked()
                         {
-                            ui.settings.discard();
-                            ui.page_request = Some(target);
-                            close = true;
+                            answer = Some(LeaveAction::Save);
                         }
-                        if crate::ds::widgets::Button::new(stay.as_ref())
-                            .kind(crate::ds::widgets::ButtonKind::Ghost)
-                            .show(p)
+                        if crate::ds::widgets::Button::new(discard.as_ref())
+                            .kind(crate::ds::widgets::ButtonKind::Secondary)
+                            .show(w)
                             .clicked()
                         {
-                            close = true;
+                            answer = Some(LeaveAction::Discard);
+                        }
+                        if crate::ds::widgets::Button::new(cancel.as_ref())
+                            .kind(crate::ds::widgets::ButtonKind::Ghost)
+                            .show(w)
+                            .clicked()
+                        {
+                            answer = Some(LeaveAction::Cancel);
                         }
                     });
                 });
-            if close {
-                ui.leave_settings_prompt = None;
+            if answer.is_some() {
+                ui.leave_action = answer;
             }
         }
         // Unsaved editor changes prompt when navigating away from Page::Editor (P8.3.1, D9)
@@ -4981,6 +5788,16 @@ mod tests {
     use super::*;
     use crate::PointerButton;
     use crate::app::state::{first_lamp_centre, house_bounds, project};
+
+    /// Quality Q-RENDER-1: a lost GPU device is recovered (page reload or restart), but
+    /// not while the first frame is under 10 s old, so a device lost at every start
+    /// cannot loop.
+    #[test]
+    fn lost_gpu_recovers_only_after_a_stable_start() {
+        assert!(!gpu_recovery_due(None, 60_000));
+        assert!(!gpu_recovery_due(Some(1_000), 10_999));
+        assert!(gpu_recovery_due(Some(1_000), 11_000));
+    }
 
     /// Design §5.2 "In the room": opening a panel asks for the 24 h history of the room's
     /// sensors (their sparklines) next to the object's own sensor; a lamp in a room

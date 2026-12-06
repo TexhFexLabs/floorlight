@@ -876,3 +876,42 @@ fn blur_chain_respects_texture_cap_and_scale() {
         Some([(300, 225), (150, 112), (75, 56)])
     );
 }
+
+/// Themes v3 (P10.4.3; Ultra only since the P10.5.1 preview): a theme's edge glow is one
+/// more draw at Ultra, makes the lines brighter, and is skipped below Ultra and for themes
+/// without glow.
+#[test]
+fn edge_glow_draws_only_at_ultra_with_a_glowing_theme() {
+    let gpu = common::gpu();
+    let h = house("minimal");
+    let geo = build_geometry(&h).unwrap();
+    let plain = Palette::blueprint_dark_placeholder();
+    let neon = Palette {
+        edge_glow: 0.8,
+        ..plain
+    };
+    let size = (200, 120);
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, plain);
+    r.set_house(&gpu, &geo, &object_instances(&h, &plain));
+    r.set_quality(&gpu, QualitySettings::of(Quality::Ultra));
+    let base = draw_calls(&gpu, &mut r, size);
+    assert!(!r.edge_glow_drawn(), "edge_glow_zero_skips_pass");
+    let lum = |px: &[u8]| {
+        px.chunks(4)
+            .map(|c| u64::from(c[0]) + u64::from(c[1]) + u64::from(c[2]))
+            .sum::<u64>()
+    };
+    let dark = lum(&readback_rgba(&gpu, r.scene_texture(), size));
+
+    r.set_palette(&gpu, neon);
+    assert_eq!(draw_calls(&gpu, &mut r, size), base + 1);
+    assert!(r.edge_glow_drawn());
+    let lit = lum(&readback_rgba(&gpu, r.scene_texture(), size));
+    assert!(lit > dark, "the glow brightens the lines: {lit} vs {dark}");
+
+    for q in [Quality::High, Quality::Medium, Quality::Low] {
+        r.set_quality(&gpu, QualitySettings::of(q));
+        draw_calls(&gpu, &mut r, size);
+        assert!(!r.edge_glow_drawn(), "{q:?}: no glow below Ultra");
+    }
+}

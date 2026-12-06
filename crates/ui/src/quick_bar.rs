@@ -54,17 +54,49 @@ impl QuickChoice {
     }
 }
 
-/// The entries to show: the device's own list, the hub's, or none; never an entry of a
-/// domain the pill cannot show and never more than ten.
-pub fn resolve<'a>(choice: &'a QuickChoice, hub: &'a [EntityRef]) -> Vec<&'a EntityRef> {
+/// The entries to show: the location room's switchable entities first (P10.6.1), then
+/// the device's own list or the hub's; none when the pill is hidden. Never an entry of a
+/// domain the pill cannot show, never one twice and never more than ten.
+pub fn resolve<'a>(
+    choice: &'a QuickChoice,
+    hub: &'a [EntityRef],
+    room_first: &'a [EntityRef],
+    hidden: &crate::hidden::Hidden,
+) -> Vec<&'a EntityRef> {
     let list: &[EntityRef] = match choice {
         QuickChoice::Hub => hub,
-        QuickChoice::Hidden => &[],
+        QuickChoice::Hidden => return Vec::new(),
         QuickChoice::List(l) => l,
     };
-    list.iter()
-        .filter(|e| QUICK_DOMAINS.contains(&e.domain()))
-        .take(QUICK_MAX)
+    let mut out: Vec<&EntityRef> = Vec::with_capacity(QUICK_MAX);
+    for e in room_first.iter().chain(list) {
+        if out.len() == QUICK_MAX {
+            break;
+        }
+        if QUICK_DOMAINS.contains(&e.domain()) && !out.contains(&e) && !hidden.entity(e) {
+            out.push(e);
+        }
+    }
+    out
+}
+
+/// The entities of the objects inside room `room_id` (any floor), in the floor's object
+/// order: the location room's chips (P10.6.1). Empty for a room the house does not have.
+pub fn room_entities(house: &floorlight_house::House, room_id: &str) -> Vec<EntityRef> {
+    let Some(f) = house
+        .floors
+        .iter()
+        .find(|f| f.rooms.iter().any(|r| r.id.as_str() == room_id))
+    else {
+        return Vec::new();
+    };
+    f.objects
+        .iter()
+        .filter(|o| {
+            floorlight_house::rooms::room_at(f, glam::Vec2::new(o.pos.0, o.pos.1))
+                .is_some_and(|r| r.id.as_str() == room_id)
+        })
+        .filter_map(|o| o.entity.as_ref().map(floorlight_house::Entity::to_ref))
         .collect()
 }
 
@@ -136,6 +168,11 @@ pub fn chip_name(replica: &Replica, id: &EntityRef) -> String {
 #[derive(Clone, Debug, Default)]
 pub struct QuickBar {
     pub choice: QuickChoice,
+    /// The location room's entities, shown first (P10.6.1); set when the house or the
+    /// location room changes, never per frame.
+    pub room_first: Vec<EntityRef>,
+    /// Floors and rooms this device hides: their entities get no chip (P10.6.3).
+    pub area: crate::hidden::Hidden,
     /// A run chip flashes until this time (ms).
     pub flash: Option<(EntityRef, u64)>,
     /// The mode chip whose popover is open.
@@ -180,7 +217,7 @@ pub fn fit_width(widths: &[f32], max: f32) -> f32 {
 
 /// The width the pill wants this frame (`None`: no pill), so the media pill can make room.
 pub fn wanted_width(ctx: &egui::Context, bar: &QuickBar, replica: &Replica) -> Option<f32> {
-    let entries: Vec<EntityRef> = resolve(&bar.choice, replica.quick())
+    let entries: Vec<EntityRef> = resolve(&bar.choice, replica.quick(), &bar.room_first, &bar.area)
         .into_iter()
         .cloned()
         .collect();
@@ -219,10 +256,11 @@ fn icon_of(id: &EntityRef) -> crate::ds::icon::Icon {
 #[allow(clippy::too_many_lines)]
 pub fn show(ctx: &egui::Context, bar: &mut QuickBar, c: QuickCtx<'_>) -> Vec<Command> {
     let mut out = Vec::new();
-    let entries: Vec<EntityRef> = resolve(&bar.choice, c.replica.quick())
-        .into_iter()
-        .cloned()
-        .collect();
+    let entries: Vec<EntityRef> =
+        resolve(&bar.choice, c.replica.quick(), &bar.room_first, &bar.area)
+            .into_iter()
+            .cloned()
+            .collect();
     // 1.1.1: a phone has room for one bar at the bottom; the media pill wins
     let phone = crate::ds::layout::Breakpoint::of(ctx.content_rect().size())
         == crate::ds::layout::Breakpoint::Phone;
@@ -532,10 +570,16 @@ mod tests {
     #[test]
     fn quick_device_override_hidden_and_list() {
         let hub = vec![r("light.a"), r("scene.b")];
-        assert_eq!(resolve(&QuickChoice::Hub, &hub), [&hub[0], &hub[1]]);
-        assert!(resolve(&QuickChoice::Hidden, &hub).is_empty());
+        assert_eq!(
+            resolve(&QuickChoice::Hub, &hub, &[], &Default::default()),
+            [&hub[0], &hub[1]]
+        );
+        assert!(resolve(&QuickChoice::Hidden, &hub, &[], &Default::default()).is_empty());
         let own = QuickChoice::List(vec![r("switch.c")]);
-        assert_eq!(resolve(&own, &hub), [&r("switch.c")]);
+        assert_eq!(
+            resolve(&own, &hub, &[], &Default::default()),
+            [&r("switch.c")]
+        );
         // stored spellings
         for c in [QuickChoice::Hub, QuickChoice::Hidden, own] {
             assert_eq!(QuickChoice::parse(&c.to_text()), c);
@@ -547,7 +591,40 @@ mod tests {
         );
         // a hub list from an older build with too many entries is cut
         let many: Vec<EntityRef> = (0..12).map(|i| r(&format!("switch.s{i}"))).collect();
-        assert_eq!(resolve(&QuickChoice::Hub, &many).len(), QUICK_MAX);
+        assert_eq!(
+            resolve(&QuickChoice::Hub, &many, &[], &Default::default()).len(),
+            QUICK_MAX
+        );
+    }
+
+    /// P10.6.1: the location room's switchable entities come first, then the list,
+    /// without duplicates and within the limit.
+    #[test]
+    fn quick_lists_room_entities_first() {
+        let hub = vec![r("light.a"), r("scene.b")];
+        let room = vec![r("sensor.t"), r("light.desk"), r("light.a")];
+        assert_eq!(
+            resolve(&QuickChoice::Hub, &hub, &room, &Default::default()),
+            [&r("light.desk"), &r("light.a"), &r("scene.b")]
+        );
+        assert!(
+            resolve(&QuickChoice::Hidden, &hub, &room, &Default::default()).is_empty(),
+            "a hidden pill stays hidden"
+        );
+        let many: Vec<EntityRef> = (0..12).map(|i| r(&format!("switch.s{i}"))).collect();
+        assert_eq!(
+            resolve(&QuickChoice::Hub, &hub, &many, &Default::default()).len(),
+            QUICK_MAX
+        );
+    }
+
+    #[test]
+    fn room_entities_are_the_objects_inside_the_room() {
+        let house =
+            floorlight_house::from_ron_str(include_str!("../../../examples/houses/minimal.ron"))
+                .unwrap();
+        assert_eq!(room_entities(&house, "r1"), [r("light.demo")]);
+        assert!(room_entities(&house, "gone").is_empty());
     }
 
     #[test]

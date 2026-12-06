@@ -2,6 +2,7 @@
 
 pub mod addon;
 pub mod alerts_host;
+pub mod announce_host;
 pub mod args;
 pub mod artwork;
 pub mod backlight;

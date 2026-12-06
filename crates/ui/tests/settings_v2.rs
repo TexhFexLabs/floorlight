@@ -93,28 +93,138 @@ fn leaving_dirty_asks() {
     click(&mut shell, &mut host, scene.center(), 300);
     let out = pass(&mut shell, &mut host, 400);
     assert_eq!(shell.ui.page, Page::Settings(Tab::Device), "it asks first");
-    assert!(has(&out, "Leave without saving?"), "{:?}", texts(&out));
-    click_label(&mut shell, &mut host, "Leave", 500);
+    assert!(has(&out, "Save changes?"), "{:?}", texts(&out));
+    click_label(&mut shell, &mut host, "Discard", 500);
     shell.ui_pass_for_test(600, &mut host);
     assert_eq!(shell.ui.page, Page::Scene3d);
-    assert_eq!(host.stores, 0, "leaving discards");
+    assert_eq!(host.stores, 0, "discarding stores nothing");
 }
 
-/// Review M2: a link from one settings tab to another (the header's HA chip, a banner)
-/// keeps the device form's unsaved edits.
+/// P10.5.1: a link from one settings tab to another (the header's HA chip, a banner)
+/// asks too, and Cancel keeps the unsaved edits (review M2).
 #[test]
-fn settings_link_keeps_device_edits() {
+fn settings_link_asks_and_cancel_keeps_device_edits() {
     let (mut shell, _s, mut host) = open(Role::Admin);
     click_label(&mut shell, &mut host, "Important", 120);
     shell.ui.page_request = Some(Page::Settings(Tab::HomeAssistant));
     pass(&mut shell, &mut host, 300);
-    assert_eq!(shell.ui.page, Page::Settings(Tab::HomeAssistant));
-    assert!(shell.ui.settings.is_dirty(), "the edit survives");
-    shell.ui.page_request = Some(Page::Settings(Tab::Device));
-    pass(&mut shell, &mut host, 400);
+    // the dialog shows from its second frame (egui sizes an area first)
+    let out = pass(&mut shell, &mut host, 340);
+    assert_eq!(shell.ui.page, Page::Settings(Tab::Device), "it asks first");
+    assert!(has(&out, "Save changes?"), "{:?}", texts(&out));
+    click_label(&mut shell, &mut host, "Cancel", 400);
     let out = pass(&mut shell, &mut host, 500);
+    assert_eq!(shell.ui.page, Page::Settings(Tab::Device));
+    assert!(shell.ui.settings.is_dirty(), "the edit survives");
     assert!(has(&out, "Unsaved changes"), "{:?}", texts(&out));
     assert_eq!(host.stores, 0);
+}
+
+/// P10.5.1: picking another tab in the side navigation with a dirty form asks.
+#[test]
+fn switching_settings_tab_with_dirty_form_asks() {
+    let (mut shell, _s, mut host) = open(Role::Admin);
+    click_label(&mut shell, &mut host, "Important", 120);
+    click_label(&mut shell, &mut host, "Backups", 300);
+    let out = pass(&mut shell, &mut host, 400);
+    assert_eq!(shell.ui.page, Page::Settings(Tab::Device), "it asks first");
+    assert_eq!(shell.ui.settings.tab, Tab::Device);
+    assert!(has(&out, "Save changes?"), "{:?}", texts(&out));
+    assert!(
+        !has(&out, "Unsaved changes"),
+        "the bar hides behind the question"
+    );
+}
+
+#[test]
+fn save_in_prompt_saves_then_navigates() {
+    let (mut shell, _s, mut host) = open(Role::Admin);
+    click_label(&mut shell, &mut host, "Important", 120);
+    click_label(&mut shell, &mut host, "Backups", 300);
+    click_label(&mut shell, &mut host, "Save", 500);
+    pass(&mut shell, &mut host, 600);
+    assert_eq!(host.stores, 1);
+    assert_eq!(
+        host.prefs.marker_density,
+        floorlight_ui::overlay::MarkerDensity::Important
+    );
+    assert_eq!(shell.ui.page, Page::Settings(Tab::Backups));
+    assert_eq!(shell.ui.settings.tab, Tab::Backups);
+    assert!(!shell.ui.settings.is_dirty());
+}
+
+#[test]
+fn discard_in_prompt_drops_edits_then_navigates() {
+    let (mut shell, _s, mut host) = open(Role::Admin);
+    click_label(&mut shell, &mut host, "Important", 120);
+    click_label(&mut shell, &mut host, "Backups", 300);
+    click_label(&mut shell, &mut host, "Discard", 500);
+    pass(&mut shell, &mut host, 600);
+    assert_eq!(host.stores, 0);
+    assert_eq!(shell.ui.page, Page::Settings(Tab::Backups));
+    assert!(!shell.ui.settings.is_dirty());
+}
+
+#[test]
+fn cancel_stays() {
+    let (mut shell, _s, mut host) = open(Role::Admin);
+    click_label(&mut shell, &mut host, "Important", 120);
+    let scene = shell.ui.nav_rect(NavTarget::Scene3d).expect("3D");
+    click(&mut shell, &mut host, scene.center(), 300);
+    click_label(&mut shell, &mut host, "Cancel", 500);
+    let out = pass(&mut shell, &mut host, 600);
+    assert_eq!(shell.ui.page, Page::Settings(Tab::Device));
+    assert!(!has(&out, "Save changes?"), "{:?}", texts(&out));
+    assert!(shell.ui.settings.is_dirty());
+    assert_eq!(host.stores, 0);
+}
+
+#[test]
+fn cmd_s_saves() {
+    use floorlight_ui::app::shell::{Key, Modifiers};
+    let (mut shell, _s, mut host) = open(Role::Admin);
+    click_label(&mut shell, &mut host, "Important", 120);
+    shell.set_modifiers(
+        Modifiers {
+            logo: true,
+            ..Default::default()
+        },
+        &mut host,
+    );
+    shell.key(Key::Char("s"), false, false, 300, &mut host);
+    shell.set_modifiers(Modifiers::default(), &mut host);
+    pass(&mut shell, &mut host, 400);
+    assert_eq!(host.stores, 1);
+    assert!(!shell.ui.settings.is_dirty());
+}
+
+/// P10.5.1: closing the window with a dirty form asks first; Discard then quits.
+#[test]
+fn closing_the_window_with_dirty_form_asks() {
+    let (mut shell, _s, mut host) = open(Role::Admin);
+    assert!(shell.close_requested(), "a clean form closes at once");
+    click_label(&mut shell, &mut host, "Important", 120);
+    assert!(!shell.close_requested(), "a dirty form asks first");
+    let out = pass(&mut shell, &mut host, 300);
+    assert!(has(&out, "Save changes?"), "{:?}", texts(&out));
+    assert!(!shell.take_quit());
+    click_label(&mut shell, &mut host, "Discard", 400);
+    pass(&mut shell, &mut host, 500);
+    assert!(shell.take_quit(), "Discard quits");
+    assert_eq!(host.stores, 0);
+}
+
+/// P10.5.1: the host learns about unsaved edits (the web client's `beforeunload`).
+#[test]
+fn host_is_told_about_unsaved_changes() {
+    let (mut shell, _s, mut host) = open(Role::Admin);
+    assert!(!host.unsaved);
+    click_label(&mut shell, &mut host, "Important", 120);
+    pass(&mut shell, &mut host, 300);
+    assert!(host.unsaved);
+    click_label(&mut shell, &mut host, "Discard", 400);
+    pass(&mut shell, &mut host, 500);
+    assert!(!host.unsaved);
 }
 
 fn hub_settings() -> floorlight_protocol::HubSettings {
@@ -132,6 +242,7 @@ fn hub_settings() -> floorlight_protocol::HubSettings {
         houses: Vec::new(),
         alerts: Default::default(),
         addon: false,
+        tts_engine: None,
     }
 }
 
@@ -165,8 +276,8 @@ fn hub_edits_survive_and_ask_before_leaving() {
     let scene = shell.ui.nav_rect(NavTarget::Scene3d).expect("3D");
     click(&mut shell, &mut host, scene.center(), 500);
     let out = pass(&mut shell, &mut host, 600);
-    assert!(has(&out, "Leave without saving?"), "{:?}", texts(&out));
-    click_label(&mut shell, &mut host, "Leave", 700);
+    assert!(has(&out, "Save changes?"), "{:?}", texts(&out));
+    click_label(&mut shell, &mut host, "Discard", 700);
     shell.ui_pass_for_test(800, &mut host);
     assert_eq!(shell.ui.page, Page::Scene3d);
     assert!(!shell.ui.settings.is_dirty(), "leaving discards");
@@ -255,6 +366,7 @@ fn alert_thresholds_admin_only() {
     let (mut shell, _s, mut host) = open(Role::Admin);
     let mut hs = floorlight_protocol::HubSettings {
         addon: false,
+        tts_engine: None,
         quick: Vec::new(),
         ha_url: None,
         theme: None,
@@ -296,6 +408,67 @@ fn alert_thresholds_admin_only() {
     assert!(!all.iter().any(|t| t == "Hub"), "{all:?}");
 }
 
+/// P10.5.1: the hub tab has no inline save button any more; an edit shows the floating
+/// bar, and its Save sends the hub settings.
+#[test]
+fn hub_tab_shows_floating_bar_when_dirty() {
+    let (mut shell, s, mut host) = open(Role::Admin);
+    s.send(ServerMsg::HubSettings(hub_settings())).unwrap();
+    shell.wake(90, &mut host);
+    shell.ui.page_request = Some(Page::Settings(Tab::Hub));
+    let out = pass(&mut shell, &mut host, 100);
+    assert!(!has(&out, "Unsaved changes"), "{:?}", texts(&out));
+    assert!(
+        !has(&out, "Save"),
+        "no inline save button: {:?}",
+        texts(&out)
+    );
+    click_label(&mut shell, &mut host, "Light", 200);
+    let out = pass(&mut shell, &mut host, 300);
+    assert!(has(&out, "Unsaved changes"), "{:?}", texts(&out));
+    // the bar lines up with the form's cards (owner at the P10.5.1 preview)
+    let bar = area_rect(&shell, "settings-dirty-bar").expect("bar area");
+    assert!(
+        (bar.width() - floorlight_ui::panels::settings::FORM_MAX_WIDTH).abs() < 1.0,
+        "{bar:?}"
+    );
+    assert!(bar.max.y <= 900.0 - 16.0 + 0.5, "{bar:?}");
+    drain(&s);
+    click_label(&mut shell, &mut host, "Save", 400);
+    pass(&mut shell, &mut host, 500);
+    let sent = drain(&s);
+    assert!(
+        sent.iter()
+            .any(|m| matches!(m, floorlight_protocol::ClientMsg::SetHubSettings(_))),
+        "{sent:?}"
+    );
+}
+
+/// P10.5.1 (preview): on a phone the bar floats above the tab bar, never over it.
+#[test]
+fn phone_bar_stays_above_the_tab_bar() {
+    let (mut shell, _s, mut host) = shell_with(minimal_house(), (390, 844), vec![], "en");
+    _s.send(ServerMsg::Welcome {
+        role: Role::Admin,
+        house_rev: 1,
+        device: None,
+    })
+    .unwrap();
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    shell.ui.page_request = Some(Page::Settings(Tab::Device));
+    pass(&mut shell, &mut host, 100);
+    // the first field on the narrow page (lower ones sit behind the tab bar)
+    click_label(&mut shell, &mut host, "Deutsch", 200);
+    pass(&mut shell, &mut host, 300);
+    let out = pass(&mut shell, &mut host, 340);
+    assert!(shell.ui.settings.is_dirty(), "{:?}", texts(&out));
+    let bar = area_rect(&shell, "settings-dirty-bar").expect("bar area");
+    let tabs = shell.ui.tab_bar_rect.expect("tab bar");
+    assert!(bar.max.y <= tabs.min.y, "bar {bar:?} over tab bar {tabs:?}");
+    assert!(bar.width() > 300.0, "{bar:?}");
+}
+
 #[test]
 fn motion_setting_applies_live() {
     let (mut shell, _s, mut host) = open(Role::Admin);
@@ -308,4 +481,37 @@ fn motion_setting_applies_live() {
         floorlight_ui::ds::tokens(shell.egui_ctx()).motion,
         floorlight_ui::ds::MotionMode::Expressive
     );
+}
+
+/// Quality Q-UI-3: Save in the closing question saves every dirty form, not only the
+/// first, and quits only when nothing is left unsaved.
+#[test]
+fn save_on_close_saves_every_dirty_tab() {
+    let (mut shell, s, mut host) = open(Role::Admin);
+    s.send(ServerMsg::HubSettings(hub_settings())).unwrap();
+    shell.wake(90, &mut host);
+    pass(&mut shell, &mut host, 100);
+    drain(&s);
+    // a device edit, and (the settings window over the editor switches tabs without
+    // asking) a hub edit
+    click_label(&mut shell, &mut host, "Important", 120);
+    shell.ui.settings.tab = Tab::Hub;
+    shell.ui.page_request = Some(Page::Settings(Tab::Hub));
+    pass(&mut shell, &mut host, 200);
+    click_label(&mut shell, &mut host, "Light", 300);
+    assert!(shell.ui.settings.tab_dirty(Tab::Device));
+    assert!(shell.ui.settings.tab_dirty(Tab::Hub));
+
+    assert!(!shell.close_requested());
+    pass(&mut shell, &mut host, 400);
+    click_label(&mut shell, &mut host, "Save", 500);
+    pass(&mut shell, &mut host, 600);
+    assert_eq!(host.stores, 1, "the device form was saved");
+    let sent = drain(&s);
+    assert!(
+        sent.iter()
+            .any(|m| matches!(m, floorlight_protocol::ClientMsg::SetHubSettings(_))),
+        "the hub form was saved: {sent:?}"
+    );
+    assert!(shell.take_quit(), "everything saved: the window closes");
 }

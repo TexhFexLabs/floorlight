@@ -154,50 +154,70 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
     );
     let server = Rc::new(server);
     #[cfg(feature = "demo-site")]
-    let (house, rev, backend, hub_ui) = {
+    let (house, geometry, rev, backend, hub_ui) = {
         let house = floorlight_house::from_ron_str(crate::demo_core::DEMO_HOUSE_RON)
             .map_err(|e| e.to_string())?;
+        let geometry = floorlight_house::build_geometry(&house).map_err(|e| e.to_string())?;
         let now_ms = js_sys::Date::now() as u64;
         let palettes = floorlight_ui::ds::gallery::builtin_palettes();
         let core = crate::demo_core::DemoCore::new(&house, palettes, now_ms);
-        (house, 1u64, Backend::DemoSite(core), true)
+        (house, geometry, 1u64, Backend::DemoSite(core), true)
     };
     #[cfg(not(feature = "demo-site"))]
-    let (house, rev, backend, hub_ui) = {
+    let (house, geometry, rev, backend, hub_ui) = {
         // `?demo`: a scripted house without a hub (development and screenshots); otherwise
         // the house and every state come from the hub that served this page
         let demo = query_param(&query, "demo").is_some();
-        let (house, rev) = if demo {
+        let (house, geometry, rev) = if demo {
             let house = floorlight_house::from_ron_str(include_str!(
                 "../../../examples/houses/minimal.ron"
             ))
             .map_err(|e| e.to_string())?;
-            (house, 1)
+            let geometry = floorlight_house::build_geometry(&house).map_err(|e| e.to_string())?;
+            (house, geometry, 1)
         } else {
             // the last house from this browser's cache shows at once (a panel that HA mounts
             // again after navigation, P8.13.3); rev 0, so the hub's house replaces it
-            let cached = local_storage()
+            let storage = local_storage();
+            let cached = storage
+                .as_ref()
                 .and_then(|s| s.get_item(crate::bridge::HOUSE_CACHE_KEY).ok().flatten());
-            (
-                crate::bridge::cached_house(cached.as_deref()).unwrap_or_else(empty_house),
-                0,
-            )
+            let (house, geometry) = match crate::bridge::cached_house(cached.as_deref()) {
+                Some(found) => found,
+                None => {
+                    // a cache that no longer builds would block every start (Q-WEB-2)
+                    if cached.is_some()
+                        && let Some(s) = &storage
+                    {
+                        tracing::warn!("dropping a cached house that no longer builds");
+                        let _ = s.remove_item(crate::bridge::HOUSE_CACHE_KEY);
+                    }
+                    let house = empty_house();
+                    let geometry =
+                        floorlight_house::build_geometry(&house).map_err(|e| e.to_string())?;
+                    (house, geometry)
+                }
+            };
+            (house, geometry, 0)
         };
         let backend = if demo {
             Backend::Demo(MockCore::new(&house, rev))
         } else {
             let location = window.location();
+            let pathname = location.pathname().unwrap_or_default();
             let url = ws_url(
                 &location.protocol().unwrap_or_default(),
                 &location.host().unwrap_or_default(),
-                &location.pathname().unwrap_or_default(),
+                &pathname,
             );
             let seed = (js_sys::Math::random() * u64::MAX as f64) as u64;
-            Backend::Hub(WsLink::connect(url, server.clone(), seed))
+            let identity = crate::bridge::is_ingress(&pathname)
+                .then(|| panel_identity(&window))
+                .flatten();
+            Backend::Hub(WsLink::connect(url, server.clone(), seed, identity))
         };
-        (house, rev, backend, !demo)
+        (house, geometry, rev, backend, !demo)
     };
-    let geometry = floorlight_house::build_geometry(&house).map_err(|e| e.to_string())?;
     let mut state = AppState::new(OrbitCamera::framing(bounds_or_default(&house)));
     if let Some(pose) = home_pose(&house, 0) {
         state.camera.set_home_pose(pose);
@@ -262,6 +282,7 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
             local_clipboard: Rc::new(RefCell::new(String::new())),
             last_dom_paste_ms: Rc::new(Cell::new(-1.0)),
             proxy: proxy.clone(),
+            before_unload: None,
             #[cfg(feature = "demo-site")]
             memory_settings: floorlight_ui::app::settings::DeviceSettings::default(),
         },
@@ -302,6 +323,34 @@ pub(crate) fn local_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok().flatten()
 }
 
+/// An HA panel browser's device id (kept in `localStorage`, ADR 0054) and user agent.
+/// `None` without storage or randomness: the session then uses the defaults (P10.3.2).
+#[cfg(not(feature = "demo-site"))]
+fn panel_identity(window: &web_sys::Window) -> Option<([u8; 16], String)> {
+    use crate::bridge::{BROWSER_ID_KEY, BrowserId, browser_id, browser_id_hex};
+    let storage = local_storage();
+    let stored = storage
+        .as_ref()
+        .map(|s| s.get_item(BROWSER_ID_KEY).ok().flatten());
+    let mut fresh = [0u8; 16];
+    let random = window
+        .crypto()
+        .and_then(|c| c.get_random_values_with_u8_array(&mut fresh))
+        .is_ok();
+    let id = match browser_id(stored.as_ref().map(|s| s.as_deref()), fresh) {
+        BrowserId::Known(id) => id,
+        // a fresh id that cannot be kept would make a new device on every load
+        BrowserId::New(id) if random => {
+            let st = storage?;
+            st.set_item(BROWSER_ID_KEY, &browser_id_hex(&id)).ok()?;
+            id
+        }
+        BrowserId::New(_) | BrowserId::Unavailable => return None,
+    };
+    let agent = window.navigator().user_agent().unwrap_or_default();
+    Some((id, agent))
+}
+
 /// Private windows may refuse storage: the settings then last for this page only.
 #[cfg(not(feature = "demo-site"))]
 fn store_settings(s: &floorlight_ui::app::settings::DeviceSettings) {
@@ -329,6 +378,8 @@ struct WebHost {
     /// `navigator.clipboard.readText()` on browsers (Safari on `<canvas>`) that suppress it.
     last_dom_paste_ms: Rc<Cell<f64>>,
     proxy: EventLoopProxy<WebEvent>,
+    /// The `beforeunload` handler while a settings form has unsaved edits (P10.5.1).
+    before_unload: Option<Closure<dyn FnMut(web_sys::Event)>>,
     /// Ephemeral settings for the static browser demo (discarded on browser reload).
     #[cfg(feature = "demo-site")]
     memory_settings: floorlight_ui::app::settings::DeviceSettings,
@@ -340,6 +391,30 @@ type HouseSlot = Rc<std::cell::RefCell<Option<(String, Option<Vec<u8>>)>>>;
 const HOUSE_FILE_MAX: usize = 16 << 20;
 
 impl Host for WebHost {
+    fn reload_page(&mut self) -> bool {
+        // an admin's Reload (P10.5.4): the page loads house, settings and theme anew
+        web_sys::window().is_some_and(|w| w.location().reload().is_ok())
+    }
+
+    fn set_unsaved(&mut self, dirty: bool) {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        if dirty {
+            // the browser asks before it leaves or reloads the page (P10.5.1)
+            let cb = Closure::<dyn FnMut(web_sys::Event)>::new(|e: web_sys::Event| {
+                e.prevent_default();
+                // older engines ask only when `returnValue` is set
+                let _ = js_sys::Reflect::set(&e, &"returnValue".into(), &"".into());
+            });
+            window.set_onbeforeunload(Some(cb.as_ref().unchecked_ref()));
+            self.before_unload = Some(cb);
+        } else {
+            window.set_onbeforeunload(None);
+            self.before_unload = None;
+        }
+    }
+
     fn request_redraw(&mut self) {
         if let Some(w) = &self.window {
             w.request_redraw();

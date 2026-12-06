@@ -40,6 +40,30 @@ fn clip_near(p: vec4<f32>, q: vec4<f32>) -> vec4<f32> {
 // width, expanded in the vertex shader.
 @vertex
 fn vs_main(v: VsIn) -> VsOut {
+    return expand(v, select(globals.viewport.z * 0.5, core_half() + 1.0, aa_on()));
+}
+
+// The edge glow (themes v3, ADR 0056): the same segments as wide soft quads, added on top.
+// Half width in pixels, per edge-width pixel (so it follows the display scale).
+const GLOW_HALF: f32 = 7.0;
+
+@vertex
+fn vs_glow(v: VsIn) -> VsOut {
+    return expand(v, globals.viewport.z * GLOW_HALF);
+}
+
+@fragment
+fn fs_glow(in: VsOut) -> @location(0) vec4<f32> {
+    // colors.edge.w: the theme's glow strength (0 skips the draw on the CPU side)
+    let d = abs(in.across) / (globals.viewport.z * GLOW_HALF);
+    let a = colors.edge.w * in.dim * 0.55 * exp(-d * d * 4.0);
+    let c = finish(colors.edge.rgb);
+    // additive: premultiplied colour, destination alpha kept
+    return vec4<f32>(c.rgb * a, 0.0);
+}
+
+// The quad of segment `v`, `half` pixels to each side of the line.
+fn expand(v: VsIn, half: f32) -> VsOut {
     var out: VsOut;
     let st = slot_state(v.slot);
     out.dim = st.z;
@@ -59,7 +83,6 @@ fn vs_main(v: VsIn) -> VsOut {
     if (dot(dir, dir) < 1e-12) {
         dir = vec2<f32>(1.0, 0.0);
     }
-    let half = select(globals.viewport.z * 0.5, core_half() + 1.0, aa_on());
     let n = normalize(vec2<f32>(-dir.y, dir.x)) * half;
     // corners: 0 a-, 1 b-, 2 b+, 3 a-, 4 b+, 5 a+
     let at_b = v.corner == 1u || v.corner == 2u || v.corner == 4u;

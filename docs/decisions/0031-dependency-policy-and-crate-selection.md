@@ -323,3 +323,15 @@ Implementation note (P8.12.2, 2026-12-01): AppKit's view getters and frame sette
 
 ## Addendum 22 (2026-12-02, rc.8 feedback) [C]
 No new crate. `floorlight-app` enables tokio's `signal` feature (tokio is already in the tree): the headless hub ends with exit code 0 on SIGTERM/SIGINT. In the add-on container the hub is PID 1, which ignores SIGTERM without a handler, so the Supervisor killed it after 10 s on every stop and update (exit 137).
+
+## Addendum 23 (2026-12-05, P10.3.2) [C]
+No new crate. One more `web-sys` feature in `floorlight-web` (wasm32 only), at the pinned `=0.3.107`: `Crypto`, for `getRandomValues`. An HA panel browser creates its 128-bit device id (ADR 0054) once from the browser's secure random source and keeps it in `localStorage`. The feature only generates bindings.
+
+Rejected: `getrandom` with its `js` backend (a new crate for one call), and `Math.random()` (not meant for ids that must not collide or be guessed).
+
+## Addendum 24 (2026-12-05, P10.7.1) [C]
+`resvg` `=0.45.1`, `default-features = false` (no text, no system fonts, no raster images), in **`xtask` only**: `cargo xtask brand` renders the app icon masters (`assets/brand/*.svg`) into every PNG the packages ship and into `floorlight.icns`. It brings `usvg` and `tiny-skia` (which also encodes the PNGs); no product crate gains a dependency, so binary size and the wasm build are untouched. 0.45.1 is not the newest release (0.50.0) on purpose: it is well aged and uses the `tiny-skia` 0.11 already in the lockfile.
+
+Rejected:
+- the `icns` crate the step plan named: the `.icns` container is a 8-byte header plus typed PNG entries, about 30 lines in `xtask/src/brand.rs`, verified with macOS `iconutil`. One crate less, and it still runs in Linux CI.
+- `iconutil`/`sips` (macOS only, so CI could not check the files) and hand-exported PNGs (not reproducible).

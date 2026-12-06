@@ -103,7 +103,19 @@ fn steady_orbit_render_path_zero_alloc() {
         &gpu,
         OFFSCREEN_FORMAT,
         SIZE,
-        Palette::blueprint_dark_placeholder(),
+        // Neon's edge glow (P10.4.3) is part of every frame (forced on below)
+        Palette {
+            edge_glow: 0.8,
+            ..Palette::blueprint_dark_placeholder()
+        },
+    );
+    // the glow is drawn at Ultra only (ADR 0056 addendum 2): force it on at High
+    renderer.set_quality(
+        &gpu,
+        floorlight_render::QualitySettings {
+            edge_glow: true,
+            ..floorlight_render::QualitySettings::of(floorlight_render::Quality::High)
+        },
     );
     let objects = object_instances(&house, renderer.palette());
     renderer.set_house(&gpu, &geo, &objects);
@@ -370,6 +382,7 @@ fn steady_orbit_render_path_zero_alloc() {
         ui_only_skip_allocs, 0,
         "a UI-only frame's blur check must not allocate"
     );
+    assert!(renderer.edge_glow_drawn(), "the frames drew the edge glow");
     assert!(swings > 0, "the door swing ran");
     assert!(spins > 200, "the fan spun: {spins}");
     assert!(markers > 0, "radar markers were computed");

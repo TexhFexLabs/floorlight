@@ -177,11 +177,15 @@ stations, server dashboards. Anything else shows as a generic block with its sta
 
 ## Themes
 
-- Six built-in themes: **Obsidian** (default dark), **Papier** (default light), **Graphit Lime**,
-  **Terminal**, **Ember**, **Blueprint Nacht**.
-- Admins pick **Theme mode** (**Auto (sun)**, **Dark**, **Light**), the **Dark theme** and the
-  **Light theme** in **Settings → Hub**. Auto switches at sunrise and sunset. The **Theme** item
-  in the rail switches quickly.
+- Nine built-in themes: **Obsidian** (default dark), **Papier** (default light), **Graphit Lime**,
+  **Terminal**, **Ember**, **Blueprint Nacht**, **Neon**, **Fjord** (dark) and **Sand** (light).
+- Each device picks its own look in the **Theme** item of the rail or in **Settings → This device
+  → Themes** (mode **Auto (sun)**, **Dark**, **Light**, and the dark and light theme); the pick is
+  saved for that device on the hub. Admins can set and lock it per device under **Devices**. Auto
+  switches at sunrise and sunset. "Theme locked by an admin on this device" means an admin fixed it.
+- Admins set the default for every device that has not picked its own in **Settings → Hub**
+  (**Theme mode**, **Dark theme**, **Light theme**).
+- Neon's edges glow at quality **Ultra** only (theme key `edge_glow`).
 - Own themes: TOML files in `themes/` next to `hub.toml`, or **Import theme …** in the settings.
   Format in `docs/guide/hub-and-web.md`.
 
@@ -196,12 +200,34 @@ stations, server dashboards. Anything else shows as a generic block with its sta
 
 ## Settings: device vs hub
 
-| **This device** (per device, "Local") | **Hub** (hub-wide, admin) |
-|---|---|
-| **Language**, **Quality**, **Markers**, **Room names from**, **Motion**, **Default view**, **On-screen keyboard**, **Secrets** (keychain), **Start** (**Start as**, **Hub address**, **Device name**), **Kiosk** (**Back home after**, **Dim after**, **Dimmed brightness**, **Screen off at night**), **Bottom bars** | **Active house**, **Theme mode** and themes, **Port**, **Web client**, **Notifications**, **Quick access**, theme import |
+Guide: `docs/guide/device-settings.md`. Since 1.2.0 the hub keeps every device's settings (apps,
+the hub display, paired browsers, every HA panel browser). A value comes from this device, else
+the admin **Defaults**, else built-in; the form shows "Default (…)" and a **Use default** link.
+Every role edits its own device's unlocked fields; admins edit every device, the defaults and the
+**Lock** per field ("Locked by an admin").
 
-Other tabs: **Home Assistant**, **Devices**, **Backups**, **Backup file**. Unsaved device edits show
-"Unsaved changes" with **Discard** / **Save**.
+| **This device** | **Hub** (hub-wide, admin) |
+|---|---|
+| **Language**, **Quality**, **UI size**, **Markers**, **Room names from**, **Motion**, **Notifications** (**All** / **Warnings** / **None**), **Default view**, **Location room**, **Hidden floors**, **Hidden rooms**, **On-screen keyboard**, **Secrets** (keychain), **Start** (**Start as**, **Hub address**, **Device name**), **Kiosk** (**Back home after**, **Dim after**, **Dimmed brightness**, **Screen off at night**), **Bottom bars**, **Announcements** (**Announce alerts**, **Speaker**, **Announce from**, **Quiet hours**, **Play test**), **Reset to defaults** | **Active house**, **Theme mode** and themes (the defaults), **Port**, **Web client**, **Notifications** thresholds, **Quick access**, **Announcements → Voice** (TTS engine), theme import |
+
+- **Location room**: the camera starts there, the kiosk returns there, its devices lead quick access.
+- **Hidden floors / rooms**: a display filter for this screen only, not a permission.
+- **Announcements**: HA speaks new alerts on a speaker (`media_player.play_media` + TTS), once per
+  speaker, in the device's language, outside quiet hours (default: kiosk night); works while the
+  screen is off. Open windows, low batteries and unavailable devices are notices: they are only
+  spoken with **Announce from** = **All**. The same alert on the same device is not spoken again
+  within 30 minutes after it ended (e.g. after an HA restart) unless it got more severe. Nothing
+  spoken? Check **Voice** in Settings → Hub, the speaker, **Announce from** and quiet hours, then
+  **Play test**.
+- **Defaults** tab (admins): the device form without name, quality and per-house fields.
+- **Devices** tab (admins): **Add a device** (role tile → **Create code**, code + QR), then
+  **All devices** with online state and last seen (greyed after 90 days, **Remove**). A device's
+  page: its form with locks, **Identify**, **Reload**, **Copy from …**, **Name**, **Reset**,
+  **Remove device**.
+
+Other tabs: **Home Assistant**, **Backups**, **Backup file**. Every form has one save bar at the
+bottom (**Discard** / **Save**, Cmd/Ctrl+S); leaving with unsaved changes asks "Save changes?"
+(**Save** / **Discard** / **Cancel**).
 
 ## Backups and moving
 

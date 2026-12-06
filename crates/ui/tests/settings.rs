@@ -66,11 +66,11 @@ fn admin_gets_hub_settings_on_open() {
 #[test]
 fn non_admin_sees_only_this_device() {
     assert_eq!(
-        floorlight_ui::panels::settings::SettingsPanel::tabs(false, true),
+        floorlight_ui::panels::settings::SettingsPanel::tabs(false, true, false),
         [Tab::Device]
     );
     assert_eq!(
-        floorlight_ui::panels::settings::SettingsPanel::tabs(true, true),
+        floorlight_ui::panels::settings::SettingsPanel::tabs(true, true, false),
         [
             Tab::Device,
             Tab::HomeAssistant,
@@ -145,7 +145,7 @@ fn language_switch_applies_next_frame() {
     let mut s = host.device.clone();
     s.prefs = host.prefs;
     s.language = Some("de".into());
-    shell.ui.settings_action = Some(SettingsAction::SaveDevice(s));
+    shell.ui.settings_action = Some(SettingsAction::SaveDevice(Box::new(s)));
     shell.ui_pass_for_test(200, &mut host);
     assert_eq!(host.stores, 1);
     let out = shell.ui_pass_for_test(216, &mut host);
@@ -161,7 +161,7 @@ fn invalid_dim_shows_error_and_does_not_store() {
     let (mut shell, _s, mut host) = open_settings((1920, 1080), Role::Admin, "en");
     let mut s = host.device.clone();
     s.kiosk.dim_s = 60;
-    shell.ui.settings_action = Some(SettingsAction::SaveDevice(s));
+    shell.ui.settings_action = Some(SettingsAction::SaveDevice(Box::new(s)));
     shell.ui_pass_for_test(200, &mut host);
     assert_eq!(host.stores, 0);
     assert_eq!(
@@ -207,7 +207,7 @@ fn startup_role_change_offers_restart() {
     host.process.restart_supported = true;
     let mut s = host.device.clone();
     s.startup_role = Some(ProcessRole::HubApp);
-    shell.ui.settings_action = Some(SettingsAction::SaveDevice(s));
+    shell.ui.settings_action = Some(SettingsAction::SaveDevice(Box::new(s)));
     shell.ui_pass_for_test(200, &mut host);
     assert!(shell.ui.settings.restart_needed);
 }
@@ -330,6 +330,7 @@ fn login_form_walks_through_mfa() {
     server
         .send(ServerMsg::HubSettings(floorlight_protocol::HubSettings {
             addon: false,
+            tts_engine: None,
             quick: Vec::new(),
             ha_url: Some("ws://ha.local:8123/api/websocket".into()),
             theme: None,
@@ -493,6 +494,7 @@ fn mfa_prompt_can_be_cancelled() {
 fn hub_settings_with_houses() -> floorlight_protocol::HubSettings {
     floorlight_protocol::HubSettings {
         addon: false,
+        tts_engine: None,
         quick: Vec::new(),
         ha_url: None,
         theme: None,

@@ -5,7 +5,7 @@ use floorlight_protocol::{ClientMsg, Role};
 /// `true` if a session with `role` may send `msg`.
 ///
 /// - viewer: `Hello`, `GetHouse`, `GetArtwork` and `GetHistory` (it receives state)
-/// - controller: plus `Command`
+/// - controller: plus `Command` and `TestAnnounce`
 /// - admin: everything (house edits, the entity list for the editor, settings, devices)
 pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
     match msg {
@@ -13,8 +13,12 @@ pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
         | ClientMsg::GetHouse
         | ClientMsg::GetArtwork { .. }
         | ClientMsg::GetHistory { .. }
-        | ClientMsg::GetDeviceControls { .. } => true,
-        ClientMsg::Command { .. } => role >= Role::Controller,
+        | ClientMsg::GetDeviceControls { .. }
+        | ClientMsg::Identify { .. }
+        | ClientMsg::GetProfile { target: None }
+        | ClientMsg::SetProfile { target: None, .. } => true,
+        // A test announcement plays on a speaker through HA, like a command (review I1).
+        ClientMsg::Command { .. } | ClientMsg::TestAnnounce => role >= Role::Controller,
         ClientMsg::SaveHouse { .. }
         | ClientMsg::ListEntities { .. }
         | ClientMsg::ListDevices
@@ -32,7 +36,15 @@ pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
         | ClientMsg::HaLogin { .. }
         | ClientMsg::HaLoginMfa { .. }
         | ClientMsg::HaLoginCancel
-        | ClientMsg::SelectHouse { .. } => role == Role::Admin,
+        | ClientMsg::SelectHouse { .. }
+        | ClientMsg::GetProfile { target: Some(_) }
+        | ClientMsg::SetProfile {
+            target: Some(_), ..
+        }
+        | ClientMsg::SetDefaults(_)
+        | ClientMsg::SetLocks { .. }
+        | ClientMsg::ListProfiles
+        | ClientMsg::DeviceAction { .. } => role == Role::Admin,
     }
 }
 
@@ -63,6 +75,14 @@ pub fn request_name(msg: &ClientMsg) -> &'static str {
         ClientMsg::HaLoginMfa { .. } => "ha-login-mfa",
         ClientMsg::HaLoginCancel => "ha-login-cancel",
         ClientMsg::SelectHouse { .. } => "select-house",
+        ClientMsg::Identify { .. } => "identify",
+        ClientMsg::GetProfile { .. } => "get-profile",
+        ClientMsg::SetProfile { .. } => "set-profile",
+        ClientMsg::SetDefaults(_) => "set-defaults",
+        ClientMsg::SetLocks { .. } => "set-locks",
+        ClientMsg::ListProfiles => "list-profiles",
+        ClientMsg::DeviceAction { .. } => "device-action",
+        ClientMsg::TestAnnounce => "test-announce",
     }
 }
 
@@ -218,6 +238,69 @@ mod tests {
         for role in [Role::Viewer, Role::Controller, Role::Admin] {
             assert!(allowed(role, &m), "{role:?}");
         }
+    }
+
+    /// Phase 10 (ADR 0055): every role edits its own device; other devices, the
+    /// defaults, locks and device actions are admin-only.
+    #[test]
+    fn viewer_may_edit_only_own_profile() {
+        use floorlight_protocol::{DeviceActionKind, DeviceKey, Profile};
+        let other = Some(DeviceKey::Local);
+        let own_set = ClientMsg::SetProfile {
+            target: None,
+            house: "home".into(),
+            own: Profile::default(),
+            base_rev: 0,
+        };
+        let every_role = [
+            ClientMsg::Identify {
+                browser: [1; 16],
+                agent: "x".into(),
+            },
+            ClientMsg::GetProfile { target: None },
+            own_set,
+        ];
+        let admin_only = [
+            ClientMsg::GetProfile { target: other },
+            ClientMsg::SetProfile {
+                target: other,
+                house: "home".into(),
+                own: Profile::default(),
+                base_rev: 0,
+            },
+            ClientMsg::SetDefaults(Profile::default()),
+            ClientMsg::SetLocks {
+                target: DeviceKey::Local,
+                locks: Default::default(),
+            },
+            ClientMsg::ListProfiles,
+            ClientMsg::DeviceAction {
+                target: DeviceKey::Local,
+                action: DeviceActionKind::Reload,
+            },
+        ];
+        for role in [Role::Viewer, Role::Controller, Role::Admin] {
+            for m in &every_role {
+                assert!(allowed(role, m), "{role:?} {}", request_name(m));
+            }
+            for m in &admin_only {
+                assert_eq!(
+                    allowed(role, m),
+                    role == Role::Admin,
+                    "{role:?} {}",
+                    request_name(m)
+                );
+            }
+        }
+    }
+
+    /// Phase 10 review I1: a test announcement drives an HA service on a speaker, so it
+    /// needs the controller right, like any command.
+    #[test]
+    fn test_announce_needs_controller() {
+        assert!(!allowed(Role::Viewer, &ClientMsg::TestAnnounce));
+        assert!(allowed(Role::Controller, &ClientMsg::TestAnnounce));
+        assert!(allowed(Role::Admin, &ClientMsg::TestAnnounce));
     }
 
     /// P7.6.3: only an admin switches the served house.

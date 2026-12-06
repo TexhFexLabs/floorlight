@@ -132,7 +132,10 @@ impl Tokens {
             line2: alpha(text, if d { 0.13 } else { 0.15 }),
             glass: alpha(panel, if d { 0.88 } else { 0.90 }),
             // light themes tint more: dark shapes behind light glass read as smears (preview 5)
-            glass_blur: alpha(panel, if d { 0.55 } else { 0.72 }),
+            // a theme may set its own (Sand, ADR 0056)
+            glass_blur: p
+                .extra_colour("glass")
+                .map_or_else(|| alpha(panel, if d { 0.55 } else { 0.72 }), c),
             shade: alpha(Color32::BLACK, if d { 0.55 } else { 0.12 }),
             glow: c(p.glow),
             space: [4.0, 8.0, 12.0, 16.0, 20.0, 24.0, 28.0],
@@ -218,7 +221,7 @@ mod tests {
     #[test]
     fn all_builtin_themes_meet_contrast() {
         let all = builtin_palettes();
-        assert_eq!(all.len(), 6);
+        assert_eq!(all.len(), 9);
         for p in &all {
             let t = Tokens::from_palette(p, Density::Mouse, MotionMode::Subtle);
             let n = &p.name;
@@ -242,7 +245,7 @@ mod tests {
     }
 
     /// The theme audit (P8.8.4, design spec §4.1): every text tone on every surface it
-    /// sits on, status text on its pill, the accent's label, in all six themes.
+    /// sits on, status text on its pill, the accent's label, in every built-in theme.
     #[test]
     fn contrast_all_themes_all_surfaces() {
         let mut misses = Vec::new();
@@ -274,10 +277,28 @@ mod tests {
         assert!(misses.is_empty(), "{misses:#?}");
     }
 
+    /// Themes v3 (Sand preview): a theme's own `glass` colour is the blurred glass tint.
+    #[test]
+    fn theme_glass_colour_wins() {
+        let mut p = builtin_palettes()[1].clone();
+        let own = [0.9, 0.8, 0.7, 0.85];
+        p.extra.push(("glass".into(), own));
+        let t = Tokens::from_palette(&p, Density::Mouse, MotionMode::Subtle);
+        let a = |c: Color32| f32::from(c.a()) / 255.0;
+        assert!((a(t.glass_blur) - 0.85).abs() < 0.01);
+        assert_eq!(
+            crate::ds::color::linear(t.glass_blur).map(|v| (v * 50.0).round()),
+            own.map(|v| (v * 50.0).round())
+        );
+    }
+
     #[test]
     fn light_glass_tints_more_than_dark() {
         let a = |c: Color32| f32::from(c.a()) / 255.0;
-        for p in &builtin_palettes() {
+        for p in builtin_palettes()
+            .iter()
+            .filter(|p| p.extra_colour("glass").is_none())
+        {
             let t = Tokens::from_palette(p, Density::Mouse, MotionMode::Subtle);
             let want = if t.dark { 0.55 } else { 0.72 };
             assert!((a(t.glass_blur) - want).abs() < 0.01, "{}", p.name);

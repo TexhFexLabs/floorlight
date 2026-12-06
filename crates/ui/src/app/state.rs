@@ -107,6 +107,8 @@ pub struct AppState {
     exploded: bool,
     floors: Vec<(f32, f32)>,
     floor_slots: Vec<u32>,
+    /// Per floor index: hidden on this device (P10.6.3); empty when none is.
+    hidden_floors: Vec<bool>,
     /// The roof slot of every floor and the user's roof toggle (P7.6.1).
     roof_slots: Vec<u32>,
     roofs_on: bool,
@@ -141,6 +143,15 @@ pub struct AppState {
     house_error: Option<floorlight_protocol::Notice>,
     /// The hub's paired devices and the last pairing code (admin, P3.1.2).
     devices: Option<Vec<floorlight_protocol::DeviceInfo>>,
+    /// Every device with a profile (admin, `ServerMsg::Profiles`, P10.5.4).
+    profiles: Option<Vec<floorlight_protocol::ProfileEntry>>,
+    /// The profile of another device an admin opened (`Profile { mine: false }`).
+    other_profile: Option<(
+        floorlight_protocol::DeviceKey,
+        floorlight_protocol::ProfileView,
+    )>,
+    /// What the hub asked this device to do (reload, identify), until the shell takes it.
+    device_do: Option<floorlight_protocol::DeviceDoKind>,
     pair_code: Option<crate::panels::devices::ShownCode>,
     /// The hub-wide settings, once the core sent them (admin, P3.1.5).
     hub_settings: Option<floorlight_protocol::HubSettings>,
@@ -156,6 +167,8 @@ pub struct AppState {
     sun_pending: bool,
     /// The theme last handed to the shell (P5.3.1).
     theme_shown: Option<floorlight_protocol::theme::ThemePalette>,
+    /// This device's theme choice (themes v3): picks the palette from the hub's spec.
+    theme_choice: super::theme::ThemeChoice,
     /// Entity → what shows it.
     slots_of: HashMap<EntityRef, Vec<Target>>,
     /// The instances as uploaded (emissive off), by slot.
@@ -390,6 +403,7 @@ impl AppState {
             artwork_inbox: Vec::new(),
             sun_pending: false,
             theme_shown: None,
+            theme_choice: super::theme::ThemeChoice::default(),
             scene_floors: Vec::new(),
             presence_floors: Vec::new(),
             presence_drawn: true,
@@ -409,6 +423,7 @@ impl AppState {
             exploded: false,
             floors: Vec::new(),
             floor_slots: Vec::new(),
+            hidden_floors: Vec::new(),
             roof_slots: Vec::new(),
             roofs_on: true,
             floor_anims: Vec::new(),
@@ -429,6 +444,9 @@ impl AppState {
             restore_error: None,
             house_error: None,
             devices: None,
+            profiles: None,
+            other_profile: None,
+            device_do: None,
             pair_code: None,
             hub_settings: None,
             credentials_result: None,
@@ -442,6 +460,11 @@ impl AppState {
 
     /// Takes the uploaded instances (slot = index, as `Renderer::set_house` assigns them),
     /// builds the pick set (one entry per part) and binds every object's entity.
+    /// How many object instances the scene draws (tests, P10.6.3).
+    pub fn instance_count(&self) -> usize {
+        self.base.len()
+    }
+
     pub fn set_scene(&mut self, house: &floorlight_house::House, scene: &SceneObjects) {
         self.base.clone_from(&scene.instances);
         self.bindings.clear();
@@ -614,6 +637,26 @@ impl AppState {
         self.devices.as_deref()
     }
 
+    /// Every device with a profile, once the hub sent them (admin, P10.5.4).
+    pub fn profiles(&self) -> Option<&[floorlight_protocol::ProfileEntry]> {
+        self.profiles.as_deref()
+    }
+
+    /// The last profile of another device an admin asked for (P10.5.4).
+    pub fn other_profile(
+        &self,
+    ) -> Option<(
+        floorlight_protocol::DeviceKey,
+        &floorlight_protocol::ProfileView,
+    )> {
+        self.other_profile.as_ref().map(|(k, v)| (*k, v))
+    }
+
+    /// What the hub asked this device to do, once (P10.5.4).
+    pub fn take_device_do(&mut self) -> Option<floorlight_protocol::DeviceDoKind> {
+        self.device_do.take()
+    }
+
     /// The hub-wide settings, once the core sent them.
     pub fn hub_settings(&self) -> Option<&floorlight_protocol::HubSettings> {
         self.hub_settings.as_ref()
@@ -774,30 +817,17 @@ impl AppState {
         let Some(f) = house.floors.get(floor) else {
             return false;
         };
-        let Some(r) = f.rooms.get(room) else {
+        let Some(pose) = f
+            .rooms
+            .get(room)
+            .and_then(|r| room_frame(f, r, self.camera.yaw_deg))
+        else {
             return false;
         };
-        let pts: Vec<Vec2> = r
-            .boundary
-            .iter()
-            .filter_map(|n| f.nodes.get(n))
-            .map(|p| Vec2::new(p.0, p.1))
-            .collect();
-        if pts.is_empty() {
-            return false;
-        }
-        let lo = pts.iter().fold(Vec2::splat(f32::MAX), |a, p| a.min(*p));
-        let hi = pts.iter().fold(Vec2::splat(f32::MIN), |a, p| a.max(*p));
-        let size = (hi - lo).max_element().max(1.0);
         if self.focus_return.is_none() {
             self.focus_return = Some(self.camera.pose());
         }
-        self.camera.animate_to(floorlight_render::CameraPose {
-            target: ((lo + hi) / 2.0).extend(f.elevation),
-            yaw_deg: self.camera.yaw_deg,
-            pitch_deg: 60.0,
-            distance: size * 1.6,
-        });
+        self.camera.animate_to(pose);
         true
     }
 
@@ -923,6 +953,20 @@ impl AppState {
     }
 
     /// The floors the views animate (after every scene upload).
+    /// Hides floors on this device (P10.6.3): their meshes, walls and presence are not
+    /// drawn. `mask` is per floor index; empty hides none.
+    pub fn set_hidden_floors(&mut self, mask: &[bool]) {
+        if self.hidden_floors != mask {
+            self.hidden_floors = mask.to_vec();
+            self.refresh_scene_visibility();
+        }
+    }
+
+    /// Floor `i` is hidden on this device.
+    pub fn floor_hidden(&self, i: usize) -> bool {
+        self.hidden_floors.get(i).copied().unwrap_or(false)
+    }
+
     pub fn set_floors(&mut self, house: &floorlight_house::House) {
         let layout = floorlight_render::slots::SlotLayout::of_house(house);
         self.floors = house
@@ -1014,6 +1058,7 @@ impl AppState {
         let mut animating = false;
         // floors
         floor_states_into(&self.floors, view, &mut self.floor_targets);
+        mask_hidden(&self.hidden_floors, &mut self.floor_targets);
         for (anim, &target) in self.floor_anims.iter_mut().zip(&self.floor_targets) {
             let dim_target = if target.visible { target.dim } else { 0.0 };
             if !anim.placed {
@@ -1136,6 +1181,7 @@ impl AppState {
         }
         let mut states = std::mem::take(&mut self.scene_vis_buf);
         floorlight_render::views::floor_states_into(&self.floors, self.floor_view(), &mut states);
+        mask_hidden(&self.hidden_floors, &mut states);
         for (e, f) in &self.scene_floors {
             // floors not known yet (no `set_floors`): visible
             let on = states.get(*f).is_none_or(|v| v.visible);
@@ -1395,6 +1441,25 @@ impl AppState {
                     changed = true;
                     continue;
                 }
+                ServerMsg::Profiles(list) => {
+                    self.profiles = Some(list);
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::Profile {
+                    key: Some(key),
+                    mine: false,
+                    view,
+                } => {
+                    self.other_profile = Some((key, view));
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::DeviceDo(kind) => {
+                    self.device_do = Some(kind);
+                    changed = true;
+                    continue;
+                }
                 ServerMsg::ThemeImported { ok, error } => {
                     self.theme_imported = Some(if ok {
                         Ok(())
@@ -1482,11 +1547,23 @@ impl AppState {
         changed | self.collect_dirty(now_ms)
     }
 
-    /// The palette to switch to, once per change (P5.3.1): new themes, a new mode, or a
-    /// day/night flip under Auto. Cheap to call every frame.
+    /// This device's theme choice (its profile, themes v3); the next
+    /// [`AppState::take_theme`] follows it.
+    pub fn set_theme_choice(&mut self, choice: super::theme::ThemeChoice) {
+        self.theme_choice = choice;
+    }
+
+    /// `p` is on screen already (a pick applied at once): the next
+    /// [`AppState::take_theme`] does not hand it out again.
+    pub fn mark_theme_shown(&mut self, p: &floorlight_protocol::theme::ThemePalette) {
+        self.theme_shown = Some(p.clone());
+    }
+
+    /// The palette to switch to, once per change (P5.3.1): new themes, a new mode or
+    /// theme choice, or a day/night flip under Auto. Cheap to call every frame.
     pub fn take_theme(&mut self) -> Option<floorlight_protocol::theme::ThemePalette> {
         let spec = self.replica.theme()?;
-        let active = super::theme::active_palette(spec, self.replica.sun());
+        let active = super::theme::active_palette(spec, &self.theme_choice, self.replica.sun())?;
         if self.theme_shown.as_ref() == Some(active) {
             return None;
         }
@@ -1918,6 +1995,15 @@ impl AppState {
     }
 }
 
+/// Hides the floors `mask` marks (P10.6.3); allocation-free.
+fn mask_hidden(mask: &[bool], visuals: &mut [floorlight_render::views::FloorVisual]) {
+    for (v, &hidden) in visuals.iter_mut().zip(mask) {
+        if hidden {
+            v.visible = false;
+        }
+    }
+}
+
 /// The camera pose of a floor's home view, if it has one.
 pub fn home_pose(
     house: &floorlight_house::House,
@@ -1926,6 +2012,79 @@ pub fn home_pose(
     let f = house.floors.get(floor)?;
     let v = house.views.iter().find(|v| v.home && v.floor == f.id)?;
     Some(view_pose(v))
+}
+
+/// The pose that frames `room` of floor `f` from `yaw_deg` (a double tap on it, the
+/// palette, the location room); `None` for a room without corners.
+pub fn room_frame(
+    f: &floorlight_house::Floor,
+    room: &floorlight_house::Room,
+    yaw_deg: f32,
+) -> Option<floorlight_render::CameraPose> {
+    let mut pts = room
+        .boundary
+        .iter()
+        .filter_map(|n| f.nodes.get(n))
+        .map(|p| Vec2::new(p.0, p.1))
+        .peekable();
+    pts.peek()?;
+    let (lo, hi) = pts.fold(
+        (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)),
+        |(lo, hi), p| (lo.min(p), hi.max(p)),
+    );
+    let size = (hi - lo).max_element().max(1.0);
+    Some(floorlight_render::CameraPose {
+        target: ((lo + hi) / 2.0).extend(f.elevation),
+        yaw_deg,
+        pitch_deg: 60.0,
+        distance: size * 1.6,
+    })
+}
+
+/// How much farther the location room's home view stands than a double tap on the room.
+pub const HOME_ROOM_WIDEN: f32 = 1.4;
+
+/// Where this device's camera goes at start and when the kiosk returns home (P10.6.1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HomeTarget {
+    /// The device's location room, on its floor.
+    Room {
+        floor: usize,
+        pose: floorlight_render::CameraPose,
+    },
+    /// The device's default view or the floor's home view (widened for the window).
+    View(floorlight_render::CameraPose),
+}
+
+/// This device's home: its location room, else its default view, else the home view of
+/// `floor`. A room or view the house no longer has is skipped (review focus 4).
+pub fn home_target(
+    house: &floorlight_house::House,
+    location_room: Option<&str>,
+    default_view: Option<&str>,
+    floor: usize,
+    yaw_deg: f32,
+) -> Option<HomeTarget> {
+    let room = location_room.and_then(|id| {
+        house.floors.iter().enumerate().find_map(|(fi, f)| {
+            let r = f.rooms.iter().find(|r| r.id.as_str() == id)?;
+            room_frame(f, r, yaw_deg).map(|pose| HomeTarget::Room {
+                floor: fi,
+                // a home view: the room with some of its surroundings, wider than a
+                // double tap (the chrome covers the edges)
+                pose: floorlight_render::CameraPose {
+                    distance: pose.distance * HOME_ROOM_WIDEN,
+                    ..pose
+                },
+            })
+        })
+    });
+    room.or_else(|| {
+        default_view
+            .and_then(|n| house.views.iter().find(|v| v.name == n))
+            .map(|v| HomeTarget::View(view_pose(v)))
+    })
+    .or_else(|| home_pose(house, floor).map(HomeTarget::View))
 }
 
 /// The camera pose of a saved view.
@@ -3224,6 +3383,58 @@ mod tests {
             !app.on_gesture(Gesture::DoubleTap(Vec2::new(2.0, 2.0)), VP, &c, 2000)
                 .redraw
         );
+    }
+
+    fn house_with_home() -> floorlight_house::House {
+        let mut house =
+            floorlight_house::from_ron_str(include_str!("../../../../examples/houses/minimal.ron"))
+                .unwrap();
+        house.views[0].home = true;
+        house
+    }
+
+    /// P10.6.1: the location room is framed like a double tap on it.
+    #[test]
+    fn start_frames_location_room() {
+        let house = house_with_home();
+        let t = home_target(&house, Some("r1"), None, 0, 30.0).unwrap();
+        let HomeTarget::Room { floor, pose } = t else {
+            panic!("{t:?}");
+        };
+        assert_eq!(floor, 0);
+        assert_eq!(pose.target, glam::Vec3::new(2.5, 2.0, 0.0), "room centre");
+        assert_eq!(pose.yaw_deg, 30.0);
+        assert!(
+            (pose.distance - 8.0 * HOME_ROOM_WIDEN).abs() < 1e-4,
+            "5 m room × 1.6, widened"
+        );
+    }
+
+    #[test]
+    fn location_room_beats_default_view() {
+        let mut house = house_with_home();
+        let mut v = house.views[0].clone();
+        v.name = "Sofa".into();
+        v.home = false;
+        v.yaw = 200.0;
+        house.views.push(v);
+        assert!(matches!(
+            home_target(&house, Some("r1"), Some("Sofa"), 0, 0.0),
+            Some(HomeTarget::Room { .. })
+        ));
+        let Some(HomeTarget::View(p)) = home_target(&house, None, Some("Sofa"), 0, 0.0) else {
+            panic!("default view");
+        };
+        assert_eq!(p.yaw_deg, 200.0);
+    }
+
+    /// Review focus 4: a deleted room (or another house's room) and a deleted view fall
+    /// back to the floor's home view.
+    #[test]
+    fn deleted_location_room_falls_back_to_home() {
+        let house = house_with_home();
+        let t = home_target(&house, Some("gone"), Some("gone too"), 0, 0.0);
+        assert_eq!(t, Some(HomeTarget::View(home_pose(&house, 0).unwrap())));
     }
 
     #[test]

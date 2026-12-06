@@ -206,7 +206,10 @@ mod tests {
         let hub = HubConfig::load(&demo.hub_config_file()).unwrap();
         assert_eq!(hub.dashboards.servers.len(), 3);
         assert!(!hub.quick.refs().is_empty(), "the quick chips");
-        assert_eq!(hub.theme.as_deref(), Some("dark"));
+        assert_eq!(
+            hub.device_default(floorlight_protocol::FieldKey::ThemeMode),
+            Some("dark")
+        );
         let written = std::fs::read_to_string(demo.houses_dir.join("home.ron")).unwrap();
         assert_eq!(written, HOUSE_RON);
         assert!(

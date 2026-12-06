@@ -3,11 +3,12 @@
 pub mod dash;
 pub mod entity;
 pub mod msg;
+pub mod profile;
 pub mod theme;
 
 pub use entity::{
-    AttrValue, Attributes, EntityDiff, EntityId, EntityRef, EntityState, HaEvent, SourceId, attr,
-    attr_map,
+    ATTR_MAX_DEPTH, AttrValue, Attributes, EntityDiff, EntityId, EntityRef, EntityState, HaEvent,
+    SourceId, attr, attr_map,
 };
 pub use msg::{
     Alert, AlertRule, AlertSeverity, AlertThresholds, BackupEntry, BackupKind, BundleDiff,
@@ -15,4 +16,8 @@ pub use msg::{
     DeviceInfo, EntityInfo, HaLoginState, HubSettings, ListSource, MAX_UPLOAD_BYTES, Notice,
     OptimisticPatch, PROTOCOL_VERSION, PairRequest, PairResponse, Role, SaveOutcome, Secret,
     SeriesHistory, ServerMsg, SunState, artwork_key, decode, encode,
+};
+pub use profile::{
+    DeviceActionKind, DeviceDoKind, DeviceKey, DeviceKind, FieldKey, Profile, ProfileEntry,
+    ProfileView, Source, Values, strip_builtin,
 };

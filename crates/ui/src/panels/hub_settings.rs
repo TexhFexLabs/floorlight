@@ -3,7 +3,7 @@
 //! P6.1.1 folds this into the settings UI.
 
 use floorlight_protocol::HubSettings;
-use floorlight_protocol::theme::{ThemeEntry, ThemeMode};
+use floorlight_protocol::theme::{ThemeMode, ThemePalette};
 
 use crate::I18n;
 
@@ -19,6 +19,10 @@ pub enum HubSettingsAction {
     /// Serve another house of the houses folder, by file stem (P7.6.3).
     SelectHouse(String),
 }
+
+/// A draft that cannot be saved yet (P10.5.1); the form shows the reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidDraft;
 
 /// The editable copy of the settings.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -38,6 +42,8 @@ struct Draft {
     battery_pct: f32,
     /// The quick access default list (P8.11.2).
     pub(crate) quick: Vec<floorlight_protocol::EntityRef>,
+    /// The announcements' TTS engine (P10.5.3); `None`: the first one HA has.
+    tts_engine: Option<String>,
 }
 
 impl Draft {
@@ -54,6 +60,7 @@ impl Draft {
             unavailable_min: s.alerts.unavailable_min as f32,
             battery_pct: s.alerts.battery_pct as f32,
             quick: s.quick.clone(),
+            tts_engine: s.tts_engine.as_deref().map(Into::into),
         }
     }
 
@@ -67,6 +74,7 @@ impl Draft {
         };
         Some(HubSettings {
             addon: base.addon,
+            tts_engine: self.tts_engine.as_deref().map(Into::into),
             quick: self.quick.clone(),
             // the URL changes only together with the token (`SetCredentials`, review I1)
             ha_url: base.ha_url.clone(),
@@ -100,12 +108,23 @@ pub enum HubPart {
     Hub,
 }
 
+/// The entities the hub form picks from (P8.11.2, P10.5.3), each with its name.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EntityLists<'a> {
+    /// What a quick access chip can show.
+    pub quick: &'a [(floorlight_protocol::EntityRef, String)],
+    /// Home Assistant's TTS engines.
+    pub tts: &'a [(floorlight_protocol::EntityRef, String)],
+}
+
 #[derive(Debug, Default)]
 pub struct HubSettingsPanel {
     pub open: bool,
     draft: Option<Draft>,
     /// The settings the draft was made from (a new answer resets the draft).
     base: Option<HubSettings>,
+    /// The TTS engine's menu is open (P10.5.3).
+    tts_menu: bool,
 }
 
 impl HubSettingsPanel {
@@ -114,33 +133,6 @@ impl HubSettingsPanel {
         self.draft = None;
         self.base = None;
         HubSettingsAction::Refresh
-    }
-
-    pub fn show(
-        &mut self,
-        ctx: &egui::Context,
-        i18n: &I18n,
-        current: Option<&HubSettings>,
-        themes: &[ThemeEntry],
-    ) -> Option<HubSettingsAction> {
-        if !self.open {
-            return None;
-        }
-        self.sync(current);
-        let mut action = None;
-        let mut open = true;
-        egui::Window::new(i18n.t("hub-settings-title"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
-                action = self.body(ui, i18n, themes);
-            });
-        if !open {
-            self.open = false;
-        }
-        action
     }
 
     /// Takes a new answer from the core host. A clean draft follows the new base; a
@@ -159,9 +151,57 @@ impl HubSettingsPanel {
 
     /// The draft differs from the settings it was made from (the leave prompt, review M3).
     pub fn is_dirty(&self) -> bool {
-        match (&self.draft, &self.base) {
-            (Some(d), Some(b)) => *d != Draft::of(b),
-            _ => false,
+        self.part_dirty(HubPart::All)
+    }
+
+    /// One part of the form has unsaved edits (P10.5.1): the access part is a typed new
+    /// token, the hub part every other field.
+    pub fn part_dirty(&self, part: HubPart) -> bool {
+        let (Some(d), Some(b)) = (&self.draft, &self.base) else {
+            return false;
+        };
+        let access = !d.token.trim().is_empty();
+        let hub = Draft {
+            token: String::new(),
+            ..d.clone()
+        } != Draft::of(b);
+        match part {
+            HubPart::All => access || hub,
+            HubPart::Access => access,
+            HubPart::Hub => hub,
+        }
+    }
+
+    /// What saving `part` sends (the save bar, the leave question, Cmd/Ctrl+S; P10.5.1).
+    /// `Ok(None)`: nothing to save.
+    ///
+    /// # Errors
+    /// [`InvalidDraft`] while the draft cannot be sent (a bad port, a token without a URL);
+    /// the form says why.
+    pub fn save_action(
+        &mut self,
+        part: HubPart,
+    ) -> Result<Option<HubSettingsAction>, InvalidDraft> {
+        let (Some(d), Some(base)) = (self.draft.as_mut(), self.base.as_ref()) else {
+            return Ok(None);
+        };
+        let access = part != HubPart::Hub && !d.token.trim().is_empty();
+        if access {
+            if d.ha_url.trim().is_empty() {
+                return Err(InvalidDraft);
+            }
+            return Ok(Some(HubSettingsAction::SetCredentials {
+                url: d.ha_url.trim().into(),
+                token: std::mem::take(&mut d.token),
+            }));
+        }
+        if part == HubPart::Access {
+            return Ok(None);
+        }
+        match d.to_settings(base) {
+            Some(s) if s != *base => Ok(Some(HubSettingsAction::Save(s))),
+            Some(_) => Ok(None),
+            None => Err(InvalidDraft),
         }
     }
 
@@ -170,37 +210,48 @@ impl HubSettingsPanel {
         self.draft = self.base.as_ref().map(Draft::of);
     }
 
-    /// The panel's content, embedded in the settings window (P6.1.1); call
-    /// [`HubSettingsPanel::sync`] first.
-    pub fn body(
-        &mut self,
-        ui: &mut egui::Ui,
-        i18n: &I18n,
-        themes: &[ThemeEntry],
-    ) -> Option<HubSettingsAction> {
-        self.body_part(ui, i18n, themes, &[], &[], HubPart::All)
+    /// Drops the edits of one part only (P10.5.1).
+    pub fn discard_part(&mut self, part: HubPart) {
+        match part {
+            HubPart::Access => {
+                if let Some(d) = &mut self.draft {
+                    d.token.clear();
+                }
+            }
+            HubPart::Hub => {
+                if let (Some(d), Some(b)) = (&mut self.draft, &self.base) {
+                    let token = std::mem::take(&mut d.token);
+                    *d = Draft {
+                        token,
+                        ..Draft::of(b)
+                    };
+                }
+            }
+            HubPart::All => self.discard(),
+        }
     }
 
     /// One part of the form: the HA tab shows the access, the hub tab the rest (P8.6.3).
+    /// Call [`HubSettingsPanel::sync`] first; the settings' save bar saves it (P10.5.1).
     pub fn body_part(
         &mut self,
         ui: &mut egui::Ui,
         i18n: &I18n,
-        themes: &[ThemeEntry],
+        themes: &[ThemePalette],
         palettes: &[floorlight_protocol::theme::ThemePalette],
-        quick: &[(floorlight_protocol::EntityRef, String)],
+        lists: EntityLists<'_>,
         part: HubPart,
-    ) -> Option<HubSettingsAction> {
+    ) {
+        let EntityLists { quick, tts } = lists;
         let hub_part = part != HubPart::Access;
         let access_part = part != HubPart::Hub;
-        let mut action = None;
         let (Some(d), Some(base)) = (self.draft.as_mut(), self.base.as_ref()) else {
             ui.label(i18n.t("devices-loading"));
-            return None;
+            return;
         };
         use crate::ds::layout::row;
         use crate::ds::surfaces::Section;
-        use crate::ds::widgets::{Button, ButtonKind, ButtonSize, Segmented, Switch, TextField};
+        use crate::ds::widgets::{Segmented, Switch, TextField};
         let t = crate::ds::tokens(ui.ctx());
         // --- appearance: theme mode and the dark and light themes
         if hub_part {
@@ -291,24 +342,8 @@ impl HubSettingsPanel {
                 });
                 Section::separator(ui);
                 if base.credentials_allowed {
+                    // the save bar stores the typed token (P10.5.1)
                     row(ui, &i18n.t("hub-settings-new-token"), None, |ui| {
-                        let ready = !d.token.trim().is_empty() && !d.ha_url.trim().is_empty();
-                        let store = i18n.t("hub-settings-store-token");
-                        if ui
-                            .add_enabled_ui(ready, |ui| {
-                                Button::new(&store)
-                                    .kind(ButtonKind::Secondary)
-                                    .size(ButtonSize::S)
-                                    .show(ui)
-                            })
-                            .inner
-                            .clicked()
-                        {
-                            action = Some(HubSettingsAction::SetCredentials {
-                                url: d.ha_url.trim().into(),
-                                token: std::mem::take(&mut d.token),
-                            });
-                        }
                         TextField::new(&mut d.token)
                             .password()
                             .width(220.0)
@@ -324,7 +359,7 @@ impl HubSettingsPanel {
             });
         }
         if !hub_part {
-            return action;
+            return;
         }
         // the alert thresholds (P8.6.3, ADR 0043); the hub tab is admin-only
         ui.add_space(12.0);
@@ -357,31 +392,77 @@ impl HubSettingsPanel {
             );
             crate::quick_bar::list_editor(ui, "hub", &mut d.quick, quick, i18n);
         });
-        ui.add_space(8.0);
-        let settings = d.to_settings(base);
-        ui.horizontal(|ui| {
-            let changed = settings.as_ref() != Some(base);
-            let save = i18n.t("hub-settings-save");
-            if ui
-                .add_enabled_ui(settings.is_some() && changed, |ui| {
-                    crate::ds::widgets::Button::new(&save)
-                        .kind(crate::ds::widgets::ButtonKind::Primary)
-                        .show(ui)
-                })
-                .inner
-                .clicked()
-            {
-                action = settings.clone().map(HubSettingsAction::Save);
-            }
-            if settings.is_none() {
-                ui.label(
-                    crate::ds::text::small(i18n.t("hub-settings-bad-port").as_ref(), &t)
-                        .color(t.alert),
+        // the voice of the announcements (P10.5.3, design §4.5)
+        ui.add_space(12.0);
+        crate::ds::surfaces::Section::new(&i18n.t("hub-settings-section-announce")).show(
+            ui,
+            |ui| {
+                row(
+                    ui,
+                    &i18n.t("hub-settings-tts"),
+                    Some(&i18n.t("hub-settings-tts-hint")),
+                    |ui| {
+                        let mut names = vec![i18n.t("hub-settings-tts-auto").into_owned()];
+                        names.extend(tts.iter().map(|(_, n)| n.clone()));
+                        // a stored engine HA does not list (any more) is still shown
+                        let missing = d
+                            .tts_engine
+                            .as_ref()
+                            .filter(|e| !tts.iter().any(|(r, _)| r.id.as_str() == e.as_str()));
+                        if let Some(e) = missing {
+                            names.push(e.clone());
+                        }
+                        let at = match &d.tts_engine {
+                            None => 0,
+                            Some(e) => tts
+                                .iter()
+                                .position(|(r, _)| r.id.as_str() == e.as_str())
+                                .map_or(names.len() - 1, |i| i + 1),
+                        };
+                        if let Some(i) = super::settings::select_menu(
+                            ui,
+                            "hub-tts-engine",
+                            &names[at],
+                            &names,
+                            &mut self.tts_menu,
+                        ) {
+                            d.tts_engine = match i {
+                                0 => None,
+                                i if i <= tts.len() => Some(tts[i - 1].0.id.as_str().to_owned()),
+                                _ => d.tts_engine.take(),
+                            };
+                        }
+                    },
                 );
-            }
-        });
-        action
+            },
+        );
+        // the floating save bar saves (P10.5.1); a bad port is said here
+        if d.to_settings(base).is_none() {
+            ui.add_space(8.0);
+            ui.label(
+                crate::ds::text::small(i18n.t("hub-settings-bad-port").as_ref(), &t).color(t.alert),
+            );
+        }
     }
+}
+
+/// The TTS engines Home Assistant has (`tts.*` entities), by name (P10.5.3).
+pub fn tts_engines(
+    replica: &floorlight_core::Replica,
+) -> Vec<(floorlight_protocol::EntityRef, String)> {
+    let mut v: Vec<(floorlight_protocol::EntityRef, String)> = replica
+        .entities()
+        .filter(|(e, _)| e.domain() == "tts")
+        .map(|(e, s)| {
+            let name = crate::devices::media::text(s, "friendly_name").unwrap_or(e.id.as_str());
+            (e.clone(), name.to_owned())
+        })
+        .collect();
+    v.sort_by(|a, b| {
+        a.1.cmp(&b.1)
+            .then_with(|| a.0.id.as_str().cmp(b.0.id.as_str()))
+    });
+    v
 }
 
 /// The active house (P7.6.3): a combo of the houses folder; picking another one asks the
@@ -526,7 +607,8 @@ pub fn theme_cards(
     centres
 }
 
-fn mode_key(m: ThemeMode) -> &'static str {
+/// The label key of a theme mode (also used by the device form's theme row).
+pub(crate) fn mode_key(m: ThemeMode) -> &'static str {
     match m {
         ThemeMode::Auto => "hub-settings-theme-auto",
         ThemeMode::Dark => "hub-settings-theme-dark-mode",
@@ -541,6 +623,7 @@ mod tests {
     fn settings() -> HubSettings {
         HubSettings {
             addon: false,
+            tts_engine: None,
             quick: Vec::new(),
             ha_url: Some("ws://ha:8123/api/websocket".into()),
             theme: None,
@@ -630,6 +713,12 @@ mod tests {
         assert_eq!(out.theme.as_deref(), Some("light"));
         assert_eq!(out.theme_dark.as_deref(), Some("Night"));
         assert_eq!(out.theme_light, None);
+        // P10.5.3: the TTS engine reaches the settings
+        t.tts_engine = Some("tts.piper".into());
+        assert_eq!(
+            t.to_settings(&s).unwrap().tts_engine.as_deref(),
+            Some("tts.piper")
+        );
         d.port = "x".into();
         assert_eq!(d.to_settings(&s), None);
         d.port = "0".into();
@@ -673,20 +762,63 @@ mod tests {
     }
 
     #[test]
-    fn window_runs_headless() {
+    fn form_runs_headless() {
         let ctx = egui::Context::default();
         let i18n = I18n::new("de");
         let mut p = HubSettingsPanel::default();
         assert_eq!(p.open(), HubSettingsAction::Refresh);
         let s = settings();
+        p.sync(Some(&s));
+        let paper = ThemePalette {
+            name: "Paper".into(),
+            dark: false,
+            ..Default::default()
+        };
         let mut out = ctx.run_ui(egui::RawInput::default(), |root| {
-            let paper = ThemeEntry {
-                name: "Paper".into(),
-                dark: false,
-            };
-            assert_eq!(p.show(root.ctx(), &i18n, Some(&s), &[paper]), None);
+            egui::CentralPanel::default().show(root, |ui| {
+                p.body_part(
+                    ui,
+                    &i18n,
+                    std::slice::from_ref(&paper),
+                    &[],
+                    EntityLists::default(),
+                    HubPart::All,
+                );
+            });
         });
         // no GPU here: the font atlas upload is dropped on purpose
         out.textures_delta.clear();
+    }
+
+    /// P10.5.1: a typed token is the access part's edit and saves as new credentials; the
+    /// other fields are the hub part's and save as hub settings.
+    #[test]
+    fn parts_are_dirty_and_saved_separately() {
+        let mut p = HubSettingsPanel::default();
+        let mut s = settings();
+        s.ha_url = Some("http://ha.local:8123".into());
+        p.sync(Some(&s));
+        p.draft.as_mut().unwrap().token = "abc".into();
+        assert!(p.part_dirty(HubPart::Access));
+        assert!(!p.part_dirty(HubPart::Hub));
+        assert_eq!(p.save_action(HubPart::Hub), Ok(None));
+        assert_eq!(
+            p.save_action(HubPart::Access),
+            Ok(Some(HubSettingsAction::SetCredentials {
+                url: "http://ha.local:8123".into(),
+                token: "abc".into(),
+            }))
+        );
+        assert!(!p.part_dirty(HubPart::Access), "the token was handed on");
+        p.draft.as_mut().unwrap().port = "0".into();
+        assert!(p.part_dirty(HubPart::Hub));
+        assert_eq!(p.save_action(HubPart::Hub), Err(InvalidDraft));
+        p.draft.as_mut().unwrap().port = "7421".into();
+        let Ok(Some(HubSettingsAction::Save(out))) = p.save_action(HubPart::Hub) else {
+            panic!("a hub save");
+        };
+        assert_eq!(out.port, 7421);
+        p.discard_part(HubPart::Hub);
+        assert!(!p.is_dirty());
     }
 }

@@ -3,6 +3,7 @@
 //! No I/O, no clocks: callers pass time in as monotonic milliseconds.
 
 pub mod alerts;
+pub mod announce;
 pub mod bench;
 pub mod cache;
 pub mod core;

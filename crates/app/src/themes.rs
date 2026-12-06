@@ -1,6 +1,7 @@
-//! Theme files on the core host (P5.3.1, Q2: A; themes v2: ADR 0041): the six built-in
-//! themes plus user themes in `<config>/themes/*.toml`, resolved into the palettes sent to
-//! every client in `ServerMsg::Theme`. A broken user theme never stops the hub.
+//! Theme files on the core host (P5.3.1, Q2: A; themes v2: ADR 0041; themes v3: ADR 0056):
+//! the nine built-in themes plus user themes in `<config>/themes/*.toml`, resolved into the
+//! palettes sent to every client in `ServerMsg::Theme`. A broken user theme never stops
+//! the hub.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -12,14 +13,18 @@ use serde::Deserialize;
 /// User theme files larger than this are skipped.
 pub const THEME_MAX_BYTES: u64 = 64 * 1024;
 
-/// The built-in themes (ADR 0041), defaults first: Obsidian (dark), Papier (light).
-const BUILTINS: [&str; 6] = [
+/// The built-in themes (ADR 0041, ADR 0056), defaults first: Obsidian (dark), Papier
+/// (light).
+const BUILTINS: [&str; 9] = [
     include_str!("../themes/obsidian.toml"),
     include_str!("../themes/papier.toml"),
     include_str!("../themes/graphit-lime.toml"),
     include_str!("../themes/terminal.toml"),
     include_str!("../themes/ember.toml"),
     include_str!("../themes/blueprint-nacht.toml"),
+    include_str!("../themes/neon.toml"),
+    include_str!("../themes/fjord.toml"),
+    include_str!("../themes/sand.toml"),
 ];
 
 /// The default dark and light theme.
@@ -41,12 +46,17 @@ pub fn migrate_theme_name(name: &str) -> &str {
         .map_or(name, |(_, new)| new)
 }
 
+/// Optional colour keys that travel by name in `ThemePalette::extra`.
+const EXTRA_KEYS: [&str; 1] = ["glass"];
+
 #[derive(Deserialize)]
 struct ThemeFile {
     name: Option<String>,
     dark: Option<bool>,
     /// `"sans"` (default) or `"mono"`.
     font: Option<String>,
+    /// Glow on the edge lines, 0–1 (ADR 0056).
+    edge_glow: Option<f32>,
     #[serde(default)]
     colors: BTreeMap<String, String>,
 }
@@ -97,8 +107,25 @@ pub fn parse_theme(
             false
         }
     };
+    p.edge_glow = match file.edge_glow {
+        None => 0.0,
+        Some(g) if g.is_finite() => g.clamp(0.0, 1.0),
+        Some(_) => {
+            warnings.push("edge_glow: not a number between 0 and 1".into());
+            0.0
+        }
+    };
     let mut given: Vec<&str> = Vec::new();
     for (key, value) in &file.colors {
+        // named colours after 1.1 travel in `extra` (ADR 0051): the blurred glass tint,
+        // with its alpha (themes v3, ADR 0056)
+        if EXTRA_KEYS.contains(&key.as_str()) {
+            match parse_hex(value) {
+                Some(c) => p.extra.push((key.as_str().into(), c)),
+                None => warnings.push(format!("{key}: `{value}` is not #rrggbb or #rrggbbaa")),
+            }
+            continue;
+        }
         let slot = match key.as_str() {
             "background" => &mut p.background,
             "wall" => &mut p.wall,
@@ -331,36 +358,33 @@ impl ThemeLibrary {
         (Self { themes }, warnings)
     }
 
-    fn by_name(&self, name: Option<&str>, dark: bool, warnings: &mut Vec<String>) -> ThemePalette {
+    /// The current name of the theme `name` names for base `dark`: a known theme of
+    /// that base keeps its name; an unknown one (with a warning) and `None` give the
+    /// built-in default of the base.
+    fn resolve_name(&self, name: Option<&str>, dark: bool, warnings: &mut Vec<String>) -> Box<str> {
         let fallback = &self.themes[if dark { 0 } else { 1 }];
-        match name.map(migrate_theme_name) {
-            None => fallback.clone(),
-            Some(n) => match self.themes.iter().find(|t| &*t.name == n) {
-                Some(t) => t.clone(),
-                None => {
-                    warnings.push(format!("theme `{n}` not found; using `{}`", fallback.name));
-                    fallback.clone()
-                }
-            },
+        let Some(n) = name.map(migrate_theme_name) else {
+            return fallback.name.clone();
+        };
+        match self.themes.iter().find(|t| t.dark == dark && &*t.name == n) {
+            Some(t) => t.name.clone(),
+            None => {
+                warnings.push(format!("theme `{n}` not found; using `{}`", fallback.name));
+                fallback.name.clone()
+            }
         }
     }
 
-    /// The spec for the clients from the hub settings (unknown names fall back to the
-    /// built-in theme of that base, with a warning).
+    /// The spec for the clients (themes v3, ADR 0056): every palette, and the admin
+    /// defaults from the hub settings (unknown names fall back to the built-in theme of
+    /// that base, with a warning). Each device picks its own theme from the palettes.
     pub fn spec(&self, settings: &HubSettings) -> (ThemeSpec, Vec<String>) {
         let mut warnings = Vec::new();
         let spec = ThemeSpec {
-            mode: ThemeMode::parse(settings.theme.as_deref()),
-            dark: self.by_name(settings.theme_dark.as_deref(), true, &mut warnings),
-            light: self.by_name(settings.theme_light.as_deref(), false, &mut warnings),
-            available: self
-                .themes
-                .iter()
-                .map(|t| floorlight_protocol::theme::ThemeEntry {
-                    name: t.name.clone(),
-                    dark: t.dark,
-                })
-                .collect(),
+            palettes: self.themes.clone(),
+            default_mode: ThemeMode::parse(settings.theme.as_deref()),
+            default_dark: self.resolve_name(settings.theme_dark.as_deref(), true, &mut warnings),
+            default_light: self.resolve_name(settings.theme_light.as_deref(), false, &mut warnings),
         };
         (spec, warnings)
     }
@@ -373,6 +397,7 @@ mod tests {
     fn settings() -> HubSettings {
         HubSettings {
             addon: false,
+            tts_engine: None,
             quick: Vec::new(),
             ha_url: None,
             theme: None,
@@ -404,7 +429,10 @@ mod tests {
                 "Graphit Lime",
                 "Terminal",
                 "Ember",
-                "Blueprint Nacht"
+                "Blueprint Nacht",
+                "Neon",
+                "Fjord",
+                "Sand"
             ]
         );
         let o = &all[0];
@@ -413,7 +441,50 @@ mod tests {
         assert_eq!(o.glow, hex(0xffd59a));
         assert_eq!(o.on_accent, hex(0x0a0a0b));
         assert_eq!(all[1].card, hex(0xf4f4f0));
-        assert!(all[2..].iter().all(|t| t.dark), "only Papier is light");
+        assert!(
+            all.iter()
+                .filter(|t| !t.dark)
+                .map(|t| &*t.name)
+                .eq(["Papier", "Sand"]),
+            "Papier and Sand are the light ones"
+        );
+    }
+
+    /// Themes v3 (ADR 0056): Neon, Fjord and Sand join the six themes of ADR 0041, with
+    /// the candidate values (`outdoor_floor` per ADR 0051).
+    #[test]
+    fn builtin_themes_are_nine() {
+        let all = builtins();
+        assert_eq!(all.len(), 9);
+        let by = |n: &str| all.iter().find(|t| &*t.name == n).unwrap();
+        assert_eq!(by("Neon").accent, hex(0xff3dc8));
+        assert_eq!(by("Neon").edge, hex(0x3de4ff));
+        assert_eq!(by("Fjord").background, hex(0x0e1217));
+        assert_eq!(by("Sand").accent, hex(0xc2562f));
+        assert!(by("Neon").dark && by("Fjord").dark && !by("Sand").dark);
+    }
+
+    /// Themes v3: every palette travels, so each device picks its own; the admin
+    /// defaults name existing themes.
+    #[test]
+    fn theme_spec_carries_every_palette() {
+        let (lib, _) = ThemeLibrary::load(None);
+        let mut s = settings();
+        s.theme_dark = Some("Neon".into());
+        s.theme_light = Some("Sand".into());
+        let (spec, w) = lib.spec(&s);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(spec.palettes.len(), 9);
+        assert_eq!(spec.palettes, builtins());
+        assert_eq!(
+            (&*spec.default_dark, &*spec.default_light),
+            ("Neon", "Sand")
+        );
+        // a light theme named as the dark default is not taken
+        s.theme_dark = Some("Sand".into());
+        let (spec, w) = lib.spec(&s);
+        assert_eq!(&*spec.default_dark, "Obsidian");
+        assert_eq!(w.len(), 1, "{w:?}");
     }
 
     #[test]
@@ -421,8 +492,8 @@ mod tests {
         let (lib, _) = ThemeLibrary::load(None);
         let (spec, w) = lib.spec(&settings());
         assert!(w.is_empty());
-        assert_eq!(&*spec.dark.name, DEFAULT_DARK);
-        assert_eq!(&*spec.light.name, DEFAULT_LIGHT);
+        assert_eq!(&*spec.default_dark, DEFAULT_DARK);
+        assert_eq!(&*spec.default_light, DEFAULT_LIGHT);
     }
 
     #[test]
@@ -514,8 +585,42 @@ mod tests {
         s.theme_light = Some("Blueprint light".into());
         let (spec, w) = lib.spec(&s);
         assert!(w.is_empty(), "{w:?}");
-        assert_eq!(&*spec.dark.name, "Blueprint Nacht");
-        assert_eq!(&*spec.light.name, "Papier");
+        assert_eq!(&*spec.default_dark, "Blueprint Nacht");
+        assert_eq!(&*spec.default_light, "Papier");
+    }
+
+    /// Themes v3 (P10.4.3): `edge_glow` is read and kept within 0–1; Neon sets it.
+    #[test]
+    fn edge_glow_is_read_and_clamped() {
+        let glow = |text: &str| parse_theme(text, builtin).unwrap().0.edge_glow;
+        assert_eq!(glow("name = \"A\"\n"), 0.0);
+        assert_eq!(glow("name = \"A\"\nedge_glow = 0.4\n"), 0.4);
+        assert_eq!(glow("name = \"A\"\nedge_glow = 3.0\n"), 1.0);
+        assert_eq!(glow("name = \"A\"\nedge_glow = -1.0\n"), 0.0);
+        let all = builtins();
+        assert!(
+            all.iter()
+                .all(|t| (t.edge_glow > 0.0) == (&*t.name == "Neon"))
+        );
+        assert_eq!(
+            all.iter().find(|t| &*t.name == "Neon").unwrap().edge_glow,
+            0.5
+        );
+    }
+
+    /// Themes v3: `glass` (with alpha) is a named extra colour, not a protocol field.
+    #[test]
+    fn glass_key_is_an_extra_colour() {
+        let (p, w) =
+            parse_theme("name = \"G\"\n[colors]\nglass = \"#ffffff80\"\n", builtin).unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        let g = p.extra_colour("glass").unwrap();
+        assert_eq!(g[..3], [1.0, 1.0, 1.0]);
+        assert!((g[3] - 128.0 / 255.0).abs() < 1e-6);
+        let sand = builtins().into_iter().find(|t| &*t.name == "Sand").unwrap();
+        assert!(sand.extra_colour("glass").is_some_and(|g| g[3] > 0.8));
+        let neon = builtins().into_iter().find(|t| &*t.name == "Neon").unwrap();
+        assert_eq!(neon.wall, hex(0x4a3d9c), "owner, preview P10.4.2");
     }
 
     #[test]
@@ -558,7 +663,7 @@ mod tests {
             w.iter()
                 .any(|w| w.contains("big.toml") && w.contains("64 KiB"))
         );
-        assert_eq!(lib.themes.len(), 6);
+        assert_eq!(lib.themes.len(), 9);
     }
 
     /// Review M4: a symlink to something that is not a regular file is refused.
@@ -569,7 +674,7 @@ mod tests {
         std::os::unix::fs::symlink("/dev/zero", dir.join("zero.toml")).unwrap();
         std::fs::create_dir(dir.join("adir.toml")).unwrap();
         let (lib, w) = ThemeLibrary::load(Some(&dir));
-        assert_eq!(lib.themes.len(), 6);
+        assert_eq!(lib.themes.len(), 9);
         assert!(
             w.iter()
                 .any(|w| w.contains("zero.toml") && w.contains("regular")),
@@ -618,7 +723,7 @@ mod tests {
         let (lib, w) = ThemeLibrary::load(Some(&dir));
         assert!(w.iter().any(|w| w.contains("exists already")), "{w:?}");
         assert_eq!(lib.themes[0].wall, builtin(true).wall);
-        assert_eq!(lib.themes.len(), 6);
+        assert_eq!(lib.themes.len(), 9);
     }
 
     #[test]
@@ -627,14 +732,14 @@ mod tests {
         let file = dir.join("not-a-dir");
         std::fs::write(&file, "x").unwrap();
         let (lib, w) = ThemeLibrary::load(Some(&file));
-        assert_eq!(lib.themes.len(), 6);
+        assert_eq!(lib.themes.len(), 9);
         assert_eq!(w.len(), 1, "{w:?}");
         let (lib, w) = ThemeLibrary::load(Some(&dir.join("missing")));
-        assert_eq!((lib.themes.len(), w.len()), (6, 0), "a missing dir is fine");
+        assert_eq!((lib.themes.len(), w.len()), (9, 0), "a missing dir is fine");
         // broken TOML is reported, the hub carries on
         std::fs::write(dir.join("broken.toml"), "name = ").unwrap();
         let (lib, w) = ThemeLibrary::load(Some(&dir));
-        assert_eq!(lib.themes.len(), 6);
+        assert_eq!(lib.themes.len(), 9);
         assert!(w.iter().any(|w| w.contains("broken.toml")));
     }
 
@@ -643,19 +748,16 @@ mod tests {
         let (lib, _) = ThemeLibrary::load(None);
         let mut s = settings();
         let (spec, w) = lib.spec(&s);
-        assert_eq!(spec.mode, ThemeMode::Auto);
+        assert_eq!(spec.default_mode, ThemeMode::Auto);
         assert!(w.is_empty());
-        assert_eq!(spec.available.len(), 6);
-        assert!(
-            spec.available[0].dark && !spec.available[1].dark,
-            "review N5"
-        );
+        assert_eq!(spec.palettes.len(), 9);
+        assert!(spec.palettes[0].dark && !spec.palettes[1].dark, "review N5");
         s.theme = Some("light".into());
         s.theme_dark = Some("nope".into());
         let (spec, w) = lib.spec(&s);
-        assert_eq!(spec.mode, ThemeMode::Light);
-        assert_eq!(&*spec.dark.name, "Obsidian");
-        assert_eq!(&*spec.light.name, "Papier");
+        assert_eq!(spec.default_mode, ThemeMode::Light);
+        assert_eq!(&*spec.default_dark, "Obsidian");
+        assert_eq!(&*spec.default_light, "Papier");
         assert!(w.iter().any(|w| w.contains("nope")), "{w:?}");
     }
 

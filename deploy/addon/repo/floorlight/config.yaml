@@ -1,5 +1,5 @@
 name: floorlight
-version: "1.1.2"
+version: "1.2.0"
 slug: floorlight
 description: Native 3D dashboard of your home, with a sidebar panel.
 url: https://github.com/TexhFexLabs/floorlight
@@ -12,7 +12,7 @@ startup: services
 homeassistant_api: true
 ingress: true
 ingress_port: 7421
-panel_icon: mdi:floor-plan
+panel_icon: mdi:cube-outline
 panel_title: floorlight
 panel_admin: false
 ports:

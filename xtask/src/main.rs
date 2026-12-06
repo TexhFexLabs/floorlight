@@ -1,6 +1,7 @@
 //! Developer tasks: bench runner, budget checker, generators, docker tests.
 
 mod bench;
+mod brand;
 mod budget;
 mod capture;
 mod dist;
@@ -31,6 +32,7 @@ fn main() -> ExitCode {
                  macos-app        --bin <path>: unsigned target/dist/floorlight.app and its zip\n  \
                  web-size-check   dist/size.json against the 5 MiB first-load budget\n  \
                  icons            [--check]: crates/ui/assets/icons/*.svg into ds/icons_gen.rs\n  \
+                 brand            [--check]: app icon PNGs and floorlight.icns from assets/brand/*.svg\n  \
                  mock-ha          [--house <ron>]: a mock Home Assistant for manual tests (prints URL and token)\n  \
                  capture-ha       --out <file> [--entities <glob,…>] [--events <type,…>] [--minutes <n>]: redacted HA fixture (FLOORLIGHT_HA_URL)\n  \
                  help             show this message"
@@ -75,6 +77,7 @@ fn main() -> ExitCode {
         Some("doc-links") => report(doc_links::run(&repo_root())),
         Some("i18n-check") => report(i18n::run(&repo_root())),
         Some("icons") => report(icons::run(&repo_root(), args)),
+        Some("brand") => report(brand::run(&repo_root(), args)),
         Some("web-size-check") => report(web::web_size_check(&repo_root())),
         Some("mock-ha") => report(mock_ha(args)),
         Some(other) => {

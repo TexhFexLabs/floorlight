@@ -45,6 +45,13 @@ pub enum ListTab {
     Unplaced,
 }
 
+/// Drops the devices with an entity on a floor or in a room this device hides (P10.6.3).
+pub fn retain_shown(rows: &mut Vec<DeviceRow<'_>>, hidden: Option<&crate::hidden::Hidden>) {
+    if let Some(h) = hidden.filter(|h| !h.is_empty()) {
+        rows.retain(|r| !r.entities.iter().any(|e| h.entity(&e.id)));
+    }
+}
+
 /// One HA device (or a lone entity) of the devices tab.
 #[derive(Clone, Debug)]
 pub struct DeviceRow<'a> {
@@ -214,6 +221,8 @@ pub struct DeviceSource<'a> {
     pub refused: bool,
     /// The object selected in the full editor (name, kind): the tab assigns (P7.6.4).
     pub assign_to: Option<(&'a str, &'a floorlight_house::ObjectKind)>,
+    /// Entities of floors and rooms this device hides are not listed (P10.6.3).
+    pub hidden: Option<&'a crate::hidden::Hidden>,
 }
 
 /// The left side panel with the object list.
@@ -354,6 +363,7 @@ impl ObjectList {
                 return action;
             };
             let mut rows = device_rows(list, house, &self.filter);
+            retain_shown(&mut rows, devices.hidden);
             if self.tab == ListTab::Unplaced {
                 rows.retain(|r| !r.placed);
             }
@@ -675,6 +685,7 @@ impl ObjectList {
             entities,
             refused,
             assign_to,
+            hidden,
         } = devices;
         let mut action = None;
         ui.horizontal(|ui| {
@@ -739,7 +750,8 @@ impl ObjectList {
                 });
                 return action;
             }
-            let rows = device_rows(list, house, &self.filter);
+            let mut rows = device_rows(list, house, &self.filter);
+            retain_shown(&mut rows, hidden);
             if rows.is_empty() {
                 ui.weak(i18n.t("list-no-match"));
                 return action;
@@ -822,17 +834,9 @@ fn state_word(
     i18n: &I18n,
     t: &crate::ds::Tokens,
 ) -> (String, egui::Color32) {
-    let word = |key: String, fallback: &str| {
-        let w = i18n.t(&key);
-        if w.starts_with("panel-state-") {
-            fallback.to_owned()
-        } else {
-            w.into_owned()
-        }
-    };
     match &*s.state {
         "unavailable" | "unknown" => (i18n.t("panel-state-unavailable").into_owned(), t.alert),
-        "on" | "playing" | "open" => (word(format!("panel-state-{}", s.state), &s.state), t.ok),
+        "on" | "playing" | "open" => (i18n.state_word(&s.state).into_owned(), t.ok),
         _ if crate::overlay::format::numeric(s).is_some() => {
             let mut v = String::new();
             crate::overlay::format::format_value(
@@ -843,6 +847,6 @@ fn state_word(
             );
             (v, t.dim)
         }
-        other => (word(format!("panel-state-{other}"), other), t.dim),
+        other => (i18n.state_word(other).into_owned(), t.dim),
     }
 }

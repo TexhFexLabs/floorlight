@@ -52,6 +52,15 @@ pub struct FakeHost {
     pub saved_files: Vec<(String, Vec<u8>)>,
     /// How often the house import picker was asked for (P8.6.5).
     pub imports: u32,
+    /// The last unsaved-changes state the shell reported (P10.5.1).
+    pub unsaved: bool,
+    /// The wall clock the host reports (Unix ms).
+    pub unix: u64,
+    /// How often the page was reloaded (a web host; `None`: a native host that cannot).
+    pub page_reloads: Option<u32>,
+    /// egui's zoom factor as egui-winit applies it (`None`: 1.0): the screen in points is
+    /// the window divided by it (P10.6.2).
+    pub zoom: Option<f32>,
 }
 
 impl Host for FakeHost {
@@ -66,7 +75,7 @@ impl Host for FakeHost {
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(self.size.0, self.size.1),
+                egui::vec2(self.size.0, self.size.1) / self.zoom.unwrap_or(1.0),
             )),
             time: Some(self.time),
             events: std::mem::take(&mut self.events),
@@ -78,7 +87,16 @@ impl Host for FakeHost {
         Ok(String::new())
     }
     fn unix_ms(&self) -> u64 {
-        0
+        self.unix
+    }
+    fn reload_page(&mut self) -> bool {
+        match &mut self.page_reloads {
+            Some(n) => {
+                *n += 1;
+                true
+            }
+            None => false,
+        }
     }
     fn prefs(&mut self) -> DevicePrefs {
         self.prefs
@@ -112,6 +130,9 @@ impl Host for FakeHost {
     fn save_file(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), String> {
         self.saved_files.push((name.to_owned(), bytes));
         Ok(())
+    }
+    fn set_unsaved(&mut self, dirty: bool) {
+        self.unsaved = dirty;
     }
 }
 

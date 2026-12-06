@@ -7,16 +7,150 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] – 2026-12-06
+
 ### Added
 
+- A new app icon: an open box with a lit floor. `cargo xtask brand` renders it from the
+  masters in `assets/brand/` into every size (16–1024 px PNGs, a macOS `.icns` on Apple's
+  icon grid, PWA icons with a maskable variant, a favicon, the add-on icon and logo);
+  `cargo xtask brand --check` in CI keeps the files in step with the masters.
+- The new icon in every package: the macOS app bundle (`floorlight.icns`), the `.deb` and
+  the Linux tarball (a desktop entry with a 256 px icon), the web client's manifest (with a
+  maskable icon for Android home screens) and a favicon. The rail logo is now a line
+  drawing of the same open box, and the HA sidebar entry uses `mdi:cube-outline`.
+- Alert announcements through Home Assistant (Settings → This device → Announcements): a new
+  alert is spoken once per speaker with `media_player.play_media` and an HA TTS source
+  (`announce: true`, no chime), in the device's language, from a minimum severity and
+  outside quiet hours (default: the kiosk night). Speaker "Automatic" takes the player in
+  the device's location room, else one in the HA area with the room's name. Devices count
+  while offline. "Play test" speaks a test text on this device's speaker.
+- Settings → This device: Notifications All / Warnings / None per device. The bell's badge and
+  list, the title line and the warning tint of callouts follow it.
+- Settings → This device: hidden floors and rooms per house. A hidden floor leaves the floor
+  stack and the 3D view; a hidden room's objects, label, badge and door/window markers go,
+  and neither shows in the lists, search, quick access pill or notifications. Walls stay.
+  It is a display filter, not a permission; the editor still shows everything. Ids the
+  house no longer has are ignored.
+- The location room's start view also applies when the device's first profile arrives
+  after start, until the user touches the screen, and stands a little farther back than a
+  double tap.
+- Settings → This device: UI size 90–130 % in 5 % steps (`ui_scale`). Buttons and text grow or
+  shrink, layouts follow the scaled width, the 3D view keeps its resolution. egui's own
+  Cmd/Ctrl +/- zoom is off, so the setting stays the only source.
+- Settings → This device: a location room per house. The camera starts framed on it, the kiosk
+  returns to it (it beats the default view; a room the house no longer has falls back to
+  the default view, then the home view), and its devices lead the quick access pill. The
+  default view now applies at start too.
+- Settings → Devices (admins) lists every device with a profile (apps, the hub display,
+  HA panel browsers): kind, role, online state and last seen; devices not seen for 90
+  days show greyed with a Remove button. Opening one shows its form with a lock per field
+  and the actions Identify (its name full screen for 5 s), Reload, Copy from …, Rename,
+  Reset to defaults and Remove. The device's name heads the page under a "Devices"
+  breadcrumb; the actions are settings rows, Reset and Remove sit in their own card at
+  the end.
+- Settings rows line the control up with the label, keep label, help and the lock /
+  default line together, and give every control the same height. On a phone the device
+  list keeps the role next to the name and opens with a chevron.
+- Settings → Devices starts with "Add a device": a tile per role (icon, what the role may
+  do, "Create code"), the one-time code with its countdown and the QR code beside it; all
+  devices follow below.
+- Settings: a Defaults tab (admins) sets what every device uses until it picks its own
+  value; it is the device form without the name, quality and per-house fields. Settings →
+  Hub gets the voice (TTS engine) for alert announcements (`tts_engine` in `hub.toml`).
+- Settings: the device form shows "Default (…)" on every field that follows the default,
+  a "Use default" link on an own value, "Locked by an admin" on read-only fields, and
+  "Reset to defaults" with a confirmation; only the fields you touched are sent.
+- Device profiles (phase 10): a typed profile model with three layers (device override,
+  admin default, built-in), per-house values and admin locks (`floorlight-protocol::profile`).
+- Protocol 4 (ADR 0055): messages to read and write device profiles, defaults and locks,
+  list devices and act on them; HA panel browsers identify themselves after the greeting.
+- Hub: device profile store `hub/device-profiles.toml` (ADR 0054); the hub-wide theme in
+  `hub.toml` moves to `[device_defaults]` on first read.
+- Hub: every session gets its device profile after the greeting and after every change;
+  devices edit their own unlocked fields, admins every device, the defaults and the locks;
+  stale edits are answered with the current profile and a conflict notice.
+- Hub: admins list every device (paired apps, the hub display, HA panel browsers) and
+  reload, identify, reset, rename, remove or copy settings from another device.
+- Apps and browsers take their settings from their device profile on the hub, keep the last
+  one locally for a flash-free start, upload their 1.1 settings once, and send edits made
+  while the hub was away when it is back.
+- Themes v3 (ADR 0056): three new built-in themes, Neon (dark), Fjord (dark) and Sand
+  (light); each device picks its own theme mode and dark and light theme from its profile,
+  the hub settings set the default for all devices.
+- The theme picked in the rail is saved for this device at once, for every role; a theme an
+  admin locked on this device shows a lock and does not switch. The device form has the same
+  choice in a Themes section, so an admin can set and lock another device's theme.
+- A test announcement needs the controller role, a device of its own and waits 10 s between
+  two tests; viewers do not see Play test.
+- Themes may set their own glass tint (`glass = "#rrggbbaa"`); Sand uses it.
+- Themes may set `edge_glow` (0–1); Neon draws a soft glow on its edge lines at quality Ultra
+  (one extra draw call, nothing at Low, Medium or High).
+- Settings: one save bar floats over the whole form at the bottom of the screen on every
+  settings form (this device, Home Assistant, hub); the old inline save buttons are gone.
+  Leaving a form with unsaved changes (another page, another settings tab, closing the
+  window) asks "Save changes?" with Save, Discard and Cancel; Cmd/Ctrl+S saves the form, and
+  the browser asks before it leaves or reloads the page while a form is unsaved.
+- Web: a browser in the Home Assistant panel keeps a random device id in its storage and
+  names itself to the hub with it, so each panel browser has its own settings; a private
+  window without storage uses the defaults.
 - Browser demo (ADR 0053): after a few seconds without input the house turns slowly; any
   touch, click or key stops it. `?tour` plays a 26 s tour (a full turn, a flight into a room,
   lamps off and on, the heatmap) for recordings, and `?lang=en|de` picks the language.
 
 ### Changed
 
+- Docs: a new guide [Device settings](docs/guide/device-settings.md) (layers, rights, locks,
+  the Devices and Defaults tabs, location room, UI size, hidden rooms, announcements); the hub
+  guide, the README and the help skill list the nine themes, the per-device theme and
+  `edge_glow`; the README shows the new icon.
+- An HA panel browser no longer flashes the default theme on load and no longer copies the
+  admin defaults into its own settings on its first connect.
 - Browser demo: new link preview (one floor, English) and title "floorlight · Your smart home
   in 3D, live demo"; new description. README screenshots show the one-floor demo flat.
+
+### Fixed
+
+- Hub: a client frame with deeply nested attribute values is rejected instead of crashing the
+  hub; attribute values from Home Assistant nest at most 32 levels.
+- Home Assistant: an entity list request pending when the connection drops fails at once;
+  after the reconnect it no longer swallows replies meant for new commands.
+- A GPU error no longer crashes the app or freezes the page: it is logged and counted. A
+  lost GPU device reloads the page (browser) or restarts the app (native).
+- Home Assistant login: a token renewal that finishes after a new sign-in is ignored; it can
+  no longer replace the new token or mark the new login as revoked.
+- Device settings saved while the hub was away are no longer lost when an admin changed the
+  device meanwhile: they are merged onto the hub's newer profile, and the UI no longer flips
+  back to the old values while the hub answers.
+- A theme pick in the rail (and Save in the editor's settings window) changes only the
+  fields it touches; own values that equal the admin default stay own.
+- Alerts: an entity of an extra source that drops out counts as unavailable from that moment;
+  the two-minute grace time is no longer skipped, so a short blip raises no alert or
+  announcement.
+- A downloaded bundle (it may hold credentials) is written readable by you only (0600).
+- Web client: a cached house whose geometry no longer builds is dropped instead of leaving
+  the page blank on every load.
+- Fewer allocations per frame: plain UI texts are no longer copied (heap blocks per UI pass
+  with the demo house: 3D 644 → 599, List 1958 → 1902, Dashboard 147 → 131).
+- An entity state without a translation (e.g. `heat_cool`) no longer logs "missing
+  translation" on every frame; the state words share one lookup (List: 1902 → 1889 heap
+  blocks per UI pass).
+- Save in the save-or-discard question saves every settings form with edits, not only the
+  first one; closing the window no longer drops the others.
+- Devices tab: an HA panel browser is listed as "Safari iPad", "Chrome Windows" and so on
+  instead of its raw user agent; a device's own name is capped at 64 characters like a
+  rename; an admin save of the defaults keeps keys written by a newer hub.
+- The hub display's form in the Devices tab offers no locks any more: the hub display writes
+  as an admin, so a lock there had no effect.
+- Hub: at most 256 HA panel browsers are stored; when the list is full, a browser unseen for
+  90 days makes room, else a new browser works without a stored profile. A device keeps
+  per-house settings for at most 16 houses.
+- Announcements: an alert that comes back for the same device within 30 minutes (for example
+  an open window after a Home Assistant restart) is not spoken again, and a threshold that
+  falls from critical to warning is not announced; only a rise in severity is.
+- Two quick settings changes on one device (for example two theme picks over a slow link)
+  no longer end in a false "changed by an admin" notice: the second waits for the hub's
+  answer to the first.
 
 ## [1.1.2] – 2026-12-04
 

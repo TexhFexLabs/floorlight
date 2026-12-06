@@ -97,6 +97,32 @@ impl I18n {
 
     /// The message for `key` with arguments.
     pub fn t_args<'a>(&'a self, key: &'a str, args: Option<&FluentArgs<'_>>) -> Cow<'a, str> {
+        self.find(key, args).unwrap_or_else(|| {
+            tracing::warn!(key, lang = self.lang, "missing translation");
+            Cow::Borrowed(key)
+        })
+    }
+
+    /// An entity state as a word: the `panel-state-<state>` message where there is one
+    /// (`on` → "An"), else the state itself. Many states have no message, so a miss is
+    /// no warning; the key is built on the stack, as this runs every frame (Q-UIX-2).
+    pub fn state_word<'a>(&'a self, state: &'a str) -> Cow<'a, str> {
+        const PREFIX: &[u8] = b"panel-state-";
+        let mut buf = [0u8; 64];
+        let len = PREFIX.len() + state.len();
+        let Some(key) = buf.get_mut(..len) else {
+            return Cow::Borrowed(state);
+        };
+        key[..PREFIX.len()].copy_from_slice(PREFIX);
+        key[PREFIX.len()..].copy_from_slice(state.as_bytes());
+        // two `str`s joined are valid UTF-8
+        let key = std::str::from_utf8(key).unwrap_or_default();
+        self.find(key, None).unwrap_or(Cow::Borrowed(state))
+    }
+
+    /// The message for `key` in the first language that has it; a plain message stays
+    /// borrowed from the bundle, with no allocation (Q-UIX-1).
+    fn find<'a>(&'a self, key: &str, args: Option<&FluentArgs<'_>>) -> Option<Cow<'a, str>> {
         for b in std::iter::once(&self.primary).chain(self.fallback.as_ref()) {
             if let Some(pattern) = b.get_message(key).and_then(|m| m.value()) {
                 let mut errors = Vec::new();
@@ -104,11 +130,10 @@ impl I18n {
                 if !errors.is_empty() {
                     tracing::warn!(key, ?errors, "Fluent formatting errors");
                 }
-                return Cow::Owned(s.into_owned());
+                return Some(s);
             }
         }
-        tracing::warn!(key, lang = self.lang, "missing translation");
-        Cow::Borrowed(key)
+        None
     }
 }
 
@@ -143,6 +168,31 @@ mod tests {
                 .starts_with("Etwas ist schiefgegangen")
         );
         assert!(de.has("settings-title") && !de.has("no-such-key"));
+    }
+
+    /// Quality Q-UIX-1: a plain message is borrowed from the bundle, not copied (most
+    /// calls run every frame).
+    #[test]
+    fn plain_messages_do_not_allocate() {
+        let en = I18n::new("en");
+        assert!(matches!(en.t("settings-title"), Cow::Borrowed(_)));
+        assert!(matches!(en.t("no-such-key"), Cow::Borrowed("no-such-key")));
+    }
+
+    /// Quality Q-UIX-2: a state word is translated when there is a `panel-state-` message
+    /// and otherwise shown as it is, without a "missing translation" warning per frame.
+    #[test]
+    fn state_words_translate_or_stay() {
+        let de = I18n::new("de");
+        assert_eq!(de.state_word("on"), de.t("panel-state-on"));
+        assert_ne!(de.state_word("on"), "on");
+        assert!(matches!(
+            de.state_word("heat_cool"),
+            Cow::Borrowed("heat_cool")
+        ));
+        let long = "x".repeat(200);
+        assert_eq!(de.state_word(&long), long.as_str());
+        assert!(matches!(de.state_word("on"), Cow::Borrowed(_)), "no copy");
     }
 
     #[test]

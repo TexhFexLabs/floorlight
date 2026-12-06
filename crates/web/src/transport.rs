@@ -58,8 +58,17 @@ mod ws {
 
     impl WsLink {
         /// Starts connecting to `url`; reconnects by itself.
-        pub fn connect(url: String, server: Rc<ServerEnd>, seed: u64) -> Self {
-            let bridge = HubBridge::new(seed);
+        /// `identity` is an HA panel browser's id and user agent (P10.3.2).
+        pub fn connect(
+            url: String,
+            server: Rc<ServerEnd>,
+            seed: u64,
+            identity: Option<([u8; 16], String)>,
+        ) -> Self {
+            let mut bridge = HubBridge::new(seed);
+            if let Some((browser, agent)) = identity {
+                bridge = bridge.with_identity(browser, &agent);
+            }
             to_ui(&server, bridge.connecting());
             let inner = Rc::new(RefCell::new(Inner {
                 bridge,
@@ -170,10 +179,15 @@ mod ws {
             AUTH_FAILURES.with(|f| f.set(0));
             let mut i = inner.borrow_mut();
             let hello = i.bridge.opened(now_ms());
-            if let Some(ws) = &i.ws
-                && let Err(e) = ws.send_with_u8_array(&hello)
-            {
-                web_sys::console::warn_1(&e);
+            // an HA panel browser names its device right after the greeting (P10.3.2)
+            let frames = std::iter::once(hello).chain(i.bridge.identify());
+            if let Some(ws) = &i.ws {
+                for frame in frames {
+                    if let Err(e) = ws.send_with_u8_array(&frame) {
+                        web_sys::console::warn_1(&e);
+                        break;
+                    }
+                }
             }
         });
         let me = Rc::downgrade(inner);
@@ -185,6 +199,7 @@ mod ws {
             let bytes = js_sys::Uint8Array::new(&buf).to_vec();
             let mut i = inner.borrow_mut();
             match i.bridge.frame(&bytes, now_ms()) {
+                Ok(msg) if !i.bridge.wanted(&msg) => {}
                 Ok(msg) => {
                     if let floorlight_protocol::ServerMsg::House { doc, .. } = &msg {
                         cache_house(doc);

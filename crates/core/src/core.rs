@@ -314,10 +314,13 @@ impl Core {
     }
 
     /// Marks every entity of `source` unavailable (an extra HA instance lost its
-    /// connection; review I2). Its next snapshot restores them. Sends only real changes.
+    /// connection; review I2) as of `now_s` (Unix seconds), so the alert grace time
+    /// counts from the loss (Q-CORE-2). Its next snapshot restores them. Sends only real
+    /// changes.
     pub fn mark_unavailable(
         &mut self,
         source: floorlight_protocol::SourceId,
+        now_s: f64,
         out: &mut Vec<ServerMsg>,
     ) {
         let diffs: Vec<EntityDiff> = self
@@ -328,7 +331,9 @@ impl Core {
                 id: id.clone(),
                 state: floorlight_protocol::EntityState {
                     state: "unavailable".into(),
-                    ..s.clone()
+                    attributes: s.attributes.clone(),
+                    last_changed: now_s,
+                    last_updated: now_s,
                 },
             })
             .collect();
@@ -344,6 +349,23 @@ impl Core {
         id: &floorlight_protocol::EntityRef,
     ) -> Option<&floorlight_protocol::EntityState> {
         self.cache.get(self.cache.key_of(id)?)
+    }
+
+    /// Every known entity in key order (P10.6.5: the core host finds the `tts.*` engine).
+    pub fn entities(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            &floorlight_protocol::EntityRef,
+            &floorlight_protocol::EntityState,
+        ),
+    > {
+        self.cache.iter().map(|(_, id, s)| (id, s))
+    }
+
+    /// The last HA registry list, if one was fetched (P10.6.5: speakers by HA area).
+    pub fn registry(&self) -> Option<&[EntityInfo]> {
+        self.registry.as_deref()
     }
 
     /// Handles one client message. Replies go to `out`; a request to forward upstream is
@@ -405,7 +427,15 @@ impl Core {
             | ClientMsg::SelectHouse { .. }
             | ClientMsg::HaLogin { .. }
             | ClientMsg::HaLoginMfa { .. }
-            | ClientMsg::HaLoginCancel => {
+            | ClientMsg::HaLoginCancel
+            | ClientMsg::Identify { .. }
+            | ClientMsg::GetProfile { .. }
+            | ClientMsg::SetProfile { .. }
+            | ClientMsg::SetDefaults(_)
+            | ClientMsg::SetLocks { .. }
+            | ClientMsg::ListProfiles
+            | ClientMsg::DeviceAction { .. }
+            | ClientMsg::TestAnnounce => {
                 // device management is the hub's job (`floorlight_hub::fanout`)
                 tracing::debug!("device message reached the core; ignored");
                 None

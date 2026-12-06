@@ -12,7 +12,7 @@ use std::process::Command;
 /// Top-level files copied from the repo root.
 const ROOT_FILES: [&str; 4] = ["LICENSE-APACHE", "LICENSE-MIT", "README.md", "CHANGELOG.md"];
 /// Repo directories whose files go into the archive under the same relative path.
-const PACKAGING_DIRS: [&str; 2] = ["packaging/systemd", "packaging/udev"];
+const PACKAGING_DIRS: [&str; 3] = ["packaging/linux", "packaging/systemd", "packaging/udev"];
 
 /// The workspace version from the root `Cargo.toml` (`[workspace.package] version`).
 pub fn workspace_version(cargo_toml: &str) -> Result<String, String> {
@@ -176,6 +176,8 @@ mod tests {
                 "LICENSE-MIT",
                 "README.md",
                 "floorlight",
+                "packaging/linux/floorlight.desktop",
+                "packaging/linux/floorlight.png",
                 "packaging/systemd/floorlight-hub.service",
                 "packaging/systemd/floorlight-kiosk.service",
                 "packaging/udev/90-floorlight-backlight.rules",
@@ -215,13 +217,29 @@ mod tests {
         assert!(entries.contains(
             &"floorlight-9.9.9-x86_64-unknown-linux-gnu/packaging/systemd/floorlight-hub.service"
         ));
-        assert_eq!(entries.len(), 8, "{entries:?}");
+        assert_eq!(entries.len(), 10, "{entries:?}");
         // the staging directory is gone, only the archive stays
         assert!(
             !out.join("floorlight-9.9.9-x86_64-unknown-linux-gnu")
                 .exists()
         );
         std::fs::remove_dir_all(&out).unwrap();
+    }
+
+    /// The desktop entry starts the app and names the icon the package installs.
+    #[test]
+    fn desktop_entry_names_the_icon() {
+        let entry =
+            std::fs::read_to_string(root().join("packaging/linux/floorlight.desktop")).unwrap();
+        for line in [
+            "[Desktop Entry]",
+            "Type=Application",
+            "Name=floorlight",
+            "Exec=floorlight",
+            "Icon=floorlight",
+        ] {
+            assert!(entry.lines().any(|l| l == line), "{line} missing");
+        }
     }
 
     /// cargo-deb runs only in the release workflow, so a renamed unit would surface late:
@@ -239,11 +257,13 @@ mod tests {
         for asset in assets {
             let asset = asset.as_array().unwrap();
             let src = asset[0].as_str().unwrap();
-            dests.push(format!(
-                "{}{}",
-                asset[1].as_str().unwrap(),
-                src.rsplit('/').next().unwrap()
-            ));
+            // a destination ending in `/` keeps the source's file name (cargo-deb)
+            let dest = asset[1].as_str().unwrap();
+            dests.push(if dest.ends_with('/') {
+                format!("{dest}{}", src.rsplit('/').next().unwrap())
+            } else {
+                dest.to_string()
+            });
             if src != "target/release/floorlight" {
                 assert!(app.join(src).is_file(), "deb asset {src} is missing");
             }
@@ -253,6 +273,8 @@ mod tests {
             "lib/systemd/system/floorlight-hub.service",
             "lib/systemd/system/floorlight-kiosk.service",
             "lib/udev/rules.d/90-floorlight-backlight.rules",
+            "usr/share/applications/floorlight.desktop",
+            "usr/share/icons/hicolor/256x256/apps/floorlight.png",
         ] {
             assert!(dests.iter().any(|d| d == want), "{want} not in {dests:?}");
         }

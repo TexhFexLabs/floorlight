@@ -1,0 +1,26 @@
+# Fjord (built-in, themes v3, ADR 0056). Values from docs/design/v1.2/themes-candidates.html
+# (`id:'fjord'`); colours are sRGB hex, floorlight converts them to linear.
+# `outdoor_floor` is the derivation of ADR 0051 from `floor`.
+name = "Fjord"
+dark = true
+
+[colors]
+background = "#0e1217"
+wall = "#aab7c6"
+floor = "#1a212b"
+block = "#5c6b7d"
+edge = "#d8e1ea"
+accent = "#88c0d0"
+text = "#e5ebf2"
+panel = "#171d25"
+warn = "#ebcb8b"
+surface = "#12171d"
+card = "#1d2530"
+dim = "#98a6b6"
+faint = "#647180"  # candidate #5f6c7c, nudged to 3:1 on card (ADR 0056)
+on_accent = "#0c1a1f"
+ok = "#a3be8c"
+alert = "#e07a7f"
+info = "#81a1c1"
+glow = "#f5d6a0"
+outdoor_floor = "#263133"

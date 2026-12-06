@@ -123,7 +123,7 @@ pub fn score(q: &str, hay: &str) -> Option<i32> {
 #[derive(Default)]
 pub struct SearchIndex {
     items: Vec<Item>,
-    key: Option<(u64, usize, usize, String, bool)>,
+    key: Option<(u64, usize, usize, String, bool, u64)>,
     builds: u32,
 }
 
@@ -146,6 +146,7 @@ impl SearchIndex {
         &mut self,
         house_rev: u64,
         house: &House,
+        hidden: &crate::hidden::Hidden,
         replica: &Replica,
         i18n: &I18n,
         admin: bool,
@@ -157,12 +158,13 @@ impl SearchIndex {
             dash,
             i18n.lang().to_owned(),
             admin,
+            hidden.generation(),
         );
         if self.key.as_ref() == Some(&key) {
             return false;
         }
         self.key = Some(key);
-        self.items = build(house, replica, i18n, admin);
+        self.items = build(house, hidden, replica, i18n, admin);
         self.builds += 1;
         true
     }
@@ -252,17 +254,30 @@ fn object_icon(o: &floorlight_house::Object) -> Icon {
     }
 }
 
-fn build(house: &House, replica: &Replica, i18n: &I18n, admin: bool) -> Vec<Item> {
+fn build(
+    house: &House,
+    hidden: &crate::hidden::Hidden,
+    replica: &Replica,
+    i18n: &I18n,
+    admin: bool,
+) -> Vec<Item> {
     let mut items = Vec::new();
     let mut bound: Vec<EntityRef> = Vec::new();
     let room_word = i18n.t("search-kind-room").into_owned();
     for (fi, f) in house.floors.iter().enumerate() {
+        // hidden floors and rooms are not found on this device (P10.6.3)
+        if hidden.floor(fi) {
+            continue;
+        }
         let floor_name = if f.name.trim().is_empty() {
             f.id.as_str().to_owned()
         } else {
             f.name.clone()
         };
         for (ri, r) in f.rooms.iter().enumerate() {
+            if hidden.room(r.id.as_str()) {
+                continue;
+            }
             items.push(item(
                 Kind::Room,
                 r.name.clone(),
@@ -276,6 +291,9 @@ fn build(house: &House, replica: &Replica, i18n: &I18n, admin: bool) -> Vec<Item
             ));
         }
         for o in &f.objects {
+            if hidden.point(house, fi, o.pos.0, o.pos.1) {
+                continue;
+            }
             let entity = o.entity.as_ref().map(|e| e.to_ref());
             let name = entity
                 .as_ref()
@@ -307,7 +325,7 @@ fn build(house: &House, replica: &Replica, i18n: &I18n, admin: bool) -> Vec<Item
     }
     // entities no object shows (switchable ones can be toggled from here)
     for (e, s) in replica.entities() {
-        if bound.contains(e) {
+        if bound.contains(e) || hidden.entity(e) {
             continue;
         }
         let name = crate::panel::display_name(e, s).to_owned();

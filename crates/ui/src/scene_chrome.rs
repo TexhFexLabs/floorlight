@@ -91,6 +91,8 @@ pub struct SceneChromeCtx<'a> {
     /// top left even while the docked panel narrows `free` (P8.4.1).
     pub stage: Rect,
     pub house: &'a House,
+    /// Floors and rooms this device hides (P10.6.3).
+    pub hidden: &'a crate::hidden::Hidden,
     pub replica: &'a Replica,
     pub i18n: &'a I18n,
     pub active_floor: Option<usize>,
@@ -557,7 +559,10 @@ pub fn show(
         .floors
         .iter()
         .zip(&shorts)
-        .map(|(f, short)| StackFloor {
+        .enumerate()
+        .filter(|(i, _)| !ctx.hidden.floor(*i))
+        .map(|(index, (f, short))| StackFloor {
+            index,
             short,
             name: f.name.as_str(),
         })

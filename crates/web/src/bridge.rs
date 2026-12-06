@@ -26,6 +26,59 @@ pub struct HubBridge {
     framed: bool,
     /// The hub speaks another major protocol version: retrying cannot help (review M3).
     fatal: bool,
+    /// An HA panel browser's device id and user agent, sent after every `Hello`
+    /// (P10.3.2, ADR 0054).
+    identity: Option<([u8; 16], Box<str>)>,
+}
+
+/// The `localStorage` item that keeps an HA panel browser's device id (32 hex digits).
+pub const BROWSER_ID_KEY: &str = "floorlight.browser";
+
+/// Lower-case hex of a browser id.
+pub fn browser_id_hex(id: &[u8; 16]) -> String {
+    use std::fmt::Write as _;
+    id.iter().fold(String::with_capacity(32), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+/// A stored browser id, if it is exactly 32 hex digits.
+pub fn parse_browser_id(s: &str) -> Option<[u8; 16]> {
+    let s = s.as_bytes();
+    if s.len() != 32 {
+        return None;
+    }
+    let mut id = [0u8; 16];
+    for (out, &[hi, lo]) in id.iter_mut().zip(s.as_chunks::<2>().0) {
+        let hi = char::from(hi).to_digit(16)?;
+        let lo = char::from(lo).to_digit(16)?;
+        *out = u8::try_from(hi * 16 + lo).ok()?;
+    }
+    Some(id)
+}
+
+/// Where an HA panel browser's id comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrowserId {
+    /// Read from storage.
+    Known([u8; 16]),
+    /// Missing or invalid in storage: use this fresh one and store it.
+    New([u8; 16]),
+    /// No storage (a private window): no id, no `Identify`; the session uses the
+    /// defaults and creates no device entry (ADR 0054).
+    Unavailable,
+}
+
+/// Decides the browser id. `storage` is `None` without `localStorage`, else the stored
+/// item; `fresh` is a new random id for the case that none is stored yet.
+pub fn browser_id(storage: Option<Option<&str>>, fresh: [u8; 16]) -> BrowserId {
+    match storage {
+        None => BrowserId::Unavailable,
+        Some(stored) => stored
+            .and_then(parse_browser_id)
+            .map_or(BrowserId::New(fresh), BrowserId::Known),
+    }
 }
 
 /// What to do after the socket closed.
@@ -132,7 +185,24 @@ impl HubBridge {
             last_frame_ms: 0.0,
             framed: false,
             fatal: false,
+            identity: None,
         }
+    }
+
+    /// An HA panel browser: send `Identify` with this id right after every `Hello`.
+    pub fn with_identity(mut self, browser: [u8; 16], agent: &str) -> Self {
+        self.identity = Some((browser, agent.into()));
+        self
+    }
+
+    /// The frame that follows the greeting, if this browser has an id.
+    pub fn identify(&self) -> Option<Vec<u8>> {
+        self.identity.as_ref().map(|(browser, agent)| {
+            encode(&ClientMsg::Identify {
+                browser: *browser,
+                agent: agent.clone(),
+            })
+        })
     }
 
     pub fn is_open(&self) -> bool {
@@ -173,6 +243,13 @@ impl HubBridge {
             self.backoff.reset();
         }
         Ok(msg)
+    }
+
+    /// `false` for a message the UI must not see: the anonymous profile the hub greets an
+    /// HA panel session with before it has read this browser's `Identify` (review I2).
+    /// Its own profile follows right after.
+    pub fn wanted(&self, msg: &ServerMsg) -> bool {
+        self.identity.is_none() || !matches!(msg, ServerMsg::Profile { key: None, .. })
     }
 
     /// A message from the UI: its bytes for the socket, or `None` (the UI's `Hello`,
@@ -267,9 +344,14 @@ pub fn should_cache(doc: &str) -> bool {
     doc.len() <= MAX_CACHED_HOUSE
 }
 
-/// The cached house, if there is one and it still parses.
-pub fn cached_house(doc: Option<&str>) -> Option<floorlight_house::House> {
-    floorlight_house::from_ron_str(doc?).ok()
+/// The cached house with its geometry, if there is one, it still parses and its
+/// geometry builds; otherwise the page starts without it (Q-WEB-2).
+pub fn cached_house(
+    doc: Option<&str>,
+) -> Option<(floorlight_house::House, floorlight_house::HouseGeometry)> {
+    let house = floorlight_house::from_ron_str(doc?).ok()?;
+    let geometry = floorlight_house::build_geometry(&house).ok()?;
+    Some((house, geometry))
 }
 
 #[cfg(test)]
@@ -277,6 +359,94 @@ mod tests {
     use floorlight_protocol::{CommandId, Role};
 
     use super::*;
+
+    #[test]
+    fn browser_id_hex_round_trip() {
+        let id = [
+            0x00, 0x01, 0x7f, 0x80, 0xab, 0xcd, 0xef, 0xff, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60,
+            0x70, 0x9a,
+        ];
+        let hex = browser_id_hex(&id);
+        assert_eq!(hex, "00017f80abcdefff102030405060709a");
+        assert_eq!(parse_browser_id(&hex), Some(id));
+        assert_eq!(
+            parse_browser_id(&hex.to_uppercase()),
+            Some(id),
+            "case does not matter"
+        );
+        assert_eq!(
+            browser_id(Some(Some(&hex)), [7; 16]),
+            BrowserId::Known(id),
+            "a stored id is kept"
+        );
+    }
+
+    #[test]
+    fn invalid_stored_id_is_replaced() {
+        for bad in [
+            "",
+            "abc",
+            "00017f80abcdefff102030405060709",
+            "00017f80abcdefff102030405060709a0",
+            "zz017f80abcdefff102030405060709a",
+            "+0017f80abcdefff102030405060709a",
+            // 32 bytes, but not 32 hex digits
+            "00017f80abcdefff10203040506070\u{e4}",
+        ] {
+            assert_eq!(parse_browser_id(bad), None, "{bad:?}");
+            assert_eq!(
+                browser_id(Some(Some(bad)), [7; 16]),
+                BrowserId::New([7; 16])
+            );
+        }
+        assert_eq!(
+            browser_id(Some(None), [9; 16]),
+            BrowserId::New([9; 16]),
+            "nothing stored yet"
+        );
+    }
+
+    #[test]
+    fn no_storage_means_no_identify() {
+        assert_eq!(browser_id(None, [7; 16]), BrowserId::Unavailable);
+        let mut plain = HubBridge::new(1);
+        plain.opened(0.0);
+        assert_eq!(plain.identify(), None, "a paired browser sends nothing");
+        let mut panel = HubBridge::new(1).with_identity([3; 16], "Firefox");
+        panel.opened(0.0);
+        assert_eq!(
+            decode::<ClientMsg>(&panel.identify().unwrap()).unwrap(),
+            ClientMsg::Identify {
+                browser: [3; 16],
+                agent: "Firefox".into()
+            }
+        );
+    }
+
+    /// Phase 10 review I2: the hub greets an HA panel session with the anonymous profile
+    /// (defaults only) before it has read `Identify`. A browser that identifies drops it,
+    /// so it neither flashes the default theme nor copies the defaults into its own layer
+    /// on the first upload; its own profile follows. A browser without an id keeps it.
+    #[test]
+    fn identified_browser_drops_the_anonymous_profile() {
+        use floorlight_protocol::{DeviceKey, ProfileView};
+        let anon = ServerMsg::Profile {
+            key: None,
+            mine: true,
+            view: ProfileView::default(),
+        };
+        let own = ServerMsg::Profile {
+            key: Some(DeviceKey::Browser([3; 16])),
+            mine: true,
+            view: ProfileView::default(),
+        };
+        let panel = HubBridge::new(1).with_identity([3; 16], "Firefox");
+        assert!(!panel.wanted(&anon));
+        assert!(panel.wanted(&own));
+        assert!(panel.wanted(&ServerMsg::ProfileConflict));
+        let private = HubBridge::new(1);
+        assert!(private.wanted(&anon), "no id: the defaults are its profile");
+    }
 
     #[test]
     fn greets_on_every_connect_and_drops_the_uis_hello() {
@@ -511,8 +681,9 @@ mod tests {
     fn cached_house_shows_before_connect() {
         let doc = include_str!("../../../examples/houses/minimal.ron");
         assert!(should_cache(doc));
-        let h = cached_house(Some(doc)).expect("the cached house");
+        let (h, geometry) = cached_house(Some(doc)).expect("the cached house");
         assert!(!h.floors.is_empty());
+        assert_eq!(geometry.floors.len(), h.floors.len());
         assert!(cached_house(None).is_none());
         assert!(
             cached_house(Some("not ron")).is_none(),
@@ -520,5 +691,18 @@ mod tests {
         );
         let huge = "x".repeat(MAX_CACHED_HOUSE + 1);
         assert!(!should_cache(&huge));
+    }
+
+    /// Quality Q-WEB-2: a cached house that parses but whose geometry no longer builds
+    /// is ignored, so the page still starts.
+    #[test]
+    fn cached_house_without_geometry_is_ignored() {
+        let doc = include_str!("../../../examples/houses/minimal.ron")
+            .replace("offset: 1.4, width: 1.2", "offset: 1.4, width: 40.0");
+        assert!(
+            floorlight_house::from_ron_str(&doc).is_ok(),
+            "the test needs a house that still parses"
+        );
+        assert!(cached_house(Some(&doc)).is_none());
     }
 }

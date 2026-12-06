@@ -209,3 +209,47 @@ fn threshold_alert_opens_dashboard() {
     shell.ui_pass_for_test(260, &mut host);
     assert_eq!(shell.ui.page, Page::Dashboard);
 }
+
+/// P10.6.4: "Warnings" drops notices from the badge, the list and the title line.
+#[test]
+fn warning_up_hides_notices_everywhere() {
+    use floorlight_ui::alerts_ui::{AlertShow, counts};
+    let alerts = vec![
+        alert(
+            "n",
+            AlertSeverity::Notice,
+            AlertRule::Open,
+            "binary_sensor.a",
+        ),
+        alert(
+            "w",
+            AlertSeverity::Warning,
+            AlertRule::Open,
+            "binary_sensor.b",
+        ),
+    ];
+    let mut ui = AlertsUi::default();
+    ui.show = AlertShow::WarningUp;
+    assert_eq!(ui.visible(&alerts).count(), 1);
+    assert_eq!(counts(&alerts, &ui), (1, 1));
+    assert_eq!(badge_count(&alerts, &ui), 1);
+    ui.show = AlertShow::All;
+    assert_eq!(counts(&alerts, &ui), (2, 1));
+}
+
+/// P10.6.4: "None" leaves no badge, no title line and no list entries.
+#[test]
+fn none_hides_badge_and_line() {
+    use floorlight_ui::alerts_ui::{AlertShow, counts, worst_color};
+    let alerts = vec![alert(
+        "c",
+        AlertSeverity::Critical,
+        AlertRule::Open,
+        "binary_sensor.c",
+    )];
+    let mut ui = AlertsUi::default();
+    ui.show = AlertShow::None;
+    assert_eq!(badge_count(&alerts, &ui), 0);
+    assert_eq!(counts(&alerts, &ui), (0, 0));
+    assert!(worst_color(&alerts, &ui, &floorlight_ui::ds::Tokens::fallback()).is_none());
+}

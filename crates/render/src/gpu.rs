@@ -1,6 +1,8 @@
 //! GPU device setup: adapter choice, Pi-capped limits, index format and MSAA detection.
 
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::limits::cap_limits;
 use crate::mem::GpuMemTracker;
@@ -62,6 +64,46 @@ pub struct GpuContext {
     pub color_format: wgpu::TextureFormat,
     pub mem: GpuMemTracker,
     pub info: wgpu::AdapterInfo,
+    /// Errors wgpu could not hand to an error scope, and device loss (quality Q-RENDER-1).
+    pub health: Arc<GpuHealth>,
+}
+
+/// What the device's error handlers saw. wgpu's default handler panics on any uncaptured
+/// error; ours logs and counts it, and the host restarts the GPU side on a lost device.
+#[derive(Debug, Default)]
+pub struct GpuHealth {
+    errors: AtomicU64,
+    lost: AtomicBool,
+}
+
+impl GpuHealth {
+    /// Uncaptured wgpu errors so far.
+    pub fn errors(&self) -> u64 {
+        self.errors.load(Ordering::Relaxed)
+    }
+
+    /// Whether the device is lost; nothing drawn on it shows any more.
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
+    }
+
+    /// Installs the handlers on `device`.
+    fn watch(self: &Arc<Self>, device: &wgpu::Device) {
+        let health = Arc::clone(self);
+        device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+            let n = health.errors.fetch_add(1, Ordering::Relaxed) + 1;
+            // the first errors in full, then a reminder now and then: a broken pipeline
+            // fails every frame
+            if n <= 10 || n.is_power_of_two() {
+                tracing::error!(count = n, %error, "uncaptured GPU error");
+            }
+        }));
+        let health = Arc::clone(self);
+        device.set_device_lost_callback(move |reason, message| {
+            health.lost.store(true, Ordering::Relaxed);
+            tracing::error!(?reason, %message, "GPU device lost");
+        });
+    }
 }
 
 /// An instance for the given backends (or `WGPU_BACKEND`), optionally with the window
@@ -165,6 +207,8 @@ impl GpuContext {
             })
             .await
             .map_err(|e| GpuError::Device(e.to_string()))?;
+        let health = Arc::new(GpuHealth::default());
+        health.watch(&device);
         let index_u32 = adapter
             .get_downlevel_capabilities()
             .flags
@@ -184,6 +228,7 @@ impl GpuContext {
             color_format,
             mem: GpuMemTracker::new(),
             info,
+            health,
         })
     }
 }

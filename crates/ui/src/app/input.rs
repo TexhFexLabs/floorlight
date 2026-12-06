@@ -143,8 +143,12 @@ pub fn window_event(
     }
     match event {
         WindowEvent::CloseRequested => {
-            shell.close_requested();
-            return WindowAction::Exit;
+            // a dirty settings form asks first; the host polls `Shell::take_quit` (P10.5.1)
+            return if shell.close_requested() {
+                WindowAction::Exit
+            } else {
+                WindowAction::Nothing
+            };
         }
         WindowEvent::Resized(size) => shell.resize((size.width, size.height), host),
         WindowEvent::ScaleFactorChanged { scale_factor, .. } => shell.set_scale(*scale_factor),

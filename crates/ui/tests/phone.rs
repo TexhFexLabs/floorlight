@@ -43,10 +43,10 @@ fn clipped_text(out: &egui::FullOutput, screen: egui::Rect) -> Vec<String> {
             egui::Shape::Text(t) => {
                 let r = t.visual_bounding_rect();
                 let inside = clip.intersect(screen).expand(1.0);
-                if !t.galley.text().trim().is_empty()
-                    && !inside.contains_rect(r)
-                    && r.intersects(inside)
-                {
+                // a scroll viewport cuts the row at its top or bottom edge, that is
+                // scrolling; text cut at the sides is what does not fit
+                let cut_sideways = r.left() < inside.left() || r.right() > inside.right();
+                if !t.galley.text().trim().is_empty() && cut_sideways && r.intersects(inside) {
                     v.push(format!("{:?} at {r:?}", t.galley.text()));
                 }
             }

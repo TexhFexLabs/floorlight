@@ -49,6 +49,11 @@ impl Registry {
         self.store.get(device)
     }
 
+    /// Every paired device.
+    pub fn devices(&self) -> Vec<floorlight_protocol::DeviceInfo> {
+        self.store.list()
+    }
+
     /// No device is paired yet (first start: issue an admin code).
     pub fn is_empty(&self) -> bool {
         self.store.is_empty()
@@ -126,6 +131,7 @@ impl Registry {
                 (ServerMsg::Devices(self.store.list()), revoked.then_some(id))
             }
             AdminRequest::GetHubSettings
+            | AdminRequest::ListProfiles
             | AdminRequest::SetHubSettings(_)
             | AdminRequest::SetHaCredentials { .. }
             | AdminRequest::SetDashboards(_)

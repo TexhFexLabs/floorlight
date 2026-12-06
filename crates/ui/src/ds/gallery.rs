@@ -23,16 +23,19 @@ use super::{Density, MotionMode, Tokens};
 
 /// The built-in theme files (the core host's copies), parsed for the gallery and the
 /// contrast tests.
-const THEMES: [&str; 6] = [
+const THEMES: [&str; 9] = [
     include_str!("../../../app/themes/obsidian.toml"),
     include_str!("../../../app/themes/papier.toml"),
     include_str!("../../../app/themes/graphit-lime.toml"),
     include_str!("../../../app/themes/terminal.toml"),
     include_str!("../../../app/themes/ember.toml"),
     include_str!("../../../app/themes/blueprint-nacht.toml"),
+    include_str!("../../../app/themes/neon.toml"),
+    include_str!("../../../app/themes/fjord.toml"),
+    include_str!("../../../app/themes/sand.toml"),
 ];
 
-/// The six built-in palettes, parsed like the core host does (the given keys, the rest
+/// The nine built-in palettes, parsed like the core host does (the given keys, the rest
 /// derived).
 pub fn builtin_palettes() -> Vec<ThemePalette> {
     THEMES
@@ -70,9 +73,23 @@ pub fn builtin_palettes() -> Vec<ThemePalette> {
                 info: hex("info"),
                 glow: hex("glow"),
                 outdoor_floor: hex("outdoor_floor"),
+                edge_glow: text
+                    .lines()
+                    .find_map(|l| l.trim().strip_prefix("edge_glow"))
+                    .and_then(|v| v.trim().strip_prefix('=')?.trim().parse::<f32>().ok())
+                    .unwrap_or(0.0),
                 extra: Vec::new(),
             };
             p.derive_missing(|k| get(k).is_some());
+            // the named extra colours of ADR 0056 (`#rrggbbaa`)
+            if let Some(g) = get("glass").map(|v| v.trim_start_matches('#'))
+                && g.len() == 8
+                && let Ok(v) = u32::from_str_radix(g, 16)
+            {
+                let mut col = floorlight_protocol::theme::rgb(v >> 8);
+                col[3] = (v & 0xff) as f32 / 255.0;
+                p.extra.push(("glass".into(), col));
+            }
             p
         })
         .collect()
@@ -171,7 +188,7 @@ impl Gallery {
         self.view = page;
     }
 
-    /// The theme in use (its index into the six built-ins).
+    /// The theme in use (its index into the built-ins).
     pub fn set_theme(&mut self, i: usize) {
         self.theme = i.min(self.palettes.len().saturating_sub(1));
     }

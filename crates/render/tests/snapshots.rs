@@ -691,6 +691,11 @@ fn theme_palette(toml: &str) -> Palette {
         emissive_off: [0.0; 4],
         glow: get("glow"),
         outdoor_floor: get("outdoor_floor"),
+        edge_glow: toml
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("edge_glow"))
+            .and_then(|v| v.trim().strip_prefix('=')?.trim().parse().ok())
+            .unwrap_or(0.0),
     }
 }
 
@@ -1278,4 +1283,25 @@ fn lamp_light_stays_in_its_room() {
         }
         check(&format!("{name}_on"), &gpu, &on);
     }
+}
+
+/// Themes v3 (P10.4.3, ADR 0056): the devices house in Neon at Ultra, with the edge glow.
+/// The reference is Metal only; elsewhere it reports.
+#[test]
+fn neon_glow_ultra() {
+    let house = from_ron_str(include_str!("../../../examples/houses/devices.ron")).unwrap();
+    let geo = build_geometry(&house).unwrap();
+    let gpu = common::gpu();
+    let palette = theme_palette(include_str!("../../app/themes/neon.toml"));
+    assert!(palette.edge_glow > 0.0);
+    let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+    let mut objects = object_instances(&house, &palette);
+    light_lamps(&house, &mut objects, |_| WARM_WHITE);
+    r.set_house(&gpu, &geo, &objects);
+    r.set_quality(&gpu, QualitySettings::of(Quality::Ultra));
+    let (min, max) = bounds(&geo);
+    let img = render_offscreen(&gpu, &mut r, &iso_camera(min, max, SIZE), SIZE);
+    sanity(&img);
+    assert!(r.edge_glow_drawn());
+    check("neon_glow_ultra", &gpu, &img);
 }

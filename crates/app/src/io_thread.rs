@@ -22,7 +22,7 @@ use crate::hub_cli::unix_ms;
 use floorlight_core::alerts::ALERT_TICK_MS;
 use floorlight_core::sun::SUN_TICK_MS;
 use floorlight_hub::server::{self, HubEvent, ServerConfig, WebSwitch};
-use floorlight_protocol::{HubSettings, Notice, Role, SaveOutcome, ServerMsg, SourceId};
+use floorlight_protocol::{FieldKey, HubSettings, Notice, Role, SaveOutcome, ServerMsg, SourceId};
 
 use crate::config::HubConfig;
 
@@ -31,6 +31,11 @@ use tokio::sync::{Notify, mpsc};
 
 /// The interval of the HA client's clock tick (pings, missed-pong detection).
 const TICK: Duration = Duration::from_secs(1);
+
+/// The id range of the announcement commands (P10.6.5): the hub numbers client commands
+/// from 1 up, so the top of the range never meets them.
+const ANNOUNCE_ID_TOP: u32 = u32::MAX - 1;
+const ANNOUNCE_ID_BOTTOM: u32 = u32::MAX - 1_000_000;
 
 /// The bound on one frame sent to Home Assistant; past it the socket counts as dead, so a
 /// stalled HA never holds up the hub's events for longer (review M1).
@@ -45,7 +50,11 @@ const REFRESH_RETRY_MS: u64 = 30_000;
 
 /// Results of the blocking login and refresh calls (P6.2.1).
 enum AuthEvent {
-    Refreshed(Result<floorlight_ha::login::Tokens, floorlight_ha::login::LoginError>),
+    /// The renewal's [`RefreshState::seq`] and its result.
+    Refreshed(
+        u64,
+        Result<floorlight_ha::login::Tokens, floorlight_ha::login::LoginError>,
+    ),
     /// The login's sequence number and its step's result.
     Login(
         u64,
@@ -71,6 +80,8 @@ const LOGIN_TIMEOUT_MS: u64 = 5 * 60_000;
 /// The renewal of a login's access token.
 struct RefreshState {
     refresh: Token,
+    /// Tags the worker's result: a renewal of a replaced login is dropped (Q-APP-1).
+    seq: u64,
     /// When the current access token was issued (the loop's monotonic ms).
     issued_ms: u64,
     /// 0: unknown (renew at once).
@@ -93,6 +104,20 @@ pub struct IoConfig {
     /// A login's refresh token (P6.2.1): `token` is then a short-lived access token that
     /// is renewed in the background.
     pub refresh: Option<Token>,
+}
+
+impl RefreshState {
+    fn new(refresh: Token, seq: u64, issued_ms: u64, expires_in_s: u64) -> Self {
+        Self {
+            refresh,
+            seq,
+            issued_ms,
+            expires_in_s,
+            inflight: false,
+            retry_at_ms: None,
+            dead: false,
+        }
+    }
 }
 
 impl IoConfig {
@@ -263,6 +288,7 @@ impl IoThread {
                     .map(|s| s.hub.dashboards.clone())
                     .unwrap_or_default();
                 io.settings = settings;
+                io.open_profiles();
                 io.fanout.set_dashboards(dash, &io.core);
                 io.load_themes();
                 io.rebind_history();
@@ -353,6 +379,8 @@ struct Io {
     auth_tx: tokio::sync::mpsc::UnboundedSender<AuthEvent>,
     auth_rx: tokio::sync::mpsc::UnboundedReceiver<AuthEvent>,
     refresh: Option<RefreshState>,
+    /// The last [`RefreshState::seq`] handed out.
+    refresh_seq: u64,
     login: Option<LoginSlot>,
     login_seq: u64,
     /// `--demo` (P8.0.2): answers in place of Home Assistant.
@@ -363,6 +391,15 @@ struct Io {
     alerts_dirty: bool,
     /// Unix ms of the last timed alert evaluation.
     last_alert_ms: u64,
+    /// Which alerts were announced (P10.6.5).
+    announcer: floorlight_core::announce::Announcer,
+    /// The core's registry fetch for speakers by HA area was asked for.
+    registry_asked: bool,
+    /// HA's first full snapshot arrived: only then the alerts are real (before it, the
+    /// alerts present at start would count as new).
+    ha_ready: bool,
+    /// Ids of the announcement commands; counted down from the top, far from the hub's.
+    next_announce_id: u32,
 }
 
 impl Io {
@@ -406,20 +443,18 @@ impl Io {
             auth_tx,
             auth_rx,
             // due at once: the stored access token may have expired while we were off
-            refresh: cfg.refresh.clone().map(|r| RefreshState {
-                refresh: r,
-                issued_ms: 0,
-                expires_in_s: 0,
-                inflight: false,
-                retry_at_ms: None,
-                dead: false,
-            }),
+            refresh: cfg.refresh.clone().map(|r| RefreshState::new(r, 0, 0, 0)),
+            refresh_seq: 0,
             login: None,
             login_seq: 0,
             demo: None,
             alerts_stale: true,
             alerts_dirty: false,
             last_alert_ms: 0,
+            announcer: floorlight_core::announce::Announcer::new(),
+            registry_asked: false,
+            ha_ready: false,
+            next_announce_id: ANNOUNCE_ID_TOP,
             url: cfg.ha_url,
             tls,
             wake,
@@ -536,13 +571,23 @@ impl Io {
             return;
         };
         r.inflight = true;
-        let (token, tx, ca) = (r.refresh.clone(), self.auth_tx.clone(), self.ca_pem.clone());
+        let (token, seq) = (r.refresh.clone(), r.seq);
+        let (tx, ca) = (self.auth_tx.clone(), self.ca_pem.clone());
         tokio::task::spawn_blocking(move || {
             let agent = crate::ha_auth::agent(ca.as_deref());
-            let _ = tx.send(AuthEvent::Refreshed(crate::ha_auth::refresh(
-                &agent, &base, &token,
-            )));
+            let _ = tx.send(AuthEvent::Refreshed(
+                seq,
+                crate::ha_auth::refresh(&agent, &base, &token),
+            ));
         });
+    }
+
+    /// Replaces the login's renewal state; a renewal still running for the old one is
+    /// dropped when it answers.
+    fn set_refresh(&mut self, refresh: Option<Token>, issued_ms: u64, expires_in_s: u64) {
+        self.refresh_seq += 1;
+        let seq = self.refresh_seq;
+        self.refresh = refresh.map(|r| RefreshState::new(r, seq, issued_ms, expires_in_s));
     }
 
     fn start_login(&mut self, s: SessionId, url: &str, user: &str, password: String) {
@@ -629,8 +674,9 @@ impl Io {
         use floorlight_protocol::HaLoginState;
         let now_ms = self.now_ms();
         match ev {
-            AuthEvent::Refreshed(r) => {
-                let Some(st) = self.refresh.as_mut() else {
+            AuthEvent::Refreshed(seq, r) => {
+                // a renewal of a login that was replaced meanwhile (Q-APP-1)
+                let Some(st) = self.refresh.as_mut().filter(|st| st.seq == seq) else {
                     return;
                 };
                 st.inflight = false;
@@ -714,14 +760,7 @@ impl Io {
                         match self.store_login(&url, &t) {
                             Ok(()) => {
                                 self.token = t.access.clone();
-                                self.refresh = t.refresh.clone().map(|r| RefreshState {
-                                    refresh: r,
-                                    issued_ms: now_ms,
-                                    expires_in_s: t.expires_in_s,
-                                    inflight: false,
-                                    retry_at_ms: None,
-                                    dead: false,
-                                });
+                                self.set_refresh(t.refresh.clone(), now_ms, t.expires_in_s);
                                 self.restart_ha(url);
                                 HaLoginState::Done
                             }
@@ -840,6 +879,7 @@ impl Io {
         let (rev, doc) = (new.rev(), new.doc().to_owned());
         tracing::info!(path = %path.display(), rev, "serving another house");
         self.house = Some(new);
+        self.sync_house_stem();
         self.fanout.house_replaced(rev, &doc, &self.core);
         self.rebind_history();
         if let Some(f) = self.settings.as_mut() {
@@ -953,6 +993,7 @@ impl Io {
                             notes.extend(n);
                             self.load_themes();
                             if self.reload_after_bundle() {
+                                self.sync_profile_defaults();
                                 notes.push(Notice::new("bundle-note-reloaded"));
                             }
                             notes.push(Notice::new("bundle-note-restart"));
@@ -989,14 +1030,7 @@ impl Io {
         match crate::credentials::load_credentials(&files.credentials) {
             Ok(c) => {
                 self.token = c.ha_token;
-                self.refresh = c.ha_refresh.map(|r| RefreshState {
-                    refresh: r,
-                    issued_ms: 0,
-                    expires_in_s: 0,
-                    inflight: false,
-                    retry_at_ms: None,
-                    dead: false,
-                });
+                self.set_refresh(c.ha_refresh, 0, 0);
             }
             Err(e) => tracing::info!(error = %e, "no credentials after the bundle import"),
         }
@@ -1052,9 +1086,16 @@ impl Io {
         // once so the log line does not repeat
         if let Some(files) = self.settings.as_mut() {
             let mut changed = false;
-            for name in [&mut files.hub.theme_dark, &mut files.hub.theme_light]
-                .into_iter()
-                .flatten()
+            for name in files
+                .hub
+                .device_defaults
+                .iter_mut()
+                .filter(|(k, _)| {
+                    [FieldKey::ThemeDark, FieldKey::ThemeLight]
+                        .iter()
+                        .any(|f| f.as_str() == k.as_str())
+                })
+                .map(|(_, v)| v)
             {
                 let new = crate::themes::migrate_theme_name(name);
                 if new != name.as_str() {
@@ -1113,6 +1154,128 @@ impl Io {
         } else if std::mem::take(&mut self.alerts_dirty) {
             self.core.evaluate_alerts(now, &mut self.msgs);
         }
+        self.announce(now);
+    }
+
+    /// Announces new alerts on the speakers of the devices that want them (P10.6.5).
+    /// Every stored device counts, online or not: the alert concerns the house.
+    fn announce(&mut self, unix_ms: u64) {
+        // every evaluation, so the announcer knows when an alert ended (review M5)
+        let new = self.announcer.note(self.core.alerts(), unix_ms);
+        if !self.ha_ready || self.demo.is_some() || !new {
+            return;
+        }
+        let views = self.fanout.device_views();
+        if self.core.registry().is_none()
+            && !self.registry_asked
+            && views.iter().any(crate::announce_host::wants_auto)
+        {
+            // speakers by HA area need the registry; the first list only primes, so it is
+            // there before the first announcement
+            self.registry_asked = true;
+            let now_ms = self.now_ms();
+            self.ha.handle(
+                Input::ListRegistry {
+                    req: floorlight_core::core::INTERNAL_LIST_REQ,
+                    now_ms,
+                },
+                &mut self.out,
+            );
+        }
+        let house = self.house.as_ref().map(HouseHost::house);
+        let lang = crate::announce_host::hub_language();
+        let listeners: Vec<_> = views
+            .iter()
+            .filter_map(|v| crate::announce_host::listener(v, house, self.core.registry(), lang))
+            .collect();
+        let configured = self
+            .settings
+            .as_ref()
+            .and_then(|f| f.hub.tts_engine.as_deref());
+        let engine = crate::announce_host::engine(configured, self.core.entities().map(|(e, _)| e))
+            .map(str::to_owned);
+        if engine.is_none() && !listeners.is_empty() {
+            tracing::info!("no TTS engine in Home Assistant; alerts are not announced");
+        }
+        let minute =
+            (crate::local_time::day_ms(unix_ms, crate::local_time::offset_s()) / 60_000) as u16;
+        let (de, en) = (
+            floorlight_ui::I18n::new("de"),
+            floorlight_ui::I18n::new("en"),
+        );
+        let core = &self.core;
+        let cmds = self.announcer.on_alerts(
+            core.alerts(),
+            &listeners,
+            minute,
+            unix_ms,
+            engine.as_deref(),
+            &mut |a, l| {
+                let i18n = if l == "de" { &de } else { &en };
+                crate::announce_host::speech(a, core.entity(&a.entity), i18n, unix_ms)
+            },
+        );
+        for cmd in cmds {
+            tracing::info!(target = %cmd.target().id.as_str(), "announcing an alert");
+            self.send_announcement(cmd);
+        }
+    }
+
+    /// Sends one announcement command to HA (the demo has no speakers).
+    fn send_announcement(&mut self, cmd: floorlight_protocol::Command) {
+        if self.demo.is_some() {
+            return;
+        }
+        let id = floorlight_protocol::CommandId(self.next_announce_id);
+        self.next_announce_id = self
+            .next_announce_id
+            .checked_sub(1)
+            .filter(|&n| n > ANNOUNCE_ID_BOTTOM)
+            .unwrap_or(ANNOUNCE_ID_TOP);
+        let now_ms = self.now_ms();
+        self.ha.handle(
+            Input::Command {
+                id,
+                cmd: &cmd,
+                now_ms,
+            },
+            &mut self.out,
+        );
+    }
+
+    /// A test announcement on the speaker of the device that asked (P10.6.5); its mode
+    /// does not matter, so the speaker can be tried before turning announcements on.
+    fn test_announce(&mut self, session: SessionId, view: &floorlight_protocol::ProfileView) {
+        let house = self.house.as_ref().map(HouseHost::house);
+        let speaker = crate::announce_host::speaker(view, house, self.core.registry());
+        let configured = self
+            .settings
+            .as_ref()
+            .and_then(|f| f.hub.tts_engine.as_deref());
+        let engine = crate::announce_host::engine(configured, self.core.entities().map(|(e, _)| e))
+            .map(str::to_owned);
+        let (Some(speaker), Some(engine)) = (speaker, engine) else {
+            tracing::info!("test announcement: no speaker or no TTS engine");
+            self.fanout.send_to(
+                session,
+                ServerMsg::Refused {
+                    what: "test-announce".into(),
+                },
+                &self.core,
+            );
+            return;
+        };
+        let lang = match view.current(floorlight_protocol::FieldKey::Language).0 {
+            Some("de") => "de",
+            Some("en") => "en",
+            _ => crate::announce_host::hub_language(),
+        };
+        let text = floorlight_ui::I18n::new(lang)
+            .t("announce-test")
+            .into_owned();
+        let cmd = floorlight_core::announce::play_media(&speaker, &engine, &text, lang);
+        tracing::info!(target = %speaker.id.as_str(), "test announcement");
+        self.send_announcement(cmd);
     }
 
     /// Recomputes the sun every [`SUN_TICK_MS`]; the core sends it only when it moved
@@ -1386,7 +1549,8 @@ impl Io {
         if let Some(state) = ev.state
             && state != floorlight_protocol::ConnectionState::Connected
         {
-            self.core.mark_unavailable(ev.source, &mut self.msgs);
+            self.core
+                .mark_unavailable(ev.source, unix_ms() as f64 / 1000.0, &mut self.msgs);
         }
         self.core.on_source(
             ev.source,
@@ -1429,6 +1593,7 @@ impl Io {
                 role,
                 device,
                 transport,
+                ingress_user,
                 outlet,
                 reply,
             } => {
@@ -1444,6 +1609,8 @@ impl Io {
                     // an HA user through the panel: no paired device behind it; the
                     // marker lets a role change close these sessions (review I4)
                     self.fanout.bind_device(s, device);
+                    self.fanout
+                        .set_ingress(s, ingress_user.as_deref().unwrap_or_default());
                 } else if let Some(info) =
                     self.registry.as_ref().and_then(|r| r.device_info(device))
                 {
@@ -1609,6 +1776,7 @@ impl Io {
         if changed {
             // theme mode or picks may have changed: user theme files are read again too
             self.load_themes();
+            self.sync_profile_defaults();
         }
         self.fanout
             .send_to(s, ServerMsg::HubSettings(reply), &self.core);
@@ -1654,7 +1822,7 @@ impl Io {
         if ok {
             self.token = Token::new(token.trim());
             // a long-lived token replaces a login (P6.2.1)
-            self.refresh = None;
+            self.set_refresh(None, 0, 0);
             self.restart_ha(url.trim().to_string());
         }
     }
@@ -1730,6 +1898,17 @@ impl Io {
                 with_secrets,
                 apply,
             } => return self.import_bundle(s, &bytes, with_secrets, apply),
+            AdminRequest::ListProfiles => {
+                let paired = self
+                    .registry
+                    .as_ref()
+                    .map(Registry::devices)
+                    .unwrap_or_default();
+                let rows = self.fanout.profile_entries(&paired);
+                self.fanout
+                    .send_to(s, ServerMsg::Profiles(rows), &self.core);
+                return;
+            }
             _ => {}
         }
         let (reply, revoked) = match self.registry.as_mut() {
@@ -1740,7 +1919,63 @@ impl Io {
         self.fanout.send_to(s, reply, &self.core);
         if let Some(device) = revoked {
             self.fanout.close_device(device);
+            self.fanout
+                .remove_profile(floorlight_protocol::DeviceKey::Paired(device), &self.core);
         }
+    }
+
+    /// Serves the device profiles from `hub/device-profiles.toml` next to `hub.toml`
+    /// (ADR 0054), with the admin defaults from `hub.toml`. Without settings files
+    /// (tests) or with an unreadable store the profile requests are refused.
+    fn open_profiles(&mut self) {
+        let Some(files) = self.settings.as_ref() else {
+            return;
+        };
+        let Some(dir) = files.hub_toml.parent() else {
+            return;
+        };
+        let path = dir.join("hub").join("device-profiles.toml");
+        match floorlight_hub::profiles::ProfileStore::open(path) {
+            Ok(mut store) => {
+                store.load_defaults(files.hub.device_default_values());
+                self.fanout.set_profiles(store, unix_ms);
+            }
+            Err(e) => tracing::error!(error = %e, "device profiles unavailable"),
+        }
+        self.sync_house_stem();
+    }
+
+    /// Per-house profile values belong to the served house's file stem.
+    fn sync_house_stem(&mut self) {
+        let stem = self
+            .house
+            .as_ref()
+            .and_then(|h| h.path().file_stem()?.to_str().map(str::to_owned));
+        if let Some(stem) = stem {
+            self.fanout.set_house_stem(&stem, &self.core);
+        }
+    }
+
+    /// `hub.toml`'s `[device_defaults]` changed on this host (hub settings, a bundle):
+    /// every session gets its new profile.
+    fn sync_profile_defaults(&mut self) {
+        if let Some(files) = self.settings.as_ref() {
+            let values = files.hub.device_default_values();
+            self.fanout.set_profile_defaults(values, &self.core);
+        }
+    }
+
+    /// An admin changed the defaults for every device: they go to `hub.toml`, and the
+    /// themes follow (the theme defaults are among them).
+    fn save_profile_defaults(&mut self, values: &floorlight_protocol::Values) {
+        let Some(files) = self.settings.as_mut() else {
+            return;
+        };
+        files.hub.set_device_default_values(values);
+        if let Err(e) = files.hub.save(&files.hub_toml) {
+            tracing::error!(error = %e, "cannot save the device defaults to hub.toml");
+        }
+        self.load_themes();
     }
 
     /// Hands a client request to the HA client or the hub host.
@@ -1748,6 +1983,10 @@ impl Io {
         let now_ms = self.now_ms();
         let up = match routed {
             Some(Routed::Admin(s, req)) => return self.admin(s, req),
+            Some(Routed::Defaults(values)) => return self.save_profile_defaults(&values),
+            Some(Routed::TestAnnounce { session, view }) => {
+                return self.test_announce(session, &view);
+            }
             Some(Routed::SaveHouse { session, base, doc }) => {
                 return self.save_house(session, base, &doc);
             }
@@ -1815,6 +2054,11 @@ impl Io {
             }
             let new_location = self.out.core_config.is_some();
             self.alerts_dirty |= !self.out.diffs.is_empty();
+            if self.out.snapshot_complete && !self.ha_ready {
+                // the first evaluation after the snapshot primes the announcer
+                self.ha_ready = true;
+                self.alerts_dirty = true;
+            }
             if let Some(v) = self.out.ha_version.take() {
                 self.core.set_ha_version(&v, &mut self.msgs);
             }
@@ -1908,7 +2152,10 @@ impl Io {
                 }
                 other => {
                     self.socket = other;
-                    break;
+                    // an announcement queued frames after the send above
+                    if self.out.send.is_empty() || self.socket.is_none() {
+                        break;
+                    }
                 }
             }
         }
@@ -1969,5 +2216,32 @@ mod tests {
         assert!(!sun_due(t, t + SUN_TICK_MS - 1));
         assert!(sun_due(t, t + SUN_TICK_MS));
         assert!(sun_due(t, t - 1), "the clock jumped back");
+    }
+
+    /// Quality Q-APP-1: a renewal that answers after a new login neither sets its token
+    /// nor marks the new login dead.
+    #[tokio::test]
+    async fn a_late_refresh_does_not_touch_a_newer_login() {
+        use floorlight_ha::login::{LoginError, Tokens};
+        let tls = tokio_transport::tls_config(None).expect("tls");
+        let cfg = IoConfig {
+            token: Token::new("old-access"),
+            refresh: Some(Token::new("old-refresh")),
+            ..IoConfig::without_ha()
+        };
+        let mut io = Io::new(cfg, tls, None, None, IoWake::new());
+        let old = io.refresh.as_ref().expect("a login").seq;
+        io.set_refresh(Some(Token::new("new-refresh")), 0, 1800);
+        io.token = Token::new("new-access");
+
+        let stale = Tokens {
+            access: Token::new("stale-access"),
+            refresh: None,
+            expires_in_s: 1800,
+        };
+        io.on_auth(AuthEvent::Refreshed(old, Ok(stale)));
+        assert_eq!(io.token.expose(), "new-access");
+        io.on_auth(AuthEvent::Refreshed(old, Err(LoginError::InvalidAuth)));
+        assert!(!io.refresh.as_ref().expect("still a login").dead);
     }
 }

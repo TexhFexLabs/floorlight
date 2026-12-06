@@ -12,7 +12,7 @@ use floorlight_core::history::HistoryStore;
 use floorlight_core::sun::{DAY_ELEVATION_DEG, Location, solar_position};
 use floorlight_house::House;
 use floorlight_protocol::dash::{Dashboards, Metric};
-use floorlight_protocol::theme::{ThemeEntry, ThemeMode, ThemePalette, ThemeSpec};
+use floorlight_protocol::theme::{ThemeMode, ThemePalette, ThemeSpec};
 use floorlight_protocol::{
     AlertThresholds, ClientMsg, ConnectionState, EntityDiff, EntityRef, HubSettings, ListSource,
     Notice, PROTOCOL_VERSION, Role, SaveOutcome, ServerMsg, SourceId, SunState,
@@ -203,6 +203,7 @@ impl DemoCore {
             // Hide HA URL/token login controls in the browser demo while keeping theme
             // selection and quick-access settings working live in RAM.
             addon: true,
+            tts_engine: None,
         };
 
         Self {
@@ -271,39 +272,26 @@ impl DemoCore {
         if self.palettes.is_empty() {
             return None;
         }
-        let mode = match self.hub_settings.theme.as_deref() {
+        let default_mode = match self.hub_settings.theme.as_deref() {
             Some("light") => ThemeMode::Light,
             Some("auto") => ThemeMode::Auto,
             _ => ThemeMode::Dark,
         };
-        let pick = |wanted: Option<&str>, dark_fallback: bool| -> ThemePalette {
-            if let Some(name) = wanted
-                && let Some(p) = self.palettes.iter().find(|p| &*p.name == name)
-            {
-                return p.clone();
-            }
-            self.palettes
-                .iter()
-                .find(|p| p.dark == dark_fallback)
-                .cloned()
-                .unwrap_or_else(|| self.palettes[0].clone())
+        let mut spec = ThemeSpec {
+            palettes: self.palettes.clone(),
+            default_mode,
+            default_dark: "".into(),
+            default_light: "".into(),
         };
-        let dark = pick(self.hub_settings.theme_dark.as_deref(), true);
-        let light = pick(self.hub_settings.theme_light.as_deref(), false);
-        let available = self
-            .palettes
-            .iter()
-            .map(|p| ThemeEntry {
-                name: p.name.clone(),
-                dark: p.dark,
-            })
-            .collect();
-        Some(ThemeSpec {
-            mode,
-            dark,
-            light,
-            available,
-        })
+        // the admin defaults name existing themes (the same fallback as on a device)
+        let name = |spec: &ThemeSpec, wanted: Option<&str>, dark: bool| -> Box<str> {
+            spec.pick(wanted, dark)
+                .map(|p| p.name.clone())
+                .unwrap_or_default()
+        };
+        spec.default_dark = name(&spec, self.hub_settings.theme_dark.as_deref(), true);
+        spec.default_light = name(&spec, self.hub_settings.theme_light.as_deref(), false);
+        Some(spec)
     }
 
     fn snapshot_msg(&self) -> ServerMsg {
@@ -542,7 +530,7 @@ mod tests {
         );
         assert!(
             msgs.iter()
-                .any(|m| matches!(m, ServerMsg::Theme(t) if &*t.dark.name == "Obsidian"))
+                .any(|m| matches!(m, ServerMsg::Theme(t) if &*t.default_dark == "Obsidian"))
         );
         assert!(
             msgs.iter()
@@ -663,7 +651,7 @@ mod tests {
         let msgs: Vec<_> = std::iter::from_fn(|| client.try_recv()).collect();
         assert!(
             msgs.iter()
-                .any(|m| matches!(m, ServerMsg::Theme(t) if &*t.dark.name == "Ember"))
+                .any(|m| matches!(m, ServerMsg::Theme(t) if &*t.default_dark == "Ember"))
         );
     }
 }

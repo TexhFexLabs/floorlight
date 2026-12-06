@@ -1,9 +1,11 @@
+<img src="assets/brand/png/floorlight-128.png" width="96" alt="The floorlight app icon: an open box with a lit floor" align="right">
+
 # floorlight
 
 [![CI](https://github.com/TexhFexLabs/floorlight/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TexhFexLabs/floorlight/actions/workflows/ci.yml)
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Try%20in%20Browser-38bdf8)](https://texhfexlabs.github.io/floorlight/)
 
-> Version 1.1.2. Raspberry Pi performance is not verified on hardware yet.
+> Version 1.2.0. Raspberry Pi performance is not verified on hardware yet.
 
 floorlight shows your home as an interactive **3D model** and controls it through **Home Assistant**.
 Orbit, pan and zoom the house with finger or mouse. Tap a lamp in the model and it switches, visible in the
@@ -11,8 +13,8 @@ Orbit, pan and zoom the house with finger or mouse. Tap a lamp in the model and 
 glow, and the live sun shines through your real windows.
 
 It is a native Rust application (wgpu + winit + egui). One **hub** talks to Home Assistant; browsers, phones,
-the Mac and Linux apps and wall displays connect to it. The look is calm and flat, not photorealistic: six themes
-(Obsidian, Papier, Graphit Lime, Terminal, Ember, Blueprint Nacht), glass panels and one design system on the
+the Mac and Linux apps and wall displays connect to it. The look is calm and flat, not photorealistic: nine themes
+(Obsidian, Papier, Graphit Lime, Terminal, Ember, Blueprint Nacht, Neon, Fjord, Sand), each screen with its own, glass panels and one design system on the
 Mac, Linux and the web. Nothing is tailored to a specific home: everything house-specific lives in configuration
 and house files.
 
@@ -20,7 +22,7 @@ and house files.
 > ### [Try the Live Demo in your browser →](https://texhfexlabs.github.io/floorlight/)
 >
 > **No install, no account, no server required** — runs 100% locally in your browser via WebAssembly (WebGPU / WebGL2).
-> Orbit a furnished flat with an outdoor terrace and double patio doors, toggle & dim lights, inspect room climate heatmaps, active media players & the homelab rack, switch all six themes, or try the built-in house editor. Everything stays in browser memory — refresh the page at any time to reset.
+> Orbit a furnished flat with an outdoor terrace and double patio doors, toggle & dim lights, inspect room climate heatmaps, active media players & the homelab rack, switch all nine themes, or try the built-in house editor. Everything stays in browser memory — refresh the page at any time to reset.
 > Add [`?tour`](https://texhfexlabs.github.io/floorlight/?tour) for a hands-free tour, or `?lang=de` for German.
 
 | 3D view | Dashboard |
@@ -107,6 +109,7 @@ To use one with Claude Code, copy its folder to `~/.claude/skills/` (all project
 | [Install](docs/guide/install.md) | the three setups, downloads, build from source, roles, file locations |
 | [Home Assistant add-on](docs/guide/home-assistant-addon.md) | install in HA OS, sidebar panel, roles, options |
 | [Standalone hub and the web client](docs/guide/hub-and-web.md) | `.deb`, systemd, themes, active house |
+| [Device settings](docs/guide/device-settings.md) | every screen's own settings, defaults and locks, location room, UI size, hidden rooms, announcements |
 | [Kiosk](docs/guide/kiosk.md) | wall display under cage, as the hub or as a client |
 | [Connect your devices](docs/guide/connect-devices.md) | phones, the Mac and Linux apps, pairing codes, roles |
 | [Remote access](docs/guide/remote-access.md) | Tailscale or a reverse proxy |

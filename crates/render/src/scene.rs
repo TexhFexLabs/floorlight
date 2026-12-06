@@ -36,6 +36,8 @@ pub struct Palette {
     pub glow: [f32; 4],
     /// The floor slab of outdoor rooms (P9.2, ADR 0051).
     pub outdoor_floor: [f32; 4],
+    /// Glow on the edge lines, 0–1 (themes v3, ADR 0056); drawn at Ultra only.
+    pub edge_glow: f32,
 }
 
 impl Palette {
@@ -49,6 +51,7 @@ impl Palette {
             emissive_off: [0.0; 4],
             glow: [1.0, 0.665, 0.323, 1.0],
             outdoor_floor: [0.07, 0.10, 0.11, 1.0],
+            edge_glow: 0.0,
         }
     }
 }
@@ -65,6 +68,7 @@ impl From<&floorlight_protocol::theme::ThemePalette> for Palette {
             emissive_off: [0.0; 4],
             glow: p.glow,
             outdoor_floor: p.outdoor_floor,
+            edge_glow: p.edge_glow,
         }
     }
 }
