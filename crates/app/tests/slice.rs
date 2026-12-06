@@ -2,7 +2,7 @@
 //! reconciled with Home Assistant. Mock HA + I/O thread + `AppState` + offscreen renderer
 //! (lavapipe in CI, Metal on the Mac).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use floorlight_app::bench::{first_lamp_centre, project};
@@ -39,7 +39,14 @@ struct Slice {
     house: House,
     changes: Vec<(u32, BlockInstance)>,
     start: Instant,
+    /// Held for the whole test and declared last, so it is released only after the GPU
+    /// context above is dropped: one device at a time. On lavapipe, creating and dropping
+    /// devices in parallel test threads crashed this binary with SIGSEGV on CI (the same
+    /// cause as `crates/render/tests/common/mod.rs`).
+    _gpu_turn: MutexGuard<'static, ()>,
 }
+
+static GPU_TURN: Mutex<()> = Mutex::new(());
 
 fn house() -> (House, HouseGeometry) {
     let h = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
@@ -49,6 +56,8 @@ fn house() -> (House, HouseGeometry) {
 
 impl Slice {
     fn new(faults: Faults) -> Self {
+        // a test that panicked while holding the turn does not block the others
+        let gpu_turn = GPU_TURN.lock().unwrap_or_else(PoisonError::into_inner);
         let mock = MockHa::start(Scenario {
             entities: vec![MockEntity::new("light.demo", "off")],
             faults,
@@ -94,6 +103,7 @@ impl Slice {
             house,
             changes: Vec::new(),
             start: Instant::now(),
+            _gpu_turn: gpu_turn,
         };
         s.pump_until(|app| {
             app.replica.connection() == ConnectionState::Connected
