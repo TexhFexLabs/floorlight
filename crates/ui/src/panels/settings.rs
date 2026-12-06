@@ -537,6 +537,7 @@ impl SettingsPanel {
         let entry = list.iter().find(|e| e.key == key);
         let mut action = self.other_actions.show(ui, i18n, key, entry, list);
         ui.add_space(t.space[4]);
+        self.other.lockable = key != floorlight_protocol::DeviceKey::Local;
         self.other.show(ui, i18n, v, FormKind::Other);
         ui.add_space(t.space[4]);
         if let Some(a) = self.other_actions.danger(ui, i18n, key) {
@@ -2035,6 +2036,9 @@ struct ProfileForm {
     /// The admin locks (another device's form only), in the draft and as stored.
     locks: BTreeSet<FieldKey>,
     stored_locks: BTreeSet<FieldKey>,
+    /// Locks act on this device. Not on the hub's own display: it writes as an admin,
+    /// which no lock binds (review M6).
+    lockable: bool,
     error: Option<SettingsError>,
     menus: FormMenus,
 }
@@ -2176,7 +2180,7 @@ impl ProfileForm {
             locked: &locked,
             use_default: &use_default,
             picked: None,
-            lock_toggle: (kind == FormKind::Other).then_some((&*lock, &*lock_on)),
+            lock_toggle: (kind == FormKind::Other && self.lockable).then_some((&*lock, &*lock_on)),
             toggled: None,
         };
         form_sections(

@@ -138,6 +138,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Devices tab: an HA panel browser is listed as "Safari iPad", "Chrome Windows" and so on
   instead of its raw user agent; a device's own name is capped at 64 characters like a
   rename; an admin save of the defaults keeps keys written by a newer hub.
+- The hub display's form in the Devices tab offers no locks any more: the hub display writes
+  as an admin, so a lock there had no effect.
 
 ## [1.1.2] – 2026-12-04
 

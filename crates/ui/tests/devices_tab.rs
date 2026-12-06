@@ -345,3 +345,39 @@ fn admin_locks_another_devices_theme() {
     let locks = locks.unwrap_or_else(|| panic!("{sent:?}"));
     assert!(locks.contains(&FieldKey::ThemeMode), "{locks:?}");
 }
+
+/// Review M6: the hub's own display writes as an admin, so a lock would have no effect
+/// there; its form offers none.
+#[test]
+fn hub_display_form_has_no_locks() {
+    let (mut shell, server, mut host) = open();
+    server
+        .send(ServerMsg::Profiles(vec![
+            entry(ME, "Studio Mac", true, NOW_MS),
+            entry(DeviceKey::Local, "Hall display", true, NOW_MS),
+        ]))
+        .unwrap();
+    shell.wake(60, &mut host);
+    pass(&mut shell, &mut host, 80);
+    drain(&server);
+    click_label(&mut shell, &mut host, "Hall display", 100);
+    server
+        .send(ServerMsg::Profile {
+            key: Some(DeviceKey::Local),
+            mine: false,
+            view: ProfileView {
+                rev: 2,
+                house: "home".into(),
+                ..ProfileView::default()
+            },
+        })
+        .unwrap();
+    shell.wake(200, &mut host);
+    let out = pass(&mut shell, &mut host, 220);
+    assert!(
+        has(&out, "Theme mode"),
+        "the form is shown: {:?}",
+        texts(&out)
+    );
+    assert!(!has(&out, "Lock"), "{:?}", texts(&out));
+}
