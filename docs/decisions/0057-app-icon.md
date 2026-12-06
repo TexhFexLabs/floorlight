@@ -18,7 +18,7 @@ Up to 1.1 floorlight shipped placeholder icons (PWA 192/512, add-on `icon.png`/`
 - [O] The HA sidebar entry stays an `mdi:` icon (`panel_icon`; HA does not accept images there) and changes from `mdi:floor-plan` to **`mdi:cube-outline`**, which matches the box (owner at the P10.7.1 preview, 2026-12-06).
 - [O] P10.7.1 preview (2026-12-06): the small master and the Apple-grid margin of the `.icns` stay as proposed.
 - [C] **Packages** (P10.7.2): `floorlight.app` has `Contents/Resources/floorlight.icns` and `CFBundleIconFile`; the `.deb` installs `packaging/linux/floorlight.desktop` and the 256 px icon into `hicolor`, the tarball carries both under `packaging/linux/`; the web manifest lists the maskable icon; `index.html` and `demo.html` link `favicon.png`.
-- [C] **Rail logo** (`fl-cube.svg`, P10.7.2): a line drawing of the open box on the 24-unit grid of the icon set: outline, front rim, front edge, and the inner back corner with its floor lines.
+- [C] **Rail logo** (`fl-cube.svg`, P10.7.2): a line drawing of the open box on the 24-unit grid of the icon set: outline, front rim, front edge, and the inner back edge. No floor lines: at rail size they blur into a spot (P10.7.2 preview, variant B).
 
 ## Rationale
 - One script from two masters keeps every size consistent and makes an artwork change one edit plus `cargo xtask brand`.

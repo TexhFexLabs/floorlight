@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
   <!-- floorlight's own logo: the app icon's open box with low walls as a line drawing
        (ADR 0057; ISC like the rest of the set). Outline, front rim, front edge, and the
-       inner back corner with the floor lines it casts. -->
+       inner back edge; no floor lines, they blur at rail size (P10.7.2 preview). -->
   <path d="M12 4.5 20.5 9.3v5.4L12 19.5 3.5 14.7V9.3z" />
   <path d="M3.5 9.3 12 14.1l8.5-4.8" />
   <path d="M12 14.1v5.4" />
-  <path d="M12 4.5v5.4M8.3 12 12 9.9l3.7 2.1" />
+  <path d="M12 4.5v5.4" />
 </svg>

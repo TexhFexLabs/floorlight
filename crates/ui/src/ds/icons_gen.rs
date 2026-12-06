@@ -922,10 +922,6 @@ const FL_CUBE: &[IconPath] = &[
         closed: false,
         pts: &[[12.0, 4.5], [12.0, 9.9]],
     },
-    IconPath {
-        closed: false,
-        pts: &[[8.3, 12.0], [12.0, 9.9], [15.7, 12.0]],
-    },
 ];
 
 const HARD_DRIVE: &[IconPath] = &[
