@@ -243,6 +243,8 @@ fn hub_settings() -> floorlight_protocol::HubSettings {
         alerts: Default::default(),
         addon: false,
         tts_engine: None,
+        tts_language: None,
+        tts_voices: Vec::new(),
     }
 }
 
@@ -367,6 +369,8 @@ fn alert_thresholds_admin_only() {
     let mut hs = floorlight_protocol::HubSettings {
         addon: false,
         tts_engine: None,
+        tts_language: None,
+        tts_voices: Vec::new(),
         quick: Vec::new(),
         ha_url: None,
         theme: None,

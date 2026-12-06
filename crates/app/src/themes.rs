@@ -398,6 +398,8 @@ mod tests {
         HubSettings {
             addon: false,
             tts_engine: None,
+            tts_language: None,
+            tts_voices: Vec::new(),
             quick: Vec::new(),
             ha_url: None,
             theme: None,

@@ -80,6 +80,27 @@ fn language(view: &ProfileView, fallback: &str) -> Box<str> {
     }
 }
 
+/// The hub's voice settings for the announcements (1.2.1).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Voice<'a> {
+    /// The language set on the hub (`de-DE`); `None`: each device's language.
+    pub language: Option<&'a str>,
+    /// The languages the engine speaks; `None` while Home Assistant has not said.
+    pub supported: Option<&'a [Box<str>]>,
+}
+
+impl Voice<'_> {
+    /// The text language and the engine's language code for a device speaking `device`.
+    pub fn resolve(&self, device: &str) -> (Box<str>, Option<Box<str>>) {
+        let lang = floorlight_core::announce::text_language(self.language, device);
+        let code = match self.language {
+            Some(l) => Some(l.into()),
+            None => floorlight_core::announce::voice_language(&lang, self.supported),
+        };
+        (lang, code)
+    }
+}
+
 /// The listener for one device: `None` unless its mode is `announce` and it has a
 /// speaker. Quiet hours default to the device's kiosk night window.
 pub fn listener(
@@ -87,6 +108,7 @@ pub fn listener(
     house: Option<&House>,
     registry: Option<&[EntityInfo]>,
     fallback_lang: &str,
+    voice: Voice<'_>,
 ) -> Option<Listener> {
     if view.current(FieldKey::AnnounceMode).0 != Some("announce") {
         return None;
@@ -95,11 +117,13 @@ pub fn listener(
     let quiet = set(FieldKey::AnnounceQuiet)
         .or_else(|| set(FieldKey::KioskNight))
         .and_then(window);
+    let (lang, code) = voice.resolve(&language(view, fallback_lang));
     Some(Listener {
         speaker: speaker(view, house, registry)?,
         min: min_severity(view.current(FieldKey::AnnounceMin).0),
         quiet,
-        lang: language(view, fallback_lang),
+        lang,
+        voice: code,
     })
 }
 
@@ -211,7 +235,7 @@ mod tests {
     fn auto_speaker_uses_location_room_player() {
         let h = house();
         let v = view(&[(FieldKey::AnnounceMode, "announce")], Some(&room_id(&h)));
-        let l = listener(&v, Some(&h), None, "en").unwrap();
+        let l = listener(&v, Some(&h), None, "en", Voice::default()).unwrap();
         assert_eq!(l.speaker, e("media_player.kitchen"));
         assert_eq!(l.min, AlertSeverity::Notice);
         assert!(wants_auto(&v));
@@ -254,13 +278,43 @@ mod tests {
             ],
             Some(&room_id(&h)),
         );
-        let l = listener(&v, Some(&h), None, "en").unwrap();
+        let l = listener(&v, Some(&h), None, "en", Voice::default()).unwrap();
         assert_eq!(l.speaker, e("media_player.hall"));
         assert_eq!(l.min, AlertSeverity::Critical);
         assert_eq!(&*l.lang, "de");
         assert!(!wants_auto(&v));
         let off = view(&[(FieldKey::AnnounceSpeaker, "media_player.hall")], None);
-        assert!(listener(&off, Some(&h), None, "en").is_none());
+        assert!(listener(&off, Some(&h), None, "en", Voice::default()).is_none());
+    }
+
+    /// 1.2.1: the device's language is matched to the engine's list (HA Cloud: `de` →
+    /// `de-DE`); a language set on the hub wins and picks the texts' language.
+    #[test]
+    fn voice_follows_the_engines_list_or_the_hub() {
+        let v = view(
+            &[
+                (FieldKey::AnnounceMode, "announce"),
+                (FieldKey::AnnounceSpeaker, "media_player.hall"),
+                (FieldKey::Language, "de"),
+            ],
+            None,
+        );
+        let cloud: Vec<Box<str>> = vec!["de-AT".into(), "de-DE".into(), "en-US".into()];
+        let auto = Voice {
+            language: None,
+            supported: Some(&cloud),
+        };
+        let l = listener(&v, None, None, "en", auto).unwrap();
+        assert_eq!((&*l.lang, l.voice.as_deref()), ("de", Some("de-DE")));
+        let set = Voice {
+            language: Some("en-US"),
+            supported: Some(&cloud),
+        };
+        let l = listener(&v, None, None, "de", set).unwrap();
+        assert_eq!((&*l.lang, l.voice.as_deref()), ("en", Some("en-US")));
+        // unknown list: the plain code, as before
+        let l = listener(&v, None, None, "en", Voice::default()).unwrap();
+        assert_eq!(l.voice.as_deref(), Some("de"));
     }
 
     #[test]
@@ -274,7 +328,9 @@ mod tests {
             None,
         );
         assert_eq!(
-            listener(&v, None, None, "en").unwrap().quiet,
+            listener(&v, None, None, "en", Voice::default())
+                .unwrap()
+                .quiet,
             Some((22 * 60, 6 * 60 + 30))
         );
         let mut own = v.clone();
@@ -282,7 +338,9 @@ mod tests {
             .values
             .insert(FieldKey::AnnounceQuiet, "12:00-13:00".into());
         assert_eq!(
-            listener(&own, None, None, "en").unwrap().quiet,
+            listener(&own, None, None, "en", Voice::default())
+                .unwrap()
+                .quiet,
             Some((720, 780))
         );
     }

@@ -59,6 +59,7 @@ struct Shared {
     auth: Mutex<AuthState>,
     users: Vec<crate::scenario::MockUser>,
     auth_list: Vec<(String, bool)>,
+    tts_engines: Vec<(String, Vec<String>)>,
     access_ttl_s: u64,
 }
 
@@ -245,6 +246,7 @@ impl MockHa {
             auth: Mutex::new(AuthState::default()),
             users: scenario.users,
             auth_list: scenario.auth_list,
+            tts_engines: scenario.tts_engines,
             access_ttl_s: scenario.access_ttl_s,
         });
 
@@ -797,6 +799,15 @@ fn handle(
         "config/device_registry/list" | "config/area_registry/list" => {
             conn.send_json(json!({"id": id, "type": "result", "success": true, "result": []}));
         }
+        "tts/engine/list" => {
+            let providers: Vec<Value> = shared
+                .tts_engines
+                .iter()
+                .map(|(e, l)| json!({"engine_id": e, "supported_languages": l}))
+                .collect();
+            conn.send_json(json!({"id": id, "type": "result", "success": true,
+                "result": {"providers": providers}}));
+        }
         "config/auth/list" if shared.auth_list.is_empty() => conn.send_json(json!({
             "id": id, "type": "result", "success": false,
             "error": {"code": "unauthorized", "message": "Unauthorized"}
@@ -853,6 +864,13 @@ fn call_service(id: u64, msg: &Value, shared: &Shared, conn: &mut Conn, rx: &Rec
             std::thread::sleep(POLL);
         }
     }
+    if let Some(lang) = unsupported_tts_language(&data, &shared.tts_engines) {
+        conn.send_json(json!({
+            "id": id, "type": "result", "success": false,
+            "error": {"code": "home_assistant_error", "message": format!("Language {lang} is not supported")}
+        }));
+        return;
+    }
     if shared.faults.reject_services.contains(&domain) {
         conn.send_json(json!({
             "id": id, "type": "result", "success": false,
@@ -882,6 +900,18 @@ fn call_service(id: u64, msg: &Value, shared: &Shared, conn: &mut Conn, rx: &Rec
     // Like HA: the state change reaches subscribers before the service result.
     drain(conn, rx);
     conn.send_json(json!({"id": id, "type": "result", "success": true, "result": {"context": {"id": "01MOCK"}}}));
+}
+
+/// The `language` of a `media-source://tts/<engine>?…` id that `<engine>` does not
+/// speak (1.2.1); `None` for other ids, unknown engines and ids without a language.
+fn unsupported_tts_language(data: &Value, engines: &[(String, Vec<String>)]) -> Option<String> {
+    let id = data["media_content_id"].as_str()?;
+    let (engine, query) = id.strip_prefix("media-source://tts/")?.split_once('?')?;
+    let (_, langs) = engines.iter().find(|(e, _)| e == engine)?;
+    let lang = query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("language="))?;
+    (!langs.iter().any(|l| l == lang)).then(|| lang.to_owned())
 }
 
 /// `/auth/login_flow`, `/auth/login_flow/<id>` and `/auth/token` (P6.2.1), shaped like

@@ -204,6 +204,8 @@ impl DemoCore {
             // selection and quick-access settings working live in RAM.
             addon: true,
             tts_engine: None,
+            tts_language: None,
+            tts_voices: Vec::new(),
         };
 
         Self {

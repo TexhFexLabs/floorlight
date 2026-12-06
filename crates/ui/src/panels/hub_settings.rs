@@ -44,6 +44,8 @@ struct Draft {
     pub(crate) quick: Vec<floorlight_protocol::EntityRef>,
     /// The announcements' TTS engine (P10.5.3); `None`: the first one HA has.
     tts_engine: Option<String>,
+    /// The voice's language (1.2.1); `None`: each device's language.
+    tts_language: Option<String>,
 }
 
 impl Draft {
@@ -61,6 +63,7 @@ impl Draft {
             battery_pct: s.alerts.battery_pct as f32,
             quick: s.quick.clone(),
             tts_engine: s.tts_engine.as_deref().map(Into::into),
+            tts_language: s.tts_language.as_deref().map(Into::into),
         }
     }
 
@@ -75,6 +78,9 @@ impl Draft {
         Some(HubSettings {
             addon: base.addon,
             tts_engine: self.tts_engine.as_deref().map(Into::into),
+            tts_language: self.tts_language.as_deref().map(Into::into),
+            // read-only: the core host fills it from Home Assistant
+            tts_voices: base.tts_voices.clone(),
             quick: self.quick.clone(),
             // the URL changes only together with the token (`SetCredentials`, review I1)
             ha_url: base.ha_url.clone(),
@@ -624,6 +630,8 @@ mod tests {
         HubSettings {
             addon: false,
             tts_engine: None,
+            tts_language: None,
+            tts_voices: Vec::new(),
             quick: Vec::new(),
             ha_url: Some("ws://ha:8123/api/websocket".into()),
             theme: None,
