@@ -533,8 +533,6 @@ pub struct Shell {
     /// `replica.profile_rev()` and `replica.profile_conflicts()` last handled (phase 10).
     profile_seen: u32,
     conflicts_seen: u32,
-    /// The last profile of this device: the base of an edit made while the hub is away.
-    last_profile: Option<floorlight_protocol::ProfileView>,
     /// Settings saved while the hub was away; sent with the next profile (ADR 0054).
     pending_profile: Option<(
         crate::app::settings::DeviceSettings,
@@ -641,7 +639,6 @@ impl Shell {
             prefs: None,
             profile_seen: 0,
             conflicts_seen: 0,
-            last_profile: None,
             pending_profile: None,
             heat: crate::heat::HeatState::default(),
             heat_stale: true,
@@ -1914,21 +1911,24 @@ impl Shell {
         let Some((key, view)) = self.state.replica.profile() else {
             return;
         };
-        let (key, view) = (key.copied(), view.clone());
+        let (key, mut view) = (key.copied(), view.clone());
         let mut local = host.device_settings();
         if key.is_some() {
             if let Some((pending, edits)) = self.pending_profile.take() {
-                let base = self.last_profile.as_ref().unwrap_or(&view);
+                // onto the profile the hub just sent, so edits an admin made meanwhile do
+                // not turn the offline save into a conflict (Q-UI-1)
                 let own = match &edits {
-                    Some(e) => profile::apply_edits(base, e),
-                    None => profile::own_layer(base, &pending),
+                    Some(e) => profile::apply_edits(&view, e),
+                    None => profile::own_layer(&view, &pending),
                 };
                 self.send(ClientMsg::SetProfile {
                     target: None,
                     house: view.house.clone(),
-                    own,
-                    base_rev: base.rev,
+                    own: own.clone(),
+                    base_rev: view.rev,
                 });
+                // show what the hub will answer with, not its values from before the save
+                view.own = own;
             } else if !local.profile_synced && view.rev == 0 && view.own.is_empty() {
                 let own = profile::first_upload(&local, &view.house);
                 local.profile_synced = true;
@@ -1944,7 +1944,6 @@ impl Shell {
                         base_rev: 0,
                     });
                     // the hub answers with the profile that holds them
-                    self.last_profile = Some(view);
                     return;
                 }
             }
@@ -1957,7 +1956,6 @@ impl Shell {
             tracing::warn!(error = %e, "cannot keep the device profile locally");
         }
         self.apply_device_settings(&eff);
-        self.last_profile = Some(view);
     }
 
     /// Carries out what an admin asked this device to do (P10.5.4, design §4.5): Reload
@@ -2097,9 +2095,16 @@ impl Shell {
                 if let Err(e) = s.validate() {
                     self.ui.settings.failed(e);
                 } else {
+                    let before = host.device_settings();
                     match host.set_device_settings(&s) {
                         Ok(()) => {
-                            let edits = self.ui.settings.take_profile_edit();
+                            // without a profile (hub away) the changed fields, so the
+                            // reconnect does not override an admin's edits (Q-UI-1)
+                            let edits = self.ui.settings.take_profile_edit().or_else(|| {
+                                before
+                                    .profile_synced
+                                    .then(|| crate::app::profile::changed_fields(&before, &s))
+                            });
                             self.send_profile_edit(&s, edits);
                             self.apply_device_settings(&s);
                             self.ui.settings.saved(*s);
@@ -3017,7 +3022,18 @@ impl Shell {
         // at once, also without the hub's themes (the built-ins), and only once
         self.apply_theme(&pal);
         self.state.mark_theme_shown(&pal);
-        self.send_profile_edit(&s, None);
+        // only the theme fields: the whole layer would drop own values that equal the
+        // admin default (Q-UI-2)
+        let slot_key = if pal.dark {
+            floorlight_protocol::FieldKey::ThemeDark
+        } else {
+            floorlight_protocol::FieldKey::ThemeLight
+        };
+        let edits = [floorlight_protocol::FieldKey::ThemeMode, slot_key]
+            .into_iter()
+            .map(|k| (k, crate::app::profile::value_of(&s, k).map(Into::into)))
+            .collect();
+        self.send_profile_edit(&s, Some(edits));
         self.request_redraw();
     }
 

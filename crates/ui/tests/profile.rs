@@ -378,3 +378,77 @@ fn locked_theme_does_not_switch() {
     let t = texts(&out);
     assert!(t.iter().any(|s| s.contains("locked")), "{t:?}");
 }
+
+/// Quality Q-UI-1: an edit saved while the hub was away is merged onto the profile the
+/// hub sends at the reconnect, even if an admin changed it meanwhile, and the UI does
+/// not fall back to the hub's old values while the hub answers.
+#[test]
+fn offline_edit_survives_a_newer_hub_profile() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1280, 800), vec![], "en");
+    welcome(&server);
+    profile(&server, Profile::default(), Profile::default(), 5);
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    drain(&server);
+    server
+        .send(ServerMsg::HubLink(ConnectionState::Disconnected))
+        .unwrap();
+    shell.wake(20, &mut host);
+    settle(&mut shell, &mut host);
+    let mut edit = host.device.clone();
+    edit.language = Some("de".into());
+    shell.ui.settings_action = Some(SettingsAction::SaveDevice(Box::new(edit)));
+    settle(&mut shell, &mut host);
+    drain(&server);
+    // back, and an admin changed this device meanwhile
+    server
+        .send(ServerMsg::HubLink(ConnectionState::Connected))
+        .unwrap();
+    welcome(&server);
+    profile(
+        &server,
+        layer(&[(FieldKey::Motion, "reduced")]),
+        Profile::default(),
+        7,
+    );
+    shell.wake(60, &mut host);
+    settle(&mut shell, &mut host);
+    let sent = set_profiles(&drain(&server));
+    assert_eq!(sent.len(), 1);
+    let (own, base) = &sent[0];
+    assert_eq!(*base, 7, "based on the profile the hub just sent");
+    let get = |k| own.values.get(&k).map(AsRef::as_ref);
+    assert_eq!(get(FieldKey::Language), Some("de"));
+    assert_eq!(
+        get(FieldKey::Motion),
+        Some("reduced"),
+        "the admin's edit stays"
+    );
+    assert_eq!(shell.ui.i18n.lang(), "de", "no flash back to the old value");
+    assert_eq!(host.device.language.as_deref(), Some("de"));
+}
+
+/// Quality Q-UI-2: a theme pick sends only the theme fields; an own value that equals
+/// the admin default stays own (it must not follow a later default change).
+#[test]
+fn theme_pick_keeps_an_own_value_equal_to_the_default() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 900), vec![], "en");
+    welcome(&server);
+    theme_spec(&server);
+    profile(
+        &server,
+        layer(&[(FieldKey::Motion, "reduced")]),
+        layer(&[(FieldKey::Motion, "reduced")]),
+        3,
+    );
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    drain(&server);
+    pick_theme(&mut shell, &mut host, "Neon");
+    let sent = set_profiles(&drain(&server));
+    assert_eq!(sent.len(), 1);
+    let own = &sent[0].0;
+    let get = |k| own.values.get(&k).map(AsRef::as_ref);
+    assert_eq!(get(FieldKey::ThemeDark), Some("Neon"));
+    assert_eq!(get(FieldKey::Motion), Some("reduced"));
+}

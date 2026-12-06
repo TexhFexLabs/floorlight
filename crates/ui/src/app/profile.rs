@@ -332,6 +332,19 @@ pub fn field_edits(
     edits
 }
 
+/// The managed fields `after` changes against `before`, each as an own value. For a save
+/// without a known profile (the hub was away): sent as edits at the reconnect, so only
+/// these fields override the profile the hub has then (Q-UI-1).
+pub fn changed_fields(before: &DeviceSettings, after: &DeviceSettings) -> FieldEdits {
+    MANAGED
+        .into_iter()
+        .filter_map(|key| {
+            let new = value_of(after, key)?;
+            (value_of(before, key).as_ref() != Some(&new)).then(|| (key, Some(new.into())))
+        })
+        .collect()
+}
+
 /// The own layer to send for `edits` on top of the latest profile; locks are the hub's.
 pub fn apply_edits(view: &ProfileView, edits: &FieldEdits) -> Profile {
     let mut own = view.own.clone();

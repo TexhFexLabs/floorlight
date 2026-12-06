@@ -1749,12 +1749,8 @@ impl SettingsPanel {
                 .add_enabled(changed, egui::Button::new(i18n.t("settings-save")))
                 .clicked()
             {
-                match night.and_then(|_| candidate.validate()) {
-                    Ok(()) => {
-                        action = Some(SettingsAction::SaveDevice(Box::new(candidate.clone())))
-                    }
-                    Err(e) => self.error = Some(e),
-                }
+                // the same path as the save bar: field edits, not the whole layer (Q-UI-2)
+                action = self.save_candidate();
             }
             if self.restart_needed
                 && v.info.restart_supported
