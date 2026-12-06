@@ -482,3 +482,36 @@ fn motion_setting_applies_live() {
         floorlight_ui::ds::MotionMode::Expressive
     );
 }
+
+/// Quality Q-UI-3: Save in the closing question saves every dirty form, not only the
+/// first, and quits only when nothing is left unsaved.
+#[test]
+fn save_on_close_saves_every_dirty_tab() {
+    let (mut shell, s, mut host) = open(Role::Admin);
+    s.send(ServerMsg::HubSettings(hub_settings())).unwrap();
+    shell.wake(90, &mut host);
+    pass(&mut shell, &mut host, 100);
+    drain(&s);
+    // a device edit, and (the settings window over the editor switches tabs without
+    // asking) a hub edit
+    click_label(&mut shell, &mut host, "Important", 120);
+    shell.ui.settings.tab = Tab::Hub;
+    shell.ui.page_request = Some(Page::Settings(Tab::Hub));
+    pass(&mut shell, &mut host, 200);
+    click_label(&mut shell, &mut host, "Light", 300);
+    assert!(shell.ui.settings.tab_dirty(Tab::Device));
+    assert!(shell.ui.settings.tab_dirty(Tab::Hub));
+
+    assert!(!shell.close_requested());
+    pass(&mut shell, &mut host, 400);
+    click_label(&mut shell, &mut host, "Save", 500);
+    pass(&mut shell, &mut host, 600);
+    assert_eq!(host.stores, 1, "the device form was saved");
+    let sent = drain(&s);
+    assert!(
+        sent.iter()
+            .any(|m| matches!(m, floorlight_protocol::ClientMsg::SetHubSettings(_))),
+        "the hub form was saved: {sent:?}"
+    );
+    assert!(shell.take_quit(), "everything saved: the window closes");
+}

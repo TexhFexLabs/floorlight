@@ -2827,18 +2827,51 @@ impl Shell {
                 self.leave_to(target, now_ms, host);
             }
             LeaveAction::Save => {
-                let tab = self.ui.settings.dirty_tab();
-                match tab.map(|t| self.ui.settings.save_tab(t)) {
-                    Some(SaveOutcome::Saved(a)) => {
-                        self.ui.settings_action = Some(*a);
-                        self.settings_actions(host);
-                        if self.ui.settings.error().is_none() {
-                            self.leave_to(target, now_ms, host);
-                        }
+                // every dirty form, not only the one the question names (Q-UI-3); a list
+                // taken first, as a hub form stays dirty until the hub answers
+                let mut dirty = Vec::new();
+                for t in
+                    std::iter::once(self.ui.settings.tab).chain(crate::panels::settings::Tab::ALL)
+                {
+                    if self.ui.settings.tab_dirty(t) && !dirty.contains(&t) {
+                        dirty.push(t);
                     }
-                    // the form shows why it cannot be saved; stay on it
-                    Some(SaveOutcome::Invalid) => {}
-                    Some(SaveOutcome::Nothing) | None => self.leave_to(target, now_ms, host),
+                }
+                let mut saved = true;
+                for tab in dirty {
+                    match self.ui.settings.save_tab(tab) {
+                        SaveOutcome::Saved(a) => {
+                            self.ui.settings_action = Some(*a);
+                            self.settings_actions(host);
+                            if self.ui.settings.error().is_some() {
+                                saved = false;
+                                break;
+                            }
+                        }
+                        // the form shows why it cannot be saved: stay on it
+                        SaveOutcome::Invalid => {
+                            if matches!(self.ui.page, Page::Settings(_)) {
+                                self.navigate_unguarded(Page::Settings(tab), now_ms, host);
+                            } else {
+                                self.ui.settings.tab = tab;
+                            }
+                            saved = false;
+                            break;
+                        }
+                        SaveOutcome::Nothing => {}
+                    }
+                }
+                match target {
+                    // every save is sent; a hub form stays dirty until the hub answers,
+                    // so do not ask again
+                    LeaveTarget::Quit if saved => {
+                        if self.editor.as_ref().is_some_and(|e| e.dirty) {
+                            self.save_house();
+                        }
+                        self.ui.quit_request = true;
+                    }
+                    _ if saved => self.leave_to(target, now_ms, host),
+                    _ => {}
                 }
             }
         }
@@ -2854,10 +2887,8 @@ impl Shell {
                 self.ui.settings.tab = tab;
             }
             LeaveTarget::Page(p) => self.navigate_unguarded(p, now_ms, host),
-            LeaveTarget::Quit => {
-                self.close_requested();
-                self.ui.quit_request = true;
-            }
+            // only with nothing left unsaved; otherwise the question opens again
+            LeaveTarget::Quit => self.ui.quit_request = self.close_requested(),
         }
     }
 
