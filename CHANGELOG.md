@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   about 10 ms per frame (orbit p95 24 ms instead of 14 ms, budget 16.7 ms). Auto now leaves
   them off on these GPUs; High picked by hand keeps them (ADR 0059).
 
+### Security
+
+- `serde_json` 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650: unchecked `RawValue` from a
+  map, stack overflow on deeply nested untrusted JSON).
+
 ## [1.2.2] – 2026-12-06
 
 ### Fixed
