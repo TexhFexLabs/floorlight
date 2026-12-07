@@ -1,5 +1,5 @@
 # 0052. Room lighting: face light, lamp light, contact shadows
-- Status: Accepted (owner decision, 2026-12-02: options 1 + 3 of the 3D depth demo plus room-bound lamp light, everywhere; the details delegated to Claude)
+- Status: Accepted, contact shadows under Auto on low-power Intel iGPUs superseded by [0059](0059-no-contact-shadows-on-low-power-igpus.md) (owner decision, 2026-12-02: options 1 + 3 of the 3D depth demo plus room-bound lamp light, everywhere; the details delegated to Claude)
 - Date: 2026-12-02
 - Decided by: Owner (face light, lamp light that stays in its room, contact shadows at High); Claude (L1–L3 mechanism, numbers, tiers)
 - Supersedes: the line "There is no dynamic light per lamp" of [0019](0019-lighting-glow-and-sun-shadows.md), and the SSAO line of [0045](0045-quality-ultra.md) (SSAO is no longer Ultra-only). Extends [0042](0042-scene-cache-and-backdrop-blur.md) (scene cache) and [0049](0049-auto-quality-on-low-power-igpus.md).
