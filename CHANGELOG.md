@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.3] – 2026-12-07
+
+### Fixed
+
+- Smooth 3D view on low-power Intel boards (ZimaBoard and other Apollo/Gemini Lake
+  iGPUs) again: since 1.1.0, quality Auto turned on the contact shadows there, which cost
+  about 10 ms per frame (orbit p95 24 ms instead of 14 ms, budget 16.7 ms). Auto now leaves
+  them off on these GPUs; High picked by hand keeps them (ADR 0059).
+
 ## [1.2.2] – 2026-12-06
 
 ### Fixed
