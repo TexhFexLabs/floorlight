@@ -3,6 +3,9 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 1.2.3
+- Smoother 3D view on low-power Intel boards: quality Auto leaves the contact shadows off there (they cost about 10 ms per frame).
+
 ## 1.2.2
 - Maintenance release: no add-on changes (the Mac app shows its icon in the Dock when started from source).
 

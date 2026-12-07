@@ -148,12 +148,14 @@ pub fn low_power_igpu(adapter_name: &str) -> bool {
 
 impl QualitySettings {
     /// The preset of a level `Auto` resolved to on `adapter_name`: like [`Self::of`], but
-    /// High on a [`low_power_igpu`] uses the 1024² shadow map (ADR 0049). A level the user
-    /// picked by hand always uses [`Self::of`].
+    /// High on a [`low_power_igpu`] uses the 1024² shadow map (ADR 0049) and no contact
+    /// shadows (their half-resolution SSAO costs about 10 ms per 1080p frame there). A level
+    /// the user picked by hand always uses [`Self::of`].
     pub fn auto(level: Quality, adapter_name: &str) -> Self {
         let mut s = Self::of(level);
         if matches!(level, Quality::High | Quality::Auto) && low_power_igpu(adapter_name) {
             s.shadow = crate::shadow::SHADOW_SIZE_LOW;
+            s.ssao = false;
         }
         s
     }
@@ -287,7 +289,7 @@ mod tests {
     /// ADR 0049 (preview 5): under Auto, High on a low-power Intel iGPU uses the 1024²
     /// shadow map; everything else, and every other adapter, keeps the preset.
     #[test]
-    fn auto_high_on_low_power_igpu_uses_the_small_shadow_map() {
+    fn auto_high_on_low_power_igpu_uses_the_small_shadow_map_and_no_ssao() {
         for name in [
             "Intel(R) HD Graphics 500 (APL 2)",
             "Intel(R) HD Graphics 505 (APL 3)",
@@ -301,9 +303,10 @@ mod tests {
                 s,
                 QualitySettings {
                     shadow: crate::shadow::SHADOW_SIZE_LOW,
+                    ssao: false,
                     ..QualitySettings::of(Quality::High)
                 },
-                "only the shadow map changes"
+                "only the shadow map and the contact shadows change"
             );
         }
         for name in [
