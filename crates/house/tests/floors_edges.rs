@@ -297,17 +297,23 @@ fn minimal_house_geometry() {
 }
 
 /// P2.3.1: every feature edge knows its wall (or `u32::MAX` for floor outlines), so the
-/// cutaway can lower a wall's edges with the wall.
+/// cutaway can lower a wall's edges with the wall. ADR 0063: a room walled all around has
+/// no floor outline (its border is the walls' bottom line).
 #[test]
 fn edges_carry_their_wall_tag() {
     let h = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
     let geo = build_geometry(&h).unwrap();
     let f = &geo.floors[0];
     assert_eq!(f.edge_tags.len(), f.edges.len());
+    assert_eq!(f.edge_tags2.len(), f.edges.len());
+    assert_eq!(f.edge_kinds.len(), f.edges.len());
     let walls = h.floors[0].walls.len() as u32;
     assert!(f.edge_tags.iter().any(|&t| t < walls), "wall edges");
-    assert!(f.edge_tags.contains(&u32::MAX), "floor outline edges");
-    assert!(f.edge_tags.iter().all(|&t| t < walls || t == u32::MAX));
+    assert!(
+        !f.edge_tags.contains(&u32::MAX),
+        "no floor outline along walls"
+    );
+    assert!(f.edge_tags.iter().chain(&f.edge_tags2).all(|&t| t < walls));
     // an edge at the top of wall w1 (y = -0.12 … 0.12, z = 2.6) belongs to w1
     let top_w1 = f
         .edges
