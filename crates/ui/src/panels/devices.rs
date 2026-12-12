@@ -462,8 +462,15 @@ impl DevicesPanel {
             self.copy_rect = None;
             if let Some((c, (left, part))) = shown {
                 crate::ds::surfaces::Section::separator(ui);
-                let qr =
-                    pair_base.and_then(|base| self.qr.get(&crate::qr::pair_url(base, &c.code)));
+                let qr = pair_base.and_then(|base| {
+                    // with the certificate's fingerprint, so the iOS app can check it
+                    // (ADR 0071); a browser ignores it
+                    let url = match &c.fingerprint {
+                        Some(fp) => crate::qr::pair_url_with_fingerprint(base, &c.code, fp),
+                        None => crate::qr::pair_url(base, &c.code),
+                    };
+                    self.qr.get(&url)
+                });
                 let wide = qr.is_some() && ui.available_width() >= 560.0;
                 let mut copy_rect = None;
                 let mut code_block = |ui: &mut egui::Ui| {
