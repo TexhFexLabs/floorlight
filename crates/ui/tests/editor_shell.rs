@@ -492,3 +492,39 @@ fn clicking_led_strip_in_room_selects_only_the_strip() {
     assert!(text_pos(&out, "Raum").is_some());
     assert!(text_pos(&out, "Streifen neu zeichnen").is_none());
 }
+
+/// ADR 0063: the inspector without a selection runs the plan check; a crossing wall shows
+/// up with a button that selects it.
+#[test]
+fn inspector_runs_the_plan_check() {
+    let (mut shell, _s, mut host) = editor_shell();
+    let out = shell.ui_pass_for_test(100, &mut host);
+    assert!(
+        texts(&out).iter().any(|t| t == "Plan check"),
+        "{:?}",
+        texts(&out)
+    );
+    let f = shell.scene.house.floors[0].clone();
+    let mut crossing = f.clone();
+    crossing.nodes.insert("x1".into(), (-1.0, 1.0));
+    crossing.nodes.insert("x2".into(), (50.0, 1.0));
+    crossing.walls.push(floorlight_house::Wall {
+        id: "wx".into(),
+        from: "x1".into(),
+        to: "x2".into(),
+        thickness: 0.1,
+        height: None,
+        openings: vec![],
+    });
+    let findings = shell
+        .editor_mut_for_test()
+        .unwrap()
+        .plan_findings(&crossing);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.kind == floorlight_house::FindingKind::CrossingWalls),
+        "{findings:?}"
+    );
+    assert!(shell.editor_mut_for_test().unwrap().plan_findings(&f).len() < findings.len());
+}

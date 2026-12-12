@@ -60,6 +60,9 @@ pub enum Ghost {
 /// Editor state; the house itself belongs to the app.
 #[derive(Debug)]
 pub struct Editor {
+    /// The plan check's findings and the floor fingerprint they were computed for
+    /// (ADR 0063).
+    check_cache: Option<(u64, Vec<floorlight_house::Finding>)>,
     /// The floor-plan underlay (1.3): the shell asks the host for a file when set.
     pub underlay_import: bool,
     /// The underlay texture the shell has for the edited floor: (asset id, texture).
@@ -155,12 +158,46 @@ fn floor_bounds(house: &House, floor: usize) -> Option<Aabb> {
 }
 
 impl Editor {
+    /// The validator's findings for floor `f` (ADR 0063), recomputed only when the floor's
+    /// nodes, walls or rooms changed.
+    pub fn plan_findings(&mut self, f: &floorlight_house::Floor) -> Vec<floorlight_house::Finding> {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        f.id.as_str().hash(&mut h);
+        for (id, &(x, y)) in &f.nodes {
+            id.as_str().hash(&mut h);
+            x.to_bits().hash(&mut h);
+            y.to_bits().hash(&mut h);
+        }
+        for w in &f.walls {
+            (w.id.as_str(), w.from.as_str(), w.to.as_str()).hash(&mut h);
+            w.thickness.to_bits().hash(&mut h);
+        }
+        for r in &f.rooms {
+            r.id.as_str().hash(&mut h);
+            r.outdoor.hash(&mut h);
+            for n in &r.boundary {
+                n.as_str().hash(&mut h);
+            }
+        }
+        let key = h.finish();
+        match &self.check_cache {
+            Some((k, v)) if *k == key => v.clone(),
+            _ => {
+                let v = floorlight_house::validate_floor(f);
+                self.check_cache = Some((key, v.clone()));
+                v
+            }
+        }
+    }
+
     pub fn new(house: &House, viewport: Vec2) -> Self {
         let mut plan = PlanCamera::default();
         if let Some(b) = floor_bounds(house, 0) {
             plan.fit(b, viewport);
         }
         Self {
+            check_cache: None,
             underlay_import: false,
             underlay_tex: None,
             calibrate: None,

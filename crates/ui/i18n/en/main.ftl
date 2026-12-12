@@ -1099,3 +1099,15 @@ underlay-error-too-large = The image is larger than 8 MiB.
 underlay-error-not-image = This file is not a PNG or JPEG image.
 underlay-error-demo = The demo cannot store images.
 underlay-error-failed = The hub could not store the image.
+
+## Plan check (ADR 0063)
+check-title = Plan check
+check-ok = No problems in the floor plan.
+check-crossing = Two walls cross each other.
+check-node-on-wall = A point lies on a wall without splitting it.
+check-overlap = Two rooms or outdoor areas overlap.
+check-merge = Two walls continue straight and could be one wall.
+check-zero = A wall is shorter than 1 cm.
+check-duplicate = Two walls join the same points.
+check-unknown-node = A wall or room names a point that does not exist.
+check-show = Show
