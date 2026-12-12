@@ -13,8 +13,8 @@ Orbit, pan and zoom the house with finger or mouse. Tap a lamp in the model and 
 glow, and the live sun shines through your real windows.
 
 It is a native Rust application (wgpu + winit + egui). One **hub** talks to Home Assistant; browsers, phones,
-the Mac and Linux apps and wall displays connect to it. The look is calm and flat, not photorealistic: nine themes
-(Obsidian, Papier, Graphit Lime, Terminal, Ember, Blueprint Nacht, Neon, Fjord, Sand), each screen with its own, glass panels and one design system on the
+the Mac and Linux apps and wall displays connect to it. The look is a clean, monochrome web-app style, not photorealistic: eleven themes
+(Mono Dark and Mono Light by default, plus Obsidian, Papier, Graphit Lime, Terminal, Ember, Blueprint Nacht, Neon, Fjord, Sand), each screen with its own, solid panels and one design system on the
 Mac, Linux and the web. Nothing is tailored to a specific home: everything house-specific lives in configuration
 and house files.
 

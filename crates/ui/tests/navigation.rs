@@ -296,3 +296,22 @@ fn deep_link_opens_its_page() {
     );
     assert_eq!(shell.ui.page, Page::Scene3d);
 }
+
+/// Design system v2: the header's Home Assistant chip opens the connection popover (the
+/// rail's connection dot is gone), with the way to the HA settings and pairing.
+#[test]
+fn ha_chip_opens_the_connection_popover() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 900), vec![], "en");
+    welcome(&server, Role::Admin);
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    let chip = shell.ui.nav_rect(NavTarget::Connection).expect("HA chip");
+    click(&mut shell, &mut host, chip.center(), 64);
+    assert!(shell.ui.conn_popover_open);
+    let out = shell.ui_pass_for_test(96, &mut host);
+    assert!(
+        text_pos(&out, "Pair a device").is_some(),
+        "{:?}",
+        texts(&out)
+    );
+}

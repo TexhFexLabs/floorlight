@@ -4710,12 +4710,9 @@ fn build_ui(
                     Some(crate::panels::hub_settings::HubSettingsAction::Refresh);
             }
         }
+        // the HA chip opens the connection popover: state, HA settings, pair a device
         if header_out.ha {
-            ui.page_request = Some(Page::Settings(if admin {
-                crate::panels::settings::Tab::HomeAssistant
-            } else {
-                crate::panels::settings::Tab::Device
-            }));
+            ui.conn_popover_open = !ui.conn_popover_open;
         }
         let _ = (conn_tip.as_ref(), l_theme.as_ref());
         // Theme popover anchored to the rail's Theme button (P8.3.1)
@@ -4764,6 +4761,7 @@ fn build_ui(
             && let Some(anchor) = ui.nav_rect(NavTarget::Connection)
         {
             let mut pair = false;
+            let mut open_ha = false;
             crate::ds::surfaces::Popover::new("rail-connection", anchor)
                 .width(220.0)
                 .show(root.ctx(), &mut ui.conn_popover_open, |area| {
@@ -4778,8 +4776,15 @@ fn build_ui(
                         );
                         area.label(crate::ds::text::small(conn_tip.as_ref(), &tk).color(tk.text));
                     });
+                    area.add_space(tk.space[2]);
+                    open_ha = crate::ds::widgets::Button::new(&ui.i18n.t("nav-ha-label"))
+                        .kind(crate::ds::widgets::ButtonKind::Secondary)
+                        .size(crate::ds::widgets::ButtonSize::S)
+                        .icon(crate::ds::icon::Icon::SlidersHorizontal)
+                        .show(area)
+                        .clicked();
                     if admin {
-                        area.add_space(tk.space[2]);
+                        area.add_space(tk.space[1]);
                         pair = crate::ds::widgets::Button::new(&ui.i18n.t("devices-pair"))
                             .kind(crate::ds::widgets::ButtonKind::Secondary)
                             .size(crate::ds::widgets::ButtonSize::S)
@@ -4791,6 +4796,14 @@ fn build_ui(
             if pair {
                 ui.conn_popover_open = false;
                 ui.page_request = Some(Page::Settings(crate::panels::settings::Tab::Devices));
+            }
+            if open_ha {
+                ui.conn_popover_open = false;
+                ui.page_request = Some(Page::Settings(if admin {
+                    crate::panels::settings::Tab::HomeAssistant
+                } else {
+                    crate::panels::settings::Tab::Device
+                }));
             }
         }
         // House picker popover in the header breadcrumb (P7.6.3 / P8.3.1, admin only)
