@@ -10,6 +10,7 @@ pub mod io;
 pub mod mesh;
 pub mod model;
 pub mod openings;
+pub mod outline;
 pub mod parts;
 pub mod presets;
 pub mod roof;
