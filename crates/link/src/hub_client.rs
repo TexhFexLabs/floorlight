@@ -532,28 +532,26 @@ impl Link {
                 }
                 Err(ConnectError::Other(m)) => {
                     tracing::debug!(route = %route.describe(), error = %m, "route failed");
-                    // a fatal refusal of another route stays the reason while no route works
                     if !matches!(
                         last,
                         ConnectError::Refused(_) | ConnectError::CertificateChanged
-                    ) || self.dead.iter().all(|d| !d)
-                    {
+                    ) {
                         last = ConnectError::Other(m);
                     }
                 }
             }
         }
-        // fatal only when every route refused for good
-        match last {
-            ConnectError::Refused(_) | ConnectError::CertificateChanged
-                if !self.dead.iter().all(|d| *d) =>
-            {
-                Err(ConnectError::Other(
-                    "no route to the hub works right now".into(),
-                ))
-            }
-            e => Err(e),
+        // fatal only when every route refused for good; otherwise retry with backoff
+        if self.dead.iter().all(|d| *d) {
+            return Err(match last {
+                ConnectError::Other(_) => ConnectError::Refused("every route refused".into()),
+                e => e,
+            });
         }
+        Err(match last {
+            ConnectError::Other(m) => ConnectError::Other(m),
+            _ => ConnectError::Other("no route to the hub works right now".into()),
+        })
     }
 
     /// A fresh access token for the ingress route (refreshed through HA's login flow

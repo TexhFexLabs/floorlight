@@ -276,10 +276,8 @@ impl MobileApp {
         if routes.is_empty() {
             return Err("no stored way to the hub".into());
         }
-        let Backend::Waiting { server, io } =
-            std::mem::replace(&mut self.backend, Backend::Switching)
-        else {
-            return Err("the hub link already runs".into());
+        let Some((server, io)) = self.take_waiting() else {
+            return Err("the hub link or the demo already runs".into());
         };
         let link = HubLink::spawn_routes(routes, server, io, Liveness::default())?;
         self.host.process.hub = self
@@ -295,17 +293,16 @@ impl MobileApp {
     }
 
     fn start_demo(&mut self) {
-        let Backend::Waiting { server, .. } =
-            std::mem::replace(&mut self.backend, Backend::Switching)
-        else {
-            return;
-        };
+        // parse first: a failure must not cost the waiting server end
         let house = match floorlight_house::from_ron_str(DEMO_HOUSE_RON) {
             Ok(h) => h,
             Err(e) => {
                 tracing::error!(error = %e, "the demo house does not load");
                 return;
             }
+        };
+        let Some((server, _io)) = self.take_waiting() else {
+            return;
         };
         let core = DemoCore::new(
             &house,
@@ -331,6 +328,21 @@ impl MobileApp {
         self.sync_setup();
         self.pump_demo();
         self.host.request_redraw();
+    }
+
+    /// The waiting server end, if nothing feeds the shell yet; a running link or demo
+    /// stays untouched.
+    fn take_waiting(&mut self) -> Option<(ServerEnd, Arc<IoWake>)> {
+        if !matches!(self.backend, Backend::Waiting { .. }) {
+            return None;
+        }
+        match std::mem::replace(&mut self.backend, Backend::Switching) {
+            Backend::Waiting { server, io } => Some((server, io)),
+            other => {
+                self.backend = other;
+                None
+            }
+        }
     }
 
     /// The shell hides its welcome card while the first run shows.
@@ -906,6 +918,15 @@ mod tests {
         assert!(a.open_url("floorlight://open?room=kitchen").is_some());
         assert!(a.open_url("floorlight://open").is_none());
         assert!(a.open_url("floorlight://nope?room=x").is_none());
+    }
+
+    #[test]
+    fn a_second_start_keeps_what_runs() {
+        let (mut a, _) = demo("twice");
+        a.run(Request::Demo);
+        assert!(a.in_demo(), "the running demo stays");
+        assert!(a.start_link().is_err());
+        assert!(a.in_demo());
     }
 
     #[test]
