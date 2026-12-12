@@ -37,8 +37,30 @@ clients included, which have no file system.
 - [C] `--demo` and the web demo answer with a synthetic picture
   (`floorlight_sources::demo::camera_picture`).
 
+### Asset store (floor-plan underlays)
+- [C] `ClientMsg::PutAsset { req, name, bytes }` (admin only, like `SaveHouse`) →
+  `ServerMsg::AssetStored { req, result: Ok((id, (w, h))) | Err(Notice) }`. The core host
+  accepts PNG or JPEG up to **8 MiB** (`ASSET_MAX_UPLOAD`), decodes it with the artwork limits,
+  fits it into **2048 px** (`ASSET_MAX_PX`, the content texture limit of ADR 0035) without
+  upscaling, converts it to **8-bit grey** and stores it as PNG under
+  `<houses dir>/assets/<id>.png`. The id is the SHA-256 (64 lower-case hex characters) of
+  the stored bytes: the same picture stores once, a stored file is never rewritten.
+  Decoding runs in `spawn_blocking`; refusals are notices (`asset-too-large`,
+  `asset-not-an-image`, `asset-store-failed`, `asset-demo` in the browser demo).
+- [C] `ClientMsg::GetAsset { id }` (any role: the house shows it) → `ServerMsg::Asset { id,
+  px, luma }` with the grey pixels row by row (≤ 4 MiB); `(0, 0)` and empty `luma` when the
+  hub has no such asset. The id is checked (64 hex characters) before the file system is
+  touched, so a path never comes from a client.
+- [C] The house refers to the asset by id (`Floor.underlay`, ADR 0067). Clients fetch it
+  once per id and keep a few grey textures. Settings bundles carry `houses/assets/*.png`
+  (checked as PNG within the limits on import, skipped when the same id exists).
+- [C] Grey instead of colour: a plan only needs lines, grey is a quarter of RGBA on the wire
+  and in memory, and the editor tints it with the theme.
+
 ## Rationale
 - One bump for the package; appending keeps the version mismatch decodable.
+- Content addressing makes the store idempotent and safe to share between houses, and a
+  bundle import can never overwrite another picture.
 
 ## Consequences
 - The HA add-on, the apps and the web client update together (as for protocol 5).

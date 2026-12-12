@@ -10,7 +10,9 @@
 floorlight shows your home as an interactive **3D model** and controls it through **Home Assistant**.
 Orbit, pan and zoom the house with finger or mouse. Tap a lamp in the model and it switches, visible in the
 **next frame**. Overlays float above devices (media players, room climate, weather stations, servers), lit lamps
-glow, and the live sun shines through your real windows.
+glow, and the live sun shines through your real windows. Tap a room for all its devices at once, hold and
+drag a lamp to dim it, see camera snapshots, who is in which room, power and energy, running appliances, the
+robot vacuum, and any sensor as a heatmap.
 
 It is a native Rust application (wgpu + winit + egui). One **hub** talks to Home Assistant; browsers, phones,
 the Mac and Linux apps and wall displays connect to it. The look is a clean, monochrome web-app style, not photorealistic: eleven themes
@@ -113,7 +115,8 @@ To use one with Claude Code, copy its folder to `~/.claude/skills/` (all project
 | [Kiosk](docs/guide/kiosk.md) | wall display under cage, as the hub or as a client |
 | [Connect your devices](docs/guide/connect-devices.md) | phones, the Mac and Linux apps, pairing codes, roles |
 | [Remote access](docs/guide/remote-access.md) | Tailscale or a reverse proxy |
-| [Your first house](docs/guide/first-house.md) | import from Sweet Home 3D or draw it in the editor |
+| [Your first house](docs/guide/first-house.md) | import from Sweet Home 3D or draw it in the editor, floor-plan underlay |
+| [House features](docs/guide/house-features.md) | room control, dragging lamps and blinds, cameras, people, energy, appliances, vacuum, heatmap sources |
 | [Connect Home Assistant](docs/guide/home-assistant.md) | sign in, tokens, what floorlight uses |
 | [House API](docs/guide/house-api.md) | read and replace the house over HTTP |
 | [More sources](docs/guide/sources.md) | another Home Assistant, Prometheus, Glances, Uptime Kuma |

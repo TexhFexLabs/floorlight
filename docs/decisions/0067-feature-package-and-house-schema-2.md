@@ -30,6 +30,26 @@ A 1.2 build that reads a house with an unknown enum variant fails with a RON par
   areas stay ignored (SPEC §5, §9). Every feature reads entities the user binds in the house
   file; nothing is discovered from HA areas.
 
+- [C] **Floor-plan underlay.** `Floor.underlay: Option<Underlay { asset, px, origin,
+  m_per_px, rotation_deg, opacity, locked }>` refers to an image in the hub's asset store by
+  its content id (ADR 0068), so web clients see it too. Image pixels run right and down from
+  `origin` (the top-left corner on the floor), the image turns counter-clockwise around it.
+  The two-point calibration sets `m_per_px` from two image points and their real distance
+  and keeps the first point where it was (`floorlight_house::underlay`). The editor draws it
+  as one textured quad under the grid; locked underlays cannot be turned or calibrated.
+- [C] **Heatmap sources.** Besides the built-in values, the heatmap shows room power and any
+  numeric sensor kind (grouped by device class, else unit) bound to a room or placed as a
+  measuring point (`Measurement.entity`). Points fill the rooms of their floor by
+  inverse-distance weighting (power 2, a room's own points first, exact in the texel that
+  holds a point) in a new render module beside the field (`heat/points.rs`); a room's own
+  sensor wins over points. Known kinds have fixed scales, others use their data's range.
+  The field is refilled only when a bound value changes (no per-frame work).
+- [C] **Kiosk screensaver.** `KioskSettings.orbit_s` (profile field `kiosk_orbit`, appended
+  to `FieldKey`, `[kiosk] orbit_s`, off by default, 10–3600 s): after that idle time the
+  house turns at the demo site's idle speed (ADR 0053: 4°/s, 30 FPS). Input stops it, a
+  busy scene (another page, a panel, the editor, a camera flight) restarts the wait, and a
+  dimmed or dark screen never turns, so the dim and night rules of ADR 0029 stay unchanged.
+
 ## Rationale
 - One bump for the whole package keeps the version story simple: 1.3 reads every older
   file, a 1.2 app says "update" instead of a parse error.
