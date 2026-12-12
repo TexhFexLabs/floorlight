@@ -437,6 +437,16 @@ heat-off = Aus
 heat-temperature = Temperatur
 heat-humidity = Luftfeuchte
 heat-co2 = CO₂
+heat-power = Leistung
+heat-signal = WLAN-Signal
+heat-illuminance = Helligkeit
+heat-pm25 = Feinstaub PM2,5
+heat-pm10 = Feinstaub PM10
+heat-noise = Lautstärke
+heat-battery = Batterie
+heat-moisture = Feuchte
+heat-sensor-other = Sensoren: { $kind }
+heat-no-sources-other = Kein Raum und kein Messpunkt hat mehr einen Sensor dieser Art.
 
 views-title = Ansichten
 views-save = Ansicht speichern

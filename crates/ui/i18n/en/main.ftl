@@ -437,6 +437,16 @@ heat-off = Off
 heat-temperature = Temperature
 heat-humidity = Humidity
 heat-co2 = CO₂
+heat-power = Power
+heat-signal = Wi-Fi signal
+heat-illuminance = Brightness
+heat-pm25 = Fine dust PM2.5
+heat-pm10 = Fine dust PM10
+heat-noise = Noise
+heat-battery = Battery
+heat-moisture = Moisture
+heat-sensor-other = Sensors: { $kind }
+heat-no-sources-other = No room or measuring point has a sensor of this kind any more.
 
 views-title = Views
 views-save = Save view

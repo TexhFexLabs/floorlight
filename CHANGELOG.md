@@ -51,6 +51,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its opacity and rotation, lock it, and trace over it. The hub stores the image (grey,
   at most 2048 px, in `assets/` next to the house files, by content hash), so every client,
   the web client too, gets the same picture; settings bundles include the stored images.
+- Heatmap sources beyond temperature, humidity and CO₂: room power and any numeric sensor
+  bound to a room (the room form's values, sensor objects inside it) or placed as a
+  measuring point (`entity` on a measurement, e.g. ESPHome `wifi_signal`). Points are
+  interpolated over the rooms of their floor (a room's own points first), on fixed scales
+  for known kinds (Wi-Fi signal −90…−30 dBm, brightness 0…500 lx, …) or the data's range.
+  Temperature, humidity and CO₂ measuring points now feed their heatmaps too.
 
 ### Changed
 

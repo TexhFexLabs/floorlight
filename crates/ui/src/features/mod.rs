@@ -8,6 +8,7 @@ pub mod appliance;
 pub mod camera;
 pub mod energy;
 pub mod energy_view;
+pub mod heat_sources;
 pub mod layer;
 pub mod people;
 pub mod room;
