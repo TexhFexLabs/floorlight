@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   floor (tinted while an optional motion sensor reports motion); a tap opens its panel with
   a snapshot the hub fetches through Home Assistant (clients never see the token), refreshed
   every 10 seconds while the panel is open. No live stream.
+- People in rooms: list people in the house file (`people`: a `person` or
+  `device_tracker` plus an optional area sensor such as Bermuda's or ESPresense's
+  `sensor.*_area`); a marker with their initials stands in the room the sensor names
+  (matched to room ids and names, or through the new `area_map`), with home, away and
+  zones as the fallback. Markers live in the dynamic layer and never rebuild a mesh.
 
 ### Changed
 

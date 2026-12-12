@@ -12,6 +12,10 @@ use crate::app::redraw::Class;
 
 /// Fields of view float this far above their floor (above the floor slab, below markers).
 const FAN_LIFT_M: f32 = 0.03;
+/// People markers float at head height above their floor.
+const PERSON_LIFT_M: f32 = 1.1;
+/// A person marker's radius, logical px.
+pub const PERSON_RADIUS_PX: f32 = 13.0;
 
 /// A camera's field of view on its floor.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,6 +33,8 @@ pub struct CameraFan {
 #[derive(Clone, Debug, Default)]
 pub struct FeatureLayer {
     pub cameras: Vec<CameraFan>,
+    /// The people of the house and their area sensors (placed each frame).
+    pub people: Vec<(EntityRef, Option<EntityRef>)>,
 }
 
 impl FeatureLayer {
@@ -48,25 +54,40 @@ impl FeatureLayer {
                 }
             }
         }
+        out.people = house
+            .people
+            .iter()
+            .map(|p| (p.entity.to_ref(), p.area.as_ref().map(|a| a.to_ref())))
+            .collect();
         out
     }
 
     pub fn is_empty(&self) -> bool {
-        self.cameras.is_empty()
+        self.cameras.is_empty() && self.people.is_empty()
     }
 
     /// Every entity the layer shows, with its floor and how it refreshes.
+    /// People may be on any floor: their floor is `usize::MAX` (shown whenever the layer
+    /// is drawn).
     pub fn entities(&self) -> Vec<(EntityRef, usize, Class)> {
+        let people = self.people.iter().flat_map(|(p, a)| {
+            std::iter::once(p.clone())
+                .chain(a.clone())
+                .map(|e| (e, usize::MAX, Class::Discrete))
+        });
         self.cameras
             .iter()
             .filter_map(|c| c.motion.clone().map(|m| (m, c.floor, Class::Discrete)))
+            .chain(people)
             .collect()
     }
 
     /// Paints the layer. `lift` gives a floor's view lift, `None` when it is not shown.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
         ctx: &egui::Context,
+        house: &House,
         replica: &Replica,
         view_proj: Mat4,
         lift: &dyn Fn(usize) -> Option<f32>,
@@ -116,6 +137,32 @@ impl FeatureLayer {
             }
             painter.add(egui::Shape::mesh(mesh));
         }
+        if !self.people.is_empty() {
+            let places = super::people::locate(house, replica);
+            let spots = super::people::marker_spots(house, &places);
+            let font = crate::ds::text::font(crate::ds::text::Weight::SemiBold, 11.0);
+            for (p, spot) in places.iter().zip(spots) {
+                let Some((floor, at)) = spot else { continue };
+                let Some(dz) = lift(floor) else { continue };
+                let z = house.floors[floor].elevation + PERSON_LIFT_M + dz;
+                let Some(s) = to_screen(at.extend(z)) else {
+                    continue;
+                };
+                painter.circle(
+                    s,
+                    PERSON_RADIUS_PX,
+                    tokens.accent,
+                    egui::Stroke::new(2.0, tokens.bg),
+                );
+                painter.text(
+                    s,
+                    egui::Align2::CENTER_CENTER,
+                    &p.initials,
+                    font.clone(),
+                    tokens.on_accent,
+                );
+            }
+        }
     }
 }
 
@@ -148,5 +195,21 @@ mod tests {
         let e = layer.entities();
         assert_eq!(e.len(), 1);
         assert_eq!(e[0].0.id.as_str(), "binary_sensor.door_motion");
+    }
+
+    /// People bind their tracker and area sensor on every floor (they move between them).
+    #[test]
+    fn people_bind_tracker_and_area_on_any_floor() {
+        let mut h = from_ron_str(include_str!("../../../../examples/houses/minimal.ron")).unwrap();
+        h.people = vec![floorlight_house::Person {
+            entity: Entity("person.alex".into()),
+            area: Some(Entity("sensor.alex_area".into())),
+        }];
+        let layer = FeatureLayer::from_house(&h);
+        assert!(!layer.is_empty());
+        let e = layer.entities();
+        let ids: Vec<&str> = e.iter().map(|(id, ..)| id.id.as_str()).collect();
+        assert_eq!(ids, ["person.alex", "sensor.alex_area"]);
+        assert!(e.iter().all(|(_, f, _)| *f == usize::MAX));
     }
 }

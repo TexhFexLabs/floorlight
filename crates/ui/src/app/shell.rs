@@ -4282,6 +4282,7 @@ fn build_ui(
             let view_proj = app.camera.view_proj(Vec2::new(vp.x, vp.y));
             ui.layer.draw(
                 root.ctx(),
+                house,
                 &app.replica,
                 view_proj,
                 &|f| app.floor_lift(f),
