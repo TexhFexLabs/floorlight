@@ -423,6 +423,34 @@ pub async fn connect_hub(
     }
 }
 
+/// Proves the add-on answers through ingress for this login: opens a session and the hub
+/// WebSocket behind HA's proxy, then closes both. The app calls it before it stores a new
+/// HA login, so a login without a reachable add-on is never kept (review phase-13 I3).
+/// Blocking (its own runtime). Returns the add-on's slug, for the app to keep.
+///
+/// # Errors
+/// [`IngressError::NoAddon`] without the add-on (or without access to it), the other
+/// variants as in [`open_session`] and [`connect_hub`].
+pub fn probe_addon(
+    base: &str,
+    access_token: &str,
+    ca_pem: Option<&[u8]>,
+) -> Result<String, IngressError> {
+    let tls =
+        tokio_transport::tls_config(ca_pem).map_err(|e| IngressError::Other(e.to_string()))?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()
+        .map_err(|e| IngressError::Other(e.to_string()))?;
+    rt.block_on(async {
+        let session = open_session(base, access_token, None, &tls).await?;
+        let mut ws = connect_hub(base, &session, &tls).await?;
+        let _ = tokio::time::timeout(CALL_TIMEOUT, ws.close(None)).await;
+        Ok(session.slug)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

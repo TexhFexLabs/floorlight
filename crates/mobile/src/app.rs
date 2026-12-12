@@ -11,7 +11,9 @@ use std::time::Instant;
 
 use floorlight_core::{IN_PROC_CAPACITY, ServerEnd, in_proc_pair};
 use floorlight_link::IoWake;
-use floorlight_link::hub_client::{self, HubLink, HubTarget, LinkConfig, Liveness, Route};
+use floorlight_link::hub_client::{
+    self, HubLink, HubTarget, LinkConfig, LinkFailure, Liveness, Route,
+};
 use floorlight_render::{GpuContext, GpuOptions, OrbitCamera, gpu::create_instance};
 use floorlight_ui::I18n;
 use floorlight_ui::app::settings::{ProcessInfo, ProcessRole};
@@ -48,12 +50,23 @@ enum Backend {
     Switching,
 }
 
+/// A Home Assistant sign-in step, finished on a worker thread.
+enum HaStep {
+    /// HA asks for a second factor.
+    NeedMfa(floorlight_link::ha_auth::LoginSession),
+    /// Signed in, and the add-on answered through ingress.
+    Done { refresh: String, slug: String },
+}
+
 /// Results of worker threads.
 enum Work {
     Probed(Result<[u8; 32], String>),
     HaLogin {
         url: String,
-        result: Result<floorlight_link::ha_auth::LoginProgress, floorlight_ha::login::LoginError>,
+        /// A message key or an error text on failure.
+        result: Result<HaStep, String>,
+        /// The flow to try the code again with (HA keeps it after a wrong code).
+        retry: Option<floorlight_link::ha_auth::LoginSession>,
     },
     Paired {
         target: HubTarget,
@@ -271,25 +284,102 @@ impl MobileApp {
         routes
     }
 
+    /// Connects with the stored credentials: a new link, or new routes for the running
+    /// one (paired again, or a route added).
     fn start_link(&mut self) -> Result<(), String> {
         let routes = self.routes();
         if routes.is_empty() {
             return Err("no stored way to the hub".into());
         }
-        let Some((server, io)) = self.take_waiting() else {
-            return Err("the hub link or the demo already runs".into());
-        };
-        let link = HubLink::spawn_routes(routes, server, io, Liveness::default())?;
+        if let Backend::Hub(link) = &self.backend {
+            link.replace_routes(routes);
+        } else {
+            let Some((server, io)) = self.take_waiting() else {
+                return Err("the hub link or the demo already runs".into());
+            };
+            let link = HubLink::spawn_routes(routes, server, io, Liveness::default())?;
+            self.backend = Backend::Hub(link);
+        }
         self.host.process.hub = self
             .creds
             .hub
             .as_ref()
             .map(|h| h.address.clone())
             .or_else(|| self.creds.remote.as_ref().map(|r| r.ha_url.clone()));
-        self.backend = Backend::Hub(link);
         self.host.first_run = None;
         self.sync_setup();
         Ok(())
+    }
+
+    /// The link gave up (every route refused: the device was revoked, the hub's
+    /// certificate changed, or HA revoked the login). The credentials can never work
+    /// again, and the Keychain outlives an uninstall: delete them and show the first run
+    /// with the reason (review phase-13 I3).
+    fn check_link(&mut self) {
+        let Backend::Hub(link) = &self.backend else {
+            return;
+        };
+        let Some(failure) = link.failure() else {
+            return;
+        };
+        if self.creds.hub.is_none() && self.creds.remote.is_none() {
+            return; // already handled; the first run shows
+        }
+        tracing::warn!(?failure, "the stored credentials stopped working");
+        let reason = match failure {
+            LinkFailure::Refused => "ios-setup-lost-access",
+            LinkFailure::CertificateChanged => "ios-setup-cert-changed",
+        };
+        self.forget_credentials();
+        self.host.first_run = Some(FirstRun::lost(&self.device_name, reason));
+        self.sync_setup();
+    }
+
+    fn forget_credentials(&mut self) {
+        self.creds = Credentials::default();
+        self.platform.save_credentials(None);
+        self.host.process.hub = None;
+        self.ha_flow = None;
+    }
+
+    /// Forgets the hub (Settings → "Disconnect"; lead wiring): deletes the credentials,
+    /// leaves the link idle and shows the first run.
+    pub fn forget_hub(&mut self) {
+        self.forget_credentials();
+        if let Backend::Hub(link) = &self.backend {
+            link.replace_routes(Vec::new());
+        }
+        self.host.first_run = Some(FirstRun::new(&self.device_name));
+        self.sync_setup();
+        self.host.request_redraw();
+    }
+
+    /// Opens the Home Assistant sign-in over the running link, to add the remote route
+    /// to a device paired on the LAN (Settings → "Add Home Assistant access"; lead
+    /// wiring). `false`: nothing is linked, or the first run already shows.
+    pub fn add_ha_access(&mut self) -> bool {
+        if !self.linked() || self.host.first_run.is_some() {
+            return false;
+        }
+        self.host.first_run = Some(FirstRun::adding_ha(&self.device_name));
+        self.sync_setup();
+        self.host.request_redraw();
+        true
+    }
+
+    /// What the Keychain keeps (tests).
+    pub fn credentials(&self) -> &Credentials {
+        &self.creds
+    }
+
+    /// The first run, while it shows.
+    pub fn first_run(&self) -> Option<&FirstRun> {
+        self.host.first_run.as_ref()
+    }
+
+    /// The first run, to drive its steps (tests).
+    pub fn first_run_mut(&mut self) -> Option<&mut FirstRun> {
+        self.host.first_run.as_mut()
     }
 
     fn start_demo(&mut self) {
@@ -502,6 +592,7 @@ impl MobileApp {
         while let Ok(w) = self.work_rx.try_recv() {
             self.work_done(w);
         }
+        self.check_link();
         self.flush();
     }
 
@@ -637,13 +728,18 @@ impl MobileApp {
                 let tx = self.work_tx.clone();
                 let platform = self.platform.clone();
                 spawn_worker("floorlight-ha-login", move || {
-                    let result = floorlight_link::ingress::base_url(&url)
+                    let progress = floorlight_link::ingress::base_url(&url)
                         .map_err(|e| floorlight_ha::login::LoginError::Unexpected(e.to_string()))
                         .and_then(|base| {
                             let agent = floorlight_link::ha_auth::agent(None);
                             floorlight_link::ha_auth::login(&agent, &base, &user, &password)
                         });
-                    let _ = tx.send(Work::HaLogin { url, result });
+                    let result = ha_step(&url, progress);
+                    let _ = tx.send(Work::HaLogin {
+                        url,
+                        result,
+                        retry: None,
+                    });
                     platform.wake();
                 });
             }
@@ -658,10 +754,20 @@ impl MobileApp {
                 let platform = self.platform.clone();
                 spawn_worker("floorlight-ha-mfa", move || {
                     let agent = floorlight_link::ha_auth::agent(None);
-                    let result = floorlight_link::ha_auth::mfa(&agent, session, &code);
-                    let _ = tx.send(Work::HaLogin { url, result });
+                    let progress = floorlight_link::ha_auth::mfa(&agent, session.clone(), &code);
+                    // HA keeps the flow after a wrong code: let the user try again (M1)
+                    let retry =
+                        matches!(progress, Err(floorlight_ha::login::LoginError::InvalidCode))
+                            .then_some(session);
+                    let result = ha_step(&url, progress);
+                    let _ = tx.send(Work::HaLogin { url, result, retry });
                     platform.wake();
                 });
+            }
+            Request::Close => {
+                self.host.first_run = None;
+                self.ha_flow = None;
+                self.sync_setup();
             }
             Request::Pair {
                 target,
@@ -693,7 +799,7 @@ impl MobileApp {
                     self.run(r);
                 }
             }
-            Work::HaLogin { url, result } => self.ha_login_done(url, result),
+            Work::HaLogin { url, result, retry } => self.ha_login_done(url, result, retry),
             Work::Paired {
                 target,
                 fingerprint,
@@ -730,29 +836,29 @@ impl MobileApp {
     fn ha_login_done(
         &mut self,
         url: String,
-        result: Result<floorlight_link::ha_auth::LoginProgress, floorlight_ha::login::LoginError>,
+        result: Result<HaStep, String>,
+        retry: Option<floorlight_link::ha_auth::LoginSession>,
     ) {
-        use floorlight_link::ha_auth::LoginProgress;
         match result {
-            Ok(LoginProgress::NeedMfa { session, .. }) => {
+            Ok(HaStep::NeedMfa(session)) => {
                 self.ha_flow = Some((session, url));
                 if let Some(f) = &mut self.host.first_run {
                     f.ha_needs_mfa();
                 }
             }
-            Ok(LoginProgress::Done(tokens)) => {
-                let Some(refresh) = tokens.refresh else {
-                    if let Some(f) = &mut self.host.first_run {
-                        f.ha_failed("ha-login-failed-unexpected".into());
-                    }
-                    return;
-                };
+            Ok(HaStep::Done { refresh, slug }) => {
                 let base = floorlight_link::ingress::base_url(&url).unwrap_or(url);
+                // a device paired on the LAN keeps its hub and gains the remote route
+                let device = self
+                    .creds
+                    .remote
+                    .as_ref()
+                    .map_or_else(|| crate::config::hex(&random_id()), |r| r.device.clone());
                 self.creds.remote = Some(StoredRemote {
                     ha_url: base,
-                    refresh_token: refresh.expose().to_owned(),
-                    slug: None,
-                    device: crate::config::hex(&random_id()),
+                    refresh_token: refresh,
+                    slug: Some(slug),
+                    device,
                 });
                 self.platform.save_credentials(Some(&self.creds.to_json()));
                 match self.start_link() {
@@ -765,9 +871,12 @@ impl MobileApp {
                 }
             }
             Err(e) => {
-                tracing::warn!(code = e.code(), "Home Assistant sign-in failed");
+                tracing::warn!(error = %e, "Home Assistant sign-in failed");
+                if let Some(session) = retry {
+                    self.ha_flow = Some((session, url));
+                }
                 if let Some(f) = &mut self.host.first_run {
-                    f.ha_failed(format!("ha-login-failed-{}", e.code()));
+                    f.ha_failed(e);
                 }
             }
         }
@@ -794,6 +903,37 @@ impl MobileApp {
         let mut out = self.shell.ui_pass_for_test(now, &mut self.host);
         out.textures_delta.clear();
         self.after_ui();
+    }
+}
+
+/// Finishes a sign-in step on a worker thread: a second factor, or the proof that the
+/// add-on answers through ingress before anything is stored (review phase-13 I3). The
+/// error is a message key or an error text. Blocking.
+fn ha_step(
+    url: &str,
+    progress: Result<floorlight_link::ha_auth::LoginProgress, floorlight_ha::login::LoginError>,
+) -> Result<HaStep, String> {
+    use floorlight_link::ha_auth::LoginProgress;
+    use floorlight_link::ingress::{IngressError, base_url, probe_addon};
+    match progress {
+        Ok(LoginProgress::NeedMfa { session, .. }) => Ok(HaStep::NeedMfa(session)),
+        Ok(LoginProgress::Done(tokens)) => {
+            let refresh = tokens
+                .refresh
+                .ok_or_else(|| "ha-login-failed-unexpected".to_owned())?;
+            let base = base_url(url).map_err(|_| "ios-setup-ha-bad-url".to_owned())?;
+            let slug = probe_addon(&base, tokens.access.expose(), None).map_err(|e| match e {
+                IngressError::NoAddon => "ios-setup-ha-no-addon".to_owned(),
+                IngressError::NotHttps => "ios-setup-ha-needs-https".to_owned(),
+                IngressError::Refused(_) => "ha-login-failed-invalid-auth".to_owned(),
+                IngressError::Other(m) => m,
+            })?;
+            Ok(HaStep::Done {
+                refresh: refresh.expose().to_owned(),
+                slug,
+            })
+        }
+        Err(e) => Err(format!("ha-login-failed-{}", e.code())),
     }
 }
 

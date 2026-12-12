@@ -71,6 +71,8 @@ pub enum Request {
     Scan,
     /// Start the offline demo.
     Demo,
+    /// Close the form and keep what runs (adding Home Assistant access was cancelled).
+    Close,
 }
 
 /// The first run's state.
@@ -80,6 +82,9 @@ pub struct FirstRun {
     device_name: String,
     /// The last scanned code (its pairing code and fingerprint).
     ticket: Option<PairingTicket>,
+    /// Only Home Assistant access is being added to a running link: "Back" closes the
+    /// form instead of showing the address form.
+    adding: bool,
 }
 
 impl FirstRun {
@@ -91,7 +96,42 @@ impl FirstRun {
             },
             device_name: device_name.to_owned(),
             ticket: None,
+            adding: false,
         }
+    }
+
+    /// The first run again after the stored credentials stopped working: the address
+    /// form says why (`error`: a message key; review phase-13 I3).
+    pub fn lost(device_name: &str, error: &str) -> Self {
+        let mut f = Self::new(device_name);
+        f.step = Step::Address {
+            address: String::new(),
+            error: Some(error.to_owned()),
+        };
+        f
+    }
+
+    /// Only the Home Assistant form, to add the remote route to a device paired on the
+    /// LAN (ADR 0072: a phone uses both routes).
+    pub fn adding_ha(device_name: &str) -> Self {
+        let mut f = Self::new(device_name);
+        f.step = Step::HaLogin(HaForm::default());
+        f.adding = true;
+        f
+    }
+
+    /// Whether this form only adds Home Assistant access to a running link.
+    pub fn is_adding(&self) -> bool {
+        self.adding
+    }
+
+    /// "Back" on the Home Assistant form.
+    pub fn back_from_ha(&mut self) -> Option<Request> {
+        if self.adding {
+            return Some(Request::Close);
+        }
+        self.back_to_address(None);
+        None
     }
 
     /// "Continue" on the address form.
@@ -356,8 +396,7 @@ impl FirstRun {
                 });
             });
         if back {
-            self.back_to_address(None);
-            return None;
+            return self.back_from_ha();
         }
         if submit { self.submit_ha() } else { None }
     }
@@ -584,6 +623,26 @@ mod tests {
             panic!("pair step");
         };
         assert_eq!(panel.error.as_deref(), Some("wrong or expired code"));
+    }
+
+    #[test]
+    fn adding_home_assistant_closes_on_back_and_a_lost_login_says_why() {
+        let mut f = FirstRun::adding_ha("x");
+        assert!(f.is_adding() && matches!(f.step, Step::HaLogin(_)));
+        assert_eq!(f.back_from_ha(), Some(Request::Close));
+        let mut f = FirstRun::new("x");
+        f.open_ha();
+        assert_eq!(
+            f.back_from_ha(),
+            None,
+            "the first run goes back to the address"
+        );
+        assert!(matches!(f.step, Step::Address { .. }));
+        let f = FirstRun::lost("x", "ios-setup-lost-access");
+        assert!(matches!(
+            &f.step,
+            Step::Address { error: Some(e), .. } if e == "ios-setup-lost-access"
+        ));
     }
 
     #[test]

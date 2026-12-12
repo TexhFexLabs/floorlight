@@ -24,3 +24,6 @@ ios-setup-ha-mfa = Code aus deiner Authenticator-App
 ios-setup-ha-sign-in = Anmelden
 ios-setup-ha-bad-url = Gib die Adresse als https://host oder https://host:port ein.
 ios-setup-ha-needs-https = Unterwegs meldet sich floorlight über das Internet an, deshalb muss die Adresse von Home Assistant mit https:// beginnen (zum Beispiel deine Nabu-Casa-Adresse). Zu Hause koppelst du stattdessen direkt mit dem Hub.
+ios-setup-lost-access = Der Hub akzeptiert dieses Gerät nicht mehr: Es wurde unter Einstellungen → Geräte entfernt, oder seine Home-Assistant-Anmeldung wurde widerrufen. Kopple es neu oder melde dich neu an.
+ios-setup-cert-changed = Das Zertifikat des Hubs hat sich geändert, deshalb vertraut dieses Gerät ihm nicht mehr. Kopple neu und vergleiche den neuen Fingerabdruck mit dem, den der Hub zeigt.
+ios-setup-ha-no-addon = Angemeldet, aber floorlight erreicht das floorlight-Add-on über Home Assistant nicht. Prüfe, ob das Add-on installiert ist und läuft und ob dieser Benutzer es öffnen darf.

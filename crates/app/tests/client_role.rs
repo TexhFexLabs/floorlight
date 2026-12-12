@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use floorlight_app::credentials::{HubCredentials, load_hub, save_hub};
-use floorlight_app::hub_client::{self, HubLink, HubTarget, LinkConfig};
+use floorlight_app::hub_client::{self, HubLink, HubTarget, LinkConfig, LinkFailure, Route};
 use floorlight_app::io_thread::IoWake;
 use floorlight_core::{ClientEnd, IN_PROC_CAPACITY, Replica, in_proc_pair};
 use floorlight_protocol::{
@@ -139,12 +139,24 @@ fn a_revoked_device_stops_retrying() {
     admin
         .recv_until(|m| matches!(m, ServerMsg::Devices(_)))
         .unwrap();
-    let (_l, c) = link(&hub, &hub.viewer.token);
+    let (l, c) = link(&hub, &hub.viewer.token);
     let mut rep = Replica::new();
     assert!(pump(&c, &mut rep, |m, _| matches!(
         m,
         ServerMsg::ConnectionState(ConnectionState::AuthFailed)
     )));
+    // the app learns why (review phase-13 I3) and can hand the link new credentials
+    assert_eq!(l.failure(), Some(LinkFailure::Refused));
+    l.replace_routes(vec![Route::Direct(LinkConfig {
+        target: target(&hub),
+        token: hub.controller.token.to_string(),
+        fingerprint: hub.fingerprint,
+    })]);
+    assert!(
+        pump(&c, &mut rep, |m, _| matches!(m, ServerMsg::Snapshot { .. })),
+        "the link connects again with the new credentials"
+    );
+    assert_eq!(l.failure(), None);
 }
 
 /// Review M6: a hub that presents another certificate (re-generated, or a renewed
@@ -157,7 +169,7 @@ fn a_changed_hub_certificate_stops_retrying() {
     let (server, c) = in_proc_pair(wake.clone(), Arc::new(NoWake), IN_PROC_CAPACITY);
     let mut pinned = hub.fingerprint;
     pinned[0] ^= 1;
-    let _l = HubLink::spawn(
+    let l = HubLink::spawn(
         LinkConfig {
             target: target(&hub),
             token: hub.viewer.token.to_string(),
@@ -172,6 +184,7 @@ fn a_changed_hub_certificate_stops_retrying() {
         m,
         ServerMsg::ConnectionState(ConnectionState::CertificateChanged)
     )));
+    assert_eq!(l.failure(), Some(LinkFailure::CertificateChanged));
     let retried = pump(&c, &mut rep, |m, _| {
         matches!(
             m,

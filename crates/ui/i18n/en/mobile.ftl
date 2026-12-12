@@ -24,3 +24,6 @@ ios-setup-ha-mfa = Code from your authenticator app
 ios-setup-ha-sign-in = Sign in
 ios-setup-ha-bad-url = Enter the address as https://host or https://host:port.
 ios-setup-ha-needs-https = Away from home floorlight signs in over the internet, so Home Assistant's address must start with https:// (for example your Nabu Casa address). At home, pair with the hub directly instead.
+ios-setup-lost-access = The hub no longer accepts this device: it was removed under Settings → Devices, or its Home Assistant login was revoked. Pair again or sign in again.
+ios-setup-cert-changed = The hub's certificate changed, so this device stopped trusting it. Pair again and compare the new fingerprint with the one the hub shows.
+ios-setup-ha-no-addon = Signed in, but floorlight cannot reach the floorlight add-on through Home Assistant. Check that the add-on is installed and running, and that this user may open it.

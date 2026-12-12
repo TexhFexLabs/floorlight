@@ -23,6 +23,10 @@ The iOS app pairs with the hub on port 7420 (pinned TLS, device token). Away fro
   - the ingress session lives in memory; HA drops sessions after 15 idle minutes, so the link confirms it every 5 minutes (`validate_session`) and opens a new one when the proxy refuses the old one
 - [C] **Transport trust:** HA's own TLS with the platform's trust store (Let's Encrypt, Nabu Casa) plus an optional extra CA. **The ingress route requires `https://`** (phase-13 review I4): it is the remote route, tried on foreign networks by design, and every connect sends the non-expiring refresh token, so a plain `http://` URL would hand it to whoever answers that address on a hotel network. `http://` is accepted only for a loopback host (a local proxy, tests). An HA on the LAN needs no ingress: the direct route covers the LAN. Certificate pinning (ADR 0037) stays the trust for the direct route only.
 - [C] **What the user sees:** the first run offers "Connect through Home Assistant" (URL, user, password, MFA). A device paired on the LAN and signed in to HA uses both routes.
+- [C] **Recovery (phase-13 review I3):**
+  - a new HA login is stored only after the app has opened one ingress session and reached the hub behind it (`ingress::probe_addon`); the add-on's slug found there is stored with it
+  - when every route refuses for good, `HubLink::failure()` says why (`Refused` / `CertificateChanged`); the app deletes the Keychain item (it survives an uninstall) and shows the first run with the reason. Pairing or signing in again hands the running link new routes (`HubLink::replace_routes`)
+  - a device paired on the LAN adds the HA route with `MobileApp::add_ha_access`, and `MobileApp::forget_hub` disconnects; the settings page calls them (UI wiring)
 
 ## Consequences
 - `floorlight-link` gains `ha_auth` (moved from `floorlight-app`) and `ingress`; `floorlight-testkit`'s mock HA gains `get_panels`, `supervisor/api` and an ingress proxy (`MockHaHandle::enable_ingress`).

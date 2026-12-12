@@ -7,7 +7,8 @@
 //! same banner and greyed-out states. A protocol mismatch or a refused token stops the link
 //! with a clear message instead of retrying.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -276,10 +277,48 @@ impl Default for Liveness {
     }
 }
 
+/// Why a link gave up: every route refused for good. The app must pair or sign in again
+/// (review phase-13 I3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkFailure {
+    /// The hub refused the device token, or HA the login (revoked).
+    Refused,
+    /// The hub presents another certificate than the pinned one (ADR 0037).
+    CertificateChanged,
+}
+
+impl LinkFailure {
+    fn to_raw(f: Option<Self>) -> u8 {
+        match f {
+            None => 0,
+            Some(Self::Refused) => 1,
+            Some(Self::CertificateChanged) => 2,
+        }
+    }
+
+    fn from_raw(v: u8) -> Option<Self> {
+        match v {
+            1 => Some(Self::Refused),
+            2 => Some(Self::CertificateChanged),
+            _ => None,
+        }
+    }
+}
+
+/// What the owner of a [`HubLink`] and its thread share besides the waker.
+#[derive(Default)]
+struct Control {
+    /// [`LinkFailure`] as `u8` (0: none).
+    failure: AtomicU8,
+    /// New routes for the link, taken at its next attempt.
+    routes: Mutex<Option<Vec<Route>>>,
+}
+
 /// The client role's I/O thread. Dropping it stops and joins the thread.
 pub struct HubLink {
     handle: Option<JoinHandle<()>>,
     wake: Arc<IoWake>,
+    control: Arc<Control>,
 }
 
 impl HubLink {
@@ -311,13 +350,16 @@ impl HubLink {
         }
         let rt = runtime()?;
         let w = wake.clone();
+        let control = Arc::new(Control::default());
+        let c = control.clone();
         let handle = std::thread::Builder::new()
             .name("floorlight-hub-link".into())
-            .spawn(move || rt.block_on(Link::new(routes, server, w, liveness).run()))
+            .spawn(move || rt.block_on(Link::new(routes, server, w, liveness, c).run()))
             .map_err(|e| e.to_string())?;
         Ok(Self {
             handle: Some(handle),
             wake,
+            control,
         })
     }
 }
@@ -327,6 +369,22 @@ impl HubLink {
     /// once; the new session resyncs with a fresh snapshot (ADR 0071: an app back from
     /// the background, whose socket the OS may have killed).
     pub fn reconnect_now(&self) {
+        self.wake.request_reconnect();
+    }
+
+    /// Why the link gave up, if it did (every route refused for good).
+    pub fn failure(&self) -> Option<LinkFailure> {
+        LinkFailure::from_raw(self.control.failure.load(Ordering::Acquire))
+    }
+
+    /// Replaces the routes (new credentials after pairing again, or a route added) and
+    /// connects with them at once. A link that gave up starts over; an empty list leaves
+    /// it idle and offline.
+    pub fn replace_routes(&self, routes: Vec<Route>) {
+        if let Ok(mut r) = self.control.routes.lock() {
+            *r = Some(routes);
+        }
+        self.control.failure.store(0, Ordering::Release);
         self.wake.request_reconnect();
     }
 }
@@ -452,10 +510,17 @@ struct Link {
     liveness: Liveness,
     /// Stop retrying (version mismatch, refused token); the UI keeps the message.
     fatal: bool,
+    control: Arc<Control>,
 }
 
 impl Link {
-    fn new(routes: Vec<Route>, ui: ServerEnd, wake: Arc<IoWake>, liveness: Liveness) -> Self {
+    fn new(
+        routes: Vec<Route>,
+        ui: ServerEnd,
+        wake: Arc<IoWake>,
+        liveness: Liveness,
+        control: Arc<Control>,
+    ) -> Self {
         let seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos() as u64);
@@ -470,7 +535,39 @@ impl Link {
             attempt: 0,
             liveness,
             fatal: false,
+            control,
         }
+    }
+
+    /// Takes routes the owner handed over: forget the old ones and their state, and start
+    /// over. `true`: there were new routes.
+    fn take_new_routes(&mut self) -> bool {
+        let Some(routes) = self.control.routes.lock().ok().and_then(|mut r| r.take()) else {
+            return false;
+        };
+        tracing::info!(routes = routes.len(), "the hub link got new routes");
+        self.dead = vec![false; routes.len()];
+        self.routes = routes;
+        self.next = 0;
+        self.ingress = IngressState::default();
+        self.backoff.reset();
+        self.attempt = 0;
+        self.fatal = self.routes.is_empty();
+        if self.fatal {
+            self.link_state(ConnectionState::Disconnected);
+        } else {
+            self.link_state(ConnectionState::Connecting);
+        }
+        true
+    }
+
+    /// Gives up for good: the UI shows `state`, the owner learns `failure`.
+    fn give_up(&mut self, failure: LinkFailure, state: ConnectionState) {
+        self.fatal = true;
+        self.control
+            .failure
+            .store(LinkFailure::to_raw(Some(failure)), Ordering::Release);
+        self.link_state(state);
     }
 
     /// A link-local message for the UI (connection states, offline answers); a full queue
@@ -524,8 +621,9 @@ impl Link {
     async fn run(mut self) {
         self.link_state(ConnectionState::Connecting);
         while !self.wake.stopping() {
+            self.take_new_routes();
             if self.fatal {
-                // nothing to do but wait for the window to close
+                // nothing to do but wait for new routes or the window to close
                 tokio::select! {
                     () = self.wake.notified() => self.drain_offline(),
                     () = self.wake.stopped() => return,
@@ -556,16 +654,17 @@ impl Link {
                 }
                 Err(ConnectError::Refused(msg)) => {
                     tracing::error!(%msg, "the hub refused this device");
-                    self.fatal = true;
-                    self.link_state(ConnectionState::AuthFailed);
+                    self.give_up(LinkFailure::Refused, ConnectionState::AuthFailed);
                     continue;
                 }
                 Err(ConnectError::CertificateChanged) => {
                     tracing::error!(
                         "the hub's certificate changed; pair this device again (ADR 0037)"
                     );
-                    self.fatal = true;
-                    self.link_state(ConnectionState::CertificateChanged);
+                    self.give_up(
+                        LinkFailure::CertificateChanged,
+                        ConnectionState::CertificateChanged,
+                    );
                     continue;
                 }
                 Err(ConnectError::Other(e)) => {

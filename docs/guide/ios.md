@@ -42,7 +42,9 @@ If your hub runs as the [Home Assistant add-on](home-assistant-addon.md), the ap
 
 The password goes to Home Assistant only. The app keeps a login that you can revoke in Home Assistant under *Profile → Security → Refresh tokens*. Through Home Assistant your Home Assistant user decides the role: administrators are admins in floorlight, everyone else is a controller.
 
-A phone paired on the LAN and signed in to Home Assistant uses the direct connection at home and Home Assistant elsewhere, on its own. Details: [ADR 0072](../decisions/0072-remote-access-through-ha-ingress.md).
+A phone paired on the LAN and signed in to Home Assistant uses the direct connection at home and Home Assistant elsewhere, on its own.
+
+If the hub stops accepting the phone (you removed it under *Settings → Devices*, the hub got a new certificate, or you revoked its Home Assistant login), the app deletes its stored login, says why and shows the first run again, so you can pair or sign in again. Details: [ADR 0072](../decisions/0072-remote-access-through-ha-ingress.md).
 
 The pairing (address, device token, certificate fingerprint) is stored in the Keychain of this device only. To pair again, delete the app or revoke the device on the hub (Settings → Devices).
 
