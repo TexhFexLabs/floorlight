@@ -8,6 +8,7 @@ pub mod dashboard;
 pub mod devices;
 pub mod ds;
 pub mod editor;
+pub mod features;
 pub mod first_run;
 pub mod floor_stack;
 pub mod gesture;

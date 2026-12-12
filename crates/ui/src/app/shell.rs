@@ -122,6 +122,8 @@ pub struct UiState {
     theme_popover_rects: Vec<(String, egui::Rect)>,
     /// The open detail panel, if any.
     pub panel: Option<crate::DetailPanel>,
+    /// The open room sheet (1.3 room control); the detail panel wins when both are set.
+    pub room: Option<crate::features::room_view::RoomSheet>,
     /// The floating info card at the top right of the 3D stage (P8.4.4).
     pub info_card: Option<crate::info_card::InfoTarget>,
     /// Where the info card was drawn last frame.
@@ -296,6 +298,7 @@ impl UiState {
             header_rect: None,
             theme_popover_rects: Vec::new(),
             panel: None,
+            room: None,
             info_card: None,
             info_card_rect: None,
             panel_rect: None,
@@ -3605,9 +3608,12 @@ impl Shell {
         }
         for i in 0..self.gesture_buf.len() {
             let gesture = self.gesture_buf[i];
-            // with a panel open, a tap on the 3D view only closes the panel
-            if self.ui.panel.is_some() && matches!(gesture, Gesture::Tap(_)) {
+            // with a panel (or room sheet) open, a tap on the 3D view only closes it
+            if (self.ui.panel.is_some() || self.ui.room.is_some())
+                && matches!(gesture, Gesture::Tap(_))
+            {
                 self.ui.panel = None;
+                self.ui.room = None;
                 redraw = true;
                 continue;
             }
@@ -3623,6 +3629,10 @@ impl Shell {
             }
             if let Some(object) = out.open_panel {
                 self.ui.panel = Some(crate::DetailPanel::new(object));
+                redraw = true;
+            }
+            if let Some((floor, room)) = out.open_room {
+                self.ui.room = Some(crate::features::room_view::RoomSheet::new(floor, room));
                 redraw = true;
             }
             if let Some(object) = out.confirm {
@@ -4784,6 +4794,48 @@ fn build_ui(
                 ui.panel_rect = Some(out.rect);
                 ui.panel_next_rect = out.next_rect;
                 panel_out = Some(out);
+            } else if let Some(sheet) = &mut ui.room {
+                // the room sheet (1.3 room control) in the panel frame
+                match crate::features::room::RoomVm::build(
+                    house,
+                    sheet.floor,
+                    &sheet.room,
+                    &app.replica,
+                ) {
+                    Some(vm) => {
+                        let size = root.max_rect().size();
+                        let info = crate::panel::PanelInfo {
+                            icon: Some(crate::ds::icon::Icon::House),
+                            sub: ui.i18n.t("room-sheet-sub").into_owned(),
+                            top: ui.scene_chrome.title_rect.map(|r| r.max.y + 20.0),
+                            ..Default::default()
+                        };
+                        let enabled = connection == ConnectionState::Connected && app.can_command();
+                        let (i18n, replica, memory) = (&ui.i18n, &app.replica, &mut sheet.memory);
+                        let mut commands = Vec::new();
+                        let mut out = sheet.panel.show_custom(
+                            root,
+                            PanelLayout::for_size(size.x, size.y),
+                            &vm.name,
+                            &info,
+                            i18n,
+                            &mut |ui| {
+                                commands = crate::features::room_view::room_controls(
+                                    ui, &vm, replica, memory, i18n, now_ms, enabled,
+                                );
+                            },
+                        );
+                        ui.panel_rect = Some(out.rect);
+                        if out.close {
+                            ui.room = None;
+                        }
+                        out.commands = commands;
+                        out.close = false;
+                        panel_out = Some(out);
+                    }
+                    // the room is gone (house edited): close the sheet
+                    None => ui.room = None,
+                }
             }
         }
         // the model centres in the stage beside the docked panel (design §5.2)

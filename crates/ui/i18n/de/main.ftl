@@ -1005,3 +1005,18 @@ chrome-sun-status = Sonne · Azimut { $az }° · Höhe { $alt }°
 chrome-hint = Tippen schaltet · lange drücken öffnet Details
 editor-more = Mehr
 theme-locked = Theme auf diesem Gerät von einem Admin gesperrt
+
+## Raumsteuerung (1.3)
+room-sheet-sub = Raum
+room-all-off = Alles aus
+room-all-on = Alles an
+room-brightness = Helligkeit
+room-covers-open = Rollos öffnen
+room-covers-close = Rollos schließen
+room-scenes = Szenen
+room-group-lights = Licht
+room-group-covers = Rollos
+room-group-climate = Klima
+room-group-media = Medien
+room-group-switches = Schalter
+room-group-sensors = Sensoren

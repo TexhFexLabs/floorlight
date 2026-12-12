@@ -1005,3 +1005,18 @@ chrome-sun-status = Sun · Azimuth { $az }° · Altitude { $alt }°
 chrome-hint = Tap toggles · long press opens details
 editor-more = More
 theme-locked = Theme locked by an admin on this device
+
+## Room control (1.3)
+room-sheet-sub = Room
+room-all-off = All off
+room-all-on = All on
+room-brightness = Brightness
+room-covers-open = Open blinds
+room-covers-close = Close blinds
+room-scenes = Scenes
+room-group-lights = Lights
+room-group-covers = Blinds
+room-group-climate = Climate
+room-group-media = Media
+room-group-switches = Switches
+room-group-sensors = Sensors

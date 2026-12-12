@@ -38,6 +38,8 @@ pub struct GestureOutcome {
     pub blocked: bool,
     /// Open the dashboard page on this server id (tap on a server object; P4.4.3 / P4.4.4).
     pub open_dashboard: Option<Box<str>>,
+    /// Open the room sheet of this room (a tap on a room's floor, 1.3 room control).
+    pub open_room: Option<(usize, floorlight_house::RoomId)>,
 }
 
 impl GestureOutcome {
@@ -117,6 +119,8 @@ pub struct AppState {
     slot_cache: Vec<floorlight_render::slots::SlotState>,
     /// Room outlines per floor (for the double-tap focus) and the pose to return to.
     rooms: Vec<(f32, Vec<RoomOutline>)>,
+    /// The room ids per floor, in the order of `rooms` (1.3 room control).
+    room_ids: Vec<Vec<floorlight_house::RoomId>>,
     focus_return: Option<floorlight_render::CameraPose>,
     /// The entity list for the picker and the request it answers.
     entities: Option<(
@@ -432,6 +436,7 @@ impl AppState {
             floor_targets: Vec::new(),
             slot_cache: Vec::new(),
             rooms: Vec::new(),
+            room_ids: Vec::new(),
             focus_return: None,
             entities: None,
             entity_req: 0,
@@ -881,49 +886,52 @@ impl AppState {
         Some(contact)
     }
 
-    /// A double tap: flies to the room under `px`, or back to where it came from when the
-    /// tap is outside every room. Returns `true` if the camera moves.
-    fn focus(&mut self, px: Vec2, viewport: Vec2) -> bool {
+    /// The room under `px`: (floor index, room index, the floor's drawn height). The
+    /// active floor, or every shown floor in the exploded view: the nearest hit wins.
+    pub fn room_at_px(&self, px: Vec2, viewport: Vec2) -> Option<(usize, usize, f32)> {
         let offsets = floorlight_render::views::floor_states(&self.floors, self.floor_view());
         let ray = self.camera.ray(px, viewport);
-        // the active floor, or every shown floor: the nearest room hit wins (review M6)
         let floors: Vec<usize> = match (self.exploded, self.active_floor) {
             (false, Some(a)) => vec![a],
             _ => (0..self.rooms.len()).collect(),
         };
-        let mut best: Option<(f32, f32, &RoomOutline)> = None;
+        let mut best: Option<(f32, usize, usize, f32)> = None;
         for fi in floors {
             let Some((elevation, rooms)) = self.rooms.get(fi) else {
                 continue;
             };
-            if offsets.get(fi).is_some_and(|v| !v.visible) {
+            if offsets.get(fi).is_some_and(|v| !v.visible) || ray.dir.z.abs() < 1e-6 {
                 continue;
             }
             let z = elevation + offsets.get(fi).map_or(0.0, |v| v.z_offset);
-            if ray.dir.z.abs() < 1e-6 {
-                continue;
-            }
             let t = (z - ray.origin.z) / ray.dir.z;
             if t <= 0.0 || best.is_some_and(|(bt, ..)| bt <= t) {
                 continue;
             }
             let p = (ray.origin + ray.dir * t).truncate();
-            let room = rooms
+            let area = |r: &RoomOutline| (r.2 - r.1).x * (r.2 - r.1).y;
+            if let Some((ri, _)) = rooms
                 .iter()
-                .filter(|(pts, ..)| floorlight_house::rooms::contains(pts, p))
-                .min_by(|a, b| {
-                    let area = |r: &RoomOutline| (r.2 - r.1).x * (r.2 - r.1).y;
-                    area(a).total_cmp(&area(b))
-                });
-            if let Some(r) = room {
-                best = Some((t, z, r));
+                .enumerate()
+                .filter(|(_, (pts, ..))| floorlight_house::rooms::contains(pts, p))
+                .min_by(|a, b| area(a.1).total_cmp(&area(b.1)))
+            {
+                best = Some((t, fi, ri, z));
             }
         }
-        let room = best.map(|(_, z, r)| (r, z));
+        best.map(|(_, fi, ri, z)| (fi, ri, z))
+    }
+
+    /// A double tap: flies to the room under `px`, or back to where it came from when the
+    /// tap is outside every room. Returns `true` if the camera moves.
+    fn focus(&mut self, px: Vec2, viewport: Vec2) -> bool {
+        let room = self
+            .room_at_px(px, viewport)
+            .map(|(fi, ri, z)| (self.rooms[fi].1[ri].clone(), z));
         match room {
             Some(((_, lo, hi), z)) => {
-                let size = (*hi - *lo).max_element().max(1.0);
-                let centre = (*lo + *hi) / 2.0;
+                let size = (hi - lo).max_element().max(1.0);
+                let centre = (lo + hi) / 2.0;
                 if self.focus_return.is_none() {
                     self.focus_return = Some(self.camera.pose());
                 }
@@ -1011,11 +1019,11 @@ impl AppState {
             house.floors.len()
         ];
         self.slot_cache = vec![floorlight_render::slots::SlotState::NORMAL; layout.len()];
-        self.rooms = house
+        (self.rooms, self.room_ids) = house
             .floors
             .iter()
             .map(|f| {
-                let rooms = f
+                let (rooms, ids): (Vec<RoomOutline>, Vec<floorlight_house::RoomId>) = f
                     .rooms
                     .iter()
                     .filter_map(|r| {
@@ -1025,12 +1033,12 @@ impl AppState {
                             .filter_map(|n| f.nodes.get(n).map(|&q| Vec2::from(q)))
                             .collect();
                         let (lo, hi) = floorlight_house::rooms::room_bounds(f, r)?;
-                        Some((pts, lo, hi))
+                        Some(((pts, lo, hi), r.id.clone()))
                     })
-                    .collect();
-                (f.elevation, rooms)
+                    .unzip();
+                ((f.elevation, rooms), ids)
             })
-            .collect();
+            .unzip();
         // the first `views` call sends everything
         for s in &mut self.slot_cache {
             s.visible = -1.0;
@@ -1710,7 +1718,16 @@ impl AppState {
     /// that requires confirmation gets a `confirm` request instead.
     fn tap(&mut self, px: Vec2, viewport: Vec2, end: &ClientEnd, now_ms: u64) -> GestureOutcome {
         let Some(b) = self.binding_at(px, viewport) else {
-            return GestureOutcome::default();
+            // no device: a room's floor opens its room sheet (1.3 room control)
+            let open_room = self.room_at_px(px, viewport).and_then(|(fi, ri, _)| {
+                let id = self.room_ids.get(fi)?.get(ri)?.clone();
+                Some((fi, id))
+            });
+            return GestureOutcome {
+                redraw: open_room.is_some(),
+                open_room,
+                ..GestureOutcome::default()
+            };
         };
         let binding = &self.bindings[b];
         // ADR 0012 / P4.4.4: a tap on a server object opens its dashboard page (no toggle).
@@ -3381,6 +3398,23 @@ mod tests {
             Some(&EntityRef::new(SourceId(0), "light.upper"))
         );
         let _ = c;
+    }
+
+    /// 1.3 room control: a tap on a room's floor (no device there) opens its room sheet;
+    /// a tap outside every room opens nothing.
+    #[test]
+    fn tap_on_a_room_floor_opens_the_room() {
+        let (mut app, _s, c, house) = minimal_scene();
+        app.set_floors(&house);
+        let inside = project(app.camera.view_proj(VP), glam::Vec3::new(1.0, 1.0, 0.0), VP).unwrap();
+        let out = app.on_gesture(Gesture::Tap(inside), VP, &c, 0);
+        assert_eq!(
+            out.open_room,
+            Some((0, floorlight_house::RoomId::from("r1")))
+        );
+        assert!(out.redraw);
+        let out = app.on_gesture(Gesture::Tap(Vec2::new(2.0, 2.0)), VP, &c, 1000);
+        assert_eq!(out.open_room, None);
     }
 
     #[test]

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Room control: a tap on a room's floor opens the room sheet with all its devices,
+  grouped (lights, blinds, climate, media, switches, sensors), "All off" / "All on", one
+  brightness for every dimmable light, blinds open/close and the room's scenes (new
+  `scenes` list per room in the house file). Every device gets its own optimistic command;
+  one that Home Assistant rejects goes back on its own.
+
 ### Changed
 
 - House files are written with `schema: 2` (ADR 0067). Files from 1.0–1.2 (`schema: 1`)
