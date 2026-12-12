@@ -102,6 +102,8 @@ pub struct AppState {
     walls: Vec<floorlight_render::views::WallInfo>,
     caps: Vec<WallCap>,
     cap_targets: Vec<f32>,
+    /// The cutaway's per-chain decisions (ADR 0063).
+    cutaway: floorlight_render::views::Cutaway,
     /// Floor views: `(elevation, height)` and slot per floor, animations, and the last
     /// state sent for every slot.
     exploded: bool,
@@ -422,6 +424,7 @@ impl AppState {
             walls: Vec::new(),
             caps: Vec::new(),
             cap_targets: Vec::new(),
+            cutaway: Default::default(),
             exploded: false,
             floors: Vec::new(),
             floor_slots: Vec::new(),
@@ -956,6 +959,7 @@ impl AppState {
             walls.len()
         ];
         self.walls = walls;
+        self.cutaway.reset();
     }
 
     pub fn wall_mode(&self) -> floorlight_render::views::WallMode {
@@ -1070,9 +1074,7 @@ impl AppState {
         out: &mut Vec<(u32, floorlight_render::slots::SlotState)>,
     ) -> bool {
         use floorlight_render::slots::SlotState;
-        use floorlight_render::views::{
-            CUTAWAY_MS, FLOOR_SWITCH_MS, cutaway_targets, floor_states_into,
-        };
+        use floorlight_render::views::{CUTAWAY_MS, FLOOR_SWITCH_MS, floor_states_into};
         let view = self.floor_view();
         let mut animating = false;
         // floors
@@ -1135,7 +1137,9 @@ impl AppState {
         };
         // walls: cutaway caps on top of their floor's look
         let mode = view.wall_mode(self.wall_mode);
-        cutaway_targets(&self.walls, self.camera.eye(), mode, &mut self.cap_targets);
+        let (eye, focus) = (self.camera.eye(), self.camera.pose().target);
+        self.cutaway
+            .targets(&self.walls, eye, focus, mode, &mut self.cap_targets);
         for ((w, cap), &target) in self.walls.iter().zip(&mut self.caps).zip(&self.cap_targets) {
             if !cap.placed {
                 *cap = WallCap {

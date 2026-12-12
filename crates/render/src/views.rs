@@ -14,6 +14,13 @@ pub const PLINTH_M: f32 = 0.30;
 pub const CUTAWAY_DOT: f32 = -0.1;
 /// Cutaway animation length.
 pub const CUTAWAY_MS: u32 = 250;
+/// Hysteresis below [`CUTAWAY_DOT`]: a high chain drops above `CUTAWAY_DOT` (the arc of
+/// ADR 0044), a low one rises only below `CUTAWAY_DOT − H`, so walls never jump while
+/// orbiting (ADR 0063).
+pub const CUTAWAY_HYSTERESIS: f32 = 0.16;
+/// An interior wall blocks the view when the sight line to the focus crosses it this close
+/// to its ends (metres): wider while it is low (hysteresis, ADR 0063).
+pub const BLOCK_MARGIN_M: (f32, f32) = (0.1, 0.4);
 
 /// Cutaway toggle: automatic, or every wall high or low.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,43 +43,168 @@ pub struct WallInfo {
     pub outward: Vec2,
     pub base_z: f32,
     pub top_z: f32,
+    /// The collinear wall chain (unique over all floors): one cutaway decision for all its
+    /// walls (ADR 0063).
+    pub chain: u32,
+    /// Rooms on both sides: stays high unless it blocks the view to the focus.
+    pub interior: bool,
+    /// The centre line's ends.
+    pub a: Vec2,
+    pub b: Vec2,
 }
 
 /// The absolute z cap of every wall (`top_z` = high, `base_z + PLINTH_M` = low) for the
-/// camera eye and mode. Reuses `out`.
+/// camera eye and mode, without memory: no hysteresis and no focus. Reuses `out`. The
+/// app uses [`Cutaway`].
 pub fn cutaway_targets(walls: &[WallInfo], eye: Vec3, mode: WallMode, out: &mut Vec<f32>) {
-    out.clear();
-    out.extend(walls.iter().map(|w| {
-        let low = match mode {
-            WallMode::AllHigh => false,
-            WallMode::AllLow => true,
-            WallMode::Auto => {
-                let to_eye = eye.truncate() - w.centre;
-                to_eye.length_squared() > 1e-6 && w.outward.dot(to_eye.normalize()) > CUTAWAY_DOT
+    Cutaway::default().targets(walls, eye, eye, mode, out);
+}
+
+/// What one chain adds up to in a frame.
+#[derive(Clone, Copy, Debug, Default)]
+struct ChainSum {
+    centre: Vec2,
+    len: f32,
+    outward: Vec2,
+    longest: f32,
+    interior: bool,
+    blocks: bool,
+}
+
+/// The cutaway with memory (ADR 0063): one decision per collinear wall chain, hysteresis
+/// on the facing test, and interior chains that drop only when they block the sight line
+/// from the eye to the focus. Allocation-free once it has seen the house's chains.
+#[derive(Clone, Debug, Default)]
+pub struct Cutaway {
+    sums: Vec<ChainSum>,
+    low: Vec<bool>,
+}
+
+impl Cutaway {
+    /// Forgets every decision (a new house).
+    pub fn reset(&mut self) {
+        self.low.clear();
+    }
+
+    /// The absolute z cap of every wall for the camera `eye` looking at `focus`. Reuses
+    /// `out`.
+    pub fn targets(
+        &mut self,
+        walls: &[WallInfo],
+        eye: Vec3,
+        focus: Vec3,
+        mode: WallMode,
+        out: &mut Vec<f32>,
+    ) {
+        let n = walls
+            .iter()
+            .map(|w| w.chain as usize + 1)
+            .max()
+            .unwrap_or(0);
+        self.sums.clear();
+        self.sums.resize(
+            n,
+            ChainSum {
+                interior: true,
+                ..ChainSum::default()
+            },
+        );
+        self.low.resize(n, false);
+        for w in walls {
+            let s = &mut self.sums[w.chain as usize];
+            let len = w.a.distance(w.b).max(1e-3);
+            s.centre += w.centre * len;
+            s.len += len;
+            if len > s.longest {
+                s.longest = len;
+                s.outward = w.outward;
             }
-        };
-        if low { w.base_z + PLINTH_M } else { w.top_z }
-    }));
+            s.interior &= w.interior;
+        }
+        if mode == WallMode::Auto {
+            for w in walls {
+                let c = w.chain as usize;
+                if self.sums[c].interior && !self.sums[c].blocks {
+                    let margin = if self.low[c] {
+                        BLOCK_MARGIN_M.1
+                    } else {
+                        BLOCK_MARGIN_M.0
+                    };
+                    self.sums[c].blocks = blocks_sight(w, eye, focus, margin);
+                }
+            }
+        }
+        for (c, s) in self.sums.iter().enumerate() {
+            let was = self.low[c];
+            self.low[c] = match mode {
+                WallMode::AllHigh => false,
+                WallMode::AllLow => true,
+                WallMode::Auto if s.interior => s.blocks,
+                WallMode::Auto => {
+                    let centre = s.centre / s.len.max(1e-6);
+                    let to_eye = eye.truncate() - centre;
+                    let limit = if was {
+                        CUTAWAY_DOT - CUTAWAY_HYSTERESIS
+                    } else {
+                        CUTAWAY_DOT
+                    };
+                    to_eye.length_squared() > 1e-6 && s.outward.dot(to_eye.normalize()) > limit
+                }
+            };
+        }
+        out.clear();
+        out.extend(walls.iter().map(|w| {
+            if self.low[w.chain as usize] {
+                w.base_z + PLINTH_M
+            } else {
+                w.top_z
+            }
+        }));
+    }
+}
+
+/// Whether the sight line `eye → focus` passes through the wall (its centre line widened
+/// by `margin` at both ends) below the wall's top.
+fn blocks_sight(w: &WallInfo, eye: Vec3, focus: Vec3, margin: f32) -> bool {
+    let d = (w.b - w.a).normalize_or_zero();
+    let (a, b) = (w.a - d * margin, w.b + d * margin);
+    let (p, q) = (eye.truncate(), focus.truncate());
+    let (r, s) = (q - p, b - a);
+    let den = r.perp_dot(s);
+    if den.abs() < 1e-9 {
+        return false;
+    }
+    let t = (a - p).perp_dot(s) / den;
+    let u = (a - p).perp_dot(r) / den;
+    if !(0.0..=1.0).contains(&t) || !(0.0..=1.0).contains(&u) {
+        return false;
+    }
+    let z = eye.z + (focus.z - eye.z) * t;
+    z < w.top_z + margin && z > w.base_z
 }
 
 /// The walls of every floor, in slot order.
 pub fn wall_infos(house: &floorlight_house::House, layout: &SlotLayout) -> Vec<WallInfo> {
     let mut out = Vec::new();
+    let mut chain_base = 0;
     for (fi, f) in house.floors.iter().enumerate() {
+        let chains = floorlight_house::wall_chains(f);
         let n = f.nodes.len().max(1) as f32;
         let centroid = f
             .nodes
             .values()
             .fold(Vec2::ZERO, |acc, &p| acc + Vec2::from(p))
             / n;
-        let rooms: Vec<Vec<Vec2>> = f
+        let rooms: Vec<(bool, Vec<Vec2>)> = f
             .rooms
             .iter()
             .map(|r| {
-                r.boundary
+                let pts = r
+                    .boundary
                     .iter()
                     .filter_map(|n| f.nodes.get(n).map(|&q| Vec2::from(q)))
-                    .collect()
+                    .collect();
+                (r.outdoor, pts)
             })
             .collect();
         for (wi, w) in f.walls.iter().enumerate() {
@@ -84,12 +216,14 @@ pub fn wall_infos(house: &floorlight_house::House, layout: &SlotLayout) -> Vec<W
             let mut n = (b - a).perp().normalize_or_zero();
             // the outside is where a point just off the wall lies in no room (correct on L
             // and U shapes); without rooms, away from the node centroid (review M4)
-            let probe = |side: Vec2| {
+            let probe_in = |side: Vec2, indoor_only: bool| {
                 let p = centre + side * (w.thickness / 2.0 + 0.05);
-                rooms
-                    .iter()
-                    .any(|r| floorlight_house::rooms::contains(r, p))
+                rooms.iter().any(|(outdoor, r)| {
+                    !(indoor_only && *outdoor) && floorlight_house::rooms::contains(r, p)
+                })
             };
+            let probe = |side: Vec2| probe_in(side, false);
+            let interior = probe_in(n, true) && probe_in(-n, true);
             match (probe(n), probe(-n)) {
                 (true, false) => n = -n,
                 (false, true) => {}
@@ -106,8 +240,13 @@ pub fn wall_infos(house: &floorlight_house::House, layout: &SlotLayout) -> Vec<W
                 outward: n,
                 base_z: f.elevation,
                 top_z: f.elevation + f.wall_height(w),
+                chain: chain_base + chains[wi],
+                interior,
+                a,
+                b,
             });
         }
+        chain_base += chains.iter().map(|c| c + 1).max().unwrap_or(0);
     }
     out
 }
@@ -339,6 +478,10 @@ mod tests {
             outward: n,
             base_z: 0.0,
             top_z: 2.6,
+            chain: i as u32,
+            interior: false,
+            a: c - n.perp() * 2.0,
+            b: c + n.perp() * 2.0,
         })
         .collect()
     }
@@ -388,6 +531,10 @@ mod tests {
             outward: Vec2::X,
             base_z: 0.0,
             top_z: 2.6,
+            chain: 0,
+            interior: false,
+            a: Vec2::new(0.0, -1.0),
+            b: Vec2::new(0.0, 1.0),
         }];
         let a = deg.to_radians();
         let eye = Vec3::new(10.0 * a.cos(), 10.0 * a.sin(), 5.0);
@@ -424,6 +571,118 @@ mod tests {
             &mut caps,
         );
         assert_eq!(low(&caps), [0, 1, 2, 3]);
+    }
+
+    fn wall(chain: u32, a: [f32; 2], b: [f32; 2], outward: Vec2, interior: bool) -> WallInfo {
+        let (a, b) = (Vec2::from(a), Vec2::from(b));
+        WallInfo {
+            slot: chain,
+            floor: 0,
+            centre: (a + b) / 2.0,
+            outward,
+            base_z: 0.0,
+            top_z: 2.6,
+            chain,
+            interior,
+            a,
+            b,
+        }
+    }
+
+    /// ADR 0063: the walls of one collinear chain go low or stay high together; per wall,
+    /// the far half of this facade would drop and the near half would not.
+    #[test]
+    fn collinear_chain_shares_one_decision() {
+        let walls = [
+            wall(0, [0.0, 0.0], [2.0, 0.0], Vec2::NEG_Y, false),
+            wall(0, [4.0, 0.0], [6.0, 0.0], Vec2::NEG_Y, false),
+        ];
+        let eye = Vec3::new(5.2, 0.05, 5.0);
+        // per wall (each its own chain) they disagree
+        let mut split = walls;
+        split[1].chain = 1;
+        let mut caps = Vec::new();
+        cutaway_targets(&split, eye, WallMode::Auto, &mut caps);
+        assert_ne!(caps[0], caps[1], "per wall: half high, half low");
+        let mut cut = Cutaway::default();
+        cut.targets(&walls, eye, eye, WallMode::Auto, &mut caps);
+        assert_eq!(caps[0], caps[1], "one chain, one decision: {caps:?}");
+    }
+
+    #[test]
+    fn interior_walls_stay_high_unless_blocking() {
+        let walls = [wall(0, [2.0, 0.0], [2.0, 4.0], Vec2::X, true)];
+        let mut cut = Cutaway::default();
+        let mut caps = Vec::new();
+        // the eye looks through the wall at a low angle at the focus behind it: low
+        let focus = Vec3::new(0.0, 2.0, 0.5);
+        cut.targets(
+            &walls,
+            Vec3::new(8.0, 2.0, 2.0),
+            focus,
+            WallMode::Auto,
+            &mut caps,
+        );
+        assert!((caps[0] - PLINTH_M).abs() < 1e-6, "blocks: {caps:?}");
+        // seen from high above, the sight line passes over it: high again
+        cut.targets(
+            &walls,
+            Vec3::new(8.0, 2.0, 20.0),
+            focus,
+            WallMode::Auto,
+            &mut caps,
+        );
+        assert_eq!(caps[0], 2.6);
+        // facing the camera does not lower an interior wall when it hides nothing
+        let near_focus = Vec3::new(5.0, 2.0, 0.0);
+        cut.targets(
+            &walls,
+            Vec3::new(8.0, 2.0, 2.0),
+            near_focus,
+            WallMode::Auto,
+            &mut caps,
+        );
+        assert_eq!(caps[0], 2.6);
+        // "all low" lowers it
+        cut.targets(
+            &walls,
+            Vec3::new(8.0, 2.0, 20.0),
+            focus,
+            WallMode::AllLow,
+            &mut caps,
+        );
+        assert!((caps[0] - PLINTH_M).abs() < 1e-6);
+    }
+
+    /// The eye 10 m from a wall facing +X whose normal and eye direction have `dot`.
+    fn eye_at_dot(dot: f32) -> Vec3 {
+        let a = dot.acos();
+        Vec3::new(10.0 * a.cos(), 10.0 * a.sin(), 5.0)
+    }
+
+    /// ADR 0063: around the threshold a wall keeps its state; it changes only after the
+    /// dot passes the hysteresis band.
+    #[test]
+    fn no_flicker_at_the_threshold() {
+        let walls = [wall(0, [0.0, -1.0], [0.0, 1.0], Vec2::X, false)];
+        let mut cut = Cutaway::default();
+        let mut caps = Vec::new();
+        let mut low_at = |dot: f32, cut: &mut Cutaway| {
+            let eye = eye_at_dot(dot);
+            cut.targets(&walls, eye, eye, WallMode::Auto, &mut caps);
+            (caps[0] - PLINTH_M).abs() < 1e-6
+        };
+        assert!(
+            !low_at(-0.15, &mut cut),
+            "inside the band, starting high: stays high"
+        );
+        assert!(
+            low_at(-0.05, &mut cut),
+            "above the band: drops (ADR 0044's arc)"
+        );
+        assert!(low_at(-0.15, &mut cut), "back inside the band: stays low");
+        assert!(low_at(-0.24, &mut cut));
+        assert!(!low_at(-0.3, &mut cut), "below the band: rises");
     }
 
     const FLOORS: [(f32, f32); 3] = [(0.0, 2.6), (2.6, 2.5), (5.1, 2.5)];
