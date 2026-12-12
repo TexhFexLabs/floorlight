@@ -42,6 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `app_segment_clean`, the Roborock/Xiaomi way; rooms without a segment offer nothing).
 - Two more roof shapes in the editor: hip (four slopes, the ridge along the long side) and
   shed (one slope rising towards a direction, side walls closed up to it).
+- Stairs and floor openings: a stairs object (solid steps of at most 19 cm filling its box)
+  and an editor tool that cuts an opening (a stairwell) into a room's floor slab. New
+  objects in the library: stairs, camera, robot vacuum, washing machine, dryer, dishwasher,
+  oven.
 
 ### Changed
 

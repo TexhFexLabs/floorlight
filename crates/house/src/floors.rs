@@ -150,6 +150,23 @@ fn outline_loops(floor: &Floor) -> Result<Vec<Vec<Vec2>>, GeometryError> {
 }
 
 /// The corners of a room's outline.
+/// The room a floor void lies in: the smallest room that contains every corner of it
+/// (1.3). `None` when it crosses a room's outline or lies outside every room.
+pub fn void_room(floor: &Floor, void: &[Vec2]) -> Option<usize> {
+    floor
+        .rooms
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| {
+            let poly = room_points(floor, r);
+            void.iter()
+                .all(|&p| crate::rooms::contains(&poly, p))
+                .then(|| (crate::rooms::signed_area(&poly).abs(), i))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, i)| i)
+}
+
 fn room_points(floor: &Floor, room: &crate::model::Room) -> Vec<Vec2> {
     room.boundary
         .iter()
@@ -227,10 +244,22 @@ pub fn build_floor_meshes(floor: &Floor) -> Result<FloorMeshes, GeometryError> {
 fn build_floor_meshes_with_rooms(floor: &Floor) -> Result<(FloorMeshes, Vec<u32>), GeometryError> {
     let mut out = FloorMeshes::default();
     let mut rooms = Vec::new();
+    let voids: Vec<Vec<Vec2>> = floor
+        .voids
+        .iter()
+        .map(|v| v.points.iter().map(|&p| Vec2::from(p)).collect())
+        .collect();
     for (i, room) in floor.rooms.iter().enumerate() {
         let tag = if room.outdoor { OUTDOOR_TAG } else { u32::MAX };
+        let pts = room_points(floor, room);
+        // the floor's voids that lie in this room become holes in its slab (1.3)
+        let holes: Vec<&[Vec2]> = voids
+            .iter()
+            .filter(|v| void_room(floor, v) == Some(i))
+            .map(Vec::as_slice)
+            .collect();
         out.floor
-            .polygon(&room_points(floor, room), floor.elevation, true, tag);
+            .polygon_with_holes(&pts, &holes, floor.elevation, true, tag);
         rooms.resize(out.floor.positions.len(), i as u32);
     }
     let covered = roofed(floor);

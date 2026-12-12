@@ -2668,7 +2668,23 @@ impl Shell {
                 }
                 true
             }
-            Key::Escape if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Area) => {
+            // the void tool (1.3): Enter closes the outline into the edit
+            Key::Enter if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Void) => {
+                let cmd = self
+                    .editor
+                    .as_mut()
+                    .and_then(|e| e.close_void(&self.scene.house));
+                if let Some(cmd) = cmd {
+                    self.apply_edit(cmd);
+                }
+                true
+            }
+            Key::Escape
+                if self
+                    .editor
+                    .as_ref()
+                    .is_some_and(|e| matches!(e.tool, Tool::Area | Tool::Void)) =>
+            {
                 if let Some(e) = &mut self.editor {
                     if e.area.points.is_empty() {
                         e.tool = Tool::Select;
@@ -4254,6 +4270,9 @@ fn editor_gesture(
         (EditorView::Plan, Tool::Area, Gesture::Tap(p), Some(_)) => {
             editor.area_click(house, p, viewport);
             return (true, None);
+        }
+        (EditorView::Plan, Tool::Void, Gesture::Tap(p), Some(_)) => {
+            return (true, editor.void_click(house, p, viewport));
         }
         (EditorView::Plan, Tool::Select, Gesture::DoubleTap(p), Some(_)) => {
             editor.double_click_room(house, p, viewport);

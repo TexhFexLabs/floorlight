@@ -280,7 +280,27 @@ pub fn object_parts(o: &Object, out: &mut Vec<Part>) {
                 ..preset_part(b)
             }));
         }
+        ObjectKind::Stairs => stairs(o, out),
         _ => out.push(boxed([-0.5, -0.5, 0.0], [0.5, 0.5, 1.0], Cube, Body)),
+    }
+}
+
+/// The highest step of a staircase, metres (a comfortable rise).
+pub const STAIR_RISE_M: f32 = 0.19;
+
+/// A straight staircase filling the object's box (1.3): solid steps of at most
+/// [`STAIR_RISE_M`], rising along the object's local +y, each from the floor up.
+fn stairs(o: &Object, out: &mut Vec<Part>) {
+    let n = (o.size.2 / STAIR_RISE_M).ceil().clamp(1.0, 64.0) as usize;
+    for i in 0..n {
+        let (y0, y1) = (i as f32 / n as f32 - 0.5, (i + 1) as f32 / n as f32 - 0.5);
+        let top = (i + 1) as f32 / n as f32;
+        out.push(boxed(
+            [-0.5, y0, 0.0],
+            [0.5, y1, top],
+            Shape::Cube,
+            PartRole::Body,
+        ));
     }
 }
 

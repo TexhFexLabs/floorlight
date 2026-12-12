@@ -685,6 +685,36 @@ impl Editor {
         }
     }
 
+    /// A tap with the void tool (1.3): the next corner; on the first corner the closed
+    /// outline becomes the floor void edit.
+    pub fn void_click(
+        &mut self,
+        house: &House,
+        px: Vec2,
+        viewport: Vec2,
+    ) -> Option<floorlight_house::edit::EditCommand> {
+        let f = house.floors.get(self.floor)?;
+        let cursor = self.plan.screen_to_floor(px, viewport);
+        let opts = self.snap_opts();
+        let points = self.area.click(f, cursor, opts)?;
+        self.area.cancel();
+        Some(floorlight_house::edit::EditCommand::AddVoid {
+            floor: f.id.clone(),
+            points,
+        })
+    }
+
+    /// Enter with the void tool: closes the outline (3 corners or more) into the edit.
+    pub fn close_void(&mut self, house: &House) -> Option<floorlight_house::edit::EditCommand> {
+        let f = house.floors.get(self.floor)?;
+        let points = self.area.close()?;
+        self.area.cancel();
+        Some(floorlight_house::edit::EditCommand::AddVoid {
+            floor: f.id.clone(),
+            points,
+        })
+    }
+
     /// Enter with the area tool: closes the area (3 corners or more) and asks for its
     /// name.
     pub fn close_area(&mut self, house: &House) {
@@ -994,7 +1024,7 @@ impl Editor {
             for &p in &self.area.points {
                 painter.circle_filled(to_pos(p), 3.5, accent);
             }
-            if self.tool == tools::Tool::Area
+            if matches!(self.tool, tools::Tool::Area | tools::Tool::Void)
                 && let Some(hover) = self.hover
             {
                 let cursor = self.plan.screen_to_floor(hover, viewport);

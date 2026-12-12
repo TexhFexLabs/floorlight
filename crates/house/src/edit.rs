@@ -187,6 +187,21 @@ pub enum EditCommand {
         floor: FloorId,
         roof: Option<crate::model::Roof>,
     },
+    /// A hole in the floor's slab (a stairwell; 1.3): a polygon inside one room. Refused
+    /// below 3 distinct corners, without area, crossing itself or outside every room.
+    AddVoid {
+        floor: FloorId,
+        points: Vec<(f32, f32)>,
+    },
+    DeleteVoid {
+        floor: FloorId,
+        id: Box<str>,
+    },
+    /// Sets (or, with `None`, removes) a floor's plan underlay (1.3).
+    SetUnderlay {
+        floor: FloorId,
+        underlay: Option<crate::model::Underlay>,
+    },
     /// Replaces the trigger bar's entities (P7.1.4).
     SetTriggers {
         triggers: Vec<Entity>,
@@ -441,6 +456,26 @@ pub fn library_groups() -> Vec<(LibraryGroup, Vec<ObjectKind>)> {
         };
         out.push((LibraryGroup::Catalogue(g), kinds));
     }
+    // 1.3: stairs with the basic shapes; cameras, appliances and the vacuum with the
+    // devices
+    out[0].1.push(ObjectKind::Stairs);
+    if let Some((_, devices)) = out
+        .iter_mut()
+        .find(|(g, _)| *g == LibraryGroup::Catalogue(Group::Devices))
+    {
+        use crate::model::ApplianceKind;
+        devices.push(ObjectKind::Camera);
+        devices.push(ObjectKind::Vacuum);
+        devices.extend(
+            [
+                ApplianceKind::Washer,
+                ApplianceKind::Dryer,
+                ApplianceKind::Dishwasher,
+                ApplianceKind::Oven,
+            ]
+            .map(ObjectKind::Appliance),
+        );
+    }
     out
 }
 
@@ -611,7 +646,10 @@ impl EditCommand {
             | Self::SetStation { floor, .. }
             | Self::SetObjectServer { floor, .. }
             | Self::SetPresence { floor, .. }
-            | Self::SetRoof { floor, .. } => {
+            | Self::SetRoof { floor, .. }
+            | Self::AddVoid { floor, .. }
+            | Self::DeleteVoid { floor, .. }
+            | Self::SetUnderlay { floor, .. } => {
                 if !out.contains(floor) {
                     out.push(floor.clone());
                 }
@@ -1015,6 +1053,37 @@ impl EditCommand {
                 f.height = *height;
             }
             Self::SetRoof { floor, roof } => floor_mut(house, floor)?.roof = *roof,
+            Self::AddVoid { floor, points } => {
+                let f = floor_mut(house, floor)?;
+                let pts: Vec<glam::Vec2> = points.iter().map(|&p| glam::Vec2::from(p)).collect();
+                if pts.len() >= 4 && !crate::roof::is_simple(&pts) {
+                    return Err(EditError::Refused("void-crosses".into()));
+                }
+                if pts.len() < 3 || crate::rooms::signed_area(&pts).abs() < 0.01 {
+                    return Err(EditError::Refused("void-too-small".into()));
+                }
+                if crate::floors::void_room(f, &pts).is_none() {
+                    return Err(EditError::Refused("void-outside-room".into()));
+                }
+                let used = |id: &str| f.voids.iter().any(|v| &*v.id == id);
+                let id = next_id("v", used);
+                f.voids.push(crate::model::FloorVoid {
+                    id,
+                    points: points.clone(),
+                });
+            }
+            Self::DeleteVoid { floor, id } => {
+                let f = floor_mut(house, floor)?;
+                let i = f
+                    .voids
+                    .iter()
+                    .position(|v| v.id == *id)
+                    .ok_or_else(|| EditError::NotFound(id.clone()))?;
+                f.voids.remove(i);
+            }
+            Self::SetUnderlay { floor, underlay } => {
+                floor_mut(house, floor)?.underlay = underlay.clone();
+            }
             Self::Batch(cmds) => {
                 for c in cmds {
                     c.apply_to(house)?;
