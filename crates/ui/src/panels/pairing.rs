@@ -95,7 +95,7 @@ impl PairingPanel {
                 });
                 ui.add_space(t.space[3]);
                 ui.label(text::eyebrow(i18n.t("pairing-compare").as_ref(), &t));
-                ui.add_space(2.0);
+                ui.add_space(t.space[0] * 0.5);
                 crate::ds::surfaces::Card::new().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(text::mono(fingerprint_lines(fingerprint), &t));

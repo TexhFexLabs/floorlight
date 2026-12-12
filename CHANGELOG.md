@@ -73,12 +73,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`?page=&room=&show=&view=`) open a page, a room, a device or a saved view.
 - The media controls are hidden by default; turn them on in the layers menu.
 - Phone 3D view: the title and status line no longer run under the tool buttons; the
-  tools form one compact group.
+  tools form one compact group; the bottom bars give way to an open sheet.
+- Dialogs are real modals (a click beside them or Esc closes them, nothing reaches the
+  3D view below); popovers close on an outside click without passing it on.
+- Notices appear as toasts at the bottom right (above the tab bar on a phone).
+- The dashboard thresholds editor, the list page, the settings page and the browser
+  pairing page use the new components; pages keep a centred column on wide screens.
+- Settings always open as a page (the settings window over the editor is gone).
 - House files are written with `schema: 2` (ADR 0067). Files from 1.0–1.2 (`schema: 1`)
   still load: they are backed up first and need no changes. A house saved by 1.3 cannot be
   opened by 1.2.
 - Protocol 6 (ADR 0068): the 1.3 app, web client and hub (add-on) must be updated together;
   a 1.2 app and a 1.3 hub refuse each other with a clear message.
+
+### Fixed
+
+- No more big black bars above and below floorlight in the Home Assistant app.
+- Phone: the dashboard's server tabs and KPI cards no longer run past the screen edge.
 
 ## [1.2.3] – 2026-12-07
 

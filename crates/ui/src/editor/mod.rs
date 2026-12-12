@@ -1020,7 +1020,7 @@ impl Editor {
                     mid + egui::vec2(8.0, -8.0),
                     egui::Align2::LEFT_BOTTOM,
                     label,
-                    crate::ds::text::font(crate::ds::text::Weight::Mono, 12.0),
+                    crate::ds::text::font(crate::ds::text::Weight::Mono, tk.size.eyebrow),
                     tk.text,
                 );
             } else {

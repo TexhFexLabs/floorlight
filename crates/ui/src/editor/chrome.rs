@@ -691,7 +691,7 @@ pub fn keys_hint(ctx: &egui::Context, i18n: &I18n, stage: Rect) {
         .show(ctx, |ui| {
             ui.label(
                 egui::RichText::new(i18n.t("editor-keys").as_ref())
-                    .font(font(Weight::Mono, 11.0))
+                    .font(font(Weight::Mono, t.size.eyebrow - 1.0))
                     .color(t.faint),
             );
         });

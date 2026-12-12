@@ -149,35 +149,6 @@ impl DevicesPanel {
         self.confirm
     }
 
-    /// Draws the window. `now_ms` is Unix time (for "last seen" and the code's validity).
-    pub fn show(
-        &mut self,
-        ctx: &egui::Context,
-        i18n: &I18n,
-        devices: Option<&[DeviceInfo]>,
-        code: Option<&ShownCode>,
-        now_ms: u64,
-    ) -> Option<DevicesAction> {
-        if !self.open {
-            return None;
-        }
-        let mut action = None;
-        let mut open = true;
-        egui::Window::new(i18n.t("devices-title"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
-                action = self.body(ui, i18n, devices, code, now_ms, None);
-            });
-        if !open {
-            self.open = false;
-            self.confirm = None;
-        }
-        action
-    }
-
     /// Every device with a profile (P10.5.4): kind, name, role, online state and last seen;
     /// a click opens its profile, a stale one can be removed. `mine` is this device.
     pub fn profiles_list(
@@ -797,7 +768,7 @@ mod tests {
     }
 
     #[test]
-    fn window_runs_headless() {
+    fn body_runs_headless() {
         let ctx = egui::Context::default();
         let i18n = I18n::new("de");
         let mut p = DevicesPanel::default();
@@ -816,7 +787,7 @@ mod tests {
             fingerprint: Some([0xab; 32]),
         };
         let mut out = ctx.run_ui(egui::RawInput::default(), |root| {
-            assert_eq!(p.show(root.ctx(), &i18n, Some(&list), Some(&code), 1), None);
+            assert_eq!(p.body(root, &i18n, Some(&list), Some(&code), 1, None), None);
         });
         // no GPU here: the font atlas upload is dropped on purpose
         out.textures_delta.clear();

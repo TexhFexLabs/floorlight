@@ -181,6 +181,8 @@ pub struct UiState {
     pub import_request: bool,
     /// A short message with text, shown until the given time (ms).
     pub notice_text: Option<(String, u64)>,
+    /// The open toasts (design system v2): every notice ends up here.
+    pub toasts: crate::ds::surfaces::Toasts,
     /// The "save view" prompt: name and whether it becomes the floor's home view.
     pub view_save: Option<(String, bool)>,
     /// The prompt was confirmed this frame.
@@ -378,6 +380,7 @@ impl UiState {
             dashboard_setup: Default::default(),
             dashboard_setup_action: None,
             notice_text: None,
+            toasts: crate::ds::surfaces::Toasts::default(),
             view_save: None,
             view_save_done: None,
             hud: DebugHud::default(),
@@ -2179,12 +2182,11 @@ impl Shell {
     fn settings_actions(&mut self, host: &mut dyn Host) {
         use crate::panels::settings::SettingsAction;
         if let Some(tab) = self.ui.settings_request.take() {
+            // settings are always the page (design system v2: no window over the editor)
             self.ui.process = host.process_info();
             self.ui.settings.open_with(tab, host.device_settings());
-            if self.ui.page != Page::Editor {
-                self.ui.set_page(Page::Settings(tab));
-                self.ui.dashboard.switch_page(Page::Settings(tab));
-            }
+            self.ui.set_page(Page::Settings(tab));
+            self.ui.dashboard.switch_page(Page::Settings(tab));
             if self.state.replica.role() == Some(floorlight_protocol::Role::Admin) {
                 self.ui.hub_settings_action =
                     Some(crate::panels::hub_settings::HubSettingsAction::Refresh);
@@ -3989,20 +3991,26 @@ fn trigger_bar(
     let enabled = app.can_command();
     let mut clicked = None;
     chrome.show(ctx, crate::chrome::Slot::TopCenter, "trigger-bar", |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for e in &house.triggers {
-                    let id = e.to_ref();
-                    let name = app.replica.view(&id).map_or_else(
-                        || id.id.0.to_string(),
-                        |s| crate::panel::display_name(&id, s).to_owned(),
-                    );
-                    let b = egui::Button::new(name).min_size(egui::vec2(0.0, 40.0));
-                    if ui.add_enabled(enabled, b).clicked() {
-                        clicked = Some(id);
-                    }
+        crate::ds::surfaces::FloatingBar::show(ui, |ui| {
+            for e in &house.triggers {
+                let id = e.to_ref();
+                let name = app.replica.view(&id).map_or_else(
+                    || id.id.0.to_string(),
+                    |s| crate::panel::display_name(&id, s).to_owned(),
+                );
+                let hit = ui
+                    .add_enabled_ui(enabled, |ui| {
+                        crate::ds::widgets::Button::new(&name)
+                            .kind(crate::ds::widgets::ButtonKind::Ghost)
+                            .icon(crate::ds::icon::Icon::Play)
+                            .show(ui)
+                            .clicked()
+                    })
+                    .inner;
+                if hit {
+                    clicked = Some(id);
                 }
-            });
+            }
         });
     });
     clicked
@@ -4361,23 +4369,6 @@ fn editor_gesture(
         _ => return (false, None),
     }
     (true, None)
-}
-
-/// Shows `text` at the top centre until `until`; returns `false` once it has expired.
-fn timed_notice(ctx: &egui::Context, id: &str, y: f32, text: &str, now: u64, until: u64) -> bool {
-    if now >= until {
-        return false;
-    }
-    egui::Area::new(egui::Id::unique(id))
-        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, y))
-        .order(egui::Order::Tooltip)
-        .show(ctx, |area| {
-            egui::Frame::popup(area.style()).show(area, |area| {
-                area.label(text);
-            });
-        });
-    ctx.request_repaint_after(Duration::from_millis(until - now));
-    true
 }
 
 /// Runs and paints the 2D layer onto `view` (after the 3D pass, `LoadOp::Load`).
@@ -4838,12 +4829,9 @@ fn build_ui(
                     Some(crate::panels::hub_settings::HubSettingsAction::Refresh);
             }
         }
+        // the HA chip opens the connection popover: state, HA settings, pair a device
         if header_out.ha {
-            ui.page_request = Some(Page::Settings(if admin {
-                crate::panels::settings::Tab::HomeAssistant
-            } else {
-                crate::panels::settings::Tab::Device
-            }));
+            ui.conn_popover_open = !ui.conn_popover_open;
         }
         let _ = (conn_tip.as_ref(), l_theme.as_ref());
         // Theme popover anchored to the rail's Theme button (P8.3.1)
@@ -4892,6 +4880,7 @@ fn build_ui(
             && let Some(anchor) = ui.nav_rect(NavTarget::Connection)
         {
             let mut pair = false;
+            let mut open_ha = false;
             crate::ds::surfaces::Popover::new("rail-connection", anchor)
                 .width(220.0)
                 .show(root.ctx(), &mut ui.conn_popover_open, |area| {
@@ -4906,8 +4895,15 @@ fn build_ui(
                         );
                         area.label(crate::ds::text::small(conn_tip.as_ref(), &tk).color(tk.text));
                     });
+                    area.add_space(tk.space[2]);
+                    open_ha = crate::ds::widgets::Button::new(&ui.i18n.t("nav-ha-label"))
+                        .kind(crate::ds::widgets::ButtonKind::Secondary)
+                        .size(crate::ds::widgets::ButtonSize::S)
+                        .icon(crate::ds::icon::Icon::SlidersHorizontal)
+                        .show(area)
+                        .clicked();
                     if admin {
-                        area.add_space(tk.space[2]);
+                        area.add_space(tk.space[1]);
                         pair = crate::ds::widgets::Button::new(&ui.i18n.t("devices-pair"))
                             .kind(crate::ds::widgets::ButtonKind::Secondary)
                             .size(crate::ds::widgets::ButtonSize::S)
@@ -4919,6 +4915,14 @@ fn build_ui(
             if pair {
                 ui.conn_popover_open = false;
                 ui.page_request = Some(Page::Settings(crate::panels::settings::Tab::Devices));
+            }
+            if open_ha {
+                ui.conn_popover_open = false;
+                ui.page_request = Some(Page::Settings(if admin {
+                    crate::panels::settings::Tab::HomeAssistant
+                } else {
+                    crate::panels::settings::Tab::Device
+                }));
             }
         }
         // House picker popover in the header breadcrumb (P7.6.3 / P8.3.1, admin only)
@@ -4932,10 +4936,9 @@ fn build_ui(
                     {
                         for stem in &hs.houses {
                             let active = hs.house.as_deref() == Some(stem.as_ref());
-                            let resp = area.add_sized(
-                                [area.available_width(), 32.0],
-                                egui::Button::selectable(active, stem.as_ref()),
-                            );
+                            let resp = crate::ds::widgets::MenuItem::new(stem.as_ref())
+                                .selected(active)
+                                .show(area);
                             if resp.clicked() {
                                 if !active {
                                     ui.hub_settings_action = Some(
@@ -5356,62 +5359,6 @@ fn build_ui(
             if e.view == EditorView::Plan {
                 e.draw_plan(root, house, Vec2::new(vp.x, vp.y), background, plan_clip);
             }
-            // In the editor, settings opened from the editor bar stay a modal window
-            if ui.settings.open {
-                let hub_status = build_settings_view();
-                let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
-                let rooms = crate::panels::settings::room_choices(house);
-                let floors = crate::panels::settings::floor_choices(house);
-                let players = crate::media_bar::players(&app.replica);
-                let quick = crate::quick_bar::candidates(&app.replica);
-                let tts = crate::panels::hub_settings::tts_engines(&app.replica);
-                let view = crate::panels::settings::SettingsView {
-                    players: &players,
-                    quick: &quick,
-                    tts: &tts,
-                    profiles: app.profiles(),
-                    me: app.replica.profile().and_then(|(k, _)| k.copied()),
-                    other: app.other_profile(),
-                    announce_test: app.announce_test(),
-                    info: &ui.process,
-                    kiosk: ui.kiosk,
-                    admin,
-                    control: app
-                        .replica
-                        .role()
-                        .is_some_and(|r| r >= floorlight_protocol::Role::Controller),
-                    hub: ui.hub,
-                    hub_settings: app.hub_settings(),
-                    hub_status,
-                    themes: app.replica.theme().map_or(&[][..], |t| &t.palettes[..]),
-                    devices: app.devices(),
-                    pair_code: app.pair_code(),
-                    theme_result: app.theme_imported(),
-                    backups: app.backups(),
-                    ha_login: app.ha_login(),
-                    ha_login_wrong_code: app.ha_login_wrong_code(),
-                    bundle_preview: app.bundle_preview(),
-                    bundle_result: app.bundle_result(),
-                    restore_error: app.restore_error(),
-                    house_error: app.house_error(),
-                    secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),
-                    views: &views,
-                    rooms: &rooms,
-                    floors: &floors,
-                    unix_ms,
-                    ha_connection: app.replica.connection(),
-                    ha_info: app.replica.ha_info().map(|h| (&*h.version, h.entity_count)),
-                    palettes: &ui.builtin_palettes,
-                    profile: app.replica.profile().map(|(_, v)| v),
-                };
-                if let Some(a) = ui.settings.show(root.ctx(), &ui.i18n, view) {
-                    ui.settings_action = Some(a);
-                }
-                // the window over the editor switches its tab itself once answered
-                if let Some(tab) = ui.settings.leave_request.take() {
-                    ui.leave_prompt = Some(LeaveTarget::Page(Page::Settings(tab)));
-                }
-            }
         } else {
             match ui.page {
                 Page::Dashboard => {
@@ -5577,8 +5524,11 @@ fn build_ui(
                     if chrome_out.import {
                         ui.import_request = true;
                     }
-                    // the media pill at the bottom centre (P8.11.1, ADR 0047)
-                    if editor.is_none() {
+                    // the media pill at the bottom centre (P8.11.1, ADR 0047); a bottom sheet
+                    // (phone, compact) owns the bottom while it is open
+                    let sheet_open = (ui.panel.is_some() || ui.info_card.is_some())
+                        && bp != crate::ds::layout::Breakpoint::Desktop;
+                    if editor.is_none() && !sheet_open {
                         let art = ui
                             .media_bar
                             .shown
@@ -5754,16 +5704,26 @@ fn build_ui(
             ui.touch_request =
                 super::touch_ui::pin_setup(root.ctx(), &ui.i18n, entry).or(ui.touch_request.take());
         }
-        if let Some((text, until)) = &ui.notice_text
-            && !timed_notice(root.ctx(), "notice-text", 96.0, text, now_ms, *until)
-        {
-            ui.notice_text = None;
+        // notices become toasts (design system v2, ADR 0061)
+        if let Some((text, until)) = ui.notice_text.take() {
+            ui.toasts
+                .push(crate::ds::surfaces::BannerKind::Info, text, until);
         }
-        if let Some((key, until)) = ui.notice {
-            let text = ui.i18n.t(key);
-            if !timed_notice(root.ctx(), "notice", 56.0, &text, now_ms, until) {
-                ui.notice = None;
+        if let Some((key, until)) = ui.notice.take() {
+            let text = ui.i18n.t(key).into_owned();
+            ui.toasts
+                .push(crate::ds::surfaces::BannerKind::Info, text, until);
+        }
+        {
+            let mut area = root.ctx().content_rect();
+            if let Some(r) = ui.header_rect {
+                area.min.y = area.min.y.max(r.max.y);
             }
+            if let Some(r) = ui.tab_bar_rect {
+                area.max.y = area.max.y.min(r.min.y);
+            }
+            area.max.y -= ui.insets.bottom;
+            ui.toasts.show(root.ctx(), area, now_ms);
         }
         if let Some((at, value, kind)) = app.adjust_bubble() {
             crate::features::adjust_view::value_bubble(root.ctx(), at, value, kind, &ui.i18n);

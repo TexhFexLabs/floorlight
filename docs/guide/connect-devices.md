@@ -14,7 +14,7 @@ Every device gets the house from the hub: the [Home Assistant add-on](home-assis
 
 A paired device needs a one-time **6-digit code** from the hub. An admin makes one:
 
-- in the app or the panel: **Settings → Devices → New pairing code**, pick the role. Admins also reach it from the connection dot at the bottom of the rail and from the command palette ("Pair a device"). The code has a copy button, a countdown and a QR code for phones.
+- in the app or the panel: **Settings → Devices → New pairing code**, pick the role. Admins also reach it from the Home Assistant chip in the header and from the command palette ("Pair a device"). The code has a copy button, a countdown and a QR code for phones.
 - on a standalone hub's command line: `floorlight hub pair --role viewer|controller|admin`.
 
 A code is valid for **5 minutes** and works once. After 5 wrong codes in a minute the hub locks pairing for a while.

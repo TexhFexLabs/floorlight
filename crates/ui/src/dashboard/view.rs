@@ -240,7 +240,7 @@ fn card(
                     });
                 }
             });
-            ui.add_space(8.0);
+            ui.add_space(t.space[1]);
             add(ui);
         })
         .response
@@ -272,9 +272,9 @@ pub fn body(
     let header = |ui: &mut egui::Ui, out: &mut ViewOut| {
         ui.vertical(|ui| {
             ui.label(text::eyebrow(&eyebrow, &t));
-            ui.add_space(4.0);
+            ui.add_space(t.space[0]);
             ui.label(text::display(&*srv.name, &t, true));
-            ui.add_space(4.0);
+            ui.add_space(t.space[0]);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 crate::ds::surfaces::StatusDot::new(t.text)
@@ -282,7 +282,7 @@ pub fn body(
                     .show(ui);
                 ui.label(text::small(i18n.t("dash-live").as_ref(), &t));
                 if let Some(kind) = system_line(srv, replica) {
-                    ui.add_space(8.0);
+                    ui.add_space(t.space[1]);
                     ui.label(text::small(kind, &t).color(t.dim));
                 }
                 let warn: Vec<&Tile> = srv
@@ -291,7 +291,7 @@ pub fn body(
                     .filter(|x| tile_level(x, replica) != TileLevel::Normal)
                     .collect();
                 if let Some(first) = warn.first() {
-                    ui.add_space(8.0);
+                    ui.add_space(t.space[1]);
                     let worst = warn
                         .iter()
                         .map(|x| tile_level(x, replica))
@@ -322,7 +322,7 @@ pub fn body(
                 {
                     out.thresholds = true;
                 }
-                ui.add_space(8.0);
+                ui.add_space(t.space[1]);
             }
             if servers.len() > 1 {
                 egui::Frame::new()
@@ -361,7 +361,7 @@ pub fn body(
         });
     } else {
         header(ui, &mut out);
-        ui.add_space(10.0);
+        ui.add_space(t.space[2]);
         // narrow pages scroll the server tabs sideways instead of growing the page wider
         // than the screen (design system v2: nothing outside the screen)
         egui::ScrollArea::horizontal()
@@ -373,7 +373,7 @@ pub fn body(
                 });
             });
     }
-    ui.add_space(18.0);
+    ui.add_space(t.space[3]);
     if srv.tiles.is_empty() {
         ui.label(text::small(i18n.t("dash-no-tiles").as_ref(), &t).color(t.dim));
         return out;
@@ -501,7 +501,7 @@ pub fn body(
                 ui.label(text::display(n, &t, false));
                 ui.label(text::small(unit, &t).color(t.dim));
             });
-            ui.add_space(6.0);
+            ui.add_space(t.space[0] * 1.5);
             let labels: [&str; 5] = ["−24 h", "−18 h", "−12 h", "−6 h", "0"];
             match series.get(e, history) {
                 Some(s) => {
@@ -517,9 +517,9 @@ pub fn body(
                         .show(ui);
                 }
                 None => {
-                    ui.add_space(30.0);
+                    ui.add_space(t.space[5]);
                     ui.label(text::small(i18n.t("dash-no-history").as_ref(), &t).color(t.dim));
-                    ui.add_space(30.0);
+                    ui.add_space(t.space[5]);
                 }
             }
         });
@@ -562,7 +562,7 @@ pub fn body(
                     bar = bar.color(c);
                 }
                 bar.show(ui);
-                ui.add_space(12.0);
+                ui.add_space(t.space[2]);
             }
         });
     };
@@ -610,7 +610,7 @@ pub fn body(
                         crate::ds::surfaces::StatusDot::new(color)
                             .size(5.0)
                             .show(ui);
-                        ui.add_space(4.0);
+                        ui.add_space(t.space[0]);
                         ui.add(egui::Label::new(text::mono(&row.name, &t)).truncate());
                     }
                     1 => {
@@ -679,7 +679,7 @@ pub fn body(
                         .height(70.0)
                         .show(ui);
                 }
-                ui.add_space(10.0);
+                ui.add_space(t.space[2]);
             }
         });
     };
@@ -747,7 +747,7 @@ pub fn body(
         });
     let mut a = crate::FluentArgs::new();
     a.set("source", source);
-    ui.add_space(4.0);
+    ui.add_space(t.space[0]);
     ui.label(text::small(i18n.t_args("dash-footer", Some(&a)).as_ref(), &t).color(t.faint));
     out
 }

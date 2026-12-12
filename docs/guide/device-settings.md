@@ -31,7 +31,7 @@ Each device keeps the last settings it got from the hub, so it starts with its o
 
 ## Settings → This device
 
-The form for this device. The **Themes** section holds its theme mode and its dark and light theme; the rail's **Theme** menu changes the same values and saves them at once.
+The form for this device. The **Themes** section holds its theme mode and its dark and light theme; the **Theme** menu (the sun at the right of the navigation tabs) changes the same values and saves them at once.
 
 Next to language, quality, markers, motion, the start view, the kiosk times and the bottom bars there are:
 

@@ -339,7 +339,7 @@ fn click_device_with_object_selected_assigns() {
         });
         out.textures_delta.clear();
         if pos.is_none() {
-            pos = text_pos(&out, "Kitchen\nlight.kitchen");
+            pos = text_pos(&out, "light.kitchen");
         }
     }
     assert_eq!(action, Some(ListAction::Assign(eref("light.kitchen"))));

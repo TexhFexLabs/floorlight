@@ -230,7 +230,7 @@ pub fn mini_scale(
         .map_or("heat-title", |(_, k)| k);
     let mono = |txt: &str| {
         egui::RichText::new(txt)
-            .font(font(Weight::Mono, 11.0))
+            .font(font(Weight::Mono, t.size.eyebrow - 1.0))
             .color(t.dim)
     };
     if s.sources == 0 {
