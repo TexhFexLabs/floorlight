@@ -206,7 +206,7 @@ impl FirstRun {
         let h = 440.0_f32.min(screen.height() - 32.0);
         let mut request = None;
         let mut submit = false;
-        floorlight_ui::ds::surfaces::GlassPanel::new("first-run")
+        floorlight_ui::ds::surfaces::GlassPanel::new("ios-setup")
             .rect(egui::Rect::from_center_size(
                 screen.center(),
                 egui::vec2(w, h),

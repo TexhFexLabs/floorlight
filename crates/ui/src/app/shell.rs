@@ -216,6 +216,9 @@ pub struct UiState {
     pub quick_bar: crate::quick_bar::QuickBar,
     /// The last pointer input was a touch (D9).
     pub last_touch: bool,
+    /// The host draws its own setup screen (the iOS app's first run, ADR 0071): no
+    /// welcome card under it.
+    pub host_setup: bool,
     /// The object list on the left (P5.F.5).
     pub objects: crate::lists::ObjectList,
     /// What the object list asked for this frame.
@@ -346,6 +349,7 @@ impl UiState {
             media_bar: Default::default(),
             quick_bar: Default::default(),
             last_touch: false,
+            host_setup: false,
             settings: Default::default(),
             settings_action: None,
             settings_request: None,
@@ -5161,6 +5165,7 @@ fn build_ui(
                     // admin with no house yet: draw or import (P8.R.4)
                     if ui.page == Page::Scene3d
                         && editor.is_none()
+                        && !ui.host_setup
                         && let Some(mode) = crate::first_run::first_run(house, &app.replica)
                         && let Some(p) = crate::first_run::show(root.ctx(), stage, &ui.i18n, mode)
                     {

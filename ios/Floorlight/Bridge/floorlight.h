@@ -74,6 +74,8 @@ void fl_app_attach_layer(FlApp *app, void *metal_layer, uint32_t width_px, uint3
 void fl_app_resize(FlApp *app, uint32_t width_px, uint32_t height_px, double scale);
 // safe-area insets in points
 void fl_app_set_insets(FlApp *app, float top, float right, float bottom, float left);
+// the system keyboard's height over the view in points (0 when hidden)
+void fl_app_set_keyboard_inset(FlApp *app, float bottom);
 // from the display link; false: pause it until request_redraw
 bool fl_app_frame(FlApp *app);
 

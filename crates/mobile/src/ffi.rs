@@ -224,6 +224,18 @@ pub unsafe extern "C" fn fl_app_set_insets(
     }
 }
 
+/// The system keyboard's height over the view in points (0 when hidden).
+///
+/// # Safety
+/// `app` is a live pointer from [`fl_app_new`], on the main thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fl_app_set_keyboard_inset(app: *mut FlApp, bottom: f32) {
+    // SAFETY: the caller's contract.
+    if let Some(app) = unsafe { app_mut(app) } {
+        app.set_keyboard_inset(bottom);
+    }
+}
+
 /// Draws a frame (from the display link). Returns whether another frame is wanted; on
 /// `false` Swift pauses the display link until `request_redraw`.
 ///

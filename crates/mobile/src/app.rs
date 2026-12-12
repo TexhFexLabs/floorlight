@@ -187,6 +187,7 @@ impl MobileApp {
             None if cfg.demo => app.start_demo(),
             None => app.host.first_run = Some(FirstRun::new(&device_name(cfg))),
         }
+        app.sync_setup();
         Ok(app)
     }
 
@@ -233,6 +234,7 @@ impl MobileApp {
         self.host.process.hub = Some(c.target.address());
         self.backend = Backend::Hub(link);
         self.host.first_run = None;
+        self.sync_setup();
         Ok(())
     }
 
@@ -260,8 +262,14 @@ impl MobileApp {
             next_tick_ms: self.now_ms() + floorlight_sources::demo::TICK_MS,
         };
         self.host.first_run = None;
+        self.sync_setup();
         self.pump_demo();
         self.host.request_redraw();
+    }
+
+    /// The shell hides its welcome card while the first run shows.
+    fn sync_setup(&mut self) {
+        self.shell.ui.host_setup = self.host.first_run.is_some();
     }
 
     fn pump_demo(&mut self) {
@@ -334,6 +342,19 @@ impl MobileApp {
             left,
         });
         self.flush();
+    }
+
+    /// The system keyboard covers `bottom` points of the view (0: hidden).
+    pub fn set_keyboard_inset(&mut self, bottom: f32) {
+        let bottom = if bottom.is_finite() {
+            bottom.max(0.0)
+        } else {
+            0.0
+        };
+        if (bottom - self.host.keyboard_inset).abs() > 0.5 {
+            self.host.keyboard_inset = bottom;
+            self.host.request_redraw();
+        }
     }
 
     /// Draws a frame if one is due. Returns whether another frame is wanted (keep the

@@ -82,6 +82,8 @@ pub struct MobileHost {
     pub(crate) first_run_request: Option<crate::first_run::Request>,
     /// The device has a camera for the QR scanner.
     pub(crate) can_scan: bool,
+    /// The system keyboard's height over the view, in UIKit points.
+    pub(crate) keyboard_inset: f32,
 }
 
 impl MobileHost {
@@ -111,13 +113,21 @@ impl MobileHost {
             first_run: None,
             first_run_request: None,
             can_scan: false,
+            keyboard_inset: 0.0,
         }
     }
 
-    /// The screen in egui points (physical pixels over scale × UI zoom).
+    /// The screen in egui points (physical pixels over scale × UI zoom), without the
+    /// part the system keyboard covers: egui's dialogs then centre above the keyboard,
+    /// while the 3D view keeps the whole surface.
     pub fn screen_points(&self) -> egui::Vec2 {
-        let ppp = self.scale as f32 * self.egui_ctx.zoom_factor();
-        egui::vec2(self.size_px.0 as f32, self.size_px.1 as f32) / ppp.max(f32::EPSILON)
+        let zoom = self.egui_ctx.zoom_factor().max(f32::EPSILON);
+        let ppp = self.scale as f32 * zoom;
+        let full = egui::vec2(self.size_px.0 as f32, self.size_px.1 as f32) / ppp.max(f32::EPSILON);
+        egui::vec2(
+            full.x,
+            (full.y - self.keyboard_inset / zoom).max(full.y.min(1.0)),
+        )
     }
 }
 
@@ -174,6 +184,12 @@ impl Host for MobileHost {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    }
+
+    /// "Import …" on iOS scans a room with RoomPlan (ADR 0074); the JSON comes back
+    /// through `fl_app_scanned` and [`Host::take_import`].
+    fn pick_import(&mut self) {
+        self.platform.request_scan(crate::platform::ScanKind::Room);
     }
 
     fn take_import(&mut self) -> Option<Result<Import, String>> {
@@ -291,6 +307,19 @@ mod tests {
             Some(3.0)
         );
         assert!(h.egui_input().events.is_empty());
+    }
+
+    #[test]
+    fn the_keyboard_shortens_egui_screen() {
+        let dir = temp("kbinset");
+        let (mut h, _) = host(&dir);
+        h.size_px = (1170, 2532);
+        h.scale = 3.0;
+        h.keyboard_inset = 300.0;
+        let r = h.egui_input().screen_rect.unwrap();
+        assert!((r.height() - 544.0).abs() < 0.01, "{r:?}");
+        h.keyboard_inset = 5000.0;
+        assert!(h.egui_input().screen_rect.unwrap().height() >= 1.0);
     }
 
     #[test]
