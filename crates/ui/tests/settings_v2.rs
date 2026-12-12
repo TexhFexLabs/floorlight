@@ -430,10 +430,13 @@ fn hub_tab_shows_floating_bar_when_dirty() {
     click_label(&mut shell, &mut host, "Light", 200);
     let out = pass(&mut shell, &mut host, 300);
     assert!(has(&out, "Unsaved changes"), "{:?}", texts(&out));
-    // the bar lines up with the form's cards (owner at the P10.5.1 preview), which span
-    // the page since 1.2.1
+    // the bar lines up with the form's cards (owner at the P10.5.1 preview): the form
+    // column, at most `FORM_MAX_WIDTH` wide (design system v2)
     let bar = area_rect(&shell, "settings-dirty-bar").expect("bar area");
-    assert!(bar.width() > 1000.0, "{bar:?}");
+    assert!(
+        bar.width() > 600.0 && bar.width() <= floorlight_ui::panels::settings::FORM_MAX_WIDTH + 0.5,
+        "{bar:?}"
+    );
     assert!(bar.max.y <= 900.0 - 16.0 + 0.5, "{bar:?}");
     drain(&s);
     click_label(&mut shell, &mut host, "Save", 400);

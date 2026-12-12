@@ -230,10 +230,10 @@ impl DashboardPage {
         let tk = crate::ds::tokens(root.ctx());
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(tk.bg).inner_margin(egui::Margin {
-                left: 28,
-                right: 28,
-                top: 22,
-                bottom: 16,
+                left: 0,
+                right: 0,
+                top: tk.space[4] as i8,
+                bottom: 0,
             }))
             .show(root, |ui| {
                 ui.scope_builder(
@@ -251,16 +251,21 @@ impl DashboardPage {
                         egui::ScrollArea::vertical()
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
-                                let out = view::body(
-                                    ui,
-                                    &dash.servers,
-                                    self.selected,
-                                    replica,
-                                    i18n,
-                                    now_unix_s,
-                                    admin,
-                                    &mut self.series,
-                                );
+                                // a centred column, at most the page width (design system v2)
+                                let out = crate::ds::layout::page_column(ui, tk.width.page, |ui| {
+                                    let out = view::body(
+                                        ui,
+                                        &dash.servers,
+                                        self.selected,
+                                        replica,
+                                        i18n,
+                                        now_unix_s,
+                                        admin,
+                                        &mut self.series,
+                                    );
+                                    ui.add_space(tk.space[5]);
+                                    out
+                                });
                                 if let Some(i) = out.select
                                     && i != self.selected
                                 {

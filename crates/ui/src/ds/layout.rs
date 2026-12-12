@@ -72,6 +72,33 @@ impl Density {
     }
 }
 
+/// A page's content column (design system v2 §3.3): the breakpoint's page margin on both
+/// sides at least, at most `max_content` wide, centred. Everything a page draws goes in
+/// here, so wide screens get a calm column instead of stretched rows.
+pub fn page_column<R>(
+    ui: &mut egui::Ui,
+    max_content: f32,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let t = crate::ds::tokens(ui.ctx());
+    let avail = ui.available_width();
+    let (left, w) = column_span(&t, avail, max_content);
+    let min = ui.cursor().min + egui::vec2(left, 0.0);
+    let rect = egui::Rect::from_min_size(min, egui::vec2(w, ui.available_height().max(0.0)));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+        ui.set_width(w);
+        add(ui)
+    })
+    .inner
+}
+
+/// The left offset and width of [`page_column`] inside `avail`.
+pub fn column_span(t: &Tokens, avail: f32, max_content: f32) -> (f32, f32) {
+    let m = t.page_margin(avail);
+    let w = (avail - 2.0 * m).clamp(0.0, max_content);
+    ((avail - w) / 2.0, w)
+}
+
 /// How many columns of at least `min` fit into `avail` with `gap` between them, and the
 /// column width that fills the row (at least one column).
 pub fn columns(avail: f32, min: f32, gap: f32) -> (usize, f32) {
@@ -189,6 +216,14 @@ mod tests {
             Breakpoint::of(egui::vec2(820.0, 1180.0)),
             Breakpoint::Compact
         );
+    }
+
+    #[test]
+    fn page_columns_are_capped_and_centred() {
+        let t = Tokens::fallback();
+        assert_eq!(column_span(&t, 2000.0, 1200.0), (400.0, 1200.0));
+        assert_eq!(column_span(&t, 390.0, 1200.0), (16.0, 358.0));
+        assert_eq!(column_span(&t, 1100.0, 1200.0), (32.0, 1036.0));
     }
 
     #[test]
