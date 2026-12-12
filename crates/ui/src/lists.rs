@@ -490,6 +490,8 @@ impl ObjectList {
                         ui.add_space(2.0);
                         crate::ds::surfaces::Card::new().show(ui, |ui| {
                             ui.set_width(ui.available_width());
+                            // rows sit flush, divided by hairlines (design system v2 table)
+                            ui.spacing_mut().item_spacing.y = 0.0;
                             for (k, row) in list.iter().enumerate() {
                                 if k > 0 {
                                     crate::ds::surfaces::Section::separator(ui);
@@ -544,8 +546,10 @@ impl ObjectList {
         let lines = 1 + usize::from(entity.is_some()) + usize::from(state.is_some());
         let h = if narrow {
             t.touch(44.0).max(14.0 + lines as f32 * 18.0)
+        } else if entity.is_some() {
+            t.touch(48.0)
         } else {
-            t.touch(44.0)
+            t.touch(40.0)
         };
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
         self.rows.push((r.id.clone(), rect));
@@ -595,7 +599,7 @@ impl ObjectList {
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             ui.add_space(pad);
-            ui.label(text::body(r.name.as_ref(), &t));
+            ui.label(text::body(display_name(r.name.as_ref()), &t));
             if let Some(e) = &entity {
                 ui.label(
                     text::mono(e.id.as_str(), &t)
@@ -851,5 +855,38 @@ fn state_word(
             (v, t.dim)
         }
         other => (i18n.state_word(other).into_owned(), t.dim),
+    }
+}
+
+/// A readable name for an object that only has its id (`couch_table` → `Couch table`):
+/// underscores become spaces and the first letter is upper case; real names stay.
+pub fn display_name(name: &str) -> std::borrow::Cow<'_, str> {
+    let looks_like_id = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+        && name.chars().next().is_some_and(char::is_lowercase);
+    if !looks_like_id {
+        return std::borrow::Cow::Borrowed(name);
+    }
+    let spaced = name.replace(['_', '-'], " ");
+    let mut c = spaced.chars();
+    match c.next() {
+        Some(f) => std::borrow::Cow::Owned(f.to_uppercase().chain(c).collect()),
+        None => std::borrow::Cow::Borrowed(name),
+    }
+}
+
+#[cfg(test)]
+mod display_name_tests {
+    use super::display_name;
+
+    #[test]
+    fn ids_read_as_names_and_names_stay() {
+        assert_eq!(display_name("couch_table"), "Couch table");
+        assert_eq!(display_name("sofa"), "Sofa");
+        assert_eq!(display_name("Wohnzimmer Sonos"), "Wohnzimmer Sonos");
+        assert_eq!(display_name("tv_board2"), "Tv board2");
+        assert_eq!(display_name(""), "");
     }
 }
