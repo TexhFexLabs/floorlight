@@ -1,4 +1,5 @@
-//! Roofs (P7.6.1, plan decision D14): a flat slab or a gable roof over a floor's walls.
+//! Roofs (P7.6.1, plan decision D14; hip and shed in 1.3): a flat slab, a gable, a hip
+//! or a shed roof over a floor's walls.
 //! Built with the rest of the floor geometry, so only on edits.
 
 use glam::{Vec2, Vec3};
@@ -54,12 +55,17 @@ pub fn build_roof(floor: &Floor, outlines: &[Vec<Vec2>], edge_angle_deg: f32) ->
             pitch_deg,
             eaves,
         ),
-        // T8 builds the hip and shed shapes; until then they stand in as flat slabs
-        RoofKind::Hip { .. } | RoofKind::Shed { .. } => {
-            for ring in outlines {
-                flat(&mut out, &grow(ring, roof.overhang), eaves, 0.2);
-            }
+        RoofKind::Hip { pitch_deg } => {
+            hip([&mut out, &mut back], outlines, &roof, pitch_deg, eaves)
         }
+        RoofKind::Shed { dir_deg, pitch_deg } => shed(
+            [&mut out, &mut back],
+            outlines,
+            &roof,
+            dir_deg,
+            pitch_deg,
+            eaves,
+        ),
     }
     let edges = feature_edges(&out, edge_angle_deg);
     out.append(&back);
@@ -132,6 +138,129 @@ fn gable(
         out.triangle_facing(tri, n, ROOF_TAG);
         back.triangle_facing(tri, -n, ROOF_TAG);
     }
+}
+
+/// The bounding rectangle of every outline in the frame `(u, v)`: (lo, hi) in (u, v).
+fn frame_bounds(outlines: &[Vec<Vec2>], u: Vec2, v: Vec2) -> (Vec2, Vec2) {
+    let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for p in outlines.iter().flatten() {
+        let q = Vec2::new(p.dot(u), p.dot(v));
+        lo = lo.min(q);
+        hi = hi.max(q);
+    }
+    (lo, hi)
+}
+
+/// The outward, upward normal of a sloped face: from its winding, flipped up.
+fn up_normal(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
+    let n = (b - a).cross(c - a).normalize_or_zero();
+    if n.z < 0.0 { -n } else { n }
+}
+
+/// Four slopes over the bounding rectangle of every outline, each at `pitch_deg`, meeting
+/// at a ridge along the rectangle's long side (a pyramid over a square). Like the gable,
+/// the slopes reach `overhang` past the rectangle and keep falling past the eaves line.
+fn hip([out, back]: [&mut Mesh; 2], outlines: &[Vec<Vec2>], roof: &Roof, pitch_deg: f32, z: f32) {
+    let (lo, hi) = frame_bounds(outlines, Vec2::X, Vec2::Y);
+    // x along the long side
+    let (u, v) = if hi.x - lo.x >= hi.y - lo.y {
+        (Vec2::X, Vec2::Y)
+    } else {
+        (Vec2::Y, Vec2::NEG_X)
+    };
+    let (lo, hi) = frame_bounds(outlines, u, v);
+    let ov = roof.overhang;
+    let tan = pitch_deg.to_radians().tan();
+    let (x0, x1, y0, y1) = (lo.x - ov, hi.x + ov, lo.y - ov, hi.y + ov);
+    let half = (y1 - y0) / 2.0;
+    let low = z - ov * tan;
+    let ridge = low + half * tan;
+    let mid = (y0 + y1) / 2.0;
+    let world = |x: f32, y: f32, h: f32| (u * x + v * y).extend(h);
+    let (r0, r1) = (world(x0 + half, mid, ridge), world(x1 - half, mid, ridge));
+    let corners = [
+        world(x0, y0, low),
+        world(x1, y0, low),
+        world(x1, y1, low),
+        world(x0, y1, low),
+    ];
+    let mut face = |pts: &[Vec3]| {
+        let n = up_normal(pts[0], pts[1], pts[2]);
+        match pts {
+            [a, b, c] => {
+                out.triangle_facing([*a, *b, *c], n, ROOF_TAG);
+                back.triangle_facing([*a, *b, *c], -n, ROOF_TAG);
+            }
+            [a, b, c, d] => {
+                out.quad_facing([*a, *b, *c, *d], n, ROOF_TAG);
+                back.quad_facing([*a, *b, *c, *d], -n, ROOF_TAG);
+            }
+            _ => {}
+        }
+    };
+    let [c0, c1, c2, c3] = corners;
+    // the long slopes (trapezoids; triangles when the footprint is square)
+    if r0.distance(r1) > 1e-4 {
+        face(&[c0, c1, r1, r0]);
+        face(&[c2, c3, r0, r1]);
+    } else {
+        face(&[c0, c1, r0]);
+        face(&[c2, c3, r0]);
+    }
+    // the hips at the ends
+    face(&[c3, c0, r0]);
+    face(&[c1, c2, r1]);
+}
+
+/// One slope rising towards `dir_deg` (counter-clockwise from +X) over the bounding
+/// rectangle of every outline, with the walls closed up to it: a triangle on each side
+/// and a rectangle along the high end, on the outer wall faces.
+fn shed(
+    [out, back]: [&mut Mesh; 2],
+    outlines: &[Vec<Vec2>],
+    roof: &Roof,
+    dir_deg: f32,
+    pitch_deg: f32,
+    z: f32,
+) {
+    let (sin, cos) = dir_deg.to_radians().sin_cos();
+    // u rises, v across
+    let (u, v) = (Vec2::new(cos, sin), Vec2::new(-sin, cos));
+    let (lo, hi) = frame_bounds(outlines, u, v);
+    let ov = roof.overhang;
+    let tan = pitch_deg.to_radians().tan();
+    let world = |x: f32, y: f32, h: f32| (u * x + v * y).extend(h);
+    let height = |x: f32| z + (x - lo.x) * tan;
+    let (x0, x1, y0, y1) = (lo.x - ov, hi.x + ov, lo.y - ov, hi.y + ov);
+    let top = [
+        world(x0, y0, height(x0)),
+        world(x1, y0, height(x1)),
+        world(x1, y1, height(x1)),
+        world(x0, y1, height(x0)),
+    ];
+    let n = up_normal(top[0], top[1], top[2]);
+    out.quad_facing(top, n, ROOF_TAG);
+    back.quad_facing(top, -n, ROOF_TAG);
+    // the side walls up to the slope, and the high end
+    for (y, dir) in [(lo.y, -1.0f32), (hi.y, 1.0)] {
+        let tri = [
+            world(lo.x, y, z),
+            world(hi.x, y, z),
+            world(hi.x, y, height(hi.x)),
+        ];
+        let n = (v * dir).extend(0.0);
+        out.triangle_facing(tri, n, ROOF_TAG);
+        back.triangle_facing(tri, -n, ROOF_TAG);
+    }
+    let end = [
+        world(hi.x, lo.y, z),
+        world(hi.x, hi.y, z),
+        world(hi.x, hi.y, height(hi.x)),
+        world(hi.x, lo.y, height(hi.x)),
+    ];
+    let n = u.extend(0.0);
+    out.quad_facing(end, n, ROOF_TAG);
+    back.quad_facing(end, -n, ROOF_TAG);
 }
 
 /// A counter-clockwise ring moved outward by `by` (mitred corners). Falls back to the ring

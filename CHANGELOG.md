@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   starts or pauses it, the panel sends it back to the dock, and a room with a
   `vacuum_segment` gets "Clean this room" in its sheet (`vacuum.send_command` with
   `app_segment_clean`, the Roborock/Xiaomi way; rooms without a segment offer nothing).
+- Two more roof shapes in the editor: hip (four slopes, the ridge along the long side) and
+  shed (one slope rising towards a direction, side walls closed up to it).
 
 ### Changed
 
