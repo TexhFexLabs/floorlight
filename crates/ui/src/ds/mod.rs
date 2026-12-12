@@ -8,6 +8,7 @@ pub mod gallery;
 pub mod icon;
 #[rustfmt::skip]
 pub mod icons_gen;
+pub mod layers;
 pub mod layout;
 pub mod motion;
 pub mod nav;

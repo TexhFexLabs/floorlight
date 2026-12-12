@@ -1112,3 +1112,5 @@ check-zero = A wall is shorter than 1 cm.
 check-duplicate = Two walls join the same points.
 check-unknown-node = A wall or room names a point that does not exist.
 check-show = Show
+check-coincident = Two points sit on the same spot but are not joined.
+check-overlap-walls = Two walls lie on top of each other.

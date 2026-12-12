@@ -82,7 +82,7 @@ pub fn show(
     }
     st.refresh(index);
     let t = crate::ds::tokens(ctx);
-    let screen = ctx.content_rect();
+    let screen = crate::ds::layout::safe_rect(ctx);
     // keys before the text field sees them
     let (down, up, enter, escape) = ctx.input_mut(|i| {
         (
@@ -110,15 +110,17 @@ pub fn show(
     let w = 560.0_f32.min(screen.width() - 32.0);
     let top = screen.min.y + (screen.height() * 0.12).max(56.0);
     let card_x = screen.center().x - w / 2.0;
+    crate::ds::layers::mark(ctx);
+    let full = ctx.content_rect();
     egui::Area::new(egui::Id::unique("command-palette"))
         .order(egui::Order::Foreground)
-        .fixed_pos(screen.min)
+        .fixed_pos(full.min)
         .fade_in(false)
         .show(ctx, |ui| {
-            // the scrim: dims the app and closes on a click outside the card
-            let scrim = ui.interact(screen, egui::Id::unique("palette-scrim"), Sense::click());
+            // the scrim: dims the app (the safe areas too) and closes on a click outside
+            let scrim = ui.interact(full, egui::Id::unique("palette-scrim"), Sense::click());
             ui.painter()
-                .rect_filled(screen, 0.0, t.shade.gamma_multiply(0.6));
+                .rect_filled(full, 0.0, t.shade.gamma_multiply(0.6));
             let h_id = egui::Id::unique("palette-height");
             let h: f32 = ctx.data(|d| d.get_temp(h_id)).unwrap_or(120.0);
             let card = Rect::from_min_size(pos2(card_x, top), vec2(w, h));

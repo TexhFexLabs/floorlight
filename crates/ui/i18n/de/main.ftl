@@ -1112,3 +1112,5 @@ check-zero = Eine Wand ist kürzer als 1 cm.
 check-duplicate = Zwei Wände verbinden dieselben Punkte.
 check-unknown-node = Eine Wand oder ein Raum nennt einen Punkt, den es nicht gibt.
 check-show = Zeigen
+check-coincident = Zwei Punkte liegen übereinander, sind aber nicht verbunden.
+check-overlap-walls = Zwei Wände liegen übereinander.

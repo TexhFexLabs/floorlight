@@ -313,3 +313,67 @@ fn ha_chip_opens_the_connection_popover() {
         texts(&out)
     );
 }
+
+/// Phase 11 review C1: a tap on the scrim of a dialog without a close flag (the leave
+/// prompt) does not bury the dialog under its own scrim; its buttons still work.
+#[test]
+fn a_scrim_tap_keeps_the_dialog_on_top() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 900), vec![], "en");
+    welcome(&server, Role::Admin);
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    shell.ui.leave_prompt = Some(floorlight_ui::app::shell::LeaveTarget::Page(
+        Page::Dashboard,
+    ));
+    shell.ui_pass_for_test(40, &mut host);
+    tap(&mut shell, &mut host, egui::pos2(30.0, 880.0), 60);
+    let out = shell.ui_pass_for_test(120, &mut host);
+    let discard = text_pos(&out, "Discard").expect("the prompt is still drawn");
+    tap(&mut shell, &mut host, discard, 140);
+    shell.ui_pass_for_test(200, &mut host);
+    assert!(shell.ui.leave_prompt.is_none(), "the button answered");
+}
+
+/// Phase 11 review I1: Esc closes the top layer only; the page under a dialog stays.
+#[test]
+fn esc_closes_the_top_layer_only() {
+    use floorlight_ui::app::shell::Key;
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 900), vec![], "en");
+    welcome(&server, Role::Admin);
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    let dash = shell.ui.nav_rect(NavTarget::Dashboard).expect("tab");
+    click(&mut shell, &mut host, dash.center(), 40);
+    assert_eq!(shell.ui.page, Page::Dashboard);
+    let _ = shell.ui.dashboard_setup.open(None);
+    shell.ui_pass_for_test(80, &mut host);
+    shell.ui_pass_for_test(96, &mut host);
+    // the shell leaves Esc to the dialog
+    assert!(!shell.key(Key::Escape, false, false, 100, &mut host));
+    // back (browser, Android) closes the dialog, not the page
+    assert!(shell.go_back(120, &mut host));
+    shell.ui_pass_for_test(140, &mut host);
+    shell.ui_pass_for_test(160, &mut host);
+    assert!(!shell.ui.dashboard_setup.open, "the dialog closed");
+    assert_eq!(shell.ui.page, Page::Dashboard, "the page stayed");
+}
+
+/// Plan P11.U.2: on a phone, back walks Settings detail → Settings list → the page before.
+#[test]
+fn phone_settings_back_goes_detail_list_page() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (390, 844), vec![], "en");
+    welcome(&server, Role::Admin);
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    let dash = shell.ui.nav_rect(NavTarget::Dashboard).expect("tab");
+    click(&mut shell, &mut host, dash.center(), 40);
+    shell.ui.page_request = Some(Page::Settings(Tab::Device));
+    shell.ui_pass_for_test(60, &mut host);
+    shell.ui.settings.phone_detail = true;
+    shell.ui_pass_for_test(80, &mut host);
+    assert!(shell.go_back(100, &mut host));
+    assert!(!shell.ui.settings.phone_detail, "detail → list");
+    assert!(shell.ui.page.is_settings());
+    assert!(shell.go_back(120, &mut host));
+    assert_eq!(shell.ui.page, Page::Dashboard, "list → the page before");
+}

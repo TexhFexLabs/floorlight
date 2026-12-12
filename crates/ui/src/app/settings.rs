@@ -518,7 +518,9 @@ impl DeviceSettings {
                     s.alert_show = crate::alerts_ui::AlertShow::parse(v).unwrap_or_default();
                 }
                 k if k.starts_with("announce_") => s.announce.load(k, v),
-                "media_bar" => s.media.show = v != "false",
+                // 1.2 always wrote `media_bar=true`; 1.3 hides the pill by default (owner
+                // E7), so only the new key counts (phase 11 review I3)
+                "media_pill" => s.media.show = v == "true",
                 "quick" => s.quick = crate::quick_bar::QuickChoice::parse(v),
                 "profile_synced" => s.profile_synced = v == "true",
                 "theme_mode" => {
@@ -582,7 +584,9 @@ impl DeviceSettings {
             out.push_str(";location_room=");
             out.extend(r.chars().filter(|c| !matches!(c, ';' | '=')));
         }
-        out.push_str(&format!(";media_bar={}", self.media.show));
+        if self.media.show {
+            out.push_str(";media_pill=true");
+        }
         out.push_str(";quick=");
         out.push_str(&self.quick.to_text());
         if self.profile_synced {

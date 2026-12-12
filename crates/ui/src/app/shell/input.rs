@@ -206,13 +206,18 @@ impl Shell {
         } else if key == Key::Escape && self.ui.palette.open {
             self.ui.palette.close();
             true
-        } else if key == Key::Escape && self.ui.modal_open() {
-            // a modal owns Esc: it closes itself in its own pass (ADR 0061)
+        } else if key == Key::Escape
+            && (self.ui.modal_open() || crate::ds::layers::any_open(&self.egui_ctx))
+        {
+            // a modal, popover or menu owns Esc: it closes itself in its own pass, and the
+            // page under it stays (ADR 0061, phase 11 review I1)
             false
         } else if key == Key::Escape && self.ui.close_popovers() {
             true
         } else if key == Key::Escape
-            && (self.ui.panel.take().is_some() || self.ui.info_card.take().is_some())
+            && (self.ui.panel.take().is_some()
+                || self.ui.info_card.take().is_some()
+                || self.ui.room.take().is_some())
         {
             // Escape closes the detail panel first, then the info card (P8.4.4)
             true

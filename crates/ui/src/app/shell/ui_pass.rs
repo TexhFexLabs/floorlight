@@ -101,6 +101,15 @@ pub(super) fn build_ui(
         mut presence,
     } = frame;
     let mut raw = raw;
+    if std::mem::take(&mut ui.inject_escape) {
+        raw.events.push(egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
     ui.osk.inject(ctx, &mut raw);
     let mut full = ctx.run_ui(raw, |root| {
         ui.osk.begin_frame(root.ctx());
@@ -176,6 +185,7 @@ pub(super) fn build_ui(
 
         // the safe area first: the chrome sits inside it (D23)
         let ins = ui.insets;
+        crate::ds::layout::set_safe_insets(root.ctx(), [ins.top, ins.right, ins.bottom, ins.left]);
         let edge = egui::Frame::NONE.fill(tk.bg);
         if ins.top > 0.0 {
             egui::Panel::top("safe-top")

@@ -182,6 +182,9 @@ pub struct UiState {
     pub view_choice: Option<usize>,
     /// The layers menu switched the media pill on or off (owner E7).
     pub media_show_request: Option<bool>,
+    /// Back was pressed while an untracked layer was open: the next egui pass gets an
+    /// Esc, so that layer closes itself (ADR 0061).
+    pub inject_escape: bool,
     /// The extra heatmap source picked in the heatmap menu (this session; ADR 0067).
     pub heat_extra: Option<crate::features::heat_sources::HeatSource>,
     /// The heatmap menu changed [`UiState::heat_extra`].
@@ -384,6 +387,7 @@ impl UiState {
             exploded: false,
             view_choice: None,
             media_show_request: None,
+            inject_escape: false,
             heat_extra: None,
             heat_extra_changed: false,
             kiosk: false,

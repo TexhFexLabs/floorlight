@@ -67,7 +67,7 @@ impl Popover {
             return None;
         }
         let t = crate::ds::tokens(ctx);
-        let screen = ctx.content_rect();
+        let screen = crate::ds::layout::safe_rect(ctx);
         let (pos, pivot) = match self.place {
             PopoverPlace::Below => {
                 let below = self.anchor.max.y + 8.0;
@@ -181,6 +181,7 @@ impl Popover {
             });
         // keep the popover above its catcher
         ctx.move_to_top(r.response.layer_id);
+        crate::ds::layers::mark(ctx);
         let anchor_hit = ctx
             .input(|i| i.pointer.interact_pos())
             .is_some_and(|p| self.anchor.contains(p));

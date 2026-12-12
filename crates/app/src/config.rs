@@ -673,8 +673,10 @@ impl DeviceConfig {
         }
         if let Some(m) = self.section("media") {
             use floorlight_ui::app::settings::media_ref;
+            // 1.2 always wrote `show = true`; 1.3 hides the pill by default (owner E7), so
+            // only the new key counts (phase 11 review I3)
             s.media.show = m
-                .get("show")
+                .get("visible")
                 .and_then(toml::Value::as_bool)
                 .unwrap_or(false);
             s.media.pin = text(m, "pin")
@@ -706,7 +708,8 @@ impl DeviceConfig {
             }
         };
         let m = self.section_mut("media");
-        m.insert("show".into(), toml::Value::Boolean(s.media.show));
+        m.remove("show");
+        m.insert("visible".into(), toml::Value::Boolean(s.media.show));
         put(m, "pin", s.media.pin.as_ref().map(|p| p.id.as_str()));
         m.insert(
             "extra".into(),
@@ -1147,6 +1150,15 @@ mod tests {
         c.save(&path).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "{mode:o}");
+    }
+
+    /// Phase 11 review I3: 1.2 always wrote `show = true`; 1.3 starts hidden (owner E7).
+    #[test]
+    fn media_pill_of_1_2_starts_hidden() {
+        let path = tempdir("media-old").join("config.toml");
+        std::fs::write(&path, "[media]\nshow = true\n").unwrap();
+        let c = DeviceConfig::load(&path).unwrap();
+        assert!(!c.device_settings().media.show);
     }
 
     /// P8.11.1: the media pill settings survive a save and a load.

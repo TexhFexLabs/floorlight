@@ -637,6 +637,8 @@ fn plan_check(
             FindingKind::ZeroLengthWall => ("check-zero", t.alert),
             FindingKind::DuplicateWall => ("check-duplicate", t.alert),
             FindingKind::UnknownNode => ("check-unknown-node", t.alert),
+            FindingKind::CoincidentNodes => ("check-coincident", t.warn),
+            FindingKind::OverlappingWalls => ("check-overlap-walls", t.alert),
         };
         ui.push_id(("plan-check", i), |ui| {
             ui.horizontal(|ui| {

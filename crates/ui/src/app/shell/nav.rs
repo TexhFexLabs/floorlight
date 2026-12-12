@@ -106,9 +106,18 @@ impl Shell {
         }
         if self.ui.palette.open {
             self.ui.palette.close();
+        } else if crate::ds::layers::any_open(&self.egui_ctx) {
+            // a dialog, popover or menu the shell does not track: it closes on Esc in the
+            // next pass, the page stays (phase 11 review I1/I2)
+            self.ui.inject_escape = true;
         } else if self.ui.close_popovers()
             || self.ui.panel.take().is_some()
             || self.ui.info_card.take().is_some()
+            || self.ui.room.take().is_some()
+            || self.ui.alerts.open && {
+                self.ui.alerts.open = false;
+                true
+            }
         {
         } else if self.ui.page.is_settings()
             && self.ui.settings.phone_detail

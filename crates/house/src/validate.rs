@@ -33,6 +33,11 @@ pub enum FindingKind {
     DuplicateWall,
     /// A wall or room names a node the floor does not have.
     UnknownNode,
+    /// Two nodes sit on the same spot under different ids (walls that look joined but
+    /// are not; phase 11 review I5).
+    CoincidentNodes,
+    /// Two straight walls lie on top of each other along part of their length.
+    OverlappingWalls,
 }
 
 impl FindingKind {
@@ -46,6 +51,8 @@ impl FindingKind {
             Self::ZeroLengthWall => "zero-length-wall",
             Self::DuplicateWall => "duplicate-wall",
             Self::UnknownNode => "unknown-node",
+            Self::CoincidentNodes => "coincident-nodes",
+            Self::OverlappingWalls => "overlapping-walls",
         }
     }
 
@@ -251,6 +258,56 @@ pub fn validate_floor(floor: &Floor) -> Vec<Finding> {
             let len = a.distance(b);
             if along > half && along < len - half && seg_dist(p, a, b) <= half + TOL_M {
                 out.push(finding(FindingKind::NodeOnWall, &[&w.id], &[id], &[], p));
+            }
+        }
+    }
+    // nodes on the same spot under different ids (phase 11 review I5)
+    let used_pts: Vec<(&NodeId, Vec2)> = floor
+        .nodes
+        .iter()
+        .filter(|(id, _)| used(id))
+        .map(|(id, &p)| (id, Vec2::from(p)))
+        .collect();
+    for (x, &(ia, pa)) in used_pts.iter().enumerate() {
+        for &(ib, pb) in &used_pts[x + 1..] {
+            if pa.distance(pb) < MIN_WALL_M {
+                out.push(finding(
+                    FindingKind::CoincidentNodes,
+                    &[],
+                    &[ia, ib],
+                    &[],
+                    pa,
+                ));
+            }
+        }
+    }
+    // straight walls on top of each other (not just meeting end to end)
+    for (x, &(i, a, b)) in segs.iter().enumerate() {
+        let dir = (b - a).normalize();
+        let len = a.distance(b);
+        for &(j, c, d) in &segs[x + 1..] {
+            let dj = (d - c).normalize();
+            if dir.dot(dj).abs() < COLLINEAR_DEG.to_radians().cos() {
+                continue;
+            }
+            // both ends of the other wall close to this wall's line
+            let off = |p: Vec2| (p - a).perp_dot(dir).abs();
+            if off(c) > TOL_M * 10.0 || off(d) > TOL_M * 10.0 {
+                continue;
+            }
+            let (tc, td) = ((c - a).dot(dir), (d - a).dot(dir));
+            let (lo, hi) = (tc.min(td), tc.max(td));
+            let overlap = hi.min(len) - lo.max(0.0);
+            if overlap > MIN_WALL_M {
+                let (wi, wj) = (&floor.walls[i], &floor.walls[j]);
+                let mid = a + dir * ((lo.max(0.0) + hi.min(len)) / 2.0);
+                out.push(finding(
+                    FindingKind::OverlappingWalls,
+                    &[&wi.id, &wj.id],
+                    &[],
+                    &[],
+                    mid,
+                ));
             }
         }
     }
@@ -493,5 +550,20 @@ mod tests {
     fn kind_ids_are_stable() {
         assert_eq!(FindingKind::NodeOnWall.as_str(), "node-on-wall");
         assert_eq!(FindingKind::OverlappingRooms.as_str(), "overlapping-rooms");
+    }
+
+    /// Phase 11 review I5: two nodes on one spot and two walls on top of each other.
+    #[test]
+    fn coincident_nodes_and_overlapping_walls() {
+        let f = floor(
+            r#""a": (0.0, 0.0), "b": (4.0, 0.0), "c": (2.0, 0.0), "d": (6.0, 0.0), "b2": (4.0, 0.0), "e": (4.0, 3.0)"#,
+            r#"Wall(id: "w1", from: "a", to: "b", thickness: 0.2),
+               Wall(id: "w2", from: "c", to: "d", thickness: 0.2),
+               Wall(id: "w3", from: "b2", to: "e", thickness: 0.2),"#,
+            "",
+        );
+        let kinds: Vec<FindingKind> = validate_floor(&f).iter().map(|x| x.kind).collect();
+        assert!(kinds.contains(&FindingKind::CoincidentNodes), "{kinds:?}");
+        assert!(kinds.contains(&FindingKind::OverlappingWalls), "{kinds:?}");
     }
 }

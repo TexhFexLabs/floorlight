@@ -98,15 +98,17 @@ impl<'a> Dialog<'a> {
         footer: Option<impl FnOnce(&mut Ui)>,
     ) -> InnerResponse<R> {
         let t = crate::ds::tokens(ctx);
-        let screen = ctx.content_rect();
+        let screen = crate::ds::layout::safe_rect(ctx);
         let mut close = false;
         if self.modal {
+            // the scrim covers the whole screen, the safe areas too
+            let full = ctx.content_rect();
             let scrim = egui::Area::new(self.id.with("scrim"))
                 .order(egui::Order::Foreground)
-                .fixed_pos(screen.min)
+                .fixed_pos(full.min)
                 .fade_in(false)
                 .show(ctx, |ui| {
-                    let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+                    let (r, resp) = ui.allocate_exact_size(full.size(), Sense::click_and_drag());
                     let a = if t.dark { 0.6 } else { 0.35 };
                     ui.painter().rect_filled(
                         r,
@@ -246,6 +248,10 @@ impl<'a> Dialog<'a> {
                 );
                 (inner.inner, x_clicked)
             });
+        // the dialog above its scrim, also after a tap on the scrim raised the scrim's
+        // area (egui moves a clicked area to the top; phase 11 review C1)
+        ctx.move_to_top(r.response.layer_id);
+        crate::ds::layers::mark(ctx);
         let (inner, x_clicked) = r.inner;
         if (close || x_clicked)
             && let Some(o) = open

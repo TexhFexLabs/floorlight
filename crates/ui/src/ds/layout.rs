@@ -72,6 +72,29 @@ impl Density {
     }
 }
 
+fn safe_id() -> egui::Id {
+    egui::Id::unique("ds-safe-insets")
+}
+
+/// Stores the screen's safe-area insets `[top, right, bottom, left]` (points) for the
+/// floating layers (phase 11 review I4); the shell sets them every pass.
+pub fn set_safe_insets(ctx: &egui::Context, insets: [f32; 4]) {
+    ctx.data_mut(|d| d.insert_temp(safe_id(), insets));
+}
+
+/// The screen without the safe-area insets: dialogs, popovers, toasts and the command
+/// palette stay inside it (no title under the notch, no footer under the home indicator).
+pub fn safe_rect(ctx: &egui::Context) -> egui::Rect {
+    let [t, r, b, l] = ctx
+        .data(|d| d.get_temp::<[f32; 4]>(safe_id()))
+        .unwrap_or_default();
+    let s = ctx.content_rect();
+    egui::Rect::from_min_max(
+        egui::pos2(s.min.x + l, s.min.y + t),
+        egui::pos2(s.max.x - r, s.max.y - b),
+    )
+}
+
 /// A page's content column (design system v2 §3.3): the breakpoint's page margin on both
 /// sides at least, at most `max_content` wide, centred. Everything a page draws goes in
 /// here, so wide screens get a calm column instead of stretched rows.
@@ -216,6 +239,23 @@ mod tests {
             Breakpoint::of(egui::vec2(820.0, 1180.0)),
             Breakpoint::Compact
         );
+    }
+
+    #[test]
+    fn the_safe_rect_leaves_the_insets_free() {
+        let ctx = egui::Context::default();
+        set_safe_insets(&ctx, [44.0, 0.0, 34.0, 0.0]);
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(390.0, 844.0),
+            )),
+            ..Default::default()
+        };
+        let mut o = ctx.run_ui(raw, |_| {});
+        o.textures_delta.clear();
+        let r = safe_rect(&ctx);
+        assert_eq!((r.min.y, r.max.y), (44.0, 810.0));
     }
 
     #[test]
