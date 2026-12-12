@@ -18,7 +18,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`?page=&room=&show=&view=`) open a page, a room, a device or a saved view.
 - The media controls are hidden by default; turn them on in the layers menu.
 - Phone 3D view: the title and status line no longer run under the tool buttons; the
-  tools form one compact group.
+  tools form one compact group; the bottom bars give way to an open sheet.
+- Dialogs are real modals (a click beside them or Esc closes them, nothing reaches the
+  3D view below); popovers close on an outside click without passing it on.
+- Notices appear as toasts at the bottom right (above the tab bar on a phone).
+- The dashboard thresholds editor, the list page, the settings page and the browser
+  pairing page use the new components; pages keep a centred column on wide screens.
+- Settings always open as a page (the settings window over the editor is gone).
+
+### Fixed
+
+- No more big black bars above and below floorlight in the Home Assistant app.
+- Phone: the dashboard's server tabs and KPI cards no longer run past the screen edge.
 
 ## [1.2.3] – 2026-12-07
 
