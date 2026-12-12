@@ -79,20 +79,22 @@ impl From<&floorlight_protocol::theme::ThemePalette> for Palette {
 pub struct CameraUniform {
     pub view_proj: [[f32; 4]; 4],
     pub eye: [f32; 4],
-    /// width, height (physical px), edge width (px), smooth edges (1 = on; the renderer
-    /// sets it from the quality, ADR 0045).
+    /// width, height (scene px), edge core width (scene px; the renderer sets it from the
+    /// display scale, ADR 0064), x-ray strength (0 = off).
     pub viewport: [f32; 4],
 }
 
-/// Edge line width in physical pixels.
-pub const EDGE_WIDTH_PX: f32 = 1.5;
+/// Edge line core width in CSS pixels (logical points), about one visible pixel at any
+/// display scale; the renderer multiplies it by the display scale and the scene's render
+/// scale (ADR 0064). A one-pixel feather on each side smooths it at every quality level.
+pub const EDGE_CSS_PX: f32 = 1.0;
 
 impl CameraUniform {
     pub fn new(view_proj: Mat4, eye: Vec3, size: (u32, u32)) -> Self {
         Self {
             view_proj: view_proj.to_cols_array_2d(),
             eye: eye.extend(1.0).to_array(),
-            viewport: [size.0 as f32, size.1 as f32, EDGE_WIDTH_PX, 0.0],
+            viewport: [size.0 as f32, size.1 as f32, EDGE_CSS_PX, 0.0],
         }
     }
 }
@@ -124,6 +126,25 @@ pub struct EdgeInstance {
     pub b: [f32; 3],
     /// The slot of the wall (or floor) the edge belongs to.
     pub slot: u32,
+    /// A second slot for edges two walls share (a corner): the edge follows the higher of
+    /// the two caps and shows while either is visible (ADR 0063). Equal to `slot` otherwise.
+    pub slot2: u32,
+    /// The edge kind ([`floorlight_house::outline::kind`]): its alpha and whether the x-ray
+    /// pass draws it (ADR 0064).
+    pub kind: u32,
+}
+
+impl EdgeInstance {
+    /// An edge of one slot.
+    pub fn new(a: Vec3, b: Vec3, slot: u32, kind: u8) -> Self {
+        Self {
+            a: a.to_array(),
+            b: b.to_array(),
+            slot,
+            slot2: slot,
+            kind: u32::from(kind),
+        }
+    }
 }
 
 /// Every object's parts as block instances, grouped by shape: cubes (with the opening
@@ -562,14 +583,17 @@ pub fn edge_instances(geo: &HouseGeometry) -> Vec<EdgeInstance> {
         .enumerate()
         .flat_map(|(fi, f)| {
             let layout = &layout;
-            f.edges
-                .iter()
-                .enumerate()
-                .map(move |(i, [a, b])| EdgeInstance {
+            f.edges.iter().enumerate().map(move |(i, [a, b])| {
+                let tag = f.edge_tags.get(i).copied().unwrap_or(u32::MAX);
+                let tag2 = f.edge_tags2.get(i).copied().unwrap_or(tag);
+                EdgeInstance {
                     a: a.to_array(),
                     b: b.to_array(),
-                    slot: layout.slot_of_tag(fi, f.edge_tags.get(i).copied().unwrap_or(u32::MAX)),
-                })
+                    slot: layout.slot_of_tag(fi, tag),
+                    slot2: layout.slot_of_tag(fi, tag2),
+                    kind: u32::from(f.edge_kinds.get(i).copied().unwrap_or(0)),
+                }
+            })
         })
         .collect()
 }

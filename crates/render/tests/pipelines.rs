@@ -37,8 +37,10 @@ fn target(gpu: &GpuContext, size: (u32, u32)) -> wgpu::Texture {
     })
 }
 
+/// P1.x: at most 8 draw calls, plus the one extra draw of the x-ray pass at Medium and
+/// above (owner decision E4 A, ADR 0064).
 #[test]
-fn bench_house_draw_calls_at_most_8() {
+fn bench_house_draw_calls_at_most_8_plus_xray() {
     let gpu = common::gpu();
     let h = house("bench");
     let geo = build_geometry(&h).unwrap();
@@ -61,8 +63,19 @@ fn bench_house_draw_calls_at_most_8() {
     gpu.queue.submit([cmd, enc.finish()]);
     let calls = r.draw_calls_last_frame();
     eprintln!("draw calls: {calls}, gpu bytes: {}", gpu.mem.total());
-    assert!((3..=8).contains(&calls), "{calls}");
+    assert!((3..=9).contains(&calls), "{calls}");
     assert!(gpu.mem.total() > 0, "buffers are tracked");
+    // without the x-ray pass (Low) the old limit holds
+    r.set_quality(&gpu, QualitySettings::of(Quality::Low));
+    let cmd = r.render(&gpu, &cam);
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    r.present(&mut enc, &view);
+    gpu.queue.submit([cmd, enc.finish()]);
+    assert!(
+        r.draw_calls_last_frame() <= 8,
+        "{}",
+        r.draw_calls_last_frame()
+    );
 }
 
 #[test]
@@ -662,7 +675,7 @@ fn set_quality_recreates_targets_once() {
     assert_eq!(r.shadow_size(), 1024);
     let calls_low = draw_calls(&gpu, &mut r, size);
     assert_eq!(r.shadow_renders(), renders + 1, "the resized map is dirty");
-    assert_eq!(calls_low, calls_high - 1, "no cones at Low");
+    assert_eq!(calls_low, calls_high - 2, "no cones and no x-ray at Low");
     // memory settles: High → Low → High → Low ends where the first Low was
     let low_mem = gpu.mem.total();
     for q in [Quality::High, Quality::Low, Quality::High, Quality::Low] {
@@ -914,4 +927,30 @@ fn edge_glow_draws_only_at_ultra_with_a_glowing_theme() {
         draw_calls(&gpu, &mut r, size);
         assert!(!r.edge_glow_drawn(), "{q:?}: no glow below Ultra");
     }
+}
+
+/// ADR 0064: the edge core is one CSS pixel at the display scale and the render scale,
+/// never below one scene pixel.
+#[test]
+fn edge_width_follows_dpr_and_scale() {
+    let gpu = common::gpu();
+    let mut r = Renderer::new(
+        &gpu,
+        OFFSCREEN_FORMAT,
+        (800, 600),
+        Palette::blueprint_dark_placeholder(),
+    );
+    r.set_quality(&gpu, QualitySettings::of(Quality::High));
+    assert_eq!(r.edge_width_px(), 1.0);
+    r.set_backdrop_scale(&gpu, 3.0);
+    assert!((r.edge_width_px() - 3.0).abs() < 1e-3, "DPR 3");
+    // Low draws the scene at 0.75: the line keeps its size on screen
+    r.set_quality(&gpu, QualitySettings::of(Quality::Low));
+    assert!(
+        (r.edge_width_px() - 2.25).abs() < 1e-2,
+        "{}",
+        r.edge_width_px()
+    );
+    r.set_backdrop_scale(&gpu, 1.0);
+    assert_eq!(r.edge_width_px(), 1.0, "at least one scene pixel");
 }

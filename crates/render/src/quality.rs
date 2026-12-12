@@ -1,6 +1,7 @@
 //! Quality presets (P5.3.2): MSAA, shadow map size, render scale and spot cones per
 //! device; High adds contact shadows (half-resolution SSAO, ADR 0052); Ultra adds
-//! supersampling, soft shadows and smooth edges (ADR 0045).
+//! supersampling, soft shadows and the edge glow (ADR 0045, 0056); smooth edges are on at
+//! every level since ADR 0064.
 
 /// A device's quality level. `Auto` is resolved to `Low` or `High` before use.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -8,7 +9,7 @@ pub enum Quality {
     Low,
     Medium,
     High,
-    /// High plus supersampling, SSAO, 16-tap PCF and AA edges (ADR 0045). Desktop only,
+    /// High plus supersampling, 16-tap PCF and the edge glow (ADR 0045). Desktop only,
     /// never picked by Auto.
     Ultra,
     #[default]
@@ -61,13 +62,14 @@ pub struct QualitySettings {
     pub ssao: bool,
     /// Shadow PCF taps: 9 (3 × 3) or 16 (Ultra).
     pub pcf_taps: u32,
-    /// Anti-aliased feature edges about 1.25 px wide (Ultra).
-    pub edge_quads: bool,
     /// At most this many lamp lights at once (L2, ADR 0052): 8 at Low and Medium, 32 at
     /// High and Ultra.
     pub lamp_lights: u32,
     /// The theme's edge glow (Ultra only, ADR 0056 addendum 2).
     pub edge_glow: bool,
+    /// The x-ray pass: wall outlines and lamp symbols faintly through what hides them
+    /// (one extra draw; off at Low, ADR 0064).
+    pub xray: bool,
 }
 
 impl QualitySettings {
@@ -82,9 +84,9 @@ impl QualitySettings {
                 backdrop_blur: false,
                 ssao: false,
                 pcf_taps: 9,
-                edge_quads: false,
                 lamp_lights: 8,
                 edge_glow: false,
+                xray: false,
             },
             Quality::Medium => Self {
                 msaa: 4,
@@ -94,9 +96,9 @@ impl QualitySettings {
                 backdrop_blur: false,
                 ssao: false,
                 pcf_taps: 9,
-                edge_quads: false,
                 lamp_lights: 8,
                 edge_glow: false,
+                xray: true,
             },
             Quality::High | Quality::Auto => Self {
                 msaa: 4,
@@ -106,14 +108,13 @@ impl QualitySettings {
                 backdrop_blur: true,
                 ssao: true,
                 pcf_taps: 9,
-                edge_quads: false,
                 lamp_lights: crate::lamps::MAX_LAMP_LIGHTS as u32,
                 edge_glow: false,
+                xray: true,
             },
             Quality::Ultra => Self {
                 scale: 1.5,
                 pcf_taps: 16,
-                edge_quads: true,
                 edge_glow: true,
                 ..Self::of(Quality::High)
             },
@@ -207,7 +208,7 @@ impl Quality {
 mod tests {
     use super::*;
 
-    /// ADR 0045: Ultra = High plus supersampling, SSAO, 16-tap PCF and AA edge quads.
+    /// ADR 0045: Ultra = High plus supersampling, SSAO and 16-tap PCF.
     #[test]
     fn ultra_preset_values() {
         let u = QualitySettings::of(Quality::Ultra);
@@ -217,12 +218,9 @@ mod tests {
             (4, 2048, true, true)
         );
         assert_eq!(u.scale, 1.5);
-        assert!(u.ssao && u.edge_quads);
+        assert!(u.ssao);
         assert_eq!(u.pcf_taps, 16);
-        assert!(
-            h.ssao && !h.edge_quads,
-            "High has contact shadows (ADR 0052)"
-        );
+        assert!(h.ssao, "High has contact shadows (ADR 0052)");
         assert_eq!(h.pcf_taps, 9);
         // HiDPI (scale factor >= 2): 1.25; other levels keep their scale
         assert_eq!(u.for_display(2.0).scale, 1.25);
@@ -276,7 +274,7 @@ mod tests {
         }
         // Auto's presets never carry Ultra's parts either (the contact shadows are High's)
         let a = QualitySettings::auto(Quality::Auto, "Apple M4 Pro");
-        assert!(!a.edge_quads && a.scale <= 1.0 && a.pcf_taps == 9);
+        assert!(!a.edge_glow && a.scale <= 1.0 && a.pcf_taps == 9);
     }
 
     #[test]
@@ -339,13 +337,16 @@ mod tests {
             backdrop_blur,
             ssao: false,
             pcf_taps: 9,
-            edge_quads: false,
             lamp_lights,
             edge_glow: false,
+            xray: true,
         };
         assert_eq!(
             QualitySettings::of(Quality::Low),
-            q(1, 1024, 0.75, false, false, 8)
+            QualitySettings {
+                xray: false,
+                ..q(1, 1024, 0.75, false, false, 8)
+            }
         );
         assert_eq!(
             QualitySettings::of(Quality::Medium),
@@ -380,6 +381,20 @@ mod tests {
         assert!(QualitySettings::of(Quality::Ultra).edge_glow);
         assert!(!QualitySettings::of(Quality::Medium).edge_glow);
         assert!(!QualitySettings::of(Quality::Low).edge_glow);
+    }
+
+    /// ADR 0064: the x-ray pass everywhere but Low.
+    #[test]
+    fn xray_off_at_low() {
+        assert!(!QualitySettings::of(Quality::Low).xray);
+        for q in [
+            Quality::Medium,
+            Quality::High,
+            Quality::Ultra,
+            Quality::Auto,
+        ] {
+            assert!(QualitySettings::of(q).xray, "{q:?}");
+        }
     }
 
     /// P8.2.2: backdrop blur is enabled only at High quality.
