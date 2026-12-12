@@ -31,7 +31,11 @@ struct RootView: View {
                 QRScannerSheet { payload in bridge.scanned(.pairingQR, payload: Data(payload.utf8)) }
             }
             .fullScreenCover(isPresented: $bridge.showRoomCapture) {
-                RoomCaptureSheet { json in bridge.scanned(.room, payload: json) }
+                RoomCaptureSheet(
+                    onResult: { json in bridge.scanned(.room, payload: json) },
+                    onCancel: { bridge.scanCancelled(.room) },
+                    onError: { message in bridge.scanFailed(.room, message: message) }
+                )
             }
     }
 }

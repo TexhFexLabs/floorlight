@@ -678,11 +678,27 @@ impl MobileApp {
                     self.run(r);
                 }
             }
+            // nothing scanned: the user cancelled the capture
+            ScanKind::Room if payload.is_empty() => {}
             ScanKind::Room => {
                 self.host.import = Some(
                     floorlight_house::import::import_bytes("scan.roomplan.json", payload)
                         .map_err(|e| e.to_string()),
                 );
+            }
+        }
+        self.host.request_redraw();
+    }
+
+    /// A native scanner failed (`message`: the platform's text). A room scan ends the
+    /// import with the error; a QR scan shows it on the address form (review I5).
+    pub fn scan_failed(&mut self, kind: ScanKind, message: &str) {
+        match kind {
+            ScanKind::Room => self.host.import = Some(Err(message.to_owned())),
+            ScanKind::PairingQr => {
+                if let Some(f) = &mut self.host.first_run {
+                    f.scan_failed(message);
+                }
             }
         }
         self.host.request_redraw();
@@ -1085,6 +1101,21 @@ mod tests {
         a.host.request_redraw();
         assert!(!a.frame());
         assert!(!a.host.redraw_requested);
+    }
+
+    #[test]
+    fn a_cancelled_or_failed_room_scan_ends_the_import_cleanly() {
+        let (mut a, _) = demo("roomscan");
+        a.scanned(ScanKind::Room, &[]);
+        assert!(
+            a.host.import.is_none(),
+            "an empty scan is a cancel, not an error"
+        );
+        a.scan_failed(ScanKind::Room, "RoomPlan needs more light");
+        assert!(matches!(
+            a.host.import.take(),
+            Some(Err(e)) if e == "RoomPlan needs more light"
+        ));
     }
 
     #[test]

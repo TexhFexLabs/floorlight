@@ -114,7 +114,10 @@ final class RustBridge: ObservableObject {
                         if RoomCaptureSession.isSupported {
                             bridge.showRoomCapture = true
                         } else {
-                            NSLog("floorlight: RoomPlan needs a device with LiDAR")
+                            // after this Rust call: scanFailed calls back into Rust
+                            DispatchQueue.main.async {
+                                bridge.scanFailed(.room, message: "Room scanning needs an iPhone or iPad with LiDAR.")
+                            }
                         }
                     case nil: break
                     }
@@ -202,6 +205,20 @@ final class RustBridge: ObservableObject {
     func openURL(_ url: URL) {
         guard let app else { return }
         _ = fl_app_open_url(app, url.absoluteString)
+        reschedule()
+    }
+
+    /// The user closed a scanner without a result.
+    func scanCancelled(_ kind: ScanKind) {
+        scanned(kind, payload: Data())
+    }
+
+    /// A scanner failed; Rust shows `message` (the import flow, or the first run).
+    func scanFailed(_ kind: ScanKind, message: String) {
+        showQRScanner = false
+        showRoomCapture = false
+        guard let app else { return }
+        fl_app_scan_failed(app, kind.rawValue, message)
         reschedule()
     }
 

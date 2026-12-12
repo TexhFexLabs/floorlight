@@ -63,7 +63,7 @@ typedef struct FlCallbacks {
     void (*save_credentials)(void *ctx, const char *json);
     void (*open_url)(void *ctx, const char *url);
     void (*copy_text)(void *ctx, const char *text);
-    // open a native scanner (FL_SCAN_*); answer with fl_app_scanned
+    // open a native scanner (FL_SCAN_*); answer with fl_app_scanned or fl_app_scan_failed
     void (*request_scan)(void *ctx, uint32_t kind);
 } FlCallbacks;
 
@@ -97,8 +97,11 @@ void fl_app_set_phase(FlApp *app, uint32_t phase);
 
 // a floorlight:// deep link (ADR 0073); true when understood
 bool fl_app_open_url(FlApp *app, const char *url);
-// a scanner's result: the QR payload, or RoomPlan's CapturedStructure JSON
+// a scanner's result: the QR payload, or RoomPlan's CapturedStructure JSON; len 0 means
+// the user cancelled
 void fl_app_scanned(FlApp *app, uint32_t kind, const uint8_t *bytes, size_t len);
+// a scanner failed; utf8 is the platform's message for the user
+void fl_app_scan_failed(FlApp *app, uint32_t kind, const char *utf8);
 void fl_app_set_can_scan(FlApp *app, bool can_scan);
 
 const char *fl_version(void);

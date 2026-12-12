@@ -171,6 +171,11 @@ impl FirstRun {
         Some(Request::Probe(target))
     }
 
+    /// The QR scanner failed (camera denied, …): the address form shows why.
+    pub fn scan_failed(&mut self, message: &str) {
+        self.back_to_address(Some(message.to_owned()));
+    }
+
     /// The certificate probe finished.
     pub fn probed(&mut self, result: Result<[u8; 32], String>) -> Option<Request> {
         let Step::Probing { target } = &self.step else {

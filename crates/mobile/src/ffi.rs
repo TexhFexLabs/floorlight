@@ -420,7 +420,7 @@ pub unsafe extern "C" fn fl_app_open_url(app: *mut FlApp, url: *const c_char) ->
 }
 
 /// A native scanner's result (`FL_SCAN_*`): the QR payload, or RoomPlan's
-/// `CapturedStructure` JSON.
+/// `CapturedStructure` JSON (a `CapturedRoom` is read too). `len` 0: cancelled.
 ///
 /// # Safety
 /// `app` is a live pointer from [`fl_app_new`], on the main thread; `bytes` points to
@@ -441,6 +441,25 @@ pub unsafe extern "C" fn fl_app_scanned(app: *mut FlApp, kind: u32, bytes: *cons
     let data = data.to_vec();
     // SAFETY: the caller's contract.
     unsafe { with_app(app, move |a| a.scanned(kind, &data)) };
+}
+
+/// A native scanner failed (`FL_SCAN_*`): `utf8` is the platform's message for the user.
+/// A cancelled scan is `fl_app_scanned` with `len` 0 instead.
+///
+/// # Safety
+/// `app` is a live pointer from [`fl_app_new`], on the main thread; `utf8` is a
+/// NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fl_app_scan_failed(app: *mut FlApp, kind: u32, utf8: *const c_char) {
+    let kind = match kind {
+        0 => ScanKind::PairingQr,
+        1 => ScanKind::Room,
+        _ => return,
+    };
+    // SAFETY: the caller's contract.
+    let message = unsafe { str_arg(utf8) }.unwrap_or("").to_owned();
+    // SAFETY: the caller's contract.
+    unsafe { with_app(app, move |a| a.scan_failed(kind, &message)) };
 }
 
 /// Whether the device has a camera (offer the QR scanner).
