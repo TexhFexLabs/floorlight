@@ -284,9 +284,7 @@ fn back_walks_the_page_history() {
 fn deep_link_opens_its_page() {
     let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 900), vec![], "en");
     welcome(&server, Role::Admin);
-    shell.open_deep_link(floorlight_ui::app::router::DeepLink::parse(
-        "?page=dashboard",
-    ));
+    shell.open_deep_link(floorlight_core::deeplink::DeepLink::parse("?page=dashboard").unwrap());
     shell.wake(5, &mut host);
     settle(&mut shell, &mut host);
     assert_eq!(shell.ui.page, Page::Dashboard);

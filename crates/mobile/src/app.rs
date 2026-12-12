@@ -664,13 +664,15 @@ impl MobileApp {
         self.pending_link.take()
     }
 
-    /// A deep link (ADR 0073). Parsed now and kept for [`MobileApp::take_deep_link`];
-    /// routing it is the UI's (lead wiring).
+    /// A deep link (ADR 0073): handed to the shell, which routes it once the house is
+    /// loaded; also kept for [`MobileApp::take_deep_link`].
     pub fn open_url(&mut self, url: &str) -> Option<floorlight_core::deeplink::DeepLink> {
         match floorlight_core::deeplink::DeepLink::parse(url) {
             Ok(l) if !l.is_empty() => {
                 tracing::info!(?l, "deep link");
                 self.pending_link = Some(l.clone());
+                // the shell runs it as soon as the house is there (ADR 0073)
+                self.shell.open_deep_link(l.clone());
                 self.host.request_redraw();
                 Some(l)
             }

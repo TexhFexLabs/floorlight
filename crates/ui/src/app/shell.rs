@@ -506,7 +506,7 @@ pub struct Shell {
     /// The page the host last heard of ([`Host::page_changed`]).
     synced_page: Option<Page>,
     /// A deep link waiting until the house is there (ADR 0061).
-    pending_link: Option<crate::app::router::DeepLink>,
+    pending_link: Option<floorlight_core::deeplink::DeepLink>,
     client: ClientEnd,
     pub scene: Scene,
     gfx: Option<Gfx>,
@@ -932,7 +932,7 @@ impl Shell {
     fn flush(&mut self, host: &mut dyn Host) {
         if self.synced_page != Some(self.ui.page) {
             self.synced_page = Some(self.ui.page);
-            host.page_changed(crate::app::router::DeepLink::query_of(self.ui.page));
+            host.page_changed(crate::app::router::page_query(self.ui.page));
         }
         // a dark kiosk screen draws nothing for live updates; the wake draws the current
         // state in its first frame (P6.3.2)
@@ -3177,15 +3177,17 @@ impl Shell {
         self.navigate_unguarded(target, now_ms, host);
     }
 
-    /// Opens a deep link (`?page=&room=&show=&view=`, ADR 0061) once the house is loaded.
-    pub fn open_deep_link(&mut self, link: crate::app::router::DeepLink) {
-        if !link.is_empty() {
+    /// Opens a deep link (ADR 0073: `?page=&room=&show=&view=`, `floorlight://open?...`)
+    /// once the house is loaded.
+    pub fn open_deep_link(&mut self, link: floorlight_core::deeplink::DeepLink) {
+        if link != floorlight_core::deeplink::DeepLink::default() {
             self.pending_link = Some(link);
             self.request_redraw();
         }
     }
 
-    /// Runs a waiting deep link when the house has floors.
+    /// Runs a waiting deep link when the house has floors: page, floor, room framing, the
+    /// object's panel or a saved view, resolved by [`crate::deeplink::resolve`].
     fn apply_pending_link(&mut self, now_ms: u64, host: &mut dyn Host) {
         if self.scene.house.floors.is_empty() {
             return;
@@ -3193,44 +3195,43 @@ impl Shell {
         let Some(link) = self.pending_link.take() else {
             return;
         };
-        if let Some(page) = link.page {
-            self.navigate_to(page, now_ms, host);
+        let target = crate::deeplink::resolve(&self.scene.house, &link);
+        if let Some(page) = target.page {
+            self.navigate_to(crate::app::router::page_of(page), now_ms, host);
         }
-        let house = &self.scene.house;
-        if let Some(room) = &link.room {
-            let hit = house.floors.iter().enumerate().find_map(|(fi, f)| {
-                f.rooms
-                    .iter()
-                    .position(|r| r.id.as_str() == room.as_str())
-                    .map(|ri| (fi, ri))
-            });
-            if let Some((fi, ri)) = hit {
-                self.state.focus_room(&self.scene.house, fi, ri);
-            }
+        if let Some(fi) = target.floor
+            && self.scene.house.floors.len() > 1
+        {
+            self.state.set_active_floor(Some(fi));
         }
-        if let Some(show) = &link.show {
-            let obj = self
+        if let Some(room) = &target.room {
+            let hit = self
                 .scene
                 .house
                 .floors
                 .iter()
-                .flat_map(|f| &f.objects)
-                .find(|o| {
-                    o.id.as_str() == show.as_str()
-                        || o.entity
-                            .as_ref()
-                            .is_some_and(|e| e.to_ref().id.as_str() == show.as_str())
-                })
-                .map(|o| o.id.clone());
-            if let Some(id) = obj {
-                self.state.focus_object(&self.scene.house, &id);
-                self.ui.panel = Some(crate::DetailPanel::new(id));
+                .enumerate()
+                .find_map(|(fi, f)| {
+                    f.rooms
+                        .iter()
+                        .position(|r| &r.id == room)
+                        .map(|ri| (fi, ri))
+                });
+            if let Some((fi, ri)) = hit {
+                self.state.focus_room(&self.scene.house, fi, ri);
             }
         }
-        if let Some(name) = &link.view
-            && let Some(v) = self.scene.house.views.iter().find(|v| v.name == *name)
+        if let Some(id) = target.object {
+            self.state.focus_object(&self.scene.house, &id);
+            self.ui.panel = Some(crate::DetailPanel::new(id));
+        }
+        if let Some(vi) = target.view
+            && let Some(v) = self.scene.house.views.get(vi)
         {
             self.state.camera.animate_to(super::state::view_pose(v));
+        }
+        for what in &target.missing {
+            tracing::info!(what, "deep link names something the house does not have");
         }
         self.request_redraw();
     }

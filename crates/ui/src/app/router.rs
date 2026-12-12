@@ -1,7 +1,7 @@
 //! Navigation history (design system v2 §6, ADR 0061): the pages the user went through,
 //! so browser back, the Android back gesture, the mouse back button and Esc on an
-//! otherwise empty screen go back the way the user came; plus the deep-link contract
-//! (`?page=&room=&show=&view=`) that the web client, notifications and the iOS app use.
+//! otherwise empty screen go back the way the user came; plus the address-bar spelling of
+//! a page in the deep-link contract of ADR 0073 (`floorlight_core::deeplink`).
 //!
 //! The router is pure: the shell asks it where to go and still runs its own guards
 //! (unsaved settings or editor changes) before it moves.
@@ -86,62 +86,25 @@ impl Router {
     }
 }
 
-/// A parsed deep link (design system v2 §6). Every part is optional.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DeepLink {
-    pub page: Option<Page>,
-    /// A room id: frame that room in the 3D view.
-    pub room: Option<String>,
-    /// An entity id (`light.kitchen`) or object id: fly to it and open its panel.
-    pub show: Option<String>,
-    /// A saved view's name.
-    pub view: Option<String>,
+/// The query string of a page (`page=dashboard`) for the browser address bar, in the deep
+/// link spelling of ADR 0073 (the editor has no deep link; it shows as the 3D view).
+pub fn page_query(page: Page) -> &'static str {
+    match page {
+        Page::Scene3d | Page::Editor => "page=3d",
+        Page::Dashboard => "page=dashboard",
+        Page::List => "page=list",
+        Page::Settings(_) => "page=settings",
+    }
 }
 
-impl DeepLink {
-    /// Parses a URL query (`page=3d&room=kitchen`, with or without the leading `?`, or a
-    /// whole `floorlight://open?...` URL). Unknown keys and values are ignored; values
-    /// are percent-decoded.
-    pub fn parse(query: &str) -> Self {
-        let q = query.split_once('?').map_or(query, |(_, q)| q);
-        let q = q.split('#').next().unwrap_or_default();
-        let mut link = Self::default();
-        for pair in q.split('&').filter(|p| !p.is_empty()) {
-            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-            let v = percent_decode(v);
-            if v.is_empty() {
-                continue;
-            }
-            match k {
-                "page" => link.page = page_from(&v),
-                "room" => link.room = Some(v),
-                "show" => link.show = Some(v),
-                "view" => link.view = Some(v),
-                _ => {}
-            }
-        }
-        if link.page.is_none()
-            && (link.room.is_some() || link.show.is_some() || link.view.is_some())
-        {
-            link.page = Some(Page::Scene3d);
-        }
-        link
-    }
-
-    /// Whether the link asks for anything.
-    pub fn is_empty(&self) -> bool {
-        self == &Self::default()
-    }
-
-    /// The query string of a page (`page=dashboard`), for the browser address bar.
-    pub fn query_of(page: Page) -> &'static str {
-        match page {
-            Page::Scene3d => "page=3d",
-            Page::Dashboard => "page=dashboard",
-            Page::List => "page=list",
-            Page::Editor => "page=editor",
-            Page::Settings(_) => "page=settings",
-        }
+/// The page a deep link's `page` names.
+pub fn page_of(p: floorlight_core::deeplink::DeepPage) -> Page {
+    use floorlight_core::deeplink::DeepPage;
+    match p {
+        DeepPage::Scene3d => Page::Scene3d,
+        DeepPage::Dashboard => Page::Dashboard,
+        DeepPage::List => Page::List,
+        DeepPage::Settings => Page::Settings(Tab::default()),
     }
 }
 
@@ -159,42 +122,6 @@ pub fn with_page_param(search: &str, page_query: &str) -> String {
     }
     out.push_str(page_query);
     out
-}
-
-fn page_from(v: &str) -> Option<Page> {
-    Some(match v {
-        "3d" | "scene" => Page::Scene3d,
-        "dashboard" => Page::Dashboard,
-        "list" | "devices" => Page::List,
-        "editor" => Page::Editor,
-        "settings" => Page::Settings(Tab::default()),
-        _ => return None,
-    })
-}
-
-/// `%41` and `+` decoded; invalid escapes stay as they are.
-fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        match b[i] {
-            b'+' => out.push(b' '),
-            b'%' if i + 2 < b.len() => {
-                let hex = |c: u8| (c as char).to_digit(16);
-                match (hex(b[i + 1]), hex(b[i + 2])) {
-                    (Some(h), Some(l)) => {
-                        out.push((h * 16 + l) as u8);
-                        i += 2;
-                    }
-                    _ => out.push(b'%'),
-                }
-            }
-            c => out.push(c),
-        }
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[cfg(test)]
@@ -251,30 +178,6 @@ mod tests {
     }
 
     #[test]
-    fn deep_links_parse_every_form() {
-        let l = DeepLink::parse("floorlight://open?page=dashboard&x=1");
-        assert_eq!(l.page, Some(Page::Dashboard));
-        let l = DeepLink::parse("?room=k%C3%BCche&show=light.living+lamp");
-        assert_eq!(l.page, Some(Page::Scene3d), "room/show imply the 3D view");
-        assert_eq!(l.room.as_deref(), Some("küche"));
-        assert_eq!(l.show.as_deref(), Some("light.living lamp"));
-        assert!(DeepLink::parse("").is_empty());
-        assert!(DeepLink::parse("?page=nope").is_empty());
-        assert_eq!(
-            DeepLink::parse("view=Home#top").view.as_deref(),
-            Some("Home")
-        );
-        assert_eq!(DeepLink::parse("page=devices").page, Some(Page::List));
-    }
-
-    #[test]
-    fn broken_escapes_stay_literal() {
-        assert_eq!(percent_decode("50%"), "50%");
-        assert_eq!(percent_decode("%zz"), "%zz");
-        assert_eq!(percent_decode("a%2"), "a%2");
-    }
-
-    #[test]
     fn the_page_parameter_is_replaced_and_others_stay() {
         assert_eq!(with_page_param("", "page=3d"), "?page=3d");
         assert_eq!(
@@ -284,9 +187,10 @@ mod tests {
     }
 
     #[test]
-    fn page_queries_round_trip() {
-        for p in [Page::Scene3d, Page::Dashboard, Page::List, Page::Editor] {
-            assert_eq!(DeepLink::parse(DeepLink::query_of(p)).page, Some(p));
+    fn page_queries_round_trip_through_the_deep_link_contract() {
+        for p in [Page::Scene3d, Page::Dashboard, Page::List] {
+            let link = floorlight_core::deeplink::DeepLink::parse(page_query(p)).unwrap();
+            assert_eq!(link.page.map(page_of), Some(p));
         }
     }
 }

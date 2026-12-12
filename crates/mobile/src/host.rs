@@ -142,6 +142,11 @@ impl MobileHost {
 }
 
 impl Host for MobileHost {
+    /// A phone or tablet: quality Auto starts at Mobile (ADR 0065).
+    fn touch_device(&self) -> bool {
+        true
+    }
+
     fn request_redraw(&mut self) {
         if !self.redraw_requested {
             self.redraw_requested = true;

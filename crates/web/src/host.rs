@@ -262,7 +262,9 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
         ui,
     );
     // a deep link in the address (`?page=&room=&show=&view=`, ADR 0061)
-    shell.open_deep_link(floorlight_ui::app::router::DeepLink::parse(&query));
+    if let Some(link) = crate::deep_link(&query) {
+        shell.open_deep_link(link);
+    }
     // Tell egui the browser's host OS so Cmd+A/C/V/X/Z work natively on macOS/iOS
     // instead of falling back to Unknown (Ctrl-only) on wasm32 (F13).
     shell.egui_ctx().set_os(to_egui_os(browser_os));
