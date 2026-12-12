@@ -40,4 +40,4 @@ Every save makes a backup first ([backups.md](backups.md)).
 
 ## The file format
 
-The schema is in `crates/house/src/model.rs` (`House`, `Floor`, `Wall`, `Room`, `Object`); `examples/houses/` has small and large examples. Files carry `schema: 1`; older schemas are migrated on load after a backup.
+The schema is in `crates/house/src/model.rs` (`House`, `Floor`, `Wall`, `Room`, `Object`); `examples/houses/` has small and large examples. Files carry `schema: 2` (1.3); older schemas (1.0–1.2 wrote `schema: 1`) are migrated on load after a backup.

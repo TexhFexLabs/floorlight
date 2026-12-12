@@ -4,7 +4,7 @@
 // (y = 9 - y_mockup); the home view looks from the same corner as the mockup.
 // Every entity comes from the demo source (`floorlight-sources/src/demo.rs`).
 House(
-    schema: 1,
+    schema: 2,
     name: "Unser Zuhause",
     north_deg: 0.0,
     units: Metric,

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- House files are written with `schema: 2` (ADR 0067). Files from 1.0–1.2 (`schema: 1`)
+  still load: they are backed up first and need no changes. A house saved by 1.3 cannot be
+  opened by 1.2.
+
 ## [1.2.3] – 2026-12-07
 
 ### Fixed

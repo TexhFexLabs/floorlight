@@ -1,4 +1,5 @@
-//! House file schema v1 (SPEC §10.1): types, validation, RON (de)serialisation.
+//! House file schema v2 (SPEC §10.1, ADR 0067): types, migration, validation, RON
+//! (de)serialisation.
 //!
 //! Storage is always in metres. Coordinates: x/y in the floor plane, z up.
 
@@ -8,8 +9,9 @@ use std::fmt;
 use floorlight_protocol::{EntityRef, SourceId};
 use serde::{Deserialize, Serialize};
 
-/// The schema version this build writes.
-pub const SCHEMA_VERSION: u32 = 1;
+/// The schema version this build writes. Schema 2 (1.3, ADR 0067) adds optional fields and
+/// enum variants only; a schema-1 file reads as schema 2 unchanged.
+pub const SCHEMA_VERSION: u32 = 2;
 
 macro_rules! id_type {
     ($(#[$m:meta])* $name:ident) => {
@@ -473,12 +475,19 @@ pub fn schema_of(s: &str) -> Result<u32, HouseError> {
         .ok_or_else(|| HouseError::Parse("missing field `schema`".into()))
 }
 
+/// Whether schema `from + 1` reads every schema-`from` document as it is: it only added
+/// optional fields and enum variants. Such a step needs no rewrite (ADR 0067).
+fn is_superset_step(from: u32) -> bool {
+    from == 1
+}
+
 /// Upgrades a document from schema `from` to `from + 1`. Called in a loop by
 /// [`from_ron_str`] until the document reaches [`SCHEMA_VERSION`].
-/// Schema 1 is the first schema, so there are no migrations yet.
+/// 1 → 2 is the identity (ADR 0067: schema 2 is a superset of schema 1).
 pub fn migrate(from: u32, value: ron::Value) -> Result<ron::Value, HouseError> {
-    // When schema 2 exists: `if from == 1 { /* rename or insert fields */ return Ok(value) }`.
-    let _ = value;
+    if is_superset_step(from) {
+        return Ok(value);
+    }
     Err(HouseError::UnsupportedSchema { found: from })
 }
 
@@ -488,8 +497,11 @@ pub fn from_ron_str(s: &str) -> Result<House, HouseError> {
     if schema == 0 || schema > SCHEMA_VERSION {
         return Err(HouseError::UnsupportedSchema { found: schema });
     }
-    let house: House = if schema == SCHEMA_VERSION {
-        ron::from_str(s).map_err(|e| HouseError::Parse(e.to_string()))?
+    let house: House = if (schema..SCHEMA_VERSION).all(is_superset_step) {
+        // the current schema, or only superset steps between: read the text as it is
+        let mut house: House = ron::from_str(s).map_err(|e| HouseError::Parse(e.to_string()))?;
+        house.schema = SCHEMA_VERSION;
+        house
     } else {
         let mut value: ron::Value =
             ron::from_str(s).map_err(|e| HouseError::Parse(e.to_string()))?;

@@ -154,7 +154,7 @@ fn roof_is_optional_in_the_file() {
     let h = house(Some(gable(15.0, 35.0, 0.4)));
     let back = from_ron_str(&to_ron_string(&h)).unwrap();
     assert_eq!(back, h);
-    assert_eq!(back.schema, 1);
+    assert_eq!(back.schema, SCHEMA_VERSION);
 }
 
 #[test]
