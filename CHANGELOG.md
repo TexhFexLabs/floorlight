@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 3D view: hung lamps (ceiling lamps, pendants, spots) show a blueprint plan symbol on the
+  floor (a circle with an X) and a line down to it; a pendant's cord is drawn as a line.
+  Lamps get outlines, furniture its footprint on the floor, doors their swing, and windows
+  without a sash their frame and glazing (double windows a mullion).
+- 3D view: a faint "x-ray" pass shows wall outlines and lamp symbols through walls (quality
+  Medium and above).
+- Quality **Mobile** for phones and small tablets: the 3D view at an effective pixel
+  density of at most 1.5, MSAA only on WebGPU, no contact shadows, glass blur or light
+  cones, simpler shadows. Automatic quality starts touch devices there (never at High),
+  decides faster on them, and below Low lowers the 3D resolution down to half and back up
+  when frames are fast again. Where it ended is remembered per device. The `?stats` overlay
+  shows the scene's pixel density. Phone budget: orbit p95 ≤ 33 ms (ADR 0065).
+- House validator (`floorlight_house::validate_house`): crossing walls, a node lying on a
+  wall without splitting it, overlapping room or terrace outlines, duplicate and
+  zero-length walls, and walls that could be merged (ADR 0063).
+- `cargo xtask web-build --opt <z|s|3> [--simd]` for size and speed comparisons.
+
+### Changed
+
+- 3D view: wall lines come from the merged outline of the walls: no fake vertical lines
+  on flat facades, no doubled lines, clean thickness steps and T junctions; floor lines only
+  where no wall stands (none across doorways). Lines are about one pixel wide on every
+  screen (scaled with the display), smoothed at every quality level, with closed corners
+  (ADR 0063, 0064).
+- 3D view: the cutaway lowers a straight run of walls as one piece and no longer flickers
+  while orbiting; inner walls between rooms stay up unless they hide what you look at.
+- Ceiling lamps have a new look: a canopy disc in a ring that lights up, readable from
+  above. Spots never shrink below 10 px on screen.
+
+### Fixed
+
+- A terrace drawn over part of a room no longer flickers against the room's floor.
+
 ## [1.2.3] – 2026-12-07
 
 ### Fixed

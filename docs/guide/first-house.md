@@ -35,7 +35,8 @@ Every save makes a backup first ([backups.md](backups.md)).
 - **Views** (top left) saves the current camera as a named view and sets the home view per floor.
 - Double-tap a room floor to focus it; double-tap outside to go back.
 - The floor switcher (bottom left) shows one floor, all floors, or the **exploded** view.
-- The wall toggle (top right) switches between cutaway, all walls high and all walls low.
+- The wall toggle (top right) switches between cutaway, all walls high and all walls low. The cutaway lowers a straight run of walls (through straight nodes and the through pair of a T) as one piece; inner walls between two rooms stay up unless they hide the spot you look at.
+- Hung lamps (ceiling lamps, pendants, spots) show a plan symbol on the floor and a line down to it, and stay visible faintly through walls; doors show their swing on the floor.
 - The roof shows only with all walls high, so the cutaway, all walls low and the exploded view always let you look inside; **Roof** next to the markers menu hides it altogether on this device.
 
 ## The file format

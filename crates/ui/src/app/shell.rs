@@ -461,6 +461,9 @@ pub struct Shell {
     auto_quality: Option<super::quality::AutoQuality>,
     /// The dynamic resolution below Low (ADR 0065), applied with the next quality step.
     quality_resolution: f32,
+    /// The level and display scale the renderer's quality was last set for: a new
+    /// display scale sets it again (the DPR cap of Mobile and Low depends on it).
+    quality_applied: Option<(floorlight_render::Quality, f32)>,
     /// An Auto step to store in the device prefs on the next frame (ADR 0065).
     auto_save: Option<super::quality::AutoStep>,
     /// A step down to apply in the next frame.
@@ -606,6 +609,7 @@ impl Shell {
             quality_pref: None,
             auto_quality: None,
             quality_resolution: 1.0,
+            quality_applied: None,
             auto_save: None,
             quality_step: None,
             surface_retries: 0,
@@ -1231,7 +1235,17 @@ impl Shell {
             }
             self.quality_step = Some(level);
         }
+        // the first frames run before egui knows the display scale, and a window can move
+        // to another screen: the DPR cap must follow (ADR 0065)
+        let ppp = self.egui_ctx.pixels_per_point();
+        if self.quality_step.is_none()
+            && let Some((level, at)) = self.quality_applied
+            && (at - ppp).abs() > 1e-3
+        {
+            self.quality_step = Some(level);
+        }
         if let Some(level) = self.quality_step.take() {
+            self.quality_applied = Some((level, ppp));
             tracing::info!(quality = level.as_str(), "quality");
             // Auto tunes its levels to the adapter (ADR 0049); a hand-picked level does not
             let settings = if self.auto_quality.is_some() {

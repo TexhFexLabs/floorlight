@@ -43,6 +43,8 @@ Next to language, quality, markers, motion, the start view, the kiosk times and 
 | **Notifications** | **All**, **Warnings** or **None**: what the bell, its list, the title line and the warning colour of callouts show on this screen |
 | **Announcements** | see below |
 
+**Quality** on phones and small tablets: **Automatic** starts at **Mobile** there (never at High): the 3D view is drawn at an effective pixel density of at most 1.5, without contact shadows, glass blur or light cones, with simpler shadows. When frames stay slow, Automatic steps down (High → Medium → Mobile → Low; on a touch device after 1.5 s of slow frames) and, below Low, lowers the 3D resolution step by step to half; it raises the resolution again when frames are fast. Where it ended is stored for this device and is the next start; picking a level by hand starts it afresh. The web client offers **Mobile** in the list too. To measure on the phone, open the web client with `?stats`: the overlay shows the frame time p95, the quality and the scene's pixel density (**Scene DPR**).
+
 Every settings form has one save bar at the bottom. Leaving a form with unsaved changes asks **Save changes?**; Cmd/Ctrl+S saves.
 
 ## Announcements
