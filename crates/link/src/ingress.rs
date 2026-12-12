@@ -14,7 +14,8 @@
 //!    admin role and everyone else the controller role (ADR 0048). The device token of a
 //!    LAN pairing is never sent through HA.
 //! 4. While connected, `POST /ingress/validate_session` every [`SESSION_REFRESH_MS`]
-//!    keeps the session (HA drops idle sessions after 15 minutes).
+//!    keeps the session (HA drops idle sessions after 15 minutes); the call runs beside
+//!    the hub socket, so a slow Supervisor never stalls the session.
 //!
 //! The message builders and parsers are pure and tested; the async functions run them
 //! over `floorlight_ha::tokio_transport`.

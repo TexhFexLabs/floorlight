@@ -261,6 +261,9 @@ impl Route {
 pub struct Liveness {
     pub ping_every: Duration,
     pub timeout: Duration,
+    /// How often an ingress session is confirmed with HA
+    /// ([`crate::ingress::SESSION_REFRESH_MS`]; tests use less).
+    pub session_keep: Duration,
 }
 
 impl Default for Liveness {
@@ -268,6 +271,7 @@ impl Default for Liveness {
         Self {
             ping_every: Duration::from_secs(5),
             timeout: Duration::from_secs(15),
+            session_keep: Duration::from_millis(crate::ingress::SESSION_REFRESH_MS),
         }
     }
 }
@@ -350,6 +354,89 @@ enum Socket {
     Direct(HubSocket),
     Ingress(floorlight_ha::tokio_transport::HaSocket),
 }
+
+/// An access token valid for a while: `cached` while it lasts, else a fresh one through
+/// HA's login flow. Apart from `Link`, so the keep-alive can run beside the session.
+async fn access_token(
+    cached: Option<(String, tokio::time::Instant)>,
+    r: &IngressRoute,
+) -> Result<(String, tokio::time::Instant), ConnectError> {
+    if let Some((token, until)) = cached
+        && tokio::time::Instant::now() < until
+    {
+        return Ok((token, until));
+    }
+    let base =
+        crate::ingress::base_url(&r.ha_url).map_err(|e| ConnectError::Other(e.to_string()))?;
+    let refresh = floorlight_ha::Token::new(&r.refresh_token);
+    let ca = r.ca_pem.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let agent = crate::ha_auth::agent(ca.as_deref());
+        crate::ha_auth::refresh(&agent, &base, &refresh)
+    })
+    .await
+    .map_err(|e| ConnectError::Other(e.to_string()))?;
+    match res {
+        Ok(t) => {
+            let margin = floorlight_ha::login::REFRESH_MARGIN_MS / 1000;
+            let valid = Duration::from_secs(t.expires_in_s.saturating_sub(margin).max(30));
+            Ok((
+                t.access.expose().to_owned(),
+                tokio::time::Instant::now() + valid,
+            ))
+        }
+        Err(floorlight_ha::login::LoginError::InvalidAuth) => Err(ConnectError::Refused(
+            "Home Assistant revoked this device's login".into(),
+        )),
+        Err(e) => Err(ConnectError::Other(format!("Home Assistant login: {e:?}"))),
+    }
+}
+
+/// What one ingress keep-alive found out.
+struct KeepOutcome {
+    /// The access token it used, for the cache.
+    access: Option<(String, tokio::time::Instant)>,
+    /// `false`: HA no longer knows the session (reconnect for a new one).
+    alive: bool,
+}
+
+/// Confirms an ingress session with HA. It may refresh the access token and opens its own
+/// HA WebSocket, which can take seconds: the session polls it beside the hub socket
+/// instead of awaiting it inline (review I6).
+async fn keep_alive(
+    r: IngressRoute,
+    session: crate::ingress::Session,
+    cached: Option<(String, tokio::time::Instant)>,
+) -> KeepOutcome {
+    let gone = KeepOutcome {
+        access: None,
+        alive: false,
+    };
+    let (Ok(base), Ok(tls)) = (crate::ingress::base_url(&r.ha_url), Link::ingress_tls(&r)) else {
+        return gone;
+    };
+    let Ok((access, until)) = access_token(cached, &r).await else {
+        // HA unreachable for the refresh: keep the session while the socket lives
+        return KeepOutcome {
+            access: None,
+            alive: true,
+        };
+    };
+    let alive = match crate::ingress::validate_session(&base, &access, &session.id, &tls).await {
+        Ok(alive) => alive,
+        Err(e) => {
+            tracing::debug!(error = %e, "cannot confirm the ingress session");
+            true
+        }
+    };
+    KeepOutcome {
+        access: Some((access, until)),
+        alive,
+    }
+}
+
+/// A keep-alive in flight (polled by the session's `select!`; dropped with it).
+type KeepFuture = std::pin::Pin<Box<dyn std::future::Future<Output = KeepOutcome>>>;
 
 struct Link {
     routes: Vec<Route>,
@@ -557,34 +644,9 @@ impl Link {
     /// A fresh access token for the ingress route (refreshed through HA's login flow
     /// when the cached one is about to expire).
     async fn ingress_access(&mut self, r: &IngressRoute) -> Result<String, ConnectError> {
-        if let Some((token, until)) = &self.ingress.access
-            && tokio::time::Instant::now() < *until
-        {
-            return Ok(token.clone());
-        }
-        let base =
-            crate::ingress::base_url(&r.ha_url).map_err(|e| ConnectError::Other(e.to_string()))?;
-        let refresh = floorlight_ha::Token::new(&r.refresh_token);
-        let ca = r.ca_pem.clone();
-        let res = tokio::task::spawn_blocking(move || {
-            let agent = crate::ha_auth::agent(ca.as_deref());
-            crate::ha_auth::refresh(&agent, &base, &refresh)
-        })
-        .await
-        .map_err(|e| ConnectError::Other(e.to_string()))?;
-        match res {
-            Ok(t) => {
-                let margin = floorlight_ha::login::REFRESH_MARGIN_MS / 1000;
-                let valid = Duration::from_secs(t.expires_in_s.saturating_sub(margin).max(30));
-                let token = t.access.expose().to_owned();
-                self.ingress.access = Some((token.clone(), tokio::time::Instant::now() + valid));
-                Ok(token)
-            }
-            Err(floorlight_ha::login::LoginError::InvalidAuth) => Err(ConnectError::Refused(
-                "Home Assistant revoked this device's login".into(),
-            )),
-            Err(e) => Err(ConnectError::Other(format!("Home Assistant login: {e:?}"))),
-        }
+        let (token, until) = access_token(self.ingress.access.clone(), r).await?;
+        self.ingress.access = Some((token.clone(), until));
+        Ok(token)
     }
 
     fn ingress_tls(
@@ -645,35 +707,6 @@ impl Link {
         Err(ConnectError::Other("no ingress session".into()))
     }
 
-    /// Confirms the ingress session; `false`: it is gone (reconnect for a new one).
-    async fn keep_ingress_session(&mut self, i: usize) -> bool {
-        let Some(Route::Ingress(r)) = self.routes.get(i).cloned() else {
-            return true;
-        };
-        let Some(session) = self.ingress.session.clone() else {
-            return false;
-        };
-        let (Ok(base), Ok(tls)) = (crate::ingress::base_url(&r.ha_url), Self::ingress_tls(&r))
-        else {
-            return false;
-        };
-        let Ok(access) = self.ingress_access(&r).await else {
-            // HA unreachable for the refresh: keep the session while the socket lives
-            return true;
-        };
-        match crate::ingress::validate_session(&base, &access, &session.id, &tls).await {
-            Ok(true) => true,
-            Ok(false) => {
-                self.ingress.session = None;
-                false
-            }
-            Err(e) => {
-                tracing::debug!(error = %e, "cannot confirm the ingress session");
-                true
-            }
-        }
-    }
-
     /// One connected session until the socket closes. `ingress`: the index of the ingress
     /// route the socket came through (it identifies the device and keeps the session).
     async fn session<S>(&mut self, ws: WebSocketStream<S>, ingress: Option<usize>)
@@ -699,17 +732,37 @@ impl Link {
         }
         let mut ping = tokio::time::interval(self.liveness.ping_every);
         ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let keep_every = Duration::from_millis(crate::ingress::SESSION_REFRESH_MS);
+        let keep_every = self.liveness.session_keep;
         let mut keep =
             tokio::time::interval_at(tokio::time::Instant::now() + keep_every, keep_every);
         keep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut keeping: Option<KeepFuture> = None;
         let mut last_seen = tokio::time::Instant::now();
         loop {
             tokio::select! {
-                _ = keep.tick(), if ingress.is_some() => {
-                    if let Some(i) = ingress
-                        && !self.keep_ingress_session(i).await
-                    {
+                _ = keep.tick(), if ingress.is_some() && keeping.is_none() => {
+                    let route = ingress.and_then(|i| self.routes.get(i)).cloned();
+                    let Some((Route::Ingress(r), Some(session))) =
+                        route.map(|r| (r, self.ingress.session.clone()))
+                    else {
+                        tracing::warn!("no ingress session to keep; reconnecting");
+                        let _ = sink.close().await;
+                        return;
+                    };
+                    keeping = Some(Box::pin(keep_alive(r, session, self.ingress.access.clone())));
+                }
+                out = async {
+                    match keeping.as_mut() {
+                        Some(f) => f.await,
+                        None => std::future::pending().await,
+                    }
+                }, if keeping.is_some() => {
+                    keeping = None;
+                    if let Some(a) = out.access {
+                        self.ingress.access = Some(a);
+                    }
+                    if !out.alive {
+                        self.ingress.session = None;
                         tracing::warn!("Home Assistant dropped the ingress session; reconnecting");
                         let _ = sink.close().await;
                         return;

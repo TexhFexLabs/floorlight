@@ -63,9 +63,13 @@ fn route(mock: &MockHaHandle, refresh: &str) -> Route {
 }
 
 fn link(routes: Vec<Route>) -> (HubLink, ClientEnd) {
+    link_with(routes, Liveness::default())
+}
+
+fn link_with(routes: Vec<Route>, liveness: Liveness) -> (HubLink, ClientEnd) {
     let wake = IoWake::new();
     let (server, client) = in_proc_pair(wake.clone(), Arc::new(NoWake), IN_PROC_CAPACITY);
-    let l = HubLink::spawn_routes(routes, server, wake, Liveness::default()).unwrap();
+    let l = HubLink::spawn_routes(routes, server, wake, liveness).unwrap();
     client
         .send(ClientMsg::Hello {
             version: PROTOCOL_VERSION,
@@ -176,6 +180,69 @@ fn an_expired_session_is_replaced_on_reconnect() {
         pump(&c, &mut rep, |m| matches!(m, ServerMsg::Snapshot { .. })),
         "a new session after the proxy refused the old one"
     );
+}
+
+/// Plan T3 / review I6: the link confirms its ingress session while connected, and a
+/// session HA forgot makes it reconnect with a new one.
+#[test]
+fn the_ingress_session_is_kept_alive_and_a_lost_one_is_replaced() {
+    let mock = ha();
+    let _hub = addon(&mock, "u2");
+    let (_l, c) = link_with(
+        vec![route(&mock, &refresh_token(&mock))],
+        Liveness {
+            session_keep: Duration::from_millis(150),
+            ..Liveness::default()
+        },
+    );
+    let mut rep = Replica::new();
+    assert!(pump(&c, &mut rep, |m| matches!(
+        m,
+        ServerMsg::Snapshot { .. }
+    )));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while mock.ingress_validations() < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        mock.ingress_validations() >= 2,
+        "validate_session runs while connected"
+    );
+    // a healthy session stays: no reconnect between keep-alives
+    assert!(
+        !pump_for(&c, &mut rep, Duration::from_millis(500), |m| matches!(
+            m,
+            ServerMsg::Snapshot { .. }
+        )),
+        "a confirmed session is not dropped"
+    );
+    mock.expire_ingress_sessions();
+    assert!(
+        pump(&c, &mut rep, |m| matches!(m, ServerMsg::Snapshot { .. })),
+        "HA forgot the session: the link reconnects with a new one"
+    );
+}
+
+/// [`pump`] for at most `d`.
+fn pump_for(
+    c: &ClientEnd,
+    rep: &mut Replica,
+    d: Duration,
+    mut pred: impl FnMut(&ServerMsg) -> bool,
+) -> bool {
+    let deadline = Instant::now() + d;
+    while Instant::now() < deadline {
+        match c.try_recv() {
+            Some(m) => {
+                rep.apply(&m, 0);
+                if pred(&m) {
+                    return true;
+                }
+            }
+            None => std::thread::sleep(Duration::from_millis(2)),
+        }
+    }
+    false
 }
 
 #[test]

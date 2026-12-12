@@ -435,6 +435,7 @@ fn a_silent_hub_is_detected_and_reconnected() {
         Liveness {
             ping_every: Duration::from_millis(100),
             timeout: Duration::from_millis(400),
+            ..Liveness::default()
         },
     )
     .unwrap();
@@ -473,6 +474,7 @@ fn an_idle_hub_stays_connected() {
         Liveness {
             ping_every: Duration::from_millis(100),
             timeout: Duration::from_millis(400),
+            ..Liveness::default()
         },
     )
     .unwrap();
