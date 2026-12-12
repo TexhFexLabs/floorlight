@@ -3703,6 +3703,10 @@ impl Shell {
         if self.state.policy.take_due(now_ms) {
             self.request_redraw();
         }
+        // a drag value held back while the finger rests (1.3 direct manipulation)
+        if self.state.adjust_poll(&self.client, now_ms) {
+            self.request_redraw();
+        }
         self.flush(host);
     }
 
@@ -5469,6 +5473,9 @@ fn build_ui(
             if !timed_notice(root.ctx(), "notice", 56.0, &text, now_ms, until) {
                 ui.notice = None;
             }
+        }
+        if let Some((at, value, kind)) = app.adjust_bubble() {
+            crate::features::adjust_view::value_bubble(root.ctx(), at, value, kind, &ui.i18n);
         }
         if let Some((pos, until)) = ui.blocked_hint {
             if now_ms < until {

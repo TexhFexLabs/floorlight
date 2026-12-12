@@ -2,5 +2,7 @@
 //! the `ds` components. The UI reads only the replica and the house; commands go out
 //! through the shell like every other control.
 
+pub mod adjust;
+pub mod adjust_view;
 pub mod room;
 pub mod room_view;

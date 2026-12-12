@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   brightness for every dimmable light, blinds open/close and the room's scenes (new
   `scenes` list per room in the house file). Every device gets its own optimistic command;
   one that Home Assistant rejects goes back on its own.
+- Direct manipulation in the 3D view: press and hold a dimmable lamp or a blind with a
+  position, then drag up or down; a value bubble shows the brightness or position, the
+  device gets at most 5 calls per second and the final value on release. A tap still
+  toggles, a hold without a drag still opens the detail panel, and a drag that starts
+  before the hold still turns the view.
 
 ### Changed
 

@@ -1020,3 +1020,7 @@ room-group-climate = Climate
 room-group-media = Media
 room-group-switches = Switches
 room-group-sensors = Sensors
+
+## Direct manipulation (1.3)
+adjust-brightness = Brightness
+adjust-position = Position

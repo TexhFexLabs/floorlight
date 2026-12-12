@@ -9,6 +9,9 @@
 //! - a press that moves less than 8 logical px (12 px with a finger) is a tap (or a long
 //!   press after 400 ms)
 //! - a right click that moves less than 8 logical px is a long press (detail panel)
+//! - a long press followed by a drag adjusts the device under it (1.3 direct
+//!   manipulation): `AdjustStart`, `Adjust { dy }` (total, up = positive), `AdjustEnd`;
+//!   a long press released without a drag ends with `HoldEnd`
 
 use glam::Vec2;
 
@@ -92,6 +95,16 @@ pub enum Gesture {
     Swipe(SwipeDir),
     /// A drag ended (start inertia).
     Release,
+    /// A long press turned into a drag at this press position (1.3 direct manipulation).
+    AdjustStart(Vec2),
+    /// The adjusting drag: logical px from the press position, up = positive.
+    Adjust {
+        dy: f32,
+    },
+    /// The adjusting drag ended (released or cancelled).
+    AdjustEnd,
+    /// A long press was released without a drag.
+    HoldEnd(Vec2),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -118,6 +131,11 @@ enum Mode {
     Pan {
         id: u64,
         last: Vec2,
+    },
+    /// A long press turned into a drag (1.3 direct manipulation).
+    Adjust {
+        id: u64,
+        start: Vec2,
     },
     Two {
         a: Touch,
@@ -326,6 +344,7 @@ impl GestureRecognizer {
                         id: pid,
                         button,
                         start,
+                        long_fired,
                         ..
                     } if *pid == id => {
                         let slop = if *button == PointerButton::Touch {
@@ -336,7 +355,14 @@ impl GestureRecognizer {
                         if pos.distance(*start) > slop {
                             let origin = *start;
                             let delta = pos - origin;
-                            if taps(*button) {
+                            if *long_fired && taps(*button) {
+                                // held first: the drag adjusts the device under it
+                                out.push(Gesture::AdjustStart(origin));
+                                out.push(Gesture::Adjust {
+                                    dy: origin.y - pos.y,
+                                });
+                                self.mode = Mode::Adjust { id, start: origin };
+                            } else if taps(*button) {
                                 out.push(Gesture::Orbit(delta));
                                 self.mode = Mode::Orbit {
                                     id,
@@ -356,6 +382,11 @@ impl GestureRecognizer {
                     Mode::Pan { id: pid, last } if *pid == id => {
                         out.push(Gesture::Pan(pos - *last));
                         *last = pos;
+                    }
+                    Mode::Adjust { id: pid, start } if *pid == id => {
+                        out.push(Gesture::Adjust {
+                            dy: start.y - pos.y,
+                        });
                     }
                     Mode::Two { a, b, track } => {
                         if a.id == id {
@@ -421,6 +452,9 @@ impl GestureRecognizer {
                         if button == PointerButton::Secondary {
                             out.push(Gesture::LongPress(start));
                         }
+                        if long_fired && taps(button) {
+                            out.push(Gesture::HoldEnd(start));
+                        }
                         if !long_fired && taps(button) {
                             match self.last_tap {
                                 Some((p, t))
@@ -449,6 +483,10 @@ impl GestureRecognizer {
                         out.push(Gesture::Release);
                         self.mode = Mode::Idle;
                     }
+                    Mode::Adjust { id: pid, .. } if pid == id => {
+                        out.push(Gesture::AdjustEnd);
+                        self.mode = Mode::Idle;
+                    }
                     Mode::Two { a, b, .. } if a.id == id || b.id == id => {
                         out.push(Gesture::Release);
                         self.mode = Mode::Done;
@@ -468,6 +506,7 @@ impl GestureRecognizer {
                     Mode::Orbit { id: pid, .. } | Mode::Pan { id: pid, .. } if pid == id => {
                         out.push(Gesture::Release)
                     }
+                    Mode::Adjust { id: pid, .. } if pid == id => out.push(Gesture::AdjustEnd),
                     Mode::Two { a, b, .. } if a.id == id || b.id == id => {
                         out.push(Gesture::Release)
                     }
@@ -585,7 +624,71 @@ mod tests {
             1000,
             &mut out,
         );
-        assert_eq!(out.len(), 1, "no tap after a long press, and it fires once");
+        // no tap after a long press, and it fires once; the release says the hold ended
+        assert_eq!(
+            out,
+            vec![
+                Gesture::LongPress(v(50.0, 60.0)),
+                Gesture::HoldEnd(v(50.0, 60.0))
+            ]
+        );
+    }
+
+    /// 1.3 direct manipulation: hold, then drag up: the drag adjusts (total distance, up =
+    /// positive) instead of orbiting, and the release ends the adjustment.
+    #[test]
+    fn hold_then_vertical_drag_adjusts() {
+        for button in [PointerButton::Touch, PointerButton::Primary] {
+            let out = run(&[
+                (down(1, 50.0, 200.0, button), 0),
+                (mv(1, 50.0, 199.0), 450),
+                (mv(1, 50.0, 180.0), 500),
+                (mv(1, 52.0, 140.0), 550),
+                (up(1, 52.0, 140.0), 600),
+            ]);
+            assert_eq!(
+                out,
+                vec![
+                    Gesture::LongPress(v(50.0, 200.0)),
+                    Gesture::AdjustStart(v(50.0, 200.0)),
+                    Gesture::Adjust { dy: 20.0 },
+                    Gesture::Adjust { dy: 60.0 },
+                    Gesture::AdjustEnd,
+                ],
+                "{button:?}"
+            );
+            assert!(!out.iter().any(|g| matches!(g, Gesture::Orbit(_))));
+        }
+    }
+
+    /// A drag that starts before the long press still orbits, as before.
+    #[test]
+    fn quick_drag_still_orbits() {
+        let out = run(&[
+            (down(1, 50.0, 200.0, PointerButton::Touch), 0),
+            (mv(1, 50.0, 150.0), 100),
+            (mv(1, 50.0, 100.0), 600),
+            (up(1, 50.0, 100.0), 650),
+        ]);
+        assert!(
+            out.iter().any(|g| matches!(g, Gesture::Orbit(_))),
+            "{out:?}"
+        );
+        assert!(!out.iter().any(|g| matches!(
+            g,
+            Gesture::LongPress(_) | Gesture::AdjustStart(_) | Gesture::Adjust { .. }
+        )));
+    }
+
+    /// A second finger during an adjustment cancels it (pinch takes over nothing).
+    #[test]
+    fn cancel_ends_an_adjustment() {
+        let out = run(&[
+            (down(1, 50.0, 200.0, PointerButton::Touch), 0),
+            (mv(1, 50.0, 170.0), 500),
+            (PointerEvent::Cancel { id: 1 }, 520),
+        ]);
+        assert_eq!(out.last(), Some(&Gesture::AdjustEnd));
     }
 
     #[test]

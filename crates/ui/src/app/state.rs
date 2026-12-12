@@ -121,6 +121,10 @@ pub struct AppState {
     rooms: Vec<(f32, Vec<RoomOutline>)>,
     /// The room ids per floor, in the order of `rooms` (1.3 room control).
     room_ids: Vec<Vec<floorlight_house::RoomId>>,
+    /// Direct manipulation (1.3): the binding a long press holds (and where), and the
+    /// drag that adjusts it.
+    adjust_hold: Option<(usize, Vec2)>,
+    adjust: Option<crate::features::adjust::AdjustSession>,
     focus_return: Option<floorlight_render::CameraPose>,
     /// The entity list for the picker and the request it answers.
     entities: Option<(
@@ -437,6 +441,8 @@ impl AppState {
             slot_cache: Vec::new(),
             rooms: Vec::new(),
             room_ids: Vec::new(),
+            adjust_hold: None,
+            adjust: None,
             focus_return: None,
             entities: None,
             entity_req: 0,
@@ -1344,7 +1350,11 @@ impl AppState {
 
     /// When a throttled numeric change is due (the shell's timer draws it then).
     pub fn next_wake_ms(&self) -> Option<u64> {
-        self.policy.next_due_ms()
+        let adjust = self.adjust.as_ref().and_then(|s| s.next_due_ms());
+        match (self.policy.next_due_ms(), adjust) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     fn refresh_picks(&mut self) {
@@ -1698,7 +1708,67 @@ impl AppState {
                     ..GestureOutcome::default()
                 };
             }
+            Gesture::AdjustStart(_)
+            | Gesture::Adjust { .. }
+            | Gesture::AdjustEnd
+            | Gesture::HoldEnd(_)
+                if !self.controls_enabled() =>
+            {
+                self.adjust_hold = None;
+                self.adjust = None;
+                return GestureOutcome::default();
+            }
             Gesture::Tap(px) => return self.tap(px, viewport, end, now_ms),
+            Gesture::LongPress(px) if self.adjustable_at(px, viewport).is_some() => {
+                // a lamp or blind: hold to drag its value, release without a drag for the
+                // panel (1.3 direct manipulation)
+                self.adjust_hold = self.adjustable_at(px, viewport).map(|b| (b, px));
+                return GestureOutcome::redraw(true);
+            }
+            Gesture::AdjustStart(_) => {
+                let session = self.adjust_hold.and_then(|(b, _)| {
+                    let id = self.bindings[b].entity.as_ref()?;
+                    let view = self.replica.view(id)?;
+                    let kind = crate::features::adjust::adjust_kind(id, view)?;
+                    let start = crate::features::adjust::current_value(kind, view);
+                    Some(crate::features::adjust::AdjustSession::new(
+                        id.clone(),
+                        kind,
+                        start,
+                    ))
+                });
+                let started = session.is_some();
+                self.adjust = session;
+                return GestureOutcome::redraw(started);
+            }
+            Gesture::Adjust { dy } => {
+                let cmd = self.adjust.as_mut().and_then(|s| s.drag(dy, now_ms));
+                if let Some(cmd) = cmd {
+                    self.send_command(cmd, end, now_ms);
+                }
+                return GestureOutcome::redraw(self.adjust.is_some());
+            }
+            Gesture::AdjustEnd => {
+                let cmd = self.adjust.take().and_then(|mut s| s.finish());
+                self.adjust_hold = None;
+                if let Some(cmd) = cmd {
+                    self.send_command(cmd, end, now_ms);
+                }
+                return GestureOutcome::redraw(true);
+            }
+            Gesture::HoldEnd(_) => {
+                // held without a drag: the detail panel, as a long press always opened it
+                let open_panel = self
+                    .adjust_hold
+                    .take()
+                    .filter(|_| self.adjust.is_none())
+                    .map(|(b, _)| self.bindings[b].id.clone());
+                return GestureOutcome {
+                    redraw: open_panel.is_some(),
+                    open_panel,
+                    ..GestureOutcome::default()
+                };
+            }
             Gesture::LongPress(px) => {
                 return GestureOutcome {
                     open_panel: self
@@ -1711,6 +1781,35 @@ impl AppState {
             Gesture::DoubleTap(px) => return GestureOutcome::redraw(self.focus(px, viewport)),
         }
         GestureOutcome::redraw(true)
+    }
+
+    /// The binding under `px` whose value a drag can change (a dimmable light, a blind
+    /// with a position), while commands may go out.
+    fn adjustable_at(&self, px: Vec2, viewport: Vec2) -> Option<usize> {
+        if !self.can_command() {
+            return None;
+        }
+        let b = self.binding_at(px, viewport)?;
+        let id = self.bindings[b].entity.as_ref()?;
+        let view = self.replica.view(id)?;
+        crate::features::adjust::adjust_kind(id, view).map(|_| b)
+    }
+
+    /// The value bubble of a running drag: where the press was, the value (0–100) and
+    /// what it changes.
+    pub fn adjust_bubble(&self) -> Option<(Vec2, f32, crate::features::adjust::AdjustKind)> {
+        let (_, at) = self.adjust_hold?;
+        let s = self.adjust.as_ref()?;
+        Some((at, s.value(), s.kind()))
+    }
+
+    /// Sends a drag value held back by the throttle once its time has come (the finger
+    /// rests). Returns `true` if a command went out.
+    pub fn adjust_poll(&mut self, end: &ClientEnd, now_ms: u64) -> bool {
+        match self.adjust.as_mut().and_then(|s| s.poll(now_ms)) {
+            Some(cmd) => self.send_command(cmd, end, now_ms),
+            None => false,
+        }
     }
 
     /// A tap runs the device kind's tap command under it: the optimistic state is in the
@@ -3077,6 +3176,61 @@ mod tests {
             "the optimistic brightness is drawn at once"
         );
         assert!((changes[0].1.emissive[3] - 128.0 / 255.0).abs() < 1e-3);
+    }
+
+    /// 1.3 direct manipulation: hold a dimmable lamp and drag up: brightness commands go
+    /// out (optimistic), the bubble shows the value, the release sends the final value and
+    /// no panel opens; a hold without a drag opens the panel on release.
+    #[test]
+    fn hold_and_drag_dims_a_lamp() {
+        let (mut app, s, c, house) = minimal_scene();
+        let mut dim = state("light.demo", "on").1;
+        dim.attributes = vec![(
+            "brightness".into(),
+            floorlight_protocol::AttrValue::Num(51.0),
+        )];
+        s.send(ServerMsg::Snapshot {
+            entities: vec![(
+                floorlight_protocol::EntityRef::new(SourceId(0), "light.demo"),
+                dim,
+            )],
+        })
+        .unwrap();
+        app.on_server_msgs(&c, 1);
+        while s.try_recv().is_some() {}
+        let px = lamp_px(&app, &house);
+        let held = app.on_gesture(Gesture::LongPress(px), VP, &c, 400);
+        assert!(held.open_panel.is_none(), "the panel waits for the release");
+        app.on_gesture(Gesture::AdjustStart(px), VP, &c, 450);
+        app.on_gesture(Gesture::Adjust { dy: 100.0 }, VP, &c, 460);
+        let (at, value, kind) = app.adjust_bubble().expect("bubble");
+        assert_eq!((at, value), (px, 70.0));
+        assert_eq!(kind, crate::features::adjust::AdjustKind::Brightness);
+        app.on_gesture(Gesture::Adjust { dy: 160.0 }, VP, &c, 480);
+        let end = app.on_gesture(Gesture::AdjustEnd, VP, &c, 500);
+        assert!(end.open_panel.is_none());
+        assert!(app.adjust_bubble().is_none());
+        let sent: Vec<f64> = std::iter::from_fn(|| s.try_recv())
+            .filter_map(|m| match m {
+                floorlight_protocol::ClientMsg::Command {
+                    cmd: floorlight_protocol::Command::CallService { data, .. },
+                    ..
+                } => match data.first() {
+                    Some((_, floorlight_protocol::AttrValue::Num(v))) => Some(*v),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            [70.0, 100.0],
+            "the first value at once, the last on release"
+        );
+        // a hold released without a drag opens the panel
+        app.on_gesture(Gesture::LongPress(px), VP, &c, 2000);
+        let out = app.on_gesture(Gesture::HoldEnd(px), VP, &c, 2300);
+        assert_eq!(out.open_panel.as_ref().map(|o| o.as_str()), Some("lamp1"));
     }
 
     #[test]

@@ -1020,3 +1020,7 @@ room-group-climate = Klima
 room-group-media = Medien
 room-group-switches = Schalter
 room-group-sensors = Sensoren
+
+## Direkte Bedienung (1.3)
+adjust-brightness = Helligkeit
+adjust-position = Position
