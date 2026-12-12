@@ -8,6 +8,7 @@ use floorlight_protocol::{Command, EntityRef, EntityState};
 
 use crate::I18n;
 
+pub mod appliance;
 pub mod camera;
 mod climate;
 mod contact;
@@ -117,6 +118,8 @@ impl DeviceRegistry {
     /// fallback. `contact` comes before `onoff` because contacts report `on`/`off` too.
     pub fn builtin() -> Self {
         let mut reg = Self::empty();
+        // appliances first: they match by object kind, whatever entity drives them (1.3)
+        reg.register(Box::new(appliance::Appliance));
         reg.register(Box::new(Light));
         reg.register(Box::new(Switch));
         reg.register(Box::new(Contact));

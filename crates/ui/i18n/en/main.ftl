@@ -1043,3 +1043,7 @@ energy-export = export
 energy-charging = charging
 energy-discharging = discharging
 energy-self-supply = { $pct } % from solar and battery
+
+## Appliances (1.3)
+appliance-running = Running
+appliance-idle = Not running

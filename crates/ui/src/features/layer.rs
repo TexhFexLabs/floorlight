@@ -39,6 +39,13 @@ pub struct FeatureLayer {
     pub people: Vec<(EntityRef, Option<EntityRef>)>,
     /// Objects with a power sensor: floor, world point above the object, the sensor.
     pub power: Vec<(usize, Vec3, EntityRef)>,
+    /// Appliances: floor, world point above the object, its entity and binding.
+    pub appliances: Vec<(
+        usize,
+        Vec3,
+        Option<EntityRef>,
+        floorlight_house::ApplianceBinding,
+    )>,
 }
 
 impl FeatureLayer {
@@ -50,6 +57,15 @@ impl FeatureLayer {
                     let top = f.elevation + o.pos.2 + o.size.2 + BADGE_LIFT_M;
                     out.power
                         .push((fi, Vec3::new(o.pos.0, o.pos.1, top), p.to_ref()));
+                }
+                if matches!(o.kind, ObjectKind::Appliance(_)) {
+                    let top = f.elevation + o.pos.2 + o.size.2 + BADGE_LIFT_M;
+                    out.appliances.push((
+                        fi,
+                        Vec3::new(o.pos.0, o.pos.1, top),
+                        o.entity.as_ref().map(|e| e.to_ref()),
+                        o.appliance.clone().unwrap_or_default(),
+                    ));
                 }
                 if o.kind == ObjectKind::Camera
                     && let Some(fov) = o.fov
@@ -72,7 +88,10 @@ impl FeatureLayer {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.cameras.is_empty() && self.people.is_empty() && self.power.is_empty()
+        self.cameras.is_empty()
+            && self.people.is_empty()
+            && self.power.is_empty()
+            && self.appliances.is_empty()
     }
 
     /// Every entity the layer shows, with its floor and how it refreshes.
@@ -88,11 +107,20 @@ impl FeatureLayer {
             .power
             .iter()
             .map(|(f, _, e)| (e.clone(), *f, Class::Numeric));
+        let appliances = self.appliances.iter().flat_map(|(f, _, e, b)| {
+            e.iter()
+                .cloned()
+                .map(|e| (e, *f, Class::Discrete))
+                .chain(b.power.iter().map(|p| (p.to_ref(), *f, Class::Numeric)))
+                .chain(b.remaining.iter().map(|r| (r.to_ref(), *f, Class::Numeric)))
+                .collect::<Vec<_>>()
+        });
         self.cameras
             .iter()
             .filter_map(|c| c.motion.clone().map(|m| (m, c.floor, Class::Discrete)))
             .chain(people)
             .chain(power)
+            .chain(appliances)
             .collect()
     }
 
@@ -107,8 +135,10 @@ impl FeatureLayer {
         lift: &dyn Fn(usize) -> Option<f32>,
         tokens: &crate::ds::Tokens,
         clip: egui::Rect,
-        lang: &str,
+        i18n: &crate::I18n,
+        now_unix_ms: u64,
     ) {
+        let lang = i18n.lang();
         if self.is_empty() {
             return;
         }
@@ -161,6 +191,21 @@ impl FeatureLayer {
                 continue;
             };
             badge(&painter, s, &super::energy::power_text(w, lang), tokens);
+        }
+        for (floor, at, e, b) in &self.appliances {
+            let Some(dz) = lift(*floor) else { continue };
+            let vm = super::appliance::ApplianceVm::read(replica, e.as_ref(), b, now_unix_ms);
+            if !vm.running {
+                continue;
+            }
+            let Some(s) = to_screen(*at + Vec3::Z * dz) else {
+                continue;
+            };
+            let text = vm
+                .badge()
+                .unwrap_or_else(|| i18n.t("appliance-running").into_owned());
+            painter.circle_filled(s + egui::vec2(0.0, 14.0), 3.0, tokens.accent);
+            badge(&painter, s, &text, tokens);
         }
         if !self.people.is_empty() {
             let places = super::people::locate(house, replica);

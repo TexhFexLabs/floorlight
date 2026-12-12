@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (or use their own `power` meter) in the room sheet; an energy card model reads the home's
   grid, solar, battery and home power (`energy` in the house file) with the self-supply
   share. Nothing animates.
+- Appliances: washer, dryer, dishwasher and oven objects glow while they run (from a power
+  sensor above a threshold, or the status words appliances report) and show the remaining
+  time when a sensor provides it (minutes, a duration or an end time). A tap opens the
+  panel and never switches a plug off mid-cycle.
 
 ### Changed
 

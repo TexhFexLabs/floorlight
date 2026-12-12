@@ -4,6 +4,7 @@
 
 pub mod adjust;
 pub mod adjust_view;
+pub mod appliance;
 pub mod camera;
 pub mod energy;
 pub mod energy_view;

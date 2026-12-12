@@ -1043,3 +1043,7 @@ energy-export = Einspeisung
 energy-charging = lädt
 energy-discharging = entlädt
 energy-self-supply = { $pct } % aus Solar und Akku
+
+## Haushaltsgeräte (1.3)
+appliance-running = Läuft
+appliance-idle = Läuft nicht
