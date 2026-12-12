@@ -1,6 +1,8 @@
 // The bridge to the Rust core (crates/mobile, header Bridge/floorlight.h; ADR 0071).
 // Every fl_app_* call happens on the main thread. Rust calls back through C function
 // pointers; `ctx` is this object, unretained (the bridge lives as long as the app).
+// A callback never calls back into Rust synchronously: UIKit work that may (the
+// keyboard, presenting sheets) is dispatched to the next main-queue turn.
 
 import AVFoundation
 import Foundation
@@ -83,14 +85,15 @@ final class RustBridge: ObservableObject {
                 MainActor.assumeIsolated { RustBridge.from(ctx).metalView.requestFrame() }
             },
             wake: { ctx in
-                // any thread: hop to the main thread
-                let raw = UInt(bitPattern: ctx)
-                DispatchQueue.main.async {
-                    RustBridge.from(UnsafeMutableRawPointer(bitPattern: raw)).wake()
-                }
+                // any thread: hop to the main thread; the block keeps the bridge alive
+                let bridge = RustBridge.from(ctx)
+                DispatchQueue.main.async { bridge.wake() }
             },
             set_keyboard: { ctx, mode in
-                MainActor.assumeIsolated { RustBridge.from(ctx).metalView.setKeyboard(mode: mode) }
+                // becomeFirstResponder posts keyboard notifications synchronously, whose
+                // observers call into Rust: never do that inside this Rust call (review I2)
+                let bridge = RustBridge.from(ctx)
+                DispatchQueue.main.async { bridge.metalView.setKeyboard(mode: mode) }
             },
             save_credentials: { ctx, json in
                 if let json { KeychainStore.save(String(cString: json)) } else { KeychainStore.delete() }

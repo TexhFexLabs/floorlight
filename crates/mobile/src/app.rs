@@ -778,6 +778,11 @@ impl MobileApp {
         &self.shell
     }
 
+    /// The system keyboard's height over the view, in points.
+    pub fn keyboard_inset(&self) -> f32 {
+        self.host.keyboard_inset
+    }
+
     /// The host's pending egui events, for tests.
     pub fn pending_events(&self) -> usize {
         self.host.events.len()

@@ -8,11 +8,17 @@
 //! - the callbacks' `wake` may be called from any thread; it must post `fl_app_wake` to
 //!   the main thread. All other callbacks are called on the main thread, inside a call
 //!   into Rust.
+//! - a callback must not call back into Rust synchronously: anything that does (UIKit
+//!   side effects such as showing the keyboard, which posts notifications) is dispatched
+//!   async. A nested call that still happens is queued until the running call is done
+//!   (calls that answer get a neutral value), never run under the outer `&mut MobileApp`.
 //!
 //! A panic inside an `extern "C"` function aborts the process (Rust 2024), never unwinds
 //! into Swift.
 #![allow(unsafe_code)]
 
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::{Arc, Once};
 
@@ -116,11 +122,79 @@ unsafe fn str_arg<'a>(s: *const c_char) -> Option<&'a str> {
     unsafe { CStr::from_ptr(s) }.to_str().ok()
 }
 
+thread_local! {
+    /// An `fl_app_*` call is running on this thread (it holds the `&mut MobileApp`).
+    static IN_CALL: Cell<bool> = const { Cell::new(false) };
+    /// Calls that arrived while another one ran (a Swift callback called back into Rust).
+    static DEFERRED: RefCell<VecDeque<Deferred>> = const { RefCell::new(VecDeque::new()) };
+}
+
+/// A call held back until the running one is done.
+type Deferred = Box<dyn FnOnce(&mut MobileApp)>;
+
+/// Marks the thread as inside a call; clears the mark on every way out.
+struct CallGuard;
+
+impl CallGuard {
+    fn enter() -> Option<Self> {
+        if IN_CALL.replace(true) {
+            None
+        } else {
+            Some(Self)
+        }
+    }
+}
+
+impl Drop for CallGuard {
+    fn drop(&mut self) {
+        IN_CALL.set(false);
+    }
+}
+
+/// Runs `f` on the app. A call that arrives while another `fl_app_*` call runs (a UIKit
+/// side effect of a callback, such as a keyboard notification) is queued and runs right
+/// after the outer call, still inside it: there is never a second `&mut MobileApp`
+/// (review I2). Only the pointer of the outer call is used.
+///
 /// # Safety
 /// `app` is null or a pointer from [`fl_app_new`] not yet freed, used on the main thread.
-unsafe fn app_mut<'a>(app: *mut FlApp) -> Option<&'a mut MobileApp> {
-    // SAFETY: the caller's contract; the main thread is the only user, so no alias.
-    unsafe { app.as_mut() }.map(|a| &mut a.0)
+unsafe fn with_app(app: *mut FlApp, f: impl FnOnce(&mut MobileApp) + 'static) {
+    if app.is_null() {
+        return;
+    }
+    let Some(_guard) = CallGuard::enter() else {
+        tracing::debug!("a nested fl_app_* call waits for the running one");
+        DEFERRED.with_borrow_mut(|q| q.push_back(Box::new(f)));
+        return;
+    };
+    // SAFETY: the caller's contract; the guard makes this the only live reference.
+    let app = unsafe { &mut (*app).0 };
+    f(app);
+    while let Some(next) = DEFERRED.with_borrow_mut(VecDeque::pop_front) {
+        next(app);
+    }
+}
+
+/// Like [`with_app`] for a call that answers. A nested call cannot wait for the running
+/// one, so it gets `nested` (logged; Swift never asks this from a callback).
+///
+/// # Safety
+/// As [`with_app`].
+unsafe fn query_app<R>(app: *mut FlApp, nested: R, f: impl FnOnce(&mut MobileApp) -> R) -> R {
+    if app.is_null() {
+        return nested;
+    }
+    let Some(_guard) = CallGuard::enter() else {
+        tracing::warn!("a nested fl_app_* query was refused");
+        return nested;
+    };
+    // SAFETY: the caller's contract; the guard makes this the only live reference.
+    let app = unsafe { &mut (*app).0 };
+    let r = f(app);
+    while let Some(next) = DEFERRED.with_borrow_mut(VecDeque::pop_front) {
+        next(app);
+    }
+    r
 }
 
 /// Starts the app. `config_json`: see `StartConfig`. Returns null on a bad configuration
@@ -166,10 +240,17 @@ pub unsafe extern "C" fn fl_app_new(
 /// `app` is null or a pointer from [`fl_app_new`] that is not used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fl_app_free(app: *mut FlApp) {
-    if !app.is_null() {
-        // SAFETY: the caller's contract: the box from `fl_app_new`, freed once.
-        drop(unsafe { Box::from_raw(app) });
+    if app.is_null() {
+        return;
     }
+    if IN_CALL.get() {
+        // freeing under a running call would leave it a dangling reference
+        tracing::error!("fl_app_free inside an fl_app_* call: refused (the app leaks)");
+        return;
+    }
+    DEFERRED.with_borrow_mut(VecDeque::clear);
+    // SAFETY: the caller's contract: the box from `fl_app_new`, freed once.
+    drop(unsafe { Box::from_raw(app) });
 }
 
 /// The view's `CAMetalLayer` with its drawable size in pixels and the screen scale. The
@@ -187,11 +268,11 @@ pub unsafe extern "C" fn fl_app_attach_layer(
     scale: f64,
 ) {
     // SAFETY: the caller's contract.
-    let (Some(app), Some(layer)) = (unsafe { app_mut(app) }, unsafe { Layer::from_raw(layer) })
-    else {
+    let Some(layer) = (unsafe { Layer::from_raw(layer) }) else {
         return;
     };
-    app.attach(layer, (width_px, height_px), scale);
+    // SAFETY: the caller's contract.
+    unsafe { with_app(app, move |a| a.attach(layer, (width_px, height_px), scale)) };
 }
 
 /// The drawable's new size in pixels, and the screen scale.
@@ -201,9 +282,7 @@ pub unsafe extern "C" fn fl_app_attach_layer(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fl_app_resize(app: *mut FlApp, width_px: u32, height_px: u32, scale: f64) {
     // SAFETY: the caller's contract.
-    if let Some(app) = unsafe { app_mut(app) } {
-        app.resize((width_px, height_px), scale);
-    }
+    unsafe { with_app(app, move |a| a.resize((width_px, height_px), scale)) };
 }
 
 /// The safe-area insets in points.
@@ -219,9 +298,7 @@ pub unsafe extern "C" fn fl_app_set_insets(
     left: f32,
 ) {
     // SAFETY: the caller's contract.
-    if let Some(app) = unsafe { app_mut(app) } {
-        app.set_insets(top, right, bottom, left);
-    }
+    unsafe { with_app(app, move |a| a.set_insets(top, right, bottom, left)) };
 }
 
 /// The system keyboard's height over the view in points (0 when hidden).
@@ -231,9 +308,7 @@ pub unsafe extern "C" fn fl_app_set_insets(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fl_app_set_keyboard_inset(app: *mut FlApp, bottom: f32) {
     // SAFETY: the caller's contract.
-    if let Some(app) = unsafe { app_mut(app) } {
-        app.set_keyboard_inset(bottom);
-    }
+    unsafe { with_app(app, move |a| a.set_keyboard_inset(bottom)) };
 }
 
 /// Draws a frame (from the display link). Returns whether another frame is wanted; on
@@ -244,7 +319,7 @@ pub unsafe extern "C" fn fl_app_set_keyboard_inset(app: *mut FlApp, bottom: f32)
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fl_app_frame(app: *mut FlApp) -> bool {
     // SAFETY: the caller's contract.
-    unsafe { app_mut(app) }.is_some_and(MobileApp::frame)
+    unsafe { query_app(app, false, MobileApp::frame) }
 }
 
 /// One touch: a stable id per finger, its phase (`FL_TOUCH_*`), the position in points.
@@ -253,9 +328,9 @@ pub unsafe extern "C" fn fl_app_frame(app: *mut FlApp) -> bool {
 /// `app` is a live pointer from [`fl_app_new`], on the main thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fl_app_touch(app: *mut FlApp, id: u64, phase: u32, x: f32, y: f32) {
-    // SAFETY: the caller's contract.
-    if let (Some(app), Some(phase)) = (unsafe { app_mut(app) }, TouchPhase::from_raw(phase)) {
-        app.touch(id, phase, x, y);
+    if let Some(phase) = TouchPhase::from_raw(phase) {
+        // SAFETY: the caller's contract.
+        unsafe { with_app(app, move |a| a.touch(id, phase, x, y)) };
     }
 }
 
@@ -267,8 +342,10 @@ pub unsafe extern "C" fn fl_app_touch(app: *mut FlApp, id: u64, phase: u32, x: f
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fl_app_text(app: *mut FlApp, utf8: *const c_char) {
     // SAFETY: the caller's contract.
-    if let (Some(app), Some(t)) = (unsafe { app_mut(app) }, unsafe { str_arg(utf8) }) {
-        app.text(t);
+    if let Some(t) = unsafe { str_arg(utf8) } {
+        let t = t.to_owned();
+        // SAFETY: the caller's contract.
+        unsafe { with_app(app, move |a| a.text(&t)) };
     }
 }
 
@@ -278,9 +355,9 @@ pub unsafe extern "C" fn fl_app_text(app: *mut FlApp, utf8: *const c_char) {
 /// `app` is a live pointer from [`fl_app_new`], on the main thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fl_app_key(app: *mut FlApp, key: u32) {
-    // SAFETY: the caller's contract.
-    if let (Some(app), Some(k)) = (unsafe { app_mut(app) }, NativeKey::from_raw(key)) {
-        app.key(k);
+    if let Some(k) = NativeKey::from_raw(key) {
+        // SAFETY: the caller's contract.
+        unsafe { with_app(app, move |a| a.key(k)) };
     }
 }
 
@@ -291,9 +368,7 @@ pub unsafe extern "C" fn fl_app_key(app: *mut FlApp, key: u32) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fl_app_wake(app: *mut FlApp) {
     // SAFETY: the caller's contract.
-    if let Some(app) = unsafe { app_mut(app) } {
-        app.wake();
-    }
+    unsafe { with_app(app, MobileApp::wake) };
 }
 
 /// The time from [`fl_app_next_wake_ms`] was reached.
@@ -303,9 +378,7 @@ pub unsafe extern "C" fn fl_app_wake(app: *mut FlApp) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fl_app_timer(app: *mut FlApp) {
     // SAFETY: the caller's contract.
-    if let Some(app) = unsafe { app_mut(app) } {
-        app.timer();
-    }
+    unsafe { with_app(app, MobileApp::timer) };
 }
 
 /// Milliseconds until `fl_app_timer` is due, `-1` for none. Ask after every call.
@@ -315,8 +388,7 @@ pub unsafe extern "C" fn fl_app_timer(app: *mut FlApp) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fl_app_next_wake_ms(app: *mut FlApp) -> i64 {
     // SAFETY: the caller's contract.
-    unsafe { app_mut(app) }
-        .and_then(|a| a.next_wake_in_ms())
+    unsafe { query_app(app, None, |a| a.next_wake_in_ms()) }
         .map_or(-1, |ms| i64::try_from(ms).unwrap_or(i64::MAX))
 }
 
@@ -326,9 +398,9 @@ pub unsafe extern "C" fn fl_app_next_wake_ms(app: *mut FlApp) -> i64 {
 /// `app` is a live pointer from [`fl_app_new`], on the main thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fl_app_set_phase(app: *mut FlApp, phase: u32) {
-    // SAFETY: the caller's contract.
-    if let (Some(app), Some(p)) = (unsafe { app_mut(app) }, Phase::from_raw(phase)) {
-        app.set_phase(p);
+    if let Some(p) = Phase::from_raw(phase) {
+        // SAFETY: the caller's contract.
+        unsafe { with_app(app, move |a| a.set_phase(p)) };
     }
 }
 
@@ -340,10 +412,11 @@ pub unsafe extern "C" fn fl_app_set_phase(app: *mut FlApp, phase: u32) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fl_app_open_url(app: *mut FlApp, url: *const c_char) -> bool {
     // SAFETY: the caller's contract.
-    match (unsafe { app_mut(app) }, unsafe { str_arg(url) }) {
-        (Some(app), Some(u)) => app.open_url(u).is_some(),
-        _ => false,
-    }
+    let Some(u) = (unsafe { str_arg(url) }) else {
+        return false;
+    };
+    // SAFETY: the caller's contract.
+    unsafe { query_app(app, false, |a| a.open_url(u).is_some()) }
 }
 
 /// A native scanner's result (`FL_SCAN_*`): the QR payload, or RoomPlan's
@@ -365,10 +438,9 @@ pub unsafe extern "C" fn fl_app_scanned(app: *mut FlApp, kind: u32, bytes: *cons
         // SAFETY: the caller's contract: `len` readable bytes.
         unsafe { std::slice::from_raw_parts(bytes, len) }
     };
+    let data = data.to_vec();
     // SAFETY: the caller's contract.
-    if let Some(app) = unsafe { app_mut(app) } {
-        app.scanned(kind, data);
-    }
+    unsafe { with_app(app, move |a| a.scanned(kind, &data)) };
 }
 
 /// Whether the device has a camera (offer the QR scanner).
@@ -378,13 +450,88 @@ pub unsafe extern "C" fn fl_app_scanned(app: *mut FlApp, kind: u32, bytes: *cons
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fl_app_set_can_scan(app: *mut FlApp, can_scan: bool) {
     // SAFETY: the caller's contract.
-    if let Some(app) = unsafe { app_mut(app) } {
-        app.set_can_scan(can_scan);
-    }
+    unsafe { with_app(app, move |a| a.set_can_scan(can_scan)) };
 }
 
 /// The version of the Rust core (static string).
 #[unsafe(no_mangle)]
 pub extern "C" fn fl_version() -> *const c_char {
     concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
+
+    // one test in this module drives the callbacks; its state lives in statics because
+    // C callbacks cannot capture
+    static APP: AtomicPtr<FlApp> = AtomicPtr::new(std::ptr::null_mut());
+    static REENTER: AtomicBool = AtomicBool::new(false);
+    static QUEUED_DURING: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+    extern "C" fn redraw(_: *mut c_void) {
+        if REENTER.swap(false, Ordering::SeqCst) {
+            // what UIKit does when a callback shows the keyboard: a synchronous call back
+            // SAFETY: the pointer from fl_app_new, on this (the test's main) thread.
+            unsafe { fl_app_set_keyboard_inset(APP.load(Ordering::SeqCst), 300.0) };
+            QUEUED_DURING.store(DEFERRED.with_borrow(VecDeque::len), Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn a_nested_call_waits_until_the_running_call_is_done() {
+        let dir = std::env::temp_dir().join(format!("fl-ffi-nested-{}", std::process::id()));
+        let cfg =
+            CString::new(format!(r#"{{"data_dir":"{}","demo":true}}"#, dir.display())).unwrap();
+        let callbacks = FlCallbacks {
+            ctx: std::ptr::null_mut(),
+            request_redraw: Some(redraw),
+            wake: None,
+            set_keyboard: None,
+            save_credentials: None,
+            open_url: None,
+            copy_text: None,
+            request_scan: None,
+        };
+        // SAFETY: a valid configuration string and callbacks that ignore `ctx`.
+        let app = unsafe { fl_app_new(cfg.as_ptr(), callbacks) };
+        assert!(!app.is_null());
+        APP.store(app, Ordering::SeqCst);
+        // SAFETY: the pointer from fl_app_new, on this thread.
+        unsafe { fl_app_set_phase(app, 2) };
+        REENTER.store(true, Ordering::SeqCst);
+        // coming back asks Swift for a frame: the callback calls back into Rust
+        // SAFETY: as above.
+        unsafe { fl_app_set_phase(app, 0) };
+        assert_eq!(
+            QUEUED_DURING.load(Ordering::SeqCst),
+            1,
+            "the nested call was queued, not run under the outer borrow"
+        );
+        assert!(
+            DEFERRED.with_borrow(VecDeque::is_empty),
+            "and ran afterwards"
+        );
+        assert!(!IN_CALL.get());
+        // SAFETY: as above; the app is only read here, outside any call.
+        assert!((unsafe { &(*app).0 }.keyboard_inset() - 300.0).abs() < 0.01);
+        // a query from inside a call gets the neutral answer instead of a second borrow
+        let nested = std::rc::Rc::new(Cell::new(0));
+        let seen = nested.clone();
+        // SAFETY: as above.
+        unsafe {
+            with_app(app, move |_| {
+                // SAFETY: as above.
+                seen.set(query_app(app, -1, |_| 7));
+            });
+        }
+        assert_eq!(nested.get(), -1);
+        // SAFETY: as above.
+        assert_eq!(unsafe { query_app(app, -1, |_| 7) }, 7);
+        // SAFETY: as above, freed once.
+        unsafe { fl_app_free(app) };
+        APP.store(std::ptr::null_mut(), Ordering::SeqCst);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

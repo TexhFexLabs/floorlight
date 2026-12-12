@@ -7,6 +7,10 @@
 // - strings are NUL-terminated UTF-8 and only borrowed for the call
 // - the `wake` callback may come from any thread and must post fl_app_wake to the main
 //   thread; all other callbacks come on the main thread, inside a call into Rust
+// - a callback must not call any fl_app_* function synchronously (directly, or through a
+//   UIKit side effect such as becomeFirstResponder posting keyboard notifications);
+//   dispatch such work async. A nested call that still happens is queued until the
+//   running call is done; one that returns a value gets a neutral answer (false, -1)
 
 #ifndef FLOORLIGHT_H
 #define FLOORLIGHT_H
