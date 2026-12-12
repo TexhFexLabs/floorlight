@@ -173,6 +173,8 @@ pub struct AppState {
     controls_asked: Vec<floorlight_protocol::EntityRef>,
     /// Artwork answers until the shell turns them into textures (P4.2.1).
     artwork_inbox: Vec<(u64, (u16, u16), Vec<u8>)>,
+    /// Camera snapshots from the core host not yet turned into textures (1.3).
+    camera_inbox: Vec<CameraPicture>,
     /// A new sun the shell has not applied to the renderer yet (P5.2.2).
     sun_pending: bool,
     /// The theme last handed to the shell (P5.3.1).
@@ -290,6 +292,9 @@ impl MotionBinding {
 }
 
 /// A room's outline and its x/y bounds (min, max).
+/// A camera snapshot as it arrived: (camera, size, RGB8, Unix ms of the picture).
+pub type CameraPicture = (EntityRef, (u16, u16), Vec<u8>, u64);
+
 type RoomOutline = (Vec<Vec2>, Vec2, Vec2);
 
 /// One floor's animated look.
@@ -411,6 +416,7 @@ impl AppState {
             dash_closed: true, // the app starts on the scene page
             scene_vis_buf: Vec::new(),
             artwork_inbox: Vec::new(),
+            camera_inbox: Vec::new(),
             sun_pending: false,
             theme_shown: None,
             theme_choice: super::theme::ThemeChoice::default(),
@@ -1241,6 +1247,17 @@ impl AppState {
         self.refresh_scene_visibility();
     }
 
+    /// Binds the entities of the 1.3 feature layer next to presence (call right after
+    /// [`AppState::bind_presence`], which clears them): drawn with presence, on shown
+    /// floors only.
+    pub fn bind_feature_layer(&mut self, entities: &[(EntityRef, usize, Class)]) {
+        for (e, floor, class) in entities {
+            self.policy.bind(e, Vis::PRESENCE, *class);
+            self.presence_floors.push((e.clone(), *floor));
+        }
+        self.refresh_scene_visibility();
+    }
+
     /// Whether presence is drawn (review M2): while it is not, its entities ask for no
     /// frames. Cheap when unchanged (called every frame).
     pub fn set_presence_drawn(&mut self, drawn: bool) {
@@ -1346,6 +1363,11 @@ impl AppState {
     /// Artwork answers received since the last call: (key, size, RGBA8).
     pub fn take_artwork(&mut self) -> Vec<(u64, (u16, u16), Vec<u8>)> {
         std::mem::take(&mut self.artwork_inbox)
+    }
+
+    /// Camera snapshots received since the last call: (camera, size, RGB8, Unix ms).
+    pub fn take_camera(&mut self) -> Vec<CameraPicture> {
+        std::mem::take(&mut self.camera_inbox)
     }
 
     /// When a throttled numeric change is due (the shell's timer draws it then).
@@ -1511,6 +1533,16 @@ impl AppState {
                     key, size, rgba, ..
                 } => {
                     self.artwork_inbox.push((key, size, rgba));
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::CameraSnapshot {
+                    entity,
+                    size,
+                    rgb,
+                    taken_ms,
+                } => {
+                    self.camera_inbox.push((entity, size, rgb, taken_ms));
                     changed = true;
                     continue;
                 }

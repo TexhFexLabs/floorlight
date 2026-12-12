@@ -8,6 +8,7 @@ use floorlight_protocol::{Command, EntityRef, EntityState};
 
 use crate::I18n;
 
+pub mod camera;
 mod climate;
 mod contact;
 mod cover;
@@ -21,6 +22,7 @@ mod switch;
 mod trigger;
 pub(crate) mod widgets;
 
+pub use camera::Camera;
 pub use climate::{Climate, climate_mode_command, climate_temperature_command};
 pub use contact::{Contact, OPENING_CLASSES};
 pub use cover::{Cover, cover_command, cover_position_command};
@@ -47,6 +49,21 @@ pub struct PanelCtx<'a> {
     pub replica: Option<&'a Replica>,
     /// The remote assigned to the object in the house file (P4.2.3).
     pub object_remote: Option<&'a EntityRef>,
+    /// A camera's latest snapshot facts (1.3); the picture itself is `artwork`.
+    pub camera: Option<CameraInfo>,
+}
+
+/// What a camera panel knows about its snapshot (1.3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraInfo {
+    /// The picture's size in pixels (for its aspect).
+    pub size: egui::Vec2,
+    /// Unix ms of the picture (0: none yet).
+    pub taken_unix_ms: u64,
+    /// The core host had no picture.
+    pub unavailable: bool,
+    /// Unix ms now, for "updated 5 s ago".
+    pub now_unix_ms: u64,
 }
 
 /// One kind of device.
@@ -108,6 +125,7 @@ impl DeviceRegistry {
         reg.register(Box::new(Climate));
         reg.register(Box::new(Fan));
         reg.register(Box::new(Lock));
+        reg.register(Box::new(camera::Camera));
         reg.register(Box::new(Trigger));
         reg.register(Box::new(OnOff));
         reg

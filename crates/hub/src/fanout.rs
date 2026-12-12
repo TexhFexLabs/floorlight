@@ -74,6 +74,12 @@ pub enum Routed {
         session: SessionId,
         entity: floorlight_protocol::EntityRef,
     },
+    /// To the core host: a camera's snapshot (protocol 6, ADR 0068), answered with
+    /// [`Fanout::send_to`].
+    Camera {
+        session: SessionId,
+        entity: floorlight_protocol::EntityRef,
+    },
     /// To the core host: the 24 h history of these entities (P4.4.2), answered with
     /// [`Fanout::send_to`].
     History {
@@ -852,6 +858,9 @@ impl Fanout {
             ClientMsg::GetArtwork { entity } => {
                 return Some(Routed::Artwork { session: s, entity });
             }
+            ClientMsg::GetCameraSnapshot { entity } => {
+                return Some(Routed::Camera { session: s, entity });
+            }
             ClientMsg::GetHistory { entities } => {
                 return Some(Routed::History {
                     session: s,
@@ -1280,6 +1289,7 @@ impl Fanout {
                 | ServerMsg::HubSettings(_)
                 | ServerMsg::CredentialsResult { .. }
                 | ServerMsg::Artwork { .. }
+                | ServerMsg::CameraSnapshot { .. }
                 | ServerMsg::History(_)
                 | ServerMsg::Dashboards(_)
                 | ServerMsg::Theme(_)

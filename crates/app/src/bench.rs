@@ -641,6 +641,7 @@ pub fn run_bench(
                                 artwork: None,
                                 replica: Some(&state.replica),
                                 object_remote: None,
+                                camera: None,
                             }
                         });
                         let _ = p.show(

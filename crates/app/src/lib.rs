@@ -8,6 +8,7 @@ pub mod artwork;
 pub mod backlight;
 pub mod bench;
 pub mod bundle;
+pub mod camera;
 pub mod config;
 pub mod credentials;
 pub mod demo;

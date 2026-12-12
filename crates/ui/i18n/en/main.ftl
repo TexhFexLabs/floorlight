@@ -1024,3 +1024,8 @@ room-group-sensors = Sensors
 ## Direct manipulation (1.3)
 adjust-brightness = Brightness
 adjust-position = Position
+
+## Cameras (1.3)
+camera-loading = Loading the picture …
+camera-unavailable = No picture from this camera.
+camera-refresh-hint = A new picture every 10 seconds while this panel is open.

@@ -34,7 +34,7 @@ pub mod scene_chrome;
 pub mod search;
 pub mod showcase;
 
-pub use devices::{DeviceKind, DeviceRegistry, PanelCtx};
+pub use devices::{CameraInfo, DeviceKind, DeviceRegistry, PanelCtx};
 pub use fluent_bundle::FluentArgs;
 pub use gesture::{Gesture, GestureRecognizer, PointerButton, PointerEvent, SwipeDir};
 pub use hud::{DebugHud, banner_text, connection_banner};

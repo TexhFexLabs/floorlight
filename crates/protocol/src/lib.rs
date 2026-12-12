@@ -12,10 +12,10 @@ pub use entity::{
 };
 pub use msg::{
     Alert, AlertRule, AlertSeverity, AlertThresholds, BackupEntry, BackupKind, BundleDiff,
-    ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, DecodeError, DeviceId,
-    DeviceInfo, EntityInfo, HaLoginState, HubSettings, ListSource, MAX_UPLOAD_BYTES, Notice,
-    OptimisticPatch, PROTOCOL_VERSION, PairRequest, PairResponse, Role, SaveOutcome, Secret,
-    SeriesHistory, ServerMsg, SunState, TtsVoice, artwork_key, decode, encode,
+    CAMERA_MAX_PX, ClientMsg, Command, CommandId, CommandOutcome, ConnectionState, DecodeError,
+    DeviceId, DeviceInfo, EntityInfo, HaLoginState, HubSettings, ListSource, MAX_UPLOAD_BYTES,
+    Notice, OptimisticPatch, PROTOCOL_VERSION, PairRequest, PairResponse, Role, SaveOutcome,
+    Secret, SeriesHistory, ServerMsg, SunState, TtsVoice, artwork_key, decode, encode,
 };
 pub use profile::{
     DeviceActionKind, DeviceDoKind, DeviceKey, DeviceKind, FieldKey, Profile, ProfileEntry,

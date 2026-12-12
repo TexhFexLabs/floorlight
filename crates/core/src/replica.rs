@@ -150,6 +150,7 @@ impl Replica {
             | ServerMsg::CredentialsResult { .. }
             | ServerMsg::Heartbeat
             | ServerMsg::Artwork { .. }
+            | ServerMsg::CameraSnapshot { .. }
             | ServerMsg::Refused { .. }
             | ServerMsg::ThemeImported { .. }
             | ServerMsg::Bundle { .. }

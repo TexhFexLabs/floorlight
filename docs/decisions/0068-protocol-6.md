@@ -19,8 +19,23 @@ clients included, which have no file system.
   (RON text) carries the new house data, room and direct commands are ordinary
   `Command::CallService` with an optimistic patch, people, energy, appliances and the vacuum
   are read from the entity states the replica already has.
-- The new messages are specified in the addenda below as they land (camera snapshots,
-  assets).
+- The new messages are specified below.
+
+### Camera snapshots
+- [C] `ClientMsg::GetCameraSnapshot { entity }` → `ServerMsg::CameraSnapshot { entity,
+  size, rgb, taken_ms }`. Any role may ask (it shows state, like `GetArtwork`).
+- [C] The core host fetches `/api/camera_proxy/<entity>` from the HA origin with the
+  bearer token (never a URL from the entity's attributes, never a redirect), decodes PNG or
+  JPEG (≤ 8 MiB, ≤ 4096² like artwork), fits it into **1024 px** on the longest side
+  without upscaling and sends **RGB8** (a 16:9 picture is about 1.7 MiB; RGBA would add a
+  quarter for an alpha channel cameras do not have). `taken_ms` is the host's Unix time.
+- [C] Only `camera.*` entities the core knows are fetched; anything else is answered
+  empty at once. One fetch per camera serves every session that asks within 10 s, at most
+  two fetches run at once, an LRU keeps 8 pictures, a failure is remembered for 10 s.
+- [C] The client asks when a camera panel opens and every 10 s while it stays open; no
+  request and no wake-up otherwise (idle = 0 frames). No live stream.
+- [C] `--demo` and the web demo answer with a synthetic picture
+  (`floorlight_sources::demo::camera_picture`).
 
 ## Rationale
 - One bump for the package; appending keeps the version mismatch decodable.

@@ -476,7 +476,20 @@ pub enum ServerMsg {
     TestAnnounceResult {
         error: Option<Box<str>>,
     },
+    /// The answer to [`ClientMsg::GetCameraSnapshot`] (protocol 6, ADR 0068): the camera's
+    /// current picture fetched on the core host (`/api/camera_proxy`), fitted into
+    /// [`CAMERA_MAX_PX`], RGB8 row by row. Empty `rgb` and size `(0, 0)`: not available.
+    /// `taken_ms` is the core host's Unix time of the fetch.
+    CameraSnapshot {
+        entity: EntityRef,
+        size: (u16, u16),
+        rgb: Vec<u8>,
+        taken_ms: u64,
+    },
 }
+
+/// A camera snapshot's longest side, pixels (protocol 6).
+pub const CAMERA_MAX_PX: u16 = 1024;
 
 /// The domains a quick access chip may show (ADR 0047): toggles, runs and modes.
 pub const QUICK_DOMAINS: [&str; 9] = [
@@ -724,6 +737,11 @@ pub enum ClientMsg {
     },
     /// Any role: a test announcement on this device's speaker.
     TestAnnounce,
+    /// A camera's current picture (protocol 6, ADR 0068), answered with
+    /// [`ServerMsg::CameraSnapshot`]. Only `camera.*` entities; any role (it shows state).
+    GetCameraSnapshot {
+        entity: EntityRef,
+    },
 }
 
 /// One series of the 24 h history (P4.4.2): 1-minute buckets as `[min, avg, max]`, oldest
@@ -1099,6 +1117,23 @@ mod tests {
 
     /// ADR 0068: protocol 6 only appends. The 1.2 variants keep their postcard index (the
     /// first byte), so `Hello` and every older message decode as before.
+    #[test]
+    fn camera_snapshot_messages_roundtrip() {
+        let e = EntityRef::new(crate::SourceId(0), "camera.door");
+        let m = ServerMsg::CameraSnapshot {
+            entity: e.clone(),
+            size: (2, 1),
+            rgb: vec![9; 6],
+            taken_ms: 1_800_000_000_000,
+        };
+        assert_eq!(decode::<ServerMsg>(&encode(&m)).unwrap(), m);
+        let c = ClientMsg::GetCameraSnapshot { entity: e };
+        assert_eq!(decode::<ClientMsg>(&encode(&c)).unwrap(), c);
+        // appended after the 1.2 messages
+        assert_eq!(encode(&m)[0], 41);
+        assert_eq!(encode(&c)[0], 32);
+    }
+
     #[test]
     fn protocol_6_keeps_the_1_2_variant_indices() {
         assert_eq!(encode(&ServerMsg::Heartbeat)[0], 14);

@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   device gets at most 5 calls per second and the final value on release. A tap still
   toggles, a hold without a drag still opens the detail panel, and a drag that starts
   before the hold still turns the view.
+- Cameras: a new object kind bound to a `camera.*` entity shows its field of view on the
+  floor (tinted while an optional motion sensor reports motion); a tap opens its panel with
+  a snapshot the hub fetches through Home Assistant (clients never see the token), refreshed
+  every 10 seconds while the panel is open. No live stream.
 
 ### Changed
 

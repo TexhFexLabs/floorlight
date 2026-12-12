@@ -523,6 +523,7 @@ fn run_panel(clicks: &[&str]) -> (Vec<String>, Vec<Command>) {
                     artwork: None,
                     replica: Some(&replica),
                     object_remote: None,
+                    camera: None,
                 }),
                 &Default::default(),
                 &i18n,

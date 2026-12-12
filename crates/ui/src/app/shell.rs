@@ -124,6 +124,12 @@ pub struct UiState {
     pub panel: Option<crate::DetailPanel>,
     /// The open room sheet (1.3 room control); the detail panel wins when both are set.
     pub room: Option<crate::features::room_view::RoomSheet>,
+    /// Camera snapshots and when to ask for the next one (1.3).
+    pub cameras: crate::features::camera::CameraFeed,
+    /// The camera whose panel is open now (1.3).
+    pub open_camera: Option<floorlight_protocol::EntityRef>,
+    /// The 1.3 dynamic scene layer: camera fields of view, people, badges.
+    pub layer: crate::features::layer::FeatureLayer,
     /// The floating info card at the top right of the 3D stage (P8.4.4).
     pub info_card: Option<crate::info_card::InfoTarget>,
     /// Where the info card was drawn last frame.
@@ -299,6 +305,9 @@ impl UiState {
             theme_popover_rects: Vec::new(),
             panel: None,
             room: None,
+            cameras: Default::default(),
+            open_camera: None,
+            layer: Default::default(),
             info_card: None,
             info_card_rect: None,
             panel_rect: None,
@@ -1541,6 +1550,11 @@ impl Shell {
         for (key, size, rgba) in self.state.take_artwork() {
             self.artwork.insert(&self.egui_ctx, key, size, &rgba);
         }
+        for (entity, size, rgb, taken) in self.state.take_camera() {
+            self.ui
+                .cameras
+                .insert(&self.egui_ctx, entity, size, &rgb, taken);
+        }
         if !self.state.controls_enabled() {
             // unanswered requests are asked for again after the reconnect
             self.artwork.forget_requests();
@@ -1589,6 +1603,7 @@ impl Shell {
                 tracing::warn!(error = %e, "artwork request could not be queued");
             }
         }
+        self.ask_camera(now_ms);
         self.state
             .panel_shown(self.ui.panel.as_ref().map(|p| &p.object));
         if let Some(target) = self.ui.palette_pick.take() {
@@ -2314,6 +2329,8 @@ impl Shell {
         self.state.bind_overlays(&self.overlays);
         self.presence = crate::presence::Presence::from_house(shown);
         self.state.bind_presence(&self.presence);
+        self.ui.layer = crate::features::layer::FeatureLayer::from_house(shown);
+        self.state.bind_feature_layer(&self.ui.layer.entities());
     }
 
     /// Whether a sensor object's value kind changed (its first state arrived, or HA
@@ -3707,7 +3724,24 @@ impl Shell {
         if self.state.adjust_poll(&self.client, now_ms) {
             self.request_redraw();
         }
+        // the open camera panel's next snapshot (1.3)
+        self.ask_camera(now_ms);
         self.flush(host);
+    }
+
+    /// Asks the core host for the open camera panel's snapshot when one is due (at once
+    /// when it opens, then every 10 s; 1.3).
+    fn ask_camera(&mut self, now_ms: u64) {
+        let open = self
+            .ui
+            .open_camera
+            .clone()
+            .filter(|_| self.state.controls_enabled());
+        if let Some(entity) = self.ui.cameras.schedule.watch(open.as_ref(), now_ms)
+            && let Err(e) = self.client.send(ClientMsg::GetCameraSnapshot { entity })
+        {
+            tracing::warn!(error = %e, "camera request could not be queued");
+        }
     }
 
     /// When the host must call [`Shell::timer`] next (ms since start); `None`: only on
@@ -3724,6 +3758,7 @@ impl Shell {
             self.spin_wake_at,
             self.showcase_wake_at,
             self.state.next_wake_ms(),
+            self.ui.cameras.schedule.next_due_ms(),
             self.idle
                 .as_ref()
                 .and_then(crate::kiosk::IdleMachine::next_deadline_ms),
@@ -4241,6 +4276,19 @@ fn build_ui(
 
         // overlays stay behind the docked detail panel or sheet (last frame's rect)
         let overlay_clip = overlay_clip(root.ctx().content_rect(), ui.panel_rect);
+        // the 1.3 feature layer (fields of view) under presence and the overlays
+        if presence.is_some() {
+            let vp = root.ctx().content_rect().size();
+            let view_proj = app.camera.view_proj(Vec2::new(vp.x, vp.y));
+            ui.layer.draw(
+                root.ctx(),
+                &app.replica,
+                view_proj,
+                &|f| app.floor_lift(f),
+                &tk,
+                overlay_clip,
+            );
+        }
         // presence under the overlays (P7.3.1, P7.3.2)
         if let Some(p) = presence.as_deref_mut() {
             let vp = root.ctx().content_rect().size();
@@ -4707,6 +4755,7 @@ fn build_ui(
         // a station has no single entity: its own panel (P4.3.1)
         ui.panel_rect = None;
         ui.panel_next_rect = None;
+        ui.open_camera = None;
         if ui.page == Page::Scene3d {
             let station = ui.panel.as_ref().and_then(|p| {
                 house.floors.iter().enumerate().find_map(|(fi, f)| {
@@ -4765,12 +4814,27 @@ fn build_ui(
                         id,
                         state,
                         kind,
-                        artwork: (kind.id() == "media")
-                            .then(|| artwork.lookup(&app.replica, id))
-                            .flatten(),
+                        artwork: match kind.id() {
+                            "media" => artwork.lookup(&app.replica, id),
+                            "camera" => ui.cameras.picture(id).map(|p| p.0),
+                            _ => None,
+                        },
                         replica: Some(&app.replica),
                         object_remote: remote.as_ref(),
+                        camera: (kind.id() == "camera").then(|| {
+                            let pic = ui.cameras.picture(id);
+                            crate::devices::CameraInfo {
+                                size: pic.map_or(egui::vec2(16.0, 9.0), |p| p.1),
+                                taken_unix_ms: pic.map_or(0, |p| p.2),
+                                unavailable: ui.cameras.unavailable(id),
+                                now_unix_ms: unix_ms,
+                            }
+                        }),
                     });
+                ui.open_camera = target
+                    .as_ref()
+                    .filter(|t| t.kind.id() == "camera")
+                    .map(|t| t.id.clone());
                 panel.missing = target
                     .is_none()
                     .then(|| {

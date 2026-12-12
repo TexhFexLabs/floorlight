@@ -1024,3 +1024,8 @@ room-group-sensors = Sensoren
 ## Direkte Bedienung (1.3)
 adjust-brightness = Helligkeit
 adjust-position = Position
+
+## Kameras (1.3)
+camera-loading = Bild wird geladen …
+camera-unavailable = Kein Bild von dieser Kamera.
+camera-refresh-hint = Alle 10 Sekunden ein neues Bild, solange dieses Fenster offen ist.
