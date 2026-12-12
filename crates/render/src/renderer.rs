@@ -1720,7 +1720,9 @@ impl Renderer {
             std::mem::offset_of!(ColorsUniform, heat_slots) as u64,
             bytemuck::bytes_of(&heat_slots),
         );
-        let edges = edge_instances(geo);
+        let mut edges = edge_instances(geo);
+        // lamp symbols, lamp outlines and object footprints (ADR 0064)
+        edges.extend_from_slice(&objects.edges);
         self.edges = (!edges.is_empty()).then(|| {
             (
                 TrackedBuffer::with_data(

@@ -394,8 +394,21 @@ mod tests {
             assert!(p.iter().all(|p| p.space == PartSpace::Unit), "{kind:?}");
             assert!(p.iter().all(inside_unit_box), "{kind:?}");
         }
+        // ADR 0064: a ceiling lamp wears the dome: a canopy disc over a lit diffuser
         let ceiling = parts(ObjectKind::Lamp(LampKind::Ceiling));
+        let dome = crate::presets::preset("ceiling_dome").unwrap();
+        assert_eq!(ceiling.len(), dome.parts.len());
         assert_eq!(ceiling[0].shape, Shape::Cylinder);
+        assert_eq!(ceiling[0].role, PartRole::Body, "the canopy");
+        assert_eq!(ceiling[1].shape, Shape::Cylinder, "the drum diffuser");
+        assert_eq!(
+            ceiling
+                .iter()
+                .filter(|p| p.role == PartRole::Emitter)
+                .count(),
+            1,
+            "one light"
+        );
         // P8.10.4: a pendant wears its catalogue look by default
         let pendant = parts(ObjectKind::Lamp(LampKind::Pendant));
         let look = crate::presets::preset("pendant").unwrap();

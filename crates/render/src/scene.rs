@@ -171,6 +171,9 @@ pub struct SceneObjects {
     pub lamps: Vec<crate::lamps::LampSource>,
     /// Every `PartRole::Moving` part (blind slabs, fan blades; P7.1.1, P7.1.2).
     pub movers: Vec<SceneMover>,
+    /// Lamp plan symbols, drop lines, cords, lamp outlines and object footprints
+    /// ([`crate::symbols`], ADR 0064), drawn with the house's edges.
+    pub edges: Vec<EdgeInstance>,
 }
 
 /// A part that its device moves. The instance model is `pre * motion * local`, where
@@ -255,6 +258,13 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
             parts.clear();
             object_parts(o, &mut parts);
             let model = object_model(o.pos, o.yaw, o.size, f.elevation);
+            // a spot never shrinks below its minimum screen size (ADR 0064)
+            let min_size =
+                if o.kind == floorlight_house::ObjectKind::Lamp(floorlight_house::LampKind::Spot) {
+                    min_size_flag(o.size.0.max(o.size.1) / 2.0)
+                } else {
+                    0
+                };
             if parts.iter().any(|p| p.space == PartSpace::Unit) {
                 picks.push((o.id.clone(), model));
                 pick_floors.push(fi);
@@ -275,7 +285,7 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
                     model: m.to_cols_array_2d(),
                     color: palette.block,
                     emissive: palette.emissive_off,
-                    slot: [floor_slot, 0, room, 0],
+                    slot: [floor_slot, 0, room, min_size],
                 };
                 if p.space == PartSpace::Floor {
                     picks.push((o.id.clone(), m));
@@ -321,8 +331,22 @@ pub fn object_instances(house: &floorlight_house::House, palette: &Palette) -> S
     let mut lamps = Vec::new();
     crate::lamps::lamp_sources(house, &out, &mut lamps);
     out.lamps = lamps;
+    crate::symbols::object_edges(house, |fi| layout.floor_slot(fi), &mut out.edges);
     out
 }
+
+/// `BlockInstance::slot[3]` of a part that keeps a minimum screen size (ADR 0064): bit 0
+/// set, the object's half width in millimetres above it. The block shader widens such a
+/// part about its own axis until the object is [`SPOT_MIN_CSS_PX`] across.
+pub fn min_size_flag(half_width_m: f32) -> u32 {
+    let mm = (half_width_m.max(0.0) * 1000.0)
+        .round()
+        .min((u32::MAX >> 1) as f32) as u32;
+    1 | (mm << 1)
+}
+
+/// A spot is drawn at least this many CSS pixels across (ADR 0064).
+pub const SPOT_MIN_CSS_PX: f32 = 10.0;
 
 /// The draw order of the part shapes: the cube and the cylinder always (the leaves are
 /// cubes), then each kit shape in the order of its first use.
@@ -769,6 +793,33 @@ mod tests {
         assert!(!outdoor.is_empty());
         assert!(outdoor.iter().all(|v| v.slot == floor_slot));
         assert!(mesh.vertices.iter().all(|v| v.material != MATERIAL_FLOOR));
+    }
+
+    /// ADR 0064: a spot's parts keep a minimum screen size (slot[3] bit 0 and its half
+    /// width in mm); nothing else does.
+    #[test]
+    fn spot_parts_are_flagged_min_size() {
+        let house = from_ron_str(include_str!("../../../examples/houses/devices.ron")).unwrap();
+        let scene = object_instances(&house, &Palette::blueprint_dark_placeholder());
+        let spot = scene.slots_of(&ObjectId::from("lamp_spot")).unwrap();
+        assert!(!spot.is_empty());
+        for (slot, _) in spot {
+            assert_eq!(scene.instances[*slot as usize].slot[3], min_size_flag(0.07));
+        }
+        assert_eq!(min_size_flag(0.07), 1 | (70 << 1));
+        let pendant = scene.slots_of(&ObjectId::from("lamp_pendant")).unwrap();
+        assert!(
+            pendant
+                .iter()
+                .all(|(s, _)| scene.instances[*s as usize].slot[3] == 0)
+        );
+        // the symbols come with the scene
+        assert!(
+            scene
+                .edges
+                .iter()
+                .any(|e| e.kind == u32::from(floorlight_house::outline::kind::LAMP_SYMBOL))
+        );
     }
 
     #[test]

@@ -22,6 +22,7 @@ pub mod scene;
 pub mod shadow;
 pub mod slots;
 pub mod ssao;
+pub mod symbols;
 pub mod views;
 
 pub use anim::{Tween, ease_out_cubic};
