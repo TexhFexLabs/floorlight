@@ -1047,3 +1047,16 @@ energy-self-supply = { $pct } % from solar and battery
 ## Appliances (1.3)
 appliance-running = Running
 appliance-idle = Not running
+
+## Vacuum (1.3)
+vacuum-cleaning = Cleaning
+vacuum-returning = Returning
+vacuum-docked = Docked
+vacuum-paused = Paused
+vacuum-idle = Idle
+vacuum-error = Error
+vacuum-unknown = Unknown
+vacuum-start = Start
+vacuum-pause = Pause
+vacuum-dock = Back to dock
+vacuum-clean-room = Clean this room

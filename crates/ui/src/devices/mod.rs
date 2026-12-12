@@ -21,6 +21,7 @@ pub mod media;
 pub mod sound;
 mod switch;
 mod trigger;
+pub mod vacuum;
 pub(crate) mod widgets;
 
 pub use camera::Camera;
@@ -129,6 +130,7 @@ impl DeviceRegistry {
         reg.register(Box::new(Fan));
         reg.register(Box::new(Lock));
         reg.register(Box::new(camera::Camera));
+        reg.register(Box::new(vacuum::Vacuum));
         reg.register(Box::new(Trigger));
         reg.register(Box::new(OnOff));
         reg

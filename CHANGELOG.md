@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sensor above a threshold, or the status words appliances report) and show the remaining
   time when a sensor provides it (minutes, a duration or an end time). A tap opens the
   panel and never switches a plug off mid-cycle.
+- Robot vacuum: a vacuum object at the dock shows the robot's state as a badge; a tap
+  starts or pauses it, the panel sends it back to the dock, and a room with a
+  `vacuum_segment` gets "Clean this room" in its sheet (`vacuum.send_command` with
+  `app_segment_clean`, the Roborock/Xiaomi way; rooms without a segment offer nothing).
 
 ### Changed
 

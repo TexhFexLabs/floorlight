@@ -93,6 +93,8 @@ pub struct RoomVm {
     pub brightness_pct: Option<f32>,
     /// The room's power now, watts (its meter or the sum of its objects; 1.3 energy).
     pub power_w: Option<f32>,
+    /// "Clean this room": the house's vacuum and the room's segment id (1.3).
+    pub vacuum: Option<(EntityRef, Box<str>)>,
 }
 
 fn name_of(replica: &Replica, id: &EntityRef) -> String {
@@ -222,6 +224,10 @@ impl RoomVm {
             any_on,
             brightness_pct,
             power_w: super::energy::room_power(house, floor, ri, replica),
+            vacuum: r
+                .vacuum_segment
+                .clone()
+                .and_then(|seg| Some((super::vacuum::house_vacuum(house)?, seg))),
         })
     }
 
@@ -246,6 +252,12 @@ impl RoomVm {
     /// Every cover open or closed.
     pub fn covers(&self, replica: &Replica, open: bool) -> Vec<Command> {
         batch_commands(replica, &self.covers, BatchAction::Covers(open))
+    }
+
+    /// "Clean this room", when the house has a vacuum and the room a segment id.
+    pub fn clean(&self) -> Option<Command> {
+        let (v, seg) = self.vacuum.as_ref()?;
+        Some(super::vacuum::clean_room_command(v, seg))
     }
 }
 
@@ -375,6 +387,21 @@ mod tests {
         assert_eq!(sensors.entries[0].entity, r("sensor.room_power"));
         assert!(!vm.any_on);
         assert_eq!(vm.brightness_pct, None);
+    }
+
+    #[test]
+    fn a_room_with_a_segment_offers_cleaning_when_the_house_has_a_vacuum() {
+        let mut h = house(&["vacuum.robo"], "");
+        h.floors[0].objects[0].kind = ObjectKind::Vacuum;
+        let rep = replica(vec![("vacuum.robo", st("docked", vec![]))]);
+        let vm = RoomVm::build(&h, 0, &RoomId::from("r1"), &rep).unwrap();
+        assert!(vm.clean().is_none(), "no segment id");
+        h.floors[0].rooms[0].vacuum_segment = Some("16".into());
+        let vm = RoomVm::build(&h, 0, &RoomId::from("r1"), &rep).unwrap();
+        let Some(Command::CallService { service, .. }) = vm.clean() else {
+            panic!("a clean command")
+        };
+        assert_eq!(&*service, "send_command");
     }
 
     #[test]

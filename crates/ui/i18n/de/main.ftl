@@ -1047,3 +1047,16 @@ energy-self-supply = { $pct } % aus Solar und Akku
 ## Haushaltsgeräte (1.3)
 appliance-running = Läuft
 appliance-idle = Läuft nicht
+
+## Saugroboter (1.3)
+vacuum-cleaning = Saugt
+vacuum-returning = Fährt zurück
+vacuum-docked = In der Station
+vacuum-paused = Pausiert
+vacuum-idle = Bereit
+vacuum-error = Fehler
+vacuum-unknown = Unbekannt
+vacuum-start = Starten
+vacuum-pause = Pause
+vacuum-dock = Zur Station
+vacuum-clean-room = Diesen Raum saugen

@@ -129,6 +129,16 @@ pub fn room_controls(
             });
             ui.add_space(t.space[2]);
         }
+        if vm.vacuum.is_some()
+            && Button::new(&i18n.t("vacuum-clean-room"))
+                .size(ButtonSize::M)
+                .show(ui)
+                .clicked()
+            && let Some(c) = vm.clean()
+        {
+            out.push(c);
+            ui.add_space(t.space[2]);
+        }
         if !vm.scenes.is_empty() {
             ui.label(text::small(i18n.t("room-scenes"), &t).color(t.dim));
             ui.horizontal_wrapped(|ui| {

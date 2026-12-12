@@ -39,6 +39,8 @@ pub struct FeatureLayer {
     pub people: Vec<(EntityRef, Option<EntityRef>)>,
     /// Objects with a power sensor: floor, world point above the object, the sensor.
     pub power: Vec<(usize, Vec3, EntityRef)>,
+    /// Vacuums: floor, world point above the dock object, the robot.
+    pub vacuums: Vec<(usize, Vec3, EntityRef)>,
     /// Appliances: floor, world point above the object, its entity and binding.
     pub appliances: Vec<(
         usize,
@@ -57,6 +59,13 @@ impl FeatureLayer {
                     let top = f.elevation + o.pos.2 + o.size.2 + BADGE_LIFT_M;
                     out.power
                         .push((fi, Vec3::new(o.pos.0, o.pos.1, top), p.to_ref()));
+                }
+                if o.kind == ObjectKind::Vacuum
+                    && let Some(e) = &o.entity
+                {
+                    let top = f.elevation + o.pos.2 + o.size.2 + BADGE_LIFT_M;
+                    out.vacuums
+                        .push((fi, Vec3::new(o.pos.0, o.pos.1, top), e.to_ref()));
                 }
                 if matches!(o.kind, ObjectKind::Appliance(_)) {
                     let top = f.elevation + o.pos.2 + o.size.2 + BADGE_LIFT_M;
@@ -92,6 +101,7 @@ impl FeatureLayer {
             && self.people.is_empty()
             && self.power.is_empty()
             && self.appliances.is_empty()
+            && self.vacuums.is_empty()
     }
 
     /// Every entity the layer shows, with its floor and how it refreshes.
@@ -121,6 +131,11 @@ impl FeatureLayer {
             .chain(people)
             .chain(power)
             .chain(appliances)
+            .chain(
+                self.vacuums
+                    .iter()
+                    .map(|(f, _, e)| (e.clone(), *f, Class::Discrete)),
+            )
             .collect()
     }
 
@@ -191,6 +206,17 @@ impl FeatureLayer {
                 continue;
             };
             badge(&painter, s, &super::energy::power_text(w, lang), tokens);
+        }
+        for (floor, at, e) in &self.vacuums {
+            let Some(dz) = lift(*floor) else { continue };
+            let Some(state) = replica.view(e) else {
+                continue;
+            };
+            let Some(s) = to_screen(*at + Vec3::Z * dz) else {
+                continue;
+            };
+            let v = super::vacuum::VacuumState::of(&state.state);
+            badge(&painter, s, &i18n.t(v.key()), tokens);
         }
         for (floor, at, e, b) in &self.appliances {
             let Some(dz) = lift(*floor) else { continue };

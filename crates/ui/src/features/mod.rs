@@ -12,3 +12,4 @@ pub mod layer;
 pub mod people;
 pub mod room;
 pub mod room_view;
+pub mod vacuum;
