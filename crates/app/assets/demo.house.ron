@@ -160,10 +160,10 @@ House(
                        entity: Some(Entity("sensor.geschirrspueler_leistung")),
                        appliance: Some(ApplianceBinding(power: Some(Entity("sensor.geschirrspueler_leistung"))))),
                 // the front door camera and the robot vacuum's dock (1.3)
-                Object(id: "kamera_haustuer", kind: Camera, pos: (11.8, 4.2, 2.3), yaw: 135.0, size: (0.12, 0.12, 0.1),
+                Object(id: "kamera_haustuer", kind: Camera, pos: (11.8, 4.2, 2.3), yaw: 45.0, size: (0.12, 0.12, 0.1),
                        entity: Some(Entity("camera.haustuer")), fov: Some(Fov(h_deg: 90.0, range_m: 4.0)),
                        motion: Some(Entity("binary_sensor.haustuer_bewegung"))),
-                Object(id: "saugroboter", kind: Vacuum, pos: (7.6, 4.35, 0.0), yaw: 0.0, size: (0.35, 0.35, 0.1),
+                Object(id: "saugroboter", kind: Vacuum, pos: (7.35, 7.2, 0.0), yaw: 0.0, size: (0.35, 0.35, 0.1),
                        entity: Some(Entity("vacuum.saugroboter"))),
                 // bedroom
                 Object(id: "bett", kind: Preset("bed_double"), pos: (1.6, 1.7, 0.0), yaw: 90.0, size: (2.4, 2.0, 1.0)),
