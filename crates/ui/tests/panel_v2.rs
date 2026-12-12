@@ -206,7 +206,7 @@ fn overlays_are_clipped_off_the_docked_panel() {
     let labels: Vec<_> = out
         .shapes
         .iter()
-        .filter(|c| has_text(&c.shape, "LIVING"))
+        .filter(|c| has_text(&c.shape, "Living"))
         .collect();
     assert!(!labels.is_empty(), "the room label is drawn");
     for c in labels {

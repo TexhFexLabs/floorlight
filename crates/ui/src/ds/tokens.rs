@@ -1,5 +1,6 @@
-//! Design tokens v2 (P8.1.2, design spec §4.1): colours from the theme palette, the type
-//! scale, radii and spacing of the mockups, the density and the motion mode.
+//! Design tokens v3 (design system v2, ADR 0060, docs/design/v2 §3): colours from the
+//! theme palette, the type scale, radii, spacing, control heights, content widths and
+//! breakpoints of the clean web-app style, the density and the motion mode.
 
 use egui::Color32;
 use floorlight_protocol::theme::ThemePalette;
@@ -24,18 +25,67 @@ pub enum MotionMode {
     Reduced,
 }
 
-/// Font sizes in logical px.
+/// Font sizes in logical px (design system v2 §3.2).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TypeScale {
-    /// Uppercase labels with wide tracking.
+    /// Captions: badges, table headers, labels above values (12).
     pub eyebrow: f32,
+    /// Secondary text, sub lines (13).
     pub small: f32,
+    /// Default text, inputs, buttons (14).
     pub body: f32,
+    /// Card and panel titles (16).
     pub title: f32,
+    /// Modal titles and section headings (20).
     pub section: f32,
-    /// Big light numbers and names.
+    /// Page titles (24).
     pub display_s: f32,
+    /// Big values and the 3D title on desktop (32).
     pub display_l: f32,
+}
+
+/// Control heights in logical px (design system v2 §3.3); Touch density raises them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ControlHeights {
+    pub s: f32,
+    pub m: f32,
+    pub l: f32,
+}
+
+/// Maximum content widths in logical px (design system v2 §3.3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContentWidths {
+    /// A full page's content column.
+    pub page: f32,
+    /// The settings content column beside the side navigation.
+    pub settings: f32,
+    /// A single form column.
+    pub form: f32,
+}
+
+/// The layout class of a width (design system v2 §3.3): breakpoints by width only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Breakpoint {
+    Phone,
+    Compact,
+    Desktop,
+}
+
+impl Breakpoint {
+    /// Below this width a layout is Phone.
+    pub const PHONE_MAX: f32 = 640.0;
+    /// Below this width (and at or above [`Self::PHONE_MAX`]) a layout is Compact.
+    pub const COMPACT_MAX: f32 = 1024.0;
+
+    pub fn of_width(w: f32) -> Self {
+        if w < Self::PHONE_MAX {
+            Self::Phone
+        } else if w < Self::COMPACT_MAX {
+            Self::Compact
+        } else {
+            Self::Desktop
+        }
+    }
 }
 
 /// Corner radii in logical px.
@@ -95,10 +145,14 @@ pub struct Tokens {
     /// Shadow colour: black at 55 % / 12 %.
     pub shade: Color32,
     pub glow: Color32,
-    /// 4, 8, 12, 16, 20, 24, 28.
+    /// Keyboard focus rings, links and selections (the theme's `info`).
+    pub focus: Color32,
+    /// 4, 8, 12, 16, 24, 32, 48.
     pub space: [f32; 7],
     pub size: TypeScale,
     pub radius: Radii,
+    pub control: ControlHeights,
+    pub width: ContentWidths,
 }
 
 /// The smallest touch target (logical px).
@@ -128,34 +182,45 @@ impl Tokens {
             warn: c(p.warn),
             alert: c(p.alert),
             info: c(p.info),
-            line: alpha(text, if d { 0.07 } else { 0.08 }),
-            line2: alpha(text, if d { 0.13 } else { 0.15 }),
-            glass: alpha(panel, if d { 0.88 } else { 0.90 }),
+            line: alpha(text, if d { 0.10 } else { 0.08 }),
+            line2: alpha(text, if d { 0.16 } else { 0.14 }),
+            // design system v2: floating surfaces are solid (ADR 0060)
+            glass: panel,
             // light themes tint more: dark shapes behind light glass read as smears (preview 5)
             // a theme may set its own (Sand, ADR 0056)
             glass_blur: p
                 .extra_colour("glass")
                 .map_or_else(|| alpha(panel, if d { 0.55 } else { 0.72 }), c),
-            shade: alpha(Color32::BLACK, if d { 0.55 } else { 0.12 }),
+            shade: alpha(Color32::BLACK, if d { 0.50 } else { 0.08 }),
             glow: c(p.glow),
-            space: [4.0, 8.0, 12.0, 16.0, 20.0, 24.0, 28.0],
+            focus: c(p.info),
+            space: [4.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0],
             size: TypeScale {
-                // owner, preview 1: about 7 % under the mockup's CSS sizes
-                eyebrow: 10.5,
-                small: 11.5,
-                body: 12.5,
-                title: 14.0,
+                eyebrow: 12.0,
+                small: 13.0,
+                body: 14.0,
+                title: 16.0,
                 section: 20.0,
-                display_s: 26.0,
-                display_l: 33.0,
+                display_s: 24.0,
+                display_l: 32.0,
             },
             radius: Radii {
                 chip: 6.0,
-                button: 8.0,
-                input: 10.0,
-                section: 14.0,
-                panel: 16.0,
-                large: 18.0,
+                button: 6.0,
+                input: 6.0,
+                section: 12.0,
+                panel: 12.0,
+                large: 16.0,
+            },
+            control: ControlHeights {
+                s: 28.0,
+                m: 32.0,
+                l: 40.0,
+            },
+            width: ContentWidths {
+                page: 1200.0,
+                settings: 720.0,
+                form: 560.0,
             },
         }
     }
@@ -200,6 +265,15 @@ impl Tokens {
         }
     }
 
+    /// The page margin for a content width (design system v2 §3.3): 32 / 24 / 16.
+    pub fn page_margin(&self, width: f32) -> f32 {
+        match Breakpoint::of_width(width) {
+            Breakpoint::Desktop => self.space[5],
+            Breakpoint::Compact => self.space[4],
+            Breakpoint::Phone => self.space[3],
+        }
+    }
+
     /// A control height at this density: at least [`TOUCH_MIN`] at Touch.
     pub fn touch(&self, h: f32) -> f32 {
         match self.density {
@@ -221,7 +295,7 @@ mod tests {
     #[test]
     fn all_builtin_themes_meet_contrast() {
         let all = builtin_palettes();
-        assert_eq!(all.len(), 9);
+        assert_eq!(all.len(), 11);
         for p in &all {
             let t = Tokens::from_palette(p, Density::Mouse, MotionMode::Subtle);
             let n = &p.name;

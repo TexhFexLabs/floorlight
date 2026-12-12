@@ -57,7 +57,7 @@ pub(crate) fn focus_ring(
         ui.painter().rect_stroke(
             rect.expand(2.0),
             radius + 2.0,
-            Stroke::new(2.0, super::color::alpha(t.accent, 0.7)),
+            Stroke::new(2.0, t.focus),
             egui::StrokeKind::Outside,
         );
     }

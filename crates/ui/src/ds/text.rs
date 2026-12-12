@@ -119,24 +119,26 @@ pub fn font(weight: Weight, size: f32) -> FontId {
     FontId::new(size, weight.family())
 }
 
-/// Uppercase label with wide tracking (+0.16 em), in `dim`.
+/// A caption label (design system v2 §3.2): 12 px medium in `dim`, sentence case, a
+/// hair of tracking. v1's uppercase eyebrows are gone.
 pub fn eyebrow(text: &str, t: &Tokens) -> LayoutJob {
     let size = t.size.eyebrow;
     let mut job = LayoutJob::default();
     job.append(
-        &text.to_uppercase(),
+        text,
         0.0,
         TextFormat {
             font_id: font(Weight::Medium, size),
             color: t.dim,
-            extra_letter_spacing: 0.16 * size,
+            extra_letter_spacing: 0.01 * size,
             ..TextFormat::default()
         },
     );
     job
 }
 
-/// Big light text (names, numbers): 36 px, or 28 px with `small`.
+/// Big semibold text with tight tracking (page titles, big values): 32 px, or 24 px with
+/// `small`.
 pub fn display(text: impl Into<String>, t: &Tokens, small: bool) -> RichText {
     let size = if small {
         t.size.display_s
@@ -144,13 +146,23 @@ pub fn display(text: impl Into<String>, t: &Tokens, small: bool) -> RichText {
         t.size.display_l
     };
     RichText::new(text)
-        .font(font(Weight::Light, size))
+        .font(font(Weight::SemiBold, size))
+        .extra_letter_spacing(-0.025 * size)
         .color(t.text)
 }
 
+/// Card and panel titles: 16 px semibold.
 pub fn title(text: impl Into<String>, t: &Tokens) -> RichText {
     RichText::new(text)
-        .font(font(Weight::Medium, t.size.title))
+        .font(font(Weight::SemiBold, t.size.title))
+        .color(t.text)
+}
+
+/// Section and modal headings: 20 px semibold, slightly tight.
+pub fn heading(text: impl Into<String>, t: &Tokens) -> RichText {
+    RichText::new(text)
+        .font(font(Weight::SemiBold, t.size.section))
+        .extra_letter_spacing(-0.015 * t.size.section)
         .color(t.text)
 }
 
@@ -212,10 +224,10 @@ mod tests {
     }
 
     #[test]
-    fn eyebrow_is_uppercase_with_tracking() {
+    fn eyebrow_is_a_sentence_case_caption() {
         let t = Tokens::fallback();
         let job = eyebrow("Erdgeschoss · 5 Räume", &t);
-        assert_eq!(job.text, "ERDGESCHOSS · 5 RÄUME");
-        assert!((job.sections[0].format.extra_letter_spacing - 0.16 * t.size.eyebrow).abs() < 1e-4);
+        assert_eq!(job.text, "Erdgeschoss · 5 Räume");
+        assert_eq!(job.sections[0].format.font_id.size, t.size.eyebrow);
     }
 }

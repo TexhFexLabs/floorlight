@@ -154,7 +154,7 @@ fn room_badge_appears_from_a_sensor_object() {
     let out = shell.ui_pass_for_test(64, &mut host);
     // the room badge shows the room name with the value under it
     let t = texts(&out);
-    assert!(t.iter().any(|t| t == "LIVING"), "eyebrow caps: {t:?}");
+    assert!(t.iter().any(|t| t == "Living"), "eyebrow caps: {t:?}");
     assert!(
         t.iter().filter(|t| *t == "19.5 °C").count() >= 2,
         "badge + room badge: {t:?}"
@@ -187,12 +187,12 @@ fn room_tag_shows_name_and_values() {
     settle(&mut shell, &mut host);
     let out = shell.ui_pass_for_test(64, &mut host);
     let t = texts(&out);
-    // one tag for the room: every "LIVING" galley is the same tag (with its halo copies
+    // one tag for the room: every "Living" galley is the same tag (with its halo copies
     // 1.5 px around it), no separate name label elsewhere
     let mut at = Vec::new();
     for c in &out.shapes {
         if let egui::Shape::Text(s) = &c.shape
-            && s.galley.text() == "LIVING"
+            && s.galley.text() == "Living"
         {
             at.push(s.pos);
         }

@@ -116,7 +116,7 @@ fn layers_popover_has_markers_roof_exploded_views_quality() {
         "Roof",
         "Exploded",
         "Quality",
-        "VIEWS",
+        "Views",
         "Sofa corner",
     ] {
         assert!(

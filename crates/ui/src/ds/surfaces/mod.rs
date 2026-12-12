@@ -15,7 +15,8 @@ pub use card::{Card, KeyValueGrid, Section};
 pub use dialog::Dialog;
 pub use dirty::{DirtyAction, DirtyBar};
 pub use glass::{
-    BackdropTex, FloatingBar, GlassPanel, glass_rects, glass_shapes, paint_glass, set_backdrop,
+    BackdropTex, FloatingBar, GlassPanel, glass_rects, glass_shapes, paint_floating, paint_glass,
+    set_backdrop,
 };
 pub use misc::{Avatar, Chip, EmptyState, Pill, Skeleton, StatusDot};
 pub use popover::{Popover, PopoverPlace};

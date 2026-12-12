@@ -304,8 +304,8 @@ fn addon_ha_page_shows_the_supervisor_connection() {
     );
     // section titles are shown in capitals
     for gone in [
-        "SIGN IN TO HOME ASSISTANT",
-        "HOME ASSISTANT ACCESS",
+        "Sign in to Home Assistant",
+        "Home Assistant access",
         "Access token",
         "Home Assistant URL",
     ] {
@@ -319,7 +319,7 @@ fn addon_ha_page_shows_the_supervisor_connection() {
     pass(&mut shell, &mut host, 100);
     let all = texts(&pass(&mut shell, &mut host, 200));
     assert!(
-        all.iter().any(|t| t == "SIGN IN TO HOME ASSISTANT"),
+        all.iter().any(|t| t == "Sign in to Home Assistant"),
         "{all:?}"
     );
     assert!(all.iter().any(|t| t == "Access token"), "{all:?}");
@@ -552,8 +552,8 @@ fn voice_language_is_picked_by_name() {
     };
     // English and German lead in their usual country, Austria follows under all languages
     assert!(at("English (United States)") < at("German (Germany)"));
-    assert!(at("German (Germany)") < at("ALL LANGUAGES"));
-    assert!(at("ALL LANGUAGES") < at("German (Austria)"));
+    assert!(at("German (Germany)") < at("All languages"));
+    assert!(at("All languages") < at("German (Austria)"));
     assert!(has(&out, "de-AT"), "the code stands beside the name");
     click_label(&mut shell, &mut host, "German (Austria)", 400);
     drain(&s);

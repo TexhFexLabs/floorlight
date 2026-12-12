@@ -23,7 +23,9 @@ use super::{Density, MotionMode, Tokens};
 
 /// The built-in theme files (the core host's copies), parsed for the gallery and the
 /// contrast tests.
-const THEMES: [&str; 9] = [
+const THEMES: [&str; 11] = [
+    include_str!("../../../app/themes/mono-dark.toml"),
+    include_str!("../../../app/themes/mono-light.toml"),
     include_str!("../../../app/themes/obsidian.toml"),
     include_str!("../../../app/themes/papier.toml"),
     include_str!("../../../app/themes/graphit-lime.toml"),

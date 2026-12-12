@@ -49,7 +49,7 @@ fn ranks_prefix_first() {
     let found = EntityPicker::filter(&list, "light", &all);
     assert_eq!(ids(&list, &found), ["light.kitchen", "light.living"]);
     // case-insensitive, matches the domain too
-    let found = EntityPicker::filter(&list, "SWITCH", &all);
+    let found = EntityPicker::filter(&list, "Switch", &all);
     assert_eq!(ids(&list, &found), ["switch.kettle"]);
     // empty query lists everything accepted
     assert_eq!(EntityPicker::filter(&list, "", &all).len(), 5);
@@ -339,11 +339,11 @@ fn picker_renders_suggested_headers_and_fits_landscape() {
     assert!(rect.height() <= 390.0, "landscape with headers: {rect:?}");
     let texts = collect_texts(&out);
     assert!(
-        texts.iter().any(|t| t == "PASSEND"),
+        texts.iter().any(|t| t == "Passend"),
         "suggested header: {texts:?}"
     );
     assert!(
-        texts.iter().any(|t| t == "ALLE ANDEREN"),
+        texts.iter().any(|t| t == "Alle anderen"),
         "other header: {texts:?}"
     );
 }

@@ -530,8 +530,8 @@ fn station_form_binds_a_whole_station_in_one_click() {
     };
     frame(&mut e, vec![]);
     let out = frame(&mut e, vec![]);
-    let hydro = painted(&out, "HYDRONODE").expect("the HydroNode group");
-    let weather = painted(&out, "WEATHER STATIONS").expect("the weather group");
+    let hydro = painted(&out, "HydroNode").expect("the HydroNode group");
+    let weather = painted(&out, "Weather stations").expect("the weather group");
     assert!(hydro.y < weather.y, "HydroNode first");
     let at = painted(&out, "Balcony station").expect("the weather station");
     frame(&mut e, vec![egui::Event::PointerMoved(at), click(at, true)]);

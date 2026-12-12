@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- New look: design system v2, a clean monochrome web-app style. Two new default themes,
+  Mono Dark and Mono Light; solid panels instead of glass (no backdrop blur); a new type
+  scale with semibold headings; cards with header and footer; a blue keyboard focus ring
+  (ADR 0060).
+
 ## [1.2.3] – 2026-12-07
 
 ### Fixed

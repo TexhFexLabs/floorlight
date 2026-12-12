@@ -173,14 +173,11 @@ mod tests {
         v
     }
 
-    /// Preview 4: modal dialogs are an opaque panel card, floating ones glass.
+    /// Design system v2 (ADR 0060): modal and floating dialogs are both solid panels.
     #[test]
-    fn modal_dialogs_are_opaque_floating_ones_glass() {
+    fn dialogs_are_solid_panels() {
         let t = crate::ds::Tokens::fallback();
-        let modal = fills(true);
-        assert!(modal.contains(&t.panel), "{modal:?}");
-        assert!(!modal.contains(&t.glass), "{modal:?}");
-        let floating = fills(false);
-        assert!(floating.contains(&t.glass), "{floating:?}");
+        assert!(fills(true).contains(&t.panel), "modal");
+        assert!(fills(false).contains(&t.panel), "floating");
     }
 }
