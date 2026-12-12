@@ -109,14 +109,17 @@ pub fn page_of(p: floorlight_core::deeplink::DeepPage) -> Page {
 }
 
 /// `search` (`?demo&page=3d`) with its `page` parameter replaced by `page_query`
-/// (`page=dashboard`); every other parameter (`demo`, `gallery`, `stats`, …) stays.
+/// (`page=dashboard`). A deep link's `room`, `show` and `view` go (they ran once; a
+/// reload must not run them again); every other parameter (`demo`, `gallery`, `stats`,
+/// …) stays.
 pub fn with_page_param(search: &str, page_query: &str) -> String {
     let mut out = String::from("?");
-    for p in search
-        .trim_start_matches('?')
-        .split('&')
-        .filter(|p| !p.is_empty() && !p.starts_with("page="))
-    {
+    for p in search.trim_start_matches('?').split('&').filter(|p| {
+        !p.is_empty()
+            && !["page=", "room=", "show=", "view="]
+                .iter()
+                .any(|k| p.starts_with(k))
+    }) {
         out.push_str(p);
         out.push('&');
     }
@@ -183,6 +186,11 @@ mod tests {
         assert_eq!(
             with_page_param("?demo&page=list&stats", "page=dashboard"),
             "?demo&stats&page=dashboard"
+        );
+        assert_eq!(
+            with_page_param("?room=kueche&show=light.a&view=Home&stats", "page=3d"),
+            "?stats&page=3d",
+            "a deep link runs once"
         );
     }
 
