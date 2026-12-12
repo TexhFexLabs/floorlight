@@ -38,7 +38,7 @@ To ship the Rust core to another Xcode project: `ios/build-rust.sh --xcframework
 If your hub runs as the [Home Assistant add-on](home-assistant-addon.md), the app reaches it through Home Assistant from anywhere Home Assistant is reachable (Nabu Casa or your own HTTPS address), without opening a port.
 
 1. In the first run, tap **Connect through Home Assistant**.
-2. Enter Home Assistant's address (`https://homeassistant.example.org`), your user name and password, and the code from your authenticator app if Home Assistant asks for it.
+2. Enter Home Assistant's address (`https://homeassistant.example.org`), your user name and password, and the code from your authenticator app if Home Assistant asks for it. The address must start with `https://`: the app signs in over networks you do not control, so it refuses a plain `http://` address. At home you do not need this route; pair with the hub directly.
 
 The password goes to Home Assistant only. The app keeps a login that you can revoke in Home Assistant under *Profile → Security → Refresh tokens*. Through Home Assistant your Home Assistant user decides the role: administrators are admins in floorlight, everyone else is a controller.
 

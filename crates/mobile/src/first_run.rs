@@ -199,9 +199,16 @@ impl FirstRun {
             f.error = None;
             return Some(Request::HaMfa { code });
         }
-        if floorlight_link::ingress::base_url(&f.url).is_err() {
-            f.error = Some("ios-setup-ha-bad-url".into());
-            return None;
+        match floorlight_link::ingress::base_url(&f.url) {
+            Ok(_) => {}
+            Err(floorlight_link::ingress::IngressError::NotHttps) => {
+                f.error = Some("ios-setup-ha-needs-https".into());
+                return None;
+            }
+            Err(_) => {
+                f.error = Some("ios-setup-ha-bad-url".into());
+                return None;
+            }
         }
         if f.user.trim().is_empty() || f.password.is_empty() {
             return None;
@@ -592,6 +599,14 @@ mod tests {
         assert_eq!(f.submit_ha(), None);
         assert!(
             matches!(&f.step, Step::HaLogin(h) if h.error.as_deref() == Some("ios-setup-ha-bad-url"))
+        );
+        // the remote route never sends the login in cleartext (review I4)
+        if let Step::HaLogin(h) = &mut f.step {
+            h.url = "http://192.168.1.5:8123".into();
+        }
+        assert_eq!(f.submit_ha(), None);
+        assert!(
+            matches!(&f.step, Step::HaLogin(h) if h.error.as_deref() == Some("ios-setup-ha-needs-https"))
         );
         if let Step::HaLogin(h) = &mut f.step {
             h.url = "https://ha.example.org".into();

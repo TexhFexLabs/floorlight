@@ -21,7 +21,7 @@ The iOS app pairs with the hub on port 7420 (pinned TLS, device token). Away fro
   - the refresh token (HA keeps it until the user revokes it under *Profile → Security → Refresh tokens*, where it shows as `https://github.com/TexhFexLabs/floorlight`) is stored in the iOS Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), never in a file or a log
   - the access token (30 minutes) lives in memory only and is refreshed 2 minutes before it expires
   - the ingress session lives in memory; HA drops sessions after 15 idle minutes, so the link confirms it every 5 minutes (`validate_session`) and opens a new one when the proxy refuses the old one
-- [C] **Transport trust:** HA's own TLS with the platform's trust store (Let's Encrypt, Nabu Casa) plus an optional extra CA; a plain `http://` HA URL is allowed for an HA on the LAN. Certificate pinning (ADR 0037) stays the trust for the direct route only.
+- [C] **Transport trust:** HA's own TLS with the platform's trust store (Let's Encrypt, Nabu Casa) plus an optional extra CA. **The ingress route requires `https://`** (phase-13 review I4): it is the remote route, tried on foreign networks by design, and every connect sends the non-expiring refresh token, so a plain `http://` URL would hand it to whoever answers that address on a hotel network. `http://` is accepted only for a loopback host (a local proxy, tests). An HA on the LAN needs no ingress: the direct route covers the LAN. Certificate pinning (ADR 0037) stays the trust for the direct route only.
 - [C] **What the user sees:** the first run offers "Connect through Home Assistant" (URL, user, password, MFA). A device paired on the LAN and signed in to HA uses both routes.
 
 ## Consequences

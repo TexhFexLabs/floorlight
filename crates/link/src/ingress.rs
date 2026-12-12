@@ -40,6 +40,9 @@ pub enum IngressError {
     Refused(String),
     /// HA has no floorlight add-on with ingress (or this user may not open it).
     NoAddon,
+    /// A plain `http://` URL for a host that is not this device: the refresh token would
+    /// cross foreign networks in cleartext (review I4). The remote route needs `https://`.
+    NotHttps,
     /// Anything else (network, timeouts, an unexpected answer): retry with backoff.
     Other(String),
 }
@@ -49,6 +52,9 @@ impl std::fmt::Display for IngressError {
         match self {
             Self::Refused(m) => write!(f, "Home Assistant refused the login: {m}"),
             Self::NoAddon => f.write_str("Home Assistant has no floorlight add-on with ingress"),
+            Self::NotHttps => f.write_str(
+                "remote access needs Home Assistant's https:// address (http:// would send the login in cleartext)",
+            ),
             Self::Other(m) => f.write_str(m),
         }
     }
@@ -58,22 +64,46 @@ impl std::error::Error for IngressError {}
 
 // --- URLs ---------------------------------------------------------------------------
 
-/// The HA base URL without a trailing slash, checked: `http(s)://host[:port]`.
+/// The HA base URL without a trailing slash, checked: `https://host[:port]`.
+///
+/// The ingress route is the remote route, tried off the LAN by design, and it carries the
+/// non-expiring refresh token: so `http://` is refused ([`IngressError::NotHttps`]) except
+/// for a loopback host, which no other network can answer (a local proxy, tests). An HA
+/// on the LAN needs no ingress: the direct route covers the LAN (review I4).
 ///
 /// # Errors
-/// Another scheme, a path, a query or an empty host.
+/// Another scheme, `http://` for a non-loopback host, a path, a query or an empty host.
 pub fn base_url(ha_url: &str) -> Result<String, IngressError> {
     let u = ha_url.trim().trim_end_matches('/');
-    let rest = u
-        .strip_prefix("https://")
-        .or_else(|| u.strip_prefix("http://"))
-        .ok_or_else(|| IngressError::Other(format!("{u}: not an http(s) URL")))?;
+    let (rest, secure) = match u.strip_prefix("https://") {
+        Some(r) => (r, true),
+        None => (
+            u.strip_prefix("http://")
+                .ok_or_else(|| IngressError::Other(format!("{u}: not an http(s) URL")))?,
+            false,
+        ),
+    };
     if rest.is_empty() || rest.contains(['/', '?', '#', '@', ' ']) {
         return Err(IngressError::Other(format!(
             "{u}: expected https://host[:port]"
         )));
     }
+    if !secure && !is_loopback(rest) {
+        return Err(IngressError::NotHttps);
+    }
     Ok(u.to_owned())
+}
+
+/// Whether `authority` (`host[:port]`, IPv6 in brackets) names this device.
+fn is_loopback(authority: &str) -> bool {
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// `https://ha` → `wss://ha<path>` (`http` → `ws`).
@@ -349,8 +379,8 @@ pub async fn validate_session(
     Ok(r?.is_ok())
 }
 
-/// The hub WebSocket through ingress (a plain `ws://` for an HA on the LAN, `wss://`
-/// with the platform's trust otherwise).
+/// The hub WebSocket through ingress (`wss://` with the platform's trust; a plain `ws://`
+/// only for a loopback HA, see [`base_url`]).
 ///
 /// # Errors
 /// [`IngressError::Refused`] when the proxy answers 401/403 (session gone),
@@ -403,8 +433,8 @@ mod tests {
             "https://ha.example.org"
         );
         assert_eq!(
-            base_url(" http://192.168.1.5:8123 ").unwrap(),
-            "http://192.168.1.5:8123"
+            base_url(" http://127.0.0.1:8123 ").unwrap(),
+            "http://127.0.0.1:8123"
         );
         for bad in [
             "ha.local",
@@ -415,6 +445,27 @@ mod tests {
             "https://x?a",
         ] {
             assert!(base_url(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn plain_http_is_refused_unless_the_host_is_this_device() {
+        for bad in [
+            "http://192.168.1.5:8123",
+            "http://homeassistant.local:8123",
+            "http://ha.example.org",
+            "http://[fd00::5]:8123",
+            "http://127.0.0.1.evil.example",
+        ] {
+            assert_eq!(base_url(bad), Err(IngressError::NotHttps), "{bad}");
+        }
+        for ok in [
+            "http://localhost:8123",
+            "http://127.0.0.1",
+            "http://[::1]:8123",
+            "https://192.168.1.5:8123",
+        ] {
+            assert!(base_url(ok).is_ok(), "{ok}");
         }
     }
 

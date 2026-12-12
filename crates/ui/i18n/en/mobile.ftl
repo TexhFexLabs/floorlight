@@ -22,4 +22,5 @@ ios-setup-ha-user = User name
 ios-setup-ha-password = Password
 ios-setup-ha-mfa = Code from your authenticator app
 ios-setup-ha-sign-in = Sign in
-ios-setup-ha-bad-url = Enter the address as https://host or http://host:port.
+ios-setup-ha-bad-url = Enter the address as https://host or https://host:port.
+ios-setup-ha-needs-https = Away from home floorlight signs in over the internet, so Home Assistant's address must start with https:// (for example your Nabu Casa address). At home, pair with the hub directly instead.
