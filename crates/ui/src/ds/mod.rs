@@ -18,8 +18,7 @@ pub mod tokens;
 pub mod widgets;
 
 pub use tokens::{
-    Breakpoint, ContentWidths, ControlHeights, Density, MotionMode, PillColors, Radii, Tokens,
-    TypeScale,
+    ContentWidths, ControlHeights, Density, MotionMode, PillColors, Radii, Tokens, TypeScale,
 };
 
 fn store_id() -> egui::Id {

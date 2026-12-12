@@ -4,22 +4,40 @@
 use super::Tokens;
 pub use super::tokens::{Density, TOUCH_MIN};
 
-/// The window class the chrome adapts to.
+/// The window class the chrome adapts to (design system v2 §3.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Breakpoint {
-    /// width ≥ 1000 and height ≥ 560: rail 64, header 56, docked detail panel.
+    /// width ≥ 1024 and height ≥ 560: full header with navigation tabs, docked panels.
     Desktop,
-    /// 600 ≤ width < 1000, or height < 560 (kiosk 800 × 480): rail 56, header 48, sheets.
+    /// 640 ≤ width < 1024, or height < 560 (kiosk 800 × 480): compact header, sheets.
     Compact,
-    /// width < 600: bottom tab bar, compact header, sheets.
+    /// width < 640: bottom tab bar, compact header, sheets.
     Phone,
 }
 
 impl Breakpoint {
+    /// Below this width a window is Phone.
+    pub const PHONE_MAX: f32 = 640.0;
+    /// Below this width (and at or above [`Self::PHONE_MAX`]) a window is Compact.
+    pub const COMPACT_MAX: f32 = 1024.0;
+    /// Below this height a window is at most Compact (kiosk 800 × 480).
+    pub const SHORT_MAX: f32 = 560.0;
+
     pub fn of(size: egui::Vec2) -> Self {
-        if size.x < 600.0 {
+        if size.x < Self::PHONE_MAX {
             Self::Phone
-        } else if size.x < 1000.0 || size.y < 560.0 {
+        } else if size.x < Self::COMPACT_MAX || size.y < Self::SHORT_MAX {
+            Self::Compact
+        } else {
+            Self::Desktop
+        }
+    }
+
+    /// The class of a content width alone (page grids, form rows).
+    pub fn of_width(w: f32) -> Self {
+        if w < Self::PHONE_MAX {
+            Self::Phone
+        } else if w < Self::COMPACT_MAX {
             Self::Compact
         } else {
             Self::Desktop
@@ -174,10 +192,11 @@ mod tests {
     }
 
     #[test]
-    fn phone_is_under_600() {
+    fn phone_is_under_640() {
         assert_eq!(Breakpoint::of(egui::vec2(390.0, 844.0)), Breakpoint::Phone);
+        assert_eq!(Breakpoint::of(egui::vec2(600.0, 844.0)), Breakpoint::Phone);
         assert_eq!(
-            Breakpoint::of(egui::vec2(600.0, 844.0)),
+            Breakpoint::of(egui::vec2(640.0, 844.0)),
             Breakpoint::Compact
         );
         assert_eq!(Breakpoint::Phone.rail(), 0.0);

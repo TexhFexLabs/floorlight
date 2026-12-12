@@ -179,6 +179,12 @@ pub trait Host {
         None
     }
 
+    /// The current page changed (ADR 0061): the web client mirrors it in the address bar
+    /// (`query` is like `page=dashboard`). Native hosts ignore it.
+    fn page_changed(&mut self, query: &str) {
+        let _ = query;
+    }
+
     /// Wall-clock time in Unix milliseconds (pairing code expiry in the devices panel).
     fn unix_ms(&self) -> u64;
 

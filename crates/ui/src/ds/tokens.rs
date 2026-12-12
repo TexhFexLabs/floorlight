@@ -63,31 +63,6 @@ pub struct ContentWidths {
     pub form: f32,
 }
 
-/// The layout class of a width (design system v2 §3.3): breakpoints by width only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Breakpoint {
-    Phone,
-    Compact,
-    Desktop,
-}
-
-impl Breakpoint {
-    /// Below this width a layout is Phone.
-    pub const PHONE_MAX: f32 = 640.0;
-    /// Below this width (and at or above [`Self::PHONE_MAX`]) a layout is Compact.
-    pub const COMPACT_MAX: f32 = 1024.0;
-
-    pub fn of_width(w: f32) -> Self {
-        if w < Self::PHONE_MAX {
-            Self::Phone
-        } else if w < Self::COMPACT_MAX {
-            Self::Compact
-        } else {
-            Self::Desktop
-        }
-    }
-}
-
 /// Corner radii in logical px.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Radii {
@@ -267,6 +242,7 @@ impl Tokens {
 
     /// The page margin for a content width (design system v2 §3.3): 32 / 24 / 16.
     pub fn page_margin(&self, width: f32) -> f32 {
+        use crate::ds::layout::Breakpoint;
         match Breakpoint::of_width(width) {
             Breakpoint::Desktop => self.space[5],
             Breakpoint::Compact => self.space[4],
