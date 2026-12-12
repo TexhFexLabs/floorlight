@@ -38,6 +38,8 @@ fn l_floor() -> Floor {
         .map(|i| wall(&format!("w{i}"), ids[i], ids[(i + 1) % 6], vec![]))
         .collect();
     Floor {
+        underlay: None,
+        voids: Vec::new(),
         id: FloorId::from("eg"),
         name: "eg".into(),
         elevation: 0.0,
@@ -45,6 +47,9 @@ fn l_floor() -> Floor {
         nodes: node_map(&nodes),
         walls,
         rooms: vec![Room {
+            power: None,
+            scenes: Vec::new(),
+            vacuum_segment: None,
             id: RoomId::from("r"),
             name: "L".into(),
             boundary: ids.iter().map(|i| NodeId::from(*i)).collect(),
@@ -214,6 +219,8 @@ fn window_reveal_edges_do_not_run_floor_to_ceiling() {
         contact_right: None,
     };
     let f = Floor {
+        underlay: None,
+        voids: Vec::new(),
         id: FloorId::from("f"),
         name: "f".into(),
         elevation: 0.0,
@@ -352,6 +359,8 @@ fn cap_tris(m: &Mesh, tag: u32, p: Vec2, q: Vec2) -> usize {
 /// Two walls meeting at a right angle at (0, 0): w0 along +x, w1 along +y, 0.2 thick.
 fn corner_floor() -> Floor {
     Floor {
+        underlay: None,
+        voids: Vec::new(),
         id: FloorId::from("f"),
         name: "f".into(),
         elevation: 0.0,

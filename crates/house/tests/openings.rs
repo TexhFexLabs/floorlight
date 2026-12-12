@@ -30,6 +30,8 @@ fn opening(
 /// One free-standing wall (0,0) → (4,0), 0.2 thick, 2.5 high.
 fn wall_floor(openings: Vec<Opening>) -> Floor {
     Floor {
+        underlay: None,
+        voids: Vec::new(),
         id: FloorId::from("f"),
         name: "f".into(),
         elevation: 0.0,

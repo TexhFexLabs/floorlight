@@ -293,6 +293,9 @@ mod tests {
 
     fn obj(kind: ObjectKind) -> Object {
         Object {
+            appliance: None,
+            motion: None,
+            power: None,
             id: ObjectId::from("o"),
             kind,
             pos: (0.0, 0.0, 0.0),

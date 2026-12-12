@@ -99,6 +99,55 @@ pub struct House {
     /// Scenes, scripts and buttons shown in the trigger bar (P7.1.4).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub triggers: Vec<Entity>,
+    /// People shown in their rooms (1.3, ADR 0067): a `person` or `device_tracker` and an
+    /// optional area sensor (Bermuda, ESPresense: `sensor.*_area`) that names the room.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<Person>,
+    /// Area sensor values → rooms, for values that are neither a room id nor a room name
+    /// (1.3): `[("Wohnzimmer", "living")]`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub area_map: Vec<(Box<str>, RoomId)>,
+    /// The home's energy flow for the energy card (1.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub energy: Option<EnergyFlow>,
+}
+
+/// A person shown in the house (1.3, ADR 0067).
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Person {
+    /// A `person.*` or `device_tracker.*` entity: home, away or a zone.
+    pub entity: Entity,
+    /// A sensor whose state names the room the person is in (`sensor.phone_area`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<Entity>,
+}
+
+/// Power sensors of the home's energy flow (1.3, ADR 0067). Each is a `sensor` in W or kW.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct EnergyFlow {
+    /// Grid power: positive while importing, negative while exporting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Entity>,
+    /// Solar production (≥ 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solar: Option<Entity>,
+    /// Battery power: positive while discharging into the home, negative while charging.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery: Option<Entity>,
+    /// The home's consumption; `None` = grid + solar + battery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<Entity>,
+}
+
+impl EnergyFlow {
+    /// Every bound sensor: grid, solar, battery, home.
+    pub fn entities(&self) -> impl Iterator<Item = &Entity> {
+        self.grid
+            .iter()
+            .chain(&self.solar)
+            .chain(&self.battery)
+            .chain(&self.home)
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -121,6 +170,60 @@ pub struct Floor {
     /// The roof over this floor's walls (P7.6.1); normally only on the top floor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roof: Option<Roof>,
+    /// A floor-plan image under the editor's plan view (1.3, ADR 0067).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub underlay: Option<Underlay>,
+    /// Openings in this floor's slab: a stairwell, an atrium (1.3, ADR 0067).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub voids: Vec<FloorVoid>,
+}
+
+/// The largest underlay image side, pixels (the content texture limit, ADR 0035).
+pub const UNDERLAY_MAX_PX: u32 = 2048;
+
+/// A floor-plan image placed under a floor (1.3, ADR 0067). The image lives in the hub's
+/// asset store; the house names it by the SHA-256 of its stored bytes.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Underlay {
+    /// The asset id (64 hex characters).
+    pub asset: Box<str>,
+    /// The stored image's size in pixels (each side ≤ [`UNDERLAY_MAX_PX`]).
+    pub px: (u32, u32),
+    /// Floor coordinates of the image's top-left pixel corner, metres.
+    pub origin: (f32, f32),
+    /// Metres per image pixel (from the two-point calibration).
+    pub m_per_px: f32,
+    /// Degrees, counter-clockwise; the image turns around its origin.
+    #[serde(default)]
+    pub rotation_deg: f32,
+    /// 0–1.
+    pub opacity: f32,
+    /// A locked underlay cannot be moved or calibrated by mistake.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locked: bool,
+}
+
+impl Underlay {
+    /// Whether the asset id is 64 hex characters and every number is in range.
+    pub fn is_valid(&self) -> bool {
+        let side = |v: u32| (1..=UNDERLAY_MAX_PX).contains(&v);
+        self.asset.len() == 64
+            && self.asset.bytes().all(|b| b.is_ascii_hexdigit())
+            && side(self.px.0)
+            && side(self.px.1)
+            && finite(&[self.origin.0, self.origin.1, self.rotation_deg])
+            && self.m_per_px.is_finite()
+            && self.m_per_px > 0.0
+            && (0.0..=1.0).contains(&self.opacity)
+    }
+}
+
+/// A hole in a floor slab (1.3, ADR 0067): a polygon inside one room of the floor.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct FloorVoid {
+    pub id: Box<str>,
+    /// Floor coordinates, at least 3 points.
+    pub points: Vec<(f32, f32)>,
 }
 
 /// A simple roof over a floor's wall footprint (P7.6.1, plan decision D14).
@@ -138,6 +241,12 @@ pub enum RoofKind {
     /// Two slopes meeting at a ridge. `ridge_deg`: the ridge direction, counter-clockwise
     /// from +X; `pitch_deg`: the slope angle (5–60°).
     Gable { ridge_deg: f32, pitch_deg: f32 },
+    /// Four slopes, one per side of the footprint's bounding rectangle, meeting at a ridge
+    /// along its long axis (1.3, ADR 0067).
+    Hip { pitch_deg: f32 },
+    /// One slope rising towards `dir_deg` (counter-clockwise from +X) at `pitch_deg`
+    /// (1.3, ADR 0067).
+    Shed { dir_deg: f32, pitch_deg: f32 },
 }
 
 /// Valid roof pitch, degrees.
@@ -158,6 +267,10 @@ impl Roof {
                     ridge_deg,
                     pitch_deg,
                 } => ridge_deg.is_finite() && within(pitch_deg, ROOF_PITCH_DEG),
+                RoofKind::Hip { pitch_deg } => within(pitch_deg, ROOF_PITCH_DEG),
+                RoofKind::Shed { dir_deg, pitch_deg } => {
+                    dir_deg.is_finite() && within(pitch_deg, ROOF_PITCH_DEG)
+                }
             }
     }
 }
@@ -250,7 +363,19 @@ pub struct Room {
     /// its own floor colour, counted apart from the rooms. Needs no walls.
     #[serde(default, skip_serializing_if = "is_false")]
     pub outdoor: bool,
+    /// Scenes, scripts and buttons of this room, in order (1.3 room control).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scenes: Vec<Entity>,
+    /// A power sensor for the whole room; `None` = the sum of its objects' power (1.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power: Option<Entity>,
+    /// The vacuum's segment (map room) id for "clean this room" (1.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vacuum_segment: Option<Box<str>>,
 }
+
+/// The domains a room's scene list takes (1.3): what runs with one tap.
+pub const SCENE_DOMAINS: [&str; 4] = ["scene", "script", "button", "input_button"];
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, Default)]
 pub struct RoomClimate {
@@ -328,6 +453,36 @@ pub enum ObjectKind {
     Lamp(LampKind),
     Sensor(SensorKind),
     Server,
+    /// A camera (`camera.*`) with a field of view (`Object.fov`) and a snapshot panel (1.3).
+    Camera,
+    /// A household appliance with a running state and remaining time (1.3).
+    Appliance(ApplianceKind),
+    /// A robot vacuum (`vacuum.*`), placed at its dock (1.3).
+    Vacuum,
+    /// A straight staircase: steps fill the object's box, rising along its local +y (1.3).
+    Stairs,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum ApplianceKind {
+    Washer,
+    Dryer,
+    Dishwasher,
+    Oven,
+}
+
+/// How an appliance tells that it runs and how long it still needs (1.3).
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct ApplianceBinding {
+    /// A power sensor: running while above `threshold_w`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power: Option<Entity>,
+    /// Watts above which the appliance runs; `None` = 5 W.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold_w: Option<f32>,
+    /// A sensor with the remaining time (minutes, a duration) or the end time (timestamp).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining: Option<Entity>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
@@ -391,6 +546,15 @@ pub struct Object {
     /// (P8.10.4, ADR 0046). `None` = the kind's default look.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<Box<str>>,
+    /// A power sensor shown as a badge and counted in the room total (1.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power: Option<Entity>,
+    /// A motion `binary_sensor` that tints a camera's field of view (1.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<Entity>,
+    /// An appliance's running and remaining-time sensors (1.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appliance: Option<ApplianceBinding>,
 }
 
 /// A measurement point (reserved for the WiFi map).
@@ -398,6 +562,10 @@ pub struct Object {
 pub struct Measurement {
     pub id: Box<str>,
     pub pos: (f32, f32, f32),
+    /// A numeric sensor measured at this point (ESPHome `wifi_signal`, a lux sensor): a
+    /// heatmap source (1.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity: Option<Entity>,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -617,6 +785,35 @@ pub fn validate(h: &House) -> Result<(), HouseError> {
                     "room boundary references a node that does not exist",
                 ));
             }
+            if r.scenes
+                .iter()
+                .any(|s| !SCENE_DOMAINS.contains(&s.to_ref().domain()))
+            {
+                return Err(invalid(
+                    r.id.as_str(),
+                    "room scenes take scenes, scripts and buttons only",
+                ));
+            }
+        }
+        if let Some(u) = &f.underlay
+            && !u.is_valid()
+        {
+            return Err(invalid(
+                f.id.as_str(),
+                "underlay needs an asset id, a size of 1–2048 px, a positive scale and an opacity of 0–1",
+            ));
+        }
+        let mut void_ids = HashSet::new();
+        for v in &f.voids {
+            if !void_ids.insert(&v.id) {
+                return Err(invalid(&v.id, "duplicate void id"));
+            }
+            if v.points.len() < 3 || v.points.iter().any(|&(x, y)| !finite(&[x, y])) {
+                return Err(invalid(
+                    &v.id,
+                    "a floor void needs at least 3 finite points",
+                ));
+            }
         }
         for o in &f.objects {
             if !object_ids.insert(&o.id) {
@@ -630,6 +827,35 @@ pub fn validate(h: &House) -> Result<(), HouseError> {
                     "object position and size must be finite, size positive",
                 ));
             }
+            if let Some(t) = o.appliance.as_ref().and_then(|a| a.threshold_w)
+                && (!t.is_finite() || t < 0.0)
+            {
+                return Err(invalid(
+                    o.id.as_str(),
+                    "appliance threshold must be 0 W or more",
+                ));
+            }
+        }
+    }
+    for (_, room) in &h.area_map {
+        if !h
+            .floors
+            .iter()
+            .flat_map(|f| &f.rooms)
+            .any(|r| r.id == *room)
+        {
+            return Err(invalid(
+                room.as_str(),
+                "area map names a room that does not exist",
+            ));
+        }
+    }
+    for p in &h.people {
+        if !matches!(p.entity.to_ref().domain(), "person" | "device_tracker") {
+            return Err(invalid(
+                &p.entity.0,
+                "a person is a person or device_tracker entity",
+            ));
         }
     }
     let mut homes = HashSet::new();

@@ -24,6 +24,10 @@ pub enum RoofChoice {
     None,
     Flat,
     Gable,
+    /// Four slopes (1.3).
+    Hip,
+    /// One slope (1.3).
+    Shed,
 }
 
 impl RoofChoice {
@@ -32,6 +36,8 @@ impl RoofChoice {
             None => Self::None,
             Some(RoofKind::Flat { .. }) => Self::Flat,
             Some(RoofKind::Gable { .. }) => Self::Gable,
+            Some(RoofKind::Hip { .. }) => Self::Hip,
+            Some(RoofKind::Shed { .. }) => Self::Shed,
         }
     }
 }
@@ -52,6 +58,11 @@ pub fn roof_of_choice(roof: Option<Roof>, choice: RoofChoice) -> Option<Roof> {
         RoofChoice::Gable => RoofKind::Gable {
             ridge_deg: 0.0,
             pitch_deg: 35.0,
+        },
+        RoofChoice::Hip => RoofKind::Hip { pitch_deg: 30.0 },
+        RoofChoice::Shed => RoofKind::Shed {
+            dir_deg: 90.0,
+            pitch_deg: 15.0,
         },
     };
     Some(Roof { kind, overhang })
@@ -91,10 +102,12 @@ impl Editor {
         ));
         let mut choice = RoofChoice::of(*form);
         let before = choice;
-        let (none, flat, gable) = (
+        let (none, flat, gable, hip, shed) = (
             i18n.t("floors-roof-none"),
             i18n.t("floors-roof-flat"),
             i18n.t("floors-roof-gable"),
+            i18n.t("floors-roof-hip"),
+            i18n.t("floors-roof-shed"),
         );
         crate::ds::widgets::Segmented::new(
             "roof-kind",
@@ -103,6 +116,8 @@ impl Editor {
                 (RoofChoice::None, none.as_ref()),
                 (RoofChoice::Flat, flat.as_ref()),
                 (RoofChoice::Gable, gable.as_ref()),
+                (RoofChoice::Hip, hip.as_ref()),
+                (RoofChoice::Shed, shed.as_ref()),
             ],
         )
         .show(ui);
@@ -164,6 +179,37 @@ impl Editor {
                     "floors-roof-ridge",
                     ridge_deg,
                     (0.0, 180.0),
+                    "°",
+                    1.0,
+                    0,
+                );
+            }
+            RoofKind::Hip { pitch_deg } => {
+                done |= num(
+                    ui,
+                    "floors-roof-pitch",
+                    pitch_deg,
+                    ROOF_PITCH_DEG,
+                    "°",
+                    0.5,
+                    0,
+                );
+            }
+            RoofKind::Shed { dir_deg, pitch_deg } => {
+                done |= num(
+                    ui,
+                    "floors-roof-pitch",
+                    pitch_deg,
+                    ROOF_PITCH_DEG,
+                    "°",
+                    0.5,
+                    0,
+                );
+                done |= num(
+                    ui,
+                    "floors-roof-slope-dir",
+                    dir_deg,
+                    (0.0, 359.0),
                     "°",
                     1.0,
                     0,

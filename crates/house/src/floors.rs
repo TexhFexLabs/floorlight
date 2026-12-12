@@ -204,6 +204,8 @@ fn roofed(floor: &Floor) -> Cow<'_, Floor> {
         .collect();
     // only what the outlines and the roof read: no rooms, objects or measurements
     Cow::Owned(Floor {
+        underlay: None,
+        voids: Vec::new(),
         id: floor.id.clone(),
         name: String::new(),
         elevation: floor.elevation,

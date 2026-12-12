@@ -160,6 +160,9 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
     for r in 0..ROWS {
         for c in 0..COLS {
             rooms.push(Room {
+                power: None,
+                scenes: Vec::new(),
+                vacuum_segment: None,
                 id: RoomId::from(format!("{id}.r{c}_{r}").as_str()),
                 name: format!("Room {c}/{r}"),
                 boundary: vec![
@@ -193,6 +196,9 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
             _ => (LampKind::TableLamp, 0.75, (0.2, 0.2, 0.4)),
         };
         objects.push(Object {
+            appliance: None,
+            motion: None,
+            power: None,
             id: ObjectId::from(format!("lamp{}", n.lamp).as_str()),
             kind: ObjectKind::Lamp(kind),
             pos: (x, y, z),
@@ -214,6 +220,9 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
     for _ in 0..sensors {
         let (x, y) = spot(rng, 0.3);
         objects.push(Object {
+            appliance: None,
+            motion: None,
+            power: None,
             id: ObjectId::from(format!("sensor{}", n.sensor).as_str()),
             kind: ObjectKind::Sensor(SensorKind::Climate),
             pos: (x, y, 1.5),
@@ -235,6 +244,9 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
     for _ in 0..appliances {
         let (x, y) = spot(rng, 0.6);
         objects.push(Object {
+            appliance: None,
+            motion: None,
+            power: None,
             id: ObjectId::from(format!("appliance{}", n.appliance).as_str()),
             kind: ObjectKind::Preset("appliance".into()),
             pos: (x, y, 0.0),
@@ -261,6 +273,9 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
             rng.range(0.4, 1.0),
         );
         objects.push(Object {
+            appliance: None,
+            motion: None,
+            power: None,
             id: ObjectId::from(format!("furniture{}", n.furniture).as_str()),
             kind: ObjectKind::Box,
             pos: (x, y, 0.0),
@@ -281,6 +296,8 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
     }
 
     Floor {
+        underlay: None,
+        voids: Vec::new(),
         id: FloorId::from(id),
         name: name.into(),
         elevation,
@@ -329,6 +346,9 @@ pub fn bench_house(seed: u64) -> House {
         })
         .collect();
     House {
+        area_map: Vec::new(),
+        energy: None,
+        people: Vec::new(),
         schema: SCHEMA_VERSION,
         name: "Bench reference house".into(),
         north_deg: 0.0,

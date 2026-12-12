@@ -381,6 +381,9 @@ fn clicking_led_strip_in_room_selects_only_the_strip() {
     use floorlight_house::{LampKind, Object, ObjectId, ObjectKind};
     let mut house = minimal_house();
     house.floors[0].objects.push(Object {
+        appliance: None,
+        motion: None,
+        power: None,
         id: ObjectId::from("strip1"),
         kind: ObjectKind::Lamp(LampKind::LedStrip),
         pos: (1.0, 2.0, 2.3),

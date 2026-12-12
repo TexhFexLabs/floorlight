@@ -54,6 +54,12 @@ pub fn build_roof(floor: &Floor, outlines: &[Vec<Vec2>], edge_angle_deg: f32) ->
             pitch_deg,
             eaves,
         ),
+        // T8 builds the hip and shed shapes; until then they stand in as flat slabs
+        RoofKind::Hip { .. } | RoofKind::Shed { .. } => {
+            for ring in outlines {
+                flat(&mut out, &grow(ring, roof.overhang), eaves, 0.2);
+            }
+        }
     }
     let edges = feature_edges(&out, edge_angle_deg);
     out.append(&back);

@@ -278,7 +278,7 @@ fn station_form_binds_a_device() {
             &mut h,
             EditCommand::AddObject {
                 floor: FloorId::from("eg"),
-                object: obj
+                object: Box::new(obj)
             }
         )
         .is_some()

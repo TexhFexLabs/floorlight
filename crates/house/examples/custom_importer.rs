@@ -51,11 +51,16 @@ impl Importer for LineWalls {
         }
         report.floors = 1;
         let house = House {
+            area_map: Vec::new(),
+            energy: None,
+            people: Vec::new(),
             schema: 1,
             name: "Imported".into(),
             north_deg: 0.0,
             units: Units::Metric,
             floors: vec![Floor {
+                underlay: None,
+                voids: Vec::new(),
                 id: FloorId::from("ground"),
                 name: "Ground".into(),
                 elevation: 0.0,
