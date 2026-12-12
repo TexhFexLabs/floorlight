@@ -17,6 +17,7 @@ pub mod roof;
 pub mod rooms;
 pub mod shapes;
 pub mod snap;
+pub mod validate;
 pub mod walls;
 
 pub use cache::GeometryCache;
@@ -33,4 +34,5 @@ pub use parts::{
     object_parts, sash_model,
 };
 pub use roof::{ROOF_TAG, RoofGeometry, build_roof};
-pub use walls::{GeometryError, build_wall_mesh, wall_footprints};
+pub use validate::{Finding, FindingKind, validate_floor, validate_house};
+pub use walls::{GeometryError, build_wall_mesh, wall_chains, wall_footprints};
