@@ -61,6 +61,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   profile field `kiosk_orbit`; off by default) the house turns slowly, like the demo
   site's idle turn. A touch stops it; it waits while a panel or another page is open and
   never runs on a dimmed or dark screen. Frames only while it turns.
+- The demo house (`--demo`, the web demo) shows the 1.3 features: a front door camera, two
+  people, the TV's power badge, a dishwasher appliance, a robot vacuum with room segments,
+  room scenes and three Wi-Fi measuring points for the heatmap. New guide page
+  `docs/guide/house-features.md`.
 
 ### Changed
 

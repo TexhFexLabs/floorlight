@@ -460,6 +460,42 @@ const SENSORS: &[Spec] = &[
         (2.5, 1.5, 1.0, 0.5),
         1,
         ANY,
+    ), // 1.3: the TV's power badge and three Wi-Fi measuring points for the heatmap
+    spec(
+        "sensor.fernseher_leistung",
+        "Fernseher Leistung",
+        "W",
+        Some("power"),
+        (85.0, 20.0, 10.0, 4.0),
+        0,
+        ANY,
+    ),
+    spec(
+        "sensor.wlan_wohnzimmer",
+        "WLAN Wohnzimmer",
+        "dBm",
+        Some("signal_strength"),
+        (-46.0, 2.0, 2.0, 1.5),
+        0,
+        (-100.0, 0.0),
+    ),
+    spec(
+        "sensor.wlan_schlafzimmer",
+        "WLAN Schlafzimmer",
+        "dBm",
+        Some("signal_strength"),
+        (-71.0, 2.0, 2.0, 1.5),
+        0,
+        (-100.0, 0.0),
+    ),
+    spec(
+        "sensor.wlan_buero",
+        "WLAN Büro",
+        "dBm",
+        Some("signal_strength"),
+        (-62.0, 2.0, 2.0, 1.5),
+        0,
+        (-100.0, 0.0),
     ),
 ];
 
@@ -849,6 +885,71 @@ impl DemoSource {
             state(
                 "2026-12-01T18:00:00+00:00",
                 sorted(vec![("friendly_name", s("Kino"))]),
+                t - 7200.0,
+            ),
+        ));
+        // 1.3 features: a camera, two people (one located by an area sensor), a robot
+        // vacuum at its dock and a kitchen scene
+        states.push((
+            r("camera.haustuer"),
+            state(
+                "idle",
+                sorted(vec![("friendly_name", s("Haustür Kamera"))]),
+                t - 900.0,
+            ),
+        ));
+        states.push((
+            r("binary_sensor.haustuer_bewegung"),
+            state(
+                "off",
+                sorted(vec![
+                    ("friendly_name", s("Haustür Bewegung")),
+                    ("device_class", s("motion")),
+                ]),
+                t - 1200.0,
+            ),
+        ));
+        states.push((
+            r("person.anna"),
+            state(
+                "home",
+                sorted(vec![("friendly_name", s("Anna Berger"))]),
+                t - 5400.0,
+            ),
+        ));
+        states.push((
+            r("sensor.anna_bereich"),
+            state(
+                "wohnzimmer",
+                sorted(vec![("friendly_name", s("Anna Bereich"))]),
+                t - 600.0,
+            ),
+        ));
+        states.push((
+            r("person.ben"),
+            state(
+                "not_home",
+                sorted(vec![("friendly_name", s("Ben Berger"))]),
+                t - 9000.0,
+            ),
+        ));
+        states.push((
+            r("vacuum.saugroboter"),
+            state(
+                "docked",
+                sorted(vec![
+                    ("friendly_name", s("Saugroboter")),
+                    ("battery_level", n(100.0)),
+                    ("fan_speed", s("balanced")),
+                ]),
+                t - 3600.0,
+            ),
+        ));
+        states.push((
+            r("scene.abendessen"),
+            state(
+                "2026-12-01T19:00:00+00:00",
+                sorted(vec![("friendly_name", s("Abendessen"))]),
                 t - 7200.0,
             ),
         ));
