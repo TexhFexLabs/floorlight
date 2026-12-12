@@ -2148,12 +2148,11 @@ impl Shell {
     fn settings_actions(&mut self, host: &mut dyn Host) {
         use crate::panels::settings::SettingsAction;
         if let Some(tab) = self.ui.settings_request.take() {
+            // settings are always the page (design system v2: no window over the editor)
             self.ui.process = host.process_info();
             self.ui.settings.open_with(tab, host.device_settings());
-            if self.ui.page != Page::Editor {
-                self.ui.set_page(Page::Settings(tab));
-                self.ui.dashboard.switch_page(Page::Settings(tab));
-            }
+            self.ui.set_page(Page::Settings(tab));
+            self.ui.dashboard.switch_page(Page::Settings(tab));
             if self.state.replica.role() == Some(floorlight_protocol::Role::Admin) {
                 self.ui.hub_settings_action =
                     Some(crate::panels::hub_settings::HubSettingsAction::Refresh);
@@ -5164,62 +5163,6 @@ fn build_ui(
             );
             if e.view == EditorView::Plan {
                 e.draw_plan(root, house, Vec2::new(vp.x, vp.y), background, plan_clip);
-            }
-            // In the editor, settings opened from the editor bar stay a modal window
-            if ui.settings.open {
-                let hub_status = build_settings_view();
-                let views: Vec<String> = house.views.iter().map(|v| v.name.clone()).collect();
-                let rooms = crate::panels::settings::room_choices(house);
-                let floors = crate::panels::settings::floor_choices(house);
-                let players = crate::media_bar::players(&app.replica);
-                let quick = crate::quick_bar::candidates(&app.replica);
-                let tts = crate::panels::hub_settings::tts_engines(&app.replica);
-                let view = crate::panels::settings::SettingsView {
-                    players: &players,
-                    quick: &quick,
-                    tts: &tts,
-                    profiles: app.profiles(),
-                    me: app.replica.profile().and_then(|(k, _)| k.copied()),
-                    other: app.other_profile(),
-                    announce_test: app.announce_test(),
-                    info: &ui.process,
-                    kiosk: ui.kiosk,
-                    admin,
-                    control: app
-                        .replica
-                        .role()
-                        .is_some_and(|r| r >= floorlight_protocol::Role::Controller),
-                    hub: ui.hub,
-                    hub_settings: app.hub_settings(),
-                    hub_status,
-                    themes: app.replica.theme().map_or(&[][..], |t| &t.palettes[..]),
-                    devices: app.devices(),
-                    pair_code: app.pair_code(),
-                    theme_result: app.theme_imported(),
-                    backups: app.backups(),
-                    ha_login: app.ha_login(),
-                    ha_login_wrong_code: app.ha_login_wrong_code(),
-                    bundle_preview: app.bundle_preview(),
-                    bundle_result: app.bundle_result(),
-                    restore_error: app.restore_error(),
-                    house_error: app.house_error(),
-                    secure: app.hub_settings().is_some_and(|h| h.credentials_allowed),
-                    views: &views,
-                    rooms: &rooms,
-                    floors: &floors,
-                    unix_ms,
-                    ha_connection: app.replica.connection(),
-                    ha_info: app.replica.ha_info().map(|h| (&*h.version, h.entity_count)),
-                    palettes: &ui.builtin_palettes,
-                    profile: app.replica.profile().map(|(_, v)| v),
-                };
-                if let Some(a) = ui.settings.show(root.ctx(), &ui.i18n, view) {
-                    ui.settings_action = Some(a);
-                }
-                // the window over the editor switches its tab itself once answered
-                if let Some(tab) = ui.settings.leave_request.take() {
-                    ui.leave_prompt = Some(LeaveTarget::Page(Page::Settings(tab)));
-                }
             }
         } else {
             match ui.page {
