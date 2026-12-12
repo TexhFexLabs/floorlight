@@ -550,6 +550,15 @@ impl DeviceConfig {
                 "motion".into(),
                 toml::Value::String(p.motion.as_str().into()),
             );
+            // where quality Auto stepped to (ADR 0065)
+            match p.auto_step {
+                Some(step) => {
+                    t.insert("auto_step".into(), toml::Value::String(step.as_pair()));
+                }
+                None => {
+                    t.remove("auto_step");
+                }
+            }
         }
     }
 
@@ -1186,6 +1195,10 @@ mod tests {
             quality: floorlight_render::Quality::Low,
             roof: false,
             motion: floorlight_ui::ds::MotionMode::Reduced,
+            auto_step: Some(floorlight_ui::app::quality::AutoStep {
+                level: floorlight_render::Quality::Low,
+                resolution: 0.85,
+            }),
         };
         c.set_touch_pin(Some("sha256$00$11"));
         c.set_prefs(&p);

@@ -566,10 +566,12 @@ editor-server = Server dashboard
 settings-quality = Quality
 settings-quality-auto = Auto
 settings-quality-low = Low
+settings-quality-mobile = Mobile
 settings-quality-medium = Medium
 settings-quality-high = High
 settings-quality-ultra = Ultra
 hud-quality = Quality
+hud-dpr = Scene DPR
 
 # sensor objects (P5.F.2)
 sensor-no-history = No history yet

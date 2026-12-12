@@ -255,7 +255,8 @@ struct ShadowPass {
     renders: u64,
     last: bool,
     /// 16-tap PCF (Ultra, ADR 0045).
-    pcf16: bool,
+    /// Shadow taps: 4, 9 or 16 (`QualitySettings::pcf_taps`).
+    pcf_taps: u32,
 }
 
 impl ShadowPass {
@@ -381,7 +382,7 @@ impl ShadowPass {
             dirty: true,
             renders: 0,
             last: false,
-            pcf16: false,
+            pcf_taps: 9,
         }
     }
 
@@ -404,7 +405,12 @@ impl ShadowPass {
                     1.0,
                     if self.day { 1.0 } else { 0.0 },
                     1.0 / self.map.size as f32,
-                    if self.pcf16 { 1.0 } else { 0.0 },
+                    // common.wgsl `sun_visibility`: 0 = 3×3, 1 = 16 Poisson, 2 = 2×2
+                    match self.pcf_taps {
+                        16.. => 1.0,
+                        ..=4 => 2.0,
+                        _ => 0.0,
+                    },
                 ],
                 ..base
             },
@@ -1566,7 +1572,13 @@ impl Renderer {
     /// MSAA or the scale change, the shadow map is resized and marked dirty, cones follow.
     /// The same preset again does nothing. 4× MSAA falls back to 1× where unsupported.
     pub fn set_quality(&mut self, gpu: &GpuContext, q: crate::quality::QualitySettings) {
-        let msaa = crate::gpu::supported_msaa(&gpu.adapter, self.color_format, q.msaa);
+        // Mobile leaves MSAA to WebGPU (ADR 0065)
+        let wanted = if !q.msaa_on_gl && gpu.info.backend == wgpu::Backend::Gl {
+            1
+        } else {
+            q.msaa
+        };
+        let msaa = crate::gpu::supported_msaa(&gpu.adapter, self.color_format, wanted);
         let q = crate::quality::QualitySettings { msaa, ..q };
         if q == self.quality {
             return;
@@ -1578,9 +1590,8 @@ impl Renderer {
                 .rebuild(gpu, &self.layout, self.color_format, msaa);
             self.grid.rebuild(gpu, self.color_format, msaa);
         }
-        let pcf16 = q.pcf_taps >= 16;
-        if pcf16 != self.shadow.pcf16 {
-            self.shadow.pcf16 = pcf16;
+        if q.pcf_taps != self.shadow.pcf_taps {
+            self.shadow.pcf_taps = q.pcf_taps;
             self.shadow.write_light(gpu);
         }
         if q.shadow != self.shadow.size {
@@ -2276,9 +2287,9 @@ impl Renderer {
         calls
     }
 
-    /// The level of detail of the part shapes: Low only at quality Low (scale below 1).
+    /// The level of detail of the part shapes: Low at quality Low and Mobile.
     fn lod(&self) -> floorlight_house::shapes::Lod {
-        if self.quality.scale < 1.0 {
+        if self.quality.low_lod {
             floorlight_house::shapes::Lod::Low
         } else {
             floorlight_house::shapes::Lod::High

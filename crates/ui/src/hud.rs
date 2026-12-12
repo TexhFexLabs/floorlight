@@ -134,13 +134,16 @@ pub fn hud_values(stats: &FrameStats) -> (f32, f32) {
 }
 
 /// Frame-time and memory overlay, toggled with F3.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct DebugHud {
     pub visible: bool,
     /// The graphics API in use (the web client shows WebGPU or WebGL2); empty: no row.
     pub backend: &'static str,
     /// The active quality level (P5.3.2); empty: no row.
     pub quality: &'static str,
+    /// The effective DPR the 3D scene is drawn at: display scale × render scale (ADR
+    /// 0065, for measuring on phones); 0: no row.
+    pub render_dpr: f32,
 }
 
 impl DebugHud {
@@ -194,6 +197,11 @@ impl DebugHud {
                             if !self.quality.is_empty() {
                                 ui.label(i18n.t("hud-quality"));
                                 ui.monospace(self.quality);
+                                ui.end_row();
+                            }
+                            if self.render_dpr > 0.0 {
+                                ui.label(i18n.t("hud-dpr"));
+                                ui.monospace(format!("{:.2}", self.render_dpr));
                                 ui.end_row();
                             }
                             if !self.backend.is_empty() {
@@ -305,7 +313,8 @@ mod tests {
             DebugHud {
                 visible: true,
                 backend: "WebGPU",
-                quality: "high",
+                quality: "mobile",
+                render_dpr: 1.5,
             }
             .show(
                 ui.ctx(),

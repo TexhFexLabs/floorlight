@@ -566,10 +566,12 @@ editor-server = Server-Dashboard
 settings-quality = Qualität
 settings-quality-auto = Automatisch
 settings-quality-low = Niedrig
+settings-quality-mobile = Mobil
 settings-quality-medium = Mittel
 settings-quality-high = Hoch
 settings-quality-ultra = Ultra
 hud-quality = Qualität
+hud-dpr = Szenen-DPR
 
 # sensor objects (P5.F.2)
 sensor-no-history = Noch kein Verlauf

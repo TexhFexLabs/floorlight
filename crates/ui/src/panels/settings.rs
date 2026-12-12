@@ -3432,10 +3432,14 @@ pub(crate) fn select_menu(
 }
 
 /// The quality levels a device offers, Auto first. Ultra only on a desktop: not on the
-/// web client (`web`) and not in kiosk mode (ADR 0045).
+/// web client (`web`) and not in kiosk mode (ADR 0045); Mobile only on the web client
+/// (ADR 0065).
 pub fn quality_choices(web: bool, kiosk: bool) -> &'static [floorlight_render::Quality] {
     use floorlight_render::Quality::*;
-    if web || kiosk {
+    // Mobile on the web client, where phones and tablets are (ADR 0065)
+    if web {
+        &[Auto, High, Medium, Mobile, Low]
+    } else if kiosk {
         &[Auto, High, Medium, Low]
     } else {
         &[Auto, Ultra, High, Medium, Low]
@@ -3459,9 +3463,11 @@ mod tests {
             !quality_choices(false, true).contains(&Quality::Ultra),
             "kiosk"
         );
-        for c in [quality_choices(true, true), quality_choices(false, false)] {
+        for (web, kiosk) in [(true, true), (true, false), (false, true), (false, false)] {
+            let c = quality_choices(web, kiosk);
             assert_eq!(c[0], Quality::Auto);
             assert!(c.contains(&Quality::Low) && c.contains(&Quality::High));
+            assert_eq!(c.contains(&Quality::Mobile), web, "ADR 0065: web only");
         }
     }
 }

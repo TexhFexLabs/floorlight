@@ -35,7 +35,7 @@ pub use limits::{MAX_ASSET_TEXTURE, MAX_SURFACE_DIMENSION, cap_limits, fit_surfa
 pub use mem::{GpuAllocation, GpuMemTracker, TrackedBuffer, TrackedTexture, texture_bytes};
 pub use pick::PickSet;
 pub use plan_camera::PlanCamera;
-pub use quality::{Quality, QualitySettings, auto_level, low_power_igpu};
+pub use quality::{Quality, QualitySettings, auto_level, low_power_igpu, touch_tier};
 pub use renderer::Renderer;
 pub use scene::*;
 pub use shadow::{ShadowMap, light_view_proj, sun_direction};

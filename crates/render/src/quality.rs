@@ -3,10 +3,14 @@
 //! supersampling, soft shadows and the edge glow (ADR 0045, 0056); smooth edges are on at
 //! every level since ADR 0064.
 
-/// A device's quality level. `Auto` is resolved to `Low` or `High` before use.
+/// A device's quality level. `Auto` is resolved to `Low`, `Mobile` or `High` before use.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Quality {
     Low,
+    /// Phones and tablets (ADR 0065): effective DPR at most 1.5, MSAA only on WebGPU, no
+    /// contact shadows, no blur, no cones, 1024² shadows with 4 taps, 8 lamp lights, low
+    /// LOD. Auto's level on touch devices.
+    Mobile,
     Medium,
     High,
     /// High plus supersampling, 16-tap PCF and the edge glow (ADR 0045). Desktop only,
@@ -60,7 +64,7 @@ pub struct QualitySettings {
     /// Contact shadows: half-resolution screen-space ambient occlusion (High and Ultra;
     /// ADR 0045, 0052). Never on the GL backend (WebGL2).
     pub ssao: bool,
-    /// Shadow PCF taps: 9 (3 × 3) or 16 (Ultra).
+    /// Shadow PCF taps: 4 (2 × 2, Mobile), 9 (3 × 3) or 16 (Ultra).
     pub pcf_taps: u32,
     /// At most this many lamp lights at once (L2, ADR 0052): 8 at Low and Medium, 32 at
     /// High and Ultra.
@@ -68,8 +72,16 @@ pub struct QualitySettings {
     /// The theme's edge glow (Ultra only, ADR 0056 addendum 2).
     pub edge_glow: bool,
     /// The x-ray pass: wall outlines and lamp symbols faintly through what hides them
-    /// (one extra draw; off at Low, ADR 0064).
+    /// (one extra draw; off at Low and Mobile, ADR 0064).
     pub xray: bool,
+    /// The scale stays at most `max_dpr / pixels_per_point`, so the scene is drawn at an
+    /// effective DPR of at most this ([`Self::for_display`]; Mobile and Low: 1.5, ADR 0065).
+    pub max_dpr: Option<f32>,
+    /// The low level of detail of the part shapes (Low and Mobile).
+    pub low_lod: bool,
+    /// MSAA also on the GL backend (WebGL2); off for Mobile, whose phones pay most for it
+    /// there (ADR 0065).
+    pub msaa_on_gl: bool,
 }
 
 impl QualitySettings {
@@ -87,6 +99,24 @@ impl QualitySettings {
                 lamp_lights: 8,
                 edge_glow: false,
                 xray: false,
+                max_dpr: Some(MOBILE_MAX_DPR),
+                low_lod: true,
+                msaa_on_gl: true,
+            },
+            Quality::Mobile => Self {
+                msaa: 4,
+                shadow: crate::shadow::SHADOW_SIZE_LOW,
+                scale: 1.0,
+                cones: false,
+                backdrop_blur: false,
+                ssao: false,
+                pcf_taps: 4,
+                lamp_lights: 8,
+                edge_glow: false,
+                xray: false,
+                max_dpr: Some(MOBILE_MAX_DPR),
+                low_lod: true,
+                msaa_on_gl: false,
             },
             Quality::Medium => Self {
                 msaa: 4,
@@ -99,6 +129,9 @@ impl QualitySettings {
                 lamp_lights: 8,
                 edge_glow: false,
                 xray: true,
+                max_dpr: None,
+                low_lod: false,
+                msaa_on_gl: true,
             },
             Quality::High | Quality::Auto => Self {
                 msaa: 4,
@@ -111,6 +144,9 @@ impl QualitySettings {
                 lamp_lights: crate::lamps::MAX_LAMP_LIGHTS as u32,
                 edge_glow: false,
                 xray: true,
+                max_dpr: None,
+                low_lod: false,
+                msaa_on_gl: true,
             },
             Quality::Ultra => Self {
                 scale: 1.5,
@@ -121,14 +157,38 @@ impl QualitySettings {
         }
     }
 
-    /// Adapts the supersampling to the display: 1.25 instead of 1.5 at a scale factor of
-    /// 2 or more, where the pixels are dense already (ADR 0045). Other scales stay.
+    /// Adapts the scale to the display: 1.25 instead of 1.5 at a scale factor of 2 or
+    /// more, where the pixels are dense already (ADR 0045); at most `max_dpr /
+    /// pixels_per_point` where the level caps the effective DPR (ADR 0065).
     pub fn for_display(mut self, pixels_per_point: f32) -> Self {
         if self.scale > 1.0 && pixels_per_point >= 2.0 {
             self.scale = 1.25;
         }
+        if let Some(max) = self.max_dpr
+            && pixels_per_point > 0.0
+        {
+            self.scale = self.scale.min(max / pixels_per_point);
+        }
         self
     }
+
+    /// The dynamic resolution below Low (ADR 0065): the scale times `factor`
+    /// (0.5…1.0).
+    pub fn with_resolution(mut self, factor: f32) -> Self {
+        self.scale *= factor.clamp(MIN_RESOLUTION, 1.0);
+        self
+    }
+}
+
+/// The effective DPR the Mobile and Low levels draw at, at most (ADR 0065).
+pub const MOBILE_MAX_DPR: f32 = 1.5;
+/// The lowest dynamic resolution factor below Low (ADR 0065).
+pub const MIN_RESOLUTION: f32 = 0.5;
+
+/// Whether a device gets the Mobile tier (ADR 0065): a coarse primary pointer, touch
+/// points, and a short screen side below 900 CSS pixels (phones and small tablets).
+pub fn touch_tier(coarse_pointer: bool, max_touch_points: u32, short_side_css: f32) -> bool {
+    coarse_pointer && max_touch_points > 0 && short_side_css < 900.0
 }
 
 /// A low-power Intel iGPU (Apollo Lake / Gemini Lake: HD Graphics 500/505, UHD Graphics
@@ -163,10 +223,13 @@ impl QualitySettings {
 }
 
 /// Auto's starting level: Low on the GL backend (WebGL2, old drivers) or a V3D adapter
-/// (Raspberry Pi), High otherwise.
-pub fn auto_level(backend: wgpu::Backend, adapter_name: &str) -> Quality {
+/// (Raspberry Pi); Mobile on a touch device ([`touch_tier`], ADR 0065: never High there);
+/// High otherwise.
+pub fn auto_level(backend: wgpu::Backend, adapter_name: &str, touch: bool) -> Quality {
     if backend == wgpu::Backend::Gl || adapter_name.to_ascii_uppercase().contains("V3D") {
         Quality::Low
+    } else if touch {
+        Quality::Mobile
     } else {
         Quality::High
     }
@@ -178,13 +241,15 @@ impl Quality {
         match self {
             Self::Ultra => Self::High,
             Self::High | Self::Auto => Self::Medium,
-            Self::Medium | Self::Low => Self::Low,
+            Self::Medium => Self::Mobile,
+            Self::Mobile | Self::Low => Self::Low,
         }
     }
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Low => "low",
+            Self::Mobile => "mobile",
             Self::Medium => "medium",
             Self::High => "high",
             Self::Ultra => "ultra",
@@ -195,6 +260,7 @@ impl Quality {
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim() {
             "low" => Some(Self::Low),
+            "mobile" => Some(Self::Mobile),
             "medium" => Some(Self::Medium),
             "high" => Some(Self::High),
             "ultra" => Some(Self::Ultra),
@@ -269,7 +335,8 @@ mod tests {
             wgpu::Backend::Gl,
         ] {
             for name in ["Apple M4 Pro", "NVIDIA GeForce RTX 4090", "V3D 7.1", "x"] {
-                assert_ne!(auto_level(backend, name), Quality::Ultra);
+                assert_ne!(auto_level(backend, name, false), Quality::Ultra);
+                assert_ne!(auto_level(backend, name, true), Quality::Ultra);
             }
         }
         // Auto's presets never carry Ultra's parts either (the contact shadows are High's)
@@ -340,11 +407,16 @@ mod tests {
             lamp_lights,
             edge_glow: false,
             xray: true,
+            max_dpr: None,
+            low_lod: false,
+            msaa_on_gl: true,
         };
         assert_eq!(
             QualitySettings::of(Quality::Low),
             QualitySettings {
                 xray: false,
+                max_dpr: Some(1.5),
+                low_lod: true,
                 ..q(1, 1024, 0.75, false, false, 8)
             }
         );
@@ -397,6 +469,69 @@ mod tests {
         }
     }
 
+    /// ADR 0065: the Mobile tier.
+    #[test]
+    fn mobile_preset_values() {
+        let m = QualitySettings::of(Quality::Mobile);
+        assert_eq!(
+            (m.msaa, m.shadow, m.pcf_taps, m.lamp_lights),
+            (4, 1024, 4, 8)
+        );
+        assert!(!m.ssao && !m.backdrop_blur && !m.cones && !m.xray && !m.edge_glow);
+        assert!(m.low_lod && !m.msaa_on_gl);
+        assert_eq!(m.max_dpr, Some(MOBILE_MAX_DPR));
+        assert_eq!(Quality::parse("mobile"), Some(Quality::Mobile));
+    }
+
+    /// ADR 0065: Mobile and Low draw at an effective DPR of at most 1.5; desktop levels keep
+    /// their scale.
+    #[test]
+    fn mobile_caps_effective_dpr() {
+        let m = QualitySettings::of(Quality::Mobile);
+        assert!((m.for_display(3.0).scale - 0.5).abs() < 1e-6, "DPR 3 phone");
+        assert!((m.for_display(2.0).scale - 0.75).abs() < 1e-6);
+        assert_eq!(m.for_display(1.0).scale, 1.0, "never above 1");
+        let low = QualitySettings::of(Quality::Low);
+        assert!((low.for_display(3.0).scale - 0.5).abs() < 1e-6);
+        assert_eq!(low.for_display(2.0).scale, 0.75, "desktop Low as before");
+        assert_eq!(
+            QualitySettings::of(Quality::High).for_display(3.0).scale,
+            1.0
+        );
+        // the dynamic resolution below Low, clamped to 0.5…1
+        assert!((low.with_resolution(0.5).scale - 0.375).abs() < 1e-6);
+        assert!((low.with_resolution(0.1).scale - 0.375).abs() < 1e-6);
+        assert_eq!(low.with_resolution(2.0).scale, 0.75);
+    }
+
+    /// ADR 0065: Auto starts touch devices at Mobile and never at High.
+    #[test]
+    fn auto_never_picks_high_on_touch() {
+        use wgpu::Backend::{BrowserWebGpu, Gl, Metal};
+        assert_eq!(auto_level(BrowserWebGpu, "", true), Quality::Mobile);
+        assert_eq!(
+            auto_level(Metal, "Apple A17 Pro GPU", true),
+            Quality::Mobile
+        );
+        assert_eq!(auto_level(Gl, "", true), Quality::Low);
+        assert_eq!(auto_level(BrowserWebGpu, "", false), Quality::High);
+    }
+
+    #[test]
+    fn touch_tier_detection() {
+        assert!(touch_tier(true, 5, 390.0), "a phone");
+        assert!(touch_tier(true, 5, 820.0), "a small tablet");
+        assert!(
+            !touch_tier(true, 5, 1024.0),
+            "a large tablet keeps the desktop tiers"
+        );
+        assert!(
+            !touch_tier(false, 10, 800.0),
+            "a touch laptop: fine primary pointer"
+        );
+        assert!(!touch_tier(true, 0, 400.0), "no touch points");
+    }
+
     /// P8.2.2: backdrop blur is enabled only at High quality.
     #[test]
     fn high_quality_enables_blur_medium_disables() {
@@ -408,19 +543,24 @@ mod tests {
     #[test]
     fn auto_picks_low_on_gl_and_v3d() {
         use wgpu::Backend::{Gl, Metal, Vulkan};
-        assert_eq!(auto_level(Gl, "anything"), Quality::Low);
-        assert_eq!(auto_level(Vulkan, "V3D 7.1"), Quality::Low);
-        assert_eq!(auto_level(Vulkan, "Intel(R) Graphics"), Quality::High);
-        assert_eq!(auto_level(Metal, "Apple M4 Pro"), Quality::High);
+        assert_eq!(auto_level(Gl, "anything", false), Quality::Low);
+        assert_eq!(auto_level(Vulkan, "V3D 7.1", false), Quality::Low);
+        assert_eq!(
+            auto_level(Vulkan, "Intel(R) Graphics", false),
+            Quality::High
+        );
+        assert_eq!(auto_level(Metal, "Apple M4 Pro", false), Quality::High);
     }
 
     #[test]
     fn levels_step_down_and_parse() {
         assert_eq!(Quality::High.step_down(), Quality::Medium);
-        assert_eq!(Quality::Medium.step_down(), Quality::Low);
+        assert_eq!(Quality::Medium.step_down(), Quality::Mobile);
+        assert_eq!(Quality::Mobile.step_down(), Quality::Low);
         assert_eq!(Quality::Low.step_down(), Quality::Low);
         for q in [
             Quality::Low,
+            Quality::Mobile,
             Quality::Medium,
             Quality::High,
             Quality::Ultra,
