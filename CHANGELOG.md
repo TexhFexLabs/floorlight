@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parameters in the web client's address, open floorlight at a room, a device, a saved view
   or a page; usable from Home Assistant notification actions
   ([guide](docs/guide/deep-links.md)).
+- iPhone and iPad app (ADR 0071): a thin Swift host around the same Rust renderer and egui
+  UI as the other clients, built with Xcode from `ios/`. It pairs with the hub by address
+  or by scanning the pairing code, keeps the pairing in the Keychain, uses the system
+  keyboard, stops drawing in the background and reconnects at once when it comes back,
+  and has an offline demo ([guide](docs/guide/ios.md)).
+- RoomPlan import (ADR 0074): a room scan from an iPhone or iPad with LiDAR (or its JSON)
+  becomes walls, doors, windows, rooms, floors and furniture.
 
 ## [1.2.3] – 2026-12-07
 

@@ -67,3 +67,4 @@ Markers: **[U]** Owner · **[C]** Claude (lead dev, open to objection) · **[P]*
 | 0059 | [No contact shadows under Auto on low-power Intel iGPUs](0059-no-contact-shadows-on-low-power-igpus.md) | Owner (fix and release 1.2.3); Claude (mechanism, numbers) | Accepted; supersedes the contact-shadow line of 0052 for Auto on 0049's adapters |
 | 0071 | [iOS app: Swift host, Rust renderer, C ABI](0071-ios-app-architecture.md) | Owner (thin Swift host, egui UI everywhere, phased); Claude (crate layout, FFI, lifecycle, input, build) | Accepted; extends 0033, 0037, 0040 |
 | 0073 | [Deep link contract](0073-deep-link-contract.md) | Owner (iOS app, quick access from notifications); Claude (parameters, parser, resolution rules) | Accepted; extends 0047 |
+| 0074 | [RoomPlan import](0074-roomplan-import.md) | Owner (RoomPlan capture in the iOS app); Claude (format, mapping, tolerances) | Accepted; extends 0016 and 0027; supersedes the RoomPlan bullets of 0016 |

@@ -15,7 +15,7 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 floorlight-core.workspace = true
-floorlight-house.workspace = true
+floorlight-house = { workspace = true, features = ["import-roomplan"] }
 floorlight-hub.workspace = true
 floorlight-link.workspace = true
 floorlight-protocol.workspace = true

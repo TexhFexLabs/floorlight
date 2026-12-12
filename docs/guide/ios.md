@@ -1,0 +1,57 @@
+# The iPhone and iPad app
+
+The floorlight iOS app shows the same 3D view, panels and settings as the desktop and the web client. It connects to your floorlight hub, keeps its pairing in the Keychain, scans the hub's pairing code with the camera and, on devices with LiDAR, scans rooms with RoomPlan.
+
+The app is not in the App Store yet; you build it yourself with Xcode. Architecture: [ADR 0071](../decisions/0071-ios-app-architecture.md).
+
+## Build and run
+
+Requirements: a Mac with Xcode 15 or newer (iOS 17 SDK), and the Rust toolchain from [rustup](https://rustup.rs) (the build script adds the iOS targets itself).
+
+1. Signing (only for a real device): copy `ios/Config/Signing.example.xcconfig` to `ios/Config/Signing.xcconfig` and fill in your team id and a bundle id of your own. The file is git-ignored.
+2. Open `ios/Floorlight.xcodeproj` in Xcode, pick the **Floorlight** scheme and a Simulator or your iPhone, and press Run. The first build compiles the Rust core (`ios/build-rust.sh`, a few minutes); later builds are incremental.
+
+From the command line (Simulator, unsigned):
+
+```sh
+cd ios
+xcodebuild -project Floorlight.xcodeproj -scheme Floorlight \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath build/DerivedData \
+  CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= build
+xcrun simctl install booted build/DerivedData/Build/Products/Debug-iphonesimulator/Floorlight.app
+```
+
+An ad-hoc signature (`CODE_SIGN_IDENTITY=-`) is enough for the Simulator; without any signature the Keychain refuses to store the pairing.
+
+To ship the Rust core to another Xcode project: `ios/build-rust.sh --xcframework` writes `ios/build/FloorlightCore.xcframework` (device and Simulator, release).
+
+## First start
+
+1. On the hub, open **Settings → Devices** and create a pairing code (or run `floorlight hub pair --role controller` on the hub machine).
+2. In the app, tap **Scan pairing code** and point the camera at the code. If the code carries the certificate fingerprint, the app checks it and pairs at once. Otherwise:
+3. Type the hub's address (`192.168.1.10` or `hub.local:7420`) and tap **Continue**. Compare the fingerprint the app shows with the one next to the code on the hub, type the 6-digit code and tap **Pair**.
+
+**Try the demo** opens a demo house without a hub.
+
+The pairing (address, device token, certificate fingerprint) is stored in the Keychain of this device only. To pair again, delete the app or revoke the device on the hub (Settings → Devices).
+
+## Text input
+
+The app uses the system keyboard. If you prefer floorlight's own on-screen keyboard, choose it in **Settings → Device → On-screen keyboard**.
+
+## Deep links
+
+`floorlight://open?room=bath&show=binary_sensor.bath_window` opens the app at a room or a device, for example from a Home Assistant notification. See [Deep links](deep-links.md).
+
+## Background and battery
+
+The app draws only when something changes. In the background it stops drawing; when you come back it reconnects to the hub at once and catches up.
+
+## Scanning rooms (RoomPlan)
+
+On an iPhone or iPad with LiDAR, **Import** in the editor opens Apple's room scan. When you finish, floorlight turns the scan into walls, doors, windows, rooms and furniture boxes and opens the import preview; saving needs the admin role on the hub. Details: [ADR 0074](../decisions/0074-roomplan-import.md).
+
+## Limits
+
+- iOS does not let apps read the Wi-Fi signal strength, so the Wi-Fi measurement mode is not available on iOS.
+- The app has been tested in the iOS Simulator; tell us how it runs on your device.

@@ -1,12 +1,16 @@
 # Your first house
 
-A house is one RON file in `~/.config/floorlight/houses/`. You can draw it in the built-in editor, import a Sweet Home 3D file, or start from `examples/houses/minimal.ron`.
+A house is one RON file in `~/.config/floorlight/houses/`. You can draw it in the built-in editor, import a Sweet Home 3D file, scan it with an iPhone or iPad with LiDAR, or start from `examples/houses/minimal.ron`.
 
 ## Import from Sweet Home 3D
 
 - In the app: the **Import …** button (top left), pick a `.sh3` file. The report lists walls, doors and windows, rooms and objects, and what was skipped. Save with Ctrl/Cmd+S.
 - From the command line: `floorlight import my-home.sh3` writes a new house file.
 - On a kiosk, the import browser lists `.sh3` files on USB sticks under `/media`.
+
+## Scan it with RoomPlan (iPhone, iPad)
+
+In the [iOS app](ios.md) on a device with LiDAR, **Import …** opens Apple's room scan. Walk through the room; when you tap **Done**, floorlight turns the scan into walls, doors, windows, a room and furniture boxes (beds, sofas, tables and the like become catalogue shapes) and shows the import report. Save it like any import; saving to a hub needs the `admin` role. A scan saved as JSON (`.roomplan` or `.json`) imports the same way. Details: [ADR 0074](../decisions/0074-roomplan-import.md).
 
 ## Draw it in the editor
 
