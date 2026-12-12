@@ -68,3 +68,30 @@ fn ok_runs_the_tap_cancel_does_not() {
     assert!(services(&drain(&server)).is_empty());
     assert!(shell.ui.confirm.is_none());
 }
+
+/// ADR 0061: the prompt is modal. A tap beside it lands on the scrim (it closes the
+/// prompt, nothing reaches the scene), and Esc cancels.
+#[test]
+fn the_prompt_is_modal_and_esc_cancels() {
+    let (mut shell, server, mut host) = garage_shell();
+    shell.ui_pass_for_test(48, &mut host);
+    tap(&mut shell, &mut host, egui::pos2(40.0, 700.0), 64);
+    shell.ui_pass_for_test(120, &mut host);
+    assert!(services(&drain(&server)).is_empty(), "nothing ran");
+    assert!(shell.ui.confirm.is_none(), "the scrim closed the prompt");
+    assert!(shell.ui.panel.is_none(), "no panel opened under the scrim");
+
+    let (mut shell, server, mut host) = garage_shell();
+    shell.ui_pass_for_test(48, &mut host);
+    host.events.push(egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    shell.ui_pass_for_test(64, &mut host);
+    shell.ui_pass_for_test(80, &mut host);
+    assert!(services(&drain(&server)).is_empty());
+    assert!(shell.ui.confirm.is_none(), "Esc cancelled");
+}

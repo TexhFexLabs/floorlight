@@ -5617,25 +5617,26 @@ fn build_ui(
                     args.set("action", action.to_string());
                     let text = ui.i18n.t_args("tap-confirm", Some(&args));
                     let (mut ok, mut cancel) = (false, false);
-                    egui::Window::new(egui::RichText::new(text.as_ref()).strong())
-                        .id(egui::Id::unique("tap-confirm"))
-                        .collapsible(false)
-                        .resizable(false)
-                        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                        .show(root.ctx(), |w| {
-                            w.horizontal(|w| {
-                                let size = egui::vec2(120.0, 44.0);
-                                ok = w
-                                    .add(egui::Button::new(ui.i18n.t("editor-ok")).min_size(size))
+                    let mut open = true;
+                    // a real modal: the scene under it takes no taps, Esc cancels (ADR 0061)
+                    crate::ds::surfaces::Dialog::new("tap-confirm", text.as_ref())
+                        .width(360.0)
+                        .open(&mut open)
+                        .show_with_footer(
+                            root.ctx(),
+                            |_| {},
+                            |f| {
+                                ok = crate::ds::widgets::Button::new(&ui.i18n.t("editor-ok"))
+                                    .kind(crate::ds::widgets::ButtonKind::Primary)
+                                    .show(f)
                                     .clicked();
-                                cancel = w
-                                    .add(
-                                        egui::Button::new(ui.i18n.t("editor-cancel"))
-                                            .min_size(size),
-                                    )
-                                    .clicked();
-                            });
-                        });
+                                cancel =
+                                    crate::ds::widgets::Button::new(&ui.i18n.t("editor-cancel"))
+                                        .show(f)
+                                        .clicked();
+                            },
+                        );
+                    cancel |= !open;
                     if ok {
                         ui.confirm_done = ui.confirm.take();
                     } else if cancel {
