@@ -371,7 +371,7 @@ impl HubSettingsPanel {
             return;
         }
         // the alert thresholds (P8.6.3, ADR 0043); the hub tab is admin-only
-        ui.add_space(12.0);
+        ui.add_space(t.space[2]);
         crate::ds::surfaces::Section::new(&i18n.t("hub-settings-alerts")).show(ui, |ui| {
             use crate::ds::layout::row;
             use crate::ds::widgets::Stepper;
@@ -390,7 +390,7 @@ impl HubSettingsPanel {
             });
         });
         // the quick access default list (P8.11.2, ADR 0047)
-        ui.add_space(12.0);
+        ui.add_space(t.space[2]);
         crate::ds::surfaces::Section::new(&i18n.t("hub-settings-quick")).show(ui, |ui| {
             ui.label(
                 crate::ds::text::small(
@@ -402,7 +402,7 @@ impl HubSettingsPanel {
             crate::quick_bar::list_editor(ui, "hub", &mut d.quick, quick, i18n);
         });
         // the voice of the announcements (P10.5.3, design §4.5)
-        ui.add_space(12.0);
+        ui.add_space(t.space[2]);
         crate::ds::surfaces::Section::new(&i18n.t("hub-settings-section-announce")).show(
             ui,
             |ui| {
@@ -483,7 +483,7 @@ impl HubSettingsPanel {
         );
         // the floating save bar saves (P10.5.1); a bad port is said here
         if d.to_settings(base).is_none() {
-            ui.add_space(8.0);
+            ui.add_space(t.space[1]);
             ui.label(
                 crate::ds::text::small(i18n.t("hub-settings-bad-port").as_ref(), &t).color(t.alert),
             );

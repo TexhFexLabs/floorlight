@@ -256,7 +256,7 @@ pub fn show(
         .show(ctx, &mut open, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.label(text::eyebrow(&i18n.t("alerts-title"), &t));
-            ui.add_space(4.0);
+            ui.add_space(t.space[0]);
             let mut any = false;
             egui::ScrollArea::vertical()
                 .max_height((screen.height() * 0.6).max(160.0))
@@ -314,9 +314,9 @@ pub fn show(
                     }
                 });
             if !any {
-                ui.add_space(8.0);
+                ui.add_space(t.space[1]);
                 ui.label(text::small(i18n.t("alerts-empty").as_ref(), &t).color(t.dim));
-                ui.add_space(8.0);
+                ui.add_space(t.space[1]);
             }
         });
     if let Some(k) = hide {

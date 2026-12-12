@@ -311,7 +311,7 @@ impl ObjectList {
             i18n.t_args("list-eyebrow", Some(&args)).as_ref(),
             &t,
         ));
-        ui.add_space(4.0);
+        ui.add_space(t.space[0]);
         ui.label(text::display(i18n.t("list-title").into_owned(), &t, false));
         ui.add_space(t.space[3]);
         let l_obj = i18n.t("list-objects");
@@ -487,7 +487,7 @@ impl ObjectList {
                         ui.label(
                             text::small(format!("{room_name} · {}", list.len()), &t).color(t.dim),
                         );
-                        ui.add_space(2.0);
+                        ui.add_space(t.space[0] * 0.5);
                         crate::ds::surfaces::Card::new().show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             // rows sit flush, divided by hairlines (design system v2 table)
@@ -585,7 +585,7 @@ impl ObjectList {
             },
         };
         crate::ds::icon::show(ui, icon, 16.0, t.dim);
-        ui.add_space(6.0);
+        ui.add_space(t.space[0] * 1.5);
         let word = state.map(|s| state_word(s, i18n, &t));
         // the text block, centred in the row (a vertical layout starts at the top)
         let text_h = t.size.body * 1.35

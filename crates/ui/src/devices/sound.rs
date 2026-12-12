@@ -110,7 +110,7 @@ pub fn section(
             _ => id.id.as_str().to_owned(),
         };
         let unavailable = &*state.state == "unavailable";
-        ui.add_space(6.0);
+        ui.add_space(crate::ds::tokens(ui.ctx()).space[0] * 1.5);
         ui.add_enabled_ui(!unavailable, |ui| match id.domain() {
             "number" => {
                 let (min, max) = (

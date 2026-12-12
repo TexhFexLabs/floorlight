@@ -257,7 +257,7 @@ pub fn show(
             // the phone names the house in its header already
             if bp != Breakpoint::Phone && shows_display_title(egui_ctx.content_rect().size()) {
                 ui.add(egui::Label::new(text::display(name, &t, true)).truncate());
-                ui.add_space(2.0);
+                ui.add_space(t.space[0] * 0.5);
             }
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -272,7 +272,7 @@ pub fn show(
                 });
                 ui.label(text::small(live_lbl.as_ref(), &t));
                 if lamps_total > 0 {
-                    ui.add_space(6.0);
+                    ui.add_space(t.space[0] * 1.5);
                     let mut l_args = crate::FluentArgs::new();
                     l_args.set("on", lamps_on);
                     l_args.set("total", lamps_total);
@@ -282,7 +282,7 @@ pub fn show(
                 // "● 2 notices, 1 warning" (P8.5.2)
                 let (all, warn, color) = ctx.alerts;
                 if all > 0 {
-                    ui.add_space(6.0);
+                    ui.add_space(t.space[0] * 1.5);
                     let (dr, _) = ui.allocate_exact_size(vec2(6.0, 14.0), egui::Sense::hover());
                     ui.painter()
                         .circle_filled(dr.center(), 2.75, color.unwrap_or(t.warn));

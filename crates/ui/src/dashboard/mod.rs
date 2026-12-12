@@ -357,7 +357,7 @@ impl DashboardPage {
                     ui.label(text::display(n, &t, false));
                     ui.label(text::small(unit, &t).color(t.dim));
                 });
-                ui.add_space(8.0);
+                ui.add_space(t.space[1]);
                 if tile.metric == Metric::Services {
                     for row in view::service_rows(tile, replica) {
                         ui.label(text::mono(format!("{} · {:?}", row.name, row.status), &t));
