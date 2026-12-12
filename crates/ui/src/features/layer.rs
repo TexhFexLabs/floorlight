@@ -174,11 +174,11 @@ impl FeatureLayer {
                 .as_ref()
                 .and_then(|m| replica.view(m))
                 .is_some_and(|s| &*s.state == "on");
-            let colour = if moving {
-                tokens.warn.gamma_multiply(0.32)
-            } else {
-                tokens.accent.gamma_multiply(0.12)
-            };
+            // a visible blueprint fan: a soft fill and a crisp outline (owner E10: show it
+            // clearly); a moving camera turns warn
+            let base = if moving { tokens.warn } else { tokens.info };
+            let colour = base.gamma_multiply(if moving { 0.36 } else { 0.22 });
+            let rim = base.gamma_multiply(0.75);
             let pts: Vec<Option<egui::Pos2>> = c
                 .fan
                 .iter()
@@ -195,7 +195,14 @@ impl FeatureLayer {
             for i in 1..mesh.vertices.len().saturating_sub(1) as u32 {
                 mesh.add_triangle(0, i, i + 1);
             }
+            let outline: Vec<egui::Pos2> = mesh.vertices.iter().map(|v| v.pos).collect();
             painter.add(egui::Shape::mesh(mesh));
+            if outline.len() >= 3 {
+                painter.add(egui::Shape::closed_line(
+                    outline,
+                    egui::Stroke::new(1.25, rim),
+                ));
+            }
         }
         for (floor, at, e) in &self.power {
             let Some(dz) = lift(*floor) else { continue };

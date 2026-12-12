@@ -168,6 +168,39 @@ impl DebugHud {
             |a| a.interactable(false),
             |ui| {
                 let t = crate::ds::tokens(ui.ctx());
+                // a phone gets one compact block instead of the table (it covered the
+                // scene and the bottom bar)
+                if ui.ctx().content_rect().width() < crate::ds::layout::Breakpoint::PHONE_MAX {
+                    let mut line = format!("{fps:.0} fps · p95 {p95:.1} ms");
+                    if self.render_dpr > 0.0 {
+                        line.push_str(&format!(" · dpr {:.2}", self.render_dpr));
+                    }
+                    if !self.quality.is_empty() {
+                        line.push_str(" · ");
+                        line.push_str(self.quality);
+                    }
+                    if !self.backend.is_empty() {
+                        line.push_str(" · ");
+                        line.push_str(self.backend);
+                    }
+                    egui::Frame::new()
+                        .fill(t.panel)
+                        .stroke(egui::Stroke::new(1.0, t.line2))
+                        .corner_radius(t.radius.button)
+                        .inner_margin(egui::Margin::symmetric(8, 4))
+                        .show(ui, |ui| {
+                            ui.set_max_width(220.0);
+                            ui.add(
+                                egui::Label::new(
+                                    crate::ds::text::mono(line, &t)
+                                        .size(t.size.eyebrow - 1.0)
+                                        .color(t.dim),
+                                )
+                                .wrap(),
+                            );
+                        });
+                    return;
+                }
                 ui.style_mut().override_font_id = Some(crate::ds::text::font(
                     crate::ds::text::Weight::Mono,
                     t.size.small,
