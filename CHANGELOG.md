@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Deep links (ADR 0073): `floorlight://open?room=…&show=…&view=…&page=…`, and the same
+  parameters in the web client's address, open floorlight at a room, a device, a saved view
+  or a page; usable from Home Assistant notification actions
+  ([guide](docs/guide/deep-links.md)).
+
 ## [1.2.3] – 2026-12-07
 
 ### Fixed

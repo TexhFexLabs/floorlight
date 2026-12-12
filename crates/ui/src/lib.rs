@@ -5,6 +5,7 @@ pub mod app;
 pub mod chrome;
 pub mod climate;
 pub mod dashboard;
+pub mod deeplink;
 pub mod devices;
 pub mod ds;
 pub mod editor;
