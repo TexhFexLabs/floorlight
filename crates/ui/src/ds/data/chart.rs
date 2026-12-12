@@ -164,7 +164,11 @@ impl<'a> AreaChart<'a> {
         let n = self.x_labels.len();
         for (i, l) in self.x_labels.iter().enumerate() {
             let x = plot.min.x + plot.width() * i as f32 / (n.max(2) - 1) as f32;
-            let g = p.layout_no_wrap((*l).to_owned(), font(Weight::Mono, 10.5), t.faint);
+            let g = p.layout_no_wrap(
+                (*l).to_owned(),
+                font(Weight::Mono, t.size.eyebrow - 1.5),
+                t.faint,
+            );
             let gx = (x - g.size().x / 2.0).clamp(outer.min.x, outer.max.x - g.size().x);
             p.galley(pos2(gx, plot.max.y + 4.0), g, t.faint);
         }

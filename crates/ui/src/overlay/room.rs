@@ -174,8 +174,9 @@ pub fn paint_tag(
     let name_g = painter.layout_job(crate::ds::text::eyebrow(name, &t));
     let values_g = (!values.is_empty()).then(|| {
         let mut job = egui::text::LayoutJob::default();
-        let num = egui::TextFormat::simple(font(Weight::Mono, 12.0), warn.unwrap_or(t.text));
-        let unit = egui::TextFormat::simple(font(Weight::Mono, 12.0), t.faint);
+        let num =
+            egui::TextFormat::simple(font(Weight::Mono, t.size.eyebrow), warn.unwrap_or(t.text));
+        let unit = egui::TextFormat::simple(font(Weight::Mono, t.size.eyebrow), t.faint);
         for (i, v) in values.iter().enumerate() {
             if i > 0 {
                 job.append("  ", 0.0, unit.clone());

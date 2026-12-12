@@ -128,8 +128,11 @@ impl ThemePopover<'_> {
                     } else {
                         self.light_label
                     };
-                    let mg =
-                        p.layout_no_wrap(mode.to_owned(), font(Weight::Regular, 11.0), t.faint);
+                    let mg = p.layout_no_wrap(
+                        mode.to_owned(),
+                        font(Weight::Regular, t.size.eyebrow - 1.0),
+                        t.faint,
+                    );
                     let ng = p.layout_no_wrap(
                         (*name).to_owned(),
                         font(

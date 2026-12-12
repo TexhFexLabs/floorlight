@@ -668,13 +668,13 @@ pub fn show(
                     if let Some(line) = sun_line {
                         ui.label(
                             egui::RichText::new(line)
-                                .font(font(Weight::Mono, 11.0))
+                                .font(font(Weight::Mono, t.size.eyebrow - 1.0))
                                 .color(t.faint),
                         );
                     }
                     ui.label(
                         egui::RichText::new(hint.as_ref())
-                            .font(font(Weight::Mono, 11.0))
+                            .font(font(Weight::Mono, t.size.eyebrow - 1.0))
                             .color(t.faint),
                     );
                 });

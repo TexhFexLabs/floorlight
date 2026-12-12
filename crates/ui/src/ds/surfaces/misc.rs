@@ -195,7 +195,7 @@ impl<'a> Avatar<'a> {
         p.circle_filled(rect.center(), self.size / 2.0, t.text);
         let g = p.layout_no_wrap(
             self.initials.to_uppercase(),
-            font(Weight::SemiBold, 11.0),
+            font(Weight::SemiBold, t.size.eyebrow - 1.0),
             t.bg,
         );
         p.galley(rect.center() - g.size() / 2.0, g, t.bg);

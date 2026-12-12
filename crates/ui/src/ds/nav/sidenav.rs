@@ -78,7 +78,11 @@ impl<'a, T: Copy + PartialEq> SideNav<'a, T> {
                     p.layout_no_wrap(it.label.to_owned(), font(Weight::Regular, t.size.body), fg);
                 p.galley(pos2(r.min.x + 40.0, r.center().y - g.size().y / 2.0), g, fg);
                 if let Some(b) = it.badge {
-                    let bg = p.layout_no_wrap(b.to_owned(), font(Weight::Mono, 11.0), t.dim);
+                    let bg = p.layout_no_wrap(
+                        b.to_owned(),
+                        font(Weight::Mono, t.size.eyebrow - 1.0),
+                        t.dim,
+                    );
                     let br = Rect::from_min_size(
                         pos2(r.max.x - bg.size().x - 20.0, r.center().y - 10.0),
                         vec2(bg.size().x + 12.0, 20.0),
