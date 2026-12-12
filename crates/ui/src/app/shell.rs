@@ -170,6 +170,8 @@ pub struct UiState {
     pub import_request: bool,
     /// A short message with text, shown until the given time (ms).
     pub notice_text: Option<(String, u64)>,
+    /// The open toasts (design system v2): every notice ends up here.
+    pub toasts: crate::ds::surfaces::Toasts,
     /// The "save view" prompt: name and whether it becomes the floor's home view.
     pub view_save: Option<(String, bool)>,
     /// The prompt was confirmed this frame.
@@ -363,6 +365,7 @@ impl UiState {
             dashboard_setup: Default::default(),
             dashboard_setup_action: None,
             notice_text: None,
+            toasts: crate::ds::surfaces::Toasts::default(),
             view_save: None,
             view_save_done: None,
             hud: DebugHud::default(),
@@ -4260,23 +4263,6 @@ fn editor_gesture(
     (true, None)
 }
 
-/// Shows `text` at the top centre until `until`; returns `false` once it has expired.
-fn timed_notice(ctx: &egui::Context, id: &str, y: f32, text: &str, now: u64, until: u64) -> bool {
-    if now >= until {
-        return false;
-    }
-    egui::Area::new(egui::Id::unique(id))
-        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, y))
-        .order(egui::Order::Tooltip)
-        .show(ctx, |area| {
-            egui::Frame::popup(area.style()).show(area, |area| {
-                area.label(text);
-            });
-        });
-    ctx.request_repaint_after(Duration::from_millis(until - now));
-    true
-}
-
 /// Runs and paints the 2D layer onto `view` (after the 3D pass, `LoadOp::Load`).
 /// Returns the command buffers and when egui wants the next repaint, if soon.
 #[allow(clippy::too_many_arguments)]
@@ -5577,16 +5563,26 @@ fn build_ui(
             ui.touch_request =
                 super::touch_ui::pin_setup(root.ctx(), &ui.i18n, entry).or(ui.touch_request.take());
         }
-        if let Some((text, until)) = &ui.notice_text
-            && !timed_notice(root.ctx(), "notice-text", 96.0, text, now_ms, *until)
-        {
-            ui.notice_text = None;
+        // notices become toasts (design system v2, ADR 0061)
+        if let Some((text, until)) = ui.notice_text.take() {
+            ui.toasts
+                .push(crate::ds::surfaces::BannerKind::Info, text, until);
         }
-        if let Some((key, until)) = ui.notice {
-            let text = ui.i18n.t(key);
-            if !timed_notice(root.ctx(), "notice", 56.0, &text, now_ms, until) {
-                ui.notice = None;
+        if let Some((key, until)) = ui.notice.take() {
+            let text = ui.i18n.t(key).into_owned();
+            ui.toasts
+                .push(crate::ds::surfaces::BannerKind::Info, text, until);
+        }
+        {
+            let mut area = root.ctx().content_rect();
+            if let Some(r) = ui.header_rect {
+                area.min.y = area.min.y.max(r.max.y);
             }
+            if let Some(r) = ui.tab_bar_rect {
+                area.max.y = area.max.y.min(r.min.y);
+            }
+            area.max.y -= ui.insets.bottom;
+            ui.toasts.show(root.ctx(), area, now_ms);
         }
         if let Some((pos, until)) = ui.blocked_hint {
             if now_ms < until {
