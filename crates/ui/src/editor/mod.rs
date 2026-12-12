@@ -13,6 +13,7 @@ pub mod room_form;
 pub mod station_form;
 pub mod symbols;
 pub mod tools;
+pub mod underlay_form;
 
 use floorlight_house::edit::{EditCommand, EditStack, Hit, UNDO_DEPTH, hit_test};
 use floorlight_house::{FloorId, House};
@@ -59,6 +60,12 @@ pub enum Ghost {
 /// Editor state; the house itself belongs to the app.
 #[derive(Debug)]
 pub struct Editor {
+    /// The floor-plan underlay (1.3): the shell asks the host for a file when set.
+    pub underlay_import: bool,
+    /// The underlay texture the shell has for the edited floor: (asset id, texture).
+    pub underlay_tex: Option<(Box<str>, egui::TextureId)>,
+    /// A running two-point calibration of the edited floor's underlay.
+    pub calibrate: Option<underlay_form::Calibration>,
     pub view: EditorView,
     pub grid_m: f32,
     /// Index of the floor being edited.
@@ -154,6 +161,9 @@ impl Editor {
             plan.fit(b, viewport);
         }
         Self {
+            underlay_import: false,
+            underlay_tex: None,
+            calibrate: None,
             view: EditorView::Plan,
             grid_m: GRID_M,
             floor: 0,
@@ -933,6 +943,8 @@ impl Editor {
             let s = self.plan.floor_to_screen(p, viewport);
             egui::pos2(s.x, s.y)
         };
+        // the floor-plan underlay first, under the grid and the symbols (1.3)
+        self.draw_underlay(&painter, house, &to_pos, &tk);
         let px_per_cell = self.grid_m / self.plan.m_per_px;
         if px_per_cell >= 4.0 {
             let min = self

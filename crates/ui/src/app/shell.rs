@@ -11,6 +11,8 @@
 //! zero frames. The clock is injected: every entry point takes `now_ms`, the
 //! milliseconds since the host started. Nothing here reads the OS clock.
 
+mod underlay;
+
 use core::time::Duration;
 
 use floorlight_core::{ClientEnd, FrameStats};
@@ -599,6 +601,9 @@ pub struct Shell {
     heat_stale: bool,
     /// Media artwork textures (P4.2.1).
     artwork: crate::overlay::artwork::ArtworkCache,
+    /// Floor-plan underlay textures and the upload in flight (1.3).
+    underlays: crate::features::underlay::UnderlayCache,
+    underlay_upload: crate::features::underlay::UnderlayUpload,
     /// `replica.dashboards_rev()` when `overlays` were last built (P4.4.4).
     overlays_dash_rev: u32,
     /// The cached 3D scene texture needs a fresh render (P8.2.1).
@@ -702,6 +707,8 @@ impl Shell {
             heat: crate::heat::HeatState::default(),
             heat_stale: true,
             artwork: Default::default(),
+            underlays: Default::default(),
+            underlay_upload: Default::default(),
             overlays_dash_rev: 0,
             scene_dirty: true,
             last_camera: None,
@@ -1597,6 +1604,7 @@ impl Shell {
         for (key, size, rgba) in self.state.take_artwork() {
             self.artwork.insert(&self.egui_ctx, key, size, &rgba);
         }
+        self.prepare_underlays();
         for (entity, size, rgb, taken) in self.state.take_camera() {
             self.ui
                 .cameras
@@ -1651,6 +1659,7 @@ impl Shell {
             }
         }
         self.ask_camera(now_ms);
+        self.finish_underlays(host);
         self.state
             .panel_shown(self.ui.panel.as_ref().map(|p| &p.object));
         if let Some(target) = self.ui.palette_pick.take() {
@@ -2334,6 +2343,12 @@ impl Shell {
                 with_secrets: false,
                 apply: false,
             });
+        }
+        if let Some(f) = picked
+            .as_ref()
+            .filter(|f| f.purpose == crate::app::host::FilePurpose::Underlay)
+        {
+            self.underlay_picked(f);
         }
         if let Some(f) = picked
             && f.purpose == crate::app::host::FilePurpose::Theme
@@ -4256,6 +4271,14 @@ fn editor_gesture(
     g: Gesture,
     viewport: Vec2,
 ) -> (bool, Option<floorlight_house::edit::EditCommand>) {
+    // a running underlay calibration takes the plan's taps (1.3)
+    if editor.view == EditorView::Plan
+        && let Gesture::Tap(p) = g
+        && editor.calibrate.is_some()
+        && editor.calibrate_click(house, p, viewport)
+    {
+        return (true, None);
+    }
     let floor = house.floors.get(editor.floor);
     match (editor.view, editor.tool, g, floor) {
         (EditorView::Plan, Tool::Wall, Gesture::Tap(p), Some(f)) => {

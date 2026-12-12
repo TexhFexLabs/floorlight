@@ -327,6 +327,7 @@ impl Editor {
                         }
                     });
                 self.roof_row(ui, i18n, house, &mut pending);
+                self.underlay_row(ui, i18n, house, &mut pending);
                 crate::ds::surfaces::Section::separator(ui);
                 if super::form::action(
                     ui,

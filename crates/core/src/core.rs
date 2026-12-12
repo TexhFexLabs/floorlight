@@ -408,6 +408,8 @@ impl Core {
             | ClientMsg::GetHouse
             | ClientMsg::GetArtwork { .. }
             | ClientMsg::GetCameraSnapshot { .. }
+            | ClientMsg::PutAsset { .. }
+            | ClientMsg::GetAsset { .. }
             | ClientMsg::GetHistory { .. }
             | ClientMsg::SetDashboards(_) => {
                 // the house belongs to the core host (`floorlight_hub::fanout` routes it)

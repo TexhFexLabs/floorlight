@@ -468,6 +468,16 @@ impl DemoCore {
             ClientMsg::RestoreBackup { .. } => {
                 vec![ServerMsg::RestoreFailed(Notice::new("demo-cannot-save"))]
             }
+            // the browser demo keeps no files: no plan underlays (1.3)
+            ClientMsg::PutAsset { req, .. } => vec![ServerMsg::AssetStored {
+                req,
+                result: Err(floorlight_protocol::Notice::new("asset-demo")),
+            }],
+            ClientMsg::GetAsset { id } => vec![ServerMsg::Asset {
+                id,
+                px: (0, 0),
+                luma: Vec::new(),
+            }],
             ClientMsg::GetCameraSnapshot { entity } => {
                 // the demo camera (1.3): a synthetic picture, every camera alike
                 let (size, rgb) = if entity.domain() == "camera" {

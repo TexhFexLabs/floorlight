@@ -1064,3 +1064,22 @@ vacuum-start = Start
 vacuum-pause = Pause
 vacuum-dock = Back to dock
 vacuum-clean-room = Clean this room
+
+## Floor-plan underlay (1.3)
+underlay-title = Floor plan under “{ $name }”
+underlay-hint = Import a drawing or photo of the floor plan (PNG or JPEG) and trace over it.
+underlay-import = Import floor plan …
+underlay-opacity = Opacity
+underlay-rotation = Rotation
+underlay-lock = Locked
+underlay-calibrate = Calibrate
+underlay-remove = Remove
+underlay-calibrate-first = Click the first of two points whose distance you know.
+underlay-calibrate-second = Click the second point.
+underlay-calibrate-distance = Enter the real distance between the two points.
+underlay-distance = Distance
+underlay-apply = Apply scale
+underlay-error-too-large = The image is larger than 8 MiB.
+underlay-error-not-image = This file is not a PNG or JPEG image.
+underlay-error-demo = The demo cannot store images.
+underlay-error-failed = The hub could not store the image.

@@ -129,6 +129,8 @@ impl DevicePrefs {
 pub enum FilePurpose {
     Theme,
     Bundle,
+    /// A floor-plan image for the editor's underlay (1.3): PNG or JPEG, ≤ 8 MiB.
+    Underlay,
 }
 
 /// A file the user picked.

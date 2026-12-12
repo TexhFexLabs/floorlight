@@ -151,6 +151,8 @@ impl Replica {
             | ServerMsg::Heartbeat
             | ServerMsg::Artwork { .. }
             | ServerMsg::CameraSnapshot { .. }
+            | ServerMsg::AssetStored { .. }
+            | ServerMsg::Asset { .. }
             | ServerMsg::Refused { .. }
             | ServerMsg::ThemeImported { .. }
             | ServerMsg::Bundle { .. }

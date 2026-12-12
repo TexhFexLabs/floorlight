@@ -263,6 +263,11 @@ impl Host for NativeHost {
         let (label, ext, max): (&str, &[&str], u64) = match purpose {
             FilePurpose::Theme => ("Theme", &["toml"], crate::themes::THEME_MAX_BYTES),
             FilePurpose::Bundle => ("floorlight", &["floorlight"], 256 << 20),
+            FilePurpose::Underlay => (
+                "Floor plan",
+                &["png", "jpg", "jpeg"],
+                floorlight_protocol::ASSET_MAX_UPLOAD as u64,
+            ),
         };
         #[cfg(feature = "file-dialog")]
         {

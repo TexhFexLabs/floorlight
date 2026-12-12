@@ -175,6 +175,9 @@ pub struct AppState {
     artwork_inbox: Vec<(u64, (u16, u16), Vec<u8>)>,
     /// Camera snapshots from the core host not yet turned into textures (1.3).
     camera_inbox: Vec<CameraPicture>,
+    /// Asset store answers (1.3 underlays): stored uploads and fetched images.
+    asset_stored: Vec<AssetStored>,
+    asset_inbox: Vec<AssetPicture>,
     /// A new sun the shell has not applied to the renderer yet (P5.2.2).
     sun_pending: bool,
     /// The theme last handed to the shell (P5.3.1).
@@ -293,6 +296,13 @@ impl MotionBinding {
 
 /// A room's outline and its x/y bounds (min, max).
 /// A camera snapshot as it arrived: (camera, size, RGB8, Unix ms of the picture).
+/// An asset store answer to an upload (1.3): (request, stored id and size, or why not).
+pub type AssetStored = (
+    u32,
+    Result<(Box<str>, (u32, u32)), floorlight_protocol::Notice>,
+);
+/// A stored image from the asset store (1.3): (id, size, grey pixels).
+pub type AssetPicture = (Box<str>, (u32, u32), Vec<u8>);
 pub type CameraPicture = (EntityRef, (u16, u16), Vec<u8>, u64);
 
 type RoomOutline = (Vec<Vec2>, Vec2, Vec2);
@@ -417,6 +427,8 @@ impl AppState {
             scene_vis_buf: Vec::new(),
             artwork_inbox: Vec::new(),
             camera_inbox: Vec::new(),
+            asset_stored: Vec::new(),
+            asset_inbox: Vec::new(),
             sun_pending: false,
             theme_shown: None,
             theme_choice: super::theme::ThemeChoice::default(),
@@ -1365,6 +1377,16 @@ impl AppState {
         std::mem::take(&mut self.artwork_inbox)
     }
 
+    /// Uploads the hub stored (or refused) since the last call: (request, result).
+    pub fn take_asset_stored(&mut self) -> Vec<AssetStored> {
+        std::mem::take(&mut self.asset_stored)
+    }
+
+    /// Stored images received since the last call: (id, size, grey pixels).
+    pub fn take_assets(&mut self) -> Vec<AssetPicture> {
+        std::mem::take(&mut self.asset_inbox)
+    }
+
     /// Camera snapshots received since the last call: (camera, size, RGB8, Unix ms).
     pub fn take_camera(&mut self) -> Vec<CameraPicture> {
         std::mem::take(&mut self.camera_inbox)
@@ -1543,6 +1565,16 @@ impl AppState {
                     taken_ms,
                 } => {
                     self.camera_inbox.push((entity, size, rgb, taken_ms));
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::AssetStored { req, result } => {
+                    self.asset_stored.push((req, result));
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::Asset { id, px, luma } => {
+                    self.asset_inbox.push((id, px, luma));
                     changed = true;
                     continue;
                 }

@@ -5,6 +5,7 @@ pub mod alerts_host;
 pub mod announce_host;
 pub mod args;
 pub mod artwork;
+pub mod assets;
 pub mod backlight;
 pub mod bench;
 pub mod bundle;

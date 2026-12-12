@@ -389,6 +389,9 @@ struct Io {
     cameras: crate::camera::Cameras,
     cam_tx: tokio::sync::mpsc::UnboundedSender<CameraFetched>,
     cam_rx: tokio::sync::mpsc::UnboundedReceiver<CameraFetched>,
+    /// Asset store answers (1.3): decoding and scaling run in `spawn_blocking`.
+    asset_tx: tokio::sync::mpsc::UnboundedSender<(SessionId, ServerMsg)>,
+    asset_rx: tokio::sync::mpsc::UnboundedReceiver<(SessionId, ServerMsg)>,
     /// The HA login flow and token refresh (P6.2.1): results of the blocking HTTP calls.
     auth_tx: tokio::sync::mpsc::UnboundedSender<AuthEvent>,
     auth_rx: tokio::sync::mpsc::UnboundedReceiver<AuthEvent>,
@@ -443,6 +446,7 @@ impl Io {
         let (art_tx, art_rx) = tokio::sync::mpsc::unbounded_channel();
         let (auth_tx, auth_rx) = tokio::sync::mpsc::unbounded_channel();
         let (cam_tx, cam_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (asset_tx, asset_rx) = tokio::sync::mpsc::unbounded_channel();
         let cameras = crate::camera::Cameras::new(&cfg.ha_url, cfg.token.clone(), None);
         let artwork = crate::artwork::Artwork::new(
             &cfg.ha_url,
@@ -464,6 +468,8 @@ impl Io {
             cameras,
             cam_tx,
             cam_rx,
+            asset_tx,
+            asset_rx,
             auth_tx,
             auth_rx,
             // due at once: the stored access token may have expired while we were off
@@ -1541,6 +1547,9 @@ impl Io {
                     }
                     self.spawn_artwork();
                 }
+                Some((session, msg)) = self.asset_rx.recv() => {
+                    self.fanout.send_to(session, msg, &self.core);
+                }
                 Some((entity, result)) = self.cam_rx.recv() => {
                     let now_ms = self.now_ms();
                     for (s, msg) in self.cameras.on_fetched(&entity, result, now_ms) {
@@ -2114,6 +2123,43 @@ impl Io {
                     self.fanout.send_to(session, reply, &self.core);
                 }
                 return self.spawn_artwork();
+            }
+            Some(Routed::PutAsset {
+                session,
+                req,
+                bytes,
+            }) => {
+                let Some(store) = self
+                    .house
+                    .as_ref()
+                    .map(|h| crate::assets::AssetStore::beside(h.path()))
+                else {
+                    let reply = ServerMsg::AssetStored {
+                        req,
+                        result: Err(floorlight_protocol::Notice::new("asset-store-failed")),
+                    };
+                    return self.fanout.send_to(session, reply, &self.core);
+                };
+                let tx = self.asset_tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let result = store.put(&bytes);
+                    let _ = tx.send((session, ServerMsg::AssetStored { req, result }));
+                });
+                return;
+            }
+            Some(Routed::GetAsset { session, id }) => {
+                let store = self
+                    .house
+                    .as_ref()
+                    .map(|h| crate::assets::AssetStore::beside(h.path()));
+                let tx = self.asset_tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let (px, luma) = store
+                        .and_then(|s| s.get(&id))
+                        .unwrap_or(((0, 0), Vec::new()));
+                    let _ = tx.send((session, ServerMsg::Asset { id, px, luma }));
+                });
+                return;
             }
             Some(Routed::Camera { session, entity }) if self.demo.is_some() => {
                 // `--demo`: a synthetic picture, no Home Assistant to ask (1.3)

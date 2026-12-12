@@ -18,7 +18,7 @@ use floorlight_protocol::SaveOutcome;
 /// happened over the whole run.
 /// The house of a fresh install: one empty floor (the editor adds walls and rooms).
 const STARTER_HOUSE: &str = r#"House(
-    schema: 1,
+    schema: 2,
     name: "Home",
     north_deg: 0.0,
     units: Metric,

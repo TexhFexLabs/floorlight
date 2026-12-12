@@ -14,6 +14,7 @@ pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
         | ClientMsg::GetHouse
         | ClientMsg::GetArtwork { .. }
         | ClientMsg::GetCameraSnapshot { .. }
+        | ClientMsg::GetAsset { .. }
         | ClientMsg::GetHistory { .. }
         | ClientMsg::GetDeviceControls { .. }
         | ClientMsg::Identify { .. }
@@ -22,6 +23,7 @@ pub fn allowed(role: Role, msg: &ClientMsg) -> bool {
         // A test announcement plays on a speaker through HA, like a command (review I1).
         ClientMsg::Command { .. } | ClientMsg::TestAnnounce => role >= Role::Controller,
         ClientMsg::SaveHouse { .. }
+        | ClientMsg::PutAsset { .. }
         | ClientMsg::ListEntities { .. }
         | ClientMsg::ListDevices
         | ClientMsg::RevokeDevice { .. }
@@ -57,6 +59,8 @@ pub fn request_name(msg: &ClientMsg) -> &'static str {
         ClientMsg::GetHouse => "get-house",
         ClientMsg::GetArtwork { .. } => "get-artwork",
         ClientMsg::GetCameraSnapshot { .. } => "get-camera-snapshot",
+        ClientMsg::PutAsset { .. } => "put-asset",
+        ClientMsg::GetAsset { .. } => "get-asset",
         ClientMsg::GetHistory { .. } => "get-history",
         ClientMsg::GetDeviceControls { .. } => "get-device-controls",
         ClientMsg::Command { .. } => "command",

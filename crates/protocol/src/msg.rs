@@ -486,10 +486,28 @@ pub enum ServerMsg {
         rgb: Vec<u8>,
         taken_ms: u64,
     },
+    /// The answer to [`ClientMsg::PutAsset`] (protocol 6): the stored image's id (SHA-256
+    /// hex of its stored bytes) and size, or why it was refused.
+    AssetStored {
+        req: u32,
+        result: Result<(Box<str>, (u32, u32)), Notice>,
+    },
+    /// The answer to [`ClientMsg::GetAsset`] (protocol 6): a stored image as 8-bit grey
+    /// (luma), row by row; empty `luma` and size `(0, 0)` when the hub has no such asset.
+    Asset {
+        id: Box<str>,
+        px: (u32, u32),
+        luma: Vec<u8>,
+    },
 }
 
 /// A camera snapshot's longest side, pixels (protocol 6).
 pub const CAMERA_MAX_PX: u16 = 1024;
+
+/// An uploaded asset (a floor-plan image, PNG or JPEG) may be this large (protocol 6).
+pub const ASSET_MAX_UPLOAD: usize = 8 << 20;
+/// A stored asset's longest side, pixels (the content texture limit, ADR 0035).
+pub const ASSET_MAX_PX: u32 = 2048;
 
 /// The domains a quick access chip may show (ADR 0047): toggles, runs and modes.
 pub const QUICK_DOMAINS: [&str; 9] = [
@@ -741,6 +759,18 @@ pub enum ClientMsg {
     /// [`ServerMsg::CameraSnapshot`]. Only `camera.*` entities; any role (it shows state).
     GetCameraSnapshot {
         entity: EntityRef,
+    },
+    /// Stores an image in the hub's asset store (protocol 6, admin): a floor-plan underlay
+    /// (PNG or JPEG, ≤ [`ASSET_MAX_UPLOAD`]). The hub fits it into [`ASSET_MAX_PX`],
+    /// keeps it as grey PNG and answers [`ServerMsg::AssetStored`] with `req`.
+    PutAsset {
+        req: u32,
+        name: Box<str>,
+        bytes: Vec<u8>,
+    },
+    /// A stored asset (any role: the house shows it), answered with [`ServerMsg::Asset`].
+    GetAsset {
+        id: Box<str>,
     },
 }
 
@@ -1132,6 +1162,35 @@ mod tests {
         // appended after the 1.2 messages
         assert_eq!(encode(&m)[0], 41);
         assert_eq!(encode(&c)[0], 32);
+    }
+
+    #[test]
+    fn asset_messages_roundtrip() {
+        let put = ClientMsg::PutAsset {
+            req: 3,
+            name: "plan.png".into(),
+            bytes: vec![1, 2, 3],
+        };
+        assert_eq!(decode::<ClientMsg>(&encode(&put)).unwrap(), put);
+        let get = ClientMsg::GetAsset { id: "ab".into() };
+        assert_eq!(decode::<ClientMsg>(&encode(&get)).unwrap(), get);
+        for m in [
+            ServerMsg::AssetStored {
+                req: 3,
+                result: Ok(("ab".into(), (2, 1))),
+            },
+            ServerMsg::AssetStored {
+                req: 4,
+                result: Err(Notice::new("asset-too-large")),
+            },
+            ServerMsg::Asset {
+                id: "ab".into(),
+                px: (2, 1),
+                luma: vec![7, 8],
+            },
+        ] {
+            assert_eq!(decode::<ServerMsg>(&encode(&m)).unwrap(), m);
+        }
     }
 
     #[test]

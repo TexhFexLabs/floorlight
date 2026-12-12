@@ -1064,3 +1064,22 @@ vacuum-start = Starten
 vacuum-pause = Pause
 vacuum-dock = Zur Station
 vacuum-clean-room = Diesen Raum saugen
+
+## Grundriss-Vorlage (1.3)
+underlay-title = Grundriss unter „{ $name }“
+underlay-hint = Eine Zeichnung oder ein Foto des Grundrisses (PNG oder JPEG) importieren und nachzeichnen.
+underlay-import = Grundriss importieren …
+underlay-opacity = Deckkraft
+underlay-rotation = Drehung
+underlay-lock = Gesperrt
+underlay-calibrate = Kalibrieren
+underlay-remove = Entfernen
+underlay-calibrate-first = Den ersten von zwei Punkten mit bekanntem Abstand anklicken.
+underlay-calibrate-second = Den zweiten Punkt anklicken.
+underlay-calibrate-distance = Den echten Abstand der beiden Punkte eingeben.
+underlay-distance = Abstand
+underlay-apply = Maßstab übernehmen
+underlay-error-too-large = Das Bild ist größer als 8 MiB.
+underlay-error-not-image = Diese Datei ist kein PNG- oder JPEG-Bild.
+underlay-error-demo = Die Demo kann keine Bilder speichern.
+underlay-error-failed = Der Hub konnte das Bild nicht speichern.

@@ -46,6 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and an editor tool that cuts an opening (a stairwell) into a room's floor slab. New
   objects in the library: stairs, camera, robot vacuum, washing machine, dryer, dishwasher,
   oven.
+- Floor-plan underlay in the editor: import a PNG or JPEG of the floor plan per floor
+  (Floors dialog), calibrate it by clicking two points and typing their real distance, set
+  its opacity and rotation, lock it, and trace over it. The hub stores the image (grey,
+  at most 2048 px, in `assets/` next to the house files, by content hash), so every client,
+  the web client too, gets the same picture; settings bundles include the stored images.
 
 ### Changed
 
