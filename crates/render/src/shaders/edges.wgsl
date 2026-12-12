@@ -21,6 +21,7 @@ const KIND_WALL: u32 = 0u;
 const KIND_FLOOR: u32 = 1u;
 const KIND_LAMP_SYMBOL: u32 = 3u;
 const KIND_FOOTPRINT: u32 = 4u;
+const KIND_DOOR_SWING: u32 = 6u;
 
 // Half the core width in scene pixels (globals.viewport.z: the core width, set from the
 // display scale, ADR 0064).
@@ -32,7 +33,7 @@ fn core_half() -> f32 {
 // lines can be crisp without darker duplicates.
 fn kind_alpha(kind: u32) -> f32 {
     switch kind {
-        case KIND_FLOOR: { return 0.6; }
+        case KIND_FLOOR, KIND_DOOR_SWING: { return 0.6; }
         case KIND_LAMP_SYMBOL: { return 0.9; }
         case KIND_FOOTPRINT: { return 0.45; }
         // walls, roofs, lamp outlines

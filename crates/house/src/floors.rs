@@ -9,7 +9,7 @@ use glam::{Vec2, Vec3};
 use crate::mesh::{Mesh, WallMesh};
 use crate::model::{Floor, FloorId, House};
 use crate::openings::{OpeningPivot, opening_pivots};
-use crate::outline::{OUTDOOR_DROP_M, Seg, floor_outline, kind, wall_outline};
+use crate::outline::{OUTDOOR_DROP_M, Seg, door_swings, floor_outline, kind, wall_outline};
 use crate::roof::{ROOF_TAG, build_roof};
 use crate::walls::{EdgeKind, GeometryError, build_wall_mesh, footprints};
 
@@ -280,10 +280,13 @@ pub fn build_floor_geometry(
     for s in floor_outline(f, &fps) {
         push(&s, kind::FLOOR);
     }
+    let pivots = opening_pivots(f)?;
+    for s in door_swings(f, &pivots) {
+        push(&s, kind::DOOR_SWING);
+    }
     for &[a, b] in &meshes.roof_edges {
         push(&Seg::new(a, b, ROOF_TAG, 0), kind::ROOF);
     }
-    let pivots = opening_pivots(f)?;
     Ok((
         FloorGeometry {
             id: f.id.clone(),

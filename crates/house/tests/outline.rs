@@ -83,11 +83,13 @@ fn straight_facade_with_one_window_has_no_fake_verticals() {
             .collect();
         assert_eq!(tops.len(), 1, "one top line at y = {y}: {tops:?}");
     }
-    // the window keeps its jambs: four verticals per face at x = 1 and 2.2
+    // the window keeps its jambs: four verticals on the faces at x = 1 and 2.2
     let jambs = walls
         .iter()
         .filter(|(e, _, _)| {
-            vertical(e) && ((e[0].x - 1.0).abs() < 1e-3 || (e[0].x - 2.2).abs() < 1e-3)
+            vertical(e)
+                && (e[0].y.abs() - 0.1).abs() < 1e-3
+                && ((e[0].x - 1.0).abs() < 1e-3 || (e[0].x - 2.2).abs() < 1e-3)
         })
         .count();
     assert_eq!(jambs, 4);
@@ -313,4 +315,76 @@ fn chains_join_collinear_and_t_through_pairs() {
     ids.sort();
     ids.dedup();
     assert_eq!(ids, (0..ids.len() as u32).collect::<Vec<_>>());
+}
+
+fn window_house(kind: &str, contact: &str) -> House {
+    house(
+        STRAIGHT,
+        &format!(
+            r#"Wall(id: "w1", from: "a", to: "c", thickness: 0.2, openings: [
+                Opening(id: "o", kind: {kind}, offset: 1.0, width: 1.2, sill: 0.9, height: 1.2, hinge: Left, swing: Inward{contact})])"#
+        ),
+        "",
+    )
+}
+
+/// ADR 0064: a window without a sash shows its frame and glazing in the wall's middle.
+#[test]
+fn window_has_glazing_lines() {
+    let walls = edges(&geo(&window_house("Window", "")), kind::WALL);
+    // the glazing inset by 5 cm in the plane y = 0
+    assert!(covers(&walls, 1.6, 0.0, 0.95), "the glazing's bottom");
+    assert!(covers(&walls, 1.6, 0.0, 2.05), "the glazing's top");
+    assert!(covers(&walls, 1.6, 0.0, 0.9), "the frame on the sill");
+    // no mullion in a single window
+    assert!(!covers(&walls, 1.6, 0.0, 1.5));
+    // a window with a contact has its own 3D sash: no glazing lines
+    let with_sash = edges(
+        &geo(&window_house(
+            "Window",
+            r#", contact: Some(Entity("binary_sensor.w"))"#,
+        )),
+        kind::WALL,
+    );
+    assert!(!covers(&with_sash, 1.6, 0.0, 0.95));
+}
+
+#[test]
+fn double_window_has_a_mullion() {
+    let walls = edges(&geo(&window_house("DoubleWindow", "")), kind::WALL);
+    let mullion = walls
+        .iter()
+        .any(|(e, _, _)| vertical(e) && near_xy(e, 1.6, 0.0) && (e[0].z - e[1].z).abs() > 1.0);
+    assert!(mullion);
+}
+
+/// ADR 0064: every door draws its swing on the floor: a quarter arc of its width from the
+/// closed leaf to the open one, and the open leaf.
+#[test]
+fn door_has_a_swing_arc() {
+    // the door from x = 1 to 1.9 hinged left, swinging inward (the wall's left, +y)
+    let h = house(
+        STRAIGHT,
+        r#"Wall(id: "w1", from: "a", to: "c", thickness: 0.2, openings: [
+                Opening(id: "d", kind: Door, offset: 1.0, width: 0.9, sill: 0.0, height: 2.1, hinge: Left, swing: Inward)])"#,
+        "",
+    );
+    let floor = edges(&geo(&h), kind::DOOR_SWING);
+    let z = outline::SYMBOL_LIFT_M;
+    // the open leaf from the hinge (1, 0) to (1, 0.9)
+    assert!(covers(&floor, 1.0, 0.45, z), "{floor:?}");
+    // the arc passes 45° between closed and open
+    let mid = (
+        1.0 + 0.9 * std::f32::consts::FRAC_1_SQRT_2,
+        0.9 * std::f32::consts::FRAC_1_SQRT_2,
+    );
+    let near_arc = floor.iter().any(|([a, b], _, _)| {
+        let m = (*a + *b) / 2.0;
+        (m.x - mid.0).abs() < 0.06 && (m.y - mid.1).abs() < 0.06
+    });
+    assert!(near_arc);
+    assert!(
+        floor.iter().all(|(_, t, _)| *t == u32::MAX),
+        "on the floor's slot"
+    );
 }

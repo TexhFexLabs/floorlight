@@ -309,11 +309,14 @@ fn edges_carry_their_wall_tag() {
     assert_eq!(f.edge_kinds.len(), f.edges.len());
     let walls = h.floors[0].walls.len() as u32;
     assert!(f.edge_tags.iter().any(|&t| t < walls), "wall edges");
-    assert!(
-        !f.edge_tags.contains(&u32::MAX),
-        "no floor outline along walls"
-    );
-    assert!(f.edge_tags.iter().chain(&f.edge_tags2).all(|&t| t < walls));
+    // only the door's swing symbol lies on the floor's slot: no outline along the walls
+    for (i, &t) in f.edge_tags.iter().enumerate() {
+        if t == u32::MAX {
+            assert_eq!(f.edge_kinds[i], floorlight_house::outline::kind::DOOR_SWING);
+        } else {
+            assert!(t < walls && f.edge_tags2[i] < walls);
+        }
+    }
     // an edge at the top of wall w1 (y = -0.12 … 0.12, z = 2.6) belongs to w1
     let top_w1 = f
         .edges

@@ -13,8 +13,7 @@ use glam::{Mat4, Vec2, Vec3};
 
 use crate::scene::{EdgeInstance, object_model};
 
-/// Floor symbols sit this far above the slab (metres).
-pub const SYMBOL_LIFT_M: f32 = 0.01;
+pub use floorlight_house::outline::SYMBOL_LIFT_M;
 /// The plan symbol's radius: half the lamp's width, kept within these bounds (metres).
 pub const SYMBOL_RADIUS_M: (f32, f32) = (0.12, 0.35);
 /// Segments of the plan symbol's circle.

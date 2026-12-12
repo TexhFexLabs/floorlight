@@ -3,7 +3,7 @@
 
 use glam::{Vec2, Vec3};
 
-use crate::model::Floor;
+use crate::model::{Floor, OpeningKind};
 use crate::openings::wall_holes;
 use crate::walls::{EdgeKind, Footprint, GeometryError};
 
@@ -147,7 +147,13 @@ pub mod kind {
     pub const FOOTPRINT: u8 = 4;
     /// A lamp's own outline.
     pub const LAMP_OUTLINE: u8 = 5;
+    /// A door's swing arc and open leaf on the floor.
+    pub const DOOR_SWING: u8 = 6;
 }
+
+/// Plan symbols on the floor (door swings, lamp symbols, footprints) sit this far above
+/// the slab, clear of the walls' bottom lines (metres).
+pub const SYMBOL_LIFT_M: f32 = 0.01;
 
 const EPS: f32 = 1e-4;
 /// A vertical line marks a union-boundary corner turning more than this.
@@ -418,9 +424,63 @@ pub(crate) fn wall_outline(
                     push(at(t, -1.0, lintel), at(t, 1.0, lintel));
                 }
             }
+            // a window without a sash of its own (no contact): its frame on the reveals
+            // and the glazing inset in the wall's middle, a mullion for a double window
+            let o = h.opening;
+            let leafless = o.contact.is_none() && o.contact_right.is_none();
+            if o.kind != OpeningKind::Door && leafless {
+                let rect = |push: &mut dyn FnMut(Vec3, Vec3), s: f32, e: f32, lo: f32, hi: f32| {
+                    let c = |t: f32, z: f32| at(t, 0.0, z);
+                    push(c(s, lo), c(e, lo));
+                    push(c(e, lo), c(e, hi));
+                    push(c(e, hi), c(s, hi));
+                    push(c(s, hi), c(s, lo));
+                };
+                rect(&mut push, h.s, h.e, sill, lintel);
+                let f = WINDOW_FRAME_M
+                    .min((h.e - h.s) / 4.0)
+                    .min((lintel - sill) / 4.0);
+                rect(&mut push, h.s + f, h.e - f, sill + f, lintel - f);
+                if o.kind == OpeningKind::DoubleWindow {
+                    let mid = (h.s + h.e) / 2.0;
+                    push(at(mid, 0.0, sill + f), at(mid, 0.0, lintel - f));
+                }
+            }
         }
     }
     Ok(merge_segments(&segs))
+}
+
+/// The frame width of a window's glazing line (metres).
+const WINDOW_FRAME_M: f32 = 0.05;
+/// Segments of a door's swing arc.
+const SWING_SEGMENTS: usize = 12;
+
+/// The plan symbol of every door (ADR 0064): the swing arc on the floor from the closed
+/// leaf to the open one, and the open leaf as a line, as on a blueprint.
+pub(crate) fn door_swings(floor: &Floor, pivots: &[crate::openings::OpeningPivot]) -> Vec<Seg> {
+    let mut segs = Vec::new();
+    for p in pivots.iter().filter(|p| p.kind == OpeningKind::Door) {
+        let side = match p.swing {
+            crate::model::Swing::Inward => p.inward,
+            crate::model::Swing::Outward => -p.inward,
+        };
+        let z = floor.elevation + p.sill + SYMBOL_LIFT_M;
+        let hinge = p.hinge_pos.truncate().extend(z);
+        let at = |a: f32| hinge + (p.closed_dir * a.cos() + side * a.sin()) * p.width;
+        let step = std::f32::consts::FRAC_PI_2 / SWING_SEGMENTS as f32;
+        for i in 0..SWING_SEGMENTS {
+            let a = i as f32 * step;
+            segs.push(Seg::new(at(a), at(a + step), u32::MAX, 0));
+        }
+        segs.push(Seg::new(
+            hinge,
+            at(std::f32::consts::FRAC_PI_2),
+            u32::MAX,
+            0,
+        ));
+    }
+    segs
 }
 
 /// Whether `p` lies inside `poly` or within `EPS` of its boundary.
