@@ -916,6 +916,12 @@ impl ApplicationHandler<WebEvent> for WebApp {
 
 /// The safe-area insets from the CSS variables `index.html` sets on `<body>` (D23).
 fn safe_insets() -> floorlight_ui::app::shell::Insets {
+    // Inside a frame (the Home Assistant panel through ingress, also in the Companion app)
+    // the embedding page keeps clear of the notch and the home indicator already; adding
+    // the insets again drew the big black bars above and below the app (owner E7).
+    if in_frame() {
+        return floorlight_ui::app::shell::Insets::default();
+    }
     let read = || -> Option<[f32; 4]> {
         let window = web_sys::window()?;
         let body = window.document()?.body()?;
@@ -940,6 +946,18 @@ fn safe_insets() -> floorlight_ui::app::shell::Insets {
         right,
         bottom,
         left,
+    }
+}
+
+/// Whether the client runs inside a frame (the HA ingress panel). A cross-origin parent
+/// makes `window.top` unreadable, which also means a frame.
+fn in_frame() -> bool {
+    let Some(w) = web_sys::window() else {
+        return false;
+    };
+    match w.top() {
+        Ok(Some(top)) => !js_sys::Object::is(&top, &w),
+        _ => true,
     }
 }
 
