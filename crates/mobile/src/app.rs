@@ -469,20 +469,18 @@ impl MobileApp {
             return;
         }
         let instance = create_instance(wgpu::Backends::METAL, None);
-        let gpu = crate::surface::create(&instance, layer)
+        let gpu = crate::surface::create(&instance, layer).and_then(|surface| {
+            block_on(GpuContext::with_instance(
+                instance,
+                GpuOptions {
+                    backends: wgpu::Backends::METAL,
+                    ..GpuOptions::default()
+                },
+                Some(&surface),
+            ))
+            .map(|gpu| (gpu, surface))
             .map_err(|e| e.to_string())
-            .and_then(|surface| {
-                block_on(GpuContext::with_instance(
-                    instance,
-                    GpuOptions {
-                        backends: wgpu::Backends::METAL,
-                        ..GpuOptions::default()
-                    },
-                    Some(&surface),
-                ))
-                .map(|gpu| (gpu, surface))
-                .map_err(|e| e.to_string())
-            });
+        });
         match gpu {
             Ok((gpu, surface)) => {
                 self.shell

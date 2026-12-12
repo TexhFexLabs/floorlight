@@ -22,14 +22,22 @@ impl Layer {
 /// Creates a surface on `layer`.
 ///
 /// # Errors
-/// wgpu refuses the layer (no Metal backend, a wrong pointer type).
-pub fn create(
-    instance: &wgpu::Instance,
-    layer: Layer,
-) -> Result<wgpu::Surface<'static>, wgpu::CreateSurfaceError> {
-    // SAFETY: `Layer::from_raw`'s contract: the pointer is a live `CAMetalLayer` that
-    // outlives the surface and is used on the main thread only.
-    unsafe {
-        instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer.0))
+/// wgpu refuses the layer (no Metal backend, a wrong pointer type), or the target has no
+/// Core Animation (the crate builds everywhere for tests and CI; it runs on Apple only).
+pub fn create(instance: &wgpu::Instance, layer: Layer) -> Result<wgpu::Surface<'static>, String> {
+    #[cfg(target_vendor = "apple")]
+    {
+        // SAFETY: `Layer::from_raw`'s contract: the pointer is a live `CAMetalLayer` that
+        // outlives the surface and is used on the main thread only.
+        unsafe {
+            instance
+                .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer.0))
+                .map_err(|e| e.to_string())
+        }
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        let _ = (instance, layer.0);
+        Err("a CAMetalLayer surface needs an Apple target".to_owned())
     }
 }
