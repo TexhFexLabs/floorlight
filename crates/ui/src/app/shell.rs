@@ -5329,8 +5329,11 @@ fn build_ui(
                     if chrome_out.import {
                         ui.import_request = true;
                     }
-                    // the media pill at the bottom centre (P8.11.1, ADR 0047)
-                    if editor.is_none() {
+                    // the media pill at the bottom centre (P8.11.1, ADR 0047); a bottom sheet
+                    // (phone, compact) owns the bottom while it is open
+                    let sheet_open = (ui.panel.is_some() || ui.info_card.is_some())
+                        && bp != crate::ds::layout::Breakpoint::Desktop;
+                    if editor.is_none() && !sheet_open {
                         let art = ui
                             .media_bar
                             .shown
