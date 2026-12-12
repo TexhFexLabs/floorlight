@@ -66,7 +66,7 @@ pub struct Args {
     pub ha_url: Option<String>,
     /// Offscreen size for `--bench` (default 1920 × 1080).
     pub size: Option<(u32, u32)>,
-    /// `--quality low|medium|high|auto` for `--bench` (P5.3.2); default: Auto.
+    /// `--quality low|mobile|medium|high|ultra|auto` for `--bench` (P5.3.2, ADR 0065); default: Auto.
     pub quality: Option<floorlight_render::Quality>,
     /// Extra PEM CA certificates for `wss://` (self-signed Home Assistant).
     pub ca_file: Option<PathBuf>,
@@ -175,7 +175,7 @@ pub fn validate_ha_url(url: &str) -> Result<(), String> {
 }
 
 pub const USAGE: &str = "usage: floorlight [--house <file.ron>] [--ha-url <ws(s)://host:port/api/websocket>] \
-[--role standalone|hub|hub+app|client] [--port <n>] [--connect <host[:port]>] [--bench idle|idle-live|orbit|orbit-lit|toggle|startup|ui-anim] [--quality low|medium|high|auto] [--remote] [--size <W>x<H>] [--ca-file <ca.pem>] \
+[--role standalone|hub|hub+app|client] [--port <n>] [--connect <host[:port]>] [--bench idle|idle-live|orbit|orbit-lit|toggle|startup|ui-anim] [--quality low|mobile|medium|high|ultra|auto] [--remote] [--size <W>x<H>] [--ca-file <ca.pem>] \
 [--touch-editor] [--import <file.sh3>] [--kiosk] [--demo] [--gallery] [--gallery-objects]
        floorlight hub pair --role viewer|controller|admin [--port <n>]
        floorlight import <file.ron|file.sh3|bundle.floorlight> [--with-secrets]
@@ -299,7 +299,7 @@ pub fn parse_args(it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--quality" => {
                 let v = value("--quality")?;
                 args.quality = Some(floorlight_render::Quality::parse(&v).ok_or_else(|| {
-                    format!("unknown quality `{v}` (low, medium, high, ultra, auto)")
+                    format!("unknown quality `{v}` (low, mobile, medium, high, ultra, auto)")
                 })?);
             }
             "--touch-editor" => args.touch_editor = true,

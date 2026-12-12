@@ -255,7 +255,8 @@ struct ShadowPass {
     renders: u64,
     last: bool,
     /// 16-tap PCF (Ultra, ADR 0045).
-    pcf16: bool,
+    /// Shadow taps: 4, 9 or 16 (`QualitySettings::pcf_taps`).
+    pcf_taps: u32,
 }
 
 impl ShadowPass {
@@ -381,7 +382,7 @@ impl ShadowPass {
             dirty: true,
             renders: 0,
             last: false,
-            pcf16: false,
+            pcf_taps: 9,
         }
     }
 
@@ -404,7 +405,12 @@ impl ShadowPass {
                     1.0,
                     if self.day { 1.0 } else { 0.0 },
                     1.0 / self.map.size as f32,
-                    if self.pcf16 { 1.0 } else { 0.0 },
+                    // common.wgsl `sun_visibility`: 0 = 3×3, 1 = 16 Poisson, 2 = 2×2
+                    match self.pcf_taps {
+                        16.. => 1.0,
+                        ..=4 => 2.0,
+                        _ => 0.0,
+                    },
                 ],
                 ..base
             },
@@ -736,8 +742,9 @@ const INSTANCE_ATTRS: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
     2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4,
     8 => Uint32x4
 ];
-const EDGE_ATTRS: [wgpu::VertexAttribute; 3] =
-    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32];
+const EDGE_ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+    0 => Float32x3, 1 => Float32x3, 2 => Uint32, 3 => Uint32, 4 => Uint32
+];
 const GLOW_ATTRS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
     1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Uint32x4
 ];
@@ -956,6 +963,8 @@ struct PipelineSpec<'a> {
     cull: Option<wgpu::Face>,
     blend: Option<wgpu::BlendState>,
     depth_write: bool,
+    /// `LessEqual` everywhere but the x-ray pass (`Greater`, ADR 0064).
+    depth_compare: wgpu::CompareFunction,
     /// Vertex and fragment entry points.
     entries: (&'a str, &'a str),
 }
@@ -985,7 +994,7 @@ fn pipeline(
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
                 depth_write_enabled: Some(spec.depth_write),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                depth_compare: Some(spec.depth_compare),
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
@@ -1105,6 +1114,7 @@ fn scene_pipelines(
             cull: Some(wgpu::Face::Back),
             blend: None,
             depth_write: true,
+            depth_compare: wgpu::CompareFunction::LessEqual,
             entries: ("vs_main", "fs_main"),
         },
     );
@@ -1120,6 +1130,7 @@ fn scene_pipelines(
             cull: Some(wgpu::Face::Back),
             blend: None,
             depth_write: true,
+            depth_compare: wgpu::CompareFunction::LessEqual,
             entries: ("vs_main", "fs_main"),
         },
     );
@@ -1135,7 +1146,25 @@ fn scene_pipelines(
             cull: None,
             blend: Some(wgpu::BlendState::ALPHA_BLENDING),
             depth_write: false,
+            depth_compare: wgpu::CompareFunction::LessEqual,
             entries: ("vs_main", "fs_main"),
+        },
+    );
+    // the x-ray pass (ADR 0064): the same segments where something hides them
+    let edge_hidden_pipeline = pipeline(
+        gpu,
+        layout,
+        format,
+        msaa,
+        &PipelineSpec {
+            label: "edges hidden",
+            body: include_str!("shaders/edges.wgsl"),
+            buffers: &[Some(edge_layout.clone())],
+            cull: None,
+            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+            depth_write: false,
+            depth_compare: wgpu::CompareFunction::Greater,
+            entries: ("vs_main", "fs_hidden"),
         },
     );
     // the edge glow (ADR 0056): the same segments, wide and soft, added on top
@@ -1162,6 +1191,7 @@ fn scene_pipelines(
                 },
             }),
             depth_write: false,
+            depth_compare: wgpu::CompareFunction::LessEqual,
             entries: ("vs_glow", "fs_glow"),
         },
     );
@@ -1169,6 +1199,7 @@ fn scene_pipelines(
         wall: wall_pipeline,
         block: block_pipeline,
         edge: edge_pipeline,
+        edge_hidden: edge_hidden_pipeline,
         edge_glow: edge_glow_pipeline,
     }
 }
@@ -1178,6 +1209,7 @@ struct ScenePipelines {
     wall: wgpu::RenderPipeline,
     block: wgpu::RenderPipeline,
     edge: wgpu::RenderPipeline,
+    edge_hidden: wgpu::RenderPipeline,
     edge_glow: wgpu::RenderPipeline,
 }
 
@@ -1540,7 +1572,13 @@ impl Renderer {
     /// MSAA or the scale change, the shadow map is resized and marked dirty, cones follow.
     /// The same preset again does nothing. 4× MSAA falls back to 1× where unsupported.
     pub fn set_quality(&mut self, gpu: &GpuContext, q: crate::quality::QualitySettings) {
-        let msaa = crate::gpu::supported_msaa(&gpu.adapter, self.color_format, q.msaa);
+        // Mobile leaves MSAA to WebGPU (ADR 0065)
+        let wanted = if !q.msaa_on_gl && gpu.info.backend == wgpu::Backend::Gl {
+            1
+        } else {
+            q.msaa
+        };
+        let msaa = crate::gpu::supported_msaa(&gpu.adapter, self.color_format, wanted);
         let q = crate::quality::QualitySettings { msaa, ..q };
         if q == self.quality {
             return;
@@ -1552,9 +1590,8 @@ impl Renderer {
                 .rebuild(gpu, &self.layout, self.color_format, msaa);
             self.grid.rebuild(gpu, self.color_format, msaa);
         }
-        let pcf16 = q.pcf_taps >= 16;
-        if pcf16 != self.shadow.pcf16 {
-            self.shadow.pcf16 = pcf16;
+        if q.pcf_taps != self.shadow.pcf_taps {
+            self.shadow.pcf_taps = q.pcf_taps;
             self.shadow.write_light(gpu);
         }
         if q.shadow != self.shadow.size {
@@ -1694,7 +1731,9 @@ impl Renderer {
             std::mem::offset_of!(ColorsUniform, heat_slots) as u64,
             bytemuck::bytes_of(&heat_slots),
         );
-        let edges = edge_instances(geo);
+        let mut edges = edge_instances(geo);
+        // lamp symbols, lamp outlines and object footprints (ADR 0064)
+        edges.extend_from_slice(&objects.edges);
         self.edges = (!edges.is_empty()).then(|| {
             (
                 TrackedBuffer::with_data(
@@ -1957,9 +1996,11 @@ impl Renderer {
     /// Records one 3D scene pass into the cached scene texture (P8.2.1). Follow with
     /// [`Renderer::present`] to blit onto the surface (UI-only frames call `present` alone).
     pub fn render(&mut self, gpu: &GpuContext, camera: &CameraUniform) -> wgpu::CommandBuffer {
-        // viewport.w: Ultra's smooth edges (ADR 0045)
+        // viewport.z: the edge core in scene pixels, one CSS pixel at the display scale
+        // and the render scale; viewport.w: the x-ray pass (ADR 0064)
         let mut cam = *camera;
-        cam.viewport[3] = if self.quality.edge_quads { 1.0 } else { 0.0 };
+        cam.viewport[2] = self.edge_width_px();
+        cam.viewport[3] = if self.quality.xray { 1.0 } else { 0.0 };
         self.flush_lamps(gpu);
         gpu.queue
             .write_buffer(&self.globals.buffer, 0, bytemuck::bytes_of(&cam));
@@ -2034,6 +2075,11 @@ impl Renderer {
                 pass.set_vertex_buffer(0, buf.buffer.slice(..));
                 pass.draw(0..6, 0..*count);
                 calls += 1;
+                if self.quality.xray {
+                    pass.set_pipeline(&self.pipes.edge_hidden);
+                    pass.draw(0..6, 0..*count);
+                    calls += 1;
+                }
                 if glow_edges {
                     pass.set_pipeline(&self.pipes.edge_glow);
                     pass.draw(0..6, 0..*count);
@@ -2095,8 +2141,17 @@ impl Renderer {
         true
     }
 
-    /// The display scale the backdrop blur radius follows (points, not pixels; preview 5).
-    /// A change blurs again on the next [`Self::blur_backdrop`].
+    /// The edge core width in scene pixels: [`crate::scene::EDGE_CSS_PX`] at the display
+    /// scale ([`Self::set_backdrop_scale`]) and the scene's render scale, at least 1 px
+    /// (ADR 0064).
+    pub fn edge_width_px(&self) -> f32 {
+        let scene = self.render_size().0 as f32 / self.size().0.max(1) as f32;
+        (crate::scene::EDGE_CSS_PX * self.backdrop_scale * scene).max(1.0)
+    }
+
+    /// The display scale (pixels per point) the backdrop blur radius and the edge width
+    /// follow (points, not pixels; preview 5, ADR 0064). A change blurs again on the next
+    /// [`Self::blur_backdrop`].
     pub fn set_backdrop_scale(&mut self, gpu: &GpuContext, pixels_per_point: f32) {
         self.backdrop_scale = pixels_per_point;
         if let Some(b) = &mut self.blur
@@ -2232,9 +2287,9 @@ impl Renderer {
         calls
     }
 
-    /// The level of detail of the part shapes: Low only at quality Low (scale below 1).
+    /// The level of detail of the part shapes: Low at quality Low and Mobile.
     fn lod(&self) -> floorlight_house::shapes::Lod {
-        if self.quality.scale < 1.0 {
+        if self.quality.low_lod {
             floorlight_house::shapes::Lod::Low
         } else {
             floorlight_house::shapes::Lod::High

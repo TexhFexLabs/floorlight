@@ -129,10 +129,12 @@ strip = true
 lto = "thin"
 codegen-units = 1
 
-# The browser client (P3.3.3): smallest code, full LTO. `cargo xtask web-build` uses it.
+# The browser client (P3.3.3): full LTO. `cargo xtask web-build` uses it. opt-level 3
+# since ADR 0065: about 22 % less main-thread time per frame than "z" for 0.5 MiB more
+# first load (3.6 of 5 MiB gzip); `--opt z|s|3` and `--simd` override it for comparisons.
 [profile.web]
 inherits = "release"
-opt-level = "z"
+opt-level = 3
 lto = true
 # wasm-bindgen needs the target_features section; wasm-opt strips the rest
 strip = false

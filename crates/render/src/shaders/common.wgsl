@@ -116,7 +116,8 @@ const PCF16 = array<vec2<f32>, 16>(
     vec2<f32>(0.31, -1.95),
 );
 
-// 1 = lit by the sun, 0 = in shadow; 3×3 PCF, or 16 Poisson taps at Ultra.
+// 1 = lit by the sun, 0 = in shadow; 3×3 PCF, 16 Poisson taps at Ultra, or 2×2 taps at
+// half-texel offsets on the Mobile tier (light.params.w: 0, 1, 2; ADR 0065).
 fn sun_visibility(world: vec3<f32>) -> f32 {
     let p = light.view_proj * vec4<f32>(world, 1.0);
     let ndc = p.xyz / p.w;
@@ -125,6 +126,13 @@ fn sun_visibility(world: vec3<f32>) -> f32 {
         return 1.0;
     }
     var sum = 0.0;
+    if (light.params.w > 1.5) {
+        for (var i = 0; i < 4; i++) {
+            let o = vec2<f32>(f32(i & 1) - 0.5, f32(i >> 1u) - 0.5) * light.params.z;
+            sum += textureSampleCompareLevel(shadow_tex, shadow_sampler, uv + o, ndc.z);
+        }
+        return sum / 4.0;
+    }
     if (light.params.w > 0.5) {
         for (var i = 0; i < 16; i++) {
             let o = PCF16[i] * light.params.z;

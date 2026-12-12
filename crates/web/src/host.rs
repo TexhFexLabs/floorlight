@@ -288,6 +288,7 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
             before_unload: None,
             #[cfg(feature = "demo-site")]
             memory_settings: floorlight_ui::app::settings::DeviceSettings::default(),
+            touch: detect_touch(),
         },
         backend,
         server,
@@ -386,6 +387,28 @@ struct WebHost {
     /// Ephemeral settings for the static browser demo (discarded on browser reload).
     #[cfg(feature = "demo-site")]
     memory_settings: floorlight_ui::app::settings::DeviceSettings,
+    /// A phone or small tablet: the Mobile quality tier (ADR 0065).
+    touch: bool,
+}
+
+/// Whether the browser runs on a phone or small tablet (ADR 0065): a coarse primary
+/// pointer, touch points, and a short screen side below 900 CSS pixels.
+fn detect_touch() -> bool {
+    let Some(w) = web_sys::window() else {
+        return false;
+    };
+    let coarse = w
+        .match_media("(pointer: coarse)")
+        .ok()
+        .flatten()
+        .is_some_and(|m| m.matches());
+    let points = u32::try_from(w.navigator().max_touch_points()).unwrap_or(0);
+    let short = w
+        .screen()
+        .ok()
+        .map(|s| s.width().unwrap_or(0).min(s.height().unwrap_or(0)))
+        .unwrap_or(0);
+    floorlight_render::touch_tier(coarse, points, short as f32)
 }
 
 type HouseSlot = Rc<std::cell::RefCell<Option<(String, Option<Vec<u8>>)>>>;
@@ -405,6 +428,10 @@ impl Host for WebHost {
         {
             let _ = h.replace_state_with_url(&JsValue::from_str("floorlight"), "", Some(&url));
         }
+    }
+
+    fn touch_device(&self) -> bool {
+        self.touch
     }
 
     fn reload_page(&mut self) -> bool {

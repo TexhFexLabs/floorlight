@@ -281,17 +281,10 @@ pub fn wall_footprints(floor: &Floor) -> Result<Vec<(WallId, Vec<Vec2>)>, Geomet
 /// Joint faces (where two walls meet) become **end caps** on the wall's own slot (ADR
 /// 0044, D29): while both walls are high they lie inside the solid; when the cutaway
 /// lowers one wall, the high wall's cap closes the cut instead of showing its inside.
+///
+/// The outline edges do not come from this mesh but from the footprint union (ADR 0063,
+/// `outline::wall_outline`).
 pub fn build_wall_mesh(floor: &Floor) -> Result<WallMesh, GeometryError> {
-    wall_mesh(floor, true)
-}
-
-/// [`build_wall_mesh`] without the end caps at joints: the feature edges are taken from
-/// this one, so two high walls show no line across their mitre (P8.9.1).
-pub(crate) fn build_wall_mesh_for_edges(floor: &Floor) -> Result<WallMesh, GeometryError> {
-    wall_mesh(floor, false)
-}
-
-fn wall_mesh(floor: &Floor, joint_caps: bool) -> Result<WallMesh, GeometryError> {
     let fps = footprints(floor)?;
     let mut out = WallMesh::default();
     for (i, (fp, w)) in fps.iter().zip(&floor.walls).enumerate() {
@@ -304,7 +297,6 @@ fn wall_mesh(floor: &Floor, joint_caps: bool) -> Result<WallMesh, GeometryError>
         for k in 0..n {
             let (p, q) = (fp.pts[k], fp.pts[(k + 1) % n]);
             match fp.kinds[k] {
-                EdgeKind::Joint if !joint_caps => {}
                 EdgeKind::Side if !holes.is_empty() => {
                     crate::openings::extrude_side(&mut out.mesh, fp, p, q, &holes, z0, z1, tag);
                 }
@@ -334,4 +326,72 @@ pub(crate) fn extrude_edge(mesh: &mut Mesh, p: Vec2, q: Vec2, z0: f32, z1: f32, 
         normal,
         tag,
     );
+}
+
+/// Two walls through a node continue each other when they deviate from a straight line by
+/// less than this (ADR 0063).
+const CHAIN_MAX_DEG: f32 = 15.0;
+
+/// The collinear wall chain of every wall (in `Floor::walls` order), numbered from 0 in
+/// the order of each chain's first wall (ADR 0063). At every node each wall continues
+/// into its most opposite partner when the two deviate from straight by less than 15°:
+/// the two walls of a straight degree-2 node, the through pair of a T. Walls with bad
+/// nodes form a chain of their own.
+pub fn wall_chains(floor: &Floor) -> Vec<u32> {
+    let n = floor.walls.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    let mut at: std::collections::BTreeMap<&NodeId, Vec<(usize, Vec2)>> = Default::default();
+    for (i, w) in floor.walls.iter().enumerate() {
+        let (Some(&a), Some(&b)) = (floor.nodes.get(&w.from), floor.nodes.get(&w.to)) else {
+            continue;
+        };
+        let d = (Vec2::from(b) - Vec2::from(a)).normalize_or_zero();
+        if d == Vec2::ZERO {
+            continue;
+        }
+        at.entry(&w.from).or_default().push((i, d));
+        at.entry(&w.to).or_default().push((i, -d));
+    }
+    let limit = -CHAIN_MAX_DEG.to_radians().cos();
+    for inc in at.values() {
+        // candidate pairs, most opposite first
+        let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
+        for (x, &(wi, di)) in inc.iter().enumerate() {
+            for &(wj, dj) in &inc[x + 1..] {
+                let dot = di.dot(dj);
+                if wi != wj && dot < limit {
+                    pairs.push((dot, wi, wj));
+                }
+            }
+        }
+        pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut used: Vec<usize> = Vec::new();
+        for (_, wi, wj) in pairs {
+            if used.contains(&wi) || used.contains(&wj) {
+                continue;
+            }
+            used.extend([wi, wj]);
+            let (ri, rj) = (root(&mut parent, wi), root(&mut parent, wj));
+            parent[ri.max(rj)] = ri.min(rj);
+        }
+    }
+    let mut ids: Vec<u32> = vec![u32::MAX; n];
+    let mut next = 0;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let r = root(&mut parent, i);
+        if ids[r] == u32::MAX {
+            ids[r] = next;
+            next += 1;
+        }
+        out.push(ids[r]);
+    }
+    out
 }

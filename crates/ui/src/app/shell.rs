@@ -503,6 +503,13 @@ pub struct Shell {
     quality_pref: Option<floorlight_render::Quality>,
     /// Auto quality's watcher (only while the preference is Auto).
     auto_quality: Option<super::quality::AutoQuality>,
+    /// The dynamic resolution below Low (ADR 0065), applied with the next quality step.
+    quality_resolution: f32,
+    /// The level and display scale the renderer's quality was last set for: a new
+    /// display scale sets it again (the DPR cap of Mobile and Low depends on it).
+    quality_applied: Option<(floorlight_render::Quality, f32)>,
+    /// An Auto step to store in the device prefs on the next frame (ADR 0065).
+    auto_save: Option<super::quality::AutoStep>,
     /// A step down to apply in the next frame.
     quality_step: Option<floorlight_render::Quality>,
     /// Instance updates of the current frame, reused.
@@ -647,6 +654,9 @@ impl Shell {
             last_frame_ms: None,
             quality_pref: None,
             auto_quality: None,
+            quality_resolution: 1.0,
+            quality_applied: None,
+            auto_save: None,
             quality_step: None,
             surface_retries: 0,
             changes: Vec::with_capacity(64),
@@ -1184,10 +1194,16 @@ impl Shell {
         self.ui.record_frame_ms(ms);
         // Auto quality steps down after 3 s of slow interaction frames (P5.3.2, Q3)
         if let (Some(auto), Some(now)) = (&mut self.auto_quality, self.last_frame_ms)
-            && let Some(level) = auto.on_frame(now, ms, self.animating)
+            && let Some(step) = auto.on_frame(now, ms, self.animating)
         {
-            tracing::info!(quality = level.as_str(), "auto quality steps down");
-            self.quality_step = Some(level);
+            tracing::info!(
+                quality = step.level.as_str(),
+                resolution = step.resolution,
+                "auto quality steps"
+            );
+            self.quality_step = Some(step.level);
+            self.quality_resolution = step.resolution;
+            self.auto_save = Some(step);
             self.request_redraw();
         }
     }
@@ -1231,6 +1247,11 @@ impl Shell {
             ..
         } = self.prepare_frame(now_ms, dt_ms, host);
         let mut new_prefs = prefs;
+        // where Auto stepped to is this device's next start (ADR 0065)
+        if let Some(step) = self.auto_save.take() {
+            new_prefs.auto_step = Some(step);
+        }
+        let touch = host.touch_device();
         let mut overlay_open = None;
         let mut overlay_dashboard = None;
         let Some(g) = &mut self.gfx else { return false };
@@ -1238,7 +1259,7 @@ impl Shell {
             self.quality_pref = Some(prefs.quality);
             let level = match prefs.quality {
                 floorlight_render::Quality::Auto => {
-                    floorlight_render::auto_level(g.gpu.info.backend, &g.gpu.info.name)
+                    floorlight_render::auto_level(g.gpu.info.backend, &g.gpu.info.name, touch)
                 }
                 // Ultra is desktop-only (ADR 0045): a config naming it on the web or a
                 // kiosk gets High
@@ -1249,11 +1270,32 @@ impl Shell {
                 }
                 q => q,
             };
-            self.auto_quality = (prefs.quality == floorlight_render::Quality::Auto)
-                .then(|| super::quality::AutoQuality::new(level));
+            self.quality_resolution = 1.0;
+            self.auto_quality = None;
+            let mut level = level;
+            if prefs.quality == floorlight_render::Quality::Auto {
+                // the stored step, never above what Auto picks here
+                let start = super::quality::auto_start(level, prefs.auto_step);
+                level = start.level;
+                self.quality_resolution = start.resolution;
+                self.auto_quality = Some(super::quality::AutoQuality::new(start, touch));
+            } else if prefs.auto_step.is_some() {
+                // a level picked by hand: Auto starts afresh when it is chosen again
+                new_prefs.auto_step = None;
+            }
+            self.quality_step = Some(level);
+        }
+        // the first frames run before egui knows the display scale, and a window can move
+        // to another screen: the DPR cap must follow (ADR 0065)
+        let ppp = self.egui_ctx.pixels_per_point();
+        if self.quality_step.is_none()
+            && let Some((level, at)) = self.quality_applied
+            && (at - ppp).abs() > 1e-3
+        {
             self.quality_step = Some(level);
         }
         if let Some(level) = self.quality_step.take() {
+            self.quality_applied = Some((level, ppp));
             tracing::info!(quality = level.as_str(), "quality");
             // Auto tunes its levels to the adapter (ADR 0049); a hand-picked level does not
             let settings = if self.auto_quality.is_some() {
@@ -1261,11 +1303,17 @@ impl Shell {
             } else {
                 floorlight_render::QualitySettings::of(level)
             }
-            // Ultra supersamples less on HiDPI screens (ADR 0045)
-            .for_display(self.egui_ctx.pixels_per_point());
+            // Ultra supersamples less on HiDPI screens (ADR 0045); Mobile and Low cap the
+            // effective DPR, and Auto's dynamic resolution goes below Low (ADR 0065)
+            .for_display(self.egui_ctx.pixels_per_point())
+            .with_resolution(self.quality_resolution);
             g.renderer.set_quality(&g.gpu, settings);
             self.ui.hud.quality = level.as_str();
         }
+        // the effective DPR of the 3D scene, for measuring on phones (ADR 0065)
+        self.ui.hud.render_dpr = self.egui_ctx.pixels_per_point()
+            * g.renderer.render_size().0 as f32
+            / g.renderer.size().0.max(1) as f32;
         // register, update or drop the blurred backdrop texture with egui (P8.2.2, D13)
         let b_rev = g.renderer.backdrop_revision();
         if b_rev != g.backdrop_rev {

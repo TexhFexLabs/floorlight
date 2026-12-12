@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 
 use glam::{Vec2, Vec3};
 
-use crate::edges::feature_edges_tagged;
 use crate::mesh::{Mesh, WallMesh};
 use crate::model::{Floor, FloorId, House};
 use crate::openings::{OpeningPivot, opening_pivots};
+use crate::outline::{OUTDOOR_DROP_M, Seg, door_swings, floor_outline, kind, wall_outline};
 use crate::roof::{ROOF_TAG, build_roof};
 use crate::walls::{EdgeKind, GeometryError, build_wall_mesh, footprints};
 
@@ -44,6 +44,11 @@ pub struct FloorGeometry {
     /// The wall index of each edge (`u32::MAX` for floor outlines, `ROOF_TAG` for the
     /// roof).
     pub edge_tags: Vec<u32>,
+    /// A second wall for edges two walls share (a corner's vertical, ADR 0063): the edge
+    /// stays while either wall is high. Equal to `edge_tags` otherwise.
+    pub edge_tags2: Vec<u32>,
+    /// The kind of each edge ([`crate::outline::kind`]).
+    pub edge_kinds: Vec<u8>,
     /// The room (index in `Floor::rooms`) each wall vertex faces, `u32::MAX` for none
     /// (an outside face, a wall top). Lamp light stays in its room (L2, ADR 0052).
     pub wall_rooms: Vec<u32>,
@@ -226,9 +231,14 @@ fn build_floor_meshes_with_rooms(floor: &Floor) -> Result<(FloorMeshes, Vec<u32>
     let mut out = FloorMeshes::default();
     let mut rooms = Vec::new();
     for (i, room) in floor.rooms.iter().enumerate() {
-        let tag = if room.outdoor { OUTDOOR_TAG } else { u32::MAX };
-        out.floor
-            .polygon(&room_points(floor, room), floor.elevation, true, tag);
+        // an outdoor slab sits a little lower: where a terrace polygon overlaps a room the
+        // room's slab wins instead of fighting with it (ADR 0063)
+        let (tag, z) = if room.outdoor {
+            (OUTDOOR_TAG, floor.elevation - OUTDOOR_DROP_M)
+        } else {
+            (u32::MAX, floor.elevation)
+        };
+        out.floor.polygon(&room_points(floor, room), z, true, tag);
         rooms.resize(out.floor.positions.len(), i as u32);
     }
     let covered = roofed(floor);
@@ -251,21 +261,32 @@ pub fn build_floor_geometry(
     let walls = build_wall_mesh(f)?;
     let (meshes, floor_rooms) = build_floor_meshes_with_rooms(f)?;
     let wall_rooms = facing_rooms(f, &walls.mesh);
-    // outlines without the joint end caps (P8.9.1): no line across a high corner's mitre
-    let outline = crate::walls::build_wall_mesh_for_edges(f)?;
-    let (mut edges, mut edge_tags): (Vec<_>, Vec<_>) =
-        feature_edges_tagged(&outline.mesh, EDGE_ANGLE_DEG)
-            .into_iter()
-            .unzip();
-    for (e, _) in feature_edges_tagged(&meshes.floor, EDGE_ANGLE_DEG) {
-        edges.push(e);
-        edge_tags.push(u32::MAX);
+    // clean outlines from the footprint union (ADR 0063), not from the mesh creases
+    let fps = footprints(f)?;
+    let chains = crate::walls::wall_chains(f);
+    let mut edges = Vec::new();
+    let mut edge_tags = Vec::new();
+    let mut edge_tags2 = Vec::new();
+    let mut edge_kinds = Vec::new();
+    let mut push = |s: &Seg, kind: u8| {
+        edges.push([s.a, s.b]);
+        edge_tags.push(s.tag);
+        edge_tags2.push(s.tag2);
+        edge_kinds.push(kind);
+    };
+    for s in wall_outline(f, &fps, &chains)? {
+        push(&s, kind::WALL);
     }
-    for &e in &meshes.roof_edges {
-        edges.push(e);
-        edge_tags.push(ROOF_TAG);
+    for s in floor_outline(f, &fps) {
+        push(&s, kind::FLOOR);
     }
     let pivots = opening_pivots(f)?;
+    for s in door_swings(f, &pivots) {
+        push(&s, kind::DOOR_SWING);
+    }
+    for &[a, b] in &meshes.roof_edges {
+        push(&Seg::new(a, b, ROOF_TAG, 0), kind::ROOF);
+    }
     Ok((
         FloorGeometry {
             id: f.id.clone(),
@@ -273,6 +294,8 @@ pub fn build_floor_geometry(
             meshes,
             edges,
             edge_tags,
+            edge_tags2,
+            edge_kinds,
             wall_rooms,
             floor_rooms,
             room_count: f.rooms.len() as u32,

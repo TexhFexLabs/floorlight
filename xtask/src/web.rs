@@ -2,9 +2,10 @@
 //!
 //! `cargo xtask web-build [--dev]`:
 //! 1. builds `floorlight-web` for `wasm32-unknown-unknown` (profile `web`: release with
-//!    `opt-level = "z"` and full LTO; `--dev`: the debug profile);
+//!    `opt-level = 3` and full LTO, ADR 0065; `--opt z|s|3` and `--simd` for comparisons;
+//!    `--dev`: the debug profile);
 //! 2. runs `wasm-bindgen --target web` (the CLI must match the crate version exactly);
-//! 3. runs `wasm-opt -Oz` (binaryen; not with `--dev`);
+//! 3. runs `wasm-opt` at the same level (binaryen; not with `--dev`);
 //! 4. puts a content hash into the JS and wasm file names (they are cached forever);
 //! 5. copies `index.html` (with the hashed script name), the manifest, the service worker
 //!    and the icons;
@@ -102,16 +103,46 @@ fn gzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
     enc.finish().map_err(|e| e.to_string())
 }
 
-pub fn web_build(root: &Path, args: impl Iterator<Item = String>) -> Result<(), String> {
-    let mut dev = false;
-    let mut demo = false;
-    for a in args {
+/// The optimisation of a web build (ADR 0065 A/B): the rustc `opt-level` of the `web`
+/// profile and the matching `wasm-opt` level, and whether to emit wasm SIMD.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WebOpt {
+    /// `z`, `s` or `3`.
+    pub level: char,
+    pub simd: bool,
+}
+
+impl Default for WebOpt {
+    fn default() -> Self {
+        // ADR 0065: opt-level 3 measured fastest within the first-load budget
+        Self {
+            level: '3',
+            simd: false,
+        }
+    }
+}
+
+/// The flags of `web-build`: `--dev`, `--demo`, `--opt <z|s|3>`, `--simd`.
+pub fn parse_web_flags(args: impl Iterator<Item = String>) -> Result<(bool, bool, WebOpt), String> {
+    let (mut dev, mut demo, mut opt) = (false, false, WebOpt::default());
+    let mut args = args;
+    while let Some(a) = args.next() {
         match a.as_str() {
             "--dev" => dev = true,
             "--demo" => demo = true,
+            "--simd" => opt.simd = true,
+            "--opt" => match args.next().as_deref() {
+                Some(l @ ("z" | "s" | "3")) => opt.level = l.chars().next().expect("one char"),
+                other => return Err(format!("--opt wants z, s or 3, not {other:?}")),
+            },
             other => return Err(format!("unknown flag `{other}`")),
         }
     }
+    Ok((dev, demo, opt))
+}
+
+pub fn web_build(root: &Path, args: impl Iterator<Item = String>) -> Result<(), String> {
+    let (dev, demo, opt) = parse_web_flags(args)?;
     let out = Command::new("wasm-bindgen")
         .arg("--version")
         .output()
@@ -141,6 +172,11 @@ pub fn web_build(root: &Path, args: impl Iterator<Item = String>) -> Result<(), 
     if demo {
         build.args(["--features", "demo-site"]);
     }
+    build.env("CARGO_PROFILE_WEB_OPT_LEVEL", opt.level.to_string());
+    if opt.simd {
+        let flags = std::env::var("RUSTFLAGS").unwrap_or_default();
+        build.env("RUSTFLAGS", format!("{flags} -C target-feature=+simd128"));
+    }
     let profile = if dev {
         "debug"
     } else {
@@ -165,8 +201,10 @@ pub fn web_build(root: &Path, args: impl Iterator<Item = String>) -> Result<(), 
     let bg = tmp.join("floorlight_web_bg.wasm");
     if !dev {
         run(Command::new("wasm-opt")
-            .args(["-Oz", "--strip-debug", "--strip-producers"])
+            .arg(format!("-O{}", opt.level))
+            .args(["--strip-debug", "--strip-producers"])
             .args(WASM_OPT_FEATURES)
+            .args(opt.simd.then_some("--enable-simd"))
             .arg(&bg)
             .arg("-o")
             .arg(&bg))?;
@@ -288,6 +326,29 @@ pub fn web_size_check(root: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn flags(a: &[&str]) -> Result<(bool, bool, WebOpt), String> {
+        parse_web_flags(a.iter().map(|s| (*s).to_owned()))
+    }
+
+    /// ADR 0065: the A/B flags of the web build.
+    #[test]
+    fn web_flags_parse() {
+        assert_eq!(flags(&[]).unwrap(), (false, false, WebOpt::default()));
+        assert_eq!(WebOpt::default().level, '3');
+        let (dev, demo, opt) = flags(&["--demo", "--opt", "3", "--simd"]).unwrap();
+        assert!(!dev && demo);
+        assert_eq!(
+            opt,
+            WebOpt {
+                level: '3',
+                simd: true
+            }
+        );
+        assert!(flags(&["--opt", "2"]).is_err());
+        assert!(flags(&["--opt"]).is_err());
+        assert!(flags(&["--fast"]).is_err());
+    }
 
     #[test]
     fn bindgen_version_must_match() {

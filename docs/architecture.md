@@ -69,7 +69,8 @@ web:         UI ⇄ replica ⇄ (browser WebSocket) ⇄ hub ⇄ core host ⇄ Ho
 - GPU limits are capped to Raspberry Pi (V3D) values on every platform: u16 indices, content textures ≤ 2048, window-sized targets ≤ 4096 (ADR 0035).
 - Static house geometry is rebuilt only on edits; markers and other dynamic things live in a separate layer.
 - Objects are built from a small **shape kit** (`floorlight_house::shapes`: rounded boxes, lathe profiles, extrusions; a Low level of detail for Low quality) and packed into one mesh atlas (`render::atlas`) whose ranges fit u16 indices; the catalogue (`house::presets`) maps every object id and look to kit parts (ADR 0046).
-- Quality Ultra (Mac and desktop only) adds SSAO, soft shadows and smoother edges; Auto never picks it (ADR 0045).
+- Quality Ultra (Mac and desktop only) adds supersampling, soft shadows and the edge glow; Auto never picks it (ADR 0045). Quality Mobile (phones, small tablets) caps the effective DPR at 1.5 and drops the costly passes; Auto starts touch devices there and steps below Low with a dynamic resolution (ADR 0065).
+- Edges are not mesh creases: `house::outline` builds wall outlines from the boundary of the footprint union, merged per support line and wall chain, plus floor outlines, door swings and window glazing; `render::symbols` adds lamp plan symbols, lamp outlines and footprints. All draw as one instanced line buffer in CSS-pixel width, with a faint x-ray pass (ADR 0063, 0064). `house::validate` reports wall-graph problems for the editor.
 
 ## Protocol stability
 

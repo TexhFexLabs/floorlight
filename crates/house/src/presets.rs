@@ -776,6 +776,18 @@ pub const PRESETS: &[Preset] = &[
             ce([-0.42, -0.42, 0.1], [0.42, 0.42, 0.12]),
         ],
     },
+    // ADR 0064: readable from above: a small canopy disc, ringed by the diffuser's lit top
+    // (the bright rim when on), over a drum diffuser; one emitter, one light, and only the
+    // shared cylinder mesh (no extra draw)
+    Preset {
+        id: "ceiling_dome",
+        group: Group::Lamps,
+        default_size: (0.45, 0.45, 0.12),
+        parts: &[
+            c([-0.28, -0.28, 0.84], [0.28, 0.28, 1.0]),
+            ce([-0.5, -0.5, 0.0], [0.5, 0.5, 0.84]),
+        ],
+    },
     Preset {
         id: "ceiling_panel",
         group: Group::Lamps,
@@ -1013,6 +1025,7 @@ pub const CATALOGUE_IDS: &[&str] = &[
     "shelf",
     "server",
     "pendant",
+    "ceiling_dome",
     "ceiling_panel",
     "spot",
     "floor_lamp_slim",
@@ -1050,10 +1063,12 @@ pub const OLD_IDS: &[(&str, &str)] = &[
 ];
 
 /// The default look of a lamp, sensor or server kind (ADR 0046); `None` keeps the
-/// kind's own parts (ceiling, LED strip and generic lamps, generic sensors, stations).
+/// kind's own parts (LED strip and generic lamps, generic sensors, stations). Ceiling
+/// lamps use the dome since ADR 0064.
 pub fn default_look(kind: &crate::model::ObjectKind) -> Option<&'static str> {
     use crate::model::{LampKind, ObjectKind, SensorKind};
     match kind {
+        ObjectKind::Lamp(LampKind::Ceiling) => Some("ceiling_dome"),
         ObjectKind::Lamp(LampKind::Pendant) => Some("pendant"),
         ObjectKind::Lamp(LampKind::FloorLamp) => Some("floor_lamp_slim"),
         ObjectKind::Lamp(LampKind::TableLamp) => Some("table_lamp_bloom"),

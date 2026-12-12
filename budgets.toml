@@ -52,6 +52,13 @@ startup_ms = 6000
 mode = "report-only"
 regression_pct = 20
 
+[venue.web-phone]   # ADR 0065: the web client on a phone (HA Companion app / mobile browser via the add-on ingress)
+# Quality Mobile (or Auto on a touch device), the 3D scene at an effective DPR of at most 1.5
+# (the ?stats HUD shows "Scene DPR" and the p95). Measured by hand on the device; no runner
+# drives a phone, so the gate reports only. Desktop, Pi and ZimaBoard budgets are unchanged.
+mode = "report-only"
+orbit_frame_p95_ms = 33.0
+
 [venue.mac]
 mode = "report-only"
 # Ultra (ADR 0045): 1440x900 logical on a Retina MacBook Pro M4 Pro (scale 1.25)

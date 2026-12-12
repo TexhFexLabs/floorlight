@@ -27,6 +27,8 @@ pub struct DevicePrefs {
     pub roof: bool,
     /// How much the UI moves (P8.1.5); quality Low always moves Reduced.
     pub motion: crate::ds::MotionMode,
+    /// Where quality Auto stepped to on this device, its next start (ADR 0065).
+    pub auto_step: Option<super::quality::AutoStep>,
 }
 
 impl Default for DevicePrefs {
@@ -38,6 +40,7 @@ impl Default for DevicePrefs {
             quality: floorlight_render::Quality::Auto,
             roof: true,
             motion: crate::ds::MotionMode::Subtle,
+            auto_step: None,
         }
     }
 }
@@ -56,13 +59,15 @@ impl DevicePrefs {
     /// The inverse of [`DevicePrefs::parse_pairs`].
     pub fn to_pairs(&self) -> String {
         format!(
-            "marker_density={};room_label_distance_m={};heatmap={};quality={};roof={};motion={}",
+            "marker_density={};room_label_distance_m={};heatmap={};quality={};roof={};motion={};auto_step={}",
             self.marker_density.as_str(),
             self.room_label_dist_m,
             self.heatmap.map_or("none", |h| h.as_str()),
             self.quality.as_str(),
             self.roof,
-            self.motion.as_str()
+            self.motion.as_str(),
+            self.auto_step
+                .map_or_else(|| "none".to_owned(), |s| s.as_pair())
         )
     }
 
@@ -91,6 +96,19 @@ impl DevicePrefs {
                     true
                 }
                 None => false,
+            },
+            "auto_step" => match value {
+                "none" => {
+                    self.auto_step = None;
+                    true
+                }
+                v => match super::quality::AutoStep::parse(v) {
+                    Some(step) => {
+                        self.auto_step = Some(step);
+                        true
+                    }
+                    None => false,
+                },
             },
             "motion" => match crate::ds::MotionMode::parse(value) {
                 Some(m) => {
@@ -224,6 +242,12 @@ pub trait Host {
         Err(SetPinError::Failed("touch-pin-unsupported".into()))
     }
 
+    /// Whether this device gets the Mobile quality tier (ADR 0065): a phone or small
+    /// tablet ([`floorlight_render::touch_tier`]). The default (desktops) is `false`.
+    fn touch_device(&self) -> bool {
+        false
+    }
+
     /// This device's viewer preferences.
     fn prefs(&mut self) -> DevicePrefs {
         DevicePrefs::default()
@@ -310,6 +334,10 @@ mod tests {
             quality: floorlight_render::Quality::Medium,
             roof: false,
             motion: crate::ds::MotionMode::Expressive,
+            auto_step: Some(super::super::quality::AutoStep {
+                level: floorlight_render::Quality::Low,
+                resolution: 0.7,
+            }),
         };
         assert_eq!(DevicePrefs::parse_pairs(&p.to_pairs()), p);
         // P7.6.1: roofs default to on; a bad value keeps it
