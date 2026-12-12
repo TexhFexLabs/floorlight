@@ -145,7 +145,7 @@ fn no_sources_hint_does_not_overlap_the_title() {
         settle(&mut shell, &mut host);
         assert!(shell.ui.scene_chrome.heat_dots.is_empty());
         let out = shell.ui_pass_for_test(48, &mut host);
-        let title = text_rect(&out, &|s| s == "TEMPERATURE" || s == "TEMPERATUR")
+        let title = text_rect(&out, &|s| s == "Temperature" || s == "Temperatur")
             .expect("the value's name");
         let hint =
             text_rect(&out, &|s| s.contains("sensor") || s.contains("Sensor")).expect("the hint");

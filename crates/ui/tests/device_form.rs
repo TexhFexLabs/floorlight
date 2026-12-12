@@ -23,7 +23,7 @@ fn layer(pairs: &[(FieldKey, &str)]) -> Profile {
 
 /// The device form of a session with `role` and this device's `own` layer.
 fn open(role: Role, own: Profile) -> (Shell, floorlight_core::ServerEnd, FakeHost) {
-    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 3400), vec![], "en");
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 5200), vec![], "en");
     server
         .send(ServerMsg::Welcome {
             role,
@@ -169,7 +169,7 @@ fn reset_clears_overrides_after_confirm() {
 fn announce_fields_save_and_test_button_sends_test_announce() {
     let (mut shell, server, mut host) = open(Role::Controller, Profile::default());
     let out = pass(&mut shell, &mut host, 60);
-    assert!(has(&out, "ANNOUNCEMENTS"), "{:?}", texts(&out));
+    assert!(has(&out, "Announcements"), "{:?}", texts(&out));
     assert!(has(&out, "Automatic (room)"), "{:?}", texts(&out));
     click_label(&mut shell, &mut host, "Play test", 100);
     pass(&mut shell, &mut host, 200);
@@ -192,7 +192,7 @@ fn announce_fields_save_and_test_button_sends_test_announce() {
 fn viewer_has_no_test_button() {
     let (mut shell, _s, mut host) = open(Role::Viewer, Profile::default());
     let out = pass(&mut shell, &mut host, 60);
-    assert!(has(&out, "ANNOUNCEMENTS"), "{:?}", texts(&out));
+    assert!(has(&out, "Announcements"), "{:?}", texts(&out));
     assert!(!has(&out, "Play test"), "{:?}", texts(&out));
 }
 

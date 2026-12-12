@@ -231,18 +231,18 @@ fn identify_shows_overlay_for_5_s() {
     let (mut shell, server, mut host) = shell_with(minimal_house(), (1280, 800), vec![], "en");
     host.device.device_name = Some("Hall panel".into());
     let out = pass(&mut shell, &mut host, 900);
-    assert!(!has(&out, "THIS SCREEN IS"), "{:?}", texts(&out));
+    assert!(!has(&out, "This screen is"), "{:?}", texts(&out));
     server
         .send(ServerMsg::DeviceDo(DeviceDoKind::Identify))
         .unwrap();
     shell.wake(1_000, &mut host);
     let out = pass(&mut shell, &mut host, 1_000);
-    assert!(has(&out, "THIS SCREEN IS"), "{:?}", texts(&out));
+    assert!(has(&out, "This screen is"), "{:?}", texts(&out));
     assert!(has(&out, "Hall panel"), "{:?}", texts(&out));
     let out = pass(&mut shell, &mut host, 5_900);
-    assert!(has(&out, "THIS SCREEN IS"), "still there");
+    assert!(has(&out, "This screen is"), "still there");
     let out = pass(&mut shell, &mut host, 6_100);
-    assert!(!has(&out, "THIS SCREEN IS"), "gone after 5 s");
+    assert!(!has(&out, "This screen is"), "gone after 5 s");
 }
 
 #[test]

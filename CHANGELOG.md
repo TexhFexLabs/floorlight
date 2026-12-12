@@ -31,6 +31,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- New look: design system v2, a clean monochrome web-app style. Two new default themes,
+  Mono Dark and Mono Light; solid panels instead of glass (no backdrop blur); a new type
+  scale with semibold headings; cards with header and footer; a blue keyboard focus ring
+  (ADR 0060).
+- Navigation tabs under the header replace the side rail; back (browser, Android
+  gesture, mouse button, Esc) walks back through the pages; deep links
+  (`?page=&room=&show=&view=`) open a page, a room, a device or a saved view.
+- The media controls are hidden by default; turn them on in the layers menu.
+- Phone 3D view: the title and status line no longer run under the tool buttons; the
+  tools form one compact group.
 - House files are written with `schema: 2` (ADR 0067). Files from 1.0–1.2 (`schema: 1`)
   still load: they are backed up first and need no changes. A house saved by 1.3 cannot be
   opened by 1.2.

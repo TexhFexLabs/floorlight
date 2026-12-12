@@ -658,7 +658,10 @@ impl DeviceConfig {
         }
         if let Some(m) = self.section("media") {
             use floorlight_ui::app::settings::media_ref;
-            s.media.show = m.get("show").and_then(toml::Value::as_bool).unwrap_or(true);
+            s.media.show = m
+                .get("show")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false);
             s.media.pin = text(m, "pin")
                 .filter(|p| !p.is_empty())
                 .map(|p| media_ref(&p));
@@ -1133,9 +1136,12 @@ mod tests {
         use floorlight_ui::app::settings::{DeviceSettings, media_ref};
         let path = tempdir("media").join("config.toml");
         let mut c = DeviceConfig::load(&path).unwrap();
-        assert!(c.device_settings().media.show, "shown by default");
+        assert!(
+            !c.device_settings().media.show,
+            "hidden by default (owner E7)"
+        );
         let mut s = DeviceSettings::default();
-        s.media.show = false;
+        s.media.show = true;
         s.media.pin = Some(media_ref("media_player.sonos"));
         s.media.extra = vec![
             media_ref("media_player.phone"),

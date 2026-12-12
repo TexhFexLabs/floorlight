@@ -8,24 +8,25 @@ use crate::ds::icon::{self, Icon};
 use crate::ds::motion::{Anim, anim_bool};
 use crate::ds::text::{Weight, font};
 
+/// Button variants (design system v2 §4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ButtonKind {
-    /// Accent fill.
+    /// Inverted fill (`accent`, light on dark themes).
     Primary,
-    /// Hairline border, transparent.
+    /// Solid panel fill with a hairline border.
     #[default]
     Secondary,
-    /// No border; dim text that lights up on hover.
+    /// Tertiary: no fill or border; a card fill on hover.
     Ghost,
-    /// The alert colour.
+    /// Solid alert fill, for destructive actions.
     Danger,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ButtonSize {
-    /// 30 px, 12.5 px text.
+    /// 28 px, small text.
     S,
-    /// 36 px.
+    /// 32 px.
     #[default]
     M,
     /// 40 px.
@@ -33,18 +34,18 @@ pub enum ButtonSize {
 }
 
 impl ButtonSize {
-    fn height(self) -> f32 {
+    fn height(self, t: &crate::ds::Tokens) -> f32 {
         match self {
-            Self::S => 28.0,
-            Self::M => 32.0,
-            Self::L => 36.0,
+            Self::S => t.control.s,
+            Self::M => t.control.m,
+            Self::L => t.control.l,
         }
     }
 
     fn pad(self) -> f32 {
         match self {
             Self::S => 10.0,
-            Self::M => 13.0,
+            Self::M => 12.0,
             Self::L => 16.0,
         }
     }
@@ -106,11 +107,7 @@ impl<'a> Button<'a> {
         } else {
             t.size.body
         };
-        let weight = if self.kind == ButtonKind::Primary {
-            Weight::Medium
-        } else {
-            Weight::Regular
-        };
+        let weight = Weight::Medium;
         let g = galley(ui, self.label, font(weight, text_size), t.text);
         let icon_side = if self.size == ButtonSize::S {
             14.0
@@ -120,7 +117,7 @@ impl<'a> Button<'a> {
         let icon_w = self.icon.map_or(0.0, |_| {
             icon_side + if self.label.is_empty() { 0.0 } else { 8.0 }
         });
-        let h = t.touch(self.size.height());
+        let h = t.touch(self.size.height(&t));
         let w = (self.size.pad() * 2.0 + icon_w + g.size().x)
             .max(self.min_width)
             .max(h);
@@ -131,11 +128,7 @@ impl<'a> Button<'a> {
         }
         let hover = anim_bool(ui.ctx(), resp.id.with("hover"), resp.hovered(), Anim::Fast);
         let pressed = resp.is_pointer_button_down_on();
-        let radius = if self.size == ButtonSize::S {
-            t.radius.button
-        } else {
-            t.radius.input
-        };
+        let radius = t.radius.button;
         let (fill, border, fg) = match self.kind {
             ButtonKind::Primary => {
                 let f = mix_oklab(
@@ -146,31 +139,31 @@ impl<'a> Button<'a> {
                 (f, None, t.on_accent)
             }
             ButtonKind::Secondary => {
-                let base = if self.selected {
-                    t.card
-                } else {
-                    alpha(t.card, 0.0)
-                };
+                let base = if self.selected { t.card } else { t.panel };
                 let f = mix_oklab(base, t.card, hover);
                 let f = if pressed {
                     mix_oklab(f, t.text, 0.06)
                 } else {
                     f
                 };
-                let b = if self.selected { t.text } else { t.line2 };
+                let b = if self.selected {
+                    t.text
+                } else {
+                    mix_oklab(t.line2, t.text, 0.25 * hover)
+                };
                 (f, Some(b), t.text)
             }
             ButtonKind::Ghost => {
-                let f = alpha(t.card, hover * if pressed { 1.0 } else { 0.8 });
+                let f = alpha(t.card, hover * if pressed { 1.0 } else { 0.85 });
                 (f, None, mix_oklab(t.dim, t.text, hover))
             }
             ButtonKind::Danger => {
-                let p = t.pill(t.alert);
-                (
-                    mix_oklab(p.fill, t.alert, 0.1 * hover),
-                    Some(p.stroke),
+                let f = mix_oklab(
                     t.alert,
-                )
+                    t.bg,
+                    0.12 * hover + if pressed { 0.12 } else { 0.0 },
+                );
+                (f, None, egui::Color32::WHITE)
             }
         };
         let p = ui.painter();
@@ -190,7 +183,7 @@ impl<'a> Button<'a> {
                 pos2(x + icon_side / 2.0, rect.center().y),
                 Vec2::splat(icon_side),
             );
-            icon::paint(p, i, r, fade(fg, enabled), 1.8);
+            icon::paint(p, i, r, fade(fg, enabled), 1.5);
             x += icon_w;
         }
         p.galley(
@@ -203,8 +196,9 @@ impl<'a> Button<'a> {
     }
 }
 
-/// An icon-only button: plain (transparent, card on hover), glass (the 3D tool column) or
-/// primary (a round accent disc, the media play button).
+/// An icon-only button: plain (transparent, card on hover), floating (`glass`: a solid
+/// panel with a border, for controls over the 3D stage) or primary (a round accent disc,
+/// the media play button).
 pub struct IconButton<'a> {
     icon: Icon,
     glass: bool,
@@ -226,9 +220,10 @@ impl<'a> IconButton<'a> {
         }
     }
 
+    /// A solid floating button for controls over the 3D stage (design system v2).
     pub fn glass(mut self) -> Self {
         self.glass = true;
-        self.size = 36.0;
+        self.size = 32.0;
         self
     }
 
@@ -266,8 +261,6 @@ impl<'a> IconButton<'a> {
             let hover = anim_bool(ui.ctx(), resp.id.with("hover"), resp.hovered(), Anim::Fast);
             let radius = if self.primary {
                 side / 2.0
-            } else if self.size >= 36.0 {
-                t.radius.input
             } else {
                 t.radius.button
             };
@@ -289,10 +282,10 @@ impl<'a> IconButton<'a> {
                 }
                 return resp;
             }
-            if self.glass {
-                crate::ds::surfaces::paint_glass(ui, rect, radius, false);
-            }
             let p = ui.painter();
+            if self.glass {
+                crate::ds::surfaces::paint_floating(p, rect, radius, &t);
+            }
             let fill = if self.selected {
                 t.card
             } else {
@@ -310,7 +303,7 @@ impl<'a> IconButton<'a> {
             };
             let icon_side = (self.size * 0.45).clamp(14.0, 20.0);
             let r = egui::Rect::from_center_size(rect.center(), Vec2::splat(icon_side));
-            icon::paint(p, self.icon, r, fade(fg, enabled), 1.8);
+            icon::paint(p, self.icon, r, fade(fg, enabled), 1.5);
             focus_ring(ui, &resp, rect, radius, &t);
         }
         if let Some(tip) = self.tooltip {

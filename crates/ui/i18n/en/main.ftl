@@ -421,6 +421,7 @@ walls-high = High
 walls-low = Low
 view-exploded = Exploded
 view-roof = Roof
+view-media-bar = Media controls
 view-roof-hint = Shows the roof when all walls are high
 markers-title = Markers
 markers-none = None

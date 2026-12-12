@@ -78,6 +78,9 @@ enum WebEvent {
     FilePicked,
     /// A browser `paste` event queued an `egui::Event::Paste` (F13).
     ClipboardPaste,
+    /// The browser went back (`popstate`, ADR 0061): the shell closes a layer or goes back
+    /// a page.
+    HistoryBack,
     /// Periodic simulated sensor tick in the static browser demo.
     #[cfg(feature = "demo-site")]
     DemoTick,
@@ -248,7 +251,7 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
         .unwrap_or_default();
     let browser_os = crate::detect_browser_os(&ua, &plat);
 
-    let shell = Shell::new(
+    let mut shell = Shell::new(
         state,
         client,
         Scene {
@@ -258,12 +261,12 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
         },
         ui,
     );
+    // a deep link in the address (`?page=&room=&show=&view=`, ADR 0061)
+    shell.open_deep_link(floorlight_ui::app::router::DeepLink::parse(&query));
     // Tell egui the browser's host OS so Cmd+A/C/V/X/Z work natively on macOS/iOS
     // instead of falling back to Unknown (Ctrl-only) on wasm32 (F13).
     shell.egui_ctx().set_os(to_egui_os(browser_os));
     // the demo site turns the house when idle; `?tour` plays the recorded tour (ADR 0053)
-    #[cfg(feature = "demo-site")]
-    let mut shell = shell;
     #[cfg(feature = "demo-site")]
     shell.set_showcase(
         if query_param(&query, "tour").is_some() {
@@ -394,6 +397,19 @@ type HouseSlot = Rc<std::cell::RefCell<Option<(String, Option<Vec<u8>>)>>>;
 const HOUSE_FILE_MAX: usize = 16 << 20;
 
 impl Host for WebHost {
+    fn page_changed(&mut self, query: &str) {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let search = window.location().search().unwrap_or_default();
+        let url = floorlight_ui::app::router::with_page_param(&search, query);
+        if url != search
+            && let Ok(h) = window.history()
+        {
+            let _ = h.replace_state_with_url(&JsValue::from_str("floorlight"), "", Some(&url));
+        }
+    }
+
     fn reload_page(&mut self) -> bool {
         // an admin's Reload (P10.5.4): the page loads house, settings and theme anew
         web_sys::window().is_some_and(|w| w.location().reload().is_ok())
@@ -785,6 +801,16 @@ impl ApplicationHandler<WebEvent> for WebApp {
             }
             WebEvent::GpuReady => self.gpu_ready(),
             WebEvent::FilePicked | WebEvent::ClipboardPaste => self.host.request_redraw(),
+            WebEvent::HistoryBack => {
+                let now_ms = self.now_ms();
+                if self.shell.go_back(now_ms, &mut self.host) {
+                    // re-arm the trap so the next back comes here again
+                    history_trap();
+                } else if let Some(h) = web_sys::window().and_then(|w| w.history().ok()) {
+                    // nothing left inside the app: let the browser leave it
+                    let _ = h.back();
+                }
+            }
         }
     }
 
@@ -893,6 +919,12 @@ impl ApplicationHandler<WebEvent> for WebApp {
 
 /// The safe-area insets from the CSS variables `index.html` sets on `<body>` (D23).
 fn safe_insets() -> floorlight_ui::app::shell::Insets {
+    // Inside a frame (the Home Assistant panel through ingress, also in the Companion app)
+    // the embedding page keeps clear of the notch and the home indicator already; adding
+    // the insets again drew the big black bars above and below the app (owner E7).
+    if in_frame() {
+        return floorlight_ui::app::shell::Insets::default();
+    }
     let read = || -> Option<[f32; 4]> {
         let window = web_sys::window()?;
         let body = window.document()?.body()?;
@@ -917,6 +949,18 @@ fn safe_insets() -> floorlight_ui::app::shell::Insets {
         right,
         bottom,
         left,
+    }
+}
+
+/// Whether the client runs inside a frame (the HA ingress panel). A cross-origin parent
+/// makes `window.top` unreadable, which also means a frame.
+fn in_frame() -> bool {
+    let Some(w) = web_sys::window() else {
+        return false;
+    };
+    match w.top() {
+        Ok(Some(top)) => !js_sys::Object::is(&top, &w),
+        _ => true,
     }
 }
 
@@ -1048,6 +1092,19 @@ fn install_dom_listeners(
     let _ = canvas.add_event_listener_with_callback("keydown", kd_js.unchecked_ref());
     keep.push(kd_js);
 
+    // Browser back (ADR 0061): one history entry acts as a trap; `popstate` asks the shell
+    // to go back, which re-arms the trap while there is somewhere to go inside the app.
+    if let Some(window) = web_sys::window() {
+        history_trap();
+        let back_proxy = proxy.clone();
+        let on_pop = Closure::<dyn FnMut(web_sys::Event)>::new(move |_e: web_sys::Event| {
+            let _ = back_proxy.send_event(WebEvent::HistoryBack);
+        });
+        let pop_js = on_pop.into_js_value();
+        let _ = window.add_event_listener_with_callback("popstate", pop_js.unchecked_ref());
+        keep.push(pop_js);
+    }
+
     // Native DOM `paste` listener on `window`: works over HTTP and HTTPS and inside the HA
     // ingress iframe without clipboard-read permission prompts.
     if let Some(window) = web_sys::window() {
@@ -1072,6 +1129,13 @@ fn install_dom_listeners(
         keep.push(p_js);
     }
     keep
+}
+
+/// Pushes the one history entry that catches the browser's back (ADR 0061).
+fn history_trap() {
+    if let Some(h) = web_sys::window().and_then(|w| w.history().ok()) {
+        let _ = h.push_state(&JsValue::from_str("floorlight"), "");
+    }
 }
 
 /// Reads plain text from `navigator.clipboard.readText()` when available (Safari fallback

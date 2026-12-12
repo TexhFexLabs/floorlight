@@ -1,65 +1,165 @@
-//! Cards (card fill, hairline, radius 14), sections (eyebrow title over hairline-separated
-//! rows) and the key/value info grid.
+//! Cards (design system v2 §4): a solid `panel` with a hairline border and radius 12, an
+//! optional header (title, description, trailing action) and an optional footer (top
+//! border, `card` fill, right-aligned actions); sections (a titled card whose rows are
+//! separated by hairlines) and the key/value info grid.
 
 use egui::{Stroke, Ui};
 
 use crate::ds::text;
 
-/// A card around its content.
+/// A card around its content, optionally with a header and a footer.
 #[derive(Default)]
-pub struct Card {
+pub struct Card<'a> {
     large: bool,
+    title: Option<&'a str>,
+    description: Option<&'a str>,
 }
 
-impl Card {
+impl<'a> Card<'a> {
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Radius 18 and more padding (dashboard cards).
+    /// More padding (dashboard and settings cards).
     pub fn large(mut self) -> Self {
         self.large = true;
         self
     }
 
+    /// A title in the card's header.
+    pub fn title(mut self, title: &'a str) -> Self {
+        self.title = Some(title);
+        self
+    }
+
+    /// A secondary line under the title.
+    pub fn description(mut self, description: &'a str) -> Self {
+        self.description = Some(description);
+        self
+    }
+
+    fn pad(&self, t: &crate::ds::Tokens) -> f32 {
+        if self.large { t.space[4] } else { t.space[3] }
+    }
+
     pub fn show<R>(self, ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+        self.show_parts(ui, |_| {}, add, None::<fn(&mut Ui)>)
+    }
+
+    /// A card with a trailing header action (a button or menu right of the title).
+    pub fn show_with_action<R>(
+        self,
+        ui: &mut Ui,
+        action: impl FnOnce(&mut Ui),
+        add: impl FnOnce(&mut Ui) -> R,
+    ) -> R {
+        self.show_parts(ui, action, add, None::<fn(&mut Ui)>)
+    }
+
+    /// A card with a footer strip (hint on the left, actions on the right).
+    pub fn show_with_footer<R>(
+        self,
+        ui: &mut Ui,
+        add: impl FnOnce(&mut Ui) -> R,
+        footer: impl FnOnce(&mut Ui),
+    ) -> R {
+        self.show_parts(ui, |_| {}, add, Some(footer))
+    }
+
+    fn show_parts<R>(
+        self,
+        ui: &mut Ui,
+        action: impl FnOnce(&mut Ui),
+        add: impl FnOnce(&mut Ui) -> R,
+        footer: Option<impl FnOnce(&mut Ui)>,
+    ) -> R {
         let t = crate::ds::tokens(ui.ctx());
-        let (r, pad) = if self.large {
-            (t.radius.large, t.space[4])
-        } else {
-            (t.radius.section, t.space[3])
-        };
+        let pad = self.pad(&t);
+        let r = t.radius.section;
         egui::Frame::new()
-            .fill(t.card)
+            .fill(t.panel)
             .stroke(Stroke::new(1.0, t.line))
             .corner_radius(r)
-            .inner_margin(pad)
-            .show(ui, add)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = t.space[2];
+                let inner = egui::Frame::new().inner_margin(pad).show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    if self.title.is_some() || self.description.is_some() {
+                        ui.horizontal_top(|ui| {
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = t.space[0];
+                                if let Some(title) = self.title {
+                                    ui.label(text::title(title, &t));
+                                }
+                                if let Some(d) = self.description {
+                                    text::wrapped_small(ui, d, &t);
+                                }
+                            });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), action);
+                        });
+                        ui.add_space(t.space[1]);
+                    }
+                    add(ui)
+                });
+                if let Some(footer) = footer {
+                    let full = ui.min_rect();
+                    let (sep, _) =
+                        ui.allocate_exact_size(egui::vec2(full.width(), 1.0), egui::Sense::hover());
+                    ui.painter()
+                        .hline(full.x_range(), sep.center().y, Stroke::new(1.0, t.line));
+                    egui::Frame::new()
+                        .fill(t.card)
+                        .corner_radius(egui::CornerRadius {
+                            nw: 0,
+                            ne: 0,
+                            sw: r as u8,
+                            se: r as u8,
+                        })
+                        .inner_margin(egui::Margin::symmetric(pad as i8, t.space[2] as i8))
+                        .show(ui, |ui| {
+                            ui.set_min_width(full.width() - 2.0 * pad);
+                            ui.horizontal(|ui| {
+                                ui.set_min_height(t.control.m);
+                                footer(ui);
+                            });
+                        });
+                }
+                inner.inner
+            })
             .inner
     }
 }
 
-/// An eyebrow title over a full-width card whose rows are separated by hairlines (call
-/// [`Section::separator`] between rows).
+/// A titled card whose rows are separated by hairlines (call [`Section::separator`]
+/// between rows).
 pub struct Section<'a> {
     eyebrow: &'a str,
+    description: Option<&'a str>,
 }
 
 impl<'a> Section<'a> {
-    pub fn new(eyebrow: &'a str) -> Self {
-        Self { eyebrow }
+    pub fn new(title: &'a str) -> Self {
+        Self {
+            eyebrow: title,
+            description: None,
+        }
+    }
+
+    /// A secondary line under the title.
+    pub fn description(mut self, description: &'a str) -> Self {
+        self.description = Some(description);
+        self
     }
 
     pub fn show<R>(self, ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-        let t = crate::ds::tokens(ui.ctx());
-        ui.label(text::eyebrow(self.eyebrow, &t));
-        ui.add_space(t.space[1]);
-        Card::new().show(ui, |ui| {
-            // every section spans the form, however narrow its rows (1.2.1)
-            ui.set_min_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = t.space[2];
-            add(ui)
-        })
+        let mut card = Card::new().large();
+        if !self.eyebrow.is_empty() {
+            card = card.title(self.eyebrow);
+        }
+        if let Some(d) = self.description {
+            card = card.description(d);
+        }
+        card.show(ui, add)
     }
 
     /// The hairline between two rows.

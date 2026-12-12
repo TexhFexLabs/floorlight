@@ -315,6 +315,7 @@ impl super::Editor {
         // caps it to the screen
         crate::ds::surfaces::Dialog::new("entity-picker", &title)
             .width(PICKER_W)
+            .no_scroll()
             .open(&mut open)
             .show(ctx, |ui| {
                 let t = crate::ds::tokens(ui.ctx());

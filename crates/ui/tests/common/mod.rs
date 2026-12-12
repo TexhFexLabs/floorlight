@@ -374,6 +374,27 @@ pub fn text_pos(out: &egui::FullOutput, label: &str) -> Option<egui::Pos2> {
     found
 }
 
+/// Where the text `label` was painted inside `area` (its centre); the last match wins.
+pub fn text_pos_in(out: &egui::FullOutput, label: &str, area: egui::Rect) -> Option<egui::Pos2> {
+    fn walk(s: &egui::Shape, label: &str, area: egui::Rect, found: &mut Option<egui::Pos2>) {
+        match s {
+            egui::Shape::Text(t) if t.galley.text() == label => {
+                let c = t.visual_bounding_rect().center();
+                if area.contains(c) {
+                    *found = Some(c);
+                }
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, label, area, found)),
+            _ => {}
+        }
+    }
+    let mut found = None;
+    for c in &out.shapes {
+        walk(&c.shape, label, area, &mut found);
+    }
+    found
+}
+
 /// A tap the way a mouse does it: hover, press, release (one UI pass each).
 pub fn tap(shell: &mut Shell, host: &mut FakeHost, pos: egui::Pos2, now_ms: u64) {
     host.events.push(egui::Event::PointerMoved(pos));

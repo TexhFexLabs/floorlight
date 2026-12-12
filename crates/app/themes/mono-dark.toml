@@ -1,0 +1,25 @@
+# Mono Dark (built-in, design system v2, ADR 0060): the default dark theme of the clean,
+# monochrome web-app style. Colours are sRGB hex, floorlight converts them to linear.
+name = "Mono Dark"
+dark = true
+
+[colors]
+background = "#000000"
+wall = "#e5e5e5"
+floor = "#111111"
+block = "#8a8a8a"
+edge = "#ededed"
+accent = "#ededed"
+text = "#ededed"
+panel = "#0a0a0a"
+warn = "#f5a623"
+surface = "#0a0a0a"
+card = "#111111"
+dim = "#a1a1a1"
+faint = "#737373"
+on_accent = "#0a0a0a"
+ok = "#4ade80"
+alert = "#ff6166"
+info = "#3291ff"
+glow = "#ffd59a"
+outdoor_floor = "#1f241d"

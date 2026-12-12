@@ -9,6 +9,7 @@ pub mod page;
 pub mod profile;
 pub mod quality;
 pub mod redraw;
+pub mod router;
 pub mod settings;
 pub mod shell;
 pub mod state;

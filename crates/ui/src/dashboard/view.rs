@@ -273,7 +273,7 @@ pub fn body(
         ui.vertical(|ui| {
             ui.label(text::eyebrow(&eyebrow, &t));
             ui.add_space(4.0);
-            ui.label(text::display(&*srv.name, &t, false));
+            ui.label(text::display(&*srv.name, &t, true));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -362,9 +362,16 @@ pub fn body(
     } else {
         header(ui, &mut out);
         ui.add_space(10.0);
-        ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-            tabs(ui, &mut out);
-        });
+        // narrow pages scroll the server tabs sideways instead of growing the page wider
+        // than the screen (design system v2: nothing outside the screen)
+        egui::ScrollArea::horizontal()
+            .id_salt("dash-server-tabs")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| {
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                    tabs(ui, &mut out);
+                });
+            });
     }
     ui.add_space(18.0);
     if srv.tiles.is_empty() {

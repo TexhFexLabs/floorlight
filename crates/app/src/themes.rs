@@ -1,5 +1,5 @@
 //! Theme files on the core host (P5.3.1, Q2: A; themes v2: ADR 0041; themes v3: ADR 0056):
-//! the nine built-in themes plus user themes in `<config>/themes/*.toml`, resolved into the
+//! the eleven built-in themes plus user themes in `<config>/themes/*.toml`, resolved into the
 //! palettes sent to every client in `ServerMsg::Theme`. A broken user theme never stops
 //! the hub.
 
@@ -13,9 +13,11 @@ use serde::Deserialize;
 /// User theme files larger than this are skipped.
 pub const THEME_MAX_BYTES: u64 = 64 * 1024;
 
-/// The built-in themes (ADR 0041, ADR 0056), defaults first: Obsidian (dark), Papier
-/// (light).
-const BUILTINS: [&str; 9] = [
+/// The built-in themes (ADR 0041, ADR 0056, ADR 0060), defaults first: Mono Dark (dark),
+/// Mono Light (light).
+const BUILTINS: [&str; 11] = [
+    include_str!("../themes/mono-dark.toml"),
+    include_str!("../themes/mono-light.toml"),
     include_str!("../themes/obsidian.toml"),
     include_str!("../themes/papier.toml"),
     include_str!("../themes/graphit-lime.toml"),
@@ -28,13 +30,13 @@ const BUILTINS: [&str; 9] = [
 ];
 
 /// The default dark and light theme.
-pub const DEFAULT_DARK: &str = "Obsidian";
-pub const DEFAULT_LIGHT: &str = "Papier";
+pub const DEFAULT_DARK: &str = "Mono Dark";
+pub const DEFAULT_LIGHT: &str = "Mono Light";
 
 /// The themes before phase 8 and what they became (ADR 0041).
 const RENAMED: [(&str, &str); 2] = [
     ("Blueprint dark", "Blueprint Nacht"),
-    ("Blueprint light", DEFAULT_LIGHT),
+    ("Blueprint light", "Papier"),
 ];
 
 /// The current name of a theme a setting names: the removed Blueprint themes map to their
@@ -426,6 +428,8 @@ mod tests {
         assert_eq!(
             names,
             [
+                "Mono Dark",
+                "Mono Light",
                 "Obsidian",
                 "Papier",
                 "Graphit Lime",
@@ -437,27 +441,30 @@ mod tests {
                 "Sand"
             ]
         );
-        let o = &all[0];
-        assert!(o.dark && !all[1].dark);
+        let m = &all[0];
+        assert!(m.dark && !all[1].dark);
+        assert_eq!(m.background, hex(0x000000));
+        assert_eq!(all[1].panel, hex(0xffffff));
+        let o = &all[2];
         assert_eq!(o.background, hex(0x050506));
         assert_eq!(o.glow, hex(0xffd59a));
         assert_eq!(o.on_accent, hex(0x0a0a0b));
-        assert_eq!(all[1].card, hex(0xf4f4f0));
+        assert_eq!(all[3].card, hex(0xf4f4f0));
         assert!(
             all.iter()
                 .filter(|t| !t.dark)
                 .map(|t| &*t.name)
-                .eq(["Papier", "Sand"]),
-            "Papier and Sand are the light ones"
+                .eq(["Mono Light", "Papier", "Sand"]),
+            "Mono Light, Papier and Sand are the light ones"
         );
     }
 
     /// Themes v3 (ADR 0056): Neon, Fjord and Sand join the six themes of ADR 0041, with
     /// the candidate values (`outdoor_floor` per ADR 0051).
     #[test]
-    fn builtin_themes_are_nine() {
+    fn builtin_themes_are_eleven() {
         let all = builtins();
-        assert_eq!(all.len(), 9);
+        assert_eq!(all.len(), 11);
         let by = |n: &str| all.iter().find(|t| &*t.name == n).unwrap();
         assert_eq!(by("Neon").accent, hex(0xff3dc8));
         assert_eq!(by("Neon").edge, hex(0x3de4ff));
@@ -476,7 +483,7 @@ mod tests {
         s.theme_light = Some("Sand".into());
         let (spec, w) = lib.spec(&s);
         assert!(w.is_empty(), "{w:?}");
-        assert_eq!(spec.palettes.len(), 9);
+        assert_eq!(spec.palettes.len(), 11);
         assert_eq!(spec.palettes, builtins());
         assert_eq!(
             (&*spec.default_dark, &*spec.default_light),
@@ -485,12 +492,12 @@ mod tests {
         // a light theme named as the dark default is not taken
         s.theme_dark = Some("Sand".into());
         let (spec, w) = lib.spec(&s);
-        assert_eq!(&*spec.default_dark, "Obsidian");
+        assert_eq!(&*spec.default_dark, DEFAULT_DARK);
         assert_eq!(w.len(), 1, "{w:?}");
     }
 
     #[test]
-    fn defaults_are_obsidian_and_papier() {
+    fn defaults_are_the_mono_themes() {
         let (lib, _) = ThemeLibrary::load(None);
         let (spec, w) = lib.spec(&settings());
         assert!(w.is_empty());
@@ -566,7 +573,8 @@ mod tests {
                 );
             }
         }
-        assert_eq!(builtins()[0].outdoor_floor, hex(0x212723));
+        assert_eq!(builtins()[0].outdoor_floor, hex(0x1f241d));
+        assert_eq!(builtins()[2].outdoor_floor, hex(0x212723));
         let (p, w) = parse_theme(
             "name = \"X\"\n[colors]\noutdoor_floor = \"#102030\"\n",
             builtin,
@@ -665,7 +673,7 @@ mod tests {
             w.iter()
                 .any(|w| w.contains("big.toml") && w.contains("64 KiB"))
         );
-        assert_eq!(lib.themes.len(), 9);
+        assert_eq!(lib.themes.len(), 11);
     }
 
     /// Review M4: a symlink to something that is not a regular file is refused.
@@ -676,7 +684,7 @@ mod tests {
         std::os::unix::fs::symlink("/dev/zero", dir.join("zero.toml")).unwrap();
         std::fs::create_dir(dir.join("adir.toml")).unwrap();
         let (lib, w) = ThemeLibrary::load(Some(&dir));
-        assert_eq!(lib.themes.len(), 9);
+        assert_eq!(lib.themes.len(), 11);
         assert!(
             w.iter()
                 .any(|w| w.contains("zero.toml") && w.contains("regular")),
@@ -725,7 +733,7 @@ mod tests {
         let (lib, w) = ThemeLibrary::load(Some(&dir));
         assert!(w.iter().any(|w| w.contains("exists already")), "{w:?}");
         assert_eq!(lib.themes[0].wall, builtin(true).wall);
-        assert_eq!(lib.themes.len(), 9);
+        assert_eq!(lib.themes.len(), 11);
     }
 
     #[test]
@@ -734,14 +742,18 @@ mod tests {
         let file = dir.join("not-a-dir");
         std::fs::write(&file, "x").unwrap();
         let (lib, w) = ThemeLibrary::load(Some(&file));
-        assert_eq!(lib.themes.len(), 9);
+        assert_eq!(lib.themes.len(), 11);
         assert_eq!(w.len(), 1, "{w:?}");
         let (lib, w) = ThemeLibrary::load(Some(&dir.join("missing")));
-        assert_eq!((lib.themes.len(), w.len()), (9, 0), "a missing dir is fine");
+        assert_eq!(
+            (lib.themes.len(), w.len()),
+            (11, 0),
+            "a missing dir is fine"
+        );
         // broken TOML is reported, the hub carries on
         std::fs::write(dir.join("broken.toml"), "name = ").unwrap();
         let (lib, w) = ThemeLibrary::load(Some(&dir));
-        assert_eq!(lib.themes.len(), 9);
+        assert_eq!(lib.themes.len(), 11);
         assert!(w.iter().any(|w| w.contains("broken.toml")));
     }
 
@@ -752,14 +764,14 @@ mod tests {
         let (spec, w) = lib.spec(&s);
         assert_eq!(spec.default_mode, ThemeMode::Auto);
         assert!(w.is_empty());
-        assert_eq!(spec.palettes.len(), 9);
+        assert_eq!(spec.palettes.len(), 11);
         assert!(spec.palettes[0].dark && !spec.palettes[1].dark, "review N5");
         s.theme = Some("light".into());
         s.theme_dark = Some("nope".into());
         let (spec, w) = lib.spec(&s);
         assert_eq!(spec.default_mode, ThemeMode::Light);
-        assert_eq!(&*spec.default_dark, "Obsidian");
-        assert_eq!(&*spec.default_light, "Papier");
+        assert_eq!(&*spec.default_dark, DEFAULT_DARK);
+        assert_eq!(&*spec.default_light, DEFAULT_LIGHT);
         assert!(w.iter().any(|w| w.contains("nope")), "{w:?}");
     }
 

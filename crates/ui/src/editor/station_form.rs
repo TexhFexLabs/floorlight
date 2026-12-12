@@ -175,6 +175,7 @@ impl super::Editor {
         let mut device = None;
         let title = i18n.t("station-title");
         crate::ds::surfaces::Dialog::new("station-form", &title)
+            .no_scroll()
             .width(560.0)
             .show(ctx, |ui| {
                 use crate::ds::widgets::{ButtonKind, Checkbox, IconButton, TextField};

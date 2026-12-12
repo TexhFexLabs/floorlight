@@ -124,19 +124,28 @@ fn phone_shows_tab_bar_not_rail() {
     assert_eq!(shell.ui.page, Page::Dashboard);
 }
 
+/// Design system v2: Compact (kiosk 800 × 480) has no rail; the navigation tabs sit under
+/// the header and every page is reachable.
 #[test]
-fn compact_rail_is_56() {
+fn compact_has_navigation_tabs() {
     let (mut shell, server, mut host) = shell_with(minimal_house(), (800, 480), vec![], "en");
     welcome(&server, Role::Admin);
     shell.wake(5, &mut host);
     settle(&mut shell, &mut host);
-
-    let rail = shell.ui.rail_rect.expect("compact rail");
-    assert!(
-        (rail.width() - 56.0).abs() < 1.0,
-        "compact rail width should be 56, got {}",
-        rail.width()
-    );
+    assert!(shell.ui.rail_rect.is_none());
+    let header = shell.ui.header_rect.expect("header");
+    for t in [
+        NavTarget::Scene3d,
+        NavTarget::Dashboard,
+        NavTarget::List,
+        NavTarget::Settings,
+    ] {
+        let r = shell.ui.nav_rect(t).expect("tab");
+        assert!(
+            r.max.y <= header.max.y + 0.5 && r.max.x <= 800.0,
+            "{t:?} {r:?}"
+        );
+    }
 }
 
 #[test]
@@ -226,13 +235,9 @@ fn auth_failed_banner_links_settings_ha() {
     settle(&mut shell, &mut host);
     let out = shell.ui_pass_for_test(48, &mut host);
     let banner = area_rect(&shell, "connection-banner").expect("banner area");
-    let rail = shell.ui.rail_rect.expect("rail");
     let header = shell.ui.header_rect.expect("header");
-    assert!(
-        banner.min.x >= rail.max.x && banner.min.y >= header.max.y,
-        "{banner:?}"
-    );
-    let stage_mid = (rail.max.x + 1440.0) * 0.5;
+    assert!(banner.min.y >= header.max.y, "{banner:?}");
+    let stage_mid = 1440.0 * 0.5;
     assert!(
         (banner.center().x - stage_mid).abs() < 2.0,
         "centred on the stage"
@@ -241,4 +246,53 @@ fn auth_failed_banner_links_settings_ha() {
     click(&mut shell, &mut host, at, 64);
     shell.ui_pass_for_test(80, &mut host);
     assert_eq!(shell.ui.page, Page::Settings(Tab::HomeAssistant));
+}
+
+/// ADR 0061: back (Esc on an empty screen, browser back, the mouse's back button) walks
+/// the pages back the way the user came, and a modal keeps it.
+#[test]
+fn back_walks_the_page_history() {
+    use floorlight_ui::app::shell::Key;
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 900), vec![], "en");
+    welcome(&server, Role::Admin);
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    let go = |shell: &mut floorlight_ui::app::shell::Shell, host: &mut FakeHost, t, now| {
+        let r = shell.ui.nav_rect(t).expect("nav item");
+        click(shell, host, r.center(), now);
+    };
+    go(&mut shell, &mut host, NavTarget::Dashboard, 64);
+    go(&mut shell, &mut host, NavTarget::List, 80);
+    assert_eq!(shell.ui.page, Page::List);
+    assert!(shell.key(Key::Escape, false, false, 100, &mut host));
+    assert_eq!(shell.ui.page, Page::Dashboard);
+    assert!(shell.go_back(120, &mut host));
+    assert_eq!(shell.ui.page, Page::Scene3d);
+    assert!(
+        !shell.go_back(140, &mut host),
+        "nothing before the first page"
+    );
+
+    go(&mut shell, &mut host, NavTarget::Dashboard, 160);
+    shell.ui.leave_prompt = Some(floorlight_ui::app::shell::LeaveTarget::Quit);
+    assert!(!shell.go_back(180, &mut host), "a modal keeps the back");
+    assert_eq!(shell.ui.page, Page::Dashboard);
+}
+
+/// ADR 0061: a deep link opens its page once the house is there.
+#[test]
+fn deep_link_opens_its_page() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 900), vec![], "en");
+    welcome(&server, Role::Admin);
+    shell.open_deep_link(floorlight_ui::app::router::DeepLink::parse(
+        "?page=dashboard",
+    ));
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    assert_eq!(shell.ui.page, Page::Dashboard);
+    assert!(
+        shell.go_back(100, &mut host),
+        "back returns to the start page"
+    );
+    assert_eq!(shell.ui.page, Page::Scene3d);
 }

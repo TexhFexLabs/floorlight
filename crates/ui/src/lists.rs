@@ -271,19 +271,22 @@ impl ObjectList {
         let mut action = None;
         let phone = crate::ds::layout::Breakpoint::of(root.ctx().content_rect().size())
             == crate::ds::layout::Breakpoint::Phone;
-        let (mx, my) = if phone { (16, 12) } else { (28, 22) };
+        let my = if phone { t.space[3] } else { t.space[4] };
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(t.bg).inner_margin(egui::Margin {
-                left: mx,
-                right: mx,
-                top: my,
-                bottom: 16,
+                left: 0,
+                right: 0,
+                top: my as i8,
+                bottom: t.space[3] as i8,
             }))
             .show(root, |ui| {
                 ui.scope_builder(
                     egui::UiBuilder::new().scope_id(egui::Id::unique("list-page-body")),
                     |ui| {
-                        action = self.page_body(ui, i18n, house, replica, devices);
+                        // a centred column, at most the page width (design system v2)
+                        crate::ds::layout::page_column(ui, t.width.page, |ui| {
+                            action = self.page_body(ui, i18n, house, replica, devices);
+                        });
                     },
                 );
             });

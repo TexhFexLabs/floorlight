@@ -106,7 +106,7 @@ impl<'a> KpiTile<'a> {
             let border = self.status.map_or(t.line2, |c| t.pill(c).stroke);
             ui.painter().rect_stroke(
                 rect,
-                7.0,
+                t.radius.button,
                 Stroke::new(1.0, border),
                 egui::StrokeKind::Inside,
             );
@@ -115,7 +115,7 @@ impl<'a> KpiTile<'a> {
                 self.icon,
                 egui::Rect::from_center_size(rect.center(), egui::vec2(12.0, 12.0)),
                 self.status.unwrap_or(t.dim),
-                1.8,
+                1.5,
             );
             ui.label(text::small(self.label, t));
         });
@@ -128,7 +128,8 @@ impl<'a> KpiTile<'a> {
             );
             ui.label(
                 egui::RichText::new(shown.as_deref().unwrap_or(self.value))
-                    .font(font(Weight::Light, 26.0))
+                    .font(font(Weight::SemiBold, t.size.display_s))
+                    .extra_letter_spacing(-0.02 * t.size.display_s)
                     .color(self.status.unwrap_or(t.text)),
             );
             ui.label(text::small(self.unit, t));

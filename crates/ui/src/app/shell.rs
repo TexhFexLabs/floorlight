@@ -75,6 +75,8 @@ pub struct UiState {
     pub page: Page,
     /// Page navigation requested by the rail, header, or tab bar this frame.
     pub page_request: Option<Page>,
+    /// The back stack (ADR 0061); [`UiState::set_page`] keeps it in step with `page`.
+    pub router: crate::app::router::Router,
     /// Target page waiting for the user's answer on unsaved editor changes (P8.3.1).
     pub leave_editor_prompt: Option<Page>,
     /// Where the user wants to go while a settings form has unsaved changes: the
@@ -166,6 +168,8 @@ pub struct UiState {
     pub exploded: bool,
     /// A saved view picked in the viewer this frame.
     pub view_choice: Option<usize>,
+    /// The layers menu switched the media pill on or off (owner E7).
+    pub media_show_request: Option<bool>,
     /// Kiosk mode: no full editor; an imported house is saved at once.
     pub kiosk: bool,
     /// Open the editor at start (the house was just imported and is not saved yet).
@@ -276,11 +280,43 @@ pub enum LeaveAction {
 }
 
 impl UiState {
+    /// Moves to `page` and records it in the back stack (ADR 0061).
+    pub fn set_page(&mut self, page: Page) {
+        self.page = page;
+        self.router.push(page);
+    }
+
+    /// Whether a modal dialog is open (it owns Esc and back until it closes).
+    pub fn modal_open(&self) -> bool {
+        self.leave_prompt.is_some()
+            || self.leave_editor_prompt.is_some()
+            || self.confirm.is_some()
+            || self.pin_entry.is_some()
+            || self.pin_setup.is_some()
+            || self.view_save.is_some()
+            || self.dashboard.open_tile.is_some()
+    }
+
+    /// Whether a popover or menu is open.
+    pub fn popover_open(&self) -> bool {
+        self.theme_popover_open || self.conn_popover_open || self.house_popover_open
+    }
+
+    /// Closes every popover and menu; `true` if one was open.
+    pub fn close_popovers(&mut self) -> bool {
+        let open = self.popover_open();
+        self.theme_popover_open = false;
+        self.conn_popover_open = false;
+        self.house_popover_open = false;
+        open
+    }
+
     pub fn new(i18n: I18n) -> Self {
         Self {
             i18n,
             page: Page::Scene3d,
             page_request: None,
+            router: crate::app::router::Router::default(),
             leave_editor_prompt: None,
             leave_prompt: None,
             leave_action: None,
@@ -326,6 +362,7 @@ impl UiState {
             wall_mode: floorlight_render::views::WallMode::Auto,
             exploded: false,
             view_choice: None,
+            media_show_request: None,
             kiosk: false,
             start_in_editor: false,
             import_request: false,
@@ -450,6 +487,10 @@ const MAX_EGUI_REPAINT_DELAY: Duration = Duration::from_secs(5);
 
 pub struct Shell {
     pub state: AppState,
+    /// The page the host last heard of ([`Host::page_changed`]).
+    synced_page: Option<Page>,
+    /// A deep link waiting until the house is there (ADR 0061).
+    pending_link: Option<crate::app::router::DeepLink>,
     client: ClientEnd,
     pub scene: Scene,
     gfx: Option<Gfx>,
@@ -599,6 +640,8 @@ impl Shell {
         );
         let mut shell = Self {
             state,
+            synced_page: None,
+            pending_link: None,
             client,
             scene,
             gfx: None,
@@ -827,7 +870,7 @@ impl Shell {
             let mut e = Editor::new(&self.scene.house, self.viewport());
             e.dirty = true;
             self.editor = Some(e);
-            self.ui.page = Page::Editor;
+            self.ui.set_page(Page::Editor);
             self.ui.dashboard.switch_page(Page::Editor);
         }
         self.flush(host);
@@ -845,6 +888,10 @@ impl Shell {
 
     /// Asks the host for a frame if one is wanted and can be drawn.
     fn flush(&mut self, host: &mut dyn Host) {
+        if self.synced_page != Some(self.ui.page) {
+            self.synced_page = Some(self.ui.page);
+            host.page_changed(crate::app::router::DeepLink::query_of(self.ui.page));
+        }
         // a dark kiosk screen draws nothing for live updates; the wake draws the current
         // state in its first frame (P6.3.2)
         let off = self
@@ -1034,7 +1081,7 @@ impl Shell {
                     self.ui.info_card = None;
                     self.ui.settings.open = false;
                     self.ui.objects.open = false;
-                    self.ui.page = Page::Scene3d;
+                    self.ui.set_page(Page::Scene3d);
                     self.ui.dashboard.switch_page(Page::Scene3d);
                     self.go_home(true);
                     self.request_redraw();
@@ -1685,6 +1732,7 @@ impl Shell {
         if let Some(result) = host.take_import() {
             self.adopt_import(result, now_ms);
         }
+        self.apply_pending_link(now_ms, host);
         if let Some(target) = self.ui.page_request.take() {
             self.navigate_to(target, now_ms, host);
         }
@@ -1800,6 +1848,9 @@ impl Shell {
                 }
             }
             self.request_redraw();
+        }
+        if let Some(on) = self.ui.media_show_request.take() {
+            self.set_media_show(on, host);
         }
         if let Some(i) = self.ui.view_choice.take()
             && let Some(v) = self.scene.house.views.get(i)
@@ -2115,7 +2166,7 @@ impl Shell {
             self.ui.process = host.process_info();
             self.ui.settings.open_with(tab, host.device_settings());
             if self.ui.page != Page::Editor {
-                self.ui.page = Page::Settings(tab);
+                self.ui.set_page(Page::Settings(tab));
                 self.ui.dashboard.switch_page(Page::Settings(tab));
             }
             if self.state.replica.role() == Some(floorlight_protocol::Role::Admin) {
@@ -2427,7 +2478,7 @@ impl Shell {
                 .dashboard
                 .open_server(&server_id, self.state.replica.dashboards())
         {
-            self.ui.page = Page::Dashboard;
+            self.ui.set_page(Page::Dashboard);
             self.ui.settings.open = false;
             redraw = true;
         }
@@ -2510,13 +2561,23 @@ impl Shell {
         } else if key == Key::Escape && self.ui.palette.open {
             self.ui.palette.close();
             true
+        } else if key == Key::Escape && self.ui.modal_open() {
+            // a modal owns Esc: it closes itself in its own pass (ADR 0061)
+            false
+        } else if key == Key::Escape && self.ui.close_popovers() {
+            true
         } else if key == Key::Escape
             && (self.ui.panel.take().is_some() || self.ui.info_card.take().is_some())
         {
             // Escape closes the detail panel first, then the info card (P8.4.4)
             true
+        } else if !consumed && self.editor_key(key, now_ms, host) {
+            true
+        } else if key == Key::Escape && !consumed && self.editor.is_none() {
+            // nothing left to close: Esc goes back like the browser (ADR 0061)
+            self.go_back(now_ms, host)
         } else {
-            !consumed && self.editor_key(key, now_ms, host)
+            false
         };
         if used {
             self.request_redraw();
@@ -2543,14 +2604,14 @@ impl Shell {
                         }
                         self.editor = None;
                         self.touch_lock.lock();
-                        self.ui.page = Page::Scene3d;
+                        self.ui.set_page(Page::Scene3d);
                         self.ui.dashboard.switch_page(Page::Scene3d);
                     }
                     EditorKey::OpenFull => {
                         // the picker needs the entity list
                         self.state.request_entities(&self.client);
                         self.editor = Some(Editor::new(&self.scene.house, self.viewport()));
-                        self.ui.page = Page::Editor;
+                        self.ui.set_page(Page::Editor);
                         self.ui.dashboard.switch_page(Page::Editor);
                         self.ui.settings.open = false;
                     }
@@ -2695,14 +2756,14 @@ impl Shell {
                 if self.ui.kiosk {
                     // no editor on a kiosk (review I3): the imported house is saved at once
                     self.editor = None;
-                    self.ui.page = Page::Scene3d;
+                    self.ui.set_page(Page::Scene3d);
                     self.ui.dashboard.switch_page(Page::Scene3d);
                     self.save_house();
                 } else {
                     let mut e = Editor::new(&self.scene.house, self.viewport());
                     e.dirty = true;
                     self.editor = Some(e);
-                    self.ui.page = Page::Editor;
+                    self.ui.set_page(Page::Editor);
                     self.ui.dashboard.switch_page(Page::Editor);
                     self.ui.settings.open = false;
                 }
@@ -2760,7 +2821,7 @@ impl Shell {
                         let mut e = Editor::new(&self.scene.house, self.viewport());
                         e.scope = EditorScope::Touch;
                         self.editor = Some(e);
-                        self.ui.page = Page::Editor;
+                        self.ui.set_page(Page::Editor);
                         self.ui.dashboard.switch_page(Page::Editor);
                         self.ui.settings.open = false;
                     }
@@ -2801,7 +2862,7 @@ impl Shell {
             }
             self.editor = None;
             self.touch_lock.lock();
-            self.ui.page = Page::Scene3d;
+            self.ui.set_page(Page::Scene3d);
             self.ui.dashboard.switch_page(Page::Scene3d);
             self.request_redraw();
         }
@@ -2985,6 +3046,95 @@ impl Shell {
         self.navigate_unguarded(target, now_ms, host);
     }
 
+    /// Opens a deep link (`?page=&room=&show=&view=`, ADR 0061) once the house is loaded.
+    pub fn open_deep_link(&mut self, link: crate::app::router::DeepLink) {
+        if !link.is_empty() {
+            self.pending_link = Some(link);
+            self.request_redraw();
+        }
+    }
+
+    /// Runs a waiting deep link when the house has floors.
+    fn apply_pending_link(&mut self, now_ms: u64, host: &mut dyn Host) {
+        if self.scene.house.floors.is_empty() {
+            return;
+        }
+        let Some(link) = self.pending_link.take() else {
+            return;
+        };
+        if let Some(page) = link.page {
+            self.navigate_to(page, now_ms, host);
+        }
+        let house = &self.scene.house;
+        if let Some(room) = &link.room {
+            let hit = house.floors.iter().enumerate().find_map(|(fi, f)| {
+                f.rooms
+                    .iter()
+                    .position(|r| r.id.as_str() == room.as_str())
+                    .map(|ri| (fi, ri))
+            });
+            if let Some((fi, ri)) = hit {
+                self.state.focus_room(&self.scene.house, fi, ri);
+            }
+        }
+        if let Some(show) = &link.show {
+            let obj = self
+                .scene
+                .house
+                .floors
+                .iter()
+                .flat_map(|f| &f.objects)
+                .find(|o| {
+                    o.id.as_str() == show.as_str()
+                        || o.entity
+                            .as_ref()
+                            .is_some_and(|e| e.to_ref().id.as_str() == show.as_str())
+                })
+                .map(|o| o.id.clone());
+            if let Some(id) = obj {
+                self.state.focus_object(&self.scene.house, &id);
+                self.ui.panel = Some(crate::DetailPanel::new(id));
+            }
+        }
+        if let Some(name) = &link.view
+            && let Some(v) = self.scene.house.views.iter().find(|v| v.name == *name)
+        {
+            self.state.camera.animate_to(super::state::view_pose(v));
+        }
+        self.request_redraw();
+    }
+
+    /// Goes back one page (browser back, Android back gesture, mouse back button, Esc on
+    /// an empty screen): closes the top-most layer first (popover, then the detail panel
+    /// or info card); a modal stays and keeps the back for itself. Returns whether
+    /// anything happened (ADR 0061).
+    pub fn go_back(&mut self, now_ms: u64, host: &mut dyn Host) -> bool {
+        if self.ui.modal_open() {
+            return false;
+        }
+        if self.ui.palette.open {
+            self.ui.palette.close();
+        } else if self.ui.close_popovers()
+            || self.ui.panel.take().is_some()
+            || self.ui.info_card.take().is_some()
+        {
+        } else if self.ui.page.is_settings()
+            && self.ui.settings.phone_detail
+            && crate::ds::layout::Breakpoint::of(self.egui_ctx().content_rect().size())
+                == crate::ds::layout::Breakpoint::Phone
+        {
+            // phone settings: detail → list first
+            self.ui.settings.phone_detail = false;
+        } else if let Some(prev) = self.ui.router.previous() {
+            self.navigate_to(prev, now_ms, host);
+        } else {
+            return false;
+        }
+        self.request_redraw();
+        self.flush(host);
+        true
+    }
+
     /// [`Self::navigate_to`] once the settings forms were saved or discarded.
     fn navigate_unguarded(&mut self, target: Page, now_ms: u64, host: &mut dyn Host) {
         if self.ui.page == target {
@@ -2994,7 +3144,7 @@ impl Shell {
         if let (Page::Settings(_), Page::Settings(tab)) = (self.ui.page, target) {
             self.ui.settings.tab = tab;
             self.ui.settings.phone_detail = !std::mem::take(&mut self.ui.settings.phone_list);
-            self.ui.page = target;
+            self.ui.set_page(target);
             self.ui.dashboard.switch_page(target);
             if tab == crate::panels::settings::Tab::Backups {
                 self.ui.settings_action =
@@ -3027,7 +3177,7 @@ impl Shell {
                 self.editor = Some(Editor::new(&self.scene.house, self.viewport()));
             }
         }
-        self.ui.page = target;
+        self.ui.set_page(target);
         self.ui.dashboard.switch_page(target);
         match target {
             Page::Settings(tab) => {
@@ -3103,6 +3253,22 @@ impl Shell {
             .into_iter()
             .map(|k| (k, crate::app::profile::value_of(&s, k).map(Into::into)))
             .collect();
+        self.send_profile_edit(&s, Some(edits));
+        self.request_redraw();
+    }
+
+    /// Shows or hides the media pill on this device (owner E7) and saves it in the
+    /// device's profile, field by field like the theme pick.
+    fn set_media_show(&mut self, on: bool, host: &mut dyn Host) {
+        let mut s = host.device_settings();
+        s.media.show = on;
+        if let Err(e) = host.set_device_settings(&s) {
+            tracing::warn!(error = %e, "cannot keep the media pill setting locally");
+        }
+        self.apply_device_settings(&s);
+        let k = floorlight_protocol::FieldKey::MediaShow;
+        let edits =
+            std::iter::once((k, crate::app::profile::value_of(&s, k).map(Into::into))).collect();
         self.send_profile_edit(&s, Some(edits));
         self.request_redraw();
     }
@@ -3280,7 +3446,7 @@ impl Shell {
             .dashboard
             .open_server(server_id, self.state.replica.dashboards())
         {
-            self.ui.page = Page::Dashboard;
+            self.ui.set_page(Page::Dashboard);
             self.ui.settings.open = false;
             self.sync_dashboard();
             self.request_redraw();
@@ -3662,7 +3828,7 @@ impl Shell {
                     .dashboard
                     .open_server(&server_id, self.state.replica.dashboards())
             {
-                self.ui.page = Page::Dashboard;
+                self.ui.set_page(Page::Dashboard);
                 self.ui.settings.open = false;
                 self.sync_dashboard();
                 redraw = true;
@@ -4425,83 +4591,6 @@ fn build_ui(
                     clicked_nav = crate::ds::nav::TabBar::new(&tab_items, Some(active_nav))
                         .show_with_rects(area, r, &mut ui.nav_rects);
                 });
-        } else {
-            let rail_w = if bp == crate::ds::layout::Breakpoint::Desktop {
-                crate::ds::nav::NavRail::<NavTarget>::WIDTH_DESKTOP
-            } else {
-                crate::ds::nav::NavRail::<NavTarget>::WIDTH_COMPACT
-            };
-            let mut top_items = vec![
-                crate::ds::nav::NavItem {
-                    id: NavTarget::Scene3d,
-                    icon: crate::ds::icon::Icon::Box,
-                    label: l_3d.as_ref(),
-                },
-                crate::ds::nav::NavItem {
-                    id: NavTarget::Dashboard,
-                    icon: crate::ds::icon::Icon::LayoutGrid,
-                    label: l_dash.as_ref(),
-                },
-                crate::ds::nav::NavItem {
-                    id: NavTarget::List,
-                    icon: crate::ds::icon::Icon::List,
-                    label: l_list.as_ref(),
-                },
-            ];
-            if show_editor {
-                top_items.push(crate::ds::nav::NavItem {
-                    id: NavTarget::Editor,
-                    icon: crate::ds::icon::Icon::PencilRuler,
-                    label: l_editor.as_ref(),
-                });
-            }
-            let bottom_items = [
-                crate::ds::nav::NavItem {
-                    id: NavTarget::Theme,
-                    icon: crate::ds::icon::Icon::Sun,
-                    label: l_theme.as_ref(),
-                },
-                crate::ds::nav::NavItem {
-                    id: NavTarget::Settings,
-                    icon: crate::ds::icon::Icon::SlidersHorizontal,
-                    label: l_settings.as_ref(),
-                },
-            ];
-            egui::Panel::left("fl-nav-rail")
-                .frame(egui::Frame::NONE)
-                .show_separator_line(false)
-                .resizable(false)
-                .exact_size(rail_w)
-                .show(root, |area| {
-                    let r = area.max_rect();
-                    ui.rail_rect = Some(r);
-                    let head = if ui.window_chrome.traffic_lights.is_some() {
-                        header_h
-                    } else {
-                        0.0
-                    };
-                    clicked_nav =
-                        crate::ds::nav::NavRail::new(&top_items, &bottom_items, Some(active_nav))
-                            .head(head)
-                            .logo(NavTarget::Scene3d)
-                            .status(conn_col, conn_tip.as_ref())
-                            .status_click(NavTarget::Connection)
-                            .show_with_rects(area, r, &mut ui.nav_rects);
-                });
-        }
-        match clicked_nav {
-            Some(NavTarget::Scene3d) => ui.page_request = Some(Page::Scene3d),
-            Some(NavTarget::Dashboard) => ui.page_request = Some(Page::Dashboard),
-            Some(NavTarget::List) => ui.page_request = Some(Page::List),
-            Some(NavTarget::Editor) => ui.page_request = Some(Page::Editor),
-            Some(NavTarget::Settings) => {
-                // the tab bar opens the phone's list of tabs (P8.8.1)
-                ui.settings.phone_list = true;
-                ui.page_request = Some(Page::Settings(ui.settings.tab));
-            }
-            Some(NavTarget::Theme) => ui.theme_popover_open = !ui.theme_popover_open,
-            Some(NavTarget::Connection) => ui.conn_popover_open = !ui.conn_popover_open,
-            None => {}
         }
 
         // Top header bar (P8.3.1, P8.3.3)
@@ -4577,6 +4666,82 @@ fn build_ui(
                 .show(area, r);
             });
         ui.header_out = header_out;
+        // the navigation tabs under the header (design system v2: they replace the rail)
+        if bp != crate::ds::layout::Breakpoint::Phone {
+            let mut tab_items = vec![
+                crate::ds::nav::NavItem {
+                    id: NavTarget::Scene3d,
+                    icon: crate::ds::icon::Icon::Box,
+                    label: l_3d.as_ref(),
+                },
+                crate::ds::nav::NavItem {
+                    id: NavTarget::Dashboard,
+                    icon: crate::ds::icon::Icon::LayoutGrid,
+                    label: l_dash.as_ref(),
+                },
+                crate::ds::nav::NavItem {
+                    id: NavTarget::List,
+                    icon: crate::ds::icon::Icon::List,
+                    label: l_list.as_ref(),
+                },
+            ];
+            if show_editor {
+                tab_items.push(crate::ds::nav::NavItem {
+                    id: NavTarget::Editor,
+                    icon: crate::ds::icon::Icon::PencilRuler,
+                    label: l_editor.as_ref(),
+                });
+            }
+            tab_items.push(crate::ds::nav::NavItem {
+                id: NavTarget::Settings,
+                icon: crate::ds::icon::Icon::SlidersHorizontal,
+                label: l_settings.as_ref(),
+            });
+            let actions = [crate::ds::nav::NavItem {
+                id: NavTarget::Theme,
+                icon: crate::ds::icon::Icon::Sun,
+                label: l_theme.as_ref(),
+            }];
+            egui::Panel::top("fl-nav-tabs")
+                .frame(egui::Frame::NONE)
+                .show_separator_line(false)
+                .resizable(false)
+                .exact_size(crate::ds::nav::NavTabs::<NavTarget>::HEIGHT)
+                .show(root, |area| {
+                    let r = area.max_rect();
+                    ui.rail_rect = None;
+                    let left = tk.page_margin(r.width());
+                    if let Some(c) =
+                        crate::ds::nav::NavTabs::new(&tab_items, &actions, Some(active_nav))
+                            .left(left)
+                            .show(area, r, &mut ui.nav_rects)
+                    {
+                        clicked_nav = Some(c);
+                    }
+                });
+            // the header grows by the tab row: the stage starts below both
+            if let Some(h) = ui.header_rect.as_mut() {
+                h.max.y += crate::ds::nav::NavTabs::<NavTarget>::HEIGHT;
+            }
+        }
+        if header_out.ha_rect.is_positive() {
+            ui.nav_rects
+                .push((NavTarget::Connection, header_out.ha_rect));
+        }
+        match clicked_nav {
+            Some(NavTarget::Scene3d) => ui.page_request = Some(Page::Scene3d),
+            Some(NavTarget::Dashboard) => ui.page_request = Some(Page::Dashboard),
+            Some(NavTarget::List) => ui.page_request = Some(Page::List),
+            Some(NavTarget::Editor) => ui.page_request = Some(Page::Editor),
+            Some(NavTarget::Settings) => {
+                // the tab bar opens the phone's list of tabs (P8.8.1)
+                ui.settings.phone_list = true;
+                ui.page_request = Some(Page::Settings(ui.settings.tab));
+            }
+            Some(NavTarget::Theme) => ui.theme_popover_open = !ui.theme_popover_open,
+            Some(NavTarget::Connection) => ui.conn_popover_open = !ui.conn_popover_open,
+            None => {}
+        }
         // the command palette (P8.5.3): the header's search field opens it too
         if header_out.search && !ui.palette.open {
             ui.palette.open();
@@ -4624,6 +4789,7 @@ fn build_ui(
                 crate::panels::settings::Tab::Device
             }));
         }
+        let _ = (conn_tip.as_ref(), l_theme.as_ref());
         // Theme popover anchored to the rail's Theme button (P8.3.1)
         if let Some(theme_anchor) = ui.nav_rect(NavTarget::Theme) {
             let t_title = ui.i18n.t("nav-theme");
@@ -5275,7 +5441,7 @@ fn build_ui(
                     if let Some(tab) = ui.settings.leave_request.take() {
                         ui.leave_prompt = Some(LeaveTarget::Page(Page::Settings(tab)));
                     }
-                    ui.page = Page::Settings(ui.settings.tab);
+                    ui.set_page(Page::Settings(ui.settings.tab));
                 }
                 Page::Scene3d | Page::Editor => {
                     // no house and no Home Assistant: the welcome card (P8.6.5); connected
@@ -5336,11 +5502,15 @@ fn build_ui(
                                 sources: heat_sources,
                             }),
                             kiosk: ui.kiosk,
+                            media_show: ui.media_bar.settings.show,
                         },
                         &mut ui.wall_mode,
                         &mut ui.exploded,
                         prefs,
                     );
+                    if let Some(on) = chrome_out.media_show {
+                        ui.media_show_request = Some(on);
+                    }
                     if let Some(cam) = chrome_out.camera {
                         ui.camera_action = Some(cam);
                     }
@@ -5571,25 +5741,26 @@ fn build_ui(
                     args.set("action", action.to_string());
                     let text = ui.i18n.t_args("tap-confirm", Some(&args));
                     let (mut ok, mut cancel) = (false, false);
-                    egui::Window::new(egui::RichText::new(text.as_ref()).strong())
-                        .id(egui::Id::unique("tap-confirm"))
-                        .collapsible(false)
-                        .resizable(false)
-                        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                        .show(root.ctx(), |w| {
-                            w.horizontal(|w| {
-                                let size = egui::vec2(120.0, 44.0);
-                                ok = w
-                                    .add(egui::Button::new(ui.i18n.t("editor-ok")).min_size(size))
+                    let mut open = true;
+                    // a real modal: the scene under it takes no taps, Esc cancels (ADR 0061)
+                    crate::ds::surfaces::Dialog::new("tap-confirm", text.as_ref())
+                        .width(360.0)
+                        .open(&mut open)
+                        .show_with_footer(
+                            root.ctx(),
+                            |_| {},
+                            |f| {
+                                ok = crate::ds::widgets::Button::new(&ui.i18n.t("editor-ok"))
+                                    .kind(crate::ds::widgets::ButtonKind::Primary)
+                                    .show(f)
                                     .clicked();
-                                cancel = w
-                                    .add(
-                                        egui::Button::new(ui.i18n.t("editor-cancel"))
-                                            .min_size(size),
-                                    )
-                                    .clicked();
-                            });
-                        });
+                                cancel =
+                                    crate::ds::widgets::Button::new(&ui.i18n.t("editor-cancel"))
+                                        .show(f)
+                                        .clicked();
+                            },
+                        );
+                    cancel |= !open;
                     if ok {
                         ui.confirm_done = ui.confirm.take();
                     } else if cancel {
@@ -6122,7 +6293,7 @@ mod tests {
                 .unwrap();
             shell.wake(0, &mut host);
             while server.try_recv().is_some() {}
-            shell.ui.page = page;
+            shell.ui.set_page(page);
             let lamp = project(
                 shell.state.camera.view_proj(vp),
                 first_lamp_centre(&house).unwrap(),

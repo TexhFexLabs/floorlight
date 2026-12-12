@@ -19,7 +19,13 @@ use crate::overlay::MarkerDensity;
 
 /// The widest the settings' form column gets; the floating save bar lines up with it.
 /// No cap since 1.2.1 (owner): every section spans the window.
-pub const FORM_MAX_WIDTH: f32 = f32::INFINITY;
+/// The settings content column's widest (design system v2 §3.3): forms read as a calm
+/// column on wide screens instead of label and control a screen apart.
+pub const FORM_MAX_WIDTH: f32 = 820.0;
+/// The side navigation's width on wide screens.
+const SIDE_NAV_W: f32 = 220.0;
+/// The gap between the side navigation and the content.
+const SIDE_GAP: f32 = 40.0;
 
 /// A tab of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -787,17 +793,19 @@ impl SettingsPanel {
         let mut pick = None;
         let phone = crate::ds::layout::Breakpoint::of(root.ctx().content_rect().size())
             == crate::ds::layout::Breakpoint::Phone;
-        let (mx, my) = if phone { (16, 12) } else { (28, 22) };
         let mut back = false;
         let mut form: Option<egui::Rect> = None;
-        // the page's area: right of the rail, above a phone's tab bar
+        // the page's area: below the header, above a phone's tab bar
         let page_rect = root.available_rect_before_wrap();
+        // a centred column at most the page width (design system v2)
+        let mx = t.page_margin(page_rect.width());
+        let my = if phone { t.space[3] } else { t.space[4] };
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(t.bg).inner_margin(egui::Margin {
-                left: mx,
-                right: mx,
-                top: my,
-                bottom: 16,
+                left: mx as i8,
+                right: mx as i8,
+                top: my as i8,
+                bottom: t.space[3] as i8,
             }))
             .show(root, |ui| {
                 ui.scope_builder(
@@ -821,14 +829,11 @@ impl SettingsPanel {
                                             // own spacing for the head only
                                             ui.scope(|ui| this.device_head(ui, i18n, &v));
                                         } else {
-                                            ui.label(
-                                                egui::RichText::new(name_of(this.tab))
-                                                    .font(crate::ds::text::font(
-                                                        crate::ds::text::Weight::Regular,
-                                                        t.size.section,
-                                                    ))
-                                                    .color(t.text),
-                                            );
+                                            ui.label(crate::ds::text::display(
+                                                name_of(this.tab),
+                                                &t,
+                                                true,
+                                            ));
                                             let hint_key = format!("{}-hint", this.tab.key());
                                             let hint = i18n.t(&hint_key);
                                             if !hint.ends_with("-hint") {
@@ -875,18 +880,25 @@ impl SettingsPanel {
                             content(ui, self, &mut action, &mut form);
                         } else if wide {
                             ui.horizontal_top(|ui| {
+                                // centre side navigation + form on very wide screens
+                                let total = SIDE_NAV_W + SIDE_GAP + FORM_MAX_WIDTH;
+                                let pad = ((ui.available_width() - total) / 2.0).max(0.0);
+                                ui.add_space(pad);
                                 ui.allocate_ui_with_layout(
-                                    egui::vec2(240.0, ui.available_height()),
+                                    egui::vec2(SIDE_NAV_W, ui.available_height()),
                                     egui::Layout::top_down(egui::Align::Min),
                                     |ui| {
-                                        ui.set_width(240.0);
+                                        ui.set_width(SIDE_NAV_W);
                                         pick =
                                             SideNav::new(&eyebrow, &title, &groups, Some(self.tab))
                                                 .show(ui);
                                     },
                                 );
-                                ui.add_space(40.0);
-                                ui.vertical(|ui| content(ui, self, &mut action, &mut form));
+                                ui.add_space(SIDE_GAP);
+                                ui.vertical(|ui| {
+                                    ui.set_max_width(FORM_MAX_WIDTH);
+                                    content(ui, self, &mut action, &mut form);
+                                });
                             });
                         } else {
                             let opts: Vec<(Tab, &str)> =

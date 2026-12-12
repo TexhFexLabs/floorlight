@@ -498,6 +498,15 @@ impl Native {
                 }
                 true
             }
+            WindowEvent::MouseInput {
+                state: winit::event::ElementState::Pressed,
+                button: winit::event::MouseButton::Back,
+                ..
+            } => {
+                // the mouse's back button goes back like a browser (ADR 0061)
+                self.shell.go_back(now_ms, &mut self.host);
+                true
+            }
             WindowEvent::Resized(_) | WindowEvent::Focused(_) | WindowEvent::Occluded(_) => {
                 self.layout_title_bar();
                 false

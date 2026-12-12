@@ -1,0 +1,25 @@
+# Mono Light (built-in, design system v2, ADR 0060): the default light theme of the clean,
+# monochrome web-app style. Colours are sRGB hex, floorlight converts them to linear.
+name = "Mono Light"
+dark = false
+
+[colors]
+background = "#fafafa"
+wall = "#404040"
+floor = "#ececec"
+block = "#a3a3a3"
+edge = "#171717"
+accent = "#171717"
+text = "#171717"
+panel = "#ffffff"
+warn = "#b45309"
+surface = "#ffffff"
+card = "#f5f5f5"
+dim = "#666666"
+faint = "#888888"
+on_accent = "#ffffff"
+ok = "#15803d"
+alert = "#dc2626"
+info = "#0070f3"
+glow = "#f59e0b"
+outdoor_floor = "#d6dbd1"
