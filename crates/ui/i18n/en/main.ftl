@@ -1009,6 +1009,7 @@ theme-locked = Theme locked by an admin on this device
 
 ## Room control (1.3)
 room-sheet-sub = Room
+room-power-now = Now { $power }
 room-all-off = All off
 room-all-on = All on
 room-brightness = Brightness
@@ -1030,3 +1031,15 @@ adjust-position = Position
 camera-loading = Loading the picture …
 camera-unavailable = No picture from this camera.
 camera-refresh-hint = A new picture every 10 seconds while this panel is open.
+
+## Energy (1.3)
+energy-title = Energy
+energy-home = Home
+energy-solar = Solar
+energy-grid = Grid
+energy-battery = Battery
+energy-import = import
+energy-export = export
+energy-charging = charging
+energy-discharging = discharging
+energy-self-supply = { $pct } % from solar and battery

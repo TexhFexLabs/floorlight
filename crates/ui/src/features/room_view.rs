@@ -64,6 +64,12 @@ pub fn room_controls(
 ) -> Vec<Command> {
     let t = crate::ds::tokens(ui.ctx());
     let mut out = Vec::new();
+    if let Some(w) = vm.power_w {
+        let mut args = crate::FluentArgs::new();
+        args.set("power", super::energy::power_text(w, i18n.lang()));
+        ui.label(text::small(i18n.t_args("room-power-now", Some(&args)), &t).color(t.dim));
+        ui.add_space(t.space[1]);
+    }
     ui.add_enabled_ui(enabled, |ui| {
         if !vm.switchable.is_empty() {
             ui.horizontal(|ui| {

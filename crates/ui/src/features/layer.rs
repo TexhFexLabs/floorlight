@@ -12,6 +12,8 @@ use crate::app::redraw::Class;
 
 /// Fields of view float this far above their floor (above the floor slab, below markers).
 const FAN_LIFT_M: f32 = 0.03;
+/// Badges float this far above their object's top.
+const BADGE_LIFT_M: f32 = 0.12;
 /// People markers float at head height above their floor.
 const PERSON_LIFT_M: f32 = 1.1;
 /// A person marker's radius, logical px.
@@ -35,6 +37,8 @@ pub struct FeatureLayer {
     pub cameras: Vec<CameraFan>,
     /// The people of the house and their area sensors (placed each frame).
     pub people: Vec<(EntityRef, Option<EntityRef>)>,
+    /// Objects with a power sensor: floor, world point above the object, the sensor.
+    pub power: Vec<(usize, Vec3, EntityRef)>,
 }
 
 impl FeatureLayer {
@@ -42,6 +46,11 @@ impl FeatureLayer {
         let mut out = Self::default();
         for (fi, f) in house.floors.iter().enumerate() {
             for o in &f.objects {
+                if let Some(p) = &o.power {
+                    let top = f.elevation + o.pos.2 + o.size.2 + BADGE_LIFT_M;
+                    out.power
+                        .push((fi, Vec3::new(o.pos.0, o.pos.1, top), p.to_ref()));
+                }
                 if o.kind == ObjectKind::Camera
                     && let Some(fov) = o.fov
                 {
@@ -63,7 +72,7 @@ impl FeatureLayer {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.cameras.is_empty() && self.people.is_empty()
+        self.cameras.is_empty() && self.people.is_empty() && self.power.is_empty()
     }
 
     /// Every entity the layer shows, with its floor and how it refreshes.
@@ -75,10 +84,15 @@ impl FeatureLayer {
                 .chain(a.clone())
                 .map(|e| (e, usize::MAX, Class::Discrete))
         });
+        let power = self
+            .power
+            .iter()
+            .map(|(f, _, e)| (e.clone(), *f, Class::Numeric));
         self.cameras
             .iter()
             .filter_map(|c| c.motion.clone().map(|m| (m, c.floor, Class::Discrete)))
             .chain(people)
+            .chain(power)
             .collect()
     }
 
@@ -93,6 +107,7 @@ impl FeatureLayer {
         lift: &dyn Fn(usize) -> Option<f32>,
         tokens: &crate::ds::Tokens,
         clip: egui::Rect,
+        lang: &str,
     ) {
         if self.is_empty() {
             return;
@@ -137,6 +152,16 @@ impl FeatureLayer {
             }
             painter.add(egui::Shape::mesh(mesh));
         }
+        for (floor, at, e) in &self.power {
+            let Some(dz) = lift(*floor) else { continue };
+            let Some(w) = replica.view(e).and_then(super::energy::watts) else {
+                continue;
+            };
+            let Some(s) = to_screen(*at + Vec3::Z * dz) else {
+                continue;
+            };
+            badge(&painter, s, &super::energy::power_text(w, lang), tokens);
+        }
         if !self.people.is_empty() {
             let places = super::people::locate(house, replica);
             let spots = super::people::marker_spots(house, &places);
@@ -164,6 +189,21 @@ impl FeatureLayer {
             }
         }
     }
+}
+
+/// A small pill with `text` centred at `at` (power, remaining time, vacuum state).
+pub fn badge(painter: &egui::Painter, at: egui::Pos2, text: &str, tokens: &crate::ds::Tokens) {
+    let font = crate::ds::text::font(crate::ds::text::Weight::MonoMedium, 10.5);
+    let galley = painter.layout_no_wrap(text.to_owned(), font, tokens.text);
+    let rect = egui::Rect::from_center_size(at, galley.size() + egui::vec2(10.0, 4.0));
+    painter.rect(
+        rect,
+        rect.height() / 2.0,
+        tokens.panel,
+        egui::Stroke::new(1.0, tokens.line2),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(rect.center() - galley.size() / 2.0, galley, tokens.text);
 }
 
 #[cfg(test)]

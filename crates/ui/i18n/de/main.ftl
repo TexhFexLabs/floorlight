@@ -1009,6 +1009,7 @@ theme-locked = Theme auf diesem Gerät von einem Admin gesperrt
 
 ## Raumsteuerung (1.3)
 room-sheet-sub = Raum
+room-power-now = Gerade { $power }
 room-all-off = Alles aus
 room-all-on = Alles an
 room-brightness = Helligkeit
@@ -1030,3 +1031,15 @@ adjust-position = Position
 camera-loading = Bild wird geladen …
 camera-unavailable = Kein Bild von dieser Kamera.
 camera-refresh-hint = Alle 10 Sekunden ein neues Bild, solange dieses Fenster offen ist.
+
+## Energie (1.3)
+energy-title = Energie
+energy-home = Haus
+energy-solar = Solar
+energy-grid = Netz
+energy-battery = Akku
+energy-import = Bezug
+energy-export = Einspeisung
+energy-charging = lädt
+energy-discharging = entlädt
+energy-self-supply = { $pct } % aus Solar und Akku

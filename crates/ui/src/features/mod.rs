@@ -5,6 +5,8 @@
 pub mod adjust;
 pub mod adjust_view;
 pub mod camera;
+pub mod energy;
+pub mod energy_view;
 pub mod layer;
 pub mod people;
 pub mod room;

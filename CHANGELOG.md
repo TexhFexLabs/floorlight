@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `sensor.*_area`); a marker with their initials stands in the room the sensor names
   (matched to room ids and names, or through the new `area_map`), with home, away and
   zones as the fallback. Markers live in the dynamic layer and never rebuild a mesh.
+- Energy: a `power` sensor per object shows as a badge on it; rooms total their objects
+  (or use their own `power` meter) in the room sheet; an energy card model reads the home's
+  grid, solar, battery and home power (`energy` in the house file) with the self-supply
+  share. Nothing animates.
 
 ### Changed
 

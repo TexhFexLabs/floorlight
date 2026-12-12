@@ -91,6 +91,8 @@ pub struct RoomVm {
     pub any_on: bool,
     /// The mean brightness of the dimmable lights that are on (0–100).
     pub brightness_pct: Option<f32>,
+    /// The room's power now, watts (its meter or the sum of its objects; 1.3 energy).
+    pub power_w: Option<f32>,
 }
 
 fn name_of(replica: &Replica, id: &EntityRef) -> String {
@@ -219,6 +221,7 @@ impl RoomVm {
             covers,
             any_on,
             brightness_pct,
+            power_w: super::energy::room_power(house, floor, ri, replica),
         })
     }
 

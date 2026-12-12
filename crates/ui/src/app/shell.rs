@@ -4454,6 +4454,7 @@ fn build_ui(
                 &|f| app.floor_lift(f),
                 &tk,
                 overlay_clip,
+                ui.i18n.lang(),
             );
         }
         // presence under the overlays (P7.3.1, P7.3.2)
