@@ -4444,83 +4444,6 @@ fn build_ui(
                     clicked_nav = crate::ds::nav::TabBar::new(&tab_items, Some(active_nav))
                         .show_with_rects(area, r, &mut ui.nav_rects);
                 });
-        } else {
-            let rail_w = if bp == crate::ds::layout::Breakpoint::Desktop {
-                crate::ds::nav::NavRail::<NavTarget>::WIDTH_DESKTOP
-            } else {
-                crate::ds::nav::NavRail::<NavTarget>::WIDTH_COMPACT
-            };
-            let mut top_items = vec![
-                crate::ds::nav::NavItem {
-                    id: NavTarget::Scene3d,
-                    icon: crate::ds::icon::Icon::Box,
-                    label: l_3d.as_ref(),
-                },
-                crate::ds::nav::NavItem {
-                    id: NavTarget::Dashboard,
-                    icon: crate::ds::icon::Icon::LayoutGrid,
-                    label: l_dash.as_ref(),
-                },
-                crate::ds::nav::NavItem {
-                    id: NavTarget::List,
-                    icon: crate::ds::icon::Icon::List,
-                    label: l_list.as_ref(),
-                },
-            ];
-            if show_editor {
-                top_items.push(crate::ds::nav::NavItem {
-                    id: NavTarget::Editor,
-                    icon: crate::ds::icon::Icon::PencilRuler,
-                    label: l_editor.as_ref(),
-                });
-            }
-            let bottom_items = [
-                crate::ds::nav::NavItem {
-                    id: NavTarget::Theme,
-                    icon: crate::ds::icon::Icon::Sun,
-                    label: l_theme.as_ref(),
-                },
-                crate::ds::nav::NavItem {
-                    id: NavTarget::Settings,
-                    icon: crate::ds::icon::Icon::SlidersHorizontal,
-                    label: l_settings.as_ref(),
-                },
-            ];
-            egui::Panel::left("fl-nav-rail")
-                .frame(egui::Frame::NONE)
-                .show_separator_line(false)
-                .resizable(false)
-                .exact_size(rail_w)
-                .show(root, |area| {
-                    let r = area.max_rect();
-                    ui.rail_rect = Some(r);
-                    let head = if ui.window_chrome.traffic_lights.is_some() {
-                        header_h
-                    } else {
-                        0.0
-                    };
-                    clicked_nav =
-                        crate::ds::nav::NavRail::new(&top_items, &bottom_items, Some(active_nav))
-                            .head(head)
-                            .logo(NavTarget::Scene3d)
-                            .status(conn_col, conn_tip.as_ref())
-                            .status_click(NavTarget::Connection)
-                            .show_with_rects(area, r, &mut ui.nav_rects);
-                });
-        }
-        match clicked_nav {
-            Some(NavTarget::Scene3d) => ui.page_request = Some(Page::Scene3d),
-            Some(NavTarget::Dashboard) => ui.page_request = Some(Page::Dashboard),
-            Some(NavTarget::List) => ui.page_request = Some(Page::List),
-            Some(NavTarget::Editor) => ui.page_request = Some(Page::Editor),
-            Some(NavTarget::Settings) => {
-                // the tab bar opens the phone's list of tabs (P8.8.1)
-                ui.settings.phone_list = true;
-                ui.page_request = Some(Page::Settings(ui.settings.tab));
-            }
-            Some(NavTarget::Theme) => ui.theme_popover_open = !ui.theme_popover_open,
-            Some(NavTarget::Connection) => ui.conn_popover_open = !ui.conn_popover_open,
-            None => {}
         }
 
         // Top header bar (P8.3.1, P8.3.3)
@@ -4596,6 +4519,82 @@ fn build_ui(
                 .show(area, r);
             });
         ui.header_out = header_out;
+        // the navigation tabs under the header (design system v2: they replace the rail)
+        if bp != crate::ds::layout::Breakpoint::Phone {
+            let mut tab_items = vec![
+                crate::ds::nav::NavItem {
+                    id: NavTarget::Scene3d,
+                    icon: crate::ds::icon::Icon::Box,
+                    label: l_3d.as_ref(),
+                },
+                crate::ds::nav::NavItem {
+                    id: NavTarget::Dashboard,
+                    icon: crate::ds::icon::Icon::LayoutGrid,
+                    label: l_dash.as_ref(),
+                },
+                crate::ds::nav::NavItem {
+                    id: NavTarget::List,
+                    icon: crate::ds::icon::Icon::List,
+                    label: l_list.as_ref(),
+                },
+            ];
+            if show_editor {
+                tab_items.push(crate::ds::nav::NavItem {
+                    id: NavTarget::Editor,
+                    icon: crate::ds::icon::Icon::PencilRuler,
+                    label: l_editor.as_ref(),
+                });
+            }
+            tab_items.push(crate::ds::nav::NavItem {
+                id: NavTarget::Settings,
+                icon: crate::ds::icon::Icon::SlidersHorizontal,
+                label: l_settings.as_ref(),
+            });
+            let actions = [crate::ds::nav::NavItem {
+                id: NavTarget::Theme,
+                icon: crate::ds::icon::Icon::Sun,
+                label: l_theme.as_ref(),
+            }];
+            egui::Panel::top("fl-nav-tabs")
+                .frame(egui::Frame::NONE)
+                .show_separator_line(false)
+                .resizable(false)
+                .exact_size(crate::ds::nav::NavTabs::<NavTarget>::HEIGHT)
+                .show(root, |area| {
+                    let r = area.max_rect();
+                    ui.rail_rect = None;
+                    let left = tk.page_margin(r.width());
+                    if let Some(c) =
+                        crate::ds::nav::NavTabs::new(&tab_items, &actions, Some(active_nav))
+                            .left(left)
+                            .show(area, r, &mut ui.nav_rects)
+                    {
+                        clicked_nav = Some(c);
+                    }
+                });
+            // the header grows by the tab row: the stage starts below both
+            if let Some(h) = ui.header_rect.as_mut() {
+                h.max.y += crate::ds::nav::NavTabs::<NavTarget>::HEIGHT;
+            }
+        }
+        if header_out.ha_rect.is_positive() {
+            ui.nav_rects
+                .push((NavTarget::Connection, header_out.ha_rect));
+        }
+        match clicked_nav {
+            Some(NavTarget::Scene3d) => ui.page_request = Some(Page::Scene3d),
+            Some(NavTarget::Dashboard) => ui.page_request = Some(Page::Dashboard),
+            Some(NavTarget::List) => ui.page_request = Some(Page::List),
+            Some(NavTarget::Editor) => ui.page_request = Some(Page::Editor),
+            Some(NavTarget::Settings) => {
+                // the tab bar opens the phone's list of tabs (P8.8.1)
+                ui.settings.phone_list = true;
+                ui.page_request = Some(Page::Settings(ui.settings.tab));
+            }
+            Some(NavTarget::Theme) => ui.theme_popover_open = !ui.theme_popover_open,
+            Some(NavTarget::Connection) => ui.conn_popover_open = !ui.conn_popover_open,
+            None => {}
+        }
         // the command palette (P8.5.3): the header's search field opens it too
         if header_out.search && !ui.palette.open {
             ui.palette.open();
@@ -4643,6 +4642,7 @@ fn build_ui(
                 crate::panels::settings::Tab::Device
             }));
         }
+        let _ = (conn_tip.as_ref(), l_theme.as_ref());
         // Theme popover anchored to the rail's Theme button (P8.3.1)
         if let Some(theme_anchor) = ui.nav_rect(NavTarget::Theme) {
             let t_title = ui.i18n.t("nav-theme");

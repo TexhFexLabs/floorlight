@@ -124,19 +124,28 @@ fn phone_shows_tab_bar_not_rail() {
     assert_eq!(shell.ui.page, Page::Dashboard);
 }
 
+/// Design system v2: Compact (kiosk 800 × 480) has no rail; the navigation tabs sit under
+/// the header and every page is reachable.
 #[test]
-fn compact_rail_is_56() {
+fn compact_has_navigation_tabs() {
     let (mut shell, server, mut host) = shell_with(minimal_house(), (800, 480), vec![], "en");
     welcome(&server, Role::Admin);
     shell.wake(5, &mut host);
     settle(&mut shell, &mut host);
-
-    let rail = shell.ui.rail_rect.expect("compact rail");
-    assert!(
-        (rail.width() - 56.0).abs() < 1.0,
-        "compact rail width should be 56, got {}",
-        rail.width()
-    );
+    assert!(shell.ui.rail_rect.is_none());
+    let header = shell.ui.header_rect.expect("header");
+    for t in [
+        NavTarget::Scene3d,
+        NavTarget::Dashboard,
+        NavTarget::List,
+        NavTarget::Settings,
+    ] {
+        let r = shell.ui.nav_rect(t).expect("tab");
+        assert!(
+            r.max.y <= header.max.y + 0.5 && r.max.x <= 800.0,
+            "{t:?} {r:?}"
+        );
+    }
 }
 
 #[test]
@@ -226,13 +235,9 @@ fn auth_failed_banner_links_settings_ha() {
     settle(&mut shell, &mut host);
     let out = shell.ui_pass_for_test(48, &mut host);
     let banner = area_rect(&shell, "connection-banner").expect("banner area");
-    let rail = shell.ui.rail_rect.expect("rail");
     let header = shell.ui.header_rect.expect("header");
-    assert!(
-        banner.min.x >= rail.max.x && banner.min.y >= header.max.y,
-        "{banner:?}"
-    );
-    let stage_mid = (rail.max.x + 1440.0) * 0.5;
+    assert!(banner.min.y >= header.max.y, "{banner:?}");
+    let stage_mid = 1440.0 * 0.5;
     assert!(
         (banner.center().x - stage_mid).abs() < 2.0,
         "centred on the stage"

@@ -76,13 +76,21 @@ fn visit_pages(mut check: impl FnMut(&mut Shell, &mut FakeHost, &str, u64)) {
     }
 }
 
-/// Text that egui painted outside its clip rect or the screen.
+/// Text that egui painted across the screen edge, or across a clip rect that is not a
+/// scroll area's (rows half scrolled out of a list are fine: the list clips them on
+/// purpose; design system v2 pages scroll).
 fn clipped_text(out: &egui::FullOutput) -> Vec<String> {
     fn walk(s: &egui::Shape, clip: egui::Rect, v: &mut Vec<String>) {
         match s {
             egui::Shape::Text(t) => {
                 let r = t.visual_bounding_rect();
-                let inside = clip.intersect(screen()).expand(1.0);
+                let scrolls = clip.height() < screen().height() - 1.0
+                    && clip.width() > 0.5 * screen().width();
+                let inside = if scrolls {
+                    screen().expand(1.0)
+                } else {
+                    clip.intersect(screen()).expand(1.0)
+                };
                 if !t.galley.text().trim().is_empty()
                     && !inside.contains_rect(r)
                     && r.intersects(inside)

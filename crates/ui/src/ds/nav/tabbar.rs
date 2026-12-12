@@ -41,11 +41,16 @@ impl<'a, T: Copy + PartialEq> TabBar<'a, T> {
             let resp = ui.interact(r, egui::Id::unique("ds-tab").with(i), Sense::click());
             let on = self.active == Some(it.id);
             let fg = if on { t.text } else { t.dim };
-            let ir = Rect::from_center_size(pos2(r.center().x, r.min.y + 20.0), vec2(22.0, 22.0));
-            icon::paint(ui.painter(), it.icon, ir, fg, 1.7);
-            let g =
-                ui.painter()
-                    .layout_no_wrap(it.label.to_owned(), font(Weight::Medium, 10.5), fg);
+            let ir = Rect::from_center_size(pos2(r.center().x, r.min.y + 20.0), vec2(20.0, 20.0));
+            icon::paint(ui.painter(), it.icon, ir, fg, 1.5);
+            // long labels ("Einstellungen") are cut with an ellipsis inside their cell
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                it.label.to_owned(),
+                font(Weight::Medium, t.size.eyebrow - 1.0),
+                fg,
+            );
+            job.wrap = egui::text::TextWrapping::truncate_at_width((w - 8.0).max(0.0));
+            let g = ui.painter().layout_job(job);
             ui.painter()
                 .galley(pos2(r.center().x - g.size().x / 2.0, r.min.y + 36.0), g, fg);
             if resp.clicked() {

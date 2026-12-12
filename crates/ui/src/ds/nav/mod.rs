@@ -3,6 +3,7 @@
 //! item that was clicked.
 
 mod header;
+mod navtabs;
 pub mod palette;
 mod rail;
 mod sidenav;
@@ -10,6 +11,7 @@ mod tabbar;
 mod theme_popover;
 
 pub use header::{Header, HeaderOut};
+pub use navtabs::NavTabs;
 pub use rail::{NavItem, NavRail};
 pub use sidenav::{SideGroup, SideItem, SideNav};
 pub use tabbar::TabBar;

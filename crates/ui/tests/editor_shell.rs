@@ -37,7 +37,7 @@ fn editor_shell() -> (Shell, floorlight_core::ServerEnd, FakeHost) {
 fn tool_rail_selects_tool() {
     let (mut shell, _s, mut host) = editor_shell();
     shell.ui_pass_for_test(100, &mut host);
-    let stage_left = shell.ui.rail_rect.expect("nav rail").max.x;
+    let stage_left = shell.ui.rail_rect.unwrap_or(egui::Rect::ZERO).max.x;
     let mut t = 200;
     for tool in [
         Tool::Wall,
@@ -283,7 +283,7 @@ fn editor_chrome_fits_desktop_and_compact() {
         let c = &shell.ui.editor_chrome;
         let bar = c.bar_rect.expect("bar");
         let inspector = c.inspector_rect.expect("inspector");
-        let rail = shell.ui.rail_rect.expect("nav rail");
+        let rail = shell.ui.rail_rect.unwrap_or(egui::Rect::ZERO);
         let tools = c.tool_rect(Tool::Object).expect("tool rail");
         assert!(
             bar.min.x >= rail.max.x - 0.5,

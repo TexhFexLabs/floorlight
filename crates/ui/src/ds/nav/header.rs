@@ -21,6 +21,7 @@ pub struct HeaderOut {
     pub search: bool,
     pub search_rect: Rect,
     pub ha: bool,
+    pub ha_rect: Rect,
     pub bell: bool,
     pub bell_rect: Rect,
     /// The whole header bar.
@@ -37,6 +38,7 @@ impl Default for HeaderOut {
             search: false,
             search_rect: Rect::NOTHING,
             ha: false,
+            ha_rect: Rect::NOTHING,
             bell: false,
             bell_rect: Rect::NOTHING,
             rect: Rect::NOTHING,
@@ -96,18 +98,26 @@ impl Header<'_> {
         }
         let p = ui.painter();
         p.rect_filled(rect, 0.0, t.surface);
-        p.hline(rect.x_range(), rect.max.y - 0.5, Stroke::new(1.0, t.line));
         let cy = rect.center().y;
+        let mut x = rect.min.x + t.page_margin(rect.width());
+        if let Some(l) = self.traffic_lights {
+            x = x.max(l.max.x + t.space[4]);
+        }
+        // the logo mark, then the house switcher (design system v2: no rail)
+        let logo = Rect::from_min_size(pos2(x, cy - 12.0), vec2(24.0, 24.0));
+        p.rect_filled(logo, t.radius.button, t.accent);
+        icon::paint(p, Icon::FlCube, logo.shrink(4.0), t.on_accent, 1.6);
+        x = logo.max.x + t.space[2];
+        let slash = p.layout_no_wrap("/".to_owned(), font(Weight::Regular, t.size.title), t.line2);
+        let sw = slash.size().x;
+        p.galley(pos2(x, cy - slash.size().y / 2.0), slash, t.line2);
+        x += sw + t.space[2];
         // breadcrumb
         let hg = p.layout_no_wrap(
             self.house.to_owned(),
             font(Weight::Medium, t.size.body),
             t.text,
         );
-        let mut x = rect.min.x + t.space[4];
-        if let Some(l) = self.traffic_lights {
-            x = x.max(l.max.x + t.space[4]);
-        }
         let house_r = Rect::from_min_size(pos2(x, cy - 14.0), vec2(hg.size().x + 22.0, 28.0));
         out.house_rect = house_r;
         out.hot(house_r);
@@ -123,22 +133,9 @@ impl Header<'_> {
             2.0,
         );
         x += hg.size().x + 26.0;
-        // 1.1.1: a phone shows the house only; the tab bar names the page
-        let left_end = if bp == Breakpoint::Phone {
-            x
-        } else {
-            let sep = p.layout_no_wrap("/".to_owned(), font(Weight::Regular, t.size.body), t.faint);
-            p.galley(pos2(x, cy - sep.size().y / 2.0), sep, t.faint);
-            x += 14.0;
-            let pg = p.layout_no_wrap(
-                self.page.to_owned(),
-                font(Weight::Regular, t.size.body),
-                t.dim,
-            );
-            let pg_w = pg.size().x;
-            p.galley(pos2(x, cy - pg.size().y / 2.0), pg, t.dim);
-            x + pg_w
-        };
+        // the navigation tabs (or the phone's tab bar) name the page
+        let _ = self.page;
+        let left_end = x;
         // right side, from the right edge
         let mut rx = rect.max.x - t.space[4];
         let child = |rx: &mut f32, w: f32, ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
@@ -200,6 +197,7 @@ impl Header<'_> {
                     .show(ui)
                     .interact(Sense::click());
                 out.ha = r.clicked();
+                out.ha_rect = r.rect;
                 out.hot(r.rect);
             });
         }
@@ -213,7 +211,7 @@ impl Header<'_> {
         if bp == Breakpoint::Desktop && search_space >= 140.0 {
             let w = 420.0_f32.min(search_space);
             let cx = ((left_end + rx) * 0.5).clamp(left_end + 16.0 + w * 0.5, rx - 16.0 - w * 0.5);
-            let r = Rect::from_center_size(pos2(cx, cy), vec2(w, 34.0));
+            let r = Rect::from_center_size(pos2(cx, cy), vec2(w, t.control.m));
             let resp = ui.interact(r, egui::Id::unique("ds-header-search"), Sense::click());
             out.search = resp.clicked();
             out.search_rect = r;
@@ -235,9 +233,13 @@ impl Header<'_> {
                 Icon::Search,
                 Rect::from_center_size(pos2(r.min.x + 18.0, cy), vec2(15.0, 15.0)),
                 t.dim,
-                1.8,
+                1.5,
             );
-            let k = p.layout_no_wrap(self.shortcut.to_owned(), font(Weight::Mono, 11.0), t.dim);
+            let k = p.layout_no_wrap(
+                self.shortcut.to_owned(),
+                font(Weight::Mono, t.size.eyebrow),
+                t.dim,
+            );
             // the hint is cut with an ellipsis before the shortcut
             let mut job = egui::text::LayoutJob::simple_singleline(
                 self.search_hint.to_owned(),
@@ -369,7 +371,7 @@ mod tests {
         let (_, out) = run_header_full(vec2(1440.0, 900.0), None, Some(lights));
         assert!(out.house_rect.min.x >= lights.max.x + 8.0, "{out:?}");
         let (_, plain) = run_header_full(vec2(1440.0, 900.0), None, None);
-        assert!(plain.house_rect.min.x < lights.max.x);
+        assert!(plain.house_rect.min.x < out.house_rect.min.x);
     }
 
     /// P8.3.3: desktop header renders the device name, initials and role.
