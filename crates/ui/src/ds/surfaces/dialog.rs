@@ -131,7 +131,7 @@ impl<'a> Dialog<'a> {
         let modal = self.modal;
         let title = self.title;
         let description = self.description;
-        let mut open = self.open;
+        let open = self.open;
         let show_x = open.is_some();
         let scroll = self.scroll;
         let r = egui::Area::new(self.id)
@@ -248,7 +248,7 @@ impl<'a> Dialog<'a> {
             });
         let (inner, x_clicked) = r.inner;
         if (close || x_clicked)
-            && let Some(o) = open.as_deref_mut()
+            && let Some(o) = open
         {
             *o = false;
         }
