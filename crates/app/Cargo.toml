@@ -35,6 +35,7 @@ floorlight-render.workspace = true
 floorlight-ui = { workspace = true, features = ["winit"] }
 floorlight-sources.workspace = true
 floorlight-hub = { workspace = true, features = ["server"] }
+floorlight-link.workspace = true
 etcetera.workspace = true
 glam = { workspace = true, features = ["std"] }
 serde = { workspace = true, features = ["std", "derive"] }

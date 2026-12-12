@@ -23,6 +23,7 @@ floorlight-render = { path = "crates/render" }
 floorlight-ui = { path = "crates/ui" }
 floorlight-sources = { path = "crates/sources" }
 floorlight-hub = { path = "crates/hub" }
+floorlight-link = { path = "crates/link" }
 floorlight-testkit = { path = "crates/testkit" }
 
 # GPU / window / UI

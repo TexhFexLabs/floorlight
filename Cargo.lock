@@ -1021,6 +1021,7 @@ dependencies = [
  "floorlight-ha",
  "floorlight-house",
  "floorlight-hub",
+ "floorlight-link",
  "floorlight-protocol",
  "floorlight-render",
  "floorlight-sources",
@@ -1115,6 +1116,22 @@ dependencies = [
  "tokio-tungstenite",
  "toml",
  "tower-service",
+ "tracing",
+]
+
+[[package]]
+name = "floorlight-link"
+version = "1.2.3"
+dependencies = [
+ "floorlight-core",
+ "floorlight-ha",
+ "floorlight-hub",
+ "floorlight-protocol",
+ "futures-util",
+ "rustls",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
  "tracing",
 ]
 
