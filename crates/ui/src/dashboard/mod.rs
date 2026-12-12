@@ -154,27 +154,18 @@ impl DashboardPage {
             "viewer-page-tabs",
             |a| a.order(egui::Order::Foreground),
             |area| {
-                egui::Frame::popup(area.style())
-                    .inner_margin(egui::Margin::symmetric(6, 4))
-                    .show(area, |ui| {
-                        ui.horizontal(|ui| {
-                            if ui
-                                .selectable_label(self.page == Page::Scene3d, i18n.t("tab-3d"))
-                                .clicked()
-                            {
-                                changed |= self.switch_page(Page::Scene3d);
-                            }
-                            if ui
-                                .selectable_label(
-                                    self.page == Page::Dashboard,
-                                    i18n.t("tab-dashboard"),
-                                )
-                                .clicked()
-                            {
-                                changed |= self.switch_page(Page::Dashboard);
-                            }
-                        });
-                    });
+                let l3 = i18n.t("tab-3d");
+                let ld = i18n.t("tab-dashboard");
+                let opts = [(Page::Scene3d, l3.as_ref()), (Page::Dashboard, ld.as_ref())];
+                let mut page = self.page;
+                crate::ds::surfaces::FloatingBar::show(area, |ui| {
+                    if crate::ds::widgets::Segmented::new("viewer-page-tabs", &mut page, &opts)
+                        .show(ui)
+                        .changed()
+                    {
+                        changed |= self.switch_page(page);
+                    }
+                });
             },
         );
         changed

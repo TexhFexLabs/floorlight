@@ -3899,20 +3899,26 @@ fn trigger_bar(
     let enabled = app.can_command();
     let mut clicked = None;
     chrome.show(ctx, crate::chrome::Slot::TopCenter, "trigger-bar", |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for e in &house.triggers {
-                    let id = e.to_ref();
-                    let name = app.replica.view(&id).map_or_else(
-                        || id.id.0.to_string(),
-                        |s| crate::panel::display_name(&id, s).to_owned(),
-                    );
-                    let b = egui::Button::new(name).min_size(egui::vec2(0.0, 40.0));
-                    if ui.add_enabled(enabled, b).clicked() {
-                        clicked = Some(id);
-                    }
+        crate::ds::surfaces::FloatingBar::show(ui, |ui| {
+            for e in &house.triggers {
+                let id = e.to_ref();
+                let name = app.replica.view(&id).map_or_else(
+                    || id.id.0.to_string(),
+                    |s| crate::panel::display_name(&id, s).to_owned(),
+                );
+                let hit = ui
+                    .add_enabled_ui(enabled, |ui| {
+                        crate::ds::widgets::Button::new(&name)
+                            .kind(crate::ds::widgets::ButtonKind::Ghost)
+                            .icon(crate::ds::icon::Icon::Play)
+                            .show(ui)
+                            .clicked()
+                    })
+                    .inner;
+                if hit {
+                    clicked = Some(id);
                 }
-            });
+            }
         });
     });
     clicked
@@ -4798,10 +4804,9 @@ fn build_ui(
                     {
                         for stem in &hs.houses {
                             let active = hs.house.as_deref() == Some(stem.as_ref());
-                            let resp = area.add_sized(
-                                [area.available_width(), 32.0],
-                                egui::Button::selectable(active, stem.as_ref()),
-                            );
+                            let resp = crate::ds::widgets::MenuItem::new(stem.as_ref())
+                                .selected(active)
+                                .show(area);
                             if resp.clicked() {
                                 if !active {
                                     ui.hub_settings_action = Some(

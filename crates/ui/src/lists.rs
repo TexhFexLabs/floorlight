@@ -695,12 +695,14 @@ impl ObjectList {
             hidden,
         } = devices;
         let mut action = None;
+        let t = crate::ds::tokens(ui.ctx());
         ui.horizontal(|ui| {
-            ui.heading(i18n.t("list-objects"));
+            ui.label(crate::ds::text::title(i18n.t("list-objects"), &t));
             if show_close {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::ds::icon::button(ui, crate::ds::icon::Icon::X, egui::vec2(40.0, 40.0))
-                        .on_hover_text(i18n.t("panel-close"))
+                    if crate::ds::widgets::IconButton::new(crate::ds::icon::Icon::X)
+                        .tooltip(i18n.t("panel-close").as_ref())
+                        .show(ui)
                         .clicked()
                     {
                         self.open = false;
@@ -708,16 +710,13 @@ impl ObjectList {
                 });
             }
         });
-        ui.horizontal(|ui| {
-            for (t, key) in [
-                (ListTab::Objects, "list-objects"),
-                (ListTab::Devices, "list-devices"),
-            ] {
-                if ui.selectable_label(self.tab == t, i18n.t(key)).clicked() {
-                    self.tab = t;
-                }
-            }
-        });
+        let l_obj = i18n.t("list-objects");
+        let l_dev = i18n.t("list-devices");
+        let opts = [
+            (ListTab::Objects, l_obj.as_ref()),
+            (ListTab::Devices, l_dev.as_ref()),
+        ];
+        crate::ds::widgets::Segmented::new("list-side-tabs", &mut self.tab, &opts).show(ui);
         ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(i18n.t("list-filter")));
         ui.separator();
         if self.tab == ListTab::Devices {
@@ -745,10 +744,13 @@ impl ObjectList {
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for e in cands {
-                        let resp = ui.add_sized(
-                            [ui.available_width(), 44.0],
-                            egui::Button::new(format!("{}\n{}", e.name, e.id.id.as_str()))
-                                .frame(false),
+                        let resp = crate::ds::nav::palette::result_row_two_line(
+                            ui,
+                            None,
+                            &e.name,
+                            e.id.id.as_str(),
+                            false,
+                            &t,
                         );
                         if resp.clicked() {
                             action = Some(ListAction::Assign(e.id.clone()));
@@ -765,12 +767,19 @@ impl ObjectList {
             }
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for r in &rows {
-                    let mark = if r.placed { "•" } else { "·" };
                     let names: Vec<&str> = r.entities.iter().map(|e| &*e.name).collect();
-                    let resp = ui.add_sized(
-                        [ui.available_width(), 44.0],
-                        egui::Button::new(format!("{mark} {}\n{}", r.title, names.join(", ")))
-                            .frame(false),
+                    let icon = if r.placed {
+                        crate::ds::icon::Icon::Box
+                    } else {
+                        crate::ds::icon::Icon::SquareDashed
+                    };
+                    let resp = crate::ds::nav::palette::result_row_two_line(
+                        ui,
+                        Some(icon),
+                        &r.title,
+                        &names.join(", "),
+                        false,
+                        &t,
                     );
                     let resp = if r.placed {
                         resp
@@ -804,26 +813,26 @@ impl ObjectList {
                     Some(room) => format!("{floor} · {room}"),
                     None => floor.to_owned(),
                 };
-                let resp = ui.add_sized(
-                    [ui.available_width(), 44.0],
-                    egui::Button::new(format!(
-                        "{}\n{}{}",
-                        r.name,
-                        sub,
-                        r.state
-                            .map(|s| {
-                                // numbers through the shared formatter (F6)
-                                match s.trim().parse::<f64>() {
-                                    Ok(v) if v.is_finite() => format!(
-                                        " · {}",
-                                        crate::overlay::format::number(v, 2, true, i18n.lang())
-                                    ),
-                                    _ => format!(" · {s}"),
-                                }
-                            })
-                            .unwrap_or_default()
-                    ))
-                    .frame(false),
+                let state = r
+                    .state
+                    .map(|s| {
+                        // numbers through the shared formatter (F6)
+                        match s.trim().parse::<f64>() {
+                            Ok(v) if v.is_finite() => format!(
+                                " · {}",
+                                crate::overlay::format::number(v, 2, true, i18n.lang())
+                            ),
+                            _ => format!(" · {s}"),
+                        }
+                    })
+                    .unwrap_or_default();
+                let resp = crate::ds::nav::palette::result_row_two_line(
+                    ui,
+                    None,
+                    &display_name(r.name.as_ref()),
+                    &format!("{sub}{state}"),
+                    false,
+                    &t,
                 );
                 self.rows.push((r.id.clone(), resp.rect));
                 if resp.clicked() {

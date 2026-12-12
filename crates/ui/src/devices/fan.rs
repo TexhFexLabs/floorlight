@@ -111,7 +111,10 @@ impl DeviceKind for Fan {
                 ui.horizontal_wrapped(|ui| {
                     for m in modes {
                         if let AttrValue::Str(m) = m
-                            && ui.selectable_label(current == Some(&**m), &**m).clicked()
+                            && crate::ds::surfaces::Chip::new(m)
+                                .toggle(current == Some(&**m))
+                                .show(ui)
+                                .clicked()
                         {
                             out.push(preset_command(id, m));
                         }
