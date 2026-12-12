@@ -1,5 +1,6 @@
-// The paired hub's credentials in the Keychain (ADR 0071, ADR 0072): the device token
-// never touches a file. Only this device, only after the first unlock.
+// floorlight's credentials in the Keychain (ADR 0071, ADR 0072): the hub's device token
+// and the Home Assistant refresh token never touch a file. Only this device, only after
+// the first unlock.
 
 import Foundation
 import Security

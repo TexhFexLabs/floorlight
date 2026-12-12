@@ -112,7 +112,7 @@ To use one with Claude Code, copy its folder to `~/.claude/skills/` (all project
 | [Device settings](docs/guide/device-settings.md) | every screen's own settings, defaults and locks, location room, UI size, hidden rooms, announcements |
 | [Kiosk](docs/guide/kiosk.md) | wall display under cage, as the hub or as a client |
 | [Connect your devices](docs/guide/connect-devices.md) | phones, the Mac and Linux apps, pairing codes, roles |
-| [iPhone and iPad app](docs/guide/ios.md) | build it with Xcode, pair, RoomPlan |
+| [iPhone and iPad app](docs/guide/ios.md) | build it with Xcode, pair, remote access through Home Assistant, RoomPlan |
 | [Deep links](docs/guide/deep-links.md) | open floorlight at a room or device from a notification |
 | [Remote access](docs/guide/remote-access.md) | Tailscale or a reverse proxy |
 | [Your first house](docs/guide/first-house.md) | import from Sweet Home 3D, scan with RoomPlan or draw it in the editor |

@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or by scanning the pairing code, keeps the pairing in the Keychain, uses the system
   keyboard, stops drawing in the background and reconnects at once when it comes back,
   and has an offline demo ([guide](docs/guide/ios.md)).
+- Remote access for native clients through Home Assistant (ADR 0072): the iOS app signs in
+  to Home Assistant and reaches the add-on's hub through its ingress, from anywhere HA is
+  reachable; at home it keeps the direct, pinned connection.
 - RoomPlan import (ADR 0074): a room scan from an iPhone or iPad with LiDAR (or its JSON)
   becomes walls, doors, windows, rooms, floors and furniture.
 

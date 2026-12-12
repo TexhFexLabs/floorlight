@@ -1,6 +1,6 @@
 # The iPhone and iPad app
 
-The floorlight iOS app shows the same 3D view, panels and settings as the desktop and the web client. It connects to your floorlight hub, keeps its pairing in the Keychain, scans the hub's pairing code with the camera and, on devices with LiDAR, scans rooms with RoomPlan.
+The floorlight iOS app shows the same 3D view, panels and settings as the desktop and the web client. It connects to your floorlight hub (on the LAN, or from anywhere through Home Assistant), keeps its pairing in the Keychain, scans the hub's pairing code with the camera and, on devices with LiDAR, scans rooms with RoomPlan.
 
 The app is not in the App Store yet; you build it yourself with Xcode. Architecture: [ADR 0071](../decisions/0071-ios-app-architecture.md).
 
@@ -32,6 +32,17 @@ To ship the Rust core to another Xcode project: `ios/build-rust.sh --xcframework
 3. Type the hub's address (`192.168.1.10` or `hub.local:7420`) and tap **Continue**. Compare the fingerprint the app shows with the one next to the code on the hub, type the 6-digit code and tap **Pair**.
 
 **Try the demo** opens a demo house without a hub.
+
+## Away from home: through Home Assistant
+
+If your hub runs as the [Home Assistant add-on](home-assistant-addon.md), the app reaches it through Home Assistant from anywhere Home Assistant is reachable (Nabu Casa or your own HTTPS address), without opening a port.
+
+1. In the first run, tap **Connect through Home Assistant**.
+2. Enter Home Assistant's address (`https://homeassistant.example.org`), your user name and password, and the code from your authenticator app if Home Assistant asks for it.
+
+The password goes to Home Assistant only. The app keeps a login that you can revoke in Home Assistant under *Profile → Security → Refresh tokens*. Through Home Assistant your Home Assistant user decides the role: administrators are admins in floorlight, everyone else is a controller.
+
+A phone paired on the LAN and signed in to Home Assistant uses the direct connection at home and Home Assistant elsewhere, on its own. Details: [ADR 0072](../decisions/0072-remote-access-through-ha-ingress.md).
 
 The pairing (address, device token, certificate fingerprint) is stored in the Keychain of this device only. To pair again, delete the app or revoke the device on the hub (Settings → Devices).
 

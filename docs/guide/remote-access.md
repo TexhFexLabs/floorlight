@@ -2,7 +2,7 @@
 
 The hub serves the web client and the WebSocket on one port, **7420**, with TLS and plain HTTP on the same port. On the home LAN you can open `http://192.0.2.10:7420` directly. For anything else, put HTTPS in front of it. This guide shows two ways.
 
-With the [Home Assistant add-on](home-assistant-addon.md) you need none of this for the panel: it goes through Home Assistant, so HA's own remote access (Nabu Casa, or your own HTTPS for HA) covers it. This guide is for a [standalone hub](hub-and-web.md).
+With the [Home Assistant add-on](home-assistant-addon.md) you need none of this for the panel: it goes through Home Assistant, so HA's own remote access (Nabu Casa, or your own HTTPS for HA) covers it. The [iPhone app](ios.md) signs in to Home Assistant and takes the same way. This guide is for a [standalone hub](hub-and-web.md).
 
 All names and addresses below are placeholders: `hub.example.ts.net`, `floorlight.example.org`, `192.0.2.10`.
 

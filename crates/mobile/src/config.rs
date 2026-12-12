@@ -26,6 +26,81 @@ pub struct StartConfig {
     /// The paired hub from the Keychain, if any.
     #[serde(default)]
     pub hub: Option<StoredHub>,
+    /// The Home Assistant login for the hub through ingress (ADR 0072), if any.
+    #[serde(default)]
+    pub remote: Option<StoredRemote>,
+}
+
+/// Everything the Keychain keeps for floorlight, as one JSON object (the `save_credentials`
+/// callback writes it, the start configuration carries its fields).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Credentials {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub: Option<StoredHub>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<StoredRemote>,
+}
+
+impl Credentials {
+    pub fn to_json(&self) -> String {
+        // a struct of strings always serializes
+        serde_json::to_string(self).unwrap_or_default()
+    }
+}
+
+/// The Home Assistant login of the ingress route (ADR 0072).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredRemote {
+    /// HA's base URL (`https://ha.example.org`).
+    pub ha_url: String,
+    /// HA's refresh token for this device (a secret: never logged).
+    pub refresh_token: String,
+    /// The add-on's slug once known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slug: Option<String>,
+    /// This device's id towards the hub's profiles, 32 hex digits.
+    pub device: String,
+}
+
+impl StoredRemote {
+    /// The link's ingress route.
+    ///
+    /// # Errors
+    /// A bad URL, an empty token or a device id that is not 32 hex digits.
+    pub fn route(
+        &self,
+        agent: &str,
+    ) -> Result<floorlight_link::hub_client::IngressRoute, ConfigError> {
+        let ha_url = floorlight_link::ingress::base_url(&self.ha_url)
+            .map_err(|_| ConfigError::BadHub("Home Assistant URL"))?;
+        if self.refresh_token.trim().is_empty() {
+            return Err(ConfigError::BadHub("Home Assistant login"));
+        }
+        let device = parse_hex16(&self.device).ok_or(ConfigError::BadHub("device id"))?;
+        Ok(floorlight_link::hub_client::IngressRoute {
+            ha_url,
+            refresh_token: self.refresh_token.clone(),
+            slug: self.slug.clone(),
+            ca_pem: None,
+            device,
+            agent: agent.to_owned(),
+        })
+    }
+}
+
+/// 16 bytes from 32 hex digits.
+pub fn parse_hex16(s: &str) -> Option<[u8; 16]> {
+    let s = s.trim();
+    if s.len() != 32 || !s.is_ascii() {
+        return None;
+    }
+    let mut out = [0u8; 16];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(out)
 }
 
 /// A paired hub as the Keychain keeps it.
@@ -124,7 +199,8 @@ impl HubCredentials {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+/// Lower-case hex.
+pub fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
     bytes.iter().fold(String::with_capacity(64), |mut s, b| {
         let _ = write!(s, "{b:02x}");
@@ -174,6 +250,43 @@ mod tests {
         let back: StoredHub = serde_json::from_str(&json).unwrap();
         assert_eq!(back.address, "[fd00::5]:7420");
         assert_eq!(back.credentials().unwrap(), creds);
+    }
+
+    #[test]
+    fn remote_credentials_make_an_ingress_route() {
+        let r = StoredRemote {
+            ha_url: "https://ha.example.org/".into(),
+            refresh_token: "rt".into(),
+            slug: None,
+            device: "0a".repeat(16),
+        };
+        let route = r.route("iPhone").unwrap();
+        assert_eq!(route.ha_url, "https://ha.example.org");
+        assert_eq!(route.device, [0x0a; 16]);
+        let mut bad = r.clone();
+        bad.device = "xyz".into();
+        assert_eq!(bad.route("x").err(), Some(ConfigError::BadHub("device id")));
+        let mut bad = r;
+        bad.ha_url = "ha.local".into();
+        assert!(bad.route("x").is_err());
+        let both = Credentials {
+            hub: None,
+            remote: Some(StoredRemote {
+                ha_url: "http://h".into(),
+                refresh_token: "t".into(),
+                slug: Some("s_floorlight".into()),
+                device: "00".repeat(16),
+            }),
+        };
+        let back: Credentials = serde_json::from_str(&both.to_json()).unwrap();
+        assert_eq!(back, both);
+        assert!(!both.to_json().contains("\"hub\""));
+        let cfg = StartConfig::parse(&format!(
+            r#"{{"data_dir":"/d","remote":{}}}"#,
+            serde_json::to_string(&both.remote).unwrap()
+        ))
+        .unwrap();
+        assert!(cfg.remote.is_some());
     }
 
     #[test]

@@ -4,7 +4,9 @@
 //!
 //! No window system and no hub server here, so the crate builds for iOS.
 
+pub mod ha_auth;
 pub mod hub_client;
+pub mod ingress;
 pub mod wake;
 
 pub use wake::IoWake;

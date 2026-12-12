@@ -17,6 +17,9 @@ crate-type = ["staticlib", "rlib"]
 floorlight-core.workspace = true
 floorlight-house = { workspace = true, features = ["import-roomplan"] }
 floorlight-hub.workspace = true
+floorlight-ha.workspace = true
+# a random device id for the hub's profiles (already in the tree through rustls)
+ring.workspace = true
 floorlight-link.workspace = true
 floorlight-protocol.workspace = true
 floorlight-render.workspace = true
@@ -35,7 +38,6 @@ wgpu.workspace = true
 [dev-dependencies]
 # a real hub on loopback for the pairing flow (the desktop app's test support)
 floorlight-app.workspace = true
-floorlight-ha.workspace = true
 floorlight-testkit.workspace = true
 
 [lints]

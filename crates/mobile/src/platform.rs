@@ -22,7 +22,7 @@ pub trait Platform: Send + Sync {
     /// Show or hide the system keyboard.
     fn set_keyboard(&self, mode: KeyboardMode);
     /// Store the paired hub in the Keychain (`None`: delete it).
-    fn save_hub(&self, json: Option<&str>);
+    fn save_credentials(&self, json: Option<&str>);
     fn open_url(&self, url: &str);
     fn copy_text(&self, text: &str);
     /// Open a native scanner; the result comes back through `fl_app_scanned`.
@@ -84,8 +84,8 @@ pub(crate) mod tests {
         fn set_keyboard(&self, mode: KeyboardMode) {
             self.push(format!("keyboard:{}", mode as u32));
         }
-        fn save_hub(&self, json: Option<&str>) {
-            self.push(format!("save_hub:{}", json.unwrap_or("-")));
+        fn save_credentials(&self, json: Option<&str>) {
+            self.push(format!("save_credentials:{}", json.unwrap_or("-")));
         }
         fn open_url(&self, url: &str) {
             self.push(format!("open:{url}"));

@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use floorlight_core::{IN_PROC_CAPACITY, ServerEnd, in_proc_pair};
 use floorlight_link::IoWake;
-use floorlight_link::hub_client::{self, HubLink, HubTarget, LinkConfig};
+use floorlight_link::hub_client::{self, HubLink, HubTarget, LinkConfig, Liveness, Route};
 use floorlight_render::{GpuContext, GpuOptions, OrbitCamera, gpu::create_instance};
 use floorlight_ui::I18n;
 use floorlight_ui::app::settings::{ProcessInfo, ProcessRole};
@@ -21,7 +21,7 @@ use floorlight_ui::app::{Host, Scene, Shell, UiState};
 use floorlight_web::demo_core::{DEMO_HOUSE_RON, DemoCore};
 use glam::Vec2;
 
-use crate::config::{HubCredentials, StartConfig};
+use crate::config::{Credentials, HubCredentials, StartConfig, StoredRemote};
 use crate::first_run::{FirstRun, Request};
 use crate::host::MobileHost;
 use crate::keys::{NativeKey, key_events, text_events};
@@ -51,6 +51,10 @@ enum Backend {
 /// Results of worker threads.
 enum Work {
     Probed(Result<[u8; 32], String>),
+    HaLogin {
+        url: String,
+        result: Result<floorlight_link::ha_auth::LoginProgress, floorlight_ha::login::LoginError>,
+    },
     Paired {
         target: HubTarget,
         fingerprint: [u8; 32],
@@ -82,6 +86,11 @@ pub struct MobileApp {
     work_tx: Sender<Work>,
     work_rx: Receiver<Work>,
     gpu_failed: bool,
+    /// What the Keychain keeps (written back through `save_credentials`).
+    creds: Credentials,
+    device_name: String,
+    /// A Home Assistant login waiting for its second factor, and its URL.
+    ha_flow: Option<(floorlight_link::ha_auth::LoginSession, String)>,
 }
 
 /// An empty house until the hub sends its own (rev 0 = not known yet).
@@ -104,17 +113,26 @@ impl MobileApp {
     /// The demo house does not build, or the hub link cannot start its thread.
     pub fn new(cfg: &StartConfig, platform: Arc<dyn Platform>) -> Result<Self, String> {
         let data_dir = PathBuf::from(&cfg.data_dir);
-        let creds = match cfg.hub.as_ref().map(crate::config::StoredHub::credentials) {
-            Some(Ok(c)) => Some(c),
-            Some(Err(e)) => {
-                tracing::warn!(error = %e, "ignoring the stored hub");
-                None
-            }
-            None => None,
+        let mut stored = Credentials {
+            hub: cfg.hub.clone(),
+            remote: cfg.remote.clone(),
         };
+        if let Some(Err(e)) = stored
+            .hub
+            .as_ref()
+            .map(crate::config::StoredHub::credentials)
+        {
+            tracing::warn!(error = %e, "ignoring the stored hub");
+            stored.hub = None;
+        }
+        if let Some(Err(e)) = stored.remote.as_ref().map(|r| r.route("")) {
+            tracing::warn!(error = %e, "ignoring the stored Home Assistant login");
+            stored.remote = None;
+        }
+        let paired = stored.hub.is_some() || stored.remote.is_some();
         let process = ProcessInfo {
             role: ProcessRole::Client,
-            hub: creds.as_ref().map(|c| c.target.address()),
+            hub: stored.hub.as_ref().map(|h| h.address.clone()),
             system_language: cfg.language(),
             hostname: cfg.device_name.clone(),
             ..ProcessInfo::default()
@@ -142,7 +160,7 @@ impl MobileApp {
             Arc::new(PlatformWaker(platform.clone())),
             IN_PROC_CAPACITY,
         );
-        let (house, rev) = if cfg.demo && creds.is_none() {
+        let (house, rev) = if cfg.demo && !paired {
             let house =
                 floorlight_house::from_ron_str(DEMO_HOUSE_RON).map_err(|e| e.to_string())?;
             (house, 1)
@@ -181,11 +199,16 @@ impl MobileApp {
             work_tx,
             work_rx,
             gpu_failed: false,
+            creds: stored,
+            device_name: device_name(cfg),
+            ha_flow: None,
         };
-        match creds {
-            Some(c) => app.start_link(&c)?,
-            None if cfg.demo => app.start_demo(),
-            None => app.host.first_run = Some(FirstRun::new(&device_name(cfg))),
+        if paired {
+            app.start_link()?;
+        } else if cfg.demo {
+            app.start_demo();
+        } else {
+            app.host.first_run = Some(FirstRun::new(&app.device_name));
         }
         app.sync_setup();
         Ok(app)
@@ -211,27 +234,60 @@ impl MobileApp {
         matches!(self.backend, Backend::Demo { .. })
     }
 
+    /// Whether a Home Assistant sign-in waits for its second factor.
+    pub fn awaiting_ha_code(&self) -> bool {
+        self.ha_flow.is_some()
+    }
+
     /// Whether a hub link runs.
     pub fn linked(&self) -> bool {
         matches!(self.backend, Backend::Hub(_))
     }
 
-    fn start_link(&mut self, c: &HubCredentials) -> Result<(), String> {
+    /// The link's routes from the stored credentials: the LAN first, then Home
+    /// Assistant's ingress (ADR 0072).
+    fn routes(&self) -> Vec<Route> {
+        let mut routes = Vec::new();
+        if let Some(Ok(c)) = self
+            .creds
+            .hub
+            .as_ref()
+            .map(crate::config::StoredHub::credentials)
+        {
+            routes.push(Route::Direct(LinkConfig {
+                target: c.target,
+                token: c.token,
+                fingerprint: c.fingerprint,
+            }));
+        }
+        if let Some(Ok(r)) = self
+            .creds
+            .remote
+            .as_ref()
+            .map(|r| r.route(&self.device_name))
+        {
+            routes.push(Route::Ingress(r));
+        }
+        routes
+    }
+
+    fn start_link(&mut self) -> Result<(), String> {
+        let routes = self.routes();
+        if routes.is_empty() {
+            return Err("no stored way to the hub".into());
+        }
         let Backend::Waiting { server, io } =
             std::mem::replace(&mut self.backend, Backend::Switching)
         else {
             return Err("the hub link already runs".into());
         };
-        let link = HubLink::spawn(
-            LinkConfig {
-                target: c.target.clone(),
-                token: c.token.clone(),
-                fingerprint: c.fingerprint,
-            },
-            server,
-            io,
-        )?;
-        self.host.process.hub = Some(c.target.address());
+        let link = HubLink::spawn_routes(routes, server, io, Liveness::default())?;
+        self.host.process.hub = self
+            .creds
+            .hub
+            .as_ref()
+            .map(|h| h.address.clone())
+            .or_else(|| self.creds.remote.as_ref().map(|r| r.ha_url.clone()));
         self.backend = Backend::Hub(link);
         self.host.first_run = None;
         self.sync_setup();
@@ -521,6 +577,11 @@ impl MobileApp {
         }
     }
 
+    /// Carries out a first-run request (the setup screen's buttons; tests drive it here).
+    pub fn submit_first_run(&mut self, r: Request) {
+        self.run(r);
+    }
+
     /// Carries out what the first run asked for in the last frame.
     fn after_ui(&mut self) {
         if let Some(r) = self.host.first_run_request.take() {
@@ -537,6 +598,40 @@ impl MobileApp {
                 let platform = self.platform.clone();
                 spawn_worker("floorlight-probe", move || {
                     let _ = tx.send(Work::Probed(hub_client::probe_fingerprint(&target)));
+                    platform.wake();
+                });
+            }
+            Request::HaLogin {
+                url,
+                user,
+                password,
+            } => {
+                let tx = self.work_tx.clone();
+                let platform = self.platform.clone();
+                spawn_worker("floorlight-ha-login", move || {
+                    let result = floorlight_link::ingress::base_url(&url)
+                        .map_err(|e| floorlight_ha::login::LoginError::Unexpected(e.to_string()))
+                        .and_then(|base| {
+                            let agent = floorlight_link::ha_auth::agent(None);
+                            floorlight_link::ha_auth::login(&agent, &base, &user, &password)
+                        });
+                    let _ = tx.send(Work::HaLogin { url, result });
+                    platform.wake();
+                });
+            }
+            Request::HaMfa { code } => {
+                let Some((session, url)) = self.ha_flow.take() else {
+                    if let Some(f) = &mut self.host.first_run {
+                        f.ha_failed("ha-login-failed-no-login".into());
+                    }
+                    return;
+                };
+                let tx = self.work_tx.clone();
+                let platform = self.platform.clone();
+                spawn_worker("floorlight-ha-mfa", move || {
+                    let agent = floorlight_link::ha_auth::agent(None);
+                    let result = floorlight_link::ha_auth::mfa(&agent, session, &code);
+                    let _ = tx.send(Work::HaLogin { url, result });
                     platform.wake();
                 });
             }
@@ -570,6 +665,7 @@ impl MobileApp {
                     self.run(r);
                 }
             }
+            Work::HaLogin { url, result } => self.ha_login_done(url, result),
             Work::Paired {
                 target,
                 fingerprint,
@@ -581,8 +677,9 @@ impl MobileApp {
                         token: res.token.to_string(),
                         fingerprint,
                     };
-                    self.platform.save_hub(Some(&creds.to_json()));
-                    if let Err(e) = self.start_link(&creds) {
+                    self.creds.hub = Some(creds.stored());
+                    self.platform.save_credentials(Some(&self.creds.to_json()));
+                    if let Err(e) = self.start_link() {
                         tracing::error!(error = %e, "cannot start the hub link");
                         if let Some(f) = &mut self.host.first_run {
                             f.pair_failed(e);
@@ -600,6 +697,52 @@ impl MobileApp {
             },
         }
         self.host.request_redraw();
+    }
+
+    fn ha_login_done(
+        &mut self,
+        url: String,
+        result: Result<floorlight_link::ha_auth::LoginProgress, floorlight_ha::login::LoginError>,
+    ) {
+        use floorlight_link::ha_auth::LoginProgress;
+        match result {
+            Ok(LoginProgress::NeedMfa { session, .. }) => {
+                self.ha_flow = Some((session, url));
+                if let Some(f) = &mut self.host.first_run {
+                    f.ha_needs_mfa();
+                }
+            }
+            Ok(LoginProgress::Done(tokens)) => {
+                let Some(refresh) = tokens.refresh else {
+                    if let Some(f) = &mut self.host.first_run {
+                        f.ha_failed("ha-login-failed-unexpected".into());
+                    }
+                    return;
+                };
+                let base = floorlight_link::ingress::base_url(&url).unwrap_or(url);
+                self.creds.remote = Some(StoredRemote {
+                    ha_url: base,
+                    refresh_token: refresh.expose().to_owned(),
+                    slug: None,
+                    device: crate::config::hex(&random_id()),
+                });
+                self.platform.save_credentials(Some(&self.creds.to_json()));
+                match self.start_link() {
+                    Ok(()) => tracing::info!("signed in to Home Assistant"),
+                    Err(e) => {
+                        if let Some(f) = &mut self.host.first_run {
+                            f.ha_failed(e);
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::warn!(code = e.code(), "Home Assistant sign-in failed");
+                if let Some(f) = &mut self.host.first_run {
+                    f.ha_failed(format!("ha-login-failed-{}", e.code()));
+                }
+            }
+        }
     }
 
     /// The shell, for tests.
@@ -627,6 +770,20 @@ fn device_name(cfg: &StartConfig) -> String {
     } else {
         cfg.device_name.trim().to_owned()
     }
+}
+
+/// A random device id (the hub's device profiles, ADR 0054).
+fn random_id() -> [u8; 16] {
+    use ring::rand::SecureRandom;
+    let mut id = [0u8; 16];
+    if ring::rand::SystemRandom::new().fill(&mut id).is_err() {
+        // never on iOS; a time-based id still tells devices apart
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        id.copy_from_slice(&t.to_le_bytes());
+    }
+    id
 }
 
 fn spawn_worker(name: &str, f: impl FnOnce() + Send + 'static) {

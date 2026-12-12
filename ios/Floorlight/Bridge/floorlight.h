@@ -55,8 +55,8 @@ typedef struct FlCallbacks {
     void (*wake)(void *ctx);
     // show or hide the system keyboard (FL_KEYBOARD_*)
     void (*set_keyboard)(void *ctx, uint32_t mode);
-    // store the paired hub's JSON in the Keychain; NULL deletes it
-    void (*save_hub)(void *ctx, const char *json);
+    // store {"hub": …, "remote": …} in the Keychain; NULL deletes it
+    void (*save_credentials)(void *ctx, const char *json);
     void (*open_url)(void *ctx, const char *url);
     void (*copy_text)(void *ctx, const char *text);
     // open a native scanner (FL_SCAN_*); answer with fl_app_scanned
@@ -64,7 +64,8 @@ typedef struct FlCallbacks {
 } FlCallbacks;
 
 // config_json: {"data_dir": "...", "locale": "de-DE", "device_name": "...",
-//               "demo": false, "hub": {"address": "...", "token": "...", "fingerprint": "..."}}
+//               "demo": false, "hub": {"address": "...", "token": "...", "fingerprint": "..."},
+//               "remote": {"ha_url": "...", "refresh_token": "...", "device": "<32 hex>"}}
 // Returns NULL on a bad configuration (logged).
 FlApp *fl_app_new(const char *config_json, FlCallbacks callbacks);
 void fl_app_free(FlApp *app);

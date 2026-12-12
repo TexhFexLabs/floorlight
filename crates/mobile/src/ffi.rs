@@ -32,7 +32,7 @@ pub struct FlCallbacks {
     pub request_redraw: Option<extern "C" fn(ctx: *mut c_void)>,
     pub wake: Option<extern "C" fn(ctx: *mut c_void)>,
     pub set_keyboard: Option<extern "C" fn(ctx: *mut c_void, mode: u32)>,
-    pub save_hub: Option<extern "C" fn(ctx: *mut c_void, json: *const c_char)>,
+    pub save_credentials: Option<extern "C" fn(ctx: *mut c_void, json: *const c_char)>,
     pub open_url: Option<extern "C" fn(ctx: *mut c_void, url: *const c_char)>,
     pub copy_text: Option<extern "C" fn(ctx: *mut c_void, text: *const c_char)>,
     pub request_scan: Option<extern "C" fn(ctx: *mut c_void, kind: u32)>,
@@ -75,11 +75,11 @@ impl Platform for FfiPlatform {
         }
     }
 
-    fn save_hub(&self, json: Option<&str>) {
+    fn save_credentials(&self, json: Option<&str>) {
         match json {
-            Some(j) => self.with_str(self.0.save_hub, j),
+            Some(j) => self.with_str(self.0.save_credentials, j),
             None => {
-                if let Some(f) = self.0.save_hub {
+                if let Some(f) = self.0.save_credentials {
                     f(self.0.ctx, std::ptr::null());
                 }
             }

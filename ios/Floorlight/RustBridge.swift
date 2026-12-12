@@ -57,10 +57,13 @@ final class RustBridge: ObservableObject {
             // `-demo YES` as a launch argument (Xcode scheme, simctl launch) starts the demo
             "demo": UserDefaults.standard.bool(forKey: "demo"),
         ]
+        // the Keychain keeps {"hub": …, "remote": …} (crates/mobile/src/config.rs)
         if let json = KeychainStore.load(),
            let data = json.data(using: .utf8),
-           let hub = try? JSONSerialization.jsonObject(with: data) {
-            cfg["hub"] = hub
+           let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            for key in ["hub", "remote"] {
+                if let v = stored[key] { cfg[key] = v }
+            }
         }
         let data = (try? JSONSerialization.data(withJSONObject: cfg)) ?? Data("{}".utf8)
         return String(data: data, encoding: .utf8) ?? "{}"
@@ -85,7 +88,7 @@ final class RustBridge: ObservableObject {
             set_keyboard: { ctx, mode in
                 MainActor.assumeIsolated { RustBridge.from(ctx).metalView.setKeyboard(mode: mode) }
             },
-            save_hub: { ctx, json in
+            save_credentials: { ctx, json in
                 if let json { KeychainStore.save(String(cString: json)) } else { KeychainStore.delete() }
             },
             open_url: { ctx, url in

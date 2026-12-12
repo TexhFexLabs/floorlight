@@ -22,6 +22,8 @@ pub enum Step {
     },
     /// Reading the hub's certificate.
     Probing { target: HubTarget },
+    /// Home Assistant's login for the hub through ingress (ADR 0072).
+    HaLogin(HaForm),
     /// The fingerprint and the code.
     Pair {
         target: HubTarget,
@@ -30,6 +32,19 @@ pub enum Step {
         verified: bool,
         panel: PairingPanel,
     },
+}
+
+/// The Home Assistant login form.
+#[derive(Debug, Default)]
+pub struct HaForm {
+    pub url: String,
+    pub user: String,
+    pub password: String,
+    /// HA asked for a second factor; the code goes here.
+    pub mfa: Option<String>,
+    pub busy: bool,
+    /// A message key or an error text.
+    pub error: Option<String>,
 }
 
 /// What the app must do for the first run.
@@ -41,6 +56,16 @@ pub enum Request {
         fingerprint: [u8; 32],
         code: String,
         name: String,
+    },
+    /// Sign in to Home Assistant (ADR 0072).
+    HaLogin {
+        url: String,
+        user: String,
+        password: String,
+    },
+    /// The second factor of a running HA login.
+    HaMfa {
+        code: String,
     },
     /// Open the QR scanner.
     Scan,
@@ -152,6 +177,61 @@ impl FirstRun {
         request
     }
 
+    /// "Connect through Home Assistant" on the address form.
+    pub fn open_ha(&mut self) {
+        self.step = Step::HaLogin(HaForm::default());
+    }
+
+    /// "Sign in" on the HA form.
+    pub fn submit_ha(&mut self) -> Option<Request> {
+        let Step::HaLogin(f) = &mut self.step else {
+            return None;
+        };
+        if f.busy {
+            return None;
+        }
+        if let Some(code) = &f.mfa {
+            let code = code.trim().to_owned();
+            if code.is_empty() {
+                return None;
+            }
+            f.busy = true;
+            f.error = None;
+            return Some(Request::HaMfa { code });
+        }
+        if floorlight_link::ingress::base_url(&f.url).is_err() {
+            f.error = Some("ios-setup-ha-bad-url".into());
+            return None;
+        }
+        if f.user.trim().is_empty() || f.password.is_empty() {
+            return None;
+        }
+        f.busy = true;
+        f.error = None;
+        Some(Request::HaLogin {
+            url: f.url.trim().to_owned(),
+            user: f.user.trim().to_owned(),
+            password: f.password.clone(),
+        })
+    }
+
+    /// HA asks for a second factor.
+    pub fn ha_needs_mfa(&mut self) {
+        if let Step::HaLogin(f) = &mut self.step {
+            f.busy = false;
+            f.mfa = Some(String::new());
+            f.password.clear();
+        }
+    }
+
+    /// The HA login failed (`error`: a message key or text).
+    pub fn ha_failed(&mut self, error: String) {
+        if let Step::HaLogin(f) = &mut self.step {
+            f.busy = false;
+            f.error = Some(error);
+        }
+    }
+
     /// Pairing failed (pairing succeeded ends the first run in the app).
     pub fn pair_failed(&mut self, error: String) {
         if let Step::Pair { panel, .. } = &mut self.step {
@@ -163,6 +243,7 @@ impl FirstRun {
         let address = match &self.step {
             Step::Address { address, .. } => address.clone(),
             Step::Probing { target } | Step::Pair { target, .. } => target.address(),
+            Step::HaLogin(_) => String::new(),
         };
         self.step = Step::Address { address, error };
     }
@@ -188,7 +269,90 @@ impl FirstRun {
                 name: a.name,
             });
         }
+        if matches!(self.step, Step::HaLogin(_)) {
+            return self.ha_form(ctx, i18n);
+        }
         self.address_form(ctx, i18n, can_scan)
+    }
+
+    fn ha_form(&mut self, ctx: &egui::Context, i18n: &I18n) -> Option<Request> {
+        use floorlight_ui::ds::icon::Icon;
+        use floorlight_ui::ds::text;
+        use floorlight_ui::ds::widgets::{Button, ButtonKind, TextField};
+        let Step::HaLogin(f) = &mut self.step else {
+            return None;
+        };
+        let t = floorlight_ui::ds::tokens(ctx);
+        let screen = ctx.content_rect();
+        let w = 420.0_f32.min(screen.width() - 32.0);
+        let h = 480.0_f32.min(screen.height() - 32.0);
+        let (mut submit, mut back) = (false, false);
+        floorlight_ui::ds::surfaces::GlassPanel::new("ios-setup-ha")
+            .rect(egui::Rect::from_center_size(
+                screen.center(),
+                egui::vec2(w, h),
+            ))
+            .show(ctx, |ui| {
+                ui.label(text::title(i18n.t("ios-setup-ha").into_owned(), &t));
+                ui.add_space(t.space[2]);
+                ui.label(text::body(i18n.t("ios-setup-ha-intro").into_owned(), &t).color(t.dim));
+                ui.add_space(t.space[3]);
+                let busy = f.busy;
+                ui.add_enabled_ui(!busy, |ui| {
+                    if let Some(code) = &mut f.mfa {
+                        ui.label(text::eyebrow(i18n.t("ios-setup-ha-mfa").as_ref(), &t));
+                        TextField::new(code).mono().show(ui);
+                    } else {
+                        ui.label(text::eyebrow(i18n.t("ios-setup-ha-url").as_ref(), &t));
+                        let hint = i18n.t("ios-setup-ha-url-hint");
+                        TextField::new(&mut f.url)
+                            .mono()
+                            .placeholder(&hint)
+                            .show(ui);
+                        ui.add_space(t.space[2]);
+                        ui.label(text::eyebrow(i18n.t("ios-setup-ha-user").as_ref(), &t));
+                        TextField::new(&mut f.user).show(ui);
+                        ui.add_space(t.space[2]);
+                        ui.label(text::eyebrow(i18n.t("ios-setup-ha-password").as_ref(), &t));
+                        TextField::new(&mut f.password).password().show(ui);
+                    }
+                });
+                if let Some(e) = &f.error {
+                    ui.add_space(t.space[1]);
+                    ui.label(text::small(i18n.message(e), &t).color(t.alert));
+                }
+                ui.add_space(t.space[3]);
+                ui.horizontal(|ui| {
+                    let ready = !busy;
+                    if ui
+                        .add_enabled_ui(ready, |ui| {
+                            Button::new(&i18n.t("ios-setup-ha-sign-in"))
+                                .kind(ButtonKind::Primary)
+                                .show(ui)
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        submit = true;
+                    }
+                    if busy {
+                        ui.spinner();
+                    }
+                    if Button::new(&i18n.t("ios-setup-back"))
+                        .icon(Icon::ChevronLeft)
+                        .kind(ButtonKind::Ghost)
+                        .show(ui)
+                        .clicked()
+                    {
+                        back = true;
+                    }
+                });
+            });
+        if back {
+            self.back_to_address(None);
+            return None;
+        }
+        if submit { self.submit_ha() } else { None }
     }
 
     fn address_form(
@@ -206,6 +370,7 @@ impl FirstRun {
         let h = 440.0_f32.min(screen.height() - 32.0);
         let mut request = None;
         let mut submit = false;
+        let mut open_ha = false;
         floorlight_ui::ds::surfaces::GlassPanel::new("ios-setup")
             .rect(egui::Rect::from_center_size(
                 screen.center(),
@@ -266,12 +431,24 @@ impl FirstRun {
                                 request = Some(Request::Demo);
                             }
                         });
+                        ui.add_space(t.space[2]);
+                        if Button::new(&i18n.t("ios-setup-ha-open"))
+                            .icon(Icon::House)
+                            .kind(ButtonKind::Ghost)
+                            .show(ui)
+                            .clicked()
+                        {
+                            open_ha = true;
+                        }
                     }
-                    Step::Pair { .. } => {}
+                    Step::Pair { .. } | Step::HaLogin(_) => {}
                 }
             });
         if submit {
             request = self.submit_address();
+        }
+        if open_ha {
+            self.open_ha();
         }
         request
     }
@@ -403,6 +580,47 @@ mod tests {
     }
 
     #[test]
+    fn the_ha_login_checks_the_url_and_asks_for_mfa() {
+        let mut f = FirstRun::new("x");
+        f.open_ha();
+        let Step::HaLogin(form) = &mut f.step else {
+            panic!("ha step");
+        };
+        form.url = "homeassistant.local".into();
+        form.user = "felix".into();
+        form.password = "pw".into();
+        assert_eq!(f.submit_ha(), None);
+        assert!(
+            matches!(&f.step, Step::HaLogin(h) if h.error.as_deref() == Some("ios-setup-ha-bad-url"))
+        );
+        if let Step::HaLogin(h) = &mut f.step {
+            h.url = "https://ha.example.org".into();
+        }
+        assert_eq!(
+            f.submit_ha(),
+            Some(Request::HaLogin {
+                url: "https://ha.example.org".into(),
+                user: "felix".into(),
+                password: "pw".into()
+            })
+        );
+        assert_eq!(f.submit_ha(), None, "busy");
+        f.ha_needs_mfa();
+        if let Step::HaLogin(h) = &mut f.step {
+            assert!(h.password.is_empty(), "the password is not kept");
+            h.mfa = Some("123456".into());
+        }
+        assert_eq!(
+            f.submit_ha(),
+            Some(Request::HaMfa {
+                code: "123456".into()
+            })
+        );
+        f.ha_failed("ha-login-failed-invalid-code".into());
+        assert!(matches!(&f.step, Step::HaLogin(h) if !h.busy && h.error.is_some()));
+    }
+
+    #[test]
     fn every_step_draws_headless() {
         let ctx = egui::Context::default();
         let i18n = I18n::new("de");
@@ -419,9 +637,14 @@ mod tests {
                 Step::Probing { .. } => {
                     f.probed(Ok([3; 32]));
                 }
-                Step::Pair { .. } => {}
+                Step::Pair { .. } | Step::HaLogin(_) => {}
             }
         }
         assert!(matches!(f.step, Step::Pair { .. }));
+        f.open_ha();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |root| {
+            let _ = f.show(root.ctx(), &i18n, false);
+        });
+        out.textures_delta.clear();
     }
 }

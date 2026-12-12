@@ -1130,10 +1130,12 @@ dependencies = [
  "floorlight-protocol",
  "futures-util",
  "rustls",
+ "serde_json",
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
  "tracing",
+ "ureq",
 ]
 
 [[package]]
@@ -1154,6 +1156,7 @@ dependencies = [
  "floorlight-ui",
  "floorlight-web",
  "glam",
+ "ring",
  "serde",
  "serde_json",
  "tracing",
