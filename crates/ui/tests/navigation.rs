@@ -278,3 +278,21 @@ fn back_walks_the_page_history() {
     assert!(!shell.go_back(180, &mut host), "a modal keeps the back");
     assert_eq!(shell.ui.page, Page::Dashboard);
 }
+
+/// ADR 0061: a deep link opens its page once the house is there.
+#[test]
+fn deep_link_opens_its_page() {
+    let (mut shell, server, mut host) = shell_with(minimal_house(), (1440, 900), vec![], "en");
+    welcome(&server, Role::Admin);
+    shell.open_deep_link(floorlight_ui::app::router::DeepLink::parse(
+        "?page=dashboard",
+    ));
+    shell.wake(5, &mut host);
+    settle(&mut shell, &mut host);
+    assert_eq!(shell.ui.page, Page::Dashboard);
+    assert!(
+        shell.go_back(100, &mut host),
+        "back returns to the start page"
+    );
+    assert_eq!(shell.ui.page, Page::Scene3d);
+}

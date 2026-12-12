@@ -474,6 +474,8 @@ pub struct Shell {
     pub state: AppState,
     /// The page the host last heard of ([`Host::page_changed`]).
     synced_page: Option<Page>,
+    /// A deep link waiting until the house is there (ADR 0061).
+    pending_link: Option<crate::app::router::DeepLink>,
     client: ClientEnd,
     pub scene: Scene,
     gfx: Option<Gfx>,
@@ -624,6 +626,7 @@ impl Shell {
         let mut shell = Self {
             state,
             synced_page: None,
+            pending_link: None,
             client,
             scene,
             gfx: None,
@@ -1708,6 +1711,7 @@ impl Shell {
         if let Some(result) = host.take_import() {
             self.adopt_import(result, now_ms);
         }
+        self.apply_pending_link(now_ms, host);
         if let Some(target) = self.ui.page_request.take() {
             self.navigate_to(target, now_ms, host);
         }
@@ -3014,6 +3018,64 @@ impl Shell {
             return;
         }
         self.navigate_unguarded(target, now_ms, host);
+    }
+
+    /// Opens a deep link (`?page=&room=&show=&view=`, ADR 0061) once the house is loaded.
+    pub fn open_deep_link(&mut self, link: crate::app::router::DeepLink) {
+        if !link.is_empty() {
+            self.pending_link = Some(link);
+            self.request_redraw();
+        }
+    }
+
+    /// Runs a waiting deep link when the house has floors.
+    fn apply_pending_link(&mut self, now_ms: u64, host: &mut dyn Host) {
+        if self.scene.house.floors.is_empty() {
+            return;
+        }
+        let Some(link) = self.pending_link.take() else {
+            return;
+        };
+        if let Some(page) = link.page {
+            self.navigate_to(page, now_ms, host);
+        }
+        let house = &self.scene.house;
+        if let Some(room) = &link.room {
+            let hit = house.floors.iter().enumerate().find_map(|(fi, f)| {
+                f.rooms
+                    .iter()
+                    .position(|r| r.id.as_str() == room.as_str())
+                    .map(|ri| (fi, ri))
+            });
+            if let Some((fi, ri)) = hit {
+                self.state.focus_room(&self.scene.house, fi, ri);
+            }
+        }
+        if let Some(show) = &link.show {
+            let obj = self
+                .scene
+                .house
+                .floors
+                .iter()
+                .flat_map(|f| &f.objects)
+                .find(|o| {
+                    o.id.as_str() == show.as_str()
+                        || o.entity
+                            .as_ref()
+                            .is_some_and(|e| e.to_ref().id.as_str() == show.as_str())
+                })
+                .map(|o| o.id.clone());
+            if let Some(id) = obj {
+                self.state.focus_object(&self.scene.house, &id);
+                self.ui.panel = Some(crate::DetailPanel::new(id));
+            }
+        }
+        if let Some(name) = &link.view
+            && let Some(v) = self.scene.house.views.iter().find(|v| v.name == *name)
+        {
+            self.state.camera.animate_to(super::state::view_pose(v));
+        }
+        self.request_redraw();
     }
 
     /// Goes back one page (browser back, Android back gesture, mouse back button, Esc on
