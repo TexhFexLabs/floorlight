@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - House files are written with `schema: 2` (ADR 0067). Files from 1.0–1.2 (`schema: 1`)
   still load: they are backed up first and need no changes. A house saved by 1.3 cannot be
   opened by 1.2.
+- Protocol 6 (ADR 0068): the 1.3 app, web client and hub (add-on) must be updated together;
+  a 1.2 app and a 1.3 hub refuse each other with a clear message.
 
 ## [1.2.3] – 2026-12-07
 

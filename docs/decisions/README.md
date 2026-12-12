@@ -66,3 +66,4 @@ Markers: **[U]** Owner · **[C]** Claude (lead dev, open to objection) · **[P]*
 | 0058 | [Protocol 5: TTS voices and the test announcement's answer](0058-protocol-5-tts-voices.md) | Owner (engine, then language by name; common first; search); Claude (wire format, matching rule) | Accepted; extends 0055, protocol 5 |
 | 0059 | [No contact shadows under Auto on low-power Intel iGPUs](0059-no-contact-shadows-on-low-power-igpus.md) | Owner (fix and release 1.2.3); Claude (mechanism, numbers) | Accepted; supersedes the contact-shadow line of 0052 for Auto on 0049's adapters |
 | 0067 | [Feature package 1.3 and house schema 2](0067-feature-package-and-house-schema-2.md) | Owner (E10, E12: feature scope); Claude (data model, schema, mechanism) | Accepted; extends 0011, 0013, 0021, 0034, 0046 |
+| 0068 | [Protocol 6: camera snapshots and the asset store](0068-protocol-6.md) | Owner (E10, E12); Claude (wire format, limits) | Accepted; extends 0055 and 0058, protocol 6 |

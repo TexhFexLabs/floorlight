@@ -2,7 +2,7 @@
 - Status: Accepted (owner decisions E10 and E12, 2026-12-12: features that show everything in the home in detail, fast and clean, and allow quick control through the 3D view; no HA-domain features)
 - Date: 2026-12-12
 - Decided by: Owner (scope: room control, direct manipulation, cameras, people, energy, appliances, vacuum, editor underlay, stairs and roofs, heatmap sources, kiosk screensaver); Claude (data model, schema, mechanism)
-- Extends: [0013](0013-house-model-wall-graph-floors-no-roof.md) (house model), [0011](0011-device-scope-v1.md) (device scope), [0021](0021-overlays-markers-and-heatmap.md) (overlays, heatmap), [0034](0034-future-proofing-presence-wifi-multi-instance.md) (presence, measurement points), [0046](0046-object-shape-kit.md) (object kinds). Wire format: ADR 0068 (protocol 6).
+- Extends: [0013](0013-house-model-wall-graph-floors-no-roof.md) (house model), [0011](0011-device-scope-v1.md) (device scope), [0021](0021-overlays-markers-and-heatmap.md) (overlays, heatmap), [0034](0034-future-proofing-presence-wifi-multi-instance.md) (presence, measurement points), [0046](0046-object-shape-kit.md) (object kinds). Wire format: [0068](0068-protocol-6.md).
 
 ## Context
 1.3 adds a package of features in the spirit of the functional reference (SPEC §1): a room's

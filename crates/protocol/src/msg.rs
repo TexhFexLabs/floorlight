@@ -10,7 +10,7 @@ use crate::profile::{
 };
 
 /// Bumped on every incompatible change to [`ServerMsg`] or [`ClientMsg`].
-pub const PROTOCOL_VERSION: u16 = 5;
+pub const PROTOCOL_VERSION: u16 = 6;
 
 /// The largest file a client uploads in one message (`ClientMsg::ImportBundle`): the
 /// hub's 16 MiB message limit minus room for the frame itself (phase 6 review I1).
@@ -1093,8 +1093,21 @@ mod tests {
     /// 4 since 1.2.0 (phase 10, ADR 0055): device profiles and per-device themes.
     /// 5 since 1.2.1 (ADR 0055 addendum 1): the hub settings carry the announcement
     /// voice's language and the engines' languages; `TestAnnounceResult`.
-    fn version_is_5() {
-        assert_eq!(PROTOCOL_VERSION, 5);
+    fn version_is_6() {
+        assert_eq!(PROTOCOL_VERSION, 6);
+    }
+
+    /// ADR 0068: protocol 6 only appends. The 1.2 variants keep their postcard index (the
+    /// first byte), so `Hello` and every older message decode as before.
+    #[test]
+    fn protocol_6_keeps_the_1_2_variant_indices() {
+        assert_eq!(encode(&ServerMsg::Heartbeat)[0], 14);
+        assert_eq!(
+            encode(&ServerMsg::TestAnnounceResult { error: None })[0],
+            40
+        );
+        assert_eq!(encode(&ClientMsg::GetHouse)[0], 4);
+        assert_eq!(encode(&ClientMsg::TestAnnounce)[0], 31);
     }
 
     /// 1.2.1: the voice language, the engines' languages and the test result round-trip.
