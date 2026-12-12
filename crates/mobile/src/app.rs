@@ -438,10 +438,12 @@ impl MobileApp {
     /// Draws a frame if one is due. Returns whether another frame is wanted (keep the
     /// display link running).
     pub fn frame(&mut self) -> bool {
+        // the flag clears on every tick, drawn or not: Swift pauses the display link on
+        // `false`, so a flag left set would swallow every later request (review I1)
+        self.host.redraw_requested = false;
         if !self.lifecycle.may_draw() {
             return false;
         }
-        self.host.redraw_requested = false;
         let t0 = Instant::now();
         let now = self.now_ms();
         if self.shell.redraw(now, &mut self.host) {
@@ -546,6 +548,10 @@ impl MobileApp {
             self.shell.reset_surface_retries();
             self.shell.resize(self.host.size_px, &mut self.host);
             self.shell.exposed(&mut self.host);
+            // Swift paused the display link in the background: ask for the first frame
+            // even if a request from before is still marked as pending
+            self.host.redraw_requested = false;
+            self.host.request_redraw();
         }
         if a.reconnect
             && let Backend::Hub(link) = &self.backend
@@ -898,7 +904,7 @@ mod tests {
 
     #[test]
     fn background_stops_frames_and_foreground_brings_them_back() {
-        let (mut a, _) = demo("phase");
+        let (mut a, rec) = demo("phase");
         a.set_phase(Phase::Background);
         a.host.request_redraw();
         assert!(!a.frame(), "no GPU work in the background");
@@ -908,8 +914,32 @@ mod tests {
                 .next_wake_ms()
                 .map(|t| t.saturating_sub(a.now_ms()))
         );
+        let before = rec.count("redraw");
         a.set_phase(Phase::Active);
-        assert!(a.host.redraw_requested, "coming back draws");
+        assert!(
+            rec.count("redraw") > before,
+            "coming back asks Swift for a frame"
+        );
+    }
+
+    #[test]
+    fn a_frame_refused_in_the_background_does_not_swallow_later_redraws() {
+        let (mut a, rec) = demo("stuck");
+        a.set_phase(Phase::Background);
+        // a message arrives on the way out: the display link runs once more
+        a.host.request_redraw();
+        assert!(!a.frame());
+        a.set_phase(Phase::Active);
+        // Swift drew the resume frame; later input must still reach Swift
+        a.host.redraw_requested = false;
+        let before = rec.count("redraw");
+        a.key(NativeKey::Backspace);
+        assert!(rec.count("redraw") > before, "input after resume draws");
+        // and a refused frame clears the flag so the next request goes out
+        a.set_phase(Phase::Background);
+        a.host.request_redraw();
+        assert!(!a.frame());
+        assert!(!a.host.redraw_requested);
     }
 
     #[test]
