@@ -181,3 +181,91 @@ fn import_bytes_picks_the_importer_by_extension() {
     assert!(import_bytes("Scan.ROOMPLAN", SINGLE.as_bytes()).is_ok());
     assert_eq!(RoomPlanImporter.id(), "roomplan");
 }
+
+/// Review phase-13 M7b: a structure's merged surfaces and its rooms' copies are one set of
+/// surfaces, so the cap counts them once.
+#[test]
+fn a_structure_is_counted_once_against_the_cap() {
+    let v: serde_json::Value = serde_json::from_str(SINGLE).unwrap();
+    let wall = v["walls"][0].clone();
+    let walls: Vec<serde_json::Value> = (0..2_600)
+        .map(|i| {
+            let mut w = wall.clone();
+            w["identifier"] = format!("W{i}").into();
+            w
+        })
+        .collect();
+    let room = serde_json::json!({ "walls": walls.clone() });
+    let s = serde_json::json!({ "walls": walls, "rooms": [room] });
+    let i = from_json(s.to_string().as_bytes()).expect("2 600 surfaces fit under the cap");
+    assert_eq!(i.house.floors[0].walls.len(), 1);
+    // the cap still holds for the surfaces that are imported
+    let walls: Vec<serde_json::Value> = (0..5_001).map(|_| wall.clone()).collect();
+    let s = serde_json::json!({ "walls": walls });
+    assert!(matches!(
+        from_json(s.to_string().as_bytes()),
+        Err(ImportError::TooLarge(_))
+    ));
+}
+
+/// Review phase-13 M7c: absurd floor corners are dropped, never placed at 1e30.
+#[test]
+fn floor_corners_outside_the_world_are_dropped() {
+    let mut v: serde_json::Value = serde_json::from_str(SINGLE).unwrap();
+    v["floors"][0]["polygonCorners"] =
+        serde_json::json!([[-2, 0, 1.5], [1e30, 0, 1.5], [2, 0, -1.5], [-2, 0, -1.5]]);
+    v["sections"][0]["center"] = serde_json::json!([1e30, 0, 0]);
+    let i = from_json(v.to_string().as_bytes()).unwrap();
+    let f = &i.house.floors[0];
+    assert!(
+        f.nodes
+            .values()
+            .all(|(x, y)| x.abs() < 10_000.0 && y.abs() < 10_000.0),
+        "{:?}",
+        f.nodes
+    );
+    assert_eq!(i.report.skipped.get("floor-invalid"), Some(&1));
+    assert!(build_geometry(&i.house).is_ok());
+}
+
+/// Review phase-13 M7d: RoomPlan's `story` decides the floor, so a stairwell wall whose
+/// bottom lies between two storeys does not chain them into one.
+#[test]
+fn the_story_field_keeps_storeys_apart() {
+    let mut v: serde_json::Value = serde_json::from_str(STORIES).unwrap();
+    let walls = v["walls"].as_array_mut().unwrap();
+    for w in walls.iter_mut() {
+        let upper = w["identifier"].as_str().unwrap().starts_with('U');
+        w["story"] = i32::from(upper).into();
+    }
+    // a stairwell wall of the upper storey that reaches down to 1.4 m
+    let mut stair = walls[7].clone();
+    stair["identifier"] = "U5".into();
+    stair["transform"][3] = serde_json::json!([1.5, 2.7, -1.5, 1]);
+    walls.push(stair);
+    for (list, upper) in [("windows", true), ("objects", false)] {
+        for e in v[list].as_array_mut().unwrap() {
+            let is_bed = e["category"].get("bed").is_some();
+            e["story"] = i32::from(if list == "objects" { is_bed } else { upper }).into();
+        }
+    }
+    let i = from_json(v.to_string().as_bytes()).unwrap();
+    assert_eq!(i.house.floors.len(), 2, "two storeys, not one chain");
+    let (g, u) = (&i.house.floors[0], &i.house.floors[1]);
+    assert_eq!((g.walls.len(), u.walls.len()), (4, 5));
+    assert!(close(u.elevation, 2.8));
+    assert_eq!((g.objects.len(), u.objects.len()), (1, 1));
+    // without the field the same scan chains (the gap rule alone)
+    let mut plain = v.clone();
+    for w in plain["walls"].as_array_mut().unwrap() {
+        w.as_object_mut().unwrap().remove("story");
+    }
+    assert_eq!(
+        from_json(plain.to_string().as_bytes())
+            .unwrap()
+            .house
+            .floors
+            .len(),
+        1
+    );
+}

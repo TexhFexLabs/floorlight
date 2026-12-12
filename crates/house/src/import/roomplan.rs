@@ -82,6 +82,9 @@ struct Captured {
     sections: Vec<Section>,
     #[serde(default)]
     rooms: Vec<Captured>,
+    /// The room's storey (iOS 17); its surfaces may carry their own.
+    #[serde(default)]
+    story: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -99,6 +102,9 @@ struct Surface {
     polygon_corners: Vec<[f32; 3]>,
     #[serde(default)]
     curve: Value,
+    /// The storey RoomPlan assigned (iOS 17): it decides the floor.
+    #[serde(default)]
+    story: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -108,6 +114,8 @@ struct Element {
     category: Value,
     dimensions: [f32; 3],
     transform: Value,
+    #[serde(default)]
+    story: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -154,6 +162,11 @@ fn matrix(v: &Value) -> Option<Mat4> {
         .then_some(m)
 }
 
+/// A world point that is finite and inside [`MAX_COORD_M`].
+fn point_ok(p: Vec3) -> bool {
+    p.is_finite() && p.abs().max_element() < MAX_COORD_M
+}
+
 fn dims_ok(d: [f32; 3]) -> bool {
     d.iter()
         .all(|x| x.is_finite() && (0.0..MAX_COORD_M).contains(x))
@@ -174,6 +187,8 @@ fn mm(v: f32) -> f32 {
 /// A wall in world space, before it gets a floor.
 struct WallIn {
     id: Option<String>,
+    /// RoomPlan's storey, if it says.
+    story: Option<i64>,
     a: Vec2,
     b: Vec2,
     bottom: f32,
@@ -181,6 +196,8 @@ struct WallIn {
 }
 
 struct Story {
+    /// RoomPlan's storey number, when the scan has it.
+    level: Option<i64>,
     bottom: f32,
     floor: Floor,
     /// Wall indices in `floor.walls` by RoomPlan identifier.
@@ -205,6 +222,13 @@ impl Builder {
             .map_or(0, |(i, _)| i)
     }
 
+    /// The story RoomPlan assigned, else the one at `y`.
+    fn story_for(&self, level: Option<i64>, y: f32) -> usize {
+        level
+            .and_then(|l| self.stories.iter().position(|s| s.level == Some(l)))
+            .unwrap_or_else(|| self.story_at(y))
+    }
+
     fn node(&mut self, si: usize, p: Vec2, tol: f32) -> NodeId {
         let f = &mut self.stories[si].floor;
         let nearest = f
@@ -222,7 +246,7 @@ impl Builder {
     }
 
     fn add_wall(&mut self, w: &WallIn) {
-        let si = self.story_at(w.bottom);
+        let si = self.story_for(w.story, w.bottom);
         let (from, to) = (self.node(si, w.a, MERGE_M), self.node(si, w.b, MERGE_M));
         if from == to {
             return self.report.skip("wall-too-short");
@@ -255,7 +279,7 @@ impl Builder {
         });
     }
 
-    fn add_opening(&mut self, s: &Surface, case: &str) {
+    fn add_opening(&mut self, s: &Surface, case: &str, level: Option<i64>) {
         let Some(m) = matrix(&s.transform).filter(|_| dims_ok(s.dimensions)) else {
             return self.report.skip("opening-invalid");
         };
@@ -265,7 +289,7 @@ impl Builder {
         }
         let centre = m.w_axis.truncate();
         let bottom = centre.y - height / 2.0;
-        let si = self.story_at(bottom);
+        let si = self.story_for(s.story.or(level), bottom);
         let c = plan(centre);
         let dir = plan(m.x_axis.truncate()).normalize_or_zero();
         let story = &self.stories[si];
@@ -334,7 +358,7 @@ impl Builder {
         self.stories[si].floor.walls[wi].openings.push(opening);
     }
 
-    fn add_object(&mut self, e: &Element) {
+    fn add_object(&mut self, e: &Element, level: Option<i64>) {
         let Some(m) = matrix(&e.transform).filter(|_| dims_ok(e.dimensions)) else {
             return self.report.skip("object-invalid");
         };
@@ -345,7 +369,7 @@ impl Builder {
         let category = case_name(&e.category).unwrap_or("unknown");
         let centre = m.w_axis.truncate();
         let bottom = centre.y - h / 2.0;
-        let si = self.story_at(bottom);
+        let si = self.story_for(e.story.or(level), bottom);
         let c = plan(centre);
         let x = plan(m.x_axis.truncate());
         let yaw = if x.length_squared() > 1e-6 {
@@ -382,11 +406,11 @@ impl Builder {
     }
 
     /// A room from plan corners (world-space floor polygon) on the story at `y`.
-    fn add_room(&mut self, corners: &[Vec2], y: f32, name: Option<String>) {
+    fn add_room(&mut self, corners: &[Vec2], y: f32, level: Option<i64>, name: Option<String>) {
         if corners.len() < 3 {
             return self.report.skip("room-invalid");
         }
-        let si = self.story_at(y);
+        let si = self.story_for(level, y);
         let mut boundary: Vec<NodeId> = Vec::new();
         for p in corners {
             let id = self.node(si, *p, ROOM_SNAP_M);
@@ -471,6 +495,10 @@ fn floor_corners(s: &Surface) -> Option<(Vec<Vec2>, f32)> {
             .map(|(sx, sy)| (m * Vec4::new(sx * w / 2.0, sy * h / 2.0, 0.0, 1.0)).truncate())
             .collect()
     };
+    // a corner outside the world makes the polygon useless (review phase-13 M7c)
+    if !corners.iter().copied().all(point_ok) {
+        return None;
+    }
     let y = corners.iter().map(|c| c.y).fold(f32::INFINITY, f32::min);
     Some((corners.into_iter().map(plan).collect(), y))
 }
@@ -516,6 +544,7 @@ fn walls_in(c: &Captured, report: &mut ImportReport) -> Vec<WallIn> {
         let dir = m.x_axis.truncate().normalize_or_zero();
         out.push(WallIn {
             id: s.identifier.clone(),
+            story: s.story.or(c.story),
             a: plan(centre - dir * len / 2.0),
             b: plan(centre + dir * len / 2.0),
             bottom: centre.y - height / 2.0,
@@ -525,14 +554,26 @@ fn walls_in(c: &Captured, report: &mut ImportReport) -> Vec<WallIn> {
     out
 }
 
-fn count(c: &Captured) -> usize {
+fn own_count(c: &Captured) -> usize {
     c.walls.len()
         + c.doors.len()
         + c.windows.len()
         + c.openings.len()
         + c.objects.len()
         + c.floors.len()
-        + c.rooms.iter().map(count).sum::<usize>()
+}
+
+/// The surfaces and objects the import reads. A structure that merges its rooms' surfaces
+/// at the top level repeats them per room: those copies count once (review phase-13
+/// M7b); only the rooms' floors are read when the top level has none.
+fn count(c: &Captured) -> usize {
+    if c.walls.is_empty() {
+        own_count(c) + c.rooms.iter().map(count).sum::<usize>()
+    } else if c.floors.is_empty() {
+        own_count(c) + c.rooms.iter().map(|r| r.floors.len()).sum::<usize>()
+    } else {
+        own_count(c)
+    }
 }
 
 /// Builds a house from RoomPlan JSON.
@@ -593,11 +634,11 @@ pub fn from_json(bytes: &[u8]) -> Result<Import, ImportError> {
         ] {
             for s in list {
                 let case = case_name(&s.category).unwrap_or(case);
-                b.add_opening(s, case);
+                b.add_opening(s, case, c.story);
             }
         }
         for e in &c.objects {
-            b.add_object(e);
+            b.add_object(e, c.story);
         }
     }
     add_rooms(&mut b, &scan, &walls);
@@ -624,31 +665,59 @@ pub fn from_json(bytes: &[u8]) -> Result<Import, ImportError> {
     Ok(Import { house, report })
 }
 
-/// Floors from the wall bottoms: a gap of more than [`STORY_GAP_M`] starts a new floor.
+/// Floors from RoomPlan's `story` when every wall has one (review phase-13 M7d), else
+/// from the wall bottoms: a gap of more than [`STORY_GAP_M`] starts a new floor.
 fn stories(walls: &[WallIn]) -> Vec<Story> {
-    let mut bottoms: Vec<f32> = walls.iter().map(|w| w.bottom).collect();
-    bottoms.sort_by(f32::total_cmp);
-    let mut groups: Vec<Vec<f32>> = Vec::new();
-    for y in bottoms {
-        match groups.last_mut() {
-            Some(g) if y - g[g.len() - 1] <= STORY_GAP_M => g.push(y),
-            _ => groups.push(vec![y]),
+    // (level, the walls' bottoms, their heights) per floor, lowest first
+    let mut groups: Vec<(Option<i64>, Vec<f32>, Vec<f32>)> = Vec::new();
+    if walls.iter().all(|w| w.story.is_some()) {
+        let mut levels: Vec<i64> = walls.iter().filter_map(|w| w.story).collect();
+        levels.sort_unstable();
+        levels.dedup();
+        for l in levels {
+            let of = || walls.iter().filter(move |w| w.story == Some(l));
+            groups.push((
+                Some(l),
+                of().map(|w| w.bottom).collect(),
+                of().map(|w| w.height).collect(),
+            ));
         }
-    }
-    let base = groups.first().map_or(0.0, |g| g[0]);
-    groups
-        .iter()
-        .enumerate()
-        .map(|(i, g)| {
-            let bottom = g[0];
-            let mut heights: Vec<f32> = walls
+        for g in &mut groups {
+            g.1.sort_by(f32::total_cmp);
+        }
+        // the floor sits where most of its walls start (a stairwell wall reaches lower)
+        for g in &mut groups {
+            let median = g.1[g.1.len() / 2];
+            g.1 = vec![median];
+        }
+    } else {
+        let mut bottoms: Vec<f32> = walls.iter().map(|w| w.bottom).collect();
+        bottoms.sort_by(f32::total_cmp);
+        for y in bottoms {
+            match groups.last_mut() {
+                Some(g) if y - g.1[g.1.len() - 1] <= STORY_GAP_M => g.1.push(y),
+                _ => groups.push((None, vec![y], Vec::new())),
+            }
+        }
+        for g in &mut groups {
+            let bottom = g.1[0];
+            g.2 = walls
                 .iter()
                 .filter(|w| (w.bottom - bottom).abs() <= STORY_GAP_M && w.bottom >= bottom - 0.01)
                 .map(|w| w.height)
                 .collect();
+        }
+    }
+    let base = groups.first().map_or(0.0, |g| g.1[0]);
+    groups
+        .into_iter()
+        .enumerate()
+        .map(|(i, (level, bottoms, mut heights))| {
+            let bottom = bottoms[0];
             heights.sort_by(f32::total_cmp);
             let height = heights.get(heights.len() / 2).copied().unwrap_or(2.5);
             Story {
+                level,
                 bottom,
                 wall_ids: BTreeMap::new(),
                 floor: Floor {
@@ -682,22 +751,28 @@ fn add_rooms(b: &mut Builder, scan: &Captured, walls: &[WallIn]) {
         .collect();
     let name_at = |poly: &[Vec2]| -> Option<String> {
         sections.iter().find_map(|s| {
-            let c = plan(Vec3::from(s.center));
-            point_in(poly, c)
+            let centre = Vec3::from(s.center);
+            let c = plan(centre);
+            (point_ok(centre) && point_in(poly, c))
                 .then(|| case_name(&s.label).and_then(room_name))
                 .flatten()
         })
     };
-    let mut floors: Vec<&Surface> = scan.floors.iter().collect();
+    let mut floors: Vec<(&Surface, Option<i64>)> =
+        scan.floors.iter().map(|f| (f, scan.story)).collect();
     if floors.is_empty() {
-        floors = scan.rooms.iter().flat_map(|r| &r.floors).collect();
+        floors = scan
+            .rooms
+            .iter()
+            .flat_map(|r| r.floors.iter().map(|f| (f, r.story)))
+            .collect();
     }
     let mut added = false;
-    for s in floors {
+    for (s, level) in floors {
         match floor_corners(s) {
             Some((poly, y)) => {
                 let name = name_at(&poly);
-                b.add_room(&poly, y, name);
+                b.add_room(&poly, y, s.story.or(level), name);
                 added = true;
             }
             None => b.report.skip("floor-invalid"),
@@ -707,7 +782,7 @@ fn add_rooms(b: &mut Builder, scan: &Captured, walls: &[WallIn]) {
         let poly = wall_loop(walls);
         let y = walls.iter().map(|w| w.bottom).fold(f32::INFINITY, f32::min);
         let name = name_at(&poly);
-        b.add_room(&poly, y, name);
+        b.add_room(&poly, y, scan.story, name);
     } else if !added {
         b.report.skip("room-without-floor");
     }
