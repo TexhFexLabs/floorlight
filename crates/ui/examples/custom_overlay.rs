@@ -47,6 +47,9 @@ impl OverlayWidget for Note {
 
 fn main() {
     let house = House {
+        area_map: Vec::new(),
+        energy: None,
+        people: Vec::new(),
         schema: 1,
         name: "Demo".into(),
         north_deg: 0.0,

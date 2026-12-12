@@ -664,11 +664,25 @@ mod tests {
         // the current schema: no backup
         load_with_backup(&path, &backups).unwrap();
         assert!(backups_of(&backups).is_empty());
-        // pretend this build reads schema 2: a schema-1 file is backed up before the
-        // migration runs (which fails here: no 1 → 2 migration exists yet)
-        let r = load_with_backup_at(&path, &backups, 2);
+        // a schema-1 file (1.0–1.2) is backed up before it migrates to schema 2 (ADR 0067)
+        let old = include_str!("../tests/fixtures/minimal.1.0.2.ron");
+        std::fs::write(&path, old).unwrap();
+        let h = load_with_backup(&path, &backups).unwrap();
+        assert_eq!(h.schema, SCHEMA_VERSION);
+        let taken = backups_of(&backups);
+        assert_eq!(taken.len(), 1);
+        assert_eq!(std::fs::read_to_string(&taken[0]).unwrap(), old);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            old,
+            "load never writes"
+        );
+        // pretend this build reads schema 3: a schema-2 file is backed up before the
+        // migration runs (which fails here: no 2 → 3 migration exists yet)
+        save(&path, &minimal()).unwrap();
+        let r = load_with_backup_at(&path, &backups, SCHEMA_VERSION + 1);
         assert!(r.is_err());
-        assert_eq!(backups_of(&backups).len(), 1);
+        assert_eq!(backups_of(&backups).len(), 2);
     }
 
     #[test]

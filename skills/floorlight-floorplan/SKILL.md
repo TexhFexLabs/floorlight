@@ -64,7 +64,7 @@ the wall from its `from` node**, object ids are unique **in the whole house**.
    centre y, 0.0), yaw: 45.0, pitch: 55.0, dist: <≈1.5 × the larger dimension>, home: true)`.
 
 9. **Self-check before delivering** (go through it explicitly):
-   - `schema: 1`; every number has a decimal point; optional values wrapped in `Some(...)`.
+   - `schema: 2`; every number has a decimal point; optional values wrapped in `Some(...)`.
    - Every `from`/`to`/`boundary` node exists on its floor; no two nodes at the same point.
    - Ids unique: walls, openings, rooms, nodes per floor; objects across the house.
    - No wall crosses another without a shared node; no two walls overlap.

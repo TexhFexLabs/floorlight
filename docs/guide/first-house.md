@@ -20,12 +20,14 @@ Press **E** to open the editor (on a touch kiosk: the edit button, protected by 
 | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z | undo, redo |
 | Ctrl/Cmd+S | save |
 
-1. **Floors:** the floors panel adds floors with name, elevation and height. Below the list it offers a roof for the top floor: none, flat (thickness, overhang) or gable (pitch, ridge direction, overhang).
+1. **Floors:** the floors panel adds floors with name, elevation and height. Below the list it offers a roof for the top floor: none, flat (thickness, overhang), gable (pitch, ridge direction, overhang), hip (four slopes, pitch, overhang) or shed (one slope, the direction it rises towards, pitch, overhang).
+   - **Floor plan underlay:** in the same panel, **Import floor plan …** lays a PNG or JPEG of the floor's plan under the edited floor (a scan, a photo, an estate agent's drawing). The hub stores it (grey, at most 2048 px), so every client sees it. **Calibrate**: click two points on the plan whose real distance you know (the length of a wall, say) and type the distance; the plan scales around the first point. Set its opacity and rotation, then **Locked** keeps it from changing by mistake. Trace the walls over it; **Remove** takes it away again (the stored image stays for undo).
 2. **Walls:** the wall tool draws connected walls; ends snap to existing nodes and to right angles. Thickness is set per wall.
 3. **Rooms** are found automatically from closed wall loops. Click a room to name it and bind its climate sensors (temperature, humidity, CO₂).
 4. **Doors and windows:** the door and window tools place an opening on a wall; set width, height, sill, hinge side and swing. Bind a contact sensor and the door swings in 3D.
 5. **Outdoor areas:** a terrace or a balcony is a room marked **Outdoors**. Draw it with the area tool (trees icon): click its corners (they snap like wall ends), then click the first corner again or press Enter; Esc cancels. It needs no walls, gets no roof or ceiling, and its floor has its own colour. Any room can be switched with the **Outdoors** switch in its inspector. Lamps, sensors and furniture go on it as in a room, its climate sensors give it a tag and it shows in the heatmap; the title line counts it apart from the rooms ("4 rooms · 1 outdoor area").
-6. **Objects:** pick from the library (lamps, blocks, sensors, servers, media), place, move and rotate them.
+6. **Objects:** pick from the library (lamps, blocks, sensors, servers, media, and since 1.3 stairs, cameras, a robot vacuum, washer, dryer, dishwasher and oven), place, move and rotate them. Stairs fill their box with solid steps of at most 19 cm.
+   - **Floor openings:** the opening tool cuts a hole into a room's floor slab, a stairwell or an atrium: click its corners inside one room, then the first corner again or Enter.
 7. **Entities:** select an object and pick its Home Assistant entity. The **List** page (tab **Devices**) lists every HA entity, unplaced ones first, to help you find what is still missing.
 
 Every save makes a backup first ([backups.md](backups.md)).
@@ -39,6 +41,8 @@ Every save makes a backup first ([backups.md](backups.md)).
 - Hung lamps (ceiling lamps, pendants, spots) show a plan symbol on the floor and a line down to it, and stay visible faintly through walls; doors show their swing on the floor.
 - The roof shows only with all walls high, so the cutaway, all walls low and the exploded view always let you look inside; **Roof** next to the markers menu hides it altogether on this device.
 
+What the 1.3 features read from the house file (room scenes, cameras, people, power, appliances, the vacuum, heatmap measuring points): [house-features.md](house-features.md).
+
 ## The file format
 
-The schema is in `crates/house/src/model.rs` (`House`, `Floor`, `Wall`, `Room`, `Object`); `examples/houses/` has small and large examples. Files carry `schema: 1`; older schemas are migrated on load after a backup.
+The schema is in `crates/house/src/model.rs` (`House`, `Floor`, `Wall`, `Room`, `Object`); `examples/houses/` has small and large examples. Files carry `schema: 2` (1.3); older schemas (1.0–1.2 wrote `schema: 1`) are migrated on load after a backup.

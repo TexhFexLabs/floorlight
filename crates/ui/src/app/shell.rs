@@ -11,6 +11,9 @@
 //! zero frames. The clock is injected: every entry point takes `now_ms`, the
 //! milliseconds since the host started. Nothing here reads the OS clock.
 
+mod screensaver;
+mod underlay;
+
 use core::time::Duration;
 
 use floorlight_core::{ClientEnd, FrameStats};
@@ -124,6 +127,14 @@ pub struct UiState {
     theme_popover_rects: Vec<(String, egui::Rect)>,
     /// The open detail panel, if any.
     pub panel: Option<crate::DetailPanel>,
+    /// The open room sheet (1.3 room control); the detail panel wins when both are set.
+    pub room: Option<crate::features::room_view::RoomSheet>,
+    /// Camera snapshots and when to ask for the next one (1.3).
+    pub cameras: crate::features::camera::CameraFeed,
+    /// The camera whose panel is open now (1.3).
+    pub open_camera: Option<floorlight_protocol::EntityRef>,
+    /// The 1.3 dynamic scene layer: camera fields of view, people, badges.
+    pub layer: crate::features::layer::FeatureLayer,
     /// The floating info card at the top right of the 3D stage (P8.4.4).
     pub info_card: Option<crate::info_card::InfoTarget>,
     /// Where the info card was drawn last frame.
@@ -334,6 +345,10 @@ impl UiState {
             header_rect: None,
             theme_popover_rects: Vec::new(),
             panel: None,
+            room: None,
+            cameras: Default::default(),
+            open_camera: None,
+            layer: Default::default(),
             info_card: None,
             info_card_rect: None,
             panel_rect: None,
@@ -524,6 +539,9 @@ pub struct Shell {
     /// The demo site's idle turn or tour (ADR 0053); `None` everywhere else.
     showcase: Option<crate::showcase::Showcase>,
     showcase_wake_at: Option<u64>,
+    /// The kiosk screensaver orbit (1.3): (its idle seconds, its clock) and its next step.
+    saver: Option<(u32, crate::features::screensaver::Screensaver)>,
+    saver_wake_at: Option<u64>,
     /// Radar markers and occupied rooms (P7.3.1, P7.3.2).
     presence: crate::presence::Presence,
     /// The open editor (desktop: `E`), if any.
@@ -597,6 +615,9 @@ pub struct Shell {
     heat_stale: bool,
     /// Media artwork textures (P4.2.1).
     artwork: crate::overlay::artwork::ArtworkCache,
+    /// Floor-plan underlay textures and the upload in flight (1.3).
+    underlays: crate::features::underlay::UnderlayCache,
+    underlay_upload: crate::features::underlay::UnderlayUpload,
     /// `replica.dashboards_rev()` when `overlays` were last built (P4.4.4).
     overlays_dash_rev: u32,
     /// The cached 3D scene texture needs a fresh render (P8.2.1).
@@ -666,6 +687,8 @@ impl Shell {
             spin_wake_at: None,
             showcase: None,
             showcase_wake_at: None,
+            saver: None,
+            saver_wake_at: None,
             presence: crate::presence::Presence::default(),
             editor: None,
             geometry: GeometryCache::new(),
@@ -703,6 +726,8 @@ impl Shell {
             heat: crate::heat::HeatState::default(),
             heat_stale: true,
             artwork: Default::default(),
+            underlays: Default::default(),
+            underlay_upload: Default::default(),
             overlays_dash_rev: 0,
             scene_dirty: true,
             last_camera: None,
@@ -1056,6 +1081,7 @@ impl Shell {
             .idle_machine(now_ms, host)
             .is_some_and(|m| m.on_input(now_ms, day, &mut fx));
         self.idle_effects = fx;
+        self.saver_input(now_ms);
         if woke {
             self.apply_idle_effects(host);
             self.swallow_press = matches!(a, Activity::Press { .. });
@@ -1636,6 +1662,12 @@ impl Shell {
         for (key, size, rgba) in self.state.take_artwork() {
             self.artwork.insert(&self.egui_ctx, key, size, &rgba);
         }
+        self.prepare_underlays();
+        for (entity, size, rgb, taken) in self.state.take_camera() {
+            self.ui
+                .cameras
+                .insert(&self.egui_ctx, entity, size, &rgb, taken);
+        }
         if !self.state.controls_enabled() {
             // unanswered requests are asked for again after the reconnect
             self.artwork.forget_requests();
@@ -1684,6 +1716,8 @@ impl Shell {
                 tracing::warn!(error = %e, "artwork request could not be queued");
             }
         }
+        self.ask_camera(now_ms);
+        self.finish_underlays(host);
         self.state
             .panel_shown(self.ui.panel.as_ref().map(|p| &p.object));
         if let Some(target) = self.ui.palette_pick.take() {
@@ -2368,6 +2402,12 @@ impl Shell {
             });
         }
         if let Some(f) = picked
+            .as_ref()
+            .filter(|f| f.purpose == crate::app::host::FilePurpose::Underlay)
+        {
+            self.underlay_picked(f);
+        }
+        if let Some(f) = picked
             && f.purpose == crate::app::host::FilePurpose::Theme
         {
             if f.too_large {
@@ -2412,6 +2452,8 @@ impl Shell {
         self.state.bind_overlays(&self.overlays);
         self.presence = crate::presence::Presence::from_house(shown);
         self.state.bind_presence(&self.presence);
+        self.ui.layer = crate::features::layer::FeatureLayer::from_house(shown);
+        self.state.bind_feature_layer(&self.ui.layer.entities());
     }
 
     /// Whether a sensor object's value kind changed (its first state arrived, or HA
@@ -2698,7 +2740,23 @@ impl Shell {
                 }
                 true
             }
-            Key::Escape if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Area) => {
+            // the void tool (1.3): Enter closes the outline into the edit
+            Key::Enter if self.editor.as_ref().is_some_and(|e| e.tool == Tool::Void) => {
+                let cmd = self
+                    .editor
+                    .as_mut()
+                    .and_then(|e| e.close_void(&self.scene.house));
+                if let Some(cmd) = cmd {
+                    self.apply_edit(cmd);
+                }
+                true
+            }
+            Key::Escape
+                if self
+                    .editor
+                    .as_ref()
+                    .is_some_and(|e| matches!(e.tool, Tool::Area | Tool::Void)) =>
+            {
                 if let Some(e) = &mut self.editor {
                     if e.area.points.is_empty() {
                         e.tool = Tool::Select;
@@ -3821,9 +3879,12 @@ impl Shell {
         }
         for i in 0..self.gesture_buf.len() {
             let gesture = self.gesture_buf[i];
-            // with a panel open, a tap on the 3D view only closes the panel
-            if self.ui.panel.is_some() && matches!(gesture, Gesture::Tap(_)) {
+            // with a panel (or room sheet) open, a tap on the 3D view only closes it
+            if (self.ui.panel.is_some() || self.ui.room.is_some())
+                && matches!(gesture, Gesture::Tap(_))
+            {
                 self.ui.panel = None;
+                self.ui.room = None;
                 redraw = true;
                 continue;
             }
@@ -3839,6 +3900,10 @@ impl Shell {
             }
             if let Some(object) = out.open_panel {
                 self.ui.panel = Some(crate::DetailPanel::new(object));
+                redraw = true;
+            }
+            if let Some((floor, room)) = out.open_room {
+                self.ui.room = Some(crate::features::room_view::RoomSheet::new(floor, room));
                 redraw = true;
             }
             if let Some(object) = out.confirm {
@@ -3891,6 +3956,10 @@ impl Shell {
         if self.showcase_wake_at.is_some_and(|t| t <= now_ms) {
             self.showcase_step(now_ms, host);
         }
+        self.saver_arm(now_ms);
+        if self.saver_wake_at.is_some_and(|t| t <= now_ms) {
+            self.saver_step(now_ms);
+        }
         if self.spin_wake_at.is_some_and(|t| t <= now_ms) {
             self.spin_wake_at = None;
             self.request_redraw();
@@ -3909,7 +3978,28 @@ impl Shell {
         if self.state.policy.take_due(now_ms) {
             self.request_redraw();
         }
+        // a drag value held back while the finger rests (1.3 direct manipulation)
+        if self.state.adjust_poll(&self.client, now_ms) {
+            self.request_redraw();
+        }
+        // the open camera panel's next snapshot (1.3)
+        self.ask_camera(now_ms);
         self.flush(host);
+    }
+
+    /// Asks the core host for the open camera panel's snapshot when one is due (at once
+    /// when it opens, then every 10 s; 1.3).
+    fn ask_camera(&mut self, now_ms: u64) {
+        let open = self
+            .ui
+            .open_camera
+            .clone()
+            .filter(|_| self.state.controls_enabled());
+        if let Some(entity) = self.ui.cameras.schedule.watch(open.as_ref(), now_ms)
+            && let Err(e) = self.client.send(ClientMsg::GetCameraSnapshot { entity })
+        {
+            tracing::warn!(error = %e, "camera request could not be queued");
+        }
     }
 
     /// When the host must call [`Shell::timer`] next (ms since start); `None`: only on
@@ -3925,7 +4015,9 @@ impl Shell {
             self.egui_repaint_at,
             self.spin_wake_at,
             self.showcase_wake_at,
+            self.saver_wake_at,
             self.state.next_wake_ms(),
+            self.ui.cameras.schedule.next_due_ms(),
             self.idle
                 .as_ref()
                 .and_then(crate::kiosk::IdleMachine::next_deadline_ms),
@@ -4247,6 +4339,14 @@ fn editor_gesture(
     g: Gesture,
     viewport: Vec2,
 ) -> (bool, Option<floorlight_house::edit::EditCommand>) {
+    // a running underlay calibration takes the plan's taps (1.3)
+    if editor.view == EditorView::Plan
+        && let Gesture::Tap(p) = g
+        && editor.calibrate.is_some()
+        && editor.calibrate_click(house, p, viewport)
+    {
+        return (true, None);
+    }
     let floor = house.floors.get(editor.floor);
     match (editor.view, editor.tool, g, floor) {
         (EditorView::Plan, Tool::Wall, Gesture::Tap(p), Some(f)) => {
@@ -4261,6 +4361,9 @@ fn editor_gesture(
         (EditorView::Plan, Tool::Area, Gesture::Tap(p), Some(_)) => {
             editor.area_click(house, p, viewport);
             return (true, None);
+        }
+        (EditorView::Plan, Tool::Void, Gesture::Tap(p), Some(_)) => {
+            return (true, editor.void_click(house, p, viewport));
         }
         (EditorView::Plan, Tool::Select, Gesture::DoubleTap(p), Some(_)) => {
             editor.double_click_room(house, p, viewport);
@@ -4432,6 +4535,22 @@ fn build_ui(
 
         // overlays stay behind the docked detail panel or sheet (last frame's rect)
         let overlay_clip = overlay_clip(root.ctx().content_rect(), ui.panel_rect);
+        // the 1.3 feature layer (fields of view) under presence and the overlays
+        if presence.is_some() {
+            let vp = root.ctx().content_rect().size();
+            let view_proj = app.camera.view_proj(Vec2::new(vp.x, vp.y));
+            ui.layer.draw(
+                root.ctx(),
+                house,
+                &app.replica,
+                view_proj,
+                &|f| app.floor_lift(f),
+                &tk,
+                overlay_clip,
+                &ui.i18n,
+                unix_ms,
+            );
+        }
         // presence under the overlays (P7.3.1, P7.3.2)
         if let Some(p) = presence.as_deref_mut() {
             let vp = root.ctx().content_rect().size();
@@ -4910,6 +5029,7 @@ fn build_ui(
         // a station has no single entity: its own panel (P4.3.1)
         ui.panel_rect = None;
         ui.panel_next_rect = None;
+        ui.open_camera = None;
         if ui.page == Page::Scene3d {
             let station = ui.panel.as_ref().and_then(|p| {
                 house.floors.iter().enumerate().find_map(|(fi, f)| {
@@ -4968,12 +5088,27 @@ fn build_ui(
                         id,
                         state,
                         kind,
-                        artwork: (kind.id() == "media")
-                            .then(|| artwork.lookup(&app.replica, id))
-                            .flatten(),
+                        artwork: match kind.id() {
+                            "media" => artwork.lookup(&app.replica, id),
+                            "camera" => ui.cameras.picture(id).map(|p| p.0),
+                            _ => None,
+                        },
                         replica: Some(&app.replica),
                         object_remote: remote.as_ref(),
+                        camera: (kind.id() == "camera").then(|| {
+                            let pic = ui.cameras.picture(id);
+                            crate::devices::CameraInfo {
+                                size: pic.map_or(egui::vec2(16.0, 9.0), |p| p.1),
+                                taken_unix_ms: pic.map_or(0, |p| p.2),
+                                unavailable: ui.cameras.unavailable(id),
+                                now_unix_ms: unix_ms,
+                            }
+                        }),
                     });
+                ui.open_camera = target
+                    .as_ref()
+                    .filter(|t| t.kind.id() == "camera")
+                    .map(|t| t.id.clone());
                 panel.missing = target
                     .is_none()
                     .then(|| {
@@ -5001,6 +5136,48 @@ fn build_ui(
                 ui.panel_rect = Some(out.rect);
                 ui.panel_next_rect = out.next_rect;
                 panel_out = Some(out);
+            } else if let Some(sheet) = &mut ui.room {
+                // the room sheet (1.3 room control) in the panel frame
+                match crate::features::room::RoomVm::build(
+                    house,
+                    sheet.floor,
+                    &sheet.room,
+                    &app.replica,
+                ) {
+                    Some(vm) => {
+                        let size = root.max_rect().size();
+                        let info = crate::panel::PanelInfo {
+                            icon: Some(crate::ds::icon::Icon::House),
+                            sub: ui.i18n.t("room-sheet-sub").into_owned(),
+                            top: ui.scene_chrome.title_rect.map(|r| r.max.y + 20.0),
+                            ..Default::default()
+                        };
+                        let enabled = connection == ConnectionState::Connected && app.can_command();
+                        let (i18n, replica, memory) = (&ui.i18n, &app.replica, &mut sheet.memory);
+                        let mut commands = Vec::new();
+                        let mut out = sheet.panel.show_custom(
+                            root,
+                            PanelLayout::for_size(size.x, size.y),
+                            &vm.name,
+                            &info,
+                            i18n,
+                            &mut |ui| {
+                                commands = crate::features::room_view::room_controls(
+                                    ui, &vm, replica, memory, i18n, now_ms, enabled,
+                                );
+                            },
+                        );
+                        ui.panel_rect = Some(out.rect);
+                        if out.close {
+                            ui.room = None;
+                        }
+                        out.commands = commands;
+                        out.close = false;
+                        panel_out = Some(out);
+                    }
+                    // the room is gone (house edited): close the sheet
+                    None => ui.room = None,
+                }
             }
         }
         // the model centres in the stage beside the docked panel (design §5.2)
@@ -5595,6 +5772,9 @@ fn build_ui(
             }
             area.max.y -= ui.insets.bottom;
             ui.toasts.show(root.ctx(), area, now_ms);
+        }
+        if let Some((at, value, kind)) = app.adjust_bubble() {
+            crate::features::adjust_view::value_bubble(root.ctx(), at, value, kind, &ui.i18n);
         }
         if let Some((pos, until)) = ui.blocked_hint {
             if now_ms < until {

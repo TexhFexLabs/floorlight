@@ -414,6 +414,7 @@ pub fn tool_rail(
         (Tool::Window, Icon::AppWindow, i18n.t("editor-tool-window")),
         (Tool::Object, Icon::Box, i18n.t("editor-tool-object")),
         (Tool::Area, Icon::Trees, i18n.t("editor-tool-area")),
+        (Tool::Void, Icon::SquareDashed, i18n.t("editor-tool-void")),
     ];
     egui::Area::new(egui::Id::unique("editor-tool-rail"))
         .order(egui::Order::Middle)

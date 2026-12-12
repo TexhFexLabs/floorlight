@@ -371,6 +371,9 @@ fn only_current_values() {
 fn outdoor_station_is_placed_outside_the_walls() {
     let mut h = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
     h.floors[0].objects.push(Object {
+        appliance: None,
+        motion: None,
+        power: None,
         id: "garden".into(),
         kind: ObjectKind::Sensor(SensorKind::Station),
         pos: (-4.0, -4.0, 0.0),

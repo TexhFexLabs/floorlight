@@ -248,7 +248,7 @@ impl Editor {
         self.room_form = None;
         Some(EditCommand::AddObject {
             floor: f.id.clone(),
-            object,
+            object: Box::new(object),
         })
     }
 }
@@ -283,6 +283,16 @@ pub fn kind_key(kind: &floorlight_house::ObjectKind) -> String {
             SensorKind::Station => "obj-sensor-station",
         }
         .into(),
+        ObjectKind::Camera => "obj-camera".into(),
+        ObjectKind::Appliance(a) => match a {
+            floorlight_house::ApplianceKind::Washer => "obj-appliance-washer",
+            floorlight_house::ApplianceKind::Dryer => "obj-appliance-dryer",
+            floorlight_house::ApplianceKind::Dishwasher => "obj-appliance-dishwasher",
+            floorlight_house::ApplianceKind::Oven => "obj-appliance-oven",
+        }
+        .into(),
+        ObjectKind::Vacuum => "obj-vacuum".into(),
+        ObjectKind::Stairs => "obj-stairs".into(),
     }
 }
 

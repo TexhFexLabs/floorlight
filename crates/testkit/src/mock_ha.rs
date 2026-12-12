@@ -390,6 +390,13 @@ impl MockHaHandle {
         self.shared.change(entity_id, Some(state), &Map::new());
     }
 
+    /// The mock's current value of attribute `key` of `entity_id`.
+    pub fn attr_of(&self, entity_id: &str, key: &str) -> Option<Value> {
+        lock(&self.shared.entities)
+            .get(entity_id)
+            .and_then(|e| e.attributes.get(key).cloned())
+    }
+
     pub fn state_of(&self, entity_id: &str) -> Option<String> {
         lock(&self.shared.entities)
             .get(entity_id)
@@ -881,6 +888,7 @@ fn call_service(id: u64, msg: &Value, shared: &Shared, conn: &mut Conn, rx: &Rec
     let current = lock(&shared.entities)
         .get(&entity_id)
         .map(|e| e.state.clone());
+    let position = data.get("position").and_then(Value::as_f64);
     let next = match service.as_str() {
         "turn_on" => Some("on"),
         "turn_off" => Some("off"),
@@ -889,13 +897,37 @@ fn call_service(id: u64, msg: &Value, shared: &Shared, conn: &mut Conn, rx: &Rec
         } else {
             "on"
         }),
+        "open_cover" => Some("open"),
+        "close_cover" => Some("closed"),
+        "set_cover_position" => Some(if position.unwrap_or(0.0) > 0.0 {
+            "open"
+        } else {
+            "closed"
+        }),
         _ => None,
     };
-    let attrs = if service == "turn_on" {
+    let mut attrs = if service == "turn_on" {
         data.as_object().cloned().unwrap_or_default()
     } else {
         Map::new()
     };
+    // like HA: a brightness in percent is reported as `brightness` 0–255, a cover reports
+    // its position (1.3 direct manipulation)
+    if let Some(pct) = attrs.remove("brightness_pct").and_then(|v| v.as_f64()) {
+        attrs.insert("brightness".into(), json!((pct * 255.0 / 100.0).round()));
+    }
+    match service.as_str() {
+        "set_cover_position" => {
+            attrs.insert("current_position".into(), json!(position.unwrap_or(0.0)));
+        }
+        "open_cover" => {
+            attrs.insert("current_position".into(), json!(100));
+        }
+        "close_cover" => {
+            attrs.insert("current_position".into(), json!(0));
+        }
+        _ => {}
+    }
     shared.change(&entity_id, next, &attrs);
     // Like HA: the state change reaches subscribers before the service result.
     drain(conn, rx);

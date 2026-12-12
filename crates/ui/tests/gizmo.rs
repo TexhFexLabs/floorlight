@@ -115,7 +115,7 @@ fn an_led_strip_is_redrawn_with_the_wall_snapping() {
         panic!()
     };
     let id = object.id.clone();
-    h.floors[0].objects.push(object);
+    h.floors[0].objects.push(*object);
     e.redraw_strip(id.clone());
     assert_eq!(e.tool, Tool::Wall);
     let f = h.floors[0].clone();

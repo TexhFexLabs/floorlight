@@ -8,6 +8,8 @@ use proptest::prelude::*;
 
 fn floor(nodes: &[(&str, (f32, f32))], walls: &[(&str, &str, &str, f32)]) -> Floor {
     Floor {
+        underlay: None,
+        voids: Vec::new(),
         id: FloorId::from("f"),
         name: "f".into(),
         elevation: 0.0,

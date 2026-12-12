@@ -17,6 +17,7 @@ pub mod roof;
 pub mod rooms;
 pub mod shapes;
 pub mod snap;
+pub mod underlay;
 pub mod validate;
 pub mod walls;
 

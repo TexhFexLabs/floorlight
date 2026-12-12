@@ -52,6 +52,9 @@ enum Backend {
 #[cfg(not(feature = "demo-site"))]
 fn empty_house() -> floorlight_house::House {
     floorlight_house::House {
+        area_map: Vec::new(),
+        energy: None,
+        people: Vec::new(),
         schema: floorlight_house::model::SCHEMA_VERSION,
         name: String::new(),
         north_deg: 0.0,
@@ -999,6 +1002,7 @@ fn pick_file(
     let (accept, max) = match purpose {
         FilePurpose::Theme => (".toml", 64 * 1024),
         FilePurpose::Bundle => (".floorlight", floorlight_protocol::MAX_UPLOAD_BYTES),
+        FilePurpose::Underlay => (".png,.jpg,.jpeg", floorlight_protocol::ASSET_MAX_UPLOAD),
     };
     open_picker(accept, max, move |name, bytes| {
         // the shell shows why a file was too large (phase 6 review I1)

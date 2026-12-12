@@ -38,6 +38,9 @@ fn every_preset_has_parts_inside_unit_box() {
 
 fn obj(kind: ObjectKind) -> Object {
     Object {
+        appliance: None,
+        motion: None,
+        power: None,
         id: ObjectId::from("o"),
         kind,
         pos: (0.0, 0.0, 0.0),
@@ -113,7 +116,7 @@ fn add_transform_delete_object_with_undo() {
         &mut h,
         EditCommand::AddObject {
             floor: f.clone(),
-            object: tv,
+            object: Box::new(tv),
         },
     )
     .unwrap();
@@ -240,7 +243,7 @@ fn transforming_a_strip_moves_its_points() {
         &mut h,
         EditCommand::AddObject {
             floor: FloorId::from("eg"),
-            object: strip,
+            object: Box::new(strip),
         },
     )
     .unwrap();

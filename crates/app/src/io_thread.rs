@@ -92,6 +92,12 @@ struct RefreshState {
     dead: bool,
 }
 
+/// A finished camera fetch: the camera and its picture or the error.
+type CameraFetched = (
+    floorlight_protocol::EntityRef,
+    Result<crate::camera::Snapshot, String>,
+);
+
 /// What the I/O thread connects to.
 #[derive(Debug, Clone)]
 pub struct IoConfig {
@@ -379,6 +385,13 @@ struct Io {
     artwork: crate::artwork::Artwork,
     art_tx: tokio::sync::mpsc::UnboundedSender<(u64, Result<crate::artwork::Rgba256, String>)>,
     art_rx: tokio::sync::mpsc::UnboundedReceiver<(u64, Result<crate::artwork::Rgba256, String>)>,
+    /// Camera snapshots (1.3, protocol 6); fetches report through `cam_tx`.
+    cameras: crate::camera::Cameras,
+    cam_tx: tokio::sync::mpsc::UnboundedSender<CameraFetched>,
+    cam_rx: tokio::sync::mpsc::UnboundedReceiver<CameraFetched>,
+    /// Asset store answers (1.3): decoding and scaling run in `spawn_blocking`.
+    asset_tx: tokio::sync::mpsc::UnboundedSender<(SessionId, ServerMsg)>,
+    asset_rx: tokio::sync::mpsc::UnboundedReceiver<(SessionId, ServerMsg)>,
     /// The HA login flow and token refresh (P6.2.1): results of the blocking HTTP calls.
     auth_tx: tokio::sync::mpsc::UnboundedSender<AuthEvent>,
     auth_rx: tokio::sync::mpsc::UnboundedReceiver<AuthEvent>,
@@ -432,6 +445,9 @@ impl Io {
             .map_or(0, |d| d.as_nanos() as u64);
         let (art_tx, art_rx) = tokio::sync::mpsc::unbounded_channel();
         let (auth_tx, auth_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (cam_tx, cam_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (asset_tx, asset_rx) = tokio::sync::mpsc::unbounded_channel();
+        let cameras = crate::camera::Cameras::new(&cfg.ha_url, cfg.token.clone(), None);
         let artwork = crate::artwork::Artwork::new(
             &cfg.ha_url,
             cfg.token.clone(),
@@ -449,6 +465,11 @@ impl Io {
             artwork,
             art_tx,
             art_rx,
+            cameras,
+            cam_tx,
+            cam_rx,
+            asset_tx,
+            asset_rx,
             auth_tx,
             auth_rx,
             // due at once: the stored access token may have expired while we were off
@@ -496,8 +517,11 @@ impl Io {
         }
     }
 
-    /// A new artwork service for the current HA URL, token and CA (cache dropped).
+    /// A new artwork service for the current HA URL, token and CA (cache dropped); the
+    /// camera service follows it.
     fn reset_artwork(&mut self) {
+        self.cameras =
+            crate::camera::Cameras::new(&self.url, self.token.clone(), self.ca_pem.as_deref());
         self.artwork = crate::artwork::Artwork::new(
             &self.url,
             self.token.clone(),
@@ -1393,6 +1417,21 @@ impl Io {
         }
     }
 
+    /// Starts the queued camera fetches off the loop (1.3).
+    fn spawn_cameras(&mut self) {
+        for job in self.cameras.take_jobs() {
+            let tx = self.cam_tx.clone();
+            tokio::task::spawn_blocking(move || {
+                let unix_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+                let result = crate::camera::fetch(&job, unix_ms);
+                // the loop is gone: nobody waits for the picture any more
+                let _ = tx.send((job.entity, result));
+            });
+        }
+    }
+
     fn now_ms(&self) -> u64 {
         u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
@@ -1507,6 +1546,16 @@ impl Io {
                         self.fanout.send_to(s, msg, &self.core);
                     }
                     self.spawn_artwork();
+                }
+                Some((session, msg)) = self.asset_rx.recv() => {
+                    self.fanout.send_to(session, msg, &self.core);
+                }
+                Some((entity, result)) = self.cam_rx.recv() => {
+                    let now_ms = self.now_ms();
+                    for (s, msg) in self.cameras.on_fetched(&entity, result, now_ms) {
+                        self.fanout.send_to(s, msg, &self.core);
+                    }
+                    self.spawn_cameras();
                 }
             }
         }
@@ -2074,6 +2123,68 @@ impl Io {
                     self.fanout.send_to(session, reply, &self.core);
                 }
                 return self.spawn_artwork();
+            }
+            Some(Routed::PutAsset {
+                session,
+                req,
+                bytes,
+            }) => {
+                let Some(store) = self
+                    .house
+                    .as_ref()
+                    .map(|h| crate::assets::AssetStore::beside(h.path()))
+                else {
+                    let reply = ServerMsg::AssetStored {
+                        req,
+                        result: Err(floorlight_protocol::Notice::new("asset-store-failed")),
+                    };
+                    return self.fanout.send_to(session, reply, &self.core);
+                };
+                let tx = self.asset_tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let result = store.put(&bytes);
+                    let _ = tx.send((session, ServerMsg::AssetStored { req, result }));
+                });
+                return;
+            }
+            Some(Routed::GetAsset { session, id }) => {
+                let store = self
+                    .house
+                    .as_ref()
+                    .map(|h| crate::assets::AssetStore::beside(h.path()));
+                let tx = self.asset_tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let (px, luma) = store
+                        .and_then(|s| s.get(&id))
+                        .unwrap_or(((0, 0), Vec::new()));
+                    let _ = tx.send((session, ServerMsg::Asset { id, px, luma }));
+                });
+                return;
+            }
+            Some(Routed::Camera { session, entity }) if self.demo.is_some() => {
+                // `--demo`: a synthetic picture, no Home Assistant to ask (1.3)
+                let unix_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+                let (size, rgb) = if entity.domain() == "camera" {
+                    floorlight_sources::demo::camera_picture(unix_ms)
+                } else {
+                    ((0, 0), Vec::new())
+                };
+                let reply = ServerMsg::CameraSnapshot {
+                    entity,
+                    size,
+                    rgb,
+                    taken_ms: unix_ms,
+                };
+                self.fanout.send_to(session, reply, &self.core);
+                return;
+            }
+            Some(Routed::Camera { session, entity }) => {
+                if let Some(reply) = self.cameras.request(session, &entity, &self.core, now_ms) {
+                    self.fanout.send_to(session, reply, &self.core);
+                }
+                return self.spawn_cameras();
             }
             Some(Routed::Upstream(up)) => Some(up),
             None => None,

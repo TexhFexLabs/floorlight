@@ -1,4 +1,4 @@
-# floorlight house file format (schema 1)
+# floorlight house file format (schema 2)
 
 Source of truth: `crates/house/src/model.rs` (types and `validate`), `crates/house/src/walls.rs`
 and `openings.rs` (geometry checks), `crates/house/src/presets.rs` (furniture presets),
@@ -28,7 +28,7 @@ and `openings.rs` (geometry checks), `crates/house/src/presets.rs` (furniture pr
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `schema` | integer | yes | Always `1`. |
+| `schema` | integer | yes | Always `2` (files with `1` from floorlight 1.0–1.2 still load). |
 | `name` | string | yes | Shown in the app. |
 | `north_deg` | number | yes | Clockwise from +Y; used for the sun position. `0.0` if unknown. |
 | `units` | `Metric` / `Imperial` | no (default `Metric`) | Display only. |
@@ -259,7 +259,7 @@ From the parser / `validate` (`house file is invalid at `<id>`: <reason>`):
 | Reason | Fix |
 |---|---|
 | `house file cannot be parsed: ...` | RON syntax: missing comma or bracket, `Some(...)` missing, integer instead of float, wrong enum spelling. |
-| `house file has schema N ...` | Use `schema: 1`. |
+| `house file has schema N ...` | Use `schema: 2` (or update floorlight). |
 | `duplicate floor/wall/opening/room/object id` | Rename one. |
 | `wall references a node that does not exist` | Add the node or fix the id. |
 | `wall has zero length (from == to)` | Two nodes at the same point; merge them. |
@@ -300,7 +300,7 @@ The same file is [`example.ron`](example.ron) (a test checks that it loads).
 
 ```ron
 House(
-    schema: 1,
+    schema: 2,
     name: "Two-room flat",
     north_deg: 0.0,
     units: Metric,

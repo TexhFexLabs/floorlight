@@ -291,6 +291,9 @@ impl Builder {
             .attribute("name")
             .map_or_else(|| format!("Room {}", f.rooms.len() + 1), str::to_owned);
         f.rooms.push(Room {
+            power: None,
+            scenes: Vec::new(),
+            vacuum_segment: None,
             id,
             name,
             boundary,
@@ -323,6 +326,9 @@ impl Builder {
         let f = &mut self.floors[fi];
         let id = ObjectId(format!("o{}", n + 1).into());
         f.objects.push(Object {
+            appliance: None,
+            motion: None,
+            power: None,
             id,
             kind: ObjectKind::Box,
             pos: (c.x, c.y, z),
@@ -421,6 +427,8 @@ fn from_home_xml_limited(text: &str, max_elements: usize) -> Result<Import, Impo
         .filter(|n| n.has_tag_name("level"))
         .collect();
     let floor = |id: String, name: String, elevation: f32, height: f32| Floor {
+        underlay: None,
+        voids: Vec::new(),
         id: FloorId(id.into()),
         name,
         elevation,
@@ -475,6 +483,9 @@ fn from_home_xml_limited(text: &str, max_elements: usize) -> Result<Import, Impo
     }
     b.repair();
     let house = House {
+        area_map: Vec::new(),
+        energy: None,
+        people: Vec::new(),
         schema: SCHEMA_VERSION,
         name: "Sweet Home 3D import".into(),
         north_deg: 0.0,

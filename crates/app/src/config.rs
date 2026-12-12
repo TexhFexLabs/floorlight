@@ -658,6 +658,12 @@ impl DeviceConfig {
             if let Some(l) = k.get("dim_level").and_then(|v| v.as_float()) {
                 s.kiosk.dim_level = l as f32;
             }
+            // 0 or a missing key: no screensaver orbit (1.3)
+            if let Some(o) = k.get("orbit_s").and_then(|v| v.as_integer()) {
+                s.kiosk.orbit_s = u32::try_from(o)
+                    .ok()
+                    .filter(|o| floorlight_ui::features::screensaver::valid_orbit_s(*o));
+            }
             if let Some(n) = k.get("night").and_then(|v| v.as_str()) {
                 match parse_night(n) {
                     Ok(n) => s.kiosk.night = n,
@@ -795,6 +801,10 @@ impl DeviceConfig {
         k.insert(
             "dim_level".into(),
             toml::Value::Float(f64::from(s.kiosk.dim_level)),
+        );
+        k.insert(
+            "orbit_s".into(),
+            toml::Value::Integer(i64::from(s.kiosk.orbit_s.unwrap_or(0))),
         );
         put(
             k,

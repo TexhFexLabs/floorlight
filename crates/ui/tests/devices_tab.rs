@@ -167,7 +167,7 @@ fn lock_toggle_sends_set_locks() {
     let out = pass(&mut shell, &mut host, 300);
     assert!(has(&out, "Kitchen tablet"), "{:?}", texts(&out));
     assert!(!has(&out, "Device name"), "renamed through the action");
-    // the last lock on the form is the kiosk's night window
+    // the last lock on the form is the kiosk's screensaver orbit (1.3)
     click_label(&mut shell, &mut host, "Lock", 400);
     assert!(shell.ui.settings.is_dirty());
     click_label(&mut shell, &mut host, "Save", 500);
@@ -177,7 +177,7 @@ fn lock_toggle_sends_set_locks() {
         ClientMsg::SetLocks { target, locks } if *target == TABLET => Some(locks.clone()),
         _ => None,
     });
-    assert_eq!(locks, Some([FieldKey::KioskNight].into()), "{sent:?}");
+    assert_eq!(locks, Some([FieldKey::KioskOrbit].into()), "{sent:?}");
     assert!(
         !sent
             .iter()

@@ -239,6 +239,9 @@ editor-room-default = Room { $number }
 editor-area-default = Outdoor area { $number }
 edit-refused-area-crosses = The outdoor area crosses itself. Click its corners in order around it.
 edit-refused-area-too-small = An outdoor area needs at least 3 different corners and an area.
+edit-refused-void-crosses = The opening crosses itself. Click its corners in order around it.
+edit-refused-void-too-small = An opening needs at least 3 different corners and an area.
+edit-refused-void-outside-room = An opening must lie inside one room.
 edit-refused-walls-cross = Walls would cross each other.
 edit-refused-split-hits-opening = A wall cannot be split inside a door or a window.
 edit-refused-last-floor = The last floor cannot be deleted.
@@ -251,6 +254,7 @@ room-outside = There is no closed region here.
 editor-tool-door = Door
 editor-tool-window = Window
 editor-tool-area = Outdoor area
+editor-tool-void = Floor opening (stairwell)
 editor-opening-title = Opening
 editor-offset = Offset
 editor-width = Width
@@ -283,6 +287,9 @@ floors-roof-title = Roof over “{ $name }”
 floors-roof-none = None
 floors-roof-flat = Flat
 floors-roof-gable = Gable
+floors-roof-hip = Hip
+floors-roof-shed = Shed
+floors-roof-slope-dir = Slope towards
 floors-roof-pitch = Pitch
 floors-roof-ridge = Ridge direction
 floors-roof-overhang = Overhang
@@ -384,6 +391,13 @@ obj-sensor-contact = Contact sensor
 obj-sensor-presence = Presence sensor
 obj-sensor-generic = Sensor
 obj-sensor-station = Station
+obj-camera = Camera
+obj-appliance-washer = Washing machine
+obj-appliance-dryer = Dryer
+obj-appliance-dishwasher = Dishwasher
+obj-appliance-oven = Oven
+obj-vacuum = Robot vacuum
+obj-stairs = Stairs
 editor-redraw-strip = Redraw strip
 editor-entity = Entity
 picker-title = Choose entity
@@ -423,6 +437,16 @@ heat-off = Off
 heat-temperature = Temperature
 heat-humidity = Humidity
 heat-co2 = CO₂
+heat-power = Power
+heat-signal = Wi-Fi signal
+heat-illuminance = Brightness
+heat-pm25 = Fine dust PM2.5
+heat-pm10 = Fine dust PM10
+heat-noise = Noise
+heat-battery = Battery
+heat-moisture = Moisture
+heat-sensor-other = Sensors: { $kind }
+heat-no-sources-other = No room or measuring point has a sensor of this kind any more.
 
 views-title = Views
 views-save = Save view
@@ -738,6 +762,9 @@ settings-osk-hint = Automatic shows it in kiosk mode and with touch input.
 settings-device-name = Device name
 settings-device-name-hint = Empty: the computer's name.
 settings-kiosk-night-hint = From–to, for example 22:00-06:00; empty: never.
+settings-kiosk-orbit = Screensaver turn after
+settings-kiosk-orbit-hint = The house turns slowly after this idle time until someone touches the screen; it stops when the screen dims.
+settings-kiosk-orbit-off = Off
 settings-version-mismatch-hint = Please update the app and the hub to the same version.
 settings-dirty = Unsaved changes
 settings-discard = Discard
@@ -774,6 +801,7 @@ settings-err-dim-level = The dimmed brightness must be between 5 and 100 %.
 settings-err-hub-address = Enter the hub as host or host:port.
 settings-err-night = Enter the night as from-to, for example 22:00-06:00.
 settings-err-language = Unknown language.
+settings-err-orbit = The screensaver turn starts after 10 to 3600 seconds.
 settings-err-store = The settings could not be saved.
 profile-conflict = Settings were changed by an admin; this device shows the new ones.
 role-standalone = Standalone
@@ -998,3 +1026,76 @@ chrome-sun-status = Sun · Azimuth { $az }° · Altitude { $alt }°
 chrome-hint = Tap toggles · long press opens details
 editor-more = More
 theme-locked = Theme locked by an admin on this device
+
+## Room control (1.3)
+room-sheet-sub = Room
+room-power-now = Now { $power }
+room-all-off = All off
+room-all-on = All on
+room-brightness = Brightness
+room-covers-open = Open blinds
+room-covers-close = Close blinds
+room-scenes = Scenes
+room-group-lights = Lights
+room-group-covers = Blinds
+room-group-climate = Climate
+room-group-media = Media
+room-group-switches = Switches
+room-group-sensors = Sensors
+
+## Direct manipulation (1.3)
+adjust-brightness = Brightness
+adjust-position = Position
+
+## Cameras (1.3)
+camera-loading = Loading the picture …
+camera-unavailable = No picture from this camera.
+camera-refresh-hint = A new picture every 10 seconds while this panel is open.
+
+## Energy (1.3)
+energy-title = Energy
+energy-home = Home
+energy-solar = Solar
+energy-grid = Grid
+energy-battery = Battery
+energy-import = import
+energy-export = export
+energy-charging = charging
+energy-discharging = discharging
+energy-self-supply = { $pct } % from solar and battery
+
+## Appliances (1.3)
+appliance-running = Running
+appliance-idle = Not running
+
+## Vacuum (1.3)
+vacuum-cleaning = Cleaning
+vacuum-returning = Returning
+vacuum-docked = Docked
+vacuum-paused = Paused
+vacuum-idle = Idle
+vacuum-error = Error
+vacuum-unknown = Unknown
+vacuum-start = Start
+vacuum-pause = Pause
+vacuum-dock = Back to dock
+vacuum-clean-room = Clean this room
+
+## Floor-plan underlay (1.3)
+underlay-title = Floor plan under “{ $name }”
+underlay-hint = Import a drawing or photo of the floor plan (PNG or JPEG) and trace over it.
+underlay-import = Import floor plan …
+underlay-opacity = Opacity
+underlay-rotation = Rotation
+underlay-lock = Locked
+underlay-calibrate = Calibrate
+underlay-remove = Remove
+underlay-calibrate-first = Click the first of two points whose distance you know.
+underlay-calibrate-second = Click the second point.
+underlay-calibrate-distance = Enter the real distance between the two points.
+underlay-distance = Distance
+underlay-apply = Apply scale
+underlay-error-too-large = The image is larger than 8 MiB.
+underlay-error-not-image = This file is not a PNG or JPEG image.
+underlay-error-demo = The demo cannot store images.
+underlay-error-failed = The hub could not store the image.

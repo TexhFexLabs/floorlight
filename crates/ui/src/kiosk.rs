@@ -152,6 +152,7 @@ mod tests {
             dim_s: 300,
             dim_level: 0.2,
             night,
+            orbit_s: None,
         }
     }
 

@@ -248,6 +248,9 @@ mod label_tests {
             })
             .collect();
         let room = Room {
+            power: None,
+            scenes: Vec::new(),
+            vacuum_segment: None,
             id: "r".into(),
             name: "L".into(),
             boundary,

@@ -9,22 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- 3D view: hung lamps (ceiling lamps, pendants, spots) show a blueprint plan symbol on the
-  floor (a circle with an X) and a line down to it; a pendant's cord is drawn as a line.
-  Lamps get outlines, furniture its footprint on the floor, doors their swing, and windows
-  without a sash their frame and glazing (double windows a mullion).
-- 3D view: a faint "x-ray" pass shows wall outlines and lamp symbols through walls (quality
-  Medium and above).
-- Quality **Mobile** for phones and small tablets: the 3D view at an effective pixel
-  density of at most 1.5, MSAA only on WebGPU, no contact shadows, glass blur or light
-  cones, simpler shadows. Automatic quality starts touch devices there (never at High),
-  decides faster on them, and below Low lowers the 3D resolution down to half and back up
-  when frames are fast again. Where it ended is remembered per device. The `?stats` overlay
-  shows the scene's pixel density. Phone budget: orbit p95 ≤ 33 ms (ADR 0065).
-- House validator (`floorlight_house::validate_house`): crossing walls, a node lying on a
-  wall without splitting it, overlapping room or terrace outlines, duplicate and
-  zero-length walls, and walls that could be merged (ADR 0063).
-- `cargo xtask web-build --opt <z|s|3> [--simd]` for size and speed comparisons.
 
 ### Changed
 
@@ -53,6 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   while orbiting; inner walls between rooms stay up unless they hide what you look at.
 - Ceiling lamps have a new look: a canopy disc in a ring that lights up, readable from
   above. Spots never shrink below 10 px on screen.
+- House files are written with `schema: 2` (ADR 0067). Files from 1.0–1.2 (`schema: 1`)
+  still load: they are backed up first and need no changes. A house saved by 1.3 cannot be
+  opened by 1.2.
+- Protocol 6 (ADR 0068): the 1.3 app, web client and hub (add-on) must be updated together;
+  a 1.2 app and a 1.3 hub refuse each other with a clear message.
 
 ### Fixed
 

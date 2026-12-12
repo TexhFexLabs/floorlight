@@ -185,6 +185,9 @@ fn hit_test_picks_led_strip_polyline_and_thin_objects() {
     let f = &mut house.floors[0];
     // LED strip running along the sofa (sofa is at (2.0, 3.3), size 2.2 x 0.9) and turning south
     f.objects.push(Object {
+        appliance: None,
+        motion: None,
+        power: None,
         id: ObjectId::from("strip1"),
         kind: ObjectKind::Lamp(LampKind::LedStrip),
         pos: (1.0, 3.6, 2.3),
@@ -203,6 +206,9 @@ fn hit_test_picks_led_strip_polyline_and_thin_objects() {
     });
     // thin wall-mounted spot without polyline (4 cm x 4 cm), placed near wall w1 (y = 0)
     f.objects.push(Object {
+        appliance: None,
+        motion: None,
+        power: None,
         id: ObjectId::from("wall_spot"),
         kind: ObjectKind::Lamp(LampKind::Spot),
         pos: (2.5, 0.08, 2.0),
