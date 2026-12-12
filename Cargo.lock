@@ -1136,6 +1136,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "floorlight-mobile"
+version = "1.2.3"
+dependencies = [
+ "egui",
+ "floorlight-app",
+ "floorlight-core",
+ "floorlight-ha",
+ "floorlight-house",
+ "floorlight-hub",
+ "floorlight-link",
+ "floorlight-protocol",
+ "floorlight-render",
+ "floorlight-sources",
+ "floorlight-testkit",
+ "floorlight-ui",
+ "floorlight-web",
+ "glam",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+ "wgpu",
+]
+
+[[package]]
 name = "floorlight-protocol"
 version = "1.2.3"
 dependencies = [

@@ -13,6 +13,7 @@ pub struct IoWake {
     notify: Notify,
     stop: AtomicBool,
     stop_notify: Notify,
+    reconnect: AtomicBool,
 }
 
 impl IoWake {
@@ -35,6 +36,18 @@ impl IoWake {
         if !self.stopping() {
             self.stop_notify.notified().await;
         }
+    }
+
+    /// Asks the hub link to drop its session (or its backoff wait) and connect again now
+    /// (an app back from the background, ADR 0071).
+    pub fn request_reconnect(&self) {
+        self.reconnect.store(true, Ordering::Release);
+        self.notify.notify_one();
+    }
+
+    /// Takes a pending reconnect request.
+    pub fn take_reconnect(&self) -> bool {
+        self.reconnect.swap(false, Ordering::AcqRel)
     }
 
     /// Asks every loop that waits on this waker to stop.

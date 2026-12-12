@@ -1,0 +1,15 @@
+# The iOS app's own screens (ADR 0071). Kept apart from main.ftl.
+
+ios-setup-title = Connect to floorlight
+ios-setup-intro = floorlight shows your home from a floorlight hub. Scan the pairing code the hub shows in Settings → Devices, or enter its address.
+ios-setup-address = Hub address
+ios-setup-address-hint = 192.168.1.10 or hub.local:7420
+ios-setup-continue = Continue
+ios-setup-scan = Scan pairing code
+ios-setup-demo = Try the demo
+ios-setup-connecting = Connecting to the hub …
+ios-setup-bad-address = Enter a host name or an IP address, optionally with :port.
+ios-setup-fp-mismatch = The hub's certificate does not match the scanned pairing code. Do not pair; check the hub.
+ios-setup-bad-qr = This is not a floorlight pairing code.
+ios-setup-verified = Certificate checked against the scanned code.
+ios-setup-back = Back

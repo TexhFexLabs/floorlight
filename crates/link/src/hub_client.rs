@@ -268,6 +268,15 @@ impl HubLink {
     }
 }
 
+impl HubLink {
+    /// Drops the current session (or cuts a backoff wait short) and connects again at
+    /// once; the new session resyncs with a fresh snapshot (ADR 0071: an app back from
+    /// the background, whose socket the OS may have killed).
+    pub fn reconnect_now(&self) {
+        self.wake.request_reconnect();
+    }
+}
+
 impl Drop for HubLink {
     fn drop(&mut self) {
         self.wake.request_stop();
@@ -365,6 +374,8 @@ impl Link {
                 }
                 continue;
             }
+            // a request from before this attempt is fulfilled by the attempt itself
+            let _ = self.wake.take_reconnect();
             let res = tokio::select! {
                 r = connect(&self.cfg.target, &self.cfg.token, self.cfg.fingerprint) => r,
                 () = self.wake.stopped() => return,
@@ -408,7 +419,12 @@ impl Link {
             loop {
                 tokio::select! {
                     () = tokio::time::sleep_until(until) => break,
-                    () = self.wake.notified() => self.drain_offline(),
+                    () = self.wake.notified() => {
+                        self.drain_offline();
+                        if self.wake.take_reconnect() {
+                            break;
+                        }
+                    }
                     () = self.wake.stopped() => return,
                 }
             }
@@ -471,6 +487,11 @@ impl Link {
                     Some(Ok(_)) => {}
                 },
                 () = self.wake.notified() => {
+                    if self.wake.take_reconnect() {
+                        tracing::info!("reconnecting to the hub on request");
+                        let _ = tokio::time::timeout(Duration::from_millis(500), sink.close()).await;
+                        return;
+                    }
                     while let Some(msg) = self.ui.try_recv() {
                         if matches!(msg, ClientMsg::Hello { .. }) {
                             continue;

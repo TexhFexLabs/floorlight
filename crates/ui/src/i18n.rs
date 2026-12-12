@@ -5,8 +5,15 @@ use std::borrow::Cow;
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
 use unic_langid::LanguageIdentifier;
 
-const EN: &str = include_str!("../i18n/en/main.ftl");
-const DE: &str = include_str!("../i18n/de/main.ftl");
+const EN: &[&str] = &[
+    include_str!("../i18n/en/main.ftl"),
+    // the iOS app's own screens (ADR 0071), apart to keep `main.ftl` merges small
+    include_str!("../i18n/en/mobile.ftl"),
+];
+const DE: &[&str] = &[
+    include_str!("../i18n/de/main.ftl"),
+    include_str!("../i18n/de/mobile.ftl"),
+];
 
 /// The supported UI languages.
 pub const LANGUAGES: [&str; 2] = ["en", "de"];
@@ -29,14 +36,16 @@ pub struct I18n {
     fallback: Option<FluentBundle<FluentResource>>,
 }
 
-fn bundle(lang: &str, src: &'static str) -> FluentBundle<FluentResource> {
+fn bundle(lang: &str, sources: &[&'static str]) -> FluentBundle<FluentResource> {
     let id: LanguageIdentifier = lang.parse().expect("built-in language ids are valid");
     let mut b = FluentBundle::new(vec![id]);
     // egui renders the Unicode isolation marks as boxes
     b.set_use_isolating(false);
-    let res = FluentResource::try_new(src.to_owned()).expect("built-in .ftl files parse");
-    b.add_resource(res)
-        .expect("built-in .ftl files have no duplicate keys");
+    for src in sources {
+        let res = FluentResource::try_new((*src).to_owned()).expect("built-in .ftl files parse");
+        b.add_resource(res)
+            .expect("built-in .ftl files have no duplicate keys");
+    }
     b
 }
 
@@ -139,9 +148,10 @@ impl I18n {
 
 /// The message ids of an `.ftl` source, sorted: every line that starts with an
 /// identifier followed by `=` (the files use no multi-line messages or terms).
-fn keys(src: &'static str) -> Vec<String> {
-    let mut keys: Vec<String> = src
-        .lines()
+fn keys(sources: &[&'static str]) -> Vec<String> {
+    let mut keys: Vec<String> = sources
+        .iter()
+        .flat_map(|src| src.lines())
         .filter(|l| l.starts_with(|c: char| c.is_ascii_alphabetic()))
         .filter_map(|l| l.split_once('=').map(|(k, _)| k.trim().to_owned()))
         .collect();

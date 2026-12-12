@@ -524,3 +524,65 @@ fn a_full_ui_queue_reconnects_instead_of_dropping() {
     }
     assert_eq!(welcomes, 2, "the link reconnected after the overflow");
 }
+
+/// ADR 0071: an app coming back from the background asks for a reconnect; the link drops
+/// the (possibly dead) session at once and resyncs with a fresh snapshot instead of
+/// waiting for the liveness timeout.
+#[test]
+fn a_reconnect_request_resyncs_at_once() {
+    let mock = mock();
+    let hub = start(&mock, false);
+    let (l, c) = link(&hub, hub.viewer.token.as_ref());
+    let mut rep = Replica::new();
+    assert!(pump(&c, &mut rep, |m, _| matches!(
+        m,
+        ServerMsg::Snapshot { .. }
+    )));
+    l.reconnect_now();
+    let t0 = Instant::now();
+    assert!(pump(&c, &mut rep, |m, _| matches!(
+        m,
+        ServerMsg::Snapshot { .. }
+    )));
+    assert!(t0.elapsed() < Duration::from_secs(3), "{:?}", t0.elapsed());
+}
+
+/// While the link waits out a backoff, a reconnect request tries again at once.
+#[test]
+fn a_reconnect_request_cuts_the_backoff_short() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let wake = IoWake::new();
+    let (server, c) = in_proc_pair(wake.clone(), Arc::new(NoWake), IN_PROC_CAPACITY);
+    let l = HubLink::spawn(
+        LinkConfig {
+            target: HubTarget {
+                host: "127.0.0.1".into(),
+                port,
+            },
+            token: "t".into(),
+            fingerprint: [0; 32],
+        },
+        server,
+        wake,
+    )
+    .unwrap();
+    let mut rep = Replica::new();
+    assert!(pump(&c, &mut rep, |m, _| matches!(
+        m,
+        ServerMsg::ConnectionState(ConnectionState::Reconnecting { attempt: 1, .. })
+    )));
+    l.reconnect_now();
+    // the first delay is about 1 s; the second attempt comes well before it
+    let t0 = Instant::now();
+    assert!(pump(&c, &mut rep, |m, _| matches!(
+        m,
+        ServerMsg::ConnectionState(ConnectionState::Reconnecting { attempt: 2, .. })
+    )));
+    assert!(
+        t0.elapsed() < Duration::from_millis(700),
+        "{:?}",
+        t0.elapsed()
+    );
+}
