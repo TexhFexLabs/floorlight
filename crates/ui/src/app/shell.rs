@@ -173,6 +173,10 @@ pub struct UiState {
     pub view_choice: Option<usize>,
     /// The layers menu switched the media pill on or off (owner E7).
     pub media_show_request: Option<bool>,
+    /// The extra heatmap source picked in the heatmap menu (this session; ADR 0067).
+    pub heat_extra: Option<crate::features::heat_sources::HeatSource>,
+    /// The heatmap menu changed [`UiState::heat_extra`].
+    pub heat_extra_changed: bool,
     /// Kiosk mode: no full editor; an imported house is saved at once.
     pub kiosk: bool,
     /// Open the editor at start (the house was just imported and is not saved yet).
@@ -368,6 +372,8 @@ impl UiState {
             exploded: false,
             view_choice: None,
             media_show_request: None,
+            heat_extra: None,
+            heat_extra_changed: false,
             kiosk: false,
             start_in_editor: false,
             import_request: false,
@@ -612,6 +618,10 @@ pub struct Shell {
     )>,
     /// The heatmap (P4.1.4) and whether the house changed under it.
     heat: crate::heat::HeatState,
+    /// The heatmap of an extra source (power, sensor kinds; ADR 0067), while one is picked.
+    source_heat: crate::features::heat_sources::SourceHeat,
+    /// The extra sources the heatmap menu offers, refreshed with the house and sensors.
+    heat_entries: Vec<crate::features::heat_sources::SourceEntry>,
     heat_stale: bool,
     /// Media artwork textures (P4.2.1).
     artwork: crate::overlay::artwork::ArtworkCache,
@@ -724,6 +734,8 @@ impl Shell {
             profile_in_flight: false,
             pending_profile: None,
             heat: crate::heat::HeatState::default(),
+            source_heat: crate::features::heat_sources::SourceHeat::default(),
+            heat_entries: Vec::new(),
             heat_stale: true,
             artwork: Default::default(),
             underlays: Default::default(),
@@ -1373,7 +1385,10 @@ impl Shell {
             );
         }
         if heat_upload {
-            g.renderer.set_heat_field(&g.gpu, self.heat.field_mut());
+            match self.source_heat.field_mut() {
+                Some(f) => g.renderer.set_heat_field(&g.gpu, Some(f)),
+                None => g.renderer.set_heat_field(&g.gpu, self.heat.field_mut()),
+            }
         }
         // the sun (P5.2.2): shading, and the shadow map follows moving leaves
         if let Some(sun) = sun {
@@ -1446,6 +1461,7 @@ impl Shell {
                         prefs: &mut new_prefs,
                         artwork: &mut self.artwork,
                         heat_sources: self.heat.sources(),
+                        heat_entries: &self.heat_entries,
                         heat_rooms: self.heat.values(),
                         presence: show_overlays.then_some(&mut self.presence),
                     },
@@ -1551,6 +1567,27 @@ impl Shell {
         if self.sensor_kinds_changed() {
             self.rebuild_overlays();
             self.heat_stale = true;
+            self.heat_entries =
+                crate::features::heat_sources::discover(&self.scene.house, &self.state.replica);
+            self.ui.heat_extra_changed = self.ui.heat_extra.is_some();
+        }
+        // an extra heatmap source (power, signal strength, …) replaces the built-in one
+        let extra = self.ui.heat_extra.clone().filter(|_| self.editor.is_none());
+        if std::mem::take(&mut self.ui.heat_extra_changed)
+            || self.source_heat.source() != extra.as_ref()
+        {
+            self.source_heat.configure(
+                &self.scene.house,
+                extra,
+                &self.state.replica,
+                &mut self.state.policy,
+            );
+        } else {
+            self.source_heat.apply_changes(
+                &self.scene.house,
+                &self.state.replica,
+                self.state.dirty_bound(),
+            );
         }
         let heat = prefs.heatmap.filter(|_| self.editor.is_none());
         if self.heat_stale || self.heat.value() != heat {
@@ -1575,7 +1612,8 @@ impl Shell {
         } else {
             false
         };
-        let heat_upload = self.heat.take_upload();
+        let source_upload = self.source_heat.take_upload();
+        let heat_upload = self.heat.take_upload() || source_upload;
         let sun = self.state.take_sun();
         self.changes.clear();
         // the stage beside the docked panel, from the last UI pass (design §5.2)
@@ -2023,6 +2061,7 @@ impl Shell {
                 prefs: &mut new_prefs,
                 artwork: &mut self.artwork,
                 heat_sources: self.heat.sources(),
+                heat_entries: &self.heat_entries,
                 heat_rooms: self.heat.values(),
                 presence: show_overlays.then_some(&mut self.presence),
             },
@@ -3760,6 +3799,9 @@ impl Shell {
         self.rebuild_overlays();
         self.overlay_memory.clear();
         self.heat_stale = true;
+        self.heat_entries =
+            crate::features::heat_sources::discover(&self.scene.house, &self.state.replica);
+        self.ui.heat_extra_changed = self.ui.heat_extra.is_some();
         objects
     }
 
@@ -4324,6 +4366,8 @@ struct EguiFrame<'a> {
     artwork: &'a mut crate::overlay::artwork::ArtworkCache,
     /// Rooms that feed the heatmap's value (the mini scale explains an empty one).
     heat_sources: usize,
+    /// The extra heatmap sources of the house (ADR 0067).
+    heat_entries: &'a [crate::features::heat_sources::SourceEntry],
     /// `(floor, room, value 0..=1)` of the rooms with a heat value (the mini scale's dots).
     heat_rooms: &'a [(usize, usize, f32)],
     /// Presence markers and occupied rooms; `None` in the editor and on the dashboard.
@@ -4514,6 +4558,7 @@ fn build_ui(
         artwork,
         heat_sources,
         heat_rooms,
+        heat_entries,
         mut presence,
     } = frame;
     let mut raw = raw;
@@ -5554,6 +5599,8 @@ fn build_ui(
                             }),
                             kiosk: ui.kiosk,
                             media_show: ui.media_bar.settings.show,
+                            heat_extra: heat_entries,
+                            heat_extra_on: ui.heat_extra.as_ref(),
                         },
                         &mut ui.wall_mode,
                         &mut ui.exploded,
@@ -5561,6 +5608,10 @@ fn build_ui(
                     );
                     if let Some(on) = chrome_out.media_show {
                         ui.media_show_request = Some(on);
+                    }
+                    if let Some(src) = chrome_out.heat_extra {
+                        ui.heat_extra = src;
+                        ui.heat_extra_changed = true;
                     }
                     if let Some(cam) = chrome_out.camera {
                         ui.camera_action = Some(cam);

@@ -445,6 +445,7 @@ heat-pm10 = Feinstaub PM10
 heat-noise = Lautstärke
 heat-battery = Batterie
 heat-moisture = Feuchte
+heat-more = Weitere Quellen
 heat-sensor-other = Sensoren: { $kind }
 heat-no-sources-other = Kein Raum und kein Messpunkt hat mehr einen Sensor dieser Art.
 

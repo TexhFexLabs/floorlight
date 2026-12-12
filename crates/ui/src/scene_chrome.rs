@@ -114,6 +114,10 @@ pub struct SceneChromeCtx<'a> {
     pub kiosk: bool,
     /// Whether the media pill is shown (owner E7: hidden by default, toggled here).
     pub media_show: bool,
+    /// The extra heatmap sources this house offers (power, sensor kinds; ADR 0067).
+    pub heat_extra: &'a [crate::features::heat_sources::SourceEntry],
+    /// The extra source shown now, if any.
+    pub heat_extra_on: Option<&'a crate::features::heat_sources::HeatSource>,
 }
 
 /// Outputs produced by user interactions with the 3D chrome this frame.
@@ -125,6 +129,8 @@ pub struct SceneChromeOut {
     pub import: bool,
     /// The media pill was switched on or off in the layers menu.
     pub media_show: Option<bool>,
+    /// The heatmap menu picked an extra source (`Some(None)`: back to a built-in one).
+    pub heat_extra: Option<Option<crate::features::heat_sources::HeatSource>>,
 }
 
 /// Short label for a floor in the floor stack ("EG", "OG", or short name).
@@ -487,7 +493,50 @@ pub fn show(
                     (Some(HeatValue::Humidity), h_hum.as_ref()),
                     (Some(HeatValue::Co2), h_co2.as_ref()),
                 ];
+                let before = prefs.heatmap;
                 Segmented::new("heat-value", &mut prefs.heatmap, &opts).show(ui);
+                if prefs.heatmap != before {
+                    out.heat_extra = Some(None);
+                }
+                // more sources this house offers: power, signal strength, light, … (1.3)
+                let extra: Vec<_> = ctx
+                    .heat_extra
+                    .iter()
+                    .filter(|e| {
+                        !matches!(
+                            e.source,
+                            crate::features::heat_sources::HeatSource::Builtin(_)
+                        )
+                    })
+                    .collect();
+                if !extra.is_empty() {
+                    crate::ds::surfaces::Section::separator(ui);
+                    ui.label(text::small(i18n.t("heat-more").as_ref(), &t));
+                    for e in extra {
+                        let label = match crate::features::heat_sources::label_key(&e.source) {
+                            Some(k) => i18n.t(k).into_owned(),
+                            None => match &e.source {
+                                crate::features::heat_sources::HeatSource::Sensor(k) => {
+                                    let mut a = crate::FluentArgs::new();
+                                    a.set("kind", k.to_string());
+                                    i18n.t_args("heat-sensor-other", Some(&a)).into_owned()
+                                }
+                                _ => String::new(),
+                            },
+                        };
+                        let on = ctx.heat_extra_on == Some(&e.source);
+                        let count = (e.rooms + e.points).to_string();
+                        if crate::ds::widgets::MenuItem::new(&label)
+                            .detail(&count)
+                            .selected(on)
+                            .show(ui)
+                            .clicked()
+                        {
+                            prefs.heatmap = None;
+                            out.heat_extra = Some((!on).then(|| e.source.clone()));
+                        }
+                    }
+                }
             });
         if !open {
             state.popover = ToolPopover::None;

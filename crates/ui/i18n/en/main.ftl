@@ -445,6 +445,7 @@ heat-pm10 = Fine dust PM10
 heat-noise = Noise
 heat-battery = Battery
 heat-moisture = Moisture
+heat-more = More sources
 heat-sensor-other = Sensors: { $kind }
 heat-no-sources-other = No room or measuring point has a sensor of this kind any more.
 
