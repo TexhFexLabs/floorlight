@@ -11,6 +11,7 @@
 //! zero frames. The clock is injected: every entry point takes `now_ms`, the
 //! milliseconds since the host started. Nothing here reads the OS clock.
 
+mod screensaver;
 mod underlay;
 
 use core::time::Duration;
@@ -528,6 +529,9 @@ pub struct Shell {
     /// The demo site's idle turn or tour (ADR 0053); `None` everywhere else.
     showcase: Option<crate::showcase::Showcase>,
     showcase_wake_at: Option<u64>,
+    /// The kiosk screensaver orbit (1.3): (its idle seconds, its clock) and its next step.
+    saver: Option<(u32, crate::features::screensaver::Screensaver)>,
+    saver_wake_at: Option<u64>,
     /// Radar markers and occupied rooms (P7.3.1, P7.3.2).
     presence: crate::presence::Presence,
     /// The open editor (desktop: `E`), if any.
@@ -670,6 +674,8 @@ impl Shell {
             spin_wake_at: None,
             showcase: None,
             showcase_wake_at: None,
+            saver: None,
+            saver_wake_at: None,
             presence: crate::presence::Presence::default(),
             editor: None,
             geometry: GeometryCache::new(),
@@ -1062,6 +1068,7 @@ impl Shell {
             .idle_machine(now_ms, host)
             .is_some_and(|m| m.on_input(now_ms, day, &mut fx));
         self.idle_effects = fx;
+        self.saver_input(now_ms);
         if woke {
             self.apply_idle_effects(host);
             self.swallow_press = matches!(a, Activity::Press { .. });
@@ -3899,6 +3906,10 @@ impl Shell {
         if self.showcase_wake_at.is_some_and(|t| t <= now_ms) {
             self.showcase_step(now_ms, host);
         }
+        self.saver_arm(now_ms);
+        if self.saver_wake_at.is_some_and(|t| t <= now_ms) {
+            self.saver_step(now_ms);
+        }
         if self.spin_wake_at.is_some_and(|t| t <= now_ms) {
             self.spin_wake_at = None;
             self.request_redraw();
@@ -3954,6 +3965,7 @@ impl Shell {
             self.egui_repaint_at,
             self.spin_wake_at,
             self.showcase_wake_at,
+            self.saver_wake_at,
             self.state.next_wake_ms(),
             self.ui.cameras.schedule.next_due_ms(),
             self.idle

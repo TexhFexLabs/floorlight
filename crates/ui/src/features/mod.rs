@@ -13,5 +13,6 @@ pub mod layer;
 pub mod people;
 pub mod room;
 pub mod room_view;
+pub mod screensaver;
 pub mod underlay;
 pub mod vacuum;

@@ -57,6 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   interpolated over the rooms of their floor (a room's own points first), on fixed scales
   for known kinds (Wi-Fi signal −90…−30 dBm, brightness 0…500 lx, …) or the data's range.
   Temperature, humidity and CO₂ measuring points now feed their heatmaps too.
+- Kiosk screensaver: after a configurable idle time (Settings → Kiosk, `[kiosk] orbit_s`,
+  profile field `kiosk_orbit`; off by default) the house turns slowly, like the demo
+  site's idle turn. A touch stops it; it waits while a panel or another page is open and
+  never runs on a dimmed or dark screen. Frames only while it turns.
 
 ### Changed
 

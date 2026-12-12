@@ -2806,6 +2806,32 @@ fn form_sections(
                     .show(ui);
             },
         );
+        Section::separator(ui);
+        // the screensaver orbit (1.3): 0 on the stepper is off
+        let off = i18n.t("settings-kiosk-orbit-off");
+        let orbit_txt = |v: f32| {
+            if v < 10.0 {
+                off.to_string()
+            } else {
+                format!("{v:.0} s")
+            }
+        };
+        fx.row(
+            ui,
+            FieldKey::KioskOrbit,
+            &i18n.t("settings-kiosk-orbit"),
+            Some(&i18n.t("settings-kiosk-orbit-hint")),
+            |ui| {
+                let mut x = d.kiosk.orbit_s.unwrap_or(0) as f32;
+                if Stepper::new(&mut x, 10.0, 0.0..=3600.0, &orbit_txt)
+                    .show(ui)
+                    .changed()
+                {
+                    let s = x.round() as u32;
+                    d.kiosk.orbit_s = (s >= 10).then_some(s);
+                }
+            },
+        );
     });
 }
 
@@ -3323,6 +3349,10 @@ fn shown_value(
         FieldKey::KioskIdleHome => format!("{} s", s.kiosk.idle_home_s),
         FieldKey::KioskDim => format!("{} s", s.kiosk.dim_s),
         FieldKey::KioskDimLevel => format!("{:.0} %", s.kiosk.dim_level * 100.0),
+        FieldKey::KioskOrbit => s
+            .kiosk
+            .orbit_s
+            .map_or_else(|| t("settings-kiosk-orbit-off"), |o| format!("{o} s")),
         FieldKey::KioskNight => {
             let n = format_night(s.kiosk.night);
             if n.is_empty() { "–".into() } else { n }

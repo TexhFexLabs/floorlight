@@ -16,7 +16,7 @@ use super::settings::{DeviceSettings, OskMode, format_night, media_ref, parse_ni
 
 /// The profile fields this version keeps in [`DeviceSettings`]. Others (fields of later
 /// to-dos and newer versions) are left untouched when this device writes its layer.
-pub const MANAGED: [FieldKey; 30] = [
+pub const MANAGED: [FieldKey; 31] = [
     FieldKey::ThemeMode,
     FieldKey::ThemeDark,
     FieldKey::ThemeLight,
@@ -47,6 +47,7 @@ pub const MANAGED: [FieldKey; 30] = [
     FieldKey::AnnounceSpeaker,
     FieldKey::AnnounceMin,
     FieldKey::AnnounceQuiet,
+    FieldKey::KioskOrbit,
 ];
 
 /// Sets the field `key` of `s` from its text. `false` (and `s` unchanged) when the text
@@ -113,6 +114,10 @@ pub fn apply_value(s: &mut DeviceSettings, key: FieldKey, v: &str) -> bool {
             Ok(l) if (0.05..=1.0).contains(&l) => s.kiosk.dim_level = l,
             _ => return false,
         },
+        FieldKey::KioskOrbit => match parse_orbit(v) {
+            Some(o) => s.kiosk.orbit_s = o,
+            None => return false,
+        },
         FieldKey::KioskNight => match parse_night(v) {
             Ok(n) => s.kiosk.night = n,
             Err(_) => return false,
@@ -176,6 +181,7 @@ pub fn value_of(s: &DeviceSettings, key: FieldKey) -> Option<String> {
         FieldKey::KioskDim => s.kiosk.dim_s.to_string(),
         FieldKey::KioskDimLevel => s.kiosk.dim_level.to_string(),
         FieldKey::KioskNight => format_night(s.kiosk.night),
+        FieldKey::KioskOrbit => s.kiosk.orbit_s.map_or("off".into(), |o| o.to_string()),
         FieldKey::MediaShow => s.media.show.to_string(),
         FieldKey::MediaPin => s
             .media
@@ -401,6 +407,19 @@ pub fn first_upload(local: &DeviceSettings, house: &str) -> Profile {
         p.houses.insert(house.into(), house_values);
     }
     p
+}
+
+/// A `kiosk_orbit` value: `off` (or empty) or seconds in the valid range; `None` when it
+/// cannot be read.
+fn parse_orbit(v: &str) -> Option<Option<u32>> {
+    match v.trim() {
+        "" | "off" => Some(None),
+        n => n
+            .parse()
+            .ok()
+            .filter(|s| crate::features::screensaver::valid_orbit_s(*s))
+            .map(Some),
+    }
 }
 
 #[cfg(test)]
@@ -644,5 +663,14 @@ mod tests {
         let own = apply_edits(&newer, &edits);
         assert_eq!(own.value(FieldKey::ThemeDark, None), Some("Neon"));
         assert_eq!(own.value(FieldKey::Osk, None), Some("always"));
+    }
+
+    #[test]
+    fn kiosk_orbit_reads_off_and_bounded_seconds() {
+        assert_eq!(parse_orbit("off"), Some(None));
+        assert_eq!(parse_orbit(""), Some(None));
+        assert_eq!(parse_orbit("90"), Some(Some(90)));
+        assert_eq!(parse_orbit("5"), None, "too short: the next layer wins");
+        assert_eq!(parse_orbit("soon"), None);
     }
 }
