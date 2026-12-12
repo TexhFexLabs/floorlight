@@ -104,6 +104,8 @@ pub struct MobileApp {
     device_name: String,
     /// A Home Assistant login waiting for its second factor, and its URL.
     ha_flow: Option<(floorlight_link::ha_auth::LoginSession, String)>,
+    /// A deep link the UI has not taken yet (review phase-13 M6).
+    pending_link: Option<floorlight_core::deeplink::DeepLink>,
 }
 
 /// An empty house until the hub sends its own (rev 0 = not known yet).
@@ -152,6 +154,7 @@ impl MobileApp {
         };
         let egui_ctx_probe = egui::Context::default();
         let mut host = MobileHost::new(platform.clone(), egui_ctx_probe, data_dir, process);
+        host.utc_offset_s = cfg.utc_offset_s;
         let language = host
             .settings
             .language
@@ -215,6 +218,7 @@ impl MobileApp {
             creds: stored,
             device_name: device_name(cfg),
             ha_flow: None,
+            pending_link: None,
         };
         if paired {
             app.start_link()?;
@@ -651,11 +655,19 @@ impl MobileApp {
         }
     }
 
-    /// A deep link (ADR 0073). Parsed now; routing it is the UI's (lead wiring).
+    /// The last deep link the UI has not taken yet. The router takes it once the house
+    /// is there (`shell().scene.rev > 0`; lead wiring).
+    pub fn take_deep_link(&mut self) -> Option<floorlight_core::deeplink::DeepLink> {
+        self.pending_link.take()
+    }
+
+    /// A deep link (ADR 0073). Parsed now and kept for [`MobileApp::take_deep_link`];
+    /// routing it is the UI's (lead wiring).
     pub fn open_url(&mut self, url: &str) -> Option<floorlight_core::deeplink::DeepLink> {
         match floorlight_core::deeplink::DeepLink::parse(url) {
             Ok(l) if !l.is_empty() => {
                 tracing::info!(?l, "deep link");
+                self.pending_link = Some(l.clone());
                 self.host.request_redraw();
                 Some(l)
             }
@@ -1124,6 +1136,18 @@ mod tests {
         assert!(a.open_url("floorlight://open?room=kitchen").is_some());
         assert!(a.open_url("floorlight://open").is_none());
         assert!(a.open_url("floorlight://nope?room=x").is_none());
+    }
+
+    /// Review phase-13 M6: a link waits until the UI takes it (a cold start, a house
+    /// that is still loading).
+    #[test]
+    fn a_deep_link_waits_for_the_ui() {
+        let (mut a, _) = demo("pending");
+        a.open_url("floorlight://open?room=kitchen");
+        a.open_url("floorlight://open?room=bath");
+        let l = a.take_deep_link().expect("the last link waits");
+        assert_eq!(l.room.as_deref(), Some("bath"));
+        assert!(a.take_deep_link().is_none());
     }
 
     #[test]

@@ -58,6 +58,7 @@ final class RustBridge: ObservableObject {
             "device_name": UIDevice.current.name,
             // `-demo YES` as a launch argument (Xcode scheme, simctl launch) starts the demo
             "demo": UserDefaults.standard.bool(forKey: "demo"),
+            "utc_offset_s": TimeZone.current.secondsFromGMT(),
         ]
         #if DEBUG
         // `-resetCredentials YES` (debug builds): start over with the first run

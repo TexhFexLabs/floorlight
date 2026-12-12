@@ -68,7 +68,7 @@ typedef struct FlCallbacks {
 } FlCallbacks;
 
 // config_json: {"data_dir": "...", "locale": "de-DE", "device_name": "...",
-//               "demo": false, "hub": {"address": "...", "token": "...", "fingerprint": "..."},
+//               "demo": false, "utc_offset_s": 3600, "hub": {"address": "...", "token": "...", "fingerprint": "..."},
 //               "remote": {"ha_url": "...", "refresh_token": "...", "device": "<32 hex>"}}
 // Returns NULL on a bad configuration (logged).
 FlApp *fl_app_new(const char *config_json, FlCallbacks callbacks);

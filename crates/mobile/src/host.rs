@@ -53,6 +53,13 @@ pub fn save_settings(data_dir: &std::path::Path, s: &DeviceSettings) -> std::io:
     std::fs::rename(tmp, data_dir.join(SETTINGS_FILE))
 }
 
+/// Milliseconds after local midnight for a UTC offset in seconds.
+fn local_day_ms(unix_ms: u64, utc_offset_s: i32) -> u64 {
+    const DAY: i64 = 86_400_000;
+    let local = i64::try_from(unix_ms).unwrap_or(i64::MAX) + i64::from(utc_offset_s) * 1000;
+    u64::try_from(local.rem_euclid(DAY)).unwrap_or(0)
+}
+
 /// The platform side of the shell on iOS.
 pub struct MobileHost {
     pub(crate) platform: Arc<dyn Platform>,
@@ -84,6 +91,8 @@ pub struct MobileHost {
     pub(crate) can_scan: bool,
     /// The system keyboard's height over the view, in UIKit points.
     pub(crate) keyboard_inset: f32,
+    /// The local time zone's offset from UTC, in seconds.
+    pub(crate) utc_offset_s: i32,
 }
 
 impl MobileHost {
@@ -114,6 +123,7 @@ impl MobileHost {
             first_run_request: None,
             can_scan: false,
             keyboard_inset: 0.0,
+            utc_offset_s: 0,
         }
     }
 
@@ -184,6 +194,10 @@ impl Host for MobileHost {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    }
+
+    fn local_day_ms(&self) -> u64 {
+        local_day_ms(self.unix_ms(), self.utc_offset_s)
     }
 
     /// "Import …" on iOS scans a room with RoomPlan (ADR 0074); the JSON comes back
@@ -277,6 +291,15 @@ mod tests {
         assert_eq!(again.device_settings().osk, OskMode::Auto);
         assert_eq!(again.device_settings().language.as_deref(), Some("de"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_local_day_follows_the_time_zone() {
+        // 2026-12-12 23:30 UTC is 00:30 the next day in UTC+1, 18:30 in UTC-5
+        let t = 1_797_118_200_000 % 86_400_000 + 20_000 * 86_400_000;
+        assert_eq!(local_day_ms(t, 0), 84_600_000);
+        assert_eq!(local_day_ms(t, 3_600), 1_800_000);
+        assert_eq!(local_day_ms(t, -5 * 3_600), 66_600_000);
     }
 
     #[test]

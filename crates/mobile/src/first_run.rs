@@ -35,7 +35,7 @@ pub enum Step {
 }
 
 /// The Home Assistant login form.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct HaForm {
     pub url: String,
     pub user: String,
@@ -48,7 +48,7 @@ pub struct HaForm {
 }
 
 /// What the app must do for the first run.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Request {
     Probe(HubTarget),
     Pair {
@@ -73,6 +73,41 @@ pub enum Request {
     Demo,
     /// Close the form and keep what runs (adding Home Assistant access was cancelled).
     Close,
+}
+
+// The password never reaches a log through `{:?}` (review phase-13 nit).
+impl std::fmt::Debug for HaForm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HaForm")
+            .field("url", &self.url)
+            .field("user", &self.user)
+            .field("mfa", &self.mfa.is_some())
+            .field("busy", &self.busy)
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Probe(t) => f.debug_tuple("Probe").field(t).finish(),
+            Self::Pair { target, name, .. } => f
+                .debug_struct("Pair")
+                .field("target", target)
+                .field("name", name)
+                .finish_non_exhaustive(),
+            Self::HaLogin { url, user, .. } => f
+                .debug_struct("HaLogin")
+                .field("url", url)
+                .field("user", user)
+                .finish_non_exhaustive(),
+            Self::HaMfa { .. } => f.write_str("HaMfa"),
+            Self::Scan => f.write_str("Scan"),
+            Self::Demo => f.write_str("Demo"),
+            Self::Close => f.write_str("Close"),
+        }
+    }
 }
 
 /// The first run's state.
@@ -628,6 +663,22 @@ mod tests {
             panic!("pair step");
         };
         assert_eq!(panel.error.as_deref(), Some("wrong or expired code"));
+    }
+
+    #[test]
+    fn debug_output_hides_the_password() {
+        let r = Request::HaLogin {
+            url: "https://h".into(),
+            user: "u".into(),
+            password: "pw-secret".into(),
+        };
+        let mut f = FirstRun::new("x");
+        f.open_ha();
+        if let Step::HaLogin(h) = &mut f.step {
+            h.password = "pw-secret".into();
+        }
+        let text = format!("{r:?} {f:?}");
+        assert!(!text.contains("pw-secret"), "{text}");
     }
 
     #[test]

@@ -230,7 +230,11 @@ fn decode(raw: &str) -> Option<String> {
         match bytes[i] {
             b'+' => out.push(b' '),
             b'%' => {
+                // exactly two hex digits (`from_str_radix` alone accepts a sign)
                 let hex = bytes.get(i + 1..i + 3)?;
+                if !hex.iter().all(u8::is_ascii_hexdigit) {
+                    return None;
+                }
                 let hex = std::str::from_utf8(hex).ok()?;
                 out.push(u8::from_str_radix(hex, 16).ok()?);
                 i += 2;
@@ -326,6 +330,14 @@ mod tests {
     fn plus_and_percent_decode() {
         let l = DeepLink::parse("floorlight://open?view=Upper+floor%C3%A4").unwrap();
         assert_eq!(l.view.as_deref(), Some("Upper floor\u{e4}"));
+    }
+
+    /// Review phase-13 nit: an escape takes exactly two hex digits (`%+5` is not 0x05).
+    #[test]
+    fn escapes_need_two_hex_digits() {
+        for bad in ["?view=%+5", "?view=%-1", "?view=%5", "?view=%zz"] {
+            assert!(DeepLink::parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

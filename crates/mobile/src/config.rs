@@ -23,6 +23,10 @@ pub struct StartConfig {
     /// Start in the offline demo (no hub; ADR 0071).
     #[serde(default)]
     pub demo: bool,
+    /// The time zone's offset from UTC in seconds at start (`TimeZone.current`), for the
+    /// kiosk's night window (`Host::local_day_ms`).
+    #[serde(default)]
+    pub utc_offset_s: i32,
     /// The paired hub from the Keychain, if any.
     #[serde(default)]
     pub hub: Option<StoredHub>,
@@ -50,7 +54,7 @@ impl Credentials {
 }
 
 /// The Home Assistant login of the ingress route (ADR 0072).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StoredRemote {
     /// HA's base URL (`https://ha.example.org`).
@@ -104,7 +108,7 @@ pub fn parse_hex16(s: &str) -> Option<[u8; 16]> {
 }
 
 /// A paired hub as the Keychain keeps it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StoredHub {
     /// `host:port`.
@@ -116,7 +120,7 @@ pub struct StoredHub {
 }
 
 /// A [`StoredHub`] that parsed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct HubCredentials {
     pub target: HubTarget,
     pub token: String,
@@ -208,8 +212,54 @@ pub fn hex(bytes: &[u8]) -> String {
     })
 }
 
+// Secrets never reach a log through `{:?}` (review phase-13 nit).
+impl std::fmt::Debug for StoredRemote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredRemote")
+            .field("ha_url", &self.ha_url)
+            .field("refresh_token", &"<redacted>")
+            .field("slug", &self.slug)
+            .field("device", &self.device)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for StoredHub {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredHub")
+            .field("address", &self.address)
+            .field("token", &"<redacted>")
+            .field("fingerprint", &self.fingerprint)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for HubCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HubCredentials")
+            .field("target", &self.target)
+            .field("token", &"<redacted>")
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn debug_output_hides_the_secrets() {
+        let cfg = super::StartConfig::parse(
+            r#"{"data_dir":"/x","hub":{"address":"h:1","token":"tok-secret","fingerprint":"00"},
+                "remote":{"ha_url":"https://h","refresh_token":"rt-secret","device":"00"}}"#,
+        )
+        .unwrap();
+        let text = format!("{cfg:?}");
+        assert!(
+            !text.contains("tok-secret") && !text.contains("rt-secret"),
+            "{text}"
+        );
+        assert!(text.contains("<redacted>"));
+    }
+
     use super::*;
 
     #[test]

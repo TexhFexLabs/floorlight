@@ -60,10 +60,15 @@ pub fn parse_authority(a: &str) -> Option<HubTarget> {
         };
         (host, port)
     } else {
-        match a.rsplit_once(':') {
+        let (h, port) = match a.rsplit_once(':') {
             Some((h, p)) => (h, p.parse().ok()?),
             None => (a, DEFAULT_PORT),
+        };
+        // an IPv6 address needs brackets, or its last group would become the port
+        if h.contains(':') {
+            return None;
         }
+        (h, port)
     };
     let valid = !host.is_empty()
         && host
@@ -141,5 +146,8 @@ mod tests {
         assert_eq!(parse_authority("zima"), Some(t("zima", 7420)));
         assert_eq!(parse_authority("zima:x"), None);
         assert_eq!(parse_authority(""), None);
+        // an IPv6 address needs brackets: `fd00::5` is not host `fd00:` on port 5
+        assert_eq!(parse_authority("fd00::5"), None);
+        assert_eq!(parse_authority("fd00::5:7420"), None);
     }
 }
