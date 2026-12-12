@@ -312,6 +312,16 @@ impl MobileApp {
             floorlight_ui::ds::gallery::builtin_palettes(),
             self.host.unix_ms(),
         );
+        // a shell that started without a house (the first run) gets the demo's house as
+        // a hub would send it after a pairing
+        if self.shell.scene.rev == 0
+            && let Err(e) = server.send(floorlight_protocol::ServerMsg::House {
+                rev: 1,
+                doc: DEMO_HOUSE_RON.into(),
+            })
+        {
+            tracing::warn!(error = %e, "cannot hand the demo house to the shell");
+        }
         self.backend = Backend::Demo {
             core: Box::new(core),
             server,
@@ -847,6 +857,15 @@ mod tests {
         a.ui_pass_for_test();
         a.run(Request::Demo);
         assert!(a.in_demo() && !a.in_first_run());
+        for _ in 0..3 {
+            a.ui_pass_for_test();
+            a.wake();
+        }
+        assert_eq!(
+            a.shell().scene.rev,
+            1,
+            "the demo house replaced the empty one"
+        );
         a.run(Request::Scan);
         assert!(rec.calls().contains(&"scan:0".to_owned()));
     }

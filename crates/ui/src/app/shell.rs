@@ -217,7 +217,7 @@ pub struct UiState {
     /// The last pointer input was a touch (D9).
     pub last_touch: bool,
     /// The host draws its own setup screen (the iOS app's first run, ADR 0071): no
-    /// welcome card under it.
+    /// welcome card and no connection banner under it.
     pub host_setup: bool,
     /// The object list on the left (P5.F.5).
     pub objects: crate::lists::ObjectList,
@@ -4686,8 +4686,10 @@ fn build_ui(
         if let Some(r) = ui.tab_bar_rect {
             stage.max.y = stage.max.y.min(r.min.y);
         }
-        if let Some(tab) =
-            crate::hud::connection_banner_in(root.ctx(), stage, &ui.i18n, connection, admin)
+        // the host's setup screen is about connecting: no "connecting" banner over it
+        if !ui.host_setup
+            && let Some(tab) =
+                crate::hud::connection_banner_in(root.ctx(), stage, &ui.i18n, connection, admin)
         {
             ui.page_request = Some(Page::Settings(tab));
         }

@@ -38,6 +38,20 @@ pub fn pair_url(base: &str, code: &str) -> String {
     format!("{}/pair?code={code}", base.trim_end_matches('/'))
 }
 
+/// The pairing page with `code` and the hub certificate's fingerprint (ADR 0071): the
+/// iOS app checks the probed certificate against `fp` and pairs without asking the user
+/// to compare; a browser ignores the extra parameter. The devices panel has the
+/// fingerprint from `ServerMsg::PairCode`.
+pub fn pair_url_with_fingerprint(base: &str, code: &str, fingerprint: &[u8; 32]) -> String {
+    use std::fmt::Write;
+    let mut url = pair_url(base, code);
+    url.push_str("&fp=");
+    for b in fingerprint {
+        let _ = write!(url, "{b:02x}");
+    }
+    url
+}
+
 /// Paints `qr` dark on light (whatever the theme: scanners need it) at most `max_px`
 /// wide, with the quiet zone.
 pub fn paint(ui: &mut egui::Ui, qr: &QrImage, max_px: f32) -> egui::Response {
@@ -101,6 +115,21 @@ mod tests {
             pair_url("https://hub.local:7420/", "123456"),
             "https://hub.local:7420/pair?code=123456"
         );
+    }
+
+    #[test]
+    fn pair_url_can_carry_the_fingerprint() {
+        let url = pair_url_with_fingerprint("https://hub.local:7420", "123456", &[0xab; 32]);
+        assert_eq!(
+            url,
+            format!(
+                "https://hub.local:7420/pair?code=123456&fp={}",
+                "ab".repeat(32)
+            )
+        );
+        // version 7 at level M (45 modules): with the quiet zone 212 px at the 4 px minimum
+        let q = encode(&url).unwrap();
+        assert!(q.size <= 45, "{}", q.size);
     }
 
     #[test]

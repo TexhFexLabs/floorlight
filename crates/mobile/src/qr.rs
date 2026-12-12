@@ -117,6 +117,23 @@ mod tests {
         }
     }
 
+    /// The hub's devices panel builds the code with `floorlight_ui::qr`; this parser reads it.
+    #[test]
+    fn reads_what_the_devices_panel_writes() {
+        let url = floorlight_ui::qr::pair_url_with_fingerprint(
+            "https://zima:7420/",
+            "135790",
+            &[0x3c; 32],
+        );
+        let p = parse_ticket(&url).unwrap();
+        assert_eq!(
+            (p.code.as_str(), p.fingerprint),
+            ("135790", Some([0x3c; 32]))
+        );
+        let plain = floorlight_ui::qr::pair_url("https://zima:7420", "135790");
+        assert_eq!(parse_ticket(&plain).unwrap().fingerprint, None);
+    }
+
     #[test]
     fn authorities_with_v6_and_default_port() {
         assert_eq!(parse_authority("[fd00::1]:8000"), Some(t("fd00::1", 8000)));

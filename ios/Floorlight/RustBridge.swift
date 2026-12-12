@@ -57,6 +57,10 @@ final class RustBridge: ObservableObject {
             // `-demo YES` as a launch argument (Xcode scheme, simctl launch) starts the demo
             "demo": UserDefaults.standard.bool(forKey: "demo"),
         ]
+        #if DEBUG
+        // `-resetCredentials YES` (debug builds): start over with the first run
+        if UserDefaults.standard.bool(forKey: "resetCredentials") { KeychainStore.delete() }
+        #endif
         // the Keychain keeps {"hub": …, "remote": …} (crates/mobile/src/config.rs)
         if let json = KeychainStore.load(),
            let data = json.data(using: .utf8),
