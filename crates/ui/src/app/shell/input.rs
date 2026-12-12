@@ -120,6 +120,10 @@ impl Shell {
             let out = self
                 .state
                 .on_gesture(gesture, viewport, &self.client, now_ms);
+            if matches!(gesture, Gesture::LongPress(_)) {
+                self.gestures
+                    .set_hold_adjusts(self.state.holds_adjustable());
+            }
             redraw |= out.redraw;
             if out.blocked
                 && let Gesture::Tap(p) | Gesture::LongPress(p) = gesture

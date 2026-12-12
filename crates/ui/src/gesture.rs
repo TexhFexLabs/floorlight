@@ -205,6 +205,10 @@ pub struct GestureRecognizer {
     mode: Mode,
     down: [Option<u64>; MAX_POINTERS],
     last_tap: Option<(Vec2, u64)>,
+    /// The long press landed on a device whose value a drag can change (the app says so
+    /// through [`GestureRecognizer::set_hold_adjusts`]); otherwise a drag after a hold
+    /// orbits as usual (phase 12 review I2).
+    hold_adjusts: bool,
 }
 
 impl Default for GestureRecognizer {
@@ -232,6 +236,7 @@ impl GestureRecognizer {
 
     pub fn new() -> Self {
         Self {
+            hold_adjusts: false,
             mode: Mode::Idle,
             down: [None; MAX_POINTERS],
             last_tap: None,
@@ -293,7 +298,14 @@ impl GestureRecognizer {
         }
     }
 
+    /// Whether the long press that just fired is on an adjustable device: then a drag
+    /// adjusts it, else it orbits. Cleared with every new press.
+    pub fn set_hold_adjusts(&mut self, on: bool) {
+        self.hold_adjusts = on;
+    }
+
     pub fn on_pointer(&mut self, ev: PointerEvent, now_ms: u64, out: &mut Vec<Gesture>) {
+        let hold_adjusts = self.hold_adjusts;
         match ev {
             PointerEvent::Wheel { delta, pos } => out.push(Gesture::Zoom {
                 factor: 1.1f32.powf(delta),
@@ -301,6 +313,7 @@ impl GestureRecognizer {
             }),
             PointerEvent::Down { id, pos, button } => {
                 self.mark(id, true);
+                self.hold_adjusts = false;
                 self.mode = match self.mode {
                     Mode::Idle => Mode::Pressed {
                         id,
@@ -355,7 +368,7 @@ impl GestureRecognizer {
                         if pos.distance(*start) > slop {
                             let origin = *start;
                             let delta = pos - origin;
-                            if *long_fired && taps(*button) {
+                            if *long_fired && taps(*button) && hold_adjusts {
                                 // held first: the drag adjusts the device under it
                                 out.push(Gesture::AdjustStart(origin));
                                 out.push(Gesture::Adjust {
@@ -449,8 +462,10 @@ impl GestureRecognizer {
                         ..
                     } if pid == id => {
                         // a right click (no drag) opens the detail panel, like a long press
+                        // released without a drag (phase 12 review I1)
                         if button == PointerButton::Secondary {
                             out.push(Gesture::LongPress(start));
+                            out.push(Gesture::HoldEnd(start));
                         }
                         if long_fired && taps(button) {
                             out.push(Gesture::HoldEnd(start));
@@ -531,10 +546,19 @@ mod tests {
     }
 
     fn run(events: &[(PointerEvent, u64)]) -> Vec<Gesture> {
+        run_with(events, false)
+    }
+
+    /// Like [`run`]; `adjustable`: every long press lands on an adjustable device (what
+    /// the app reports through `set_hold_adjusts`).
+    fn run_with(events: &[(PointerEvent, u64)], adjustable: bool) -> Vec<Gesture> {
         let mut g = GestureRecognizer::new();
         let mut out = Vec::new();
         for (e, t) in events {
             g.poll(*t, &mut out);
+            if adjustable && matches!(out.last(), Some(Gesture::LongPress(_))) {
+                g.set_hold_adjusts(true);
+            }
             g.on_pointer(*e, *t, &mut out);
         }
         out
@@ -639,13 +663,16 @@ mod tests {
     #[test]
     fn hold_then_vertical_drag_adjusts() {
         for button in [PointerButton::Touch, PointerButton::Primary] {
-            let out = run(&[
-                (down(1, 50.0, 200.0, button), 0),
-                (mv(1, 50.0, 199.0), 450),
-                (mv(1, 50.0, 180.0), 500),
-                (mv(1, 52.0, 140.0), 550),
-                (up(1, 52.0, 140.0), 600),
-            ]);
+            let out = run_with(
+                &[
+                    (down(1, 50.0, 200.0, button), 0),
+                    (mv(1, 50.0, 199.0), 450),
+                    (mv(1, 50.0, 180.0), 500),
+                    (mv(1, 52.0, 140.0), 550),
+                    (up(1, 52.0, 140.0), 600),
+                ],
+                true,
+            );
             assert_eq!(
                 out,
                 vec![
@@ -659,6 +686,22 @@ mod tests {
             );
             assert!(!out.iter().any(|g| matches!(g, Gesture::Orbit(_))));
         }
+    }
+
+    /// Phase 12 review I2: a hold on nothing adjustable, then a drag, orbits as before.
+    #[test]
+    fn hold_then_drag_on_nothing_orbits() {
+        let out = run(&[
+            (down(1, 50.0, 200.0, PointerButton::Touch), 0),
+            (mv(1, 50.0, 199.0), 450),
+            (mv(1, 50.0, 150.0), 500),
+            (up(1, 50.0, 150.0), 550),
+        ]);
+        assert!(
+            out.iter().any(|g| matches!(g, Gesture::Orbit(_))),
+            "{out:?}"
+        );
+        assert!(!out.iter().any(|g| matches!(g, Gesture::AdjustStart(_))));
     }
 
     /// A drag that starts before the long press still orbits, as before.
@@ -683,11 +726,14 @@ mod tests {
     /// A second finger during an adjustment cancels it (pinch takes over nothing).
     #[test]
     fn cancel_ends_an_adjustment() {
-        let out = run(&[
-            (down(1, 50.0, 200.0, PointerButton::Touch), 0),
-            (mv(1, 50.0, 170.0), 500),
-            (PointerEvent::Cancel { id: 1 }, 520),
-        ]);
+        let out = run_with(
+            &[
+                (down(1, 50.0, 200.0, PointerButton::Touch), 0),
+                (mv(1, 50.0, 170.0), 500),
+                (PointerEvent::Cancel { id: 1 }, 520),
+            ],
+            true,
+        );
         assert_eq!(out.last(), Some(&Gesture::AdjustEnd));
     }
 
@@ -996,7 +1042,14 @@ mod tests {
                 50,
             ),
         ]);
-        assert_eq!(out, vec![Gesture::LongPress(v(5.0, 5.0))]);
+        // the hold ends at once (phase 12 review I1: no held device left behind)
+        assert_eq!(
+            out,
+            vec![
+                Gesture::LongPress(v(5.0, 5.0)),
+                Gesture::HoldEnd(v(5.0, 5.0))
+            ]
+        );
         // a middle click is nothing
         let out = run(&[
             (down(1, 5.0, 5.0, PointerButton::Middle), 0),

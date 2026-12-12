@@ -30,6 +30,9 @@ impl Vis {
     pub const HEAT: u8 = 16;
     /// Presence markers and occupied rooms (P7.3.1, P7.3.2).
     pub const PRESENCE: u8 = 32;
+    /// An extra heatmap source's sensors (ADR 0067): its own bit, so the built-in
+    /// heatmap clearing its bindings never drops these (phase 12 review I3).
+    pub const HEAT_SOURCE: u8 = 64;
 }
 
 /// How a binding shows its entity. When an entity is visible through both, discrete wins.
@@ -272,5 +275,18 @@ mod tests {
         p.on_change(&id, Some(&st("1")), 0);
         p.frame_drawn(0);
         assert_eq!(p.on_change(&id, Some(&st("2")), 10), Redraw::Now);
+    }
+
+    /// Phase 12 review I3: the built-in heatmap and an extra source keep their bindings
+    /// apart.
+    #[test]
+    fn heat_bits_do_not_clear_each_other() {
+        let mut p = RedrawPolicy::default();
+        let a = EntityRef::new(floorlight_protocol::SourceId(0), "sensor.signal");
+        p.bind(&a, Vis::HEAT_SOURCE, Class::Numeric);
+        p.clear_bound(Vis::HEAT);
+        assert!(p.is_bound(&a));
+        p.clear_bound(Vis::HEAT_SOURCE);
+        assert!(!p.is_bound(&a));
     }
 }

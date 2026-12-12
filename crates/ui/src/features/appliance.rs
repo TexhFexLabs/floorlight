@@ -10,17 +10,18 @@ use floorlight_protocol::{AttrValue, EntityRef, EntityState, attr};
 /// Watts above which an appliance with a power sensor runs, unless the house sets one.
 pub const DEFAULT_THRESHOLD_W: f32 = 5.0;
 
-/// Parts of state words that mean "running" (lower case).
-const RUNNING: [&str; 13] = [
-    "run", "wash", "dry", "rins", "spin", "heat", "cook", "bak", "active", "busy", "on", "program",
-    "clean",
+/// Word stems that mean "running" (lower case); a word must start with one.
+const RUNNING_STEMS: [&str; 9] = [
+    "run", "wash", "dry", "rins", "spin", "heat", "cook", "bak", "clean",
 ];
-/// State words that mean "not running", checked first.
-const STOPPED: [&str; 11] = [
+/// Whole words that mean "running".
+const RUNNING_WORDS: [&str; 4] = ["active", "busy", "on", "started"];
+/// Word stems that mean "not running", checked first (`inactive` before `active`, Miele's
+/// `programmed` is set up but not started).
+const STOPPED_STEMS: [&str; 15] = [
     "off",
     "idle",
     "standby",
-    "stand-by",
     "finish",
     "done",
     "end",
@@ -28,15 +29,39 @@ const STOPPED: [&str; 11] = [
     "unavailable",
     "unknown",
     "pause",
+    "inactive",
+    "programmed",
+    "waiting",
+    "delayed",
+    "failure",
 ];
 
-/// Whether a state word says the appliance runs.
+/// Whether a state word says the appliance runs. Words, not substrings: Home Connect's
+/// `BSH.Common.EnumType.OperationState.Inactive` is judged by its last part (`Inactive`),
+/// so neither `inactive` nor `common` reads as running; Miele's `in_use` runs (phase 12
+/// review I4).
 pub fn state_runs(state: &str) -> bool {
     let s = state.trim().to_lowercase();
-    if s.is_empty() || STOPPED.iter().any(|w| s.contains(w)) {
+    let last = s.rsplit('.').next().unwrap_or(&s);
+    if last.is_empty() {
         return false;
     }
-    RUNNING.iter().any(|w| s.contains(w))
+    let words: Vec<&str> = last
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words
+        .iter()
+        .any(|w| STOPPED_STEMS.iter().any(|st| w.starts_with(st)) || *w == "stand")
+    {
+        return false;
+    }
+    if last.contains("in_use") || last.contains("inuse") || last.contains("in use") {
+        return true;
+    }
+    words
+        .iter()
+        .any(|w| RUNNING_WORDS.contains(w) || RUNNING_STEMS.iter().any(|st| w.starts_with(st)))
 }
 
 /// Whether the appliance bound to `entity` (in `state`) runs, with `binding`.
@@ -231,6 +256,8 @@ mod tests {
             "Program running",
             "Heating",
             "on",
+            "BSH.Common.EnumType.OperationState.Run",
+            "in_use",
         ] {
             assert!(state_runs(w), "{w}");
         }
@@ -243,6 +270,11 @@ mod tests {
             "Paused",
             "",
             "unavailable",
+            "inactive",
+            "BSH.Common.EnumType.OperationState.Inactive",
+            "BSH.Common.EnumType.OperationState.Ready",
+            "programmed",
+            "stand-by",
         ] {
             assert!(!state_runs(w), "{w}");
         }

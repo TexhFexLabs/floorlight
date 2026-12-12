@@ -1366,6 +1366,7 @@ impl AppState {
         self.policy.clear_visible(Vis::SCENE);
         self.policy.clear_visible(Vis::OVERLAY);
         self.policy.clear_visible(Vis::HEAT);
+        self.policy.clear_visible(Vis::HEAT_SOURCE);
         if let Some(d) = self.replica.dashboards()
             && !d.servers.is_empty()
         {
@@ -1752,6 +1753,19 @@ impl AppState {
         end: &ClientEnd,
         now_ms: u64,
     ) -> GestureOutcome {
+        // a held device only lives from its long press to the drag or release that
+        // follows; any other gesture forgets it (phase 12 review I1)
+        if !matches!(
+            g,
+            Gesture::LongPress(_)
+                | Gesture::AdjustStart(_)
+                | Gesture::Adjust { .. }
+                | Gesture::AdjustEnd
+                | Gesture::HoldEnd(_)
+        ) {
+            self.adjust_hold = None;
+            self.adjust = None;
+        }
         match g {
             Gesture::Orbit(d) => self.camera.orbit(d.x, d.y),
             Gesture::Pan(d) => self.camera.pan(d.x, d.y, viewport),
@@ -1838,6 +1852,7 @@ impl AppState {
                 };
             }
             Gesture::LongPress(px) => {
+                self.adjust_hold = None;
                 return GestureOutcome {
                     open_panel: self
                         .binding_at(px, viewport)
@@ -1849,6 +1864,12 @@ impl AppState {
             Gesture::DoubleTap(px) => return GestureOutcome::redraw(self.focus(px, viewport)),
         }
         GestureOutcome::redraw(true)
+    }
+
+    /// Whether a long press holds an adjustable device (the gesture recognizer then turns
+    /// a drag into an adjustment, phase 12 review I2).
+    pub fn holds_adjustable(&self) -> bool {
+        self.adjust_hold.is_some()
     }
 
     /// The binding under `px` whose value a drag can change (a dimmable light, a blind
@@ -3249,6 +3270,41 @@ mod tests {
     /// 1.3 direct manipulation: hold a dimmable lamp and drag up: brightness commands go
     /// out (optimistic), the bubble shows the value, the release sends the final value and
     /// no panel opens; a hold without a drag opens the panel on release.
+    #[test]
+    fn a_held_lamp_is_forgotten_by_any_other_gesture() {
+        // phase 12 review I1: a right click or a pinch after a hold must not leave the
+        // lamp held for a later drag on empty floor
+        let (mut app, s, c, house) = minimal_scene();
+        let mut dim = state("light.demo", "on").1;
+        dim.attributes = vec![(
+            "brightness".into(),
+            floorlight_protocol::AttrValue::Num(51.0),
+        )];
+        s.send(ServerMsg::Snapshot {
+            entities: vec![(
+                floorlight_protocol::EntityRef::new(SourceId(0), "light.demo"),
+                dim,
+            )],
+        })
+        .unwrap();
+        app.on_server_msgs(&c, 1);
+        let px = lamp_px(&app, &house);
+        app.on_gesture(Gesture::LongPress(px), VP, &c, 400);
+        assert!(app.holds_adjustable());
+        app.on_gesture(Gesture::Orbit(Vec2::new(4.0, 0.0)), VP, &c, 420);
+        assert!(!app.holds_adjustable(), "an orbit forgets the hold");
+        app.on_gesture(Gesture::AdjustStart(VP * 0.1), VP, &c, 440);
+        assert!(
+            app.adjust_bubble().is_none(),
+            "no adjustment of the old lamp"
+        );
+        // a right click: long press and hold end at once opens the panel
+        app.on_gesture(Gesture::LongPress(px), VP, &c, 500);
+        let end = app.on_gesture(Gesture::HoldEnd(px), VP, &c, 500);
+        assert!(end.open_panel.is_some());
+        assert!(!app.holds_adjustable());
+    }
+
     #[test]
     fn hold_and_drag_dims_a_lamp() {
         let (mut app, s, c, house) = minimal_scene();

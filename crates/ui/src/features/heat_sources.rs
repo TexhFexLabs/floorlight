@@ -421,7 +421,7 @@ impl SourceHeat {
         replica: &Replica,
         policy: &mut RedrawPolicy,
     ) {
-        policy.clear_bound(Vis::HEAT);
+        policy.clear_bound(Vis::HEAT_SOURCE);
         self.upload = true;
         self.values.clear();
         let Some(source) = source else {
@@ -433,8 +433,8 @@ impl SourceHeat {
         let plan = plan(house, replica, source);
         self.bound = plan.entities(house);
         for id in &self.bound {
-            policy.bind(id, Vis::HEAT, Class::Numeric);
-            policy.set_visible(id, Vis::HEAT, true);
+            policy.bind(id, Vis::HEAT_SOURCE, Class::Numeric);
+            policy.set_visible(id, Vis::HEAT_SOURCE, true);
         }
         let mut field = self
             .field
