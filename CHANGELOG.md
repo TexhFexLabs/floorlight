@@ -17,12 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   UI as the other clients, built with Xcode from `ios/`. It pairs with the hub by address
   or by scanning the pairing code, keeps the pairing in the Keychain, uses the system
   keyboard, stops drawing in the background and reconnects at once when it comes back,
-  and has an offline demo ([guide](docs/guide/ios.md)).
+  and has an offline demo ([guide](docs/guide/ios.md)). When the hub stops accepting the
+  phone (removed device, new hub certificate, revoked Home Assistant login), the app
+  deletes its stored login, says why and offers pairing again.
 - Remote access for native clients through Home Assistant (ADR 0072): the iOS app signs in
   to Home Assistant and reaches the add-on's hub through its ingress, from anywhere HA is
-  reachable; at home it keeps the direct, pinned connection.
+  reachable; at home it keeps the direct, pinned connection. Only `https://` Home Assistant
+  addresses are accepted for this route, and a login is kept only once the add-on
+  answered; a phone paired at home can add the route later.
 - RoomPlan import (ADR 0074): a room scan from an iPhone or iPad with LiDAR (or its JSON)
-  becomes walls, doors, windows, rooms, floors and furniture.
+  becomes walls, doors, windows, rooms, floors and furniture. The scan can be cancelled,
+  and RoomPlan's storey numbers decide the floors.
 
 ## [1.2.3] – 2026-12-07
 
