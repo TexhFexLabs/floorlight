@@ -12,24 +12,15 @@ use floorlight_protocol::{AttrValue, Command, EntityRef, EntityState, attr};
 use crate::devices::media::{self, is_playing};
 
 /// This device's media pill settings (Settings → This device → Bottom bars).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct MediaBarSettings {
-    /// Show the pill at all.
+    /// Show the pill at all: off by default (owner E7, 2026-12-12); the layers menu and
+    /// Settings → Display turn it on.
     pub show: bool,
     /// Always show this player (while it plays or is paused).
     pub pin: Option<EntityRef>,
     /// Players that are not in the house but may be shown (e.g. a phone's Spotify).
     pub extra: Vec<EntityRef>,
-}
-
-impl Default for MediaBarSettings {
-    fn default() -> Self {
-        Self {
-            show: true,
-            pin: None,
-            extra: Vec::new(),
-        }
-    }
 }
 
 /// HA's `SEEK` feature bit.
@@ -690,6 +681,13 @@ pub fn source_command(id: &EntityRef, source: &str) -> Command {
 
 #[cfg(test)]
 mod tests {
+    /// A bar the user switched on (it is off by default, owner E7).
+    fn shown_bar() -> MediaBar {
+        let mut b = MediaBar::default();
+        b.settings.show = true;
+        b
+    }
+
     use floorlight_protocol::{ServerMsg, SourceId};
 
     use super::*;
@@ -733,7 +731,7 @@ mod tests {
             r("media_player.b"),
             r("media_player.c"),
         ];
-        let bar = MediaBar::default();
+        let bar = shown_bar();
         assert_eq!(bar.pick(&rep, &c), Some(r("media_player.b")));
         assert_eq!(
             playing(&rep, &c),
@@ -742,7 +740,7 @@ mod tests {
         // the chip's choice wins while it plays
         let bar = MediaBar {
             chosen: Some(r("media_player.a")),
-            ..Default::default()
+            ..shown_bar()
         };
         assert_eq!(bar.pick(&rep, &c), Some(r("media_player.a")));
         // nothing playing: the last paused one; nothing at all: hidden
@@ -762,7 +760,7 @@ mod tests {
             ("media_player.pin", player("paused", 100.0, vec![])),
         ]);
         let c = [r("media_player.a")];
-        let mut bar = MediaBar::default();
+        let mut bar = shown_bar();
         bar.settings.pin = Some(r("media_player.pin"));
         assert_eq!(bar.pick(&rep, &c), Some(r("media_player.pin")));
         // an idle pinned player gives way
@@ -951,7 +949,7 @@ mod tests {
                 house,
                 rep,
                 i18n: crate::I18n::new("en"),
-                bar: MediaBar::default(),
+                bar: shown_bar(),
                 commands: true,
                 screen: egui::vec2(1440.0, 900.0),
             }

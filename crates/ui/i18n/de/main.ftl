@@ -411,6 +411,7 @@ walls-high = Hoch
 walls-low = Niedrig
 view-exploded = Explodiert
 view-roof = Dach
+view-media-bar = Musiksteuerung
 view-roof-hint = Zeigt das Dach, wenn alle Wände hoch sind
 markers-title = Marker
 markers-none = Keine

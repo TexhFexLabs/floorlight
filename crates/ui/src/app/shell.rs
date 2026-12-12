@@ -160,6 +160,8 @@ pub struct UiState {
     pub exploded: bool,
     /// A saved view picked in the viewer this frame.
     pub view_choice: Option<usize>,
+    /// The layers menu switched the media pill on or off (owner E7).
+    pub media_show_request: Option<bool>,
     /// Kiosk mode: no full editor; an imported house is saved at once.
     pub kiosk: bool,
     /// Open the editor at start (the house was just imported and is not saved yet).
@@ -348,6 +350,7 @@ impl UiState {
             wall_mode: floorlight_render::views::WallMode::Auto,
             exploded: false,
             view_choice: None,
+            media_show_request: None,
             kiosk: false,
             start_in_editor: false,
             import_request: false,
@@ -1828,6 +1831,9 @@ impl Shell {
             }
             self.request_redraw();
         }
+        if let Some(on) = self.ui.media_show_request.take() {
+            self.set_media_show(on, host);
+        }
         if let Some(i) = self.ui.view_choice.take()
             && let Some(v) = self.scene.house.views.get(i)
         {
@@ -3227,6 +3233,22 @@ impl Shell {
             .into_iter()
             .map(|k| (k, crate::app::profile::value_of(&s, k).map(Into::into)))
             .collect();
+        self.send_profile_edit(&s, Some(edits));
+        self.request_redraw();
+    }
+
+    /// Shows or hides the media pill on this device (owner E7) and saves it in the
+    /// device's profile, field by field like the theme pick.
+    fn set_media_show(&mut self, on: bool, host: &mut dyn Host) {
+        let mut s = host.device_settings();
+        s.media.show = on;
+        if let Err(e) = host.set_device_settings(&s) {
+            tracing::warn!(error = %e, "cannot keep the media pill setting locally");
+        }
+        self.apply_device_settings(&s);
+        let k = floorlight_protocol::FieldKey::MediaShow;
+        let edits =
+            std::iter::once((k, crate::app::profile::value_of(&s, k).map(Into::into))).collect();
         self.send_profile_edit(&s, Some(edits));
         self.request_redraw();
     }
@@ -5359,11 +5381,15 @@ fn build_ui(
                                 sources: heat_sources,
                             }),
                             kiosk: ui.kiosk,
+                            media_show: ui.media_bar.settings.show,
                         },
                         &mut ui.wall_mode,
                         &mut ui.exploded,
                         prefs,
                     );
+                    if let Some(on) = chrome_out.media_show {
+                        ui.media_show_request = Some(on);
+                    }
                     if let Some(cam) = chrome_out.camera {
                         ui.camera_action = Some(cam);
                     }

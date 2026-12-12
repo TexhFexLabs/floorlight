@@ -105,6 +105,8 @@ pub struct SceneChromeCtx<'a> {
     pub heat: Option<crate::heat::MiniScale<'a>>,
     /// Kiosk mode: no Ultra in the quality choice (ADR 0045).
     pub kiosk: bool,
+    /// Whether the media pill is shown (owner E7: hidden by default, toggled here).
+    pub media_show: bool,
 }
 
 /// Outputs produced by user interactions with the 3D chrome this frame.
@@ -114,6 +116,8 @@ pub struct SceneChromeOut {
     pub floor: Option<Option<usize>>,
     pub view: Option<usize>,
     pub import: bool,
+    /// The media pill was switched on or off in the layers menu.
+    pub media_show: Option<bool>,
 }
 
 /// Short label for a floor in the floor stack ("EG", "OG", or short name).
@@ -224,6 +228,9 @@ pub fn show(
         (16.0, 12.0)
     };
     let title_pos = pos2(ctx.stage.min.x + pad_x, ctx.stage.min.y + pad_y);
+    // the title block never runs under the tool column (design system v2: phone layout)
+    let tool_side = t.touch(t.control.m) + 8.0;
+    let title_w = (free.max.x - 16.0 - tool_side - t.space[3] - title_pos.x).max(120.0);
     let title_resp = egui::Area::new(egui::Id::unique("scene-title"))
         .order(egui::Order::Middle)
         .fixed_pos(title_pos)
@@ -232,18 +239,20 @@ pub fn show(
         .show(egui_ctx, |ui| {
             // plain text, not a selectable target (touch, P8.8.2)
             ui.style_mut().interaction.selectable_labels = false;
+            ui.set_max_width(title_w);
             ui.spacing_mut().item_spacing.y = 4.0;
-            ui.label(text::eyebrow(&eyebrow, &t));
+            ui.add(egui::Label::new(text::eyebrow(&eyebrow, &t)).wrap());
             let name = if ctx.house.name.trim().is_empty() {
                 "floorlight"
             } else {
                 ctx.house.name.as_str()
             };
-            if shows_display_title(egui_ctx.content_rect().size()) {
-                ui.label(text::display(name, &t, bp != Breakpoint::Desktop));
-                ui.add_space(4.0);
+            // the phone names the house in its header already
+            if bp != Breakpoint::Phone && shows_display_title(egui_ctx.content_rect().size()) {
+                ui.add(egui::Label::new(text::display(name, &t, true)).truncate());
+                ui.add_space(2.0);
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let live = ctx.connection == ConnectionState::Connected;
                 let dot_col = if live { t.text } else { t.warn };
@@ -328,13 +337,15 @@ pub fn show(
         .fixed_pos(tools_pos)
         .fade_in(false)
         .show(egui_ctx, |ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+            // one joined group of plain buttons on a floating panel (design system v2)
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+            let group_bg = ui.painter().add(egui::Shape::Noop);
             // a row when the stage is too short for the column (a sheet on the kiosk)
-            let side = crate::ds::tokens(ui.ctx()).touch(36.0);
+            let side = crate::ds::tokens(ui.ctx()).touch(t.control.m);
             // 1.1.1: a phone zooms and turns with two fingers; the column keeps the rest
             let phone = bp == Breakpoint::Phone;
             let n_tools = if phone { 4.0 } else { 7.0 };
-            let column_h = n_tools * side + (n_tools - 1.0) * 8.0;
+            let column_h = n_tools * side + (n_tools - 1.0) * 2.0;
             let as_row = free.height() - 2.0 * pad_y < column_h + stack_h;
             let specs = [
                 (SceneTool::ZoomIn, Icon::Plus, tip_in.as_ref(), false),
@@ -371,7 +382,7 @@ pub fn show(
                         continue;
                     }
                     let r = IconButton::new(icon)
-                        .glass()
+                        .size(t.control.m)
                         .tooltip(tip)
                         .selected(sel)
                         .show(ui);
@@ -389,11 +400,35 @@ pub fn show(
                     }
                 }
             };
-            if as_row {
-                ui.horizontal(|ui| buttons(ui));
-            } else {
-                buttons(ui);
-            }
+            let group = egui::Frame::new()
+                .inner_margin(4.0)
+                .show(ui, |ui| {
+                    if as_row {
+                        ui.horizontal(|ui| buttons(ui));
+                    } else {
+                        ui.vertical(|ui| buttons(ui));
+                    }
+                })
+                .response
+                .rect;
+            let bg = vec![
+                egui::Shadow {
+                    offset: [0, 4],
+                    blur: 16,
+                    spread: 0,
+                    color: t.shade,
+                }
+                .as_shape(group, t.radius.panel)
+                .into(),
+                egui::Shape::rect_filled(group, t.radius.panel, t.panel),
+                egui::Shape::rect_stroke(
+                    group,
+                    t.radius.panel,
+                    egui::Stroke::new(1.0, t.line2),
+                    egui::StrokeKind::Inside,
+                ),
+            ];
+            ui.painter().set(group_bg, egui::Shape::Vec(bg));
         });
 
     // 3. Walls and heatmap popovers (left of their buttons)
@@ -481,6 +516,17 @@ pub fn show(
                         .on_hover_text(i18n.t("view-roof-hint"));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         Switch::new(&mut prefs.roof).show(ui);
+                    });
+                });
+
+                // Media controls (owner E7: hideable, hidden by default)
+                ui.horizontal(|ui| {
+                    ui.label(text::body(i18n.t("view-media-bar").as_ref(), &t));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let mut on = ctx.media_show;
+                        if Switch::new(&mut on).show(ui).changed() {
+                            out.media_show = Some(on);
+                        }
                     });
                 });
 
