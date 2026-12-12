@@ -8,11 +8,10 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use floorlight_core::{Core, HaEvents, ServerEnd, Upstream, Waker};
+use floorlight_core::{Core, HaEvents, ServerEnd, Upstream};
 use floorlight_ha::tokio_transport::{self, HaSocket, Received, TlsConfig, TransportError};
 use floorlight_ha::{HaClient, HaClientConfig, Input, Outputs, Token};
 use floorlight_hub::fanout::{AdminRequest, Fanout, Lane, Routed, SessionId};
@@ -27,7 +26,7 @@ use floorlight_protocol::{FieldKey, HubSettings, Notice, Role, SaveOutcome, Serv
 use crate::config::HubConfig;
 
 use crate::house_host::HouseHost;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::mpsc;
 
 /// The interval of the HA client's clock tick (pings, missed-pong detection).
 const TICK: Duration = Duration::from_secs(1);
@@ -196,48 +195,7 @@ pub enum IoError {
     Runtime(String),
 }
 
-/// Wakes the I/O runtime: on a UI message (the server-side [`Waker`] of the in-process
-/// pair) and on shutdown.
-#[derive(Debug, Default)]
-pub struct IoWake {
-    notify: Notify,
-    stop: AtomicBool,
-    stop_notify: Notify,
-}
-
-impl IoWake {
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self::default())
-    }
-
-    pub(crate) fn stopping(&self) -> bool {
-        self.stop.load(Ordering::Acquire)
-    }
-
-    /// Resolves on the next wake-up (a UI message).
-    pub(crate) async fn notified(&self) {
-        self.notify.notified().await;
-    }
-
-    /// Resolves once a stop is requested.
-    pub(crate) async fn stopped(&self) {
-        if !self.stopping() {
-            self.stop_notify.notified().await;
-        }
-    }
-
-    pub(crate) fn request_stop(&self) {
-        self.stop.store(true, Ordering::Release);
-        self.stop_notify.notify_one();
-        self.notify.notify_one();
-    }
-}
-
-impl Waker for IoWake {
-    fn wake(&self) {
-        self.notify.notify_one();
-    }
-}
+pub use floorlight_link::IoWake;
 
 /// A running I/O thread. Dropping it stops and joins the thread.
 pub struct IoThread {
@@ -1512,7 +1470,7 @@ impl Io {
                         }
                     }
                 }
-                () = self.wake.notify.notified() => self.drain_ui(),
+                () = self.wake.notified() => self.drain_ui(),
                 ev = recv_hub(&mut self.hub_rx) => match ev {
                     Some(ev) => self.on_hub(ev),
                     None => self.hub_rx = None,

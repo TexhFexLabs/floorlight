@@ -61,6 +61,26 @@ struct Shared {
     auth_list: Vec<(String, bool)>,
     tts_engines: Vec<(String, Vec<String>)>,
     access_ttl_s: u64,
+    /// The add-on behind HA's ingress proxy (ADR 0072), once a test enables it.
+    ingress: Mutex<Option<MockIngress>>,
+    /// Ingress sessions issued and still valid.
+    ingress_sessions: Mutex<Vec<String>>,
+    /// `/ingress/validate_session` calls seen.
+    ingress_validations: AtomicU32,
+}
+
+/// The floorlight add-on as HA's Supervisor exposes it through ingress (ADR 0072).
+#[derive(Clone, Debug)]
+pub struct MockIngress {
+    /// The add-on slug (`<repo hash>_floorlight`).
+    pub slug: String,
+    /// The ingress token in `/api/hassio_ingress/<token>`.
+    pub token: String,
+    /// `host:port` of the add-on's ingress listener (the hub).
+    pub upstream: String,
+    /// The HA user the proxy forwards (`X-Remote-User-Id`).
+    pub user_id: String,
+    pub user_name: String,
 }
 
 /// Login flows, codes and tokens the mock issued (P6.2.1).
@@ -248,6 +268,9 @@ impl MockHa {
             auth_list: scenario.auth_list,
             tts_engines: scenario.tts_engines,
             access_ttl_s: scenario.access_ttl_s,
+            ingress: Mutex::new(None),
+            ingress_sessions: Mutex::new(Vec::new()),
+            ingress_validations: AtomicU32::new(0),
         });
 
         let mut threads = Vec::new();
@@ -420,6 +443,24 @@ impl MockHaHandle {
     /// The token the mock accepts.
     pub fn token(&self) -> &str {
         &self.shared.token
+    }
+
+    /// Puts the floorlight add-on behind the mock's ingress proxy (ADR 0072): `get_panels`
+    /// lists it, `supervisor/api` answers its info and sessions, and
+    /// `/api/hassio_ingress/<token>/…` is proxied to `ingress.upstream` for a valid
+    /// `ingress_session` cookie.
+    pub fn enable_ingress(&self, ingress: MockIngress) {
+        *lock(&self.shared.ingress) = Some(ingress);
+    }
+
+    /// Forgets every ingress session (HA's 15-minute expiry, or a restart).
+    pub fn expire_ingress_sessions(&self) {
+        lock(&self.shared.ingress_sessions).clear();
+    }
+
+    /// How many `/ingress/validate_session` calls arrived.
+    pub fn ingress_validations(&self) -> u32 {
+        self.shared.ingress_validations.load(Ordering::Acquire)
     }
 
     /// Revokes every refresh token the login flow issued (P6.2.1).
@@ -633,12 +674,116 @@ fn serve_http(mut stream: Stream, head: &[u8], shared: &Shared) {
     let _ = stream.flush();
 }
 
+/// HA's ingress proxy (ADR 0072): checks the `ingress_session` cookie, strips the
+/// `/api/hassio_ingress/<token>` prefix, adds the Supervisor's user headers and pipes the
+/// connection (WebSocket upgrades included) to the add-on. Plain sockets only.
+fn serve_ingress(stream: Stream, head: &[u8], shared: &Shared) {
+    use std::io::{Read, Write};
+    let reply = |mut s: Stream, status: &str| {
+        let _ = write!(
+            s,
+            "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+    };
+    let text = String::from_utf8_lossy(head).into_owned();
+    let Some(ingress) = lock(&shared.ingress).clone() else {
+        return reply(stream, "404 Not Found");
+    };
+    let mut lines = text.split("\r\n");
+    let first = lines.next().unwrap_or("");
+    let mut parts = first.split_whitespace();
+    let (method, path, version) = (
+        parts.next().unwrap_or("GET"),
+        parts.next().unwrap_or("/"),
+        parts.next().unwrap_or("HTTP/1.1"),
+    );
+    let prefix = format!("/api/hassio_ingress/{}", ingress.token);
+    let Some(rest) = path.strip_prefix(&prefix) else {
+        return reply(stream, "401 Unauthorized");
+    };
+    let headers: Vec<&str> = lines.take_while(|l| !l.is_empty()).collect();
+    let session_ok = headers.iter().any(|h| {
+        let Some((k, v)) = h.split_once(':') else {
+            return false;
+        };
+        k.trim().eq_ignore_ascii_case("cookie")
+            && v.split(';').any(|c| {
+                c.trim()
+                    .strip_prefix("ingress_session=")
+                    .is_some_and(|s| lock(&shared.ingress_sessions).iter().any(|x| x == s))
+            })
+    });
+    if !session_ok {
+        return reply(stream, "401 Unauthorized");
+    }
+    let Stream::Plain(client) = stream else {
+        return;
+    };
+    let Ok(mut upstream) = TcpStream::connect(&ingress.upstream) else {
+        return reply(Stream::Plain(client), "502 Bad Gateway");
+    };
+    let mut out = format!(
+        "{method} {} {version}\r\n",
+        if rest.is_empty() { "/" } else { rest }
+    );
+    for h in &headers {
+        let name = h
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        // the proxy owns these; a client cannot pose as another HA user
+        if !name.starts_with("x-remote-user") && name != "x-ingress-path" && name != "cookie" {
+            out.push_str(h);
+            out.push_str("\r\n");
+        }
+    }
+    out.push_str(&format!(
+        "X-Remote-User-Id: {}\r\nX-Remote-User-Name: {}\r\nX-Ingress-Path: {prefix}\r\n\r\n",
+        ingress.user_id, ingress.user_name
+    ));
+    if upstream.write_all(out.as_bytes()).is_err() {
+        return;
+    }
+    let (Ok(mut c2), Ok(mut u2)) = (client.try_clone(), upstream.try_clone()) else {
+        return;
+    };
+    let mut client = client;
+    let up = std::thread::spawn(move || {
+        let mut buf = [0u8; 16 * 1024];
+        while let Ok(n) = client.read(&mut buf) {
+            if n == 0 || upstream.write_all(&buf[..n]).is_err() {
+                break;
+            }
+        }
+        let _ = upstream.shutdown(Shutdown::Write);
+    });
+    let mut buf = [0u8; 16 * 1024];
+    while let Ok(n) = u2.read(&mut buf) {
+        if n == 0 || c2.write_all(&buf[..n]).is_err() {
+            break;
+        }
+    }
+    let _ = c2.shutdown(Shutdown::Both);
+    let _ = up.join();
+}
+
 fn serve(mut stream: Stream, shared: &Arc<Shared>) {
     let _ = stream.tcp().set_nonblocking(false);
     let _ = stream.tcp().set_nodelay(true);
     let Some(head) = read_head(&mut stream) else {
         return;
     };
+    if String::from_utf8_lossy(&head)
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .is_some_and(|p| p.starts_with("/api/hassio_ingress/"))
+    {
+        serve_ingress(stream, &head, shared);
+        return;
+    }
     let upgrade = String::from_utf8_lossy(&head)
         .to_ascii_lowercase()
         .contains("upgrade: websocket");
@@ -814,6 +959,49 @@ fn handle(
                 .collect();
             conn.send_json(json!({"id": id, "type": "result", "success": true,
                 "result": {"providers": providers}}));
+        }
+        "get_panels" => {
+            let mut panels = json!({"lovelace": {"component_name": "lovelace", "config": {"mode": "storage"}}});
+            if let Some(i) = lock(&shared.ingress).as_ref() {
+                panels[&i.slug] = json!({
+                    "component_name": "custom", "url_path": i.slug, "title": "floorlight",
+                    "require_admin": false,
+                    "config": {"ingress": i.slug, "_panel_custom": {"name": "hassio-main", "embed_iframe": true}}
+                });
+            }
+            conn.send_json(json!({"id": id, "type": "result", "success": true, "result": panels}));
+        }
+        "supervisor/api" => {
+            let endpoint = msg["endpoint"].as_str().unwrap_or("");
+            let ingress = lock(&shared.ingress).clone();
+            let reply = match (endpoint, ingress) {
+                ("/ingress/session", Some(_)) => {
+                    let n = lock(&shared.ingress_sessions).len() + 1;
+                    let session = format!("{:064x}", now_secs().to_bits() ^ n as u64);
+                    lock(&shared.ingress_sessions).push(session.clone());
+                    Ok(json!({"session": session}))
+                }
+                ("/ingress/validate_session", Some(_)) => {
+                    shared.ingress_validations.fetch_add(1, Ordering::AcqRel);
+                    let given = msg["data"]["session"].as_str().unwrap_or("");
+                    if lock(&shared.ingress_sessions).iter().any(|s| s == given) {
+                        Ok(Value::Null)
+                    } else {
+                        Err("Invalid session")
+                    }
+                }
+                (e, Some(i)) if e == format!("/addons/{}/info", i.slug) => Ok(json!({
+                    "slug": i.slug, "name": "floorlight", "ingress": true,
+                    "ingress_entry": format!("/api/hassio_ingress/{}", i.token),
+                    "ingress_url": format!("/api/hassio_ingress/{}/", i.token),
+                })),
+                _ => Err("Not found"),
+            };
+            conn.send_json(match reply {
+                Ok(r) => json!({"id": id, "type": "result", "success": true, "result": r}),
+                Err(m) => json!({"id": id, "type": "result", "success": false,
+                                 "error": {"code": "unknown_error", "message": m}}),
+            });
         }
         "config/auth/list" if shared.auth_list.is_empty() => conn.send_json(json!({
             "id": id, "type": "result", "success": false,

@@ -152,7 +152,7 @@ The brief's phases are renumbered because Hub + Web moved into V1 [U]. **V1 = ph
   - fan
   - lock (with confirmation)
   - scene / script / button
-- RoomPlan import: a spike with real scans first, then USDZ via `openusd` plus CapturedRoom JSON. The owner supplies the LiDAR scans [U].
+- RoomPlan import: a spike with real scans first, then USDZ via `openusd` plus CapturedRoom JSON. The owner supplies the LiDAR scans [U]. *Superseded by [ADR 0074](decisions/0074-roomplan-import.md): JSON only (`CapturedStructure` / `CapturedRoom`), no `openusd`.*
 - Presence:
   - mmWave LD2450 (x/y targets → house coordinates via the sensor pose)
   - Aqara FP2 (zones → rooms)
@@ -165,7 +165,7 @@ The brief's phases are renumbered because Hub + Web moved into V1 [U]. **V1 = ph
   - `.deb` and tarballs for amd64/arm64 via GitHub Releases, with a kiosk systemd unit
   - unsigned macOS `.app` via a Homebrew tap [U]
 - Multiple HA instances [C: data model prepared].
-- Native mobile apps (wgpu/winit on iOS/Android).
+- Native mobile apps (wgpu/winit on iOS/Android). *iOS superseded by [ADR 0071](decisions/0071-ios-app-architecture.md): a SwiftUI host around the Rust renderer and egui shell, without winit.*
 
 ## 5. Non-goals
 

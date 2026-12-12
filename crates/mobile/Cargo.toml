@@ -1,0 +1,44 @@
+[package]
+name = "floorlight-mobile"
+description = "The iOS app's Rust core (ADR 0071): the shared shell, renderer and hub link behind a C ABI for the Swift host."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "floorlight_mobile"
+# staticlib: linked into the iOS app (ios/build-rust.sh); rlib: tests and checks
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+floorlight-core.workspace = true
+floorlight-house = { workspace = true, features = ["import-roomplan"] }
+floorlight-hub.workspace = true
+floorlight-ha.workspace = true
+# a random device id for the hub's profiles (already in the tree through rustls)
+ring.workspace = true
+floorlight-link.workspace = true
+floorlight-protocol.workspace = true
+floorlight-render.workspace = true
+floorlight-sources.workspace = true
+floorlight-ui.workspace = true
+# the offline demo (the browser demo site's in-process core; ADR 0071)
+floorlight-web = { workspace = true, features = ["demo-site"] }
+egui.workspace = true
+glam = { workspace = true, features = ["std"] }
+serde = { workspace = true, features = ["std", "derive"] }
+serde_json = { workspace = true, features = ["std"] }
+tracing = { workspace = true, features = ["std"] }
+tracing-subscriber = { workspace = true, features = ["fmt", "std"] }
+wgpu.workspace = true
+
+[dev-dependencies]
+# a real hub on loopback for the pairing flow (the desktop app's test support)
+floorlight-app.workspace = true
+floorlight-testkit.workspace = true
+
+[lints]
+workspace = true

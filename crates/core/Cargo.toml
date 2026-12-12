@@ -17,6 +17,7 @@ solar-positioning = { workspace = true, features = ["std"] }
 [dev-dependencies]
 serde_json = { workspace = true, features = ["std"] }
 dhat.workspace = true
+proptest.workspace = true
 
 [[test]]
 name = "alloc_metrics"

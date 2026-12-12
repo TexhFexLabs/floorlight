@@ -10,12 +10,10 @@ use std::io::Read;
 use glam::Vec2;
 
 use super::{Import, ImportError, ImportReport, Importer};
-use crate::floors::build_floor_geometry;
 use crate::model::{
     Floor, FloorId, Hinge, House, NodeId, Object, ObjectId, ObjectKind, Opening, OpeningId,
     OpeningKind, Room, RoomId, SCHEMA_VERSION, Swing, Units, Wall, WallId, validate,
 };
-use crate::walls::GeometryError;
 
 /// Centimetres → metres.
 const CM: f32 = 0.01;
@@ -369,25 +367,8 @@ impl Builder {
     /// Drops openings and walls whose geometry does not work (counted), so the house always
     /// builds.
     fn repair(&mut self) {
-        for fi in 0..self.floors.len() {
-            let f = &self.floors[fi];
-            let budget =
-                f.walls.len() + f.walls.iter().map(|w| w.openings.len()).sum::<usize>() + 1;
-            for _ in 0..budget {
-                match build_floor_geometry(&self.floors[fi]) {
-                    Ok(_) => break,
-                    Err(GeometryError::InvalidOpening { id }) => {
-                        for w in &mut self.floors[fi].walls {
-                            w.openings.retain(|o| *o.id.0 != *id);
-                        }
-                        self.report.skip("opening-does-not-fit");
-                    }
-                    Err(GeometryError::DegenerateWall { id }) => {
-                        self.floors[fi].walls.retain(|w| *w.id.0 != *id);
-                        self.report.skip("wall-does-not-fit");
-                    }
-                }
-            }
+        for f in &mut self.floors {
+            super::repair_floor(f, &mut self.report);
         }
     }
 }

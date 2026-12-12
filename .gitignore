@@ -34,3 +34,8 @@ dhat-heap.json
 /docs/decisions/_interview-log.md
 /CLAUDE.md
 /.superpowers/
+
+# iOS app (ADR 0071): the Rust core's build output, local signing, Xcode user state
+/ios/build/
+/ios/Config/Signing.xcconfig
+xcuserdata/

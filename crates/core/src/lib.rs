@@ -8,6 +8,7 @@ pub mod batch;
 pub mod bench;
 pub mod cache;
 pub mod core;
+pub mod deeplink;
 pub mod history;
 pub mod metrics;
 pub mod replica;

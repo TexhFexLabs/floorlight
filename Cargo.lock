@@ -1021,6 +1021,7 @@ dependencies = [
  "floorlight-ha",
  "floorlight-house",
  "floorlight-hub",
+ "floorlight-link",
  "floorlight-protocol",
  "floorlight-render",
  "floorlight-sources",
@@ -1058,6 +1059,7 @@ version = "1.2.3"
 dependencies = [
  "dhat",
  "floorlight-protocol",
+ "proptest",
  "serde",
  "serde_json",
  "solar-positioning",
@@ -1091,6 +1093,7 @@ dependencies = [
  "ron",
  "roxmltree 0.21.2",
  "serde",
+ "serde_json",
  "zip",
 ]
 
@@ -1115,6 +1118,50 @@ dependencies = [
  "toml",
  "tower-service",
  "tracing",
+]
+
+[[package]]
+name = "floorlight-link"
+version = "1.2.3"
+dependencies = [
+ "floorlight-core",
+ "floorlight-ha",
+ "floorlight-hub",
+ "floorlight-protocol",
+ "futures-util",
+ "rustls",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tracing",
+ "ureq",
+]
+
+[[package]]
+name = "floorlight-mobile"
+version = "1.2.3"
+dependencies = [
+ "egui",
+ "floorlight-app",
+ "floorlight-core",
+ "floorlight-ha",
+ "floorlight-house",
+ "floorlight-hub",
+ "floorlight-link",
+ "floorlight-protocol",
+ "floorlight-render",
+ "floorlight-sources",
+ "floorlight-testkit",
+ "floorlight-ui",
+ "floorlight-web",
+ "glam",
+ "ring",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+ "wgpu",
 ]
 
 [[package]]

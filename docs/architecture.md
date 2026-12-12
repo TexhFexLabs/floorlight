@@ -14,6 +14,7 @@ This is the map for contributors. The normative source is [SPEC.md](SPEC.md) §8
 | `floorlight-ui` | egui: overlays, detail panels, dashboards, editor, settings, kiosk idle machine, on-screen keyboard, i18n | ✅ |
 | `floorlight-sources` | `DataSource` trait, HA entity source, recorder backfill | ✅ |
 | `floorlight-hub` | axum server: WebSocket endpoint, pairing, device tokens, TLS, static web assets | native |
+| `floorlight-link` | the client role's link to a hub: pairing with pinning, the hub WebSocket with reconnect and resync, the I/O waker; shared by `app` and `mobile` (ADR 0071) | native |
 | `floorlight-app` | the `floorlight` binary: roles, winit loop, I/O thread, config, credentials, kiosk power | native |
 | `floorlight-web` | WASM entry point and the browser host | wasm |
 | `floorlight-testkit` | mock HA server, fixtures, scenario helpers | dev |

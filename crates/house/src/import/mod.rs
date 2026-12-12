@@ -6,6 +6,8 @@ use std::fmt;
 
 use crate::model::{House, HouseError};
 
+#[cfg(feature = "import-roomplan")]
+pub mod roomplan;
 #[cfg(feature = "import-sh3d")]
 pub mod sh3d;
 
@@ -49,6 +51,8 @@ pub enum ImportError {
     /// The archive has no `Home.xml`.
     NoHomeXml,
     Xml(String),
+    /// A JSON scan (RoomPlan) cannot be read.
+    Json(String),
     /// The file type has no importer.
     Unsupported(String),
     /// The file is larger than the importer accepts.
@@ -64,6 +68,7 @@ impl fmt::Display for ImportError {
                 "the file has no Home.xml; save it again with Sweet Home 3D 5.3 or newer",
             ),
             Self::Xml(e) => write!(f, "Home.xml cannot be read: {e}"),
+            Self::Json(e) => write!(f, "the scan cannot be read: {e}"),
             Self::Unsupported(ext) => write!(f, "no importer for `{ext}` files"),
             Self::TooLarge(why) => write!(f, "the file is too large to import: {why}"),
             Self::Invalid(e) => write!(f, "the imported house is invalid: {e}"),
@@ -72,6 +77,30 @@ impl fmt::Display for ImportError {
 }
 
 impl std::error::Error for ImportError {}
+
+/// Drops the openings and walls of `floor` whose geometry does not build (counted in
+/// `report`), so an imported house always builds. Shared by the importers.
+#[cfg(any(feature = "import-sh3d", feature = "import-roomplan"))]
+pub(crate) fn repair_floor(floor: &mut crate::model::Floor, report: &mut ImportReport) {
+    use crate::walls::GeometryError;
+    let budget =
+        floor.walls.len() + floor.walls.iter().map(|w| w.openings.len()).sum::<usize>() + 1;
+    for _ in 0..budget {
+        match crate::floors::build_floor_geometry(floor) {
+            Ok(_) => break,
+            Err(GeometryError::InvalidOpening { id }) => {
+                for w in &mut floor.walls {
+                    w.openings.retain(|o| *o.id.0 != *id);
+                }
+                report.skip("opening-does-not-fit");
+            }
+            Err(GeometryError::DegenerateWall { id }) => {
+                floor.walls.retain(|w| *w.id.0 != *id);
+                report.skip("wall-does-not-fit");
+            }
+        }
+    }
+}
 
 /// Imports a file from its bytes, by the extension of `name` (case-insensitive): a
 /// floorlight house (`.ron`) as it is, a Sweet Home 3D plan (`.sh3`) where the importer is
@@ -95,6 +124,13 @@ pub fn import_bytes(name: &str, bytes: &[u8]) -> Result<Import, ImportError> {
             report.objects += f.objects.len() as u32;
         }
         return Ok(Import { house, report });
+    }
+    #[cfg(feature = "import-roomplan")]
+    {
+        let rp = roomplan::RoomPlanImporter;
+        if rp.extensions().contains(&ext.as_str()) {
+            return rp.import(bytes);
+        }
     }
     #[cfg(feature = "import-sh3d")]
     {
