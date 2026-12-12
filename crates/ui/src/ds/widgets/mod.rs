@@ -6,6 +6,7 @@
 mod button;
 mod check;
 mod code;
+mod dropdown;
 mod field;
 mod key;
 mod number;
@@ -19,6 +20,7 @@ mod switch;
 pub use button::{Button, ButtonKind, ButtonSize, IconButton};
 pub use check::Checkbox;
 pub use code::CodeInput;
+pub use dropdown::Dropdown;
 pub use field::TextField;
 pub use key::{Key, KeyKind};
 pub use number::NumberField;

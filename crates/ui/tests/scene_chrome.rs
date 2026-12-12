@@ -218,3 +218,23 @@ fn heatmap_popover_sets_value() {
         floorlight_ui::scene_chrome::ToolPopover::Walls
     );
 }
+
+/// ADR 0061: a click outside a popover only closes it; it does not also land on the
+/// scene below.
+#[test]
+fn outside_click_closes_the_popover_and_stays_there() {
+    let (mut shell, _s, mut host) = shell_with(two_floor_house(), (1280, 720), vec![], "en");
+    settle(&mut shell, &mut host);
+    let layers = shell
+        .ui
+        .scene_chrome
+        .tool_rect(SceneTool::Layers)
+        .expect("layers button");
+    tap(&mut shell, &mut host, layers.center(), 48);
+    assert!(shell.ui.scene_chrome.layers_open());
+    let scene_at = egui::pos2(640.0, 420.0);
+    tap(&mut shell, &mut host, scene_at, 120);
+    shell.ui_pass_for_test(160, &mut host);
+    assert!(!shell.ui.scene_chrome.layers_open(), "closed");
+    assert!(shell.ui.panel.is_none(), "nothing under the click opened");
+}

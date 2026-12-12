@@ -71,6 +71,13 @@ impl SceneChromeState {
     }
 
     /// The floor stack's rect from the last pass (`None` with one floor).
+    /// The whole tool group (popovers leave it free for one-tap switching).
+    pub fn tools_rect(&self) -> Rect {
+        self.tool_rects
+            .iter()
+            .fold(Rect::NOTHING, |acc, (_, r)| acc.union(*r))
+    }
+
     pub fn floor_stack_rect(&self) -> Option<Rect> {
         self.floor_stack.rect
     }
@@ -442,6 +449,7 @@ pub fn show(
         let mut open = true;
         Popover::new("scene-walls", anchor)
             .width(240.0)
+            .hole(state.tools_rect())
             .place(PopoverPlace::LeftTop)
             .show(egui_ctx, &mut open, |ui| {
                 ui.spacing_mut().item_spacing.y = 10.0;
@@ -468,6 +476,7 @@ pub fn show(
         let mut open = true;
         Popover::new("scene-heat", anchor)
             .width(320.0)
+            .hole(state.tools_rect())
             .place(PopoverPlace::LeftTop)
             .show(egui_ctx, &mut open, |ui| {
                 ui.spacing_mut().item_spacing.y = 10.0;
@@ -493,6 +502,7 @@ pub fn show(
         let mut open = true;
         Popover::new("scene-layers", anchor)
             .width(276.0)
+            .hole(state.tools_rect())
             .place(PopoverPlace::LeftTop)
             .show(egui_ctx, &mut open, |ui| {
                 ui.spacing_mut().item_spacing.y = 10.0;
