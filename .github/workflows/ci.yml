@@ -106,6 +106,8 @@ jobs:
           cargo check --target wasm32-unknown-unknown
           -p floorlight-protocol -p floorlight-core -p floorlight-ha -p floorlight-house
           -p floorlight-render -p floorlight-ui -p floorlight-sources -p floorlight-web
+      # the RoomPlan importer stays sans-io (ADR 0074)
+      - run: cargo check --target wasm32-unknown-unknown -p floorlight-house --features import-roomplan
       # the shared shell's winit mapping, as the web host uses it (P3.3.1)
       - run: cargo check --target wasm32-unknown-unknown -p floorlight-ui --features winit
       # static browser demo (GitHub Pages)

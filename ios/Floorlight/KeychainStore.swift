@@ -23,16 +23,22 @@ enum KeychainStore {
         return String(data: data, encoding: .utf8)
     }
 
+    /// Updates the item in place, or adds it: never deletes first, so a failing write
+    /// (locked before the first unlock) keeps the old credentials (review phase-13 M11).
     static func save(_ json: String) {
-        delete()
-        let add: [String: Any] = [
+        let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecValueData as String: Data(json.utf8),
         ]
-        let status = SecItemAdd(add as CFDictionary, nil)
+        let data = Data(json.utf8)
+        var status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = query
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            add[kSecValueData as String] = data
+            status = SecItemAdd(add as CFDictionary, nil)
+        }
         if status != errSecSuccess {
             NSLog("floorlight: cannot store the hub credentials (%d)", status)
         }

@@ -62,9 +62,10 @@ The app draws only when something changes. In the background it stops drawing; w
 
 ## Scanning rooms (RoomPlan)
 
-On an iPhone or iPad with LiDAR, **Import** in the editor opens Apple's room scan. When you finish, floorlight turns the scan into walls, doors, windows, rooms and furniture boxes and opens the import preview; saving needs the admin role on the hub. Details: [ADR 0074](../decisions/0074-roomplan-import.md).
+On an iPhone or iPad with LiDAR, **Import** in the editor opens Apple's room scan. Tap the cross to leave it without importing. When you tap the check mark, floorlight turns the scan into walls, doors, windows, rooms and furniture boxes and opens the import preview; saving needs the admin role on the hub. Details: [ADR 0074](../decisions/0074-roomplan-import.md).
 
 ## Limits
 
 - iOS does not let apps read the Wi-Fi signal strength, so the Wi-Fi measurement mode is not available on iOS.
+- The app cannot export files yet (backups, house bundles): use the desktop app or the web client for that.
 - The app has been tested in the iOS Simulator; tell us how it runs on your device.
