@@ -50,3 +50,6 @@
 ## Addendum 3 (phase 10 review I3, 2026-12-06): the theme rows in the device form
 - [C] The device form (Settings → This device, and an admin's form of another device under Devices) has a **Themes** section with theme mode, dark theme and light theme, each with "Default (…)", "Use default" and a lock, like every other field (design §1: "the same choice editable in Settings → Device"). Before, the only place was the rail popover, so an admin could neither set nor lock another device's theme.
 - The Defaults tab keeps no theme rows: the default theme stays in Settings → Hub (owner, 2026-12-05).
+
+## Note (2026-12-13)
+- [ADR 0077](0077-neon-plan-look.md) keeps this addendum for the wide glow pass only: a glowing theme now gets a narrow halo inside the edge pass, dark bodies and brighter pools at every level.

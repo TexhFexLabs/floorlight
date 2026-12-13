@@ -1,10 +1,11 @@
 # Neon (built-in, themes v3, ADR 0056). Values from docs/design/v1.2/themes-candidates.html
 # (`id:'neon'`); colours are sRGB hex, floorlight converts them to linear.
 # `outdoor_floor` is the derivation of ADR 0051 from `floor`.
-# `edge_glow` lights the edges at quality Ultra (ADR 0056).
+# `edge_glow` drives the neon plan look at every level (ADR 0077): the edge halo, dark
+# bodies, bright lamp pools; Ultra adds the wide glow (ADR 0056).
 name = "Neon"
 dark = true
-edge_glow = 0.5
+edge_glow = 0.6
 
 [colors]
 background = "#07050f"

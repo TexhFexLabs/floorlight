@@ -57,7 +57,7 @@ struct ThemeFile {
     dark: Option<bool>,
     /// `"sans"` (default) or `"mono"`.
     font: Option<String>,
-    /// Glow on the edge lines, 0–1 (ADR 0056).
+    /// Glow on the edge lines, 0–1 (ADR 0056, 0077).
     edge_glow: Option<f32>,
     #[serde(default)]
     colors: BTreeMap<String, String>,
@@ -599,7 +599,8 @@ mod tests {
         assert_eq!(&*spec.default_light, "Papier");
     }
 
-    /// Themes v3 (P10.4.3): `edge_glow` is read and kept within 0–1; Neon sets it.
+    /// Themes v3 (P10.4.3): `edge_glow` is read and kept within 0–1; Neon and, softer,
+    /// Mono Dark set it (the neon plan look, ADR 0077).
     #[test]
     fn edge_glow_is_read_and_clamped() {
         let glow = |text: &str| parse_theme(text, builtin).unwrap().0.edge_glow;
@@ -610,12 +611,11 @@ mod tests {
         let all = builtins();
         assert!(
             all.iter()
-                .all(|t| (t.edge_glow > 0.0) == (&*t.name == "Neon"))
+                .all(|t| (t.edge_glow > 0.0) == matches!(&*t.name, "Neon" | "Mono Dark"))
         );
-        assert_eq!(
-            all.iter().find(|t| &*t.name == "Neon").unwrap().edge_glow,
-            0.5
-        );
+        let glow_of = |name: &str| all.iter().find(|t| &*t.name == name).unwrap().edge_glow;
+        assert_eq!(glow_of("Neon"), 0.6);
+        assert_eq!(glow_of("Mono Dark"), 0.4);
     }
 
     /// Themes v3: `glass` (with alpha) is a named extra colour, not a protocol field.
