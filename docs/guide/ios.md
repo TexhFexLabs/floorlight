@@ -58,7 +58,7 @@ The app uses the system keyboard. If you prefer floorlight's own on-screen keybo
 
 ## Background and battery
 
-The app draws only when something changes. In the background it stops drawing; when you come back it reconnects to the hub at once and catches up.
+The app draws only when something changes. In the background it stops drawing; when you come back it reconnects to the hub at once and catches up. It tries the direct connection first (for up to 3 seconds) and then Home Assistant, so at home it is back on the faster LAN path even after a session away.
 
 ## Scanning rooms (RoomPlan)
 

@@ -76,6 +76,8 @@ Release candidate for 1.3.0, for the owner's tests in Home Assistant and on the 
 - A tap on a robot vacuum asks before it starts a clean; pausing still works with one tap.
 - iOS app: after scanning a pairing code that carries the hub's fingerprint, the app asks once,
   "Pair with <hub>?", instead of pairing on its own.
+- iOS app: coming back from the background, it tries the direct LAN connection first (up to
+  3 s) and only then Home Assistant, so at home it no longer stays on the slower route.
 
 ### Fixed
 

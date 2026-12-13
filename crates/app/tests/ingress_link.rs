@@ -258,3 +258,75 @@ fn a_revoked_ha_login_stops_retrying() {
         ServerMsg::ConnectionState(ConnectionState::AuthFailed)
     )));
 }
+
+/// Owner decision E9 (2026-12-13): a LAN route that takes the connection but never answers
+/// (the phone is away, an address on another network swallows the packets) gives way to the
+/// ingress route after the short direct timeout, not after the full connect timeout.
+#[test]
+fn a_silent_lan_route_gives_way_to_ingress_quickly() {
+    let mock = ha();
+    let _hub = addon(&mock, "u2");
+    let refresh = refresh_token(&mock);
+    // accepts TCP (the backlog) but never speaks TLS
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let direct = Route::Direct(LinkConfig {
+        target: HubTarget {
+            host: "127.0.0.1".into(),
+            port,
+        },
+        token: "t".into(),
+        fingerprint: [0; 32],
+    });
+    let started = Instant::now();
+    let (_l, c) = link(vec![direct, route(&mock, &refresh)]);
+    let mut rep = Replica::new();
+    assert!(pump(&c, &mut rep, |m| matches!(
+        m,
+        ServerMsg::Snapshot { .. }
+    )));
+    let took = started.elapsed();
+    assert!(
+        took < Duration::from_secs(8),
+        "fell back after {took:?} (the full connect timeout is 10 s)"
+    );
+    drop(silent);
+}
+
+/// Owner decision E9: after a reconnect request (the app back from the background) the
+/// link tries the LAN route first, even when the last session went through ingress.
+#[test]
+fn coming_back_tries_the_lan_route_first() {
+    let mock = ha();
+    let hub = addon(&mock, "u2");
+    let refresh = refresh_token(&mock);
+    let (host, port) = hub.addr.rsplit_once(':').unwrap();
+    let direct = Route::Direct(LinkConfig {
+        target: HubTarget {
+            host: host.into(),
+            port: port.parse().unwrap(),
+        },
+        token: hub.viewer.token.to_string(),
+        fingerprint: hub.fingerprint,
+    });
+    // ingress first in the list, so the first session uses it (u2: a controller)
+    let (l, c) = link(vec![route(&mock, &refresh), direct]);
+    let mut rep = Replica::new();
+    let mut role = None;
+    assert!(pump(&c, &mut rep, |m| {
+        if let ServerMsg::Welcome { role: r, .. } = m {
+            role = Some(*r);
+        }
+        matches!(m, ServerMsg::Snapshot { .. })
+    }));
+    assert_eq!(role, Some(Role::Controller), "through ingress");
+    l.reconnect_now();
+    let mut role = None;
+    assert!(pump(&c, &mut rep, |m| {
+        if let ServerMsg::Welcome { role: r, .. } = m {
+            role = Some(*r);
+        }
+        role.is_some() && matches!(m, ServerMsg::Snapshot { .. })
+    }));
+    assert_eq!(role, Some(Role::Viewer), "back on the LAN route");
+}
