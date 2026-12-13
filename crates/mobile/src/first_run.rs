@@ -3,8 +3,9 @@
 //! the network calls on worker threads and feeds the results back.
 //!
 //! With a scanned code that carries the fingerprint, the app compares the certificate
-//! itself and pairs without asking (the QR code is the out-of-band channel, ADR 0037);
-//! without it the user compares the fingerprint as on the desktop.
+//! itself (the QR code is the out-of-band channel, ADR 0037) and asks once, "Pair with
+//! <hub>?", so a planted code cannot pair the phone silently (owner decision E8,
+//! 2026-12-13); without the fingerprint the user compares it as on the desktop.
 
 use floorlight_link::hub_client::HubTarget;
 use floorlight_ui::I18n;
@@ -24,6 +25,12 @@ pub enum Step {
     Probing { target: HubTarget },
     /// Home Assistant's login for the hub through ingress (ADR 0072).
     HaLogin(HaForm),
+    /// A scanned code's fingerprint matched the hub: one tap confirms the pairing (E8).
+    ConfirmScan {
+        target: HubTarget,
+        fingerprint: [u8; 32],
+        code: String,
+    },
     /// The fingerprint and the code.
     Pair {
         target: HubTarget,
@@ -233,28 +240,62 @@ impl FirstRun {
             Some(_) => true,
             None => false,
         };
+        // a verified scan asks once before it pairs (owner decision E8)
+        if verified && let Some(t) = &ticket {
+            self.step = Step::ConfirmScan {
+                target,
+                fingerprint,
+                code: t.code.clone(),
+            };
+            return None;
+        }
         let mut panel = PairingPanel::new(&self.device_name);
         if let Some(t) = &ticket {
             panel.code.clone_from(&t.code);
         }
-        // a verified scan pairs at once
-        let request = if verified {
-            panel.submit().map(|a| Request::Pair {
-                target: target.clone(),
-                fingerprint,
-                code: a.code,
-                name: a.name,
-            })
-        } else {
-            None
-        };
         self.step = Step::Pair {
             target,
             fingerprint,
             verified,
             panel,
         };
+        None
+    }
+
+    /// "Pair" on the confirmation of a verified scan: pairs with the scanned code. The
+    /// pairing step shows while it runs (and its error, if it fails).
+    pub fn confirm_scan(&mut self) -> Option<Request> {
+        let Step::ConfirmScan {
+            target,
+            fingerprint,
+            code,
+        } = &self.step
+        else {
+            return None;
+        };
+        let (target, fingerprint) = (target.clone(), *fingerprint);
+        let mut panel = PairingPanel::new(&self.device_name);
+        panel.code.clone_from(code);
+        let request = panel.submit().map(|a| Request::Pair {
+            target: target.clone(),
+            fingerprint,
+            code: a.code,
+            name: a.name,
+        });
+        self.step = Step::Pair {
+            target,
+            fingerprint,
+            verified: true,
+            panel,
+        };
         request
+    }
+
+    /// "Cancel" on the confirmation: back to the address form, nothing paired.
+    pub fn cancel_scan(&mut self) {
+        if matches!(self.step, Step::ConfirmScan { .. }) {
+            self.back_to_address(None);
+        }
     }
 
     /// "Connect through Home Assistant" on the address form.
@@ -329,7 +370,9 @@ impl FirstRun {
     fn back_to_address(&mut self, error: Option<String>) {
         let address = match &self.step {
             Step::Address { address, .. } => address.clone(),
-            Step::Probing { target } | Step::Pair { target, .. } => target.address(),
+            Step::Probing { target }
+            | Step::Pair { target, .. }
+            | Step::ConfirmScan { target, .. } => target.address(),
             Step::HaLogin(_) => String::new(),
         };
         self.step = Step::Address { address, error };
@@ -359,7 +402,47 @@ impl FirstRun {
         if matches!(self.step, Step::HaLogin(_)) {
             return self.ha_form(ctx, i18n);
         }
+        if matches!(self.step, Step::ConfirmScan { .. }) {
+            return self.confirm_form(ctx, i18n);
+        }
         self.address_form(ctx, i18n, can_scan)
+    }
+
+    /// "Pair with <hub>?" after a verified scan (owner decision E8).
+    fn confirm_form(&mut self, ctx: &egui::Context, i18n: &I18n) -> Option<Request> {
+        use floorlight_ui::ds::text;
+        use floorlight_ui::ds::widgets::{Button, ButtonKind};
+        let Step::ConfirmScan { target, .. } = &self.step else {
+            return None;
+        };
+        let t = floorlight_ui::ds::tokens(ctx);
+        let mut args = floorlight_ui::FluentArgs::new();
+        args.set("hub", target.host.clone());
+        let title = i18n.t_args("ios-setup-confirm", Some(&args)).into_owned();
+        let address = target.address();
+        let (mut pair, mut cancel) = (false, false);
+        floorlight_ui::ds::surfaces::Dialog::new("ios-setup-confirm", &title).show_with_footer(
+            ctx,
+            |ui| {
+                ui.label(text::mono(address.as_str(), &t).color(t.dim));
+                ui.label(text::small(i18n.t("ios-setup-verified").as_ref(), &t).color(t.ok));
+            },
+            |ui| {
+                pair = Button::new(&i18n.t("ios-setup-pair"))
+                    .kind(ButtonKind::Primary)
+                    .show(ui)
+                    .clicked();
+                cancel = Button::new(&i18n.t("ios-setup-cancel"))
+                    .kind(ButtonKind::Ghost)
+                    .show(ui)
+                    .clicked();
+            },
+        );
+        if cancel {
+            self.cancel_scan();
+            return None;
+        }
+        if pair { self.confirm_scan() } else { None }
     }
 
     fn ha_form(&mut self, ctx: &egui::Context, i18n: &I18n) -> Option<Request> {
@@ -527,7 +610,7 @@ impl FirstRun {
                             open_ha = true;
                         }
                     }
-                    Step::Pair { .. } | Step::HaLogin(_) => {}
+                    Step::Pair { .. } | Step::HaLogin(_) | Step::ConfirmScan { .. } => {}
                 }
             });
         if submit {
@@ -597,14 +680,21 @@ mod tests {
         );
     }
 
+    /// Owner decision E8: a scanned code whose fingerprint matches asks once, then pairs.
     #[test]
-    fn a_scanned_code_with_a_matching_fingerprint_pairs_at_once() {
+    fn a_scanned_code_with_a_matching_fingerprint_asks_once_then_pairs() {
         let mut f = FirstRun::new("iPhone");
         let fp = "11".repeat(32);
         let r = f.scanned(&format!("https://zima:7420/pair?code=123456&fp={fp}"));
         assert_eq!(r, Some(Request::Probe(target("zima"))));
         assert_eq!(
             f.probed(Ok([0x11; 32])),
+            None,
+            "nothing pairs before the tap"
+        );
+        assert!(matches!(&f.step, Step::ConfirmScan { code, .. } if code == "123456"));
+        assert_eq!(
+            f.confirm_scan(),
             Some(Request::Pair {
                 target: target("zima"),
                 fingerprint: [0x11; 32],
@@ -613,6 +703,20 @@ mod tests {
             })
         );
         assert!(matches!(f.step, Step::Pair { verified: true, .. }));
+        assert_eq!(f.confirm_scan(), None, "only from the confirmation");
+    }
+
+    #[test]
+    fn cancelling_a_verified_scan_pairs_nothing() {
+        let mut f = FirstRun::new("iPhone");
+        let fp = "11".repeat(32);
+        f.scanned(&format!("https://zima:7420/pair?code=123456&fp={fp}"));
+        f.probed(Ok([0x11; 32]));
+        f.cancel_scan();
+        assert!(
+            matches!(&f.step, Step::Address { error: None, address } if address == "zima:7420")
+        );
+        assert_eq!(f.confirm_scan(), None);
     }
 
     #[test]
@@ -767,10 +871,21 @@ mod tests {
                 Step::Probing { .. } => {
                     f.probed(Ok([3; 32]));
                 }
-                Step::Pair { .. } | Step::HaLogin(_) => {}
+                Step::Pair { .. } | Step::HaLogin(_) | Step::ConfirmScan { .. } => {}
             }
         }
         assert!(matches!(f.step, Step::Pair { .. }));
+        // the confirmation of a verified scan draws too
+        f.scanned(&format!(
+            "https://zima:7420/pair?code=654321&fp={}",
+            "03".repeat(32)
+        ));
+        f.probed(Ok([3; 32]));
+        assert!(matches!(f.step, Step::ConfirmScan { .. }));
+        let mut out = ctx.run_ui(egui::RawInput::default(), |root| {
+            let _ = f.show(root.ctx(), &i18n, true);
+        });
+        out.textures_delta.clear();
         f.open_ha();
         let mut out = ctx.run_ui(egui::RawInput::default(), |root| {
             let _ = f.show(root.ctx(), &i18n, false);

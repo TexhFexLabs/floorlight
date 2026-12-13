@@ -28,7 +28,7 @@ To ship the Rust core to another Xcode project: `ios/build-rust.sh --xcframework
 ## First start
 
 1. On the hub, open **Settings → Devices** and create a pairing code (or run `floorlight hub pair --role controller` on the hub machine).
-2. In the app, tap **Scan pairing code** and point the camera at the code. If the code carries the certificate fingerprint, the app checks it and pairs at once. Otherwise:
+2. In the app, tap **Scan pairing code** and point the camera at the code. If the code carries the certificate fingerprint, the app checks it and asks once, **Pair with <hub>?**; tap **Pair**. Otherwise:
 3. Type the hub's address (`192.168.1.10` or `hub.local:7420`) and tap **Continue**. Compare the fingerprint the app shows with the one next to the code on the hub, type the 6-digit code and tap **Pair**.
 
 **Try the demo** opens a demo house without a hub.

@@ -1,6 +1,7 @@
 //! The iOS app's first run against a real hub on loopback TLS (ADR 0071): a scanned
-//! pairing code with the certificate fingerprint pairs without asking, the credentials go
-//! to the Keychain callback, and the link brings the hub's house and states.
+//! pairing code with the certificate fingerprint pairs after one confirming tap (owner
+//! decision E8), the credentials go to the Keychain callback, and the link brings the
+//! hub's house and states.
 
 #[path = "../../app/tests/support/mod.rs"]
 mod support;
@@ -36,6 +37,24 @@ impl Platform for TestPlatform {
     fn open_url(&self, _: &str) {}
     fn copy_text(&self, _: &str) {}
     fn request_scan(&self, _: ScanKind) {}
+}
+
+/// Scans `qr`, waits for the "Pair with <hub>?" confirmation (nothing is paired before
+/// it) and taps "Pair".
+fn scan_and_confirm(app: &mut MobileApp, p: &TestPlatform, qr: &str) {
+    app.scanned(ScanKind::PairingQr, qr.as_bytes());
+    assert!(
+        run_until(app, p, |a| a
+            .first_run()
+            .is_some_and(|f| matches!(f.step, Step::ConfirmScan { .. }))),
+        "the verified scan asks first"
+    );
+    assert!(!app.linked() || app.credentials().hub.is_none());
+    let pair = app
+        .first_run_mut()
+        .and_then(|f| f.confirm_scan())
+        .expect("Pair sends the pairing");
+    app.submit_first_run(pair);
 }
 
 fn hex(b: &[u8]) -> String {
@@ -90,9 +109,10 @@ fn a_scanned_code_pairs_and_the_hub_fills_the_app() {
     let mut app = MobileApp::new(&cfg, platform.clone()).unwrap();
     assert!(app.in_first_run());
 
-    app.scanned(
-        ScanKind::PairingQr,
-        format!("https://{}/pair?code={code}&fp={}", hub.addr, hex(&fp)).as_bytes(),
+    scan_and_confirm(
+        &mut app,
+        &platform,
+        &format!("https://{}/pair?code={code}&fp={}", hub.addr, hex(&fp)),
     );
     assert!(
         run_until(&mut app, &platform, MobileApp::linked),
@@ -300,7 +320,7 @@ fn new_app(tag: &str) -> (MobileApp, Arc<TestPlatform>, std::path::PathBuf) {
 fn a_revoked_device_returns_to_the_first_run_and_pairs_again() {
     let hub = support::start_demo(false);
     let (mut app, platform, dir) = new_app("revoked");
-    app.scanned(ScanKind::PairingQr, pairing_qr(&hub).as_bytes());
+    scan_and_confirm(&mut app, &platform, &pairing_qr(&hub));
     assert!(run_until(&mut app, &platform, |a| a.linked()
         && a.shell().scene.rev > 0));
     let mut admin = hub.client(&hub.admin.token);
@@ -335,7 +355,7 @@ fn a_revoked_device_returns_to_the_first_run_and_pairs_again() {
         "the Keychain item is deleted"
     );
     // pairing again reuses the running link
-    app.scanned(ScanKind::PairingQr, pairing_qr(&hub).as_bytes());
+    scan_and_confirm(&mut app, &platform, &pairing_qr(&hub));
     assert!(
         run_until(&mut app, &platform, |a| a.linked()
             && !a.in_first_run()
@@ -380,7 +400,7 @@ fn a_device_paired_on_the_lan_adds_home_assistant_access() {
     let mock = mock_ha();
     let _addon = enable_addon(&mock);
     let (mut app, platform, dir) = new_app("addha");
-    app.scanned(ScanKind::PairingQr, pairing_qr(&hub).as_bytes());
+    scan_and_confirm(&mut app, &platform, &pairing_qr(&hub));
     assert!(run_until(&mut app, &platform, MobileApp::linked));
     assert!(app.add_ha_access(), "the form opens over the running link");
     assert!(app.first_run().is_some_and(|f| f.is_adding()));

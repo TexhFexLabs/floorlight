@@ -74,6 +74,8 @@ Release candidate for 1.3.0, for the owner's tests in Home Assistant and on the 
 - Room sheet: single devices can opt out of "All on" / "All off" (a fridge or server plug):
   a switch in the editor's object inspector, `room_switch: false` in the house file.
 - A tap on a robot vacuum asks before it starts a clean; pausing still works with one tap.
+- iOS app: after scanning a pairing code that carries the hub's fingerprint, the app asks once,
+  "Pair with <hub>?", instead of pairing on its own.
 
 ### Fixed
 
