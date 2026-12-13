@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0-rc.3] – 2026-12-13
+
+Third release candidate: fixes and the new look from the owner's rc.2 test.
+
 ### Changed
 
 - The 3D scene looks like a neon floor plan (ADR 0077): in Neon and in Mono Dark, the

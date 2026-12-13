@@ -3,6 +3,11 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 1.3.0-rc.3
+- Walls follow the view: walls you look at from the front go down, walls behind stay up, inside walls drop when they hide part of a room. Tip: mark a terrace or balcony as "Outdoor" in the editor.
+- Quality "Auto" climbs back up when the device has headroom and no longer gets stuck at Low on phones.
+- A neon floor-plan look: glowing lines at every quality level (phones and the Home Assistant panel included) in Neon and, more subtly, in Mono Dark.
+
 ## 1.3.0-rc.2
 - Pairing a browser on the add-on's own address works again (it failed with "foreign origin"), and the pairing page fits phones.
 - Status callouts in the 3D view stay on screen on phones.
