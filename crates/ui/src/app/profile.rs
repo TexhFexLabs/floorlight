@@ -88,14 +88,10 @@ pub fn apply_value(s: &mut DeviceSettings, key: FieldKey, v: &str) -> bool {
             }
             _ => return false,
         },
+        // a built-in value or an extra source (`power`, `sensor:<key>`; owner E1)
         FieldKey::Heatmap => {
-            if v == "none" {
-                s.prefs.heatmap = None;
-            } else {
-                match floorlight_render::heat::HeatValue::parse(v) {
-                    Some(h) => s.prefs.heatmap = Some(h),
-                    None => return false,
-                }
+            if !s.prefs.set_heatmap(v) {
+                return false;
             }
         }
         FieldKey::Roof => match v.parse() {
@@ -175,7 +171,7 @@ pub fn value_of(s: &DeviceSettings, key: FieldKey) -> Option<String> {
         FieldKey::Motion => s.prefs.motion.as_str().into(),
         FieldKey::MarkerDensity => s.prefs.marker_density.as_str().into(),
         FieldKey::RoomLabelDist => s.prefs.room_label_dist_m.to_string(),
-        FieldKey::Heatmap => s.prefs.heatmap.map_or("none", |h| h.as_str()).into(),
+        FieldKey::Heatmap => s.prefs.heatmap_value().into_owned(),
         FieldKey::Roof => s.prefs.roof.to_string(),
         FieldKey::KioskIdleHome => s.kiosk.idle_home_s.to_string(),
         FieldKey::KioskDim => s.kiosk.dim_s.to_string(),
@@ -479,6 +475,26 @@ mod tests {
         let s = resolve(&DeviceSettings::default(), &v);
         assert_eq!(s.prefs.motion, crate::ds::MotionMode::Reduced);
         assert_eq!(s.prefs.quality, floorlight_render::Quality::Auto);
+    }
+
+    /// Owner E1: the synced `heatmap` field carries an extra source in the same value.
+    #[test]
+    fn the_heatmap_field_carries_an_extra_source() {
+        use crate::features::heat_sources::HeatSource;
+        let mut s = DeviceSettings::default();
+        assert!(apply_value(&mut s, FieldKey::Heatmap, "sensor:illuminance"));
+        assert_eq!(
+            s.prefs.heat_extra,
+            Some(HeatSource::Sensor("illuminance".into()))
+        );
+        assert_eq!(
+            value_of(&s, FieldKey::Heatmap).as_deref(),
+            Some("sensor:illuminance")
+        );
+        assert!(apply_value(&mut s, FieldKey::Heatmap, "co2"));
+        assert_eq!(s.prefs.heat_extra, None);
+        assert!(!apply_value(&mut s, FieldKey::Heatmap, "sensor:"));
+        assert_eq!(value_of(&s, FieldKey::Heatmap).as_deref(), Some("co2"));
     }
 
     #[test]

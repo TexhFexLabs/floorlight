@@ -65,6 +65,9 @@ Release candidate for 1.3.0, for the owner's tests in Home Assistant and on the 
   opened by 1.2.
 - Protocol 6 (ADR 0068): the 1.3 app, web client and hub (add-on) must be updated together;
   a 1.2 app and a 1.3 hub refuse each other with a clear message.
+- The heatmap's extra source (power, signal strength, light, …) is kept after a restart, in
+  the same `heatmap` setting as temperature, humidity and CO₂ (`power`, `sensor:<kind>`), and
+  syncs with the device profile like them.
 
 ### Fixed
 

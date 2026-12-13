@@ -99,17 +99,17 @@ impl Host for FakeHost {
         }
     }
     fn prefs(&mut self) -> DevicePrefs {
-        self.prefs
+        self.prefs.clone()
     }
     fn set_prefs(&mut self, prefs: &DevicePrefs) {
-        self.prefs = *prefs;
+        self.prefs = prefs.clone();
     }
     fn process_info(&self) -> floorlight_ui::app::settings::ProcessInfo {
         self.process.clone()
     }
     fn device_settings(&mut self) -> floorlight_ui::app::settings::DeviceSettings {
         let mut d = self.device.clone();
-        d.prefs = self.prefs;
+        d.prefs = self.prefs.clone();
         d
     }
     fn set_device_settings(
@@ -118,7 +118,7 @@ impl Host for FakeHost {
     ) -> Result<(), String> {
         self.stores += 1;
         self.device = s.clone();
-        self.prefs = s.prefs;
+        self.prefs = s.prefs.clone();
         Ok(())
     }
     fn pick_file(&mut self, purpose: floorlight_ui::app::host::FilePurpose) {

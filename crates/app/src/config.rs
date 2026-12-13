@@ -539,7 +539,7 @@ impl DeviceConfig {
             );
             t.insert(
                 "heatmap".into(),
-                toml::Value::String(p.heatmap.map_or("none", |h| h.as_str()).into()),
+                toml::Value::String(p.heatmap_value().into_owned()),
             );
             t.insert(
                 "quality".into(),
@@ -1220,6 +1220,7 @@ mod tests {
             marker_density: MarkerDensity::None,
             room_label_dist_m: 7.5,
             heatmap: Some(floorlight_render::heat::HeatValue::Humidity),
+            heat_extra: None,
             quality: floorlight_render::Quality::Low,
             roof: false,
             motion: floorlight_ui::ds::MotionMode::Reduced,
@@ -1234,6 +1235,20 @@ mod tests {
         let back = DeviceConfig::load(&path).unwrap();
         assert_eq!(back.prefs(), p);
         assert_eq!(back.touch_pin(), Some("sha256$00$11"));
+        // owner E1: an extra heatmap source survives a restart in the same `heatmap` key
+        let mut extra = p.clone();
+        extra.heatmap = None;
+        extra.heat_extra = Some(floorlight_ui::features::heat_sources::HeatSource::Sensor(
+            "signal_strength".into(),
+        ));
+        c.set_prefs(&extra);
+        c.save(&path).unwrap();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("heatmap = \"sensor:signal_strength\"")
+        );
+        assert_eq!(DeviceConfig::load(&path).unwrap().prefs(), extra);
         std::fs::write(
             &path,
             "[viewer]\nmarker_density = 3\nroom_label_distance_m = 9\n",

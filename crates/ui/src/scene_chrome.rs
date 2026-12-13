@@ -116,8 +116,6 @@ pub struct SceneChromeCtx<'a> {
     pub media_show: bool,
     /// The extra heatmap sources this house offers (power, sensor kinds; ADR 0067).
     pub heat_extra: &'a [crate::features::heat_sources::SourceEntry],
-    /// The extra source shown now, if any.
-    pub heat_extra_on: Option<&'a crate::features::heat_sources::HeatSource>,
 }
 
 /// Outputs produced by user interactions with the 3D chrome this frame.
@@ -129,7 +127,8 @@ pub struct SceneChromeOut {
     pub import: bool,
     /// The media pill was switched on or off in the layers menu.
     pub media_show: Option<bool>,
-    /// The heatmap menu picked an extra source (`Some(None)`: back to a built-in one).
+    /// The heatmap menu picked an extra source (`Some(None)`: back to a built-in one). The
+    /// pick is already in [`DevicePrefs::heat_extra`]; this only says it changed.
     pub heat_extra: Option<Option<crate::features::heat_sources::HeatSource>>,
 }
 
@@ -496,6 +495,7 @@ pub fn show(
                 let before = prefs.heatmap;
                 Segmented::new("heat-value", &mut prefs.heatmap, &opts).show(ui);
                 if prefs.heatmap != before {
+                    prefs.heat_extra = None;
                     out.heat_extra = Some(None);
                 }
                 // more sources this house offers: power, signal strength, light, … (1.3)
@@ -524,7 +524,7 @@ pub fn show(
                                 _ => String::new(),
                             },
                         };
-                        let on = ctx.heat_extra_on == Some(&e.source);
+                        let on = prefs.heat_extra.as_ref() == Some(&e.source);
                         let count = (e.rooms + e.points).to_string();
                         if crate::ds::widgets::MenuItem::new(&label)
                             .detail(&count)
@@ -533,7 +533,8 @@ pub fn show(
                             .clicked()
                         {
                             prefs.heatmap = None;
-                            out.heat_extra = Some((!on).then(|| e.source.clone()));
+                            prefs.heat_extra = (!on).then(|| e.source.clone());
+                            out.heat_extra = Some(prefs.heat_extra.clone());
                         }
                     }
                 }

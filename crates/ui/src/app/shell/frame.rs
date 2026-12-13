@@ -130,7 +130,7 @@ impl Shell {
             sun,
             ..
         } = self.prepare_frame(now_ms, dt_ms, host);
-        let mut new_prefs = prefs;
+        let mut new_prefs = prefs.clone();
         // where Auto stepped to is this device's next start (ADR 0065)
         if let Some(step) = self.auto_save.take() {
             new_prefs.auto_step = Some(step);
@@ -389,7 +389,7 @@ impl Shell {
             self.state.set_theme_choice(d.theme);
             self.ui.process = host.process_info();
         }
-        let prefs = *self.prefs.get_or_insert_with(|| host.prefs());
+        let prefs = self.prefs.get_or_insert_with(|| host.prefs()).clone();
         // this device's profile from the hub (phase 10): never per frame, only on change
         if self.state.replica.profile_rev() != self.profile_seen {
             self.profile_seen = self.state.replica.profile_rev();
@@ -405,7 +405,7 @@ impl Shell {
             let text = self.ui.i18n.t("profile-conflict").into_owned();
             self.ui.notice_text = Some((text, now_ms + 6_000));
         }
-        let prefs = self.prefs.unwrap_or(prefs);
+        let prefs = self.prefs.clone().unwrap_or(prefs);
         // the motion preference applies at once, in every frame path (P8.6.3)
         let motion = crate::ds::motion::effective(prefs.motion, prefs.quality);
         crate::ds::set_motion(&self.egui_ctx, motion);
@@ -420,10 +420,10 @@ impl Shell {
             self.heat_stale = true;
             self.heat_entries =
                 crate::features::heat_sources::discover(&self.scene.house, &self.state.replica);
-            self.ui.heat_extra_changed = self.ui.heat_extra.is_some();
+            self.ui.heat_extra_changed = prefs.heat_extra.is_some();
         }
         // an extra heatmap source (power, signal strength, …) replaces the built-in one
-        let extra = self.ui.heat_extra.clone().filter(|_| self.editor.is_none());
+        let extra = prefs.heat_extra.clone().filter(|_| self.editor.is_none());
         if std::mem::take(&mut self.ui.heat_extra_changed)
             || self.source_heat.source() != extra.as_ref()
         {

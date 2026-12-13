@@ -155,7 +155,7 @@ impl Shell {
         if lang != self.ui.i18n.lang() {
             self.ui.i18n = crate::I18n::new(&lang);
         }
-        self.prefs = Some(s.prefs);
+        self.prefs = Some(s.prefs.clone());
         self.ui.osk_mode = s.osk;
         self.ui.media_bar.settings = s.media.clone();
         self.ui.quick_bar.choice = s.quick.clone();
