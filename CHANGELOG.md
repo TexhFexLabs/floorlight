@@ -79,6 +79,8 @@ Release candidate for 1.3.0, for the owner's tests in Home Assistant and on the 
 - iOS app: coming back from the background, it tries the direct LAN connection first (up to
   3 s) and only then Home Assistant, so at home it no longer stays on the slower route.
 - iOS app icon: written without an alpha channel, as the App Store requires.
+- iOS app on a device without LiDAR: **Import** opens Files to pick a RoomPlan export (JSON)
+  and imports it like a scan, instead of only saying that scanning needs LiDAR.
 
 ### Fixed
 

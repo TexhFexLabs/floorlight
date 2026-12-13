@@ -3,6 +3,7 @@
 // native scanners; everything on screen is drawn by Rust (the shared egui shell).
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 struct FloorlightApp: App {
@@ -37,6 +38,21 @@ struct RootView: View {
                     onError: { message in bridge.scanFailed(.room, message: message) }
                 )
             }
+            // without LiDAR: a RoomPlan export (JSON) from Files (owner decision E11)
+            .fileImporter(
+                isPresented: $bridge.showRoomFilePicker,
+                allowedContentTypes: [.json],
+                allowsMultipleSelection: false,
+                onCompletion: { result in
+                    switch result {
+                    case .success(let urls):
+                        if let url = urls.first { bridge.roomFilePicked(url) } else { bridge.scanCancelled(.room) }
+                    case .failure(let error):
+                        bridge.scanFailed(.room, message: error.localizedDescription)
+                    }
+                },
+                onCancellation: { bridge.scanCancelled(.room) }
+            )
     }
 }
 

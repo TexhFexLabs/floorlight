@@ -2,7 +2,8 @@
 // RoomPlan's own Codable CapturedStructure (StructureBuilder, iOS 17), encoded as JSON
 // and imported by Rust (crates/house/src/import/roomplan.rs). If the structure cannot
 // be built, the single CapturedRoom is sent instead (the importer reads both). Needs a
-// device with LiDAR.
+// device with LiDAR; without one, RustBridge offers a RoomPlan export file from Files
+// instead (owner decision E11).
 //
 // The sheet is a full-screen cover, so it always offers a way out: Cancel, and every
 // failure dismisses it with a message (review phase-13 I5).

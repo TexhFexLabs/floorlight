@@ -62,7 +62,7 @@ The app draws only when something changes. In the background it stops drawing; w
 
 ## Scanning rooms (RoomPlan)
 
-On an iPhone or iPad with LiDAR, **Import** in the editor opens Apple's room scan. Tap the cross to leave it without importing. When you tap the check mark, floorlight turns the scan into walls, doors, windows, rooms and furniture boxes and opens the import preview; saving needs the admin role on the hub. Details: [ADR 0074](../decisions/0074-roomplan-import.md).
+On an iPhone or iPad with LiDAR, **Import** in the editor opens Apple's room scan. Tap the cross to leave it without importing. When you tap the check mark, floorlight turns the scan into walls, doors, windows, rooms and furniture boxes and opens the import preview; saving needs the admin role on the hub. On a device without LiDAR, **Import** opens Files instead: pick a RoomPlan export (the JSON of a scan made on another device) and it goes through the same preview. Details: [ADR 0074](../decisions/0074-roomplan-import.md).
 
 ## Limits
 
