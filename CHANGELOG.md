@@ -77,6 +77,9 @@ Release candidate for 1.3.0, for the owner's tests in Home Assistant and on the 
 
 ### Fixed
 
+- Editor: a floor-plan picture larger than 1 MiB no longer drops the connection from the web
+  client or the iOS app (on the LAN and through Home Assistant); up to 8 MiB is accepted, well
+  inside Home Assistant's 16 MiB ingress limit.
 - No more big black bars above and below floorlight in the Home Assistant app.
 - Phone: the dashboard's server tabs and KPI cards no longer run past the screen edge.
 - A terrace drawn over part of a room no longer flickers against the room's floor.

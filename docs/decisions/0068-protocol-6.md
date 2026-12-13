@@ -58,6 +58,14 @@ clients included, which have no file system.
 - [C] The house refers to the asset by id (`Floor.underlay`, ADR 0067). Clients fetch it
   once per id and keep a few grey textures. Settings bundles carry `houses/assets/*.png`
   (checked as PNG within the limits on import, skipped when the same id exists).
+- [C] Amendment (owner decision E6, 2026-12-13): message sizes through Home Assistant's
+  ingress. HA core (`homeassistant/components/hassio/ingress.py`) and the Supervisor
+  (`supervisor/api/ingress.py`) both proxy WebSockets with `MAX_WEBSOCKET_MESSAGE_SIZE =
+  16 MiB` on each side; HTTP bodies are capped at 16 MiB (`client_max_size`). A `PutAsset`
+  (≤ 8 MiB plus a few header bytes) and an `Asset` answer (≤ 4 MiB) fit, so the limits stay.
+  The hub itself closed a remote session on any frame above 1 MiB except `SaveHouse` and
+  `ImportBundle`; `PutAsset` now shares their 16 MiB bound. Not measured against a real
+  Supervisor.
 - [C] Grey instead of colour: a plan only needs lines, grey is a quarter of RGBA on the wire
   and in memory, and the editor tints it with the theme.
 

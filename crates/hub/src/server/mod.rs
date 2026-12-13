@@ -50,8 +50,15 @@ pub const HUB_PORT: u16 = 7420;
 /// The largest client message, except `SaveHouse`.
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 
-/// The largest `SaveHouse` message (a whole house document).
+/// The largest `SaveHouse` message (a whole house document), also the bound for the other
+/// large uploads (`ImportBundle`, `PutAsset`).
 pub const MAX_SAVE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Home Assistant's add-on ingress passes WebSocket messages up to this size on every hop
+/// (HA core `hassio/ingress.py` and the Supervisor's `api/ingress.py`:
+/// `MAX_WEBSOCKET_MESSAGE_SIZE = 16 MiB`, checked 2026-12-13). A client message larger
+/// than this never reaches an add-on hub.
+pub const HA_INGRESS_MAX_MSG: usize = 16 * 1024 * 1024;
 
 /// A remote session that cannot take a frame for this long is closed (review focus 4).
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -514,10 +521,11 @@ fn decode_frame(bytes: &[u8]) -> Option<ClientMsg> {
             return None;
         }
     };
-    // the house save and bundle uploads may use the whole message limit
+    // the house save and the uploads (bundles, floor plans ≤ 8 MiB) may use the whole
+    // message limit (owner decision E6: a plan above 1 MiB closed the session)
     let large_ok = matches!(
         msg,
-        ClientMsg::SaveHouse { .. } | ClientMsg::ImportBundle { .. }
+        ClientMsg::SaveHouse { .. } | ClientMsg::ImportBundle { .. } | ClientMsg::PutAsset { .. }
     );
     if bytes.len() > MAX_FRAME_BYTES && !large_ok {
         tracing::info!(
@@ -681,5 +689,39 @@ mod tests {
             apply: true,
         });
         assert!(max.len() <= MAX_SAVE_BYTES);
+    }
+
+    /// Owner decision E6 (2026-12-13): a floor-plan upload up to `ASSET_MAX_UPLOAD` (8 MiB)
+    /// is one frame; it closed the session above 1 MiB. Home Assistant's ingress passes
+    /// WebSocket messages up to 16 MiB, so the hub's own limit was the real one.
+    #[test]
+    fn a_large_floor_plan_upload_keeps_the_session() {
+        let plan = encode(&ClientMsg::PutAsset {
+            req: 1,
+            name: "plan.png".into(),
+            bytes: vec![7u8; 2 << 20],
+        });
+        assert!(matches!(
+            decode_frame(&plan),
+            Some(ClientMsg::PutAsset { .. })
+        ));
+        let max = encode(&ClientMsg::PutAsset {
+            req: u32::MAX,
+            name: "x".repeat(255).into(),
+            bytes: vec![7u8; floorlight_protocol::ASSET_MAX_UPLOAD],
+        });
+        assert!(max.len() <= MAX_SAVE_BYTES);
+        assert!(
+            max.len() <= HA_INGRESS_MAX_MSG,
+            "fits Home Assistant's ingress"
+        );
+        // other requests keep the 1 MiB limit
+        let command = encode(&ClientMsg::GetHistory {
+            entities: vec![floorlight_protocol::EntityRef::new(
+                floorlight_protocol::SourceId(0),
+                &"x".repeat(MAX_FRAME_BYTES + 1),
+            )],
+        });
+        assert_eq!(decode_frame(&command), None);
     }
 }
