@@ -3,6 +3,11 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 1.3.0-rc.2
+- Pairing a browser on the add-on's own address works again (it failed with "foreign origin"), and the pairing page fits phones.
+- Status callouts in the 3D view stay on screen on phones.
+- Devices can opt out of "All on / All off", a robot vacuum asks before it starts, viewers only see placed cameras, the heatmap keeps its extra source, floor-plan pictures up to 8 MiB.
+
 ## 1.3.0-rc.1
 - Release candidate of 1.3: new clean interface (tabs, real dialogs, back button everywhere), sharper 3D lines and lamp symbols, a fast mobile quality tier, no black bars in the Home Assistant app, music controls hidden by default, room sheet, drag to dim, cameras, people, energy, appliances and vacuums. Your house file is migrated to schema 2; a backup is kept. Back up the add-on before you update.
 

@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0-rc.2] – 2026-12-13
+
+Second release candidate: the owner's decisions on the open questions and fixes from the
+first phone test.
+
+### Changed
+
+- The heatmap's extra source (power, signal strength, light, …) is kept after a restart, in
+  the same `heatmap` setting as temperature, humidity and CO₂ (`power`, `sensor:<kind>`), and
+  syncs with the device profile like them.
+- Cameras: a viewer device (a hallway kiosk, a guest phone) only sees pictures of cameras
+  placed in the house; cameras Home Assistant has but the house does not show stay hidden
+  for it.
+- Room sheet: single devices can opt out of "All on" / "All off" (a fridge or server plug):
+  a switch in the editor's object inspector, `room_switch: false` in the house file.
+- A tap on a robot vacuum asks before it starts a clean; pausing still works with one tap.
+- iOS app: after scanning a pairing code that carries the hub's fingerprint, the app asks once,
+  "Pair with <hub>?", instead of pairing on its own.
+- iOS app: coming back from the background, it tries the direct LAN connection first (up to
+  3 s) and only then Home Assistant, so at home it no longer stays on the slower route.
+- iOS app icon: written without an alpha channel, as the App Store requires.
+- iOS app on a device without LiDAR: **Import** opens Files to pick a RoomPlan export (JSON)
+  and imports it like a scan, instead of only saying that scanning needs LiDAR.
+
+### Fixed
+
+- Pairing a browser on the hub's own address works again: the page made browsers send
+  `Origin: null`, which the hub refused as "foreign origin".
+- The pairing page fits phones (fields, text and button ran past the screen edge, the
+  button's label was cut off), follows the system's light or dark mode, and no longer makes
+  iOS Safari zoom into the code fields.
+- Editor: a floor-plan picture larger than 1 MiB no longer drops the connection from the web
+  client or the iOS app (on the LAN and through Home Assistant); up to 8 MiB is accepted, well
+  inside Home Assistant's 16 MiB ingress limit.
+- Phone: status callouts in the 3D view stay on screen and no longer lie under the title or
+  the tool buttons; the status line under the title keeps each item whole when it wraps.
+
 ## [1.3.0-rc.1] – 2026-12-13
 
 Release candidate for 1.3.0, for the owner's tests in Home Assistant and on the phone.
@@ -65,28 +102,9 @@ Release candidate for 1.3.0, for the owner's tests in Home Assistant and on the 
   opened by 1.2.
 - Protocol 6 (ADR 0068): the 1.3 app, web client and hub (add-on) must be updated together;
   a 1.2 app and a 1.3 hub refuse each other with a clear message.
-- The heatmap's extra source (power, signal strength, light, …) is kept after a restart, in
-  the same `heatmap` setting as temperature, humidity and CO₂ (`power`, `sensor:<kind>`), and
-  syncs with the device profile like them.
-- Cameras: a viewer device (a hallway kiosk, a guest phone) only sees pictures of cameras
-  placed in the house; cameras Home Assistant has but the house does not show stay hidden
-  for it.
-- Room sheet: single devices can opt out of "All on" / "All off" (a fridge or server plug):
-  a switch in the editor's object inspector, `room_switch: false` in the house file.
-- A tap on a robot vacuum asks before it starts a clean; pausing still works with one tap.
-- iOS app: after scanning a pairing code that carries the hub's fingerprint, the app asks once,
-  "Pair with <hub>?", instead of pairing on its own.
-- iOS app: coming back from the background, it tries the direct LAN connection first (up to
-  3 s) and only then Home Assistant, so at home it no longer stays on the slower route.
-- iOS app icon: written without an alpha channel, as the App Store requires.
-- iOS app on a device without LiDAR: **Import** opens Files to pick a RoomPlan export (JSON)
-  and imports it like a scan, instead of only saying that scanning needs LiDAR.
 
 ### Fixed
 
-- Editor: a floor-plan picture larger than 1 MiB no longer drops the connection from the web
-  client or the iOS app (on the LAN and through Home Assistant); up to 8 MiB is accepted, well
-  inside Home Assistant's 16 MiB ingress limit.
 - No more big black bars above and below floorlight in the Home Assistant app.
 - Phone: the dashboard's server tabs and KPI cards no longer run past the screen edge.
 - A terrace drawn over part of a room no longer flickers against the room's floor.
