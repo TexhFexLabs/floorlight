@@ -91,7 +91,10 @@ jobs:
         with:
           tool: cross
       # GPU crates are build-only on aarch64; everything else runs its tests under QEMU.
-      - run: cross test --target aarch64-unknown-linux-gnu --workspace --exclude floorlight-render --exclude floorlight-app
+      # floorlight-mobile is the iOS core (ADR 0071): no aarch64 Linux target, and its
+      # dev-dependency on floorlight-app would switch on the hub server's TLS tests,
+      # whose openssl-made certificate the cross image cannot produce the same way
+      - run: cross test --target aarch64-unknown-linux-gnu --workspace --exclude floorlight-render --exclude floorlight-app --exclude floorlight-mobile
       - run: cross build --target aarch64-unknown-linux-gnu -p floorlight-render -p floorlight-app
 
   wasm:
