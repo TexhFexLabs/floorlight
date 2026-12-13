@@ -340,3 +340,10 @@ Rejected:
 `objc2-foundation` `=0.2.2` as a direct macOS-only dependency of `floorlight-app`, features `std` and `NSData`. It is already in the tree at this version (through `objc2-app-kit` and winit), so the lockfile gains no crate. `objc2-app-kit` gains the features `NSApplication` and `NSImage`. A bare binary (`cargo run`, `target/release/floorlight`) has no bundle icon, so macOS showed the generic "exec" icon in the Dock; the app now sets the Dock icon at start from the embedded `floorlight.icns` (the same file as the bundle) when it does not run from a `.app`. The `unsafe` setter call sits in `crates/app/src/macos_window.rs` next to the title-bar code, with a SAFETY note.
 
 Rejected: the `.png` masters (no Apple-grid margin, so the icon would look larger than every other Dock icon), and only documenting "start the `.app`" (owners and contributors run `cargo run`).
+
+## Addendum 26 (2026-12-13, 1.3 binary budget) [C]
+`flate2` (workspace pin `=1.1.11`, feature `zlib-rs`) as an optional dependency of `floorlight-hub`, behind its `server` feature (where the embedded web client is served). It is already in the tree at this version (through `zip` in `floorlight-app` and in `xtask`), so the lockfile gains no crate. With the 1.3 web client (`opt-level 3`, ADR 0065) the release binary with the embedded web client measured 41.3 MiB on Linux CI against the 40 MiB budget (SPEC §7). The hub now embeds files over 256 KiB that have a `.gz` sibling (the wasm and the JS glue) only compressed and inflates them per request for a client that refuses gzip (every browser accepts it, so this path is rare). That removes about 10 MiB of duplicate data; the budget stays as it is.
+
+Also in the 1.3 rework, without a new crate: `web-sys` gains the `History` feature (browser back and the address bar, ADR 0061).
+
+Rejected: raising the binary budget (owner rule: never loosen a budget silently), going back to `opt-level "z"` for the web build (about 22 % more main-thread time on phones, ADR 0065), and always sending gzip regardless of `Accept-Encoding`.

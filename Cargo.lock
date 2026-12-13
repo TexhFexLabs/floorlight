@@ -1102,6 +1102,7 @@ name = "floorlight-hub"
 version = "1.2.3"
 dependencies = [
  "axum",
+ "flate2",
  "floorlight-core",
  "floorlight-protocol",
  "futures-util",

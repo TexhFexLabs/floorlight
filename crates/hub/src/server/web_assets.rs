@@ -8,15 +8,31 @@ use axum::response::{IntoResponse, Response};
 pub struct Asset {
     /// Relative to the site root, without a leading `/` (`index.html`, `icons/icon-192.png`).
     pub path: &'static str,
+    /// The plain bytes; empty for a large file that is embedded gzip-only (`build.rs`).
     pub raw: &'static [u8],
     pub gz: Option<&'static [u8]>,
 }
 
 include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
 
-/// An embedded file's bytes (uncompressed).
+/// An embedded file's bytes (uncompressed); `None` for gzip-only files.
 pub fn raw(path: &str) -> Option<&'static [u8]> {
-    ASSETS.iter().find(|a| a.path == path).map(|a| a.raw)
+    ASSETS
+        .iter()
+        .find(|a| a.path == path)
+        .map(|a| a.raw)
+        .filter(|r| !r.is_empty())
+}
+
+/// Inflates a gzip-only file for a client that refuses gzip (rare: every browser accepts
+/// it). `None` when the embedded data is broken.
+fn inflate(gz: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(gz)
+        .read_to_end(&mut out)
+        .ok()?;
+    Some(out)
 }
 
 /// Whether this hub carries the web client.
@@ -70,11 +86,15 @@ pub fn serve_from(table: &[Asset], path: &str, accept_encoding: Option<&str>) ->
     let Some(asset) = table.iter().find(|a| a.path == path) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let (body, gz) = match asset.gz {
-        Some(gz) if accepts_gzip(accept_encoding) => (gz, true),
-        _ => (asset.raw, false),
+    let mut res = match asset.gz {
+        Some(gz) if accepts_gzip(accept_encoding) => (StatusCode::OK, gz).into_response(),
+        Some(gz) if asset.raw.is_empty() => match inflate(gz) {
+            Some(plain) => (StatusCode::OK, plain).into_response(),
+            None => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        },
+        _ => (StatusCode::OK, asset.raw).into_response(),
     };
-    let mut res = (StatusCode::OK, body).into_response();
+    let gz = asset.gz.is_some() && accepts_gzip(accept_encoding);
     let h = res.headers_mut();
     h.insert(
         header::CONTENT_TYPE,
@@ -168,5 +188,25 @@ mod tests {
             serve_from(TABLE, "/../index.html", None).status(),
             StatusCode::NOT_FOUND
         );
+    }
+
+    /// 1.3 binary budget: a large file is embedded gzip-only; a client without gzip gets
+    /// it inflated, a browser gets the gzip as before.
+    #[test]
+    fn gzip_only_files_inflate_for_clients_without_gzip() {
+        use std::io::Write;
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        enc.write_all(b"plain wasm bytes").unwrap();
+        let gz: &'static [u8] = Box::leak(enc.finish().unwrap().into_boxed_slice());
+        let table: &'static [Asset] = Box::leak(Box::new([Asset {
+            path: "big.wasm",
+            raw: &[],
+            gz: Some(gz),
+        }]));
+        let r = serve_from(table, "/big.wasm", Some("gzip"));
+        assert_eq!(header(&r, header::CONTENT_ENCODING), Some("gzip"));
+        let r = serve_from(table, "/big.wasm", None);
+        assert_eq!(header(&r, header::CONTENT_ENCODING), None);
+        assert_eq!(r.status(), StatusCode::OK);
     }
 }

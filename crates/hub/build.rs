@@ -8,6 +8,9 @@
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
+/// Files larger than this with a `.gz` sibling are embedded compressed only.
+const GZ_ONLY_OVER: u64 = 256 * 1024;
+
 fn files(dir: &Path, base: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -61,10 +64,17 @@ fn main() {
             } else {
                 "None".into()
             };
+            // a large file with a gzip sibling is embedded once, compressed: the hub
+            // inflates it for the rare client without gzip (binary budget, SPEC §7)
+            let big = std::fs::metadata(&abs).map_or(0, |m| m.len()) > GZ_ONLY_OVER;
+            let raw = if big && gz != "None" {
+                "&[]".to_owned()
+            } else {
+                format!("include_bytes!({:?})", abs.display().to_string())
+            };
             let _ = writeln!(
                 table,
-                "    Asset {{ path: {name:?}, raw: include_bytes!({:?}), gz: {gz} }},",
-                abs.display().to_string()
+                "    Asset {{ path: {name:?}, raw: {raw}, gz: {gz} }},"
             );
         }
     }
