@@ -529,6 +529,20 @@ impl Shell {
             // room tags lie along their back wall unless the walls are low (U38)
             self.overlays
                 .set_walls_low(self.ui.wall_mode == floorlight_render::views::WallMode::AllLow);
+            // overlays keep clear of the title, the status line and the tool group
+            let sc = &self.ui.scene_chrome;
+            self.overlays.set_keep_out(
+                [Some(sc.tools_rect()), sc.title_rect, sc.status_rect]
+                    .into_iter()
+                    .flatten()
+                    .filter(|r| r.is_positive())
+                    .map(|r| {
+                        (
+                            glam::Vec2::new(r.min.x, r.min.y),
+                            glam::Vec2::new(r.max.x, r.max.y),
+                        )
+                    }),
+            );
             self.overlays.update(
                 &self.state.camera,
                 viewport,

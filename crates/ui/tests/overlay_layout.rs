@@ -357,3 +357,42 @@ fn density_and_visibility_filter() {
     v.active_floor = Some(1);
     assert!(got(&mut set, v).is_empty(), "another floor");
 }
+
+/// Owner test 1.3.0-rc.1 (phone): callouts stuck out of the screen edge, cut off. A side
+/// that does not fit the bounds is not used: the mirrored side is tried, else the
+/// overlay hides.
+#[test]
+fn overlays_stay_inside_the_bounds() {
+    let mut l = OverlayLayout::new();
+    l.set_bounds(Vec2::ZERO, Vec2::new(390.0, 800.0));
+    // sticks out on the left, its mirrored side fits
+    let mut a = cand(0, 20.0, 100.0, 120.0, 40.0, 1);
+    a.alts = [Some(Vec2::new(120.0, 100.0))];
+    // sticks out on the right, no mirrored side
+    let b = cand(1, 380.0, 300.0, 120.0, 40.0, 1);
+    // fits
+    let c = cand(2, 200.0, 500.0, 120.0, 40.0, 1);
+    let placed = l.solve(&[a, b, c], MAX).to_vec();
+    assert_eq!(ids(&placed), vec![0, 2]);
+    let a = placed.iter().find(|p| p.id.0 == 0).unwrap();
+    assert!(a.mirrored);
+    assert!(a.min.x >= 0.0);
+    // without bounds nothing is dropped (the default)
+    let mut l = OverlayLayout::new();
+    let b = cand(1, 380.0, 300.0, 120.0, 40.0, 1);
+    assert_eq!(l.solve(&[b], MAX).len(), 1);
+}
+
+/// Owner test 1.3.0-rc.1: callouts lay under the tool group. Keep-out areas block a
+/// side like a placed overlay.
+#[test]
+fn overlays_keep_clear_of_the_chrome() {
+    let mut l = OverlayLayout::new();
+    l.set_keep_out([(Vec2::new(320.0, 80.0), Vec2::new(380.0, 400.0))]);
+    let mut a = cand(0, 330.0, 200.0, 100.0, 40.0, 1);
+    a.alts = [Some(Vec2::new(200.0, 200.0))];
+    let b = cand(1, 350.0, 300.0, 40.0, 20.0, 1);
+    let placed = l.solve(&[a, b], MAX).to_vec();
+    assert_eq!(ids(&placed), vec![0]);
+    assert!(placed[0].mirrored);
+}

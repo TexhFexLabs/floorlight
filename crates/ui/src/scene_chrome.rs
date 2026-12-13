@@ -264,6 +264,8 @@ pub fn show(
                 ui.add(egui::Label::new(text::display(name, &t, true)).truncate());
                 ui.add_space(t.space[0] * 0.5);
             }
+            // each item stays whole: a narrow screen moves it to the next line instead of
+            // breaking "5 notices, 4 warnings" in the middle (owner test 1.3.0-rc.1)
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let live = ctx.connection == ConnectionState::Connected;
@@ -275,14 +277,14 @@ pub fn show(
                 } else {
                     "chrome-offline"
                 });
-                ui.label(text::small(live_lbl.as_ref(), &t));
+                ui.add(egui::Label::new(text::small(live_lbl.as_ref(), &t)).extend());
                 if lamps_total > 0 {
                     ui.add_space(t.space[0] * 1.5);
                     let mut l_args = crate::FluentArgs::new();
                     l_args.set("on", lamps_on);
                     l_args.set("total", lamps_total);
                     let l_txt = i18n.t_args("chrome-lamps-on", Some(&l_args));
-                    ui.label(text::small(l_txt.as_ref(), &t));
+                    ui.add(egui::Label::new(text::small(l_txt.as_ref(), &t)).extend());
                 }
                 // "● 2 notices, 1 warning" (P8.5.2)
                 let (all, warn, color) = ctx.alerts;
@@ -295,7 +297,7 @@ pub fn show(
                     a_args.set("all", all as i64);
                     a_args.set("warn", warn as i64);
                     let a_txt = i18n.t_args("chrome-alerts", Some(&a_args));
-                    ui.label(text::small(a_txt.as_ref(), &t));
+                    ui.add(egui::Label::new(text::small(a_txt.as_ref(), &t)).extend());
                 }
             });
         });

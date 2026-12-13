@@ -214,6 +214,9 @@ pub fn emphasis(hidden: bool, hovered: bool, selected: bool) -> (f32, f32) {
     }
 }
 
+/// The gap overlays keep to the edge of the 3D view, logical px.
+const EDGE_MARGIN_PX: f32 = 8.0;
+
 /// The view state the selection rules depend on.
 #[derive(Clone, Copy)]
 pub struct OverlayView<'a> {
@@ -502,6 +505,11 @@ impl OverlaySet {
 
     /// Selects, projects and lays out the overlays for this frame. Allocation-free once
     /// the buffers have grown.
+    /// Screen areas the chrome takes (logical px): overlays keep clear of them.
+    pub fn set_keep_out(&mut self, rects: impl IntoIterator<Item = (Vec2, Vec2)>) {
+        self.layout.set_keep_out(rects);
+    }
+
     pub fn update(
         &mut self,
         camera: &OrbitCamera,
@@ -589,6 +597,11 @@ impl OverlaySet {
             });
         }
         self.update_lamps(view_proj, eye, viewport, &view);
+        // a callout must not stick out of the screen edge (owner test 1.3.0-rc.1)
+        self.layout.set_bounds(
+            Vec2::splat(EDGE_MARGIN_PX),
+            viewport - Vec2::splat(EDGE_MARGIN_PX),
+        );
         self.layout.solve(&self.cands, view.max_dist)
     }
 
