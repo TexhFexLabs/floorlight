@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use floorlight_app::credentials::{HubCredentials, load_hub, save_hub};
-use floorlight_app::hub_client::{self, HubLink, HubTarget, LinkConfig};
+use floorlight_app::hub_client::{self, HubLink, HubTarget, LinkConfig, LinkFailure, Route};
 use floorlight_app::io_thread::IoWake;
 use floorlight_core::{ClientEnd, IN_PROC_CAPACITY, Replica, in_proc_pair};
 use floorlight_protocol::{
@@ -139,12 +139,24 @@ fn a_revoked_device_stops_retrying() {
     admin
         .recv_until(|m| matches!(m, ServerMsg::Devices(_)))
         .unwrap();
-    let (_l, c) = link(&hub, &hub.viewer.token);
+    let (l, c) = link(&hub, &hub.viewer.token);
     let mut rep = Replica::new();
     assert!(pump(&c, &mut rep, |m, _| matches!(
         m,
         ServerMsg::ConnectionState(ConnectionState::AuthFailed)
     )));
+    // the app learns why (review phase-13 I3) and can hand the link new credentials
+    assert_eq!(l.failure(), Some(LinkFailure::Refused));
+    l.replace_routes(vec![Route::Direct(LinkConfig {
+        target: target(&hub),
+        token: hub.controller.token.to_string(),
+        fingerprint: hub.fingerprint,
+    })]);
+    assert!(
+        pump(&c, &mut rep, |m, _| matches!(m, ServerMsg::Snapshot { .. })),
+        "the link connects again with the new credentials"
+    );
+    assert_eq!(l.failure(), None);
 }
 
 /// Review M6: a hub that presents another certificate (re-generated, or a renewed
@@ -157,7 +169,7 @@ fn a_changed_hub_certificate_stops_retrying() {
     let (server, c) = in_proc_pair(wake.clone(), Arc::new(NoWake), IN_PROC_CAPACITY);
     let mut pinned = hub.fingerprint;
     pinned[0] ^= 1;
-    let _l = HubLink::spawn(
+    let l = HubLink::spawn(
         LinkConfig {
             target: target(&hub),
             token: hub.viewer.token.to_string(),
@@ -172,6 +184,7 @@ fn a_changed_hub_certificate_stops_retrying() {
         m,
         ServerMsg::ConnectionState(ConnectionState::CertificateChanged)
     )));
+    assert_eq!(l.failure(), Some(LinkFailure::CertificateChanged));
     let retried = pump(&c, &mut rep, |m, _| {
         matches!(
             m,
@@ -435,6 +448,7 @@ fn a_silent_hub_is_detected_and_reconnected() {
         Liveness {
             ping_every: Duration::from_millis(100),
             timeout: Duration::from_millis(400),
+            ..Liveness::default()
         },
     )
     .unwrap();
@@ -473,6 +487,7 @@ fn an_idle_hub_stays_connected() {
         Liveness {
             ping_every: Duration::from_millis(100),
             timeout: Duration::from_millis(400),
+            ..Liveness::default()
         },
     )
     .unwrap();
@@ -523,4 +538,66 @@ fn a_full_ui_queue_reconnects_instead_of_dropping() {
         }
     }
     assert_eq!(welcomes, 2, "the link reconnected after the overflow");
+}
+
+/// ADR 0071: an app coming back from the background asks for a reconnect; the link drops
+/// the (possibly dead) session at once and resyncs with a fresh snapshot instead of
+/// waiting for the liveness timeout.
+#[test]
+fn a_reconnect_request_resyncs_at_once() {
+    let mock = mock();
+    let hub = start(&mock, false);
+    let (l, c) = link(&hub, hub.viewer.token.as_ref());
+    let mut rep = Replica::new();
+    assert!(pump(&c, &mut rep, |m, _| matches!(
+        m,
+        ServerMsg::Snapshot { .. }
+    )));
+    l.reconnect_now();
+    let t0 = Instant::now();
+    assert!(pump(&c, &mut rep, |m, _| matches!(
+        m,
+        ServerMsg::Snapshot { .. }
+    )));
+    assert!(t0.elapsed() < Duration::from_secs(3), "{:?}", t0.elapsed());
+}
+
+/// While the link waits out a backoff, a reconnect request tries again at once.
+#[test]
+fn a_reconnect_request_cuts_the_backoff_short() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let wake = IoWake::new();
+    let (server, c) = in_proc_pair(wake.clone(), Arc::new(NoWake), IN_PROC_CAPACITY);
+    let l = HubLink::spawn(
+        LinkConfig {
+            target: HubTarget {
+                host: "127.0.0.1".into(),
+                port,
+            },
+            token: "t".into(),
+            fingerprint: [0; 32],
+        },
+        server,
+        wake,
+    )
+    .unwrap();
+    let mut rep = Replica::new();
+    assert!(pump(&c, &mut rep, |m, _| matches!(
+        m,
+        ServerMsg::ConnectionState(ConnectionState::Reconnecting { attempt: 1, .. })
+    )));
+    l.reconnect_now();
+    // the first delay is about 1 s; the second attempt comes well before it
+    let t0 = Instant::now();
+    assert!(pump(&c, &mut rep, |m, _| matches!(
+        m,
+        ServerMsg::ConnectionState(ConnectionState::Reconnecting { attempt: 2, .. })
+    )));
+    assert!(
+        t0.elapsed() < Duration::from_millis(700),
+        "{:?}",
+        t0.elapsed()
+    );
 }

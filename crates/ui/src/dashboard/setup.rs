@@ -44,157 +44,166 @@ impl DashboardSetup {
         DashboardSetupAction::RefreshEntities
     }
 
-    /// Draws the setup window while open.
+    /// Draws the setup dialog while open (design system v2: a modal with a footer).
     pub fn show(
         &mut self,
         ctx: &egui::Context,
         i18n: &I18n,
         entities: Option<(ListSource, &[EntityInfo])>,
     ) -> Option<DashboardSetupAction> {
+        use crate::ds::widgets::{
+            Button, ButtonKind, ButtonSize, Dropdown, IconButton, Segmented, TextField,
+        };
         if !self.open {
             return None;
         }
+        let t = crate::ds::tokens(ctx);
         let mut action = None;
-        let mut stay_open = self.open;
-        let mut close = false;
-        egui::Window::new(i18n.t("dash-setup-title"))
+        let mut stay_open = true;
+        let (mut save, mut cancel) = (false, false);
+        let all_entities = entities.map(|(_, l)| l).unwrap_or(&[]);
+        let devices = group_devices(all_entities);
+        let device_items: Vec<(String, String)> = devices
+            .iter()
+            .map(|(id, (name, _))| (id.clone(), name.clone()))
+            .collect();
+        let title = i18n.t("dash-setup-title");
+        crate::ds::surfaces::Dialog::new("dash-setup", &title)
+            .width(640.0)
             .open(&mut stay_open)
-            .resizable(true)
-            .default_width(540.0)
-            .show(ctx, |ui| {
-                // Add server from HA device
-                let all_entities = entities.map(|(_, l)| l).unwrap_or(&[]);
-                let devices = group_devices(all_entities);
-                if entities.is_some_and(|(s, _)| s == ListSource::States) {
-                    ui.weak(i18n.t("list-no-devices"));
-                }
-                ui.horizontal(|ui| {
-                    ui.label(i18n.t("dash-setup-add-device"));
-                    let selected_label = self
-                        .pick_device
-                        .as_deref()
-                        .and_then(|id| devices.get(id).map(|(n, _)| n.as_str()))
-                        .unwrap_or("–");
-                    egui::ComboBox::from_id_salt("dash-device-pick")
-                        .selected_text(selected_label)
-                        .show_ui(ui, |ui| {
-                            for (dev_id, (name, _)) in &devices {
-                                ui.selectable_value(
-                                    &mut self.pick_device,
-                                    Some(dev_id.clone()),
-                                    name,
-                                );
-                            }
-                        });
-                    let can_add = self
-                        .pick_device
-                        .as_deref()
-                        .is_some_and(|id| devices.contains_key(id));
-                    if ui
-                        .add_enabled(can_add, egui::Button::new(i18n.t("dash-setup-add")))
-                        .clicked()
-                        && let Some(dev_id) = self.pick_device.clone()
-                        && let Some((name, ents)) = devices.get(&dev_id)
-                    {
-                        let tiles = auto_tiles(ents);
-                        let unique_id = unique_server_id(&self.draft, &dev_id);
-                        self.draft.servers.push(ServerDash {
-                            id: unique_id.into(),
-                            name: name.as_str().into(),
-                            tiles,
-                        });
-                        self.selected = self.draft.servers.len() - 1;
+            .show_with_footer(
+                ctx,
+                |ui| {
+                    // add a server from an HA device
+                    if entities.is_some_and(|(s, _)| s == ListSource::States) {
+                        crate::ds::text::wrapped_small(ui, i18n.t("list-no-devices"), &t);
                     }
-                    if ui.button(i18n.t("dash-setup-refresh")).clicked() {
-                        action = Some(DashboardSetupAction::RefreshEntities);
-                    }
-                });
-
-                ui.separator();
-
-                // Server tabs
-                if self.draft.servers.is_empty() {
-                    ui.weak(i18n.t("dash-setup-empty"));
-                } else {
-                    self.selected = self.selected.min(self.draft.servers.len() - 1);
-                    ui.horizontal_wrapped(|ui| {
-                        for (i, srv) in self.draft.servers.iter().enumerate() {
-                            ui.selectable_value(&mut self.selected, i, &*srv.name);
+                    ui.label(crate::ds::text::small(i18n.t("dash-setup-add-device"), &t));
+                    ui.horizontal(|ui| {
+                        let btn_w = 2.0 * 96.0 + t.space[1];
+                        let w = (ui.available_width() - btn_w - t.space[2]).max(140.0);
+                        Dropdown::new("dash-device-pick", &mut self.pick_device, &device_items)
+                            .width(w)
+                            .show(ui);
+                        let can_add = self
+                            .pick_device
+                            .as_deref()
+                            .is_some_and(|id| devices.contains_key(id));
+                        let add = ui
+                            .add_enabled_ui(can_add, |ui| {
+                                Button::new(&i18n.t("dash-setup-add"))
+                                    .kind(ButtonKind::Primary)
+                                    .show(ui)
+                                    .clicked()
+                            })
+                            .inner;
+                        if add
+                            && let Some(dev_id) = self.pick_device.clone()
+                            && let Some((name, ents)) = devices.get(&dev_id)
+                        {
+                            let tiles = auto_tiles(ents);
+                            let unique_id = unique_server_id(&self.draft, &dev_id);
+                            self.draft.servers.push(ServerDash {
+                                id: unique_id.into(),
+                                name: name.as_str().into(),
+                                tiles,
+                            });
+                            self.selected = self.draft.servers.len() - 1;
+                        }
+                        if Button::new(&i18n.t("dash-setup-refresh"))
+                            .icon(crate::ds::icon::Icon::RotateCcw)
+                            .show(ui)
+                            .clicked()
+                        {
+                            action = Some(DashboardSetupAction::RefreshEntities);
                         }
                     });
-                    ui.separator();
-
+                    crate::ds::surfaces::Section::separator(ui);
+                    if self.draft.servers.is_empty() {
+                        crate::ds::text::wrapped_small(ui, i18n.t("dash-setup-empty"), &t);
+                        return;
+                    }
+                    self.selected = self.selected.min(self.draft.servers.len() - 1);
+                    // one segment per server
+                    let names: Vec<String> = self
+                        .draft
+                        .servers
+                        .iter()
+                        .map(|s| s.name.to_string())
+                        .collect();
+                    let opts: Vec<(usize, &str)> = names
+                        .iter()
+                        .enumerate()
+                        .map(|(i, n)| (i, n.as_str()))
+                        .collect();
+                    egui::ScrollArea::horizontal()
+                        .id_salt("dash-setup-servers")
+                        .show(ui, |ui| {
+                            Segmented::new("dash-setup-server", &mut self.selected, &opts).show(ui);
+                        });
                     let mut remove_server = false;
                     if let Some(srv) = self.draft.servers.get_mut(self.selected) {
-                        ui.horizontal(|ui| {
-                            ui.label(i18n.t("dash-setup-server-name"));
+                        crate::ds::layout::row(ui, &i18n.t("dash-setup-server-name"), None, |ui| {
                             let mut name = srv.name.to_string();
-                            if ui.text_edit_singleline(&mut name).changed() {
+                            if TextField::new(&mut name).show(ui).changed() {
                                 srv.name = name.into();
                             }
-                            if ui.button(i18n.t("dash-setup-remove-server")).clicked() {
-                                remove_server = true;
-                            }
                         });
-                        ui.add_space(4.0);
-
-                        // Tile list
+                        // the tiles: label, thresholds, entity, remove
                         let mut remove_tile: Option<usize> = None;
-                        egui::ScrollArea::vertical()
-                            .max_height(260.0)
-                            .show(ui, |ui| {
-                                for (ti, tile) in srv.tiles.iter_mut().enumerate() {
-                                    ui.push_id(ti, |ui| {
-                                        ui.horizontal(|ui| {
-                                            let mut label =
-                                                tile.label.as_deref().unwrap_or("").to_owned();
-                                            let hint = i18n.t(metric_key(tile.metric));
-                                            if ui
-                                                .add(
-                                                    egui::TextEdit::singleline(&mut label)
-                                                        .desired_width(130.0)
-                                                        .hint_text(hint.as_ref()),
-                                                )
-                                                .changed()
-                                            {
-                                                tile.label = (!label.trim().is_empty())
-                                                    .then(|| label.into());
-                                            }
-                                            if tile.metric != Metric::Services
-                                                && tile.metric != Metric::Uptime
-                                            {
-                                                threshold_input(
-                                                    ui,
-                                                    i18n.t("dash-setup-warn").as_ref(),
-                                                    &mut tile.warn,
-                                                );
-                                                threshold_input(
-                                                    ui,
-                                                    i18n.t("dash-setup-crit").as_ref(),
-                                                    &mut tile.crit,
-                                                );
-                                            }
-                                            if let Some(first) = tile.entities.first() {
-                                                let extra = tile.entities.len().saturating_sub(1);
-                                                let txt = if extra > 0 {
-                                                    format!("{} (+{extra})", first.id.as_str())
-                                                } else {
-                                                    first.id.as_str().to_owned()
-                                                };
-                                                ui.weak(txt);
-                                            }
-                                            if ui.small_button("×").clicked() {
-                                                remove_tile = Some(ti);
-                                            }
-                                        });
-                                    });
-                                }
+                        for (ti, tile) in srv.tiles.iter_mut().enumerate() {
+                            ui.push_id(ti, |ui| {
+                                crate::ds::surfaces::Section::separator(ui);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing.x = t.space[2];
+                                    let mut label = tile.label.as_deref().unwrap_or("").to_owned();
+                                    let hint = i18n.t(metric_key(tile.metric));
+                                    if TextField::new(&mut label)
+                                        .placeholder(hint.as_ref())
+                                        .width(160.0)
+                                        .show(ui)
+                                        .changed()
+                                    {
+                                        tile.label =
+                                            (!label.trim().is_empty()).then(|| label.into());
+                                    }
+                                    if tile.metric != Metric::Services
+                                        && tile.metric != Metric::Uptime
+                                    {
+                                        threshold_input(
+                                            ui,
+                                            i18n.t("dash-setup-warn").as_ref(),
+                                            &mut tile.warn,
+                                        );
+                                        threshold_input(
+                                            ui,
+                                            i18n.t("dash-setup-crit").as_ref(),
+                                            &mut tile.crit,
+                                        );
+                                    }
+                                    if let Some(first) = tile.entities.first() {
+                                        let extra = tile.entities.len().saturating_sub(1);
+                                        let txt = if extra > 0 {
+                                            format!("{} (+{extra})", first.id.as_str())
+                                        } else {
+                                            first.id.as_str().to_owned()
+                                        };
+                                        ui.label(crate::ds::text::mono(txt, &t).color(t.dim));
+                                    }
+                                    if IconButton::new(crate::ds::icon::Icon::X)
+                                        .tooltip(i18n.t("editor-delete").as_ref())
+                                        .show(ui)
+                                        .clicked()
+                                    {
+                                        remove_tile = Some(ti);
+                                    }
+                                });
                             });
+                        }
                         if let Some(ti) = remove_tile {
                             srv.tiles.remove(ti);
                         }
-
-                        // Add a generic sensor tile
+                        // add a generic sensor tile
                         let used: Vec<EntityRef> = srv
                             .tiles
                             .iter()
@@ -202,69 +211,75 @@ impl DashboardSetup {
                             .collect();
                         let candidates = generic_candidates(all_entities, &used);
                         if !candidates.is_empty() {
-                            ui.add_space(4.0);
+                            crate::ds::surfaces::Section::separator(ui);
+                            ui.label(crate::ds::text::small(i18n.t("dash-setup-add-generic"), &t));
+                            let items: Vec<(EntityRef, String)> = candidates
+                                .iter()
+                                .map(|c| {
+                                    (c.id.clone(), format!("{} ({})", c.name, c.id.id.as_str()))
+                                })
+                                .collect();
                             ui.horizontal(|ui| {
-                                ui.label(i18n.t("dash-setup-add-generic"));
-                                let chosen_text = self
-                                    .pick_generic
-                                    .as_ref()
-                                    .map(|e| e.id.as_str())
-                                    .unwrap_or("–");
-                                egui::ComboBox::from_id_salt("dash-generic-pick")
-                                    .selected_text(chosen_text)
-                                    .show_ui(ui, |ui| {
-                                        for c in &candidates {
-                                            ui.selectable_value(
-                                                &mut self.pick_generic,
-                                                Some(c.id.clone()),
-                                                format!("{} ({})", c.name, c.id.id.as_str()),
-                                            );
-                                        }
-                                    });
-                                if let Some(chosen) = &self.pick_generic
-                                    && ui.button(i18n.t("dash-setup-add")).clicked()
+                                let w = (ui.available_width() - 96.0 - t.space[2]).max(140.0);
+                                Dropdown::new("dash-generic-pick", &mut self.pick_generic, &items)
+                                    .width(w)
+                                    .show(ui);
+                                if self.pick_generic.is_some()
+                                    && Button::new(&i18n.t("dash-setup-add")).show(ui).clicked()
+                                    && let Some(chosen) = self.pick_generic.take()
                                 {
                                     let label = candidates
                                         .iter()
-                                        .find(|c| &c.id == chosen)
+                                        .find(|c| c.id == chosen)
                                         .map(|c| c.name.clone());
-                                    let mut t = Tile::new(Metric::Generic, vec![chosen.clone()]);
-                                    t.label = label;
-                                    srv.tiles.push(t);
-                                    self.pick_generic = None;
+                                    let mut tile = Tile::new(Metric::Generic, vec![chosen]);
+                                    tile.label = label;
+                                    srv.tiles.push(tile);
                                 }
                             });
                         }
+                        crate::ds::surfaces::Section::separator(ui);
+                        remove_server = Button::new(&i18n.t("dash-setup-remove-server"))
+                            .kind(ButtonKind::Danger)
+                            .size(ButtonSize::S)
+                            .show(ui)
+                            .clicked();
                     }
                     if remove_server {
                         self.draft.servers.remove(self.selected);
                         self.selected = self.selected.saturating_sub(1);
                     }
-                }
-
-                ui.separator();
-                ui.horizontal(|ui| {
-                    if ui.button(i18n.t("hub-settings-save")).clicked() {
-                        action = Some(DashboardSetupAction::Save(self.draft.clone()));
-                        close = true;
-                    }
-                    if ui.button(i18n.t("editor-cancel")).clicked() {
-                        close = true;
-                    }
-                });
-            });
-        self.open = stay_open && !close;
+                },
+                |f| {
+                    save = Button::new(&i18n.t("hub-settings-save"))
+                        .kind(ButtonKind::Primary)
+                        .show(f)
+                        .clicked();
+                    cancel = Button::new(&i18n.t("editor-cancel")).show(f).clicked();
+                },
+            );
+        if save {
+            action = Some(DashboardSetupAction::Save(self.draft.clone()));
+        }
+        self.open = stay_open && !save && !cancel;
         action
     }
 }
 
 fn threshold_input(ui: &mut egui::Ui, label: &str, value: &mut Option<f32>) {
     let mut on = value.is_some();
-    if ui.checkbox(&mut on, label).changed() {
+    if crate::ds::widgets::Checkbox::new(&mut on, label)
+        .show(ui)
+        .changed()
+    {
         *value = on.then_some(0.0);
     }
     if let Some(v) = value {
-        ui.add(egui::DragValue::new(v).speed(0.5).max_decimals(1));
+        crate::ds::widgets::NumberField::new(v)
+            .speed(0.5)
+            .decimals(1)
+            .width(84.0)
+            .show(ui);
     }
 }
 

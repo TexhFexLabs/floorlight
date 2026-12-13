@@ -152,15 +152,12 @@ fn desktop_docks_left_and_shifts_stage() {
     let (shell, _) = open((1440, 900));
     let free = shell.ui.egui_free_rect.expect("free rect");
     assert!(
-        free.min.x >= 360.0,
+        free.min.x >= 340.0,
         "the stage starts right of the panel: {free:?}"
     );
     let r = shell.ui.panel_rect.expect("panel rect");
-    let rail = shell.ui.rail_rect.unwrap();
-    assert!(
-        (r.min.x - rail.max.x - 20.0).abs() < 1.0,
-        "docked left: {r:?}"
-    );
+    let rail_x = shell.ui.rail_rect.map_or(0.0, |r| r.max.x);
+    assert!((r.min.x - rail_x - 20.0).abs() < 1.0, "docked left: {r:?}");
     assert!((r.width() - 330.0).abs() < 1.0, "{r:?}");
 }
 
@@ -206,7 +203,7 @@ fn overlays_are_clipped_off_the_docked_panel() {
     let labels: Vec<_> = out
         .shapes
         .iter()
-        .filter(|c| has_text(&c.shape, "LIVING"))
+        .filter(|c| has_text(&c.shape, "Living"))
         .collect();
     assert!(!labels.is_empty(), "the room label is drawn");
     for c in labels {

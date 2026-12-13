@@ -15,7 +15,7 @@ pub enum BannerKind {
 }
 
 impl BannerKind {
-    fn color(self, t: &crate::ds::Tokens) -> egui::Color32 {
+    pub(crate) fn color(self, t: &crate::ds::Tokens) -> egui::Color32 {
         match self {
             Self::Info => t.info,
             Self::Ok => t.ok,
@@ -24,7 +24,7 @@ impl BannerKind {
         }
     }
 
-    fn icon(self) -> Icon {
+    pub(crate) fn icon(self) -> Icon {
         match self {
             Self::Info => Icon::Info,
             Self::Ok => Icon::CircleCheck,

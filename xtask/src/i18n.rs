@@ -160,11 +160,14 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// Every finding in the repository at `root`.
 pub fn check(root: &Path) -> Vec<Finding> {
     let mut out = Vec::new();
-    let read = |p: PathBuf| std::fs::read_to_string(&p).map(|t| (p, t));
-    let (Ok((en_p, en)), Ok((de_p, de))) = (
-        read(root.join("crates/ui/i18n/en/main.ftl")),
-        read(root.join("crates/ui/i18n/de/main.ftl")),
-    ) else {
+    // `main.ftl` plus the iOS app's `mobile.ftl` (ADR 0071) of one language, as one text
+    let read = |lang: &str| {
+        let dir = root.join("crates/ui/i18n").join(lang);
+        let main = std::fs::read_to_string(dir.join("main.ftl"))?;
+        let mobile = std::fs::read_to_string(dir.join("mobile.ftl"))?;
+        Ok::<_, std::io::Error>((dir.join("main.ftl"), format!("{main}\n{mobile}")))
+    };
+    let (Ok((en_p, en)), Ok((de_p, de))) = (read("en"), read("de")) else {
         out.push(Finding {
             file: root.join("crates/ui/i18n"),
             line: 0,
@@ -198,6 +201,8 @@ pub fn check(root: &Path) -> Vec<Finding> {
     }
     let mut files = Vec::new();
     rust_files(&root.join("crates/ui/src"), &mut files);
+    // the iOS app's own screens (ADR 0071)
+    rust_files(&root.join("crates/mobile/src"), &mut files);
     files.sort();
     for f in files {
         if let Ok(t) = std::fs::read_to_string(&f) {

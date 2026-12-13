@@ -23,6 +23,9 @@ floorlight-render = { path = "crates/render" }
 floorlight-ui = { path = "crates/ui" }
 floorlight-sources = { path = "crates/sources" }
 floorlight-hub = { path = "crates/hub" }
+floorlight-link = { path = "crates/link" }
+floorlight-web = { path = "crates/web" }
+floorlight-app = { path = "crates/app" }
 floorlight-testkit = { path = "crates/testkit" }
 
 # GPU / window / UI
@@ -63,7 +66,7 @@ web-sys = { version = "=0.3.107", default-features = false }
 js-sys = { version = "=0.3.107", default-features = false }
 
 # Data
-serde = { version = "1.0.229", default-features = false }
+serde = { version = "1.0.230", default-features = false }
 serde_json = { version = "1.0.157", default-features = false }
 ron = { version = "0.12.3", default-features = false }
 toml = { version = "1.2.3", default-features = false }
@@ -129,10 +132,12 @@ strip = true
 lto = "thin"
 codegen-units = 1
 
-# The browser client (P3.3.3): smallest code, full LTO. `cargo xtask web-build` uses it.
+# The browser client (P3.3.3): full LTO. `cargo xtask web-build` uses it. opt-level 3
+# since ADR 0065: about 22 % less main-thread time per frame than "z" for 0.5 MiB more
+# first load (3.6 of 5 MiB gzip); `--opt z|s|3` and `--simd` override it for comparisons.
 [profile.web]
 inherits = "release"
-opt-level = "z"
+opt-level = 3
 lto = true
 # wasm-bindgen needs the target_features section; wasm-opt strips the rest
 strip = false

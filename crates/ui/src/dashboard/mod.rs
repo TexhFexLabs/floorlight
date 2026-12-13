@@ -154,27 +154,18 @@ impl DashboardPage {
             "viewer-page-tabs",
             |a| a.order(egui::Order::Foreground),
             |area| {
-                egui::Frame::popup(area.style())
-                    .inner_margin(egui::Margin::symmetric(6, 4))
-                    .show(area, |ui| {
-                        ui.horizontal(|ui| {
-                            if ui
-                                .selectable_label(self.page == Page::Scene3d, i18n.t("tab-3d"))
-                                .clicked()
-                            {
-                                changed |= self.switch_page(Page::Scene3d);
-                            }
-                            if ui
-                                .selectable_label(
-                                    self.page == Page::Dashboard,
-                                    i18n.t("tab-dashboard"),
-                                )
-                                .clicked()
-                            {
-                                changed |= self.switch_page(Page::Dashboard);
-                            }
-                        });
-                    });
+                let l3 = i18n.t("tab-3d");
+                let ld = i18n.t("tab-dashboard");
+                let opts = [(Page::Scene3d, l3.as_ref()), (Page::Dashboard, ld.as_ref())];
+                let mut page = self.page;
+                crate::ds::surfaces::FloatingBar::show(area, |ui| {
+                    if crate::ds::widgets::Segmented::new("viewer-page-tabs", &mut page, &opts)
+                        .show(ui)
+                        .changed()
+                    {
+                        changed |= self.switch_page(page);
+                    }
+                });
             },
         );
         changed
@@ -230,10 +221,10 @@ impl DashboardPage {
         let tk = crate::ds::tokens(root.ctx());
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(tk.bg).inner_margin(egui::Margin {
-                left: 28,
-                right: 28,
-                top: 22,
-                bottom: 16,
+                left: 0,
+                right: 0,
+                top: tk.space[4] as i8,
+                bottom: 0,
             }))
             .show(root, |ui| {
                 ui.scope_builder(
@@ -251,16 +242,21 @@ impl DashboardPage {
                         egui::ScrollArea::vertical()
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
-                                let out = view::body(
-                                    ui,
-                                    &dash.servers,
-                                    self.selected,
-                                    replica,
-                                    i18n,
-                                    now_unix_s,
-                                    admin,
-                                    &mut self.series,
-                                );
+                                // a centred column, at most the page width (design system v2)
+                                let out = crate::ds::layout::page_column(ui, tk.width.page, |ui| {
+                                    let out = view::body(
+                                        ui,
+                                        &dash.servers,
+                                        self.selected,
+                                        replica,
+                                        i18n,
+                                        now_unix_s,
+                                        admin,
+                                        &mut self.series,
+                                    );
+                                    ui.add_space(tk.space[5]);
+                                    out
+                                });
                                 if let Some(i) = out.select
                                     && i != self.selected
                                 {
@@ -361,7 +357,7 @@ impl DashboardPage {
                     ui.label(text::display(n, &t, false));
                     ui.label(text::small(unit, &t).color(t.dim));
                 });
-                ui.add_space(8.0);
+                ui.add_space(t.space[1]);
                 if tile.metric == Metric::Services {
                     for row in view::service_rows(tile, replica) {
                         ui.label(text::mono(format!("{} · {:?}", row.name, row.status), &t));

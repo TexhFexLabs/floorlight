@@ -239,6 +239,9 @@ editor-room-default = Raum { $number }
 editor-area-default = Außenbereich { $number }
 edit-refused-area-crosses = Der Außenbereich kreuzt sich selbst. Klicke seine Ecken der Reihe nach rundherum.
 edit-refused-area-too-small = Ein Außenbereich braucht mindestens 3 verschiedene Ecken und eine Fläche.
+edit-refused-void-crosses = Der Durchbruch kreuzt sich selbst. Klicke seine Ecken der Reihe nach rundherum.
+edit-refused-void-too-small = Ein Durchbruch braucht mindestens 3 verschiedene Ecken und eine Fläche.
+edit-refused-void-outside-room = Ein Durchbruch muss in einem Raum liegen.
 edit-refused-walls-cross = Wände würden sich kreuzen.
 edit-refused-split-hits-opening = Eine Wand kann nicht in einer Tür oder einem Fenster geteilt werden.
 edit-refused-last-floor = Das letzte Stockwerk kann nicht gelöscht werden.
@@ -251,6 +254,7 @@ room-outside = Hier gibt es keinen geschlossenen Bereich.
 editor-tool-door = Tür
 editor-tool-window = Fenster
 editor-tool-area = Außenbereich
+editor-tool-void = Deckendurchbruch (Treppenloch)
 editor-opening-title = Öffnung
 editor-offset = Abstand
 editor-width = Breite
@@ -283,6 +287,9 @@ floors-roof-title = Dach über „{ $name }“
 floors-roof-none = Keins
 floors-roof-flat = Flachdach
 floors-roof-gable = Satteldach
+floors-roof-hip = Walm
+floors-roof-shed = Pult
+floors-roof-slope-dir = Steigt nach
 floors-roof-pitch = Neigung
 floors-roof-ridge = Firstrichtung
 floors-roof-overhang = Überstand
@@ -384,6 +391,13 @@ obj-sensor-contact = Kontaktsensor
 obj-sensor-presence = Präsenzsensor
 obj-sensor-generic = Sensor
 obj-sensor-station = Station
+obj-camera = Kamera
+obj-appliance-washer = Waschmaschine
+obj-appliance-dryer = Trockner
+obj-appliance-dishwasher = Spülmaschine
+obj-appliance-oven = Backofen
+obj-vacuum = Saugroboter
+obj-stairs = Treppe
 editor-redraw-strip = Streifen neu zeichnen
 editor-entity = Entität
 picker-title = Entität wählen
@@ -411,6 +425,7 @@ walls-high = Hoch
 walls-low = Niedrig
 view-exploded = Explodiert
 view-roof = Dach
+view-media-bar = Musiksteuerung
 view-roof-hint = Zeigt das Dach, wenn alle Wände hoch sind
 markers-title = Marker
 markers-none = Keine
@@ -422,6 +437,17 @@ heat-off = Aus
 heat-temperature = Temperatur
 heat-humidity = Luftfeuchte
 heat-co2 = CO₂
+heat-power = Leistung
+heat-signal = WLAN-Signal
+heat-illuminance = Helligkeit
+heat-pm25 = Feinstaub PM2,5
+heat-pm10 = Feinstaub PM10
+heat-noise = Lautstärke
+heat-battery = Batterie
+heat-moisture = Feuchte
+heat-more = Weitere Quellen
+heat-sensor-other = Sensoren: { $kind }
+heat-no-sources-other = Kein Raum und kein Messpunkt hat mehr einen Sensor dieser Art.
 
 views-title = Ansichten
 views-save = Ansicht speichern
@@ -566,10 +592,12 @@ editor-server = Server-Dashboard
 settings-quality = Qualität
 settings-quality-auto = Automatisch
 settings-quality-low = Niedrig
+settings-quality-mobile = Mobil
 settings-quality-medium = Mittel
 settings-quality-high = Hoch
 settings-quality-ultra = Ultra
 hud-quality = Qualität
+hud-dpr = Szenen-DPR
 
 # sensor objects (P5.F.2)
 sensor-no-history = Noch kein Verlauf
@@ -735,6 +763,9 @@ settings-osk-hint = Automatisch zeigt sie im Kiosk-Modus und bei Touch-Bedienung
 settings-device-name = Gerätename
 settings-device-name-hint = Leer: der Rechnername.
 settings-kiosk-night-hint = Von–bis, zum Beispiel 22:00-06:00; leer: nie.
+settings-kiosk-orbit = Bildschirmschoner-Drehung nach
+settings-kiosk-orbit-hint = Das Haus dreht sich nach dieser Ruhezeit langsam, bis jemand den Bildschirm berührt; beim Dimmen hört es auf.
+settings-kiosk-orbit-off = Aus
 settings-version-mismatch-hint = Bitte App und Hub auf dieselbe Version bringen.
 settings-dirty = Ungespeicherte Änderungen
 settings-discard = Verwerfen
@@ -771,6 +802,7 @@ settings-err-dim-level = Die gedimmte Helligkeit muss zwischen 5 und 100 % liege
 settings-err-hub-address = Gib den Hub als Host oder Host:Port an.
 settings-err-night = Gib die Nacht als von-bis an, zum Beispiel 22:00-06:00.
 settings-err-language = Unbekannte Sprache.
+settings-err-orbit = Die Bildschirmschoner-Drehung beginnt nach 10 bis 3600 Sekunden.
 settings-err-store = Die Einstellungen konnten nicht gespeichert werden.
 profile-conflict = Ein Admin hat die Einstellungen geändert; dieses Gerät zeigt die neuen.
 role-standalone = Eigenständig
@@ -995,3 +1027,90 @@ chrome-sun-status = Sonne · Azimut { $az }° · Höhe { $alt }°
 chrome-hint = Tippen schaltet · lange drücken öffnet Details
 editor-more = Mehr
 theme-locked = Theme auf diesem Gerät von einem Admin gesperrt
+
+## Raumsteuerung (1.3)
+room-sheet-sub = Raum
+room-power-now = Gerade { $power }
+room-all-off = Alles aus
+room-all-on = Alles an
+room-brightness = Helligkeit
+room-covers-open = Rollos öffnen
+room-covers-close = Rollos schließen
+room-scenes = Szenen
+room-group-lights = Licht
+room-group-covers = Rollos
+room-group-climate = Klima
+room-group-media = Medien
+room-group-switches = Schalter
+room-group-sensors = Sensoren
+
+## Direkte Bedienung (1.3)
+adjust-brightness = Helligkeit
+adjust-position = Position
+
+## Kameras (1.3)
+camera-loading = Bild wird geladen …
+camera-unavailable = Kein Bild von dieser Kamera.
+camera-refresh-hint = Alle 10 Sekunden ein neues Bild, solange dieses Fenster offen ist.
+
+## Energie (1.3)
+energy-title = Energie
+energy-home = Haus
+energy-solar = Solar
+energy-grid = Netz
+energy-battery = Akku
+energy-import = Bezug
+energy-export = Einspeisung
+energy-charging = lädt
+energy-discharging = entlädt
+energy-self-supply = { $pct } % aus Solar und Akku
+
+## Haushaltsgeräte (1.3)
+appliance-running = Läuft
+appliance-idle = Läuft nicht
+
+## Saugroboter (1.3)
+vacuum-cleaning = Saugt
+vacuum-returning = Fährt zurück
+vacuum-docked = In der Station
+vacuum-paused = Pausiert
+vacuum-idle = Bereit
+vacuum-error = Fehler
+vacuum-unknown = Unbekannt
+vacuum-start = Starten
+vacuum-pause = Pause
+vacuum-dock = Zur Station
+vacuum-clean-room = Diesen Raum saugen
+
+## Grundriss-Vorlage (1.3)
+underlay-title = Grundriss unter „{ $name }“
+underlay-hint = Eine Zeichnung oder ein Foto des Grundrisses (PNG oder JPEG) importieren und nachzeichnen.
+underlay-import = Grundriss importieren …
+underlay-opacity = Deckkraft
+underlay-rotation = Drehung
+underlay-lock = Gesperrt
+underlay-calibrate = Kalibrieren
+underlay-remove = Entfernen
+underlay-calibrate-first = Den ersten von zwei Punkten mit bekanntem Abstand anklicken.
+underlay-calibrate-second = Den zweiten Punkt anklicken.
+underlay-calibrate-distance = Den echten Abstand der beiden Punkte eingeben.
+underlay-distance = Abstand
+underlay-apply = Maßstab übernehmen
+underlay-error-too-large = Das Bild ist größer als 8 MiB.
+underlay-error-not-image = Diese Datei ist kein PNG- oder JPEG-Bild.
+underlay-error-demo = Die Demo kann keine Bilder speichern.
+underlay-error-failed = Der Hub konnte das Bild nicht speichern.
+
+## Plan check (ADR 0063)
+check-title = Planprüfung
+check-ok = Keine Probleme im Grundriss.
+check-crossing = Zwei Wände kreuzen sich.
+check-node-on-wall = Ein Punkt liegt auf einer Wand, ohne sie zu teilen.
+check-overlap = Zwei Räume oder Außenbereiche überlappen sich.
+check-merge = Zwei Wände laufen gerade weiter und könnten eine Wand sein.
+check-zero = Eine Wand ist kürzer als 1 cm.
+check-duplicate = Zwei Wände verbinden dieselben Punkte.
+check-unknown-node = Eine Wand oder ein Raum nennt einen Punkt, den es nicht gibt.
+check-show = Zeigen
+check-coincident = Zwei Punkte liegen übereinander, sind aber nicht verbunden.
+check-overlap-walls = Zwei Wände liegen übereinander.

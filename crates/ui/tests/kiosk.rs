@@ -304,3 +304,76 @@ fn late_profile_frames_location_room_until_the_user_moves() {
     shell.apply_device_settings_for_test(&d);
     assert_eq!(shell.state.camera.pose(), before);
 }
+
+/// The screensaver orbit (1.3): after `orbit_s` the house turns at 30 FPS, a touch stops it
+/// at once, and a dimmed screen never turns.
+#[test]
+fn screensaver_orbit_turns_after_the_idle_time_and_stops_on_touch() {
+    let (mut shell, _server, mut host) = shell_with(
+        minimal_house(),
+        (800, 480),
+        vec![(eref("light.demo"), state("off", &[]))],
+        "en",
+    );
+    host.device.kiosk.orbit_s = Some(30);
+    shell.ui.kiosk = true;
+    shell.timer(0, &mut host);
+    assert_eq!(
+        shell.next_wake_ms(),
+        Some(30_000),
+        "the orbit is the first wake-up"
+    );
+    let yaw0 = shell.state.camera.yaw_deg;
+    let frames0 = host.redraws;
+    let mut t = 30_000;
+    while t <= 40_000 {
+        shell.timer(t, &mut host);
+        t = shell.next_wake_ms().unwrap();
+    }
+    let turned = (shell.state.camera.yaw_deg - yaw0).abs();
+    assert!(
+        (35.0..=45.0).contains(&turned),
+        "4°/s for 10 s, got {turned}"
+    );
+    assert!(host.redraws - frames0 > 250, "about 30 frames per second");
+    // a touch stops it; the next step is a full idle time away
+    shell.pointer(
+        PointerEvent::Down {
+            id: 1,
+            pos: glam::Vec2::new(10.0, 10.0),
+            button: PointerButton::Touch,
+        },
+        t,
+        &mut host,
+    );
+    shell.pointer(
+        PointerEvent::Up {
+            id: 1,
+            pos: glam::Vec2::new(10.0, 10.0),
+        },
+        t + 50,
+        &mut host,
+    );
+    let yaw1 = shell.state.camera.yaw_deg;
+    shell.timer(t + 5_000, &mut host);
+    assert_eq!(
+        shell.state.camera.yaw_deg, yaw1,
+        "no turn right after the touch"
+    );
+}
+
+#[test]
+fn screensaver_orbit_is_off_by_default_and_outside_kiosk_mode() {
+    let (mut shell, _server, mut host) = kiosk_shell();
+    assert_eq!(shell.next_wake_ms(), Some(120_000), "no orbit configured");
+    let (mut plain, _s2, mut host2) = shell_with(
+        minimal_house(),
+        (800, 480),
+        vec![(eref("light.demo"), state("off", &[]))],
+        "en",
+    );
+    host2.device.kiosk.orbit_s = Some(10);
+    plain.timer(0, &mut host2);
+    assert_eq!(plain.next_wake_ms(), None, "no kiosk, no orbit");
+    shell.timer(1, &mut host);
+}

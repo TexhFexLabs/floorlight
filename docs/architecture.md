@@ -14,6 +14,7 @@ This is the map for contributors. The normative source is [SPEC.md](SPEC.md) §8
 | `floorlight-ui` | egui: overlays, detail panels, dashboards, editor, settings, kiosk idle machine, on-screen keyboard, i18n | ✅ |
 | `floorlight-sources` | `DataSource` trait, HA entity source, recorder backfill | ✅ |
 | `floorlight-hub` | axum server: WebSocket endpoint, pairing, device tokens, TLS, static web assets | native |
+| `floorlight-link` | the client role's link to a hub: pairing with pinning, the hub WebSocket with reconnect and resync, the I/O waker; shared by `app` and `mobile` (ADR 0071) | native |
 | `floorlight-app` | the `floorlight` binary: roles, winit loop, I/O thread, config, credentials, kiosk power | native |
 | `floorlight-web` | WASM entry point and the browser host | wasm |
 | `floorlight-testkit` | mock HA server, fixtures, scenario helpers | dev |
@@ -69,11 +70,12 @@ web:         UI ⇄ replica ⇄ (browser WebSocket) ⇄ hub ⇄ core host ⇄ Ho
 - GPU limits are capped to Raspberry Pi (V3D) values on every platform: u16 indices, content textures ≤ 2048, window-sized targets ≤ 4096 (ADR 0035).
 - Static house geometry is rebuilt only on edits; markers and other dynamic things live in a separate layer.
 - Objects are built from a small **shape kit** (`floorlight_house::shapes`: rounded boxes, lathe profiles, extrusions; a Low level of detail for Low quality) and packed into one mesh atlas (`render::atlas`) whose ranges fit u16 indices; the catalogue (`house::presets`) maps every object id and look to kit parts (ADR 0046).
-- Quality Ultra (Mac and desktop only) adds SSAO, soft shadows and smoother edges; Auto never picks it (ADR 0045).
+- Quality Ultra (Mac and desktop only) adds supersampling, soft shadows and the edge glow; Auto never picks it (ADR 0045). Quality Mobile (phones, small tablets) caps the effective DPR at 1.5 and drops the costly passes; Auto starts touch devices there and steps below Low with a dynamic resolution (ADR 0065).
+- Edges are not mesh creases: `house::outline` builds wall outlines from the boundary of the footprint union, merged per support line and wall chain, plus floor outlines, door swings and window glazing; `render::symbols` adds lamp plan symbols, lamp outlines and footprints. All draw as one instanced line buffer in CSS-pixel width, with a faint x-ray pass (ADR 0063, 0064). `house::validate` reports wall-graph problems for the editor.
 
 ## Protocol stability
 
-`PROTOCOL_VERSION` is 3 (2: phase 8 changed the messages, ADR 0047 addendum 1; 3: 1.1.0 added `outdoor_floor` to the theme palette, ADR 0051). Until 1.0.0, new messages are appended at the end of `ClientMsg` and `ServerMsg`. **From 1.0.0 on the protocol is frozen**: any change to an existing message, or a reorder, needs a version bump. Clients refuse a hub with another major version and say so; the web client always matches because the hub serves it.
+`PROTOCOL_VERSION` is 6 (2: phase 8 changed the messages, ADR 0047 addendum 1; 3: 1.1.0 added `outdoor_floor` to the theme palette, ADR 0051; 4 and 5: device profiles and TTS voices, ADRs 0055 and 0058; 6: 1.3 camera snapshots and the asset store for floor-plan underlays, ADR 0068). Until 1.0.0, new messages are appended at the end of `ClientMsg` and `ServerMsg`. **From 1.0.0 on the protocol is frozen**: any change to an existing message, or a reorder, needs a version bump. Clients refuse a hub with another major version and say so; the web client always matches because the hub serves it.
 
 The house file carries `schema`; a new schema needs a migration in `floorlight_house::model::migrate`, and every migration backs the file up first.
 

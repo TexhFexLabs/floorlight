@@ -280,7 +280,27 @@ pub fn object_parts(o: &Object, out: &mut Vec<Part>) {
                 ..preset_part(b)
             }));
         }
+        ObjectKind::Stairs => stairs(o, out),
         _ => out.push(boxed([-0.5, -0.5, 0.0], [0.5, 0.5, 1.0], Cube, Body)),
+    }
+}
+
+/// The highest step of a staircase, metres (a comfortable rise).
+pub const STAIR_RISE_M: f32 = 0.19;
+
+/// A straight staircase filling the object's box (1.3): solid steps of at most
+/// [`STAIR_RISE_M`], rising along the object's local +y, each from the floor up.
+fn stairs(o: &Object, out: &mut Vec<Part>) {
+    let n = (o.size.2 / STAIR_RISE_M).ceil().clamp(1.0, 64.0) as usize;
+    for i in 0..n {
+        let (y0, y1) = (i as f32 / n as f32 - 0.5, (i + 1) as f32 / n as f32 - 0.5);
+        let top = (i + 1) as f32 / n as f32;
+        out.push(boxed(
+            [-0.5, y0, 0.0],
+            [0.5, y1, top],
+            Shape::Cube,
+            PartRole::Body,
+        ));
     }
 }
 
@@ -293,6 +313,9 @@ mod tests {
 
     fn obj(kind: ObjectKind) -> Object {
         Object {
+            appliance: None,
+            motion: None,
+            power: None,
             id: ObjectId::from("o"),
             kind,
             pos: (0.0, 0.0, 0.0),
@@ -394,8 +417,21 @@ mod tests {
             assert!(p.iter().all(|p| p.space == PartSpace::Unit), "{kind:?}");
             assert!(p.iter().all(inside_unit_box), "{kind:?}");
         }
+        // ADR 0064: a ceiling lamp wears the dome: a canopy disc over a lit diffuser
         let ceiling = parts(ObjectKind::Lamp(LampKind::Ceiling));
+        let dome = crate::presets::preset("ceiling_dome").unwrap();
+        assert_eq!(ceiling.len(), dome.parts.len());
         assert_eq!(ceiling[0].shape, Shape::Cylinder);
+        assert_eq!(ceiling[0].role, PartRole::Body, "the canopy");
+        assert_eq!(ceiling[1].shape, Shape::Cylinder, "the drum diffuser");
+        assert_eq!(
+            ceiling
+                .iter()
+                .filter(|p| p.role == PartRole::Emitter)
+                .count(),
+            1,
+            "one light"
+        );
         // P8.10.4: a pendant wears its catalogue look by default
         let pendant = parts(ObjectKind::Lamp(LampKind::Pendant));
         let look = crate::presets::preset("pendant").unwrap();

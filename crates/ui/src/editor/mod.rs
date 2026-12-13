@@ -13,6 +13,7 @@ pub mod room_form;
 pub mod station_form;
 pub mod symbols;
 pub mod tools;
+pub mod underlay_form;
 
 use floorlight_house::edit::{EditCommand, EditStack, Hit, UNDO_DEPTH, hit_test};
 use floorlight_house::{FloorId, House};
@@ -59,6 +60,15 @@ pub enum Ghost {
 /// Editor state; the house itself belongs to the app.
 #[derive(Debug)]
 pub struct Editor {
+    /// The plan check's findings and the floor fingerprint they were computed for
+    /// (ADR 0063).
+    check_cache: Option<(u64, Vec<floorlight_house::Finding>)>,
+    /// The floor-plan underlay (1.3): the shell asks the host for a file when set.
+    pub underlay_import: bool,
+    /// The underlay texture the shell has for the edited floor: (asset id, texture).
+    pub underlay_tex: Option<(Box<str>, egui::TextureId)>,
+    /// A running two-point calibration of the edited floor's underlay.
+    pub calibrate: Option<underlay_form::Calibration>,
     pub view: EditorView,
     pub grid_m: f32,
     /// Index of the floor being edited.
@@ -148,12 +158,49 @@ fn floor_bounds(house: &House, floor: usize) -> Option<Aabb> {
 }
 
 impl Editor {
+    /// The validator's findings for floor `f` (ADR 0063), recomputed only when the floor's
+    /// nodes, walls or rooms changed.
+    pub fn plan_findings(&mut self, f: &floorlight_house::Floor) -> Vec<floorlight_house::Finding> {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        f.id.as_str().hash(&mut h);
+        for (id, &(x, y)) in &f.nodes {
+            id.as_str().hash(&mut h);
+            x.to_bits().hash(&mut h);
+            y.to_bits().hash(&mut h);
+        }
+        for w in &f.walls {
+            (w.id.as_str(), w.from.as_str(), w.to.as_str()).hash(&mut h);
+            w.thickness.to_bits().hash(&mut h);
+        }
+        for r in &f.rooms {
+            r.id.as_str().hash(&mut h);
+            r.outdoor.hash(&mut h);
+            for n in &r.boundary {
+                n.as_str().hash(&mut h);
+            }
+        }
+        let key = h.finish();
+        match &self.check_cache {
+            Some((k, v)) if *k == key => v.clone(),
+            _ => {
+                let v = floorlight_house::validate_floor(f);
+                self.check_cache = Some((key, v.clone()));
+                v
+            }
+        }
+    }
+
     pub fn new(house: &House, viewport: Vec2) -> Self {
         let mut plan = PlanCamera::default();
         if let Some(b) = floor_bounds(house, 0) {
             plan.fit(b, viewport);
         }
         Self {
+            check_cache: None,
+            underlay_import: false,
+            underlay_tex: None,
+            calibrate: None,
             view: EditorView::Plan,
             grid_m: GRID_M,
             floor: 0,
@@ -685,6 +732,36 @@ impl Editor {
         }
     }
 
+    /// A tap with the void tool (1.3): the next corner; on the first corner the closed
+    /// outline becomes the floor void edit.
+    pub fn void_click(
+        &mut self,
+        house: &House,
+        px: Vec2,
+        viewport: Vec2,
+    ) -> Option<floorlight_house::edit::EditCommand> {
+        let f = house.floors.get(self.floor)?;
+        let cursor = self.plan.screen_to_floor(px, viewport);
+        let opts = self.snap_opts();
+        let points = self.area.click(f, cursor, opts)?;
+        self.area.cancel();
+        Some(floorlight_house::edit::EditCommand::AddVoid {
+            floor: f.id.clone(),
+            points,
+        })
+    }
+
+    /// Enter with the void tool: closes the outline (3 corners or more) into the edit.
+    pub fn close_void(&mut self, house: &House) -> Option<floorlight_house::edit::EditCommand> {
+        let f = house.floors.get(self.floor)?;
+        let points = self.area.close()?;
+        self.area.cancel();
+        Some(floorlight_house::edit::EditCommand::AddVoid {
+            floor: f.id.clone(),
+            points,
+        })
+    }
+
     /// Enter with the area tool: closes the area (3 corners or more) and asks for its
     /// name.
     pub fn close_area(&mut self, house: &House) {
@@ -903,6 +980,8 @@ impl Editor {
             let s = self.plan.floor_to_screen(p, viewport);
             egui::pos2(s.x, s.y)
         };
+        // the floor-plan underlay first, under the grid and the symbols (1.3)
+        self.draw_underlay(&painter, house, &to_pos, &tk);
         let px_per_cell = self.grid_m / self.plan.m_per_px;
         if px_per_cell >= 4.0 {
             let min = self
@@ -978,7 +1057,7 @@ impl Editor {
                     mid + egui::vec2(8.0, -8.0),
                     egui::Align2::LEFT_BOTTOM,
                     label,
-                    crate::ds::text::font(crate::ds::text::Weight::Mono, 12.0),
+                    crate::ds::text::font(crate::ds::text::Weight::Mono, tk.size.eyebrow),
                     tk.text,
                 );
             } else {
@@ -994,7 +1073,7 @@ impl Editor {
             for &p in &self.area.points {
                 painter.circle_filled(to_pos(p), 3.5, accent);
             }
-            if self.tool == tools::Tool::Area
+            if matches!(self.tool, tools::Tool::Area | tools::Tool::Void)
                 && let Some(hover) = self.hover
             {
                 let cursor = self.plan.screen_to_floor(hover, viewport);

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#10141a">
+  <meta name="theme-color" content="#000000">
   <title>floorlight · Your smart home in 3D, live demo</title>
   <meta name="description" content="floorlight is a 3D floor plan dashboard for Home Assistant. This live demo runs fully in your browser via WebAssembly: turn the flat, switch lamps, open the heatmap and try the house editor. A reload resets it.">
   <meta property="og:type" content="website">
@@ -24,7 +24,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon.png">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
   <style>
-    html, body { margin: 0; height: 100%; background: #10141a; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    html, body { margin: 0; height: 100%; background: #000000; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body {
       --fl-safe-top: env(safe-area-inset-top, 0px);
       --fl-safe-right: env(safe-area-inset-right, 0px);
@@ -38,7 +38,7 @@
     #floorlight { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
     #demo-loading {
       position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
-      background: #10141a; color: #e2e8f0; z-index: 20; transition: opacity 0.25s ease;
+      background: #000000; color: #e2e8f0; z-index: 20; transition: opacity 0.25s ease;
     }
     #demo-loading.done { opacity: 0; pointer-events: none; }
     #demo-loading .title { font-size: 16px; font-weight: 600; letter-spacing: 0.02em; }

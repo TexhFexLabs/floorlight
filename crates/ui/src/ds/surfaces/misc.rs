@@ -131,9 +131,11 @@ impl<'a> Pill<'a> {
     pub fn show(self, ui: &mut Ui) -> Response {
         let t = crate::ds::tokens(ui.ctx());
         let c = t.pill(self.color);
-        let g =
-            ui.painter()
-                .layout_no_wrap(self.text.to_owned(), font(Weight::Medium, 11.0), c.text);
+        let g = ui.painter().layout_no_wrap(
+            self.text.to_owned(),
+            font(Weight::Medium, t.size.eyebrow),
+            c.text,
+        );
         let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 16.0, 20.0), Sense::hover());
         let p = ui.painter();
         p.rect_filled(rect, 999.0, c.fill);
@@ -193,7 +195,7 @@ impl<'a> Avatar<'a> {
         p.circle_filled(rect.center(), self.size / 2.0, t.text);
         let g = p.layout_no_wrap(
             self.initials.to_uppercase(),
-            font(Weight::SemiBold, 11.0),
+            font(Weight::SemiBold, t.size.eyebrow - 1.0),
             t.bg,
         );
         p.galley(rect.center() - g.size() / 2.0, g, t.bg);

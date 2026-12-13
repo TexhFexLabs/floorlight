@@ -209,7 +209,7 @@ pub fn run_bench(
     let level = match timing.quality {
         _ if scenario == BenchScenario::OrbitUltra => floorlight_render::Quality::Ultra,
         floorlight_render::Quality::Auto => {
-            floorlight_render::auto_level(gpu.info.backend, &gpu.info.name)
+            floorlight_render::auto_level(gpu.info.backend, &gpu.info.name, false)
         }
         q => q,
     };
@@ -641,6 +641,7 @@ pub fn run_bench(
                                 artwork: None,
                                 replica: Some(&state.replica),
                                 object_remote: None,
+                                camera: None,
                             }
                         });
                         let _ = p.show(

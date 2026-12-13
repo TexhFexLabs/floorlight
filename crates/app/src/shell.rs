@@ -263,6 +263,11 @@ impl Host for NativeHost {
         let (label, ext, max): (&str, &[&str], u64) = match purpose {
             FilePurpose::Theme => ("Theme", &["toml"], crate::themes::THEME_MAX_BYTES),
             FilePurpose::Bundle => ("floorlight", &["floorlight"], 256 << 20),
+            FilePurpose::Underlay => (
+                "Floor plan",
+                &["png", "jpg", "jpeg"],
+                floorlight_protocol::ASSET_MAX_UPLOAD as u64,
+            ),
         };
         #[cfg(feature = "file-dialog")]
         {
@@ -496,6 +501,15 @@ impl Native {
                 } else if let Err(e) = w.drag_window() {
                     tracing::debug!(%e, "window drag refused");
                 }
+                true
+            }
+            WindowEvent::MouseInput {
+                state: winit::event::ElementState::Pressed,
+                button: winit::event::MouseButton::Back,
+                ..
+            } => {
+                // the mouse's back button goes back like a browser (ADR 0061)
+                self.shell.go_back(now_ms, &mut self.host);
                 true
             }
             WindowEvent::Resized(_) | WindowEvent::Focused(_) | WindowEvent::Occluded(_) => {

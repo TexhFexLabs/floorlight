@@ -55,7 +55,7 @@ The role and the hub address stay in the device's own `config.toml` (or the brow
 
 ### Themes
 
-The hub ships nine themes: Obsidian (the default dark theme), Papier (the default light theme), Graphit Lime, Terminal, Ember, Blueprint Nacht, Neon, Fjord and Sand. Neon, Fjord and Blueprint Nacht are dark, Sand is light. Each device picks its own mode (Auto, Dark, Light) and its dark and light theme, in the rail's **Theme** menu or in Settings → This device; Auto is light by day and dark after sunset. The pickers in Settings → Hub set the default for every device that has not picked its own. Settings that still name the old "Blueprint dark" or "Blueprint light" switch to Blueprint Nacht and Papier on the next start.
+The hub ships eleven themes: Mono Dark (the default dark theme), Mono Light (the default light theme), Obsidian, Papier, Graphit Lime, Terminal, Ember, Blueprint Nacht, Neon, Fjord and Sand. Obsidian, Neon, Fjord and Blueprint Nacht are dark, Papier and Sand are light. Each device picks its own mode (Auto, Dark, Light) and its dark and light theme, in the **Theme** menu at the right of the navigation tabs or in Settings → This device; Auto is light by day and dark after sunset. The pickers in Settings → Hub set the default for every device that has not picked its own. Settings that still name the old "Blueprint dark" or "Blueprint light" switch to Blueprint Nacht and Papier on the next start.
 
 Your own themes are TOML files in `themes/` next to `hub.toml` (or imported in the settings):
 
@@ -77,7 +77,7 @@ warn = "#f5a524"
 # optional; derived from the core colours when missing:
 # surface, card, dim, faint, on_accent, ok, alert, info, glow,
 # outdoor_floor (the floor of outdoor areas such as a terrace)
-# glass = "#rrggbbaa"    # the tint over blurred glass panels, with alpha
+# glass = "#rrggbbaa"    # kept for old theme files; design system v2 draws no glass
 ```
 
 Two optional top-level keys go above `[colors]`: `edge_glow = 0.5` (0–1) draws a soft glow on the edge lines at quality Ultra, as Neon does; nothing is drawn at Low, Medium or High.

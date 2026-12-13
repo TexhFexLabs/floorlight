@@ -371,6 +371,9 @@ fn only_current_values() {
 fn outdoor_station_is_placed_outside_the_walls() {
     let mut h = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
     h.floors[0].objects.push(Object {
+        appliance: None,
+        motion: None,
+        power: None,
         id: "garden".into(),
         kind: ObjectKind::Sensor(SensorKind::Station),
         pos: (-4.0, -4.0, 0.0),
@@ -530,8 +533,8 @@ fn station_form_binds_a_whole_station_in_one_click() {
     };
     frame(&mut e, vec![]);
     let out = frame(&mut e, vec![]);
-    let hydro = painted(&out, "HYDRONODE").expect("the HydroNode group");
-    let weather = painted(&out, "WEATHER STATIONS").expect("the weather group");
+    let hydro = painted(&out, "HydroNode").expect("the HydroNode group");
+    let weather = painted(&out, "Weather stations").expect("the weather group");
     assert!(hydro.y < weather.y, "HydroNode first");
     let at = painted(&out, "Balcony station").expect("the weather station");
     frame(&mut e, vec![egui::Event::PointerMoved(at), click(at, true)]);

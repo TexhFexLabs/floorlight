@@ -19,11 +19,12 @@ Start with `--kiosk`:
 - the on-screen keyboard opens for every text field;
 - **idle**: after 2 minutes without input the view returns to the start view, after 5 minutes the screen dims to 20 %;
 - **night**: inside the night window the screen turns off instead of dimming;
+- **screensaver** (off by default): after a set idle time the house turns slowly until someone touches the screen; it waits while a panel or another page is open and stops when the screen dims;
 - the first touch on a dimmed or dark screen only wakes it — it never switches a lamp.
 
 Live updates from Home Assistant do not wake the screen and draw nothing while it is off; the first frame after a wake shows the current state.
 
-All of this is set per device in **Settings → This device → Kiosk** (back to start view after, dim after, dimmed brightness, night from–to such as `22:00-06:00`, in local time). The start view is the house's home view unless you pick a saved view there.
+All of this is set per device in **Settings → This device → Kiosk** (back to start view after, dim after, dimmed brightness, night from–to such as `22:00-06:00`, in local time, screensaver turn after: off or 10–3600 s; `[kiosk] orbit_s` in `config.toml`, 0 = off). The start view is the house's home view unless you pick a saved view there.
 
 ## Setup on Debian or Ubuntu (Raspberry Pi OS, ZimaBoard)
 

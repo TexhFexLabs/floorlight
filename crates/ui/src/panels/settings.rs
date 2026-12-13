@@ -19,7 +19,13 @@ use crate::overlay::MarkerDensity;
 
 /// The widest the settings' form column gets; the floating save bar lines up with it.
 /// No cap since 1.2.1 (owner): every section spans the window.
-pub const FORM_MAX_WIDTH: f32 = f32::INFINITY;
+/// The settings content column's widest (design system v2 §3.3): forms read as a calm
+/// column on wide screens instead of label and control a screen apart.
+pub const FORM_MAX_WIDTH: f32 = 820.0;
+/// The side navigation's width on wide screens.
+const SIDE_NAV_W: f32 = 220.0;
+/// The gap between the side navigation and the content.
+const SIDE_GAP: f32 = 40.0;
 
 /// A tab of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -787,17 +793,19 @@ impl SettingsPanel {
         let mut pick = None;
         let phone = crate::ds::layout::Breakpoint::of(root.ctx().content_rect().size())
             == crate::ds::layout::Breakpoint::Phone;
-        let (mx, my) = if phone { (16, 12) } else { (28, 22) };
         let mut back = false;
         let mut form: Option<egui::Rect> = None;
-        // the page's area: right of the rail, above a phone's tab bar
+        // the page's area: below the header, above a phone's tab bar
         let page_rect = root.available_rect_before_wrap();
+        // a centred column at most the page width (design system v2)
+        let mx = t.page_margin(page_rect.width());
+        let my = if phone { t.space[3] } else { t.space[4] };
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(t.bg).inner_margin(egui::Margin {
-                left: mx,
-                right: mx,
-                top: my,
-                bottom: 16,
+                left: mx as i8,
+                right: mx as i8,
+                top: my as i8,
+                bottom: t.space[3] as i8,
             }))
             .show(root, |ui| {
                 ui.scope_builder(
@@ -821,14 +829,11 @@ impl SettingsPanel {
                                             // own spacing for the head only
                                             ui.scope(|ui| this.device_head(ui, i18n, &v));
                                         } else {
-                                            ui.label(
-                                                egui::RichText::new(name_of(this.tab))
-                                                    .font(crate::ds::text::font(
-                                                        crate::ds::text::Weight::Regular,
-                                                        t.size.section,
-                                                    ))
-                                                    .color(t.text),
-                                            );
+                                            ui.label(crate::ds::text::display(
+                                                name_of(this.tab),
+                                                &t,
+                                                true,
+                                            ));
                                             let hint_key = format!("{}-hint", this.tab.key());
                                             let hint = i18n.t(&hint_key);
                                             if !hint.ends_with("-hint") {
@@ -875,18 +880,25 @@ impl SettingsPanel {
                             content(ui, self, &mut action, &mut form);
                         } else if wide {
                             ui.horizontal_top(|ui| {
+                                // centre side navigation + form on very wide screens
+                                let total = SIDE_NAV_W + SIDE_GAP + FORM_MAX_WIDTH;
+                                let pad = ((ui.available_width() - total) / 2.0).max(0.0);
+                                ui.add_space(pad);
                                 ui.allocate_ui_with_layout(
-                                    egui::vec2(240.0, ui.available_height()),
+                                    egui::vec2(SIDE_NAV_W, ui.available_height()),
                                     egui::Layout::top_down(egui::Align::Min),
                                     |ui| {
-                                        ui.set_width(240.0);
+                                        ui.set_width(SIDE_NAV_W);
                                         pick =
                                             SideNav::new(&eyebrow, &title, &groups, Some(self.tab))
                                                 .show(ui);
                                     },
                                 );
-                                ui.add_space(40.0);
-                                ui.vertical(|ui| content(ui, self, &mut action, &mut form));
+                                ui.add_space(SIDE_GAP);
+                                ui.vertical(|ui| {
+                                    ui.set_max_width(FORM_MAX_WIDTH);
+                                    content(ui, self, &mut action, &mut form);
+                                });
                             });
                         } else {
                             let opts: Vec<(Tab, &str)> =
@@ -961,113 +973,6 @@ impl SettingsPanel {
         if std::mem::take(&mut self.restart_request) {
             action = Some(SettingsAction::Restart);
         }
-        action
-    }
-
-    pub fn show(
-        &mut self,
-        ctx: &egui::Context,
-        i18n: &I18n,
-        v: SettingsView<'_>,
-    ) -> Option<SettingsAction> {
-        if !self.open {
-            return None;
-        }
-        let tabs = Self::tabs(v.admin, v.hub, v.profile.is_some());
-        if !tabs.contains(&self.tab) {
-            self.tab = Tab::Device;
-        }
-        self.hub.sync(v.hub_settings);
-        self.sync_profile(v.profile);
-        self.sync_forms(&v);
-        let mut action = None;
-        let mut open = true;
-        let screen = ctx.content_rect();
-        egui::Window::new(i18n.t("settings-title"))
-            .id(egui::Id::unique("settings-window"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .max_width((screen.width() - 32.0).max(280.0))
-            .max_height((screen.height() - 48.0).max(240.0))
-            .show(ctx, |ui| {
-                action = self.show_body(ui, i18n, &v, &tabs, Some(screen.height()));
-            });
-        if !open {
-            self.open = false;
-            self.devices.cancel_revoke();
-        }
-        action
-    }
-
-    fn show_body(
-        &mut self,
-        ui: &mut egui::Ui,
-        i18n: &I18n,
-        v: &SettingsView<'_>,
-        tabs: &[Tab],
-        window_h: Option<f32>,
-    ) -> Option<SettingsAction> {
-        let mut action = None;
-        ui.horizontal_wrapped(|ui| {
-            for t in tabs {
-                let b = egui::Button::selectable(self.tab == *t, i18n.t(t.key()))
-                    .min_size(egui::vec2(44.0, 36.0));
-                if ui.add(b).clicked() && self.tab != *t {
-                    if self.tab_dirty(self.tab) {
-                        // leaving a dirty form asks first (P10.5.1)
-                        self.leave_request = Some(*t);
-                    } else {
-                        self.tab = *t;
-                        if *t == Tab::Backups {
-                            action = Some(SettingsAction::RefreshBackups);
-                        }
-                    }
-                }
-            }
-        });
-        ui.separator();
-        let footer = self.tab == Tab::Device;
-        // save and its error sit above the form: always visible, whatever scrolls
-        if footer {
-            if let Some(a) = self.device_footer(ui, i18n, v) {
-                action = Some(a);
-            }
-            ui.separator();
-        } else {
-            // the hub forms' save bar (P10.5.1: no inline save buttons any more)
-            let bar = crate::ds::surfaces::DirtyBar::new(
-                self.tab_dirty(self.tab),
-                &i18n.t("settings-dirty"),
-                &i18n.t("settings-discard"),
-                &i18n.t("settings-save"),
-            )
-            .show(ui);
-            match bar {
-                crate::ds::surfaces::DirtyAction::Save => {
-                    if let SaveOutcome::Saved(a) = self.save_tab(self.tab) {
-                        action = Some(*a);
-                    }
-                }
-                crate::ds::surfaces::DirtyAction::Discard => self.discard_tab(self.tab),
-                crate::ds::surfaces::DirtyAction::None => {}
-            }
-        }
-        let mut scroll = egui::ScrollArea::vertical();
-        if let Some(h) = window_h {
-            scroll = scroll.max_height(if footer {
-                // the tabs and the footer keep their room on small screens
-                (h * 0.55).min(h - 260.0).max(100.0)
-            } else {
-                (h - 140.0).max(120.0)
-            });
-        }
-        scroll.show(ui, |ui| {
-            if let Some(a) = self.tab_body(ui, i18n, v) {
-                action = Some(a);
-            }
-        });
         action
     }
 
@@ -1779,45 +1684,6 @@ impl SettingsPanel {
             for n in notes {
                 ui.label(crate::ds::text::small(i18n.notice(n), &t).color(color));
             }
-        }
-        action
-    }
-
-    /// Save, restart and the error: under the scrolled form, always visible.
-    fn device_footer(
-        &mut self,
-        ui: &mut egui::Ui,
-        i18n: &I18n,
-        v: &SettingsView<'_>,
-    ) -> Option<SettingsAction> {
-        let mut action = None;
-        let d = self.draft.as_ref()?;
-        let mut candidate = d.clone();
-        let night = parse_night(&self.night_text);
-        if let Ok(n) = night {
-            candidate.kiosk.night = n;
-        }
-        let changed = self.stored.as_ref() != Some(&candidate);
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(changed, egui::Button::new(i18n.t("settings-save")))
-                .clicked()
-            {
-                // the same path as the save bar: field edits, not the whole layer (Q-UI-2)
-                action = self.save_candidate();
-            }
-            if self.restart_needed
-                && v.info.restart_supported
-                && ui.button(i18n.t("settings-restart")).clicked()
-            {
-                action = Some(SettingsAction::Restart);
-            }
-        });
-        if self.restart_needed {
-            ui.weak(i18n.t("settings-restart-needed"));
-        }
-        if let Some(e) = self.error {
-            ui.colored_label(ui.visuals().error_fg_color, i18n.t(e.key()));
         }
         action
     }
@@ -2794,6 +2660,32 @@ fn form_sections(
                     .show(ui);
             },
         );
+        Section::separator(ui);
+        // the screensaver orbit (1.3): 0 on the stepper is off
+        let off = i18n.t("settings-kiosk-orbit-off");
+        let orbit_txt = |v: f32| {
+            if v < 10.0 {
+                off.to_string()
+            } else {
+                format!("{v:.0} s")
+            }
+        };
+        fx.row(
+            ui,
+            FieldKey::KioskOrbit,
+            &i18n.t("settings-kiosk-orbit"),
+            Some(&i18n.t("settings-kiosk-orbit-hint")),
+            |ui| {
+                let mut x = d.kiosk.orbit_s.unwrap_or(0) as f32;
+                if Stepper::new(&mut x, 10.0, 0.0..=3600.0, &orbit_txt)
+                    .show(ui)
+                    .changed()
+                {
+                    let s = x.round() as u32;
+                    d.kiosk.orbit_s = (s >= 10).then_some(s);
+                }
+            },
+        );
     });
 }
 
@@ -3311,6 +3203,10 @@ fn shown_value(
         FieldKey::KioskIdleHome => format!("{} s", s.kiosk.idle_home_s),
         FieldKey::KioskDim => format!("{} s", s.kiosk.dim_s),
         FieldKey::KioskDimLevel => format!("{:.0} %", s.kiosk.dim_level * 100.0),
+        FieldKey::KioskOrbit => s
+            .kiosk
+            .orbit_s
+            .map_or_else(|| t("settings-kiosk-orbit-off"), |o| format!("{o} s")),
         FieldKey::KioskNight => {
             let n = format_night(s.kiosk.night);
             if n.is_empty() { "–".into() } else { n }
@@ -3432,10 +3328,14 @@ pub(crate) fn select_menu(
 }
 
 /// The quality levels a device offers, Auto first. Ultra only on a desktop: not on the
-/// web client (`web`) and not in kiosk mode (ADR 0045).
+/// web client (`web`) and not in kiosk mode (ADR 0045); Mobile only on the web client
+/// (ADR 0065).
 pub fn quality_choices(web: bool, kiosk: bool) -> &'static [floorlight_render::Quality] {
     use floorlight_render::Quality::*;
-    if web || kiosk {
+    // Mobile on the web client, where phones and tablets are (ADR 0065)
+    if web {
+        &[Auto, High, Medium, Mobile, Low]
+    } else if kiosk {
         &[Auto, High, Medium, Low]
     } else {
         &[Auto, Ultra, High, Medium, Low]
@@ -3459,9 +3359,11 @@ mod tests {
             !quality_choices(false, true).contains(&Quality::Ultra),
             "kiosk"
         );
-        for c in [quality_choices(true, true), quality_choices(false, false)] {
+        for (web, kiosk) in [(true, true), (true, false), (false, true), (false, false)] {
+            let c = quality_choices(web, kiosk);
             assert_eq!(c[0], Quality::Auto);
             assert!(c.contains(&Quality::Low) && c.contains(&Quality::High));
+            assert_eq!(c.contains(&Quality::Mobile), web, "ADR 0065: web only");
         }
     }
 }

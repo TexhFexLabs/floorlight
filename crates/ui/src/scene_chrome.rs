@@ -71,6 +71,13 @@ impl SceneChromeState {
     }
 
     /// The floor stack's rect from the last pass (`None` with one floor).
+    /// The whole tool group (popovers leave it free for one-tap switching).
+    pub fn tools_rect(&self) -> Rect {
+        self.tool_rects
+            .iter()
+            .fold(Rect::NOTHING, |acc, (_, r)| acc.union(*r))
+    }
+
     pub fn floor_stack_rect(&self) -> Option<Rect> {
         self.floor_stack.rect
     }
@@ -105,6 +112,12 @@ pub struct SceneChromeCtx<'a> {
     pub heat: Option<crate::heat::MiniScale<'a>>,
     /// Kiosk mode: no Ultra in the quality choice (ADR 0045).
     pub kiosk: bool,
+    /// Whether the media pill is shown (owner E7: hidden by default, toggled here).
+    pub media_show: bool,
+    /// The extra heatmap sources this house offers (power, sensor kinds; ADR 0067).
+    pub heat_extra: &'a [crate::features::heat_sources::SourceEntry],
+    /// The extra source shown now, if any.
+    pub heat_extra_on: Option<&'a crate::features::heat_sources::HeatSource>,
 }
 
 /// Outputs produced by user interactions with the 3D chrome this frame.
@@ -114,6 +127,10 @@ pub struct SceneChromeOut {
     pub floor: Option<Option<usize>>,
     pub view: Option<usize>,
     pub import: bool,
+    /// The media pill was switched on or off in the layers menu.
+    pub media_show: Option<bool>,
+    /// The heatmap menu picked an extra source (`Some(None)`: back to a built-in one).
+    pub heat_extra: Option<Option<crate::features::heat_sources::HeatSource>>,
 }
 
 /// Short label for a floor in the floor stack ("EG", "OG", or short name).
@@ -224,6 +241,9 @@ pub fn show(
         (16.0, 12.0)
     };
     let title_pos = pos2(ctx.stage.min.x + pad_x, ctx.stage.min.y + pad_y);
+    // the title block never runs under the tool column (design system v2: phone layout)
+    let tool_side = t.touch(t.control.m) + 8.0;
+    let title_w = (free.max.x - 16.0 - tool_side - t.space[3] - title_pos.x).max(120.0);
     let title_resp = egui::Area::new(egui::Id::unique("scene-title"))
         .order(egui::Order::Middle)
         .fixed_pos(title_pos)
@@ -232,18 +252,20 @@ pub fn show(
         .show(egui_ctx, |ui| {
             // plain text, not a selectable target (touch, P8.8.2)
             ui.style_mut().interaction.selectable_labels = false;
+            ui.set_max_width(title_w);
             ui.spacing_mut().item_spacing.y = 4.0;
-            ui.label(text::eyebrow(&eyebrow, &t));
+            ui.add(egui::Label::new(text::eyebrow(&eyebrow, &t)).wrap());
             let name = if ctx.house.name.trim().is_empty() {
                 "floorlight"
             } else {
                 ctx.house.name.as_str()
             };
-            if shows_display_title(egui_ctx.content_rect().size()) {
-                ui.label(text::display(name, &t, bp != Breakpoint::Desktop));
-                ui.add_space(4.0);
+            // the phone names the house in its header already
+            if bp != Breakpoint::Phone && shows_display_title(egui_ctx.content_rect().size()) {
+                ui.add(egui::Label::new(text::display(name, &t, true)).truncate());
+                ui.add_space(t.space[0] * 0.5);
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let live = ctx.connection == ConnectionState::Connected;
                 let dot_col = if live { t.text } else { t.warn };
@@ -256,7 +278,7 @@ pub fn show(
                 });
                 ui.label(text::small(live_lbl.as_ref(), &t));
                 if lamps_total > 0 {
-                    ui.add_space(6.0);
+                    ui.add_space(t.space[0] * 1.5);
                     let mut l_args = crate::FluentArgs::new();
                     l_args.set("on", lamps_on);
                     l_args.set("total", lamps_total);
@@ -266,7 +288,7 @@ pub fn show(
                 // "● 2 notices, 1 warning" (P8.5.2)
                 let (all, warn, color) = ctx.alerts;
                 if all > 0 {
-                    ui.add_space(6.0);
+                    ui.add_space(t.space[0] * 1.5);
                     let (dr, _) = ui.allocate_exact_size(vec2(6.0, 14.0), egui::Sense::hover());
                     ui.painter()
                         .circle_filled(dr.center(), 2.75, color.unwrap_or(t.warn));
@@ -328,13 +350,15 @@ pub fn show(
         .fixed_pos(tools_pos)
         .fade_in(false)
         .show(egui_ctx, |ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+            // one joined group of plain buttons on a floating panel (design system v2)
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+            let group_bg = ui.painter().add(egui::Shape::Noop);
             // a row when the stage is too short for the column (a sheet on the kiosk)
-            let side = crate::ds::tokens(ui.ctx()).touch(36.0);
+            let side = crate::ds::tokens(ui.ctx()).touch(t.control.m);
             // 1.1.1: a phone zooms and turns with two fingers; the column keeps the rest
             let phone = bp == Breakpoint::Phone;
             let n_tools = if phone { 4.0 } else { 7.0 };
-            let column_h = n_tools * side + (n_tools - 1.0) * 8.0;
+            let column_h = n_tools * side + (n_tools - 1.0) * 2.0;
             let as_row = free.height() - 2.0 * pad_y < column_h + stack_h;
             let specs = [
                 (SceneTool::ZoomIn, Icon::Plus, tip_in.as_ref(), false),
@@ -371,7 +395,7 @@ pub fn show(
                         continue;
                     }
                     let r = IconButton::new(icon)
-                        .glass()
+                        .size(t.control.m)
                         .tooltip(tip)
                         .selected(sel)
                         .show(ui);
@@ -389,11 +413,35 @@ pub fn show(
                     }
                 }
             };
-            if as_row {
-                ui.horizontal(|ui| buttons(ui));
-            } else {
-                buttons(ui);
-            }
+            let group = egui::Frame::new()
+                .inner_margin(4.0)
+                .show(ui, |ui| {
+                    if as_row {
+                        ui.horizontal(|ui| buttons(ui));
+                    } else {
+                        ui.vertical(|ui| buttons(ui));
+                    }
+                })
+                .response
+                .rect;
+            let bg = vec![
+                egui::Shadow {
+                    offset: [0, 4],
+                    blur: 16,
+                    spread: 0,
+                    color: t.shade,
+                }
+                .as_shape(group, t.radius.panel)
+                .into(),
+                egui::Shape::rect_filled(group, t.radius.panel, t.panel),
+                egui::Shape::rect_stroke(
+                    group,
+                    t.radius.panel,
+                    egui::Stroke::new(1.0, t.line2),
+                    egui::StrokeKind::Inside,
+                ),
+            ];
+            ui.painter().set(group_bg, egui::Shape::Vec(bg));
         });
 
     // 3. Walls and heatmap popovers (left of their buttons)
@@ -407,6 +455,7 @@ pub fn show(
         let mut open = true;
         Popover::new("scene-walls", anchor)
             .width(240.0)
+            .hole(state.tools_rect())
             .place(PopoverPlace::LeftTop)
             .show(egui_ctx, &mut open, |ui| {
                 ui.spacing_mut().item_spacing.y = 10.0;
@@ -433,6 +482,7 @@ pub fn show(
         let mut open = true;
         Popover::new("scene-heat", anchor)
             .width(320.0)
+            .hole(state.tools_rect())
             .place(PopoverPlace::LeftTop)
             .show(egui_ctx, &mut open, |ui| {
                 ui.spacing_mut().item_spacing.y = 10.0;
@@ -443,7 +493,50 @@ pub fn show(
                     (Some(HeatValue::Humidity), h_hum.as_ref()),
                     (Some(HeatValue::Co2), h_co2.as_ref()),
                 ];
+                let before = prefs.heatmap;
                 Segmented::new("heat-value", &mut prefs.heatmap, &opts).show(ui);
+                if prefs.heatmap != before {
+                    out.heat_extra = Some(None);
+                }
+                // more sources this house offers: power, signal strength, light, … (1.3)
+                let extra: Vec<_> = ctx
+                    .heat_extra
+                    .iter()
+                    .filter(|e| {
+                        !matches!(
+                            e.source,
+                            crate::features::heat_sources::HeatSource::Builtin(_)
+                        )
+                    })
+                    .collect();
+                if !extra.is_empty() {
+                    crate::ds::surfaces::Section::separator(ui);
+                    ui.label(text::small(i18n.t("heat-more").as_ref(), &t));
+                    for e in extra {
+                        let label = match crate::features::heat_sources::label_key(&e.source) {
+                            Some(k) => i18n.t(k).into_owned(),
+                            None => match &e.source {
+                                crate::features::heat_sources::HeatSource::Sensor(k) => {
+                                    let mut a = crate::FluentArgs::new();
+                                    a.set("kind", k.to_string());
+                                    i18n.t_args("heat-sensor-other", Some(&a)).into_owned()
+                                }
+                                _ => String::new(),
+                            },
+                        };
+                        let on = ctx.heat_extra_on == Some(&e.source);
+                        let count = (e.rooms + e.points).to_string();
+                        if crate::ds::widgets::MenuItem::new(&label)
+                            .detail(&count)
+                            .selected(on)
+                            .show(ui)
+                            .clicked()
+                        {
+                            prefs.heatmap = None;
+                            out.heat_extra = Some((!on).then(|| e.source.clone()));
+                        }
+                    }
+                }
             });
         if !open {
             state.popover = ToolPopover::None;
@@ -458,6 +551,7 @@ pub fn show(
         let mut open = true;
         Popover::new("scene-layers", anchor)
             .width(276.0)
+            .hole(state.tools_rect())
             .place(PopoverPlace::LeftTop)
             .show(egui_ctx, &mut open, |ui| {
                 ui.spacing_mut().item_spacing.y = 10.0;
@@ -481,6 +575,17 @@ pub fn show(
                         .on_hover_text(i18n.t("view-roof-hint"));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         Switch::new(&mut prefs.roof).show(ui);
+                    });
+                });
+
+                // Media controls (owner E7: hideable, hidden by default)
+                ui.horizontal(|ui| {
+                    ui.label(text::body(i18n.t("view-media-bar").as_ref(), &t));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let mut on = ctx.media_show;
+                        if Switch::new(&mut on).show(ui).changed() {
+                            out.media_show = Some(on);
+                        }
                     });
                 });
 
@@ -612,13 +717,13 @@ pub fn show(
                     if let Some(line) = sun_line {
                         ui.label(
                             egui::RichText::new(line)
-                                .font(font(Weight::Mono, 11.0))
+                                .font(font(Weight::Mono, t.size.eyebrow - 1.0))
                                 .color(t.faint),
                         );
                     }
                     ui.label(
                         egui::RichText::new(hint.as_ref())
-                            .font(font(Weight::Mono, 11.0))
+                            .font(font(Weight::Mono, t.size.eyebrow - 1.0))
                             .color(t.faint),
                     );
                 });

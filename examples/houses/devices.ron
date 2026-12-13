@@ -1,7 +1,7 @@
 // One object per device kind, for snapshots and manual tests (phase 2).
 // Entity ids are placeholders; bind them to your own entities in a private copy.
 House(
-    schema: 1,
+    schema: 2,
     name: "Devices",
     north_deg: 0.0,
     units: Metric,

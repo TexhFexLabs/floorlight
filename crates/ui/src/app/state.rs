@@ -38,6 +38,8 @@ pub struct GestureOutcome {
     pub blocked: bool,
     /// Open the dashboard page on this server id (tap on a server object; P4.4.3 / P4.4.4).
     pub open_dashboard: Option<Box<str>>,
+    /// Open the room sheet of this room (a tap on a room's floor, 1.3 room control).
+    pub open_room: Option<(usize, floorlight_house::RoomId)>,
 }
 
 impl GestureOutcome {
@@ -102,6 +104,8 @@ pub struct AppState {
     walls: Vec<floorlight_render::views::WallInfo>,
     caps: Vec<WallCap>,
     cap_targets: Vec<f32>,
+    /// The cutaway's per-chain decisions (ADR 0063).
+    cutaway: floorlight_render::views::Cutaway,
     /// Floor views: `(elevation, height)` and slot per floor, animations, and the last
     /// state sent for every slot.
     exploded: bool,
@@ -117,6 +121,12 @@ pub struct AppState {
     slot_cache: Vec<floorlight_render::slots::SlotState>,
     /// Room outlines per floor (for the double-tap focus) and the pose to return to.
     rooms: Vec<(f32, Vec<RoomOutline>)>,
+    /// The room ids per floor, in the order of `rooms` (1.3 room control).
+    room_ids: Vec<Vec<floorlight_house::RoomId>>,
+    /// Direct manipulation (1.3): the binding a long press holds (and where), and the
+    /// drag that adjusts it.
+    adjust_hold: Option<(usize, Vec2)>,
+    adjust: Option<crate::features::adjust::AdjustSession>,
     focus_return: Option<floorlight_render::CameraPose>,
     /// The entity list for the picker and the request it answers.
     entities: Option<(
@@ -165,6 +175,11 @@ pub struct AppState {
     controls_asked: Vec<floorlight_protocol::EntityRef>,
     /// Artwork answers until the shell turns them into textures (P4.2.1).
     artwork_inbox: Vec<(u64, (u16, u16), Vec<u8>)>,
+    /// Camera snapshots from the core host not yet turned into textures (1.3).
+    camera_inbox: Vec<CameraPicture>,
+    /// Asset store answers (1.3 underlays): stored uploads and fetched images.
+    asset_stored: Vec<AssetStored>,
+    asset_inbox: Vec<AssetPicture>,
     /// A new sun the shell has not applied to the renderer yet (P5.2.2).
     sun_pending: bool,
     /// The theme last handed to the shell (P5.3.1).
@@ -282,6 +297,16 @@ impl MotionBinding {
 }
 
 /// A room's outline and its x/y bounds (min, max).
+/// A camera snapshot as it arrived: (camera, size, RGB8, Unix ms of the picture).
+/// An asset store answer to an upload (1.3): (request, stored id and size, or why not).
+pub type AssetStored = (
+    u32,
+    Result<(Box<str>, (u32, u32)), floorlight_protocol::Notice>,
+);
+/// A stored image from the asset store (1.3): (id, size, grey pixels).
+pub type AssetPicture = (Box<str>, (u32, u32), Vec<u8>);
+pub type CameraPicture = (EntityRef, (u16, u16), Vec<u8>, u64);
+
 type RoomOutline = (Vec<Vec2>, Vec2, Vec2);
 
 /// One floor's animated look.
@@ -403,6 +428,9 @@ impl AppState {
             dash_closed: true, // the app starts on the scene page
             scene_vis_buf: Vec::new(),
             artwork_inbox: Vec::new(),
+            camera_inbox: Vec::new(),
+            asset_stored: Vec::new(),
+            asset_inbox: Vec::new(),
             sun_pending: false,
             theme_shown: None,
             theme_choice: super::theme::ThemeChoice::default(),
@@ -422,6 +450,7 @@ impl AppState {
             walls: Vec::new(),
             caps: Vec::new(),
             cap_targets: Vec::new(),
+            cutaway: Default::default(),
             exploded: false,
             floors: Vec::new(),
             floor_slots: Vec::new(),
@@ -432,6 +461,9 @@ impl AppState {
             floor_targets: Vec::new(),
             slot_cache: Vec::new(),
             rooms: Vec::new(),
+            room_ids: Vec::new(),
+            adjust_hold: None,
+            adjust: None,
             focus_return: None,
             entities: None,
             entity_req: 0,
@@ -881,49 +913,52 @@ impl AppState {
         Some(contact)
     }
 
-    /// A double tap: flies to the room under `px`, or back to where it came from when the
-    /// tap is outside every room. Returns `true` if the camera moves.
-    fn focus(&mut self, px: Vec2, viewport: Vec2) -> bool {
+    /// The room under `px`: (floor index, room index, the floor's drawn height). The
+    /// active floor, or every shown floor in the exploded view: the nearest hit wins.
+    pub fn room_at_px(&self, px: Vec2, viewport: Vec2) -> Option<(usize, usize, f32)> {
         let offsets = floorlight_render::views::floor_states(&self.floors, self.floor_view());
         let ray = self.camera.ray(px, viewport);
-        // the active floor, or every shown floor: the nearest room hit wins (review M6)
         let floors: Vec<usize> = match (self.exploded, self.active_floor) {
             (false, Some(a)) => vec![a],
             _ => (0..self.rooms.len()).collect(),
         };
-        let mut best: Option<(f32, f32, &RoomOutline)> = None;
+        let mut best: Option<(f32, usize, usize, f32)> = None;
         for fi in floors {
             let Some((elevation, rooms)) = self.rooms.get(fi) else {
                 continue;
             };
-            if offsets.get(fi).is_some_and(|v| !v.visible) {
+            if offsets.get(fi).is_some_and(|v| !v.visible) || ray.dir.z.abs() < 1e-6 {
                 continue;
             }
             let z = elevation + offsets.get(fi).map_or(0.0, |v| v.z_offset);
-            if ray.dir.z.abs() < 1e-6 {
-                continue;
-            }
             let t = (z - ray.origin.z) / ray.dir.z;
             if t <= 0.0 || best.is_some_and(|(bt, ..)| bt <= t) {
                 continue;
             }
             let p = (ray.origin + ray.dir * t).truncate();
-            let room = rooms
+            let area = |r: &RoomOutline| (r.2 - r.1).x * (r.2 - r.1).y;
+            if let Some((ri, _)) = rooms
                 .iter()
-                .filter(|(pts, ..)| floorlight_house::rooms::contains(pts, p))
-                .min_by(|a, b| {
-                    let area = |r: &RoomOutline| (r.2 - r.1).x * (r.2 - r.1).y;
-                    area(a).total_cmp(&area(b))
-                });
-            if let Some(r) = room {
-                best = Some((t, z, r));
+                .enumerate()
+                .filter(|(_, (pts, ..))| floorlight_house::rooms::contains(pts, p))
+                .min_by(|a, b| area(a.1).total_cmp(&area(b.1)))
+            {
+                best = Some((t, fi, ri, z));
             }
         }
-        let room = best.map(|(_, z, r)| (r, z));
+        best.map(|(_, fi, ri, z)| (fi, ri, z))
+    }
+
+    /// A double tap: flies to the room under `px`, or back to where it came from when the
+    /// tap is outside every room. Returns `true` if the camera moves.
+    fn focus(&mut self, px: Vec2, viewport: Vec2) -> bool {
+        let room = self
+            .room_at_px(px, viewport)
+            .map(|(fi, ri, z)| (self.rooms[fi].1[ri].clone(), z));
         match room {
             Some(((_, lo, hi), z)) => {
-                let size = (*hi - *lo).max_element().max(1.0);
-                let centre = (*lo + *hi) / 2.0;
+                let size = (hi - lo).max_element().max(1.0);
+                let centre = (lo + hi) / 2.0;
                 if self.focus_return.is_none() {
                     self.focus_return = Some(self.camera.pose());
                 }
@@ -956,6 +991,7 @@ impl AppState {
             walls.len()
         ];
         self.walls = walls;
+        self.cutaway.reset();
     }
 
     pub fn wall_mode(&self) -> floorlight_render::views::WallMode {
@@ -1011,11 +1047,11 @@ impl AppState {
             house.floors.len()
         ];
         self.slot_cache = vec![floorlight_render::slots::SlotState::NORMAL; layout.len()];
-        self.rooms = house
+        (self.rooms, self.room_ids) = house
             .floors
             .iter()
             .map(|f| {
-                let rooms = f
+                let (rooms, ids): (Vec<RoomOutline>, Vec<floorlight_house::RoomId>) = f
                     .rooms
                     .iter()
                     .filter_map(|r| {
@@ -1025,12 +1061,12 @@ impl AppState {
                             .filter_map(|n| f.nodes.get(n).map(|&q| Vec2::from(q)))
                             .collect();
                         let (lo, hi) = floorlight_house::rooms::room_bounds(f, r)?;
-                        Some((pts, lo, hi))
+                        Some(((pts, lo, hi), r.id.clone()))
                     })
-                    .collect();
-                (f.elevation, rooms)
+                    .unzip();
+                ((f.elevation, rooms), ids)
             })
-            .collect();
+            .unzip();
         // the first `views` call sends everything
         for s in &mut self.slot_cache {
             s.visible = -1.0;
@@ -1070,9 +1106,7 @@ impl AppState {
         out: &mut Vec<(u32, floorlight_render::slots::SlotState)>,
     ) -> bool {
         use floorlight_render::slots::SlotState;
-        use floorlight_render::views::{
-            CUTAWAY_MS, FLOOR_SWITCH_MS, cutaway_targets, floor_states_into,
-        };
+        use floorlight_render::views::{CUTAWAY_MS, FLOOR_SWITCH_MS, floor_states_into};
         let view = self.floor_view();
         let mut animating = false;
         // floors
@@ -1135,7 +1169,9 @@ impl AppState {
         };
         // walls: cutaway caps on top of their floor's look
         let mode = view.wall_mode(self.wall_mode);
-        cutaway_targets(&self.walls, self.camera.eye(), mode, &mut self.cap_targets);
+        let (eye, focus) = (self.camera.eye(), self.camera.pose().target);
+        self.cutaway
+            .targets(&self.walls, eye, focus, mode, &mut self.cap_targets);
         for ((w, cap), &target) in self.walls.iter().zip(&mut self.caps).zip(&self.cap_targets) {
             if !cap.placed {
                 *cap = WallCap {
@@ -1223,6 +1259,17 @@ impl AppState {
             let class = if fast { Class::Fast } else { Class::Discrete };
             self.policy.bind(e, Vis::PRESENCE, class);
             self.presence_floors.push((e.clone(), floor));
+        }
+        self.refresh_scene_visibility();
+    }
+
+    /// Binds the entities of the 1.3 feature layer next to presence (call right after
+    /// [`AppState::bind_presence`], which clears them): drawn with presence, on shown
+    /// floors only.
+    pub fn bind_feature_layer(&mut self, entities: &[(EntityRef, usize, Class)]) {
+        for (e, floor, class) in entities {
+            self.policy.bind(e, Vis::PRESENCE, *class);
+            self.presence_floors.push((e.clone(), *floor));
         }
         self.refresh_scene_visibility();
     }
@@ -1319,6 +1366,7 @@ impl AppState {
         self.policy.clear_visible(Vis::SCENE);
         self.policy.clear_visible(Vis::OVERLAY);
         self.policy.clear_visible(Vis::HEAT);
+        self.policy.clear_visible(Vis::HEAT_SOURCE);
         if let Some(d) = self.replica.dashboards()
             && !d.servers.is_empty()
         {
@@ -1334,9 +1382,28 @@ impl AppState {
         std::mem::take(&mut self.artwork_inbox)
     }
 
+    /// Uploads the hub stored (or refused) since the last call: (request, result).
+    pub fn take_asset_stored(&mut self) -> Vec<AssetStored> {
+        std::mem::take(&mut self.asset_stored)
+    }
+
+    /// Stored images received since the last call: (id, size, grey pixels).
+    pub fn take_assets(&mut self) -> Vec<AssetPicture> {
+        std::mem::take(&mut self.asset_inbox)
+    }
+
+    /// Camera snapshots received since the last call: (camera, size, RGB8, Unix ms).
+    pub fn take_camera(&mut self) -> Vec<CameraPicture> {
+        std::mem::take(&mut self.camera_inbox)
+    }
+
     /// When a throttled numeric change is due (the shell's timer draws it then).
     pub fn next_wake_ms(&self) -> Option<u64> {
-        self.policy.next_due_ms()
+        let adjust = self.adjust.as_ref().and_then(|s| s.next_due_ms());
+        match (self.policy.next_due_ms(), adjust) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     fn refresh_picks(&mut self) {
@@ -1493,6 +1560,26 @@ impl AppState {
                     key, size, rgba, ..
                 } => {
                     self.artwork_inbox.push((key, size, rgba));
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::CameraSnapshot {
+                    entity,
+                    size,
+                    rgb,
+                    taken_ms,
+                } => {
+                    self.camera_inbox.push((entity, size, rgb, taken_ms));
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::AssetStored { req, result } => {
+                    self.asset_stored.push((req, result));
+                    changed = true;
+                    continue;
+                }
+                ServerMsg::Asset { id, px, luma } => {
+                    self.asset_inbox.push((id, px, luma));
                     changed = true;
                     continue;
                 }
@@ -1666,6 +1753,19 @@ impl AppState {
         end: &ClientEnd,
         now_ms: u64,
     ) -> GestureOutcome {
+        // a held device only lives from its long press to the drag or release that
+        // follows; any other gesture forgets it (phase 12 review I1)
+        if !matches!(
+            g,
+            Gesture::LongPress(_)
+                | Gesture::AdjustStart(_)
+                | Gesture::Adjust { .. }
+                | Gesture::AdjustEnd
+                | Gesture::HoldEnd(_)
+        ) {
+            self.adjust_hold = None;
+            self.adjust = None;
+        }
         match g {
             Gesture::Orbit(d) => self.camera.orbit(d.x, d.y),
             Gesture::Pan(d) => self.camera.pan(d.x, d.y, viewport),
@@ -1690,8 +1790,69 @@ impl AppState {
                     ..GestureOutcome::default()
                 };
             }
+            Gesture::AdjustStart(_)
+            | Gesture::Adjust { .. }
+            | Gesture::AdjustEnd
+            | Gesture::HoldEnd(_)
+                if !self.controls_enabled() =>
+            {
+                self.adjust_hold = None;
+                self.adjust = None;
+                return GestureOutcome::default();
+            }
             Gesture::Tap(px) => return self.tap(px, viewport, end, now_ms),
+            Gesture::LongPress(px) if self.adjustable_at(px, viewport).is_some() => {
+                // a lamp or blind: hold to drag its value, release without a drag for the
+                // panel (1.3 direct manipulation)
+                self.adjust_hold = self.adjustable_at(px, viewport).map(|b| (b, px));
+                return GestureOutcome::redraw(true);
+            }
+            Gesture::AdjustStart(_) => {
+                let session = self.adjust_hold.and_then(|(b, _)| {
+                    let id = self.bindings[b].entity.as_ref()?;
+                    let view = self.replica.view(id)?;
+                    let kind = crate::features::adjust::adjust_kind(id, view)?;
+                    let start = crate::features::adjust::current_value(kind, view);
+                    Some(crate::features::adjust::AdjustSession::new(
+                        id.clone(),
+                        kind,
+                        start,
+                    ))
+                });
+                let started = session.is_some();
+                self.adjust = session;
+                return GestureOutcome::redraw(started);
+            }
+            Gesture::Adjust { dy } => {
+                let cmd = self.adjust.as_mut().and_then(|s| s.drag(dy, now_ms));
+                if let Some(cmd) = cmd {
+                    self.send_command(cmd, end, now_ms);
+                }
+                return GestureOutcome::redraw(self.adjust.is_some());
+            }
+            Gesture::AdjustEnd => {
+                let cmd = self.adjust.take().and_then(|mut s| s.finish());
+                self.adjust_hold = None;
+                if let Some(cmd) = cmd {
+                    self.send_command(cmd, end, now_ms);
+                }
+                return GestureOutcome::redraw(true);
+            }
+            Gesture::HoldEnd(_) => {
+                // held without a drag: the detail panel, as a long press always opened it
+                let open_panel = self
+                    .adjust_hold
+                    .take()
+                    .filter(|_| self.adjust.is_none())
+                    .map(|(b, _)| self.bindings[b].id.clone());
+                return GestureOutcome {
+                    redraw: open_panel.is_some(),
+                    open_panel,
+                    ..GestureOutcome::default()
+                };
+            }
             Gesture::LongPress(px) => {
+                self.adjust_hold = None;
                 return GestureOutcome {
                     open_panel: self
                         .binding_at(px, viewport)
@@ -1705,12 +1866,56 @@ impl AppState {
         GestureOutcome::redraw(true)
     }
 
+    /// Whether a long press holds an adjustable device (the gesture recognizer then turns
+    /// a drag into an adjustment, phase 12 review I2).
+    pub fn holds_adjustable(&self) -> bool {
+        self.adjust_hold.is_some()
+    }
+
+    /// The binding under `px` whose value a drag can change (a dimmable light, a blind
+    /// with a position), while commands may go out.
+    fn adjustable_at(&self, px: Vec2, viewport: Vec2) -> Option<usize> {
+        if !self.can_command() {
+            return None;
+        }
+        let b = self.binding_at(px, viewport)?;
+        let id = self.bindings[b].entity.as_ref()?;
+        let view = self.replica.view(id)?;
+        crate::features::adjust::adjust_kind(id, view).map(|_| b)
+    }
+
+    /// The value bubble of a running drag: where the press was, the value (0–100) and
+    /// what it changes.
+    pub fn adjust_bubble(&self) -> Option<(Vec2, f32, crate::features::adjust::AdjustKind)> {
+        let (_, at) = self.adjust_hold?;
+        let s = self.adjust.as_ref()?;
+        Some((at, s.value(), s.kind()))
+    }
+
+    /// Sends a drag value held back by the throttle once its time has come (the finger
+    /// rests). Returns `true` if a command went out.
+    pub fn adjust_poll(&mut self, end: &ClientEnd, now_ms: u64) -> bool {
+        match self.adjust.as_mut().and_then(|s| s.poll(now_ms)) {
+            Some(cmd) => self.send_command(cmd, end, now_ms),
+            None => false,
+        }
+    }
+
     /// A tap runs the device kind's tap command under it: the optimistic state is in the
     /// replica at once (so the next frame shows it), the command goes to the core. A kind
     /// that requires confirmation gets a `confirm` request instead.
     fn tap(&mut self, px: Vec2, viewport: Vec2, end: &ClientEnd, now_ms: u64) -> GestureOutcome {
         let Some(b) = self.binding_at(px, viewport) else {
-            return GestureOutcome::default();
+            // no device: a room's floor opens its room sheet (1.3 room control)
+            let open_room = self.room_at_px(px, viewport).and_then(|(fi, ri, _)| {
+                let id = self.room_ids.get(fi)?.get(ri)?.clone();
+                Some((fi, id))
+            });
+            return GestureOutcome {
+                redraw: open_room.is_some(),
+                open_room,
+                ..GestureOutcome::default()
+            };
         };
         let binding = &self.bindings[b];
         // ADR 0012 / P4.4.4: a tap on a server object opens its dashboard page (no toggle).
@@ -3062,6 +3267,96 @@ mod tests {
         assert!((changes[0].1.emissive[3] - 128.0 / 255.0).abs() < 1e-3);
     }
 
+    /// 1.3 direct manipulation: hold a dimmable lamp and drag up: brightness commands go
+    /// out (optimistic), the bubble shows the value, the release sends the final value and
+    /// no panel opens; a hold without a drag opens the panel on release.
+    #[test]
+    fn a_held_lamp_is_forgotten_by_any_other_gesture() {
+        // phase 12 review I1: a right click or a pinch after a hold must not leave the
+        // lamp held for a later drag on empty floor
+        let (mut app, s, c, house) = minimal_scene();
+        let mut dim = state("light.demo", "on").1;
+        dim.attributes = vec![(
+            "brightness".into(),
+            floorlight_protocol::AttrValue::Num(51.0),
+        )];
+        s.send(ServerMsg::Snapshot {
+            entities: vec![(
+                floorlight_protocol::EntityRef::new(SourceId(0), "light.demo"),
+                dim,
+            )],
+        })
+        .unwrap();
+        app.on_server_msgs(&c, 1);
+        let px = lamp_px(&app, &house);
+        app.on_gesture(Gesture::LongPress(px), VP, &c, 400);
+        assert!(app.holds_adjustable());
+        app.on_gesture(Gesture::Orbit(Vec2::new(4.0, 0.0)), VP, &c, 420);
+        assert!(!app.holds_adjustable(), "an orbit forgets the hold");
+        app.on_gesture(Gesture::AdjustStart(VP * 0.1), VP, &c, 440);
+        assert!(
+            app.adjust_bubble().is_none(),
+            "no adjustment of the old lamp"
+        );
+        // a right click: long press and hold end at once opens the panel
+        app.on_gesture(Gesture::LongPress(px), VP, &c, 500);
+        let end = app.on_gesture(Gesture::HoldEnd(px), VP, &c, 500);
+        assert!(end.open_panel.is_some());
+        assert!(!app.holds_adjustable());
+    }
+
+    #[test]
+    fn hold_and_drag_dims_a_lamp() {
+        let (mut app, s, c, house) = minimal_scene();
+        let mut dim = state("light.demo", "on").1;
+        dim.attributes = vec![(
+            "brightness".into(),
+            floorlight_protocol::AttrValue::Num(51.0),
+        )];
+        s.send(ServerMsg::Snapshot {
+            entities: vec![(
+                floorlight_protocol::EntityRef::new(SourceId(0), "light.demo"),
+                dim,
+            )],
+        })
+        .unwrap();
+        app.on_server_msgs(&c, 1);
+        while s.try_recv().is_some() {}
+        let px = lamp_px(&app, &house);
+        let held = app.on_gesture(Gesture::LongPress(px), VP, &c, 400);
+        assert!(held.open_panel.is_none(), "the panel waits for the release");
+        app.on_gesture(Gesture::AdjustStart(px), VP, &c, 450);
+        app.on_gesture(Gesture::Adjust { dy: 100.0 }, VP, &c, 460);
+        let (at, value, kind) = app.adjust_bubble().expect("bubble");
+        assert_eq!((at, value), (px, 70.0));
+        assert_eq!(kind, crate::features::adjust::AdjustKind::Brightness);
+        app.on_gesture(Gesture::Adjust { dy: 160.0 }, VP, &c, 480);
+        let end = app.on_gesture(Gesture::AdjustEnd, VP, &c, 500);
+        assert!(end.open_panel.is_none());
+        assert!(app.adjust_bubble().is_none());
+        let sent: Vec<f64> = std::iter::from_fn(|| s.try_recv())
+            .filter_map(|m| match m {
+                floorlight_protocol::ClientMsg::Command {
+                    cmd: floorlight_protocol::Command::CallService { data, .. },
+                    ..
+                } => match data.first() {
+                    Some((_, floorlight_protocol::AttrValue::Num(v))) => Some(*v),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            [70.0, 100.0],
+            "the first value at once, the last on release"
+        );
+        // a hold released without a drag opens the panel
+        app.on_gesture(Gesture::LongPress(px), VP, &c, 2000);
+        let out = app.on_gesture(Gesture::HoldEnd(px), VP, &c, 2300);
+        assert_eq!(out.open_panel.as_ref().map(|o| o.as_str()), Some("lamp1"));
+    }
+
     #[test]
     fn disconnected_taps_and_panels_are_blocked() {
         let (mut app, s, c, house) = minimal_scene();
@@ -3381,6 +3676,23 @@ mod tests {
             Some(&EntityRef::new(SourceId(0), "light.upper"))
         );
         let _ = c;
+    }
+
+    /// 1.3 room control: a tap on a room's floor (no device there) opens its room sheet;
+    /// a tap outside every room opens nothing.
+    #[test]
+    fn tap_on_a_room_floor_opens_the_room() {
+        let (mut app, _s, c, house) = minimal_scene();
+        app.set_floors(&house);
+        let inside = project(app.camera.view_proj(VP), glam::Vec3::new(1.0, 1.0, 0.0), VP).unwrap();
+        let out = app.on_gesture(Gesture::Tap(inside), VP, &c, 0);
+        assert_eq!(
+            out.open_room,
+            Some((0, floorlight_house::RoomId::from("r1")))
+        );
+        assert!(out.redraw);
+        let out = app.on_gesture(Gesture::Tap(Vec2::new(2.0, 2.0)), VP, &c, 1000);
+        assert_eq!(out.open_room, None);
     }
 
     #[test]

@@ -29,8 +29,10 @@ impl<'a> Select<'a> {
     pub fn show(self, ui: &mut Ui) -> Response {
         let t = crate::ds::tokens(ui.ctx());
         let enabled = ui.is_enabled();
-        let (rect, resp) =
-            ui.allocate_exact_size(vec2(ui.available_width(), t.touch(34.0)), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(
+            vec2(ui.available_width(), t.touch(t.control.m)),
+            Sense::click(),
+        );
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, self.value));
         if !ui.is_rect_visible(rect) {
             return resp;
@@ -39,7 +41,7 @@ impl<'a> Select<'a> {
         let p = ui.painter();
         p.rect_filled(rect, t.radius.input, fade(t.card, enabled));
         let border = if self.open {
-            t.accent
+            t.focus
         } else {
             mix_oklab(t.line2, t.dim, hover * 0.5)
         };

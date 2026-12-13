@@ -460,6 +460,42 @@ const SENSORS: &[Spec] = &[
         (2.5, 1.5, 1.0, 0.5),
         1,
         ANY,
+    ), // 1.3: the TV's power badge and three Wi-Fi measuring points for the heatmap
+    spec(
+        "sensor.fernseher_leistung",
+        "Fernseher Leistung",
+        "W",
+        Some("power"),
+        (85.0, 20.0, 10.0, 4.0),
+        0,
+        ANY,
+    ),
+    spec(
+        "sensor.wlan_wohnzimmer",
+        "WLAN Wohnzimmer",
+        "dBm",
+        Some("signal_strength"),
+        (-46.0, 2.0, 2.0, 1.5),
+        0,
+        (-100.0, 0.0),
+    ),
+    spec(
+        "sensor.wlan_schlafzimmer",
+        "WLAN Schlafzimmer",
+        "dBm",
+        Some("signal_strength"),
+        (-71.0, 2.0, 2.0, 1.5),
+        0,
+        (-100.0, 0.0),
+    ),
+    spec(
+        "sensor.wlan_buero",
+        "WLAN Büro",
+        "dBm",
+        Some("signal_strength"),
+        (-62.0, 2.0, 2.0, 1.5),
+        0,
+        (-100.0, 0.0),
     ),
 ];
 
@@ -849,6 +885,71 @@ impl DemoSource {
             state(
                 "2026-12-01T18:00:00+00:00",
                 sorted(vec![("friendly_name", s("Kino"))]),
+                t - 7200.0,
+            ),
+        ));
+        // 1.3 features: a camera, two people (one located by an area sensor), a robot
+        // vacuum at its dock and a kitchen scene
+        states.push((
+            r("camera.haustuer"),
+            state(
+                "idle",
+                sorted(vec![("friendly_name", s("Haustür Kamera"))]),
+                t - 900.0,
+            ),
+        ));
+        states.push((
+            r("binary_sensor.haustuer_bewegung"),
+            state(
+                "off",
+                sorted(vec![
+                    ("friendly_name", s("Haustür Bewegung")),
+                    ("device_class", s("motion")),
+                ]),
+                t - 1200.0,
+            ),
+        ));
+        states.push((
+            r("person.anna"),
+            state(
+                "home",
+                sorted(vec![("friendly_name", s("Anna Berger"))]),
+                t - 5400.0,
+            ),
+        ));
+        states.push((
+            r("sensor.anna_bereich"),
+            state(
+                "wohnzimmer",
+                sorted(vec![("friendly_name", s("Anna Bereich"))]),
+                t - 600.0,
+            ),
+        ));
+        states.push((
+            r("person.ben"),
+            state(
+                "not_home",
+                sorted(vec![("friendly_name", s("Ben Berger"))]),
+                t - 9000.0,
+            ),
+        ));
+        states.push((
+            r("vacuum.saugroboter"),
+            state(
+                "docked",
+                sorted(vec![
+                    ("friendly_name", s("Saugroboter")),
+                    ("battery_level", n(100.0)),
+                    ("fan_speed", s("balanced")),
+                ]),
+                t - 3600.0,
+            ),
+        ));
+        states.push((
+            r("scene.abendessen"),
+            state(
+                "2026-12-01T19:00:00+00:00",
+                sorted(vec![("friendly_name", s("Abendessen"))]),
                 t - 7200.0,
             ),
         ));
@@ -1357,8 +1458,67 @@ pub fn dashboards() -> Dashboards {
     Dashboards { servers }
 }
 
+/// The demo camera's picture size (1.3).
+pub const CAMERA_PICTURE: (u16, u16) = (480, 270);
+
+/// A synthetic camera picture for the demo (1.3): a hallway at dusk seen from above the
+/// door, with a little grain that changes with `unix_ms`, so every refresh looks live.
+/// RGB8, [`CAMERA_PICTURE`] pixels. Deterministic and allocation-light (one buffer).
+pub fn camera_picture(unix_ms: u64) -> ((u16, u16), Vec<u8>) {
+    let (w, h) = (usize::from(CAMERA_PICTURE.0), usize::from(CAMERA_PICTURE.1));
+    let mut out = Vec::with_capacity(w * h * 3);
+    let frame = unix_ms / 10_000;
+    let horizon = h as f32 * 0.42;
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = (x as f32 / w as f32, y as f32);
+            // wall above the horizon, floor below with converging boards
+            let mut c = if fy < horizon {
+                let t = fy / horizon;
+                [52.0 + 30.0 * t, 58.0 + 30.0 * t, 70.0 + 26.0 * t]
+            } else {
+                let depth = (fy - horizon) / (h as f32 - horizon);
+                let lane = ((fx - 0.5) / (0.05 + depth)).abs() * 6.0;
+                let board = if lane.fract() < 0.06 { 0.75 } else { 1.0 };
+                let v = (70.0 + 60.0 * depth) * board;
+                [v * 0.95, v * 0.85, v * 0.7]
+            };
+            // a lit doorway in the back wall
+            if (0.42..0.58).contains(&fx) && fy > horizon * 0.25 && fy < horizon {
+                c = [200.0, 180.0, 140.0];
+            }
+            // grain from a cheap hash of the pixel and the frame
+            let mut n = (x as u64).wrapping_mul(0x9E37_79B9)
+                ^ (y as u64).wrapping_mul(0x85EB_CA6B)
+                ^ frame.wrapping_mul(0xC2B2_AE35);
+            n ^= n >> 15;
+            let grain = (n % 17) as f32 - 8.0;
+            out.extend(c.iter().map(|v| (v + grain).clamp(0.0, 255.0) as u8));
+        }
+    }
+    // the recording dot, top left
+    for y in 10..20 {
+        for x in 10..20 {
+            let i = (y * w + x) * 3;
+            out[i..i + 3].copy_from_slice(&[220, 40, 40]);
+        }
+    }
+    (CAMERA_PICTURE, out)
+}
+
 #[cfg(test)]
 mod tests {
+    /// 1.3: the demo camera's picture has the announced size and changes between
+    /// refreshes (10 s apart), so the panel looks live.
+    #[test]
+    fn camera_picture_is_rgb_and_changes_over_time() {
+        let ((w, h), a) = super::camera_picture(0);
+        assert_eq!((w, h), super::CAMERA_PICTURE);
+        assert_eq!(a.len(), usize::from(w) * usize::from(h) * 3);
+        assert_eq!(super::camera_picture(5_000).1, a, "same frame within 10 s");
+        assert_ne!(super::camera_picture(10_000).1, a);
+    }
+
     use super::*;
     use floorlight_core::history::HistoryStore;
     use floorlight_protocol::attr;

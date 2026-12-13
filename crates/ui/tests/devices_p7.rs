@@ -179,6 +179,7 @@ fn climate_panel_uses_german_decimal_comma() {
             enabled: true,
             artwork: None,
             object_remote: None,
+            camera: None,
         };
         climate.panel(ui, &mut pctx);
     });

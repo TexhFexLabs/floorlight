@@ -37,7 +37,7 @@ fn editor_shell() -> (Shell, floorlight_core::ServerEnd, FakeHost) {
 fn tool_rail_selects_tool() {
     let (mut shell, _s, mut host) = editor_shell();
     shell.ui_pass_for_test(100, &mut host);
-    let stage_left = shell.ui.rail_rect.expect("nav rail").max.x;
+    let stage_left = shell.ui.rail_rect.unwrap_or(egui::Rect::ZERO).max.x;
     let mut t = 200;
     for tool in [
         Tool::Wall,
@@ -83,7 +83,7 @@ fn add_object_shows_the_full_library_with_search() {
     }
     let out = shell.ui_pass_for_test(t, &mut host);
     let all = texts(&out);
-    for expected in ["LIBRARY", "Sofa, 3 seats"] {
+    for expected in ["Library", "Sofa, 3 seats"] {
         assert!(
             all.iter().any(|s| s.contains(expected)),
             "missing {expected:?}: {all:?}"
@@ -137,7 +137,7 @@ fn inspector_shows_selected_wall_fields() {
     shell.editor_mut_for_test().unwrap().selection = Some(Hit::Wall(WallId::from("w1")));
     let out = shell.ui_pass_for_test(132, &mut host);
     let t = texts(&out);
-    for expected in ["WALL", "Length", "Thickness", "Height", "5.00 m", "0.240 m"] {
+    for expected in ["Wall", "Length", "Thickness", "Height", "5.00 m", "0.240 m"] {
         assert!(
             t.iter().any(|s| s.contains(expected)),
             "missing '{expected}' in the inspector: {t:?}"
@@ -182,7 +182,7 @@ fn context_bar_view_switch_plan_3d_wall() {
 
     shell.editor_mut_for_test().unwrap().selection = Some(Hit::Wall(WallId::from("w3")));
     let out = shell.ui_pass_for_test(400, &mut host);
-    let wall = text_pos(&out, "Wall").expect("Wall segment");
+    let wall = text_pos_in(&out, "Wall", bar).expect("Wall segment");
     tap(&mut shell, &mut host, wall, 432);
     assert!(
         shell.editor().unwrap().wall_view.is_some(),
@@ -283,7 +283,7 @@ fn editor_chrome_fits_desktop_and_compact() {
         let c = &shell.ui.editor_chrome;
         let bar = c.bar_rect.expect("bar");
         let inspector = c.inspector_rect.expect("inspector");
-        let rail = shell.ui.rail_rect.expect("nav rail");
+        let rail = shell.ui.rail_rect.unwrap_or(egui::Rect::ZERO);
         let tools = c.tool_rect(Tool::Object).expect("tool rail");
         assert!(
             bar.min.x >= rail.max.x - 0.5,
@@ -381,6 +381,9 @@ fn clicking_led_strip_in_room_selects_only_the_strip() {
     use floorlight_house::{LampKind, Object, ObjectId, ObjectKind};
     let mut house = minimal_house();
     house.floors[0].objects.push(Object {
+        appliance: None,
+        motion: None,
+        power: None,
         id: ObjectId::from("strip1"),
         kind: ObjectKind::Lamp(LampKind::LedStrip),
         pos: (1.0, 2.0, 2.3),
@@ -436,7 +439,7 @@ fn clicking_led_strip_in_room_selects_only_the_strip() {
     let out = shell.ui_pass_for_test(200, &mut host);
     assert!(shell.editor().unwrap().room_form.is_some());
     assert!(shell.editor().unwrap().selection.is_none());
-    assert!(text_pos(&out, "RAUM").is_some(), "room form shown");
+    assert!(text_pos(&out, "Raum").is_some(), "room form shown");
     assert!(
         text_pos(&out, "Streifen neu zeichnen").is_none(),
         "no strip form while editing room"
@@ -461,7 +464,7 @@ fn clicking_led_strip_in_room_selects_only_the_strip() {
         "strip inspector shown"
     );
     assert!(
-        text_pos(&out, "RAUM").is_none(),
+        text_pos(&out, "Raum").is_none(),
         "room form must not appear above strip settings"
     );
 
@@ -476,7 +479,7 @@ fn clicking_led_strip_in_room_selects_only_the_strip() {
         Some(Hit::Object(ObjectId::from("strip1")))
     );
     assert!(shell.editor().unwrap().room_form.is_none());
-    assert!(text_pos(&out, "RAUM").is_none());
+    assert!(text_pos(&out, "Raum").is_none());
 
     // 4. Double-click empty floor -> clears strip selection and opens ONLY room form
     shell
@@ -486,6 +489,42 @@ fn clicking_led_strip_in_room_selects_only_the_strip() {
     let out = shell.ui_pass_for_test(350, &mut host);
     assert!(shell.editor().unwrap().selection.is_none());
     assert!(shell.editor().unwrap().room_form.is_some());
-    assert!(text_pos(&out, "RAUM").is_some());
+    assert!(text_pos(&out, "Raum").is_some());
     assert!(text_pos(&out, "Streifen neu zeichnen").is_none());
+}
+
+/// ADR 0063: the inspector without a selection runs the plan check; a crossing wall shows
+/// up with a button that selects it.
+#[test]
+fn inspector_runs_the_plan_check() {
+    let (mut shell, _s, mut host) = editor_shell();
+    let out = shell.ui_pass_for_test(100, &mut host);
+    assert!(
+        texts(&out).iter().any(|t| t == "Plan check"),
+        "{:?}",
+        texts(&out)
+    );
+    let f = shell.scene.house.floors[0].clone();
+    let mut crossing = f.clone();
+    crossing.nodes.insert("x1".into(), (-1.0, 1.0));
+    crossing.nodes.insert("x2".into(), (50.0, 1.0));
+    crossing.walls.push(floorlight_house::Wall {
+        id: "wx".into(),
+        from: "x1".into(),
+        to: "x2".into(),
+        thickness: 0.1,
+        height: None,
+        openings: vec![],
+    });
+    let findings = shell
+        .editor_mut_for_test()
+        .unwrap()
+        .plan_findings(&crossing);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.kind == floorlight_house::FindingKind::CrossingWalls),
+        "{findings:?}"
+    );
+    assert!(shell.editor_mut_for_test().unwrap().plan_findings(&f).len() < findings.len());
 }

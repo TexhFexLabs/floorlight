@@ -69,6 +69,12 @@ pub const TARGETS: &[Target] = &[
     Target::png("packaging/linux/floorlight.png", Source::Main, 256),
     Target::png("deploy/addon/repo/floorlight/icon.png", Source::Main, 128),
     Target::png("deploy/addon/repo/floorlight/logo.png", Source::Main, 250),
+    // iOS masks the icon itself and wants it opaque and square (ADR 0071)
+    Target::png(
+        "ios/Floorlight/Assets.xcassets/AppIcon.appiconset/floorlight-1024.png",
+        Source::Maskable,
+        1024,
+    ),
 ];
 
 /// The `.icns` entries: OSType and pixel size (PNG payloads, macOS 10.7+).

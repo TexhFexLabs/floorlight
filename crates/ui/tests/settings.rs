@@ -47,9 +47,8 @@ fn viewer_gear_opens_settings() {
         assert!(shell.ui.settings.open);
         assert_eq!(shell.ui.page, Page::Settings(Tab::Device));
         assert_eq!(shell.ui.settings.tab, Tab::Device);
-        let rail = shell.ui.rail_rect.expect("rail");
         let header = shell.ui.header_rect.expect("header");
-        assert!(rail.max.x <= size.0 as f32 && header.max.y <= size.1 as f32);
+        assert!(header.max.y <= size.1 as f32);
     }
 }
 

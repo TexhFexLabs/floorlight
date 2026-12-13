@@ -47,7 +47,7 @@ fn object_list_shows_every_object() {
 fn object_list_filters_case_insensitively() {
     let house = minimal_house();
     let r = floorlight_core::Replica::new();
-    assert_eq!(object_rows(&house, &r, "LIGHT").len(), 1);
+    assert_eq!(object_rows(&house, &r, "Light").len(), 1);
     assert_eq!(
         object_rows(&house, &r, "living").len(),
         2,
@@ -339,7 +339,7 @@ fn click_device_with_object_selected_assigns() {
         });
         out.textures_delta.clear();
         if pos.is_none() {
-            pos = text_pos(&out, "Kitchen\nlight.kitchen");
+            pos = text_pos(&out, "light.kitchen");
         }
     }
     assert_eq!(action, Some(ListAction::Assign(eref("light.kitchen"))));

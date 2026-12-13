@@ -41,8 +41,7 @@ fn title_counts_rooms_and_outdoor_areas_apart() {
         settle(&mut shell, &mut host);
         let out = shell.ui_pass_for_test(64, &mut host);
         let t = texts(&out);
-        // the eyebrow is set in capitals
-        let want = want.to_uppercase();
+        // design system v2: the caption is sentence case
         assert!(t.iter().any(|t| t.ends_with(&want)), "{lang}: {t:?}");
     }
     // without outdoor areas the title is as before
@@ -50,8 +49,8 @@ fn title_counts_rooms_and_outdoor_areas_apart() {
     settle(&mut shell, &mut host);
     let out = shell.ui_pass_for_test(64, &mut host);
     let t = texts(&out);
-    assert!(t.iter().any(|t| t.ends_with("· 1 ROOM")), "{t:?}");
-    assert!(!t.iter().any(|t| t.contains("OUTDOOR")), "{t:?}");
+    assert!(t.iter().any(|t| t.ends_with("· 1 room")), "{t:?}");
+    assert!(!t.iter().any(|t| t.contains("outdoor")), "{t:?}");
 }
 
 #[test]
@@ -85,8 +84,8 @@ fn object_list_puts_outdoor_areas_under_their_own_heading() {
             .unwrap_or_else(|| panic!("no {s:?} in {t:?}"))
     };
     // the room first, then the heading, then the terrace
-    assert!(at("Living · 2") < at("OUTDOORS"), "{t:?}");
-    assert!(at("OUTDOORS") < at("Terrace · 1"), "{t:?}");
+    assert!(at("Living · 2") < at("Outdoors"), "{t:?}");
+    assert!(at("Outdoors") < at("Terrace · 1"), "{t:?}");
     let house = terrace_house();
     let replica = floorlight_core::Replica::new();
     let rows = floorlight_ui::lists::object_rows(&house, &replica, "");

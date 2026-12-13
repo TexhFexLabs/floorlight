@@ -5,6 +5,8 @@
 //! a room that has a value, 0 elsewhere). The floor faces sample it and mix a colour ramp
 //! into the floor colour by the coverage.
 
+mod points;
+
 use std::collections::BTreeMap;
 
 use floorlight_house::{House, NodeId, Room};

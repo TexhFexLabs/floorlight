@@ -1,0 +1,5 @@
+// Shared settings of the iOS app (ADR 0071). Signing comes from the git-ignored
+// Signing.xcconfig (see Signing.example.xcconfig); without it the app builds for the
+// Simulator unsigned.
+PRODUCT_BUNDLE_IDENTIFIER = org.example.floorlight
+#include? "Signing.xcconfig"

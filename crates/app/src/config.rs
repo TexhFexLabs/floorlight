@@ -550,6 +550,15 @@ impl DeviceConfig {
                 "motion".into(),
                 toml::Value::String(p.motion.as_str().into()),
             );
+            // where quality Auto stepped to (ADR 0065)
+            match p.auto_step {
+                Some(step) => {
+                    t.insert("auto_step".into(), toml::Value::String(step.as_pair()));
+                }
+                None => {
+                    t.remove("auto_step");
+                }
+            }
         }
     }
 
@@ -649,6 +658,12 @@ impl DeviceConfig {
             if let Some(l) = k.get("dim_level").and_then(|v| v.as_float()) {
                 s.kiosk.dim_level = l as f32;
             }
+            // 0 or a missing key: no screensaver orbit (1.3)
+            if let Some(o) = k.get("orbit_s").and_then(|v| v.as_integer()) {
+                s.kiosk.orbit_s = u32::try_from(o)
+                    .ok()
+                    .filter(|o| floorlight_ui::features::screensaver::valid_orbit_s(*o));
+            }
             if let Some(n) = k.get("night").and_then(|v| v.as_str()) {
                 match parse_night(n) {
                     Ok(n) => s.kiosk.night = n,
@@ -658,7 +673,12 @@ impl DeviceConfig {
         }
         if let Some(m) = self.section("media") {
             use floorlight_ui::app::settings::media_ref;
-            s.media.show = m.get("show").and_then(toml::Value::as_bool).unwrap_or(true);
+            // 1.2 always wrote `show = true`; 1.3 hides the pill by default (owner E7), so
+            // only the new key counts (phase 11 review I3)
+            s.media.show = m
+                .get("visible")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false);
             s.media.pin = text(m, "pin")
                 .filter(|p| !p.is_empty())
                 .map(|p| media_ref(&p));
@@ -688,7 +708,8 @@ impl DeviceConfig {
             }
         };
         let m = self.section_mut("media");
-        m.insert("show".into(), toml::Value::Boolean(s.media.show));
+        m.remove("show");
+        m.insert("visible".into(), toml::Value::Boolean(s.media.show));
         put(m, "pin", s.media.pin.as_ref().map(|p| p.id.as_str()));
         m.insert(
             "extra".into(),
@@ -783,6 +804,10 @@ impl DeviceConfig {
         k.insert(
             "dim_level".into(),
             toml::Value::Float(f64::from(s.kiosk.dim_level)),
+        );
+        k.insert(
+            "orbit_s".into(),
+            toml::Value::Integer(i64::from(s.kiosk.orbit_s.unwrap_or(0))),
         );
         put(
             k,
@@ -1127,15 +1152,27 @@ mod tests {
         assert_eq!(mode, 0o600, "{mode:o}");
     }
 
+    /// Phase 11 review I3: 1.2 always wrote `show = true`; 1.3 starts hidden (owner E7).
+    #[test]
+    fn media_pill_of_1_2_starts_hidden() {
+        let path = tempdir("media-old").join("config.toml");
+        std::fs::write(&path, "[media]\nshow = true\n").unwrap();
+        let c = DeviceConfig::load(&path).unwrap();
+        assert!(!c.device_settings().media.show);
+    }
+
     /// P8.11.1: the media pill settings survive a save and a load.
     #[test]
     fn media_settings_round_trip() {
         use floorlight_ui::app::settings::{DeviceSettings, media_ref};
         let path = tempdir("media").join("config.toml");
         let mut c = DeviceConfig::load(&path).unwrap();
-        assert!(c.device_settings().media.show, "shown by default");
+        assert!(
+            !c.device_settings().media.show,
+            "hidden by default (owner E7)"
+        );
         let mut s = DeviceSettings::default();
-        s.media.show = false;
+        s.media.show = true;
         s.media.pin = Some(media_ref("media_player.sonos"));
         s.media.extra = vec![
             media_ref("media_player.phone"),
@@ -1186,6 +1223,10 @@ mod tests {
             quality: floorlight_render::Quality::Low,
             roof: false,
             motion: floorlight_ui::ds::MotionMode::Reduced,
+            auto_step: Some(floorlight_ui::app::quality::AutoStep {
+                level: floorlight_render::Quality::Low,
+                resolution: 0.85,
+            }),
         };
         c.set_touch_pin(Some("sha256$00$11"));
         c.set_prefs(&p);

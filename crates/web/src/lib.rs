@@ -26,6 +26,20 @@ pub fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
         .map(|(_, v)| v)
 }
 
+/// The deep link in the page's query (ADR 0073): `?room=…&show=…&view=…&page=…`, the same
+/// parameters as `floorlight://open?…`. `None` when the query names none of them or is
+/// malformed (the page then opens as usual; the error is logged).
+pub fn deep_link(query: &str) -> Option<floorlight_core::deeplink::DeepLink> {
+    match floorlight_core::deeplink::DeepLink::parse(query) {
+        Ok(l) if !l.is_empty() => Some(l),
+        Ok(_) => None,
+        Err(e) => {
+            tracing::warn!(error = %e, "ignoring the deep link in the URL");
+            None
+        }
+    }
+}
+
 /// `?gallery` or `?gallery=1`: the component gallery (P8.1.9); `?gallery=objects` opens
 /// it on its Objects page (P8.10.2).
 pub fn gallery_flag(query: &str) -> bool {
@@ -247,6 +261,15 @@ mod tests {
         assert_eq!(c.presented(1050.0), Some(33.5));
         assert_eq!(c.presented(3000.0), None, "after an idle pause");
         assert_eq!(c.presented(3017.0), Some(17.0));
+    }
+
+    #[test]
+    fn deep_link_reads_the_shared_parameters_beside_web_flags() {
+        let l = deep_link("?demo&lang=de&room=kitchen&page=3d").unwrap();
+        assert_eq!(l.room.as_deref(), Some("kitchen"));
+        assert_eq!(l.page, Some(floorlight_core::deeplink::DeepPage::Scene3d));
+        assert_eq!(deep_link("?demo&stats"), None);
+        assert_eq!(deep_link("?page=nonsense"), None);
     }
 
     #[test]

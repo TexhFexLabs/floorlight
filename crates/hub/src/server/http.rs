@@ -406,8 +406,8 @@ pub async fn pair_page(
 /// (plan decision D26); every supported browser reads TrueType.
 const FONTS: [(&str, &[u8]); 4] = [
     (
-        "geist-300.ttf",
-        include_bytes!("../../../ui/assets/fonts/Geist-Light.ttf"),
+        "geist-600.ttf",
+        include_bytes!("../../../ui/assets/fonts/Geist-SemiBold.ttf"),
     ),
     (
         "geist-400.ttf",
@@ -535,7 +535,7 @@ mod tests {
         };
         assert_eq!(h(header::CONTENT_TYPE), "font/ttf");
         assert!(h(header::CACHE_CONTROL).contains("max-age=31536000"));
-        for name in ["geist-300.ttf", "geist-500.ttf", "geist-mono-400.ttf"] {
+        for name in ["geist-600.ttf", "geist-500.ttf", "geist-mono-400.ttf"] {
             assert_eq!(font_response(name).status(), StatusCode::OK, "{name}");
         }
         assert_eq!(font_response("../secret").status(), StatusCode::NOT_FOUND);

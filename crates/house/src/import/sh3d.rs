@@ -10,12 +10,10 @@ use std::io::Read;
 use glam::Vec2;
 
 use super::{Import, ImportError, ImportReport, Importer};
-use crate::floors::build_floor_geometry;
 use crate::model::{
     Floor, FloorId, Hinge, House, NodeId, Object, ObjectId, ObjectKind, Opening, OpeningId,
     OpeningKind, Room, RoomId, SCHEMA_VERSION, Swing, Units, Wall, WallId, validate,
 };
-use crate::walls::GeometryError;
 
 /// Centimetres → metres.
 const CM: f32 = 0.01;
@@ -291,6 +289,9 @@ impl Builder {
             .attribute("name")
             .map_or_else(|| format!("Room {}", f.rooms.len() + 1), str::to_owned);
         f.rooms.push(Room {
+            power: None,
+            scenes: Vec::new(),
+            vacuum_segment: None,
             id,
             name,
             boundary,
@@ -323,6 +324,9 @@ impl Builder {
         let f = &mut self.floors[fi];
         let id = ObjectId(format!("o{}", n + 1).into());
         f.objects.push(Object {
+            appliance: None,
+            motion: None,
+            power: None,
             id,
             kind: ObjectKind::Box,
             pos: (c.x, c.y, z),
@@ -363,25 +367,8 @@ impl Builder {
     /// Drops openings and walls whose geometry does not work (counted), so the house always
     /// builds.
     fn repair(&mut self) {
-        for fi in 0..self.floors.len() {
-            let f = &self.floors[fi];
-            let budget =
-                f.walls.len() + f.walls.iter().map(|w| w.openings.len()).sum::<usize>() + 1;
-            for _ in 0..budget {
-                match build_floor_geometry(&self.floors[fi]) {
-                    Ok(_) => break,
-                    Err(GeometryError::InvalidOpening { id }) => {
-                        for w in &mut self.floors[fi].walls {
-                            w.openings.retain(|o| *o.id.0 != *id);
-                        }
-                        self.report.skip("opening-does-not-fit");
-                    }
-                    Err(GeometryError::DegenerateWall { id }) => {
-                        self.floors[fi].walls.retain(|w| *w.id.0 != *id);
-                        self.report.skip("wall-does-not-fit");
-                    }
-                }
-            }
+        for f in &mut self.floors {
+            super::repair_floor(f, &mut self.report);
         }
     }
 }
@@ -421,6 +408,8 @@ fn from_home_xml_limited(text: &str, max_elements: usize) -> Result<Import, Impo
         .filter(|n| n.has_tag_name("level"))
         .collect();
     let floor = |id: String, name: String, elevation: f32, height: f32| Floor {
+        underlay: None,
+        voids: Vec::new(),
         id: FloorId(id.into()),
         name,
         elevation,
@@ -475,6 +464,9 @@ fn from_home_xml_limited(text: &str, max_elements: usize) -> Result<Import, Impo
     }
     b.repair();
     let house = House {
+        area_map: Vec::new(),
+        energy: None,
+        people: Vec::new(),
         schema: SCHEMA_VERSION,
         name: "Sweet Home 3D import".into(),
         north_deg: 0.0,

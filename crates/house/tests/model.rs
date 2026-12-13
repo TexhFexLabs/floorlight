@@ -1,4 +1,4 @@
-//! House file schema v1: parsing, validation and serialisation.
+//! House file schema v2: parsing, migration, validation and serialisation.
 
 use floorlight_house::*;
 
@@ -90,12 +90,12 @@ fn with(f: impl FnOnce(&mut House)) -> String {
 
 #[test]
 fn unknown_schema_errors() {
-    let text = minimal_text().replacen("schema: 1", "schema: 99", 1);
+    let text = minimal_text().replacen("schema: 2", "schema: 99", 1);
     assert_eq!(
         from_ron_str(&text).unwrap_err(),
         HouseError::UnsupportedSchema { found: 99 }
     );
-    let text = minimal_text().replacen("schema: 1", "schema: 0", 1);
+    let text = minimal_text().replacen("schema: 2", "schema: 0", 1);
     assert_eq!(
         from_ron_str(&text).unwrap_err(),
         HouseError::UnsupportedSchema { found: 0 }
@@ -367,13 +367,15 @@ fn old_files_are_written_as_1_0_2_wrote_them() {
             env!("CARGO_MANIFEST_DIR")
         ))
         .unwrap();
+        // 1.3 writes schema 2 (ADR 0067); nothing else changes
+        let golden = golden.replacen("schema: 1,", "schema: 2,", 1);
         assert_eq!(
             to_ron_string(&from_ron_str(&text).unwrap()),
             golden,
             "{name}"
         );
         assert_eq!(
-            to_ron_string(&from_ron_str(golden).unwrap()),
+            to_ron_string(&from_ron_str(&golden).unwrap()),
             golden,
             "{name}"
         );
@@ -436,4 +438,31 @@ fn outdoor_room_without_walls_builds_geometry() {
             .iter()
             .all(|p| p[1] < 4.2)
     );
+}
+
+/// ADR 0067: a schema-1 file (written by 1.0–1.2) migrates to schema 2 on load: every
+/// field stays as it was, and saving writes `schema: 2`.
+#[test]
+fn schema_1_file_migrates_to_2() {
+    for golden in [
+        include_str!("fixtures/minimal.1.0.2.ron"),
+        include_str!("fixtures/devices.1.0.2.ron"),
+    ] {
+        assert_eq!(schema_of(golden).unwrap(), 1);
+        let h = from_ron_str(golden).unwrap();
+        assert_eq!(h.schema, 2);
+        let out = to_ron_string(&h);
+        assert!(out.contains("schema: 2,"), "{out}");
+        assert_eq!(out, golden.replacen("schema: 1,", "schema: 2,", 1));
+    }
+}
+
+/// ADR 0067: a file newer than this build is refused with the clear message, not a parse
+/// error on a field or variant it does not know.
+#[test]
+fn newer_schema_is_refused_with_clear_message() {
+    let text = minimal_text().replacen("schema: 2", "schema: 3", 1);
+    let err = from_ron_str(&text).unwrap_err();
+    assert_eq!(err, HouseError::UnsupportedSchema { found: 3 });
+    assert!(err.to_string().contains("schema 1 to 2"), "{err}");
 }

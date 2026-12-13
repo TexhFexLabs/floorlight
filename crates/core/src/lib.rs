@@ -4,9 +4,11 @@
 
 pub mod alerts;
 pub mod announce;
+pub mod batch;
 pub mod bench;
 pub mod cache;
 pub mod core;
+pub mod deeplink;
 pub mod history;
 pub mod metrics;
 pub mod replica;
@@ -15,6 +17,7 @@ pub mod throttle;
 pub mod transport;
 pub mod visual;
 
+pub use batch::{BatchAction, batch_commands};
 pub use bench::BenchReport;
 pub use cache::{EntityCache, EntityKey};
 pub use core::{Core, HaEvents, Upstream};

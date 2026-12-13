@@ -53,7 +53,7 @@ fn sensor_panel(ui: &mut egui::Ui, ctx: &PanelCtx<'_>) {
         &crate::ds::tokens(ui.ctx()),
         true,
     ));
-    ui.add_space(8.0);
+    ui.add_space(crate::ds::tokens(ui.ctx()).space[1]);
     let empty = ctx.i18n.t("sensor-no-history");
     match ctx.replica {
         Some(r) => crate::dashboard::chart::draw_detail_chart(

@@ -31,7 +31,7 @@ Each device keeps the last settings it got from the hub, so it starts with its o
 
 ## Settings → This device
 
-The form for this device. The **Themes** section holds its theme mode and its dark and light theme; the rail's **Theme** menu changes the same values and saves them at once.
+The form for this device. The **Themes** section holds its theme mode and its dark and light theme; the **Theme** menu (the sun at the right of the navigation tabs) changes the same values and saves them at once.
 
 Next to language, quality, markers, motion, the start view, the kiosk times and the bottom bars there are:
 
@@ -42,6 +42,8 @@ Next to language, quality, markers, motion, the start view, the kiosk times and 
 | **Hidden floors**, **Hidden rooms** | not shown on this screen: a hidden floor leaves the floor stack and the 3D view; a hidden room's objects, label, badge and door and window markers go, and it is not in lists, search, quick access or notifications. Walls stay. This is a display filter, not a permission; the editor still shows everything |
 | **Notifications** | **All**, **Warnings** or **None**: what the bell, its list, the title line and the warning colour of callouts show on this screen |
 | **Announcements** | see below |
+
+**Quality** on phones and small tablets: **Automatic** starts at **Mobile** there (never at High): the 3D view is drawn at an effective pixel density of at most 1.5, without contact shadows, glass blur or light cones, with simpler shadows. When frames stay slow, Automatic steps down (High → Medium → Mobile → Low; on a touch device after 1.5 s of slow frames) and, below Low, lowers the 3D resolution step by step to half; it raises the resolution again when frames are fast. Where it ended is stored for this device and is the next start; picking a level by hand starts it afresh. The web client offers **Mobile** in the list too. To measure on the phone, open the web client with `?stats`: the overlay shows the frame time p95, the quality and the scene's pixel density (**Scene DPR**).
 
 Every settings form has one save bar at the bottom. Leaving a form with unsaved changes asks **Save changes?**; Cmd/Ctrl+S saves.
 

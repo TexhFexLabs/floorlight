@@ -157,6 +157,8 @@ pub struct PanelTarget<'a> {
     pub replica: Option<&'a floorlight_core::Replica>,
     /// The object's assigned remote, if any.
     pub object_remote: Option<&'a EntityRef>,
+    /// A camera's snapshot facts (1.3).
+    pub camera: Option<crate::devices::CameraInfo>,
 }
 
 /// What the panel produced in one frame.
@@ -378,6 +380,7 @@ fn device_content(
                 artwork: tg.artwork,
                 replica: tg.replica,
                 object_remote: tg.object_remote,
+                camera: tg.camera,
             };
             out.commands = tg.kind.panel(ui, &mut ctx);
         }

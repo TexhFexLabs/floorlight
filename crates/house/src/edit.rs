@@ -89,7 +89,7 @@ pub enum EditCommand {
     },
     AddObject {
         floor: FloorId,
-        object: crate::model::Object,
+        object: Box<crate::model::Object>,
     },
     SetObjectTransform {
         floor: FloorId,
@@ -186,6 +186,21 @@ pub enum EditCommand {
     SetRoof {
         floor: FloorId,
         roof: Option<crate::model::Roof>,
+    },
+    /// A hole in the floor's slab (a stairwell; 1.3): a polygon inside one room. Refused
+    /// below 3 distinct corners, without area, crossing itself or outside every room.
+    AddVoid {
+        floor: FloorId,
+        points: Vec<(f32, f32)>,
+    },
+    DeleteVoid {
+        floor: FloorId,
+        id: Box<str>,
+    },
+    /// Sets (or, with `None`, removes) a floor's plan underlay (1.3).
+    SetUnderlay {
+        floor: FloorId,
+        underlay: Option<crate::model::Underlay>,
     },
     /// Replaces the trigger bar's entities (P7.1.4).
     SetTriggers {
@@ -441,6 +456,26 @@ pub fn library_groups() -> Vec<(LibraryGroup, Vec<ObjectKind>)> {
         };
         out.push((LibraryGroup::Catalogue(g), kinds));
     }
+    // 1.3: stairs with the basic shapes; cameras, appliances and the vacuum with the
+    // devices
+    out[0].1.push(ObjectKind::Stairs);
+    if let Some((_, devices)) = out
+        .iter_mut()
+        .find(|(g, _)| *g == LibraryGroup::Catalogue(Group::Devices))
+    {
+        use crate::model::ApplianceKind;
+        devices.push(ObjectKind::Camera);
+        devices.push(ObjectKind::Vacuum);
+        devices.extend(
+            [
+                ApplianceKind::Washer,
+                ApplianceKind::Dryer,
+                ApplianceKind::Dishwasher,
+                ApplianceKind::Oven,
+            ]
+            .map(ObjectKind::Appliance),
+        );
+    }
     out
 }
 
@@ -469,6 +504,9 @@ pub fn new_object(
     let id = ObjectId(next_id("o", used));
     let Some(floor) = house.floors.get(floor) else {
         return crate::model::Object {
+            appliance: None,
+            motion: None,
+            power: None,
             id,
             kind,
             pos: (at.0, at.1, 0.0),
@@ -508,17 +546,31 @@ pub fn new_object(
             LampKind::Generic => ((0.3, 0.3, 0.3), 0.0),
         },
         ObjectKind::Sensor(_) => ((0.08, 0.08, 0.08), 1.5),
+        ObjectKind::Camera => ((0.12, 0.12, 0.12), (ceiling - 0.3).max(0.0)),
+        ObjectKind::Appliance(_) => ((0.6, 0.6, 0.85), 0.0),
+        ObjectKind::Vacuum => ((0.35, 0.35, 0.1), 0.0),
+        ObjectKind::Stairs => ((1.0, 3.0, ceiling), 0.0),
     };
     let points = if kind == ObjectKind::Lamp(LampKind::LedStrip) {
         vec![at, (at.0 + 1.0, at.1)]
     } else {
         Vec::new()
     };
-    let fov = (kind == ObjectKind::Sensor(SensorKind::Presence)).then_some(Fov {
-        h_deg: 120.0,
-        range_m: 6.0,
-    });
+    let fov = match kind {
+        ObjectKind::Sensor(SensorKind::Presence) => Some(Fov {
+            h_deg: 120.0,
+            range_m: 6.0,
+        }),
+        ObjectKind::Camera => Some(Fov {
+            h_deg: 90.0,
+            range_m: 6.0,
+        }),
+        _ => None,
+    };
     crate::model::Object {
+        appliance: None,
+        motion: None,
+        power: None,
         id,
         kind,
         pos: (at.0, at.1, z),
@@ -594,7 +646,10 @@ impl EditCommand {
             | Self::SetStation { floor, .. }
             | Self::SetObjectServer { floor, .. }
             | Self::SetPresence { floor, .. }
-            | Self::SetRoof { floor, .. } => {
+            | Self::SetRoof { floor, .. }
+            | Self::AddVoid { floor, .. }
+            | Self::DeleteVoid { floor, .. }
+            | Self::SetUnderlay { floor, .. } => {
                 if !out.contains(floor) {
                     out.push(floor.clone());
                 }
@@ -656,6 +711,9 @@ impl EditCommand {
                 let f = floor_mut(house, floor)?;
                 let id = RoomId(next_id("r", |s| f.rooms.iter().any(|r| r.id.as_str() == s)));
                 f.rooms.push(crate::model::Room {
+                    power: None,
+                    scenes: Vec::new(),
+                    vacuum_segment: None,
                     id,
                     name: name.clone(),
                     boundary: boundary.clone(),
@@ -701,6 +759,9 @@ impl EditCommand {
                 }
                 let id = RoomId(next_id("r", |s| f.rooms.iter().any(|r| r.id.as_str() == s)));
                 f.rooms.push(crate::model::Room {
+                    power: None,
+                    scenes: Vec::new(),
+                    vacuum_segment: None,
                     id,
                     name: name.clone(),
                     boundary,
@@ -789,7 +850,7 @@ impl EditCommand {
                 w.openings.remove(i);
             }
             Self::AddObject { floor, object } => {
-                floor_mut(house, floor)?.objects.push(object.clone())
+                floor_mut(house, floor)?.objects.push((**object).clone())
             }
             Self::SetObjectTransform {
                 floor,
@@ -953,6 +1014,8 @@ impl EditCommand {
                     house.floors.iter().any(|f| f.id.as_str() == s)
                 }));
                 house.floors.push(Floor {
+                    underlay: None,
+                    voids: Vec::new(),
                     id,
                     name: name.clone(),
                     elevation,
@@ -990,6 +1053,37 @@ impl EditCommand {
                 f.height = *height;
             }
             Self::SetRoof { floor, roof } => floor_mut(house, floor)?.roof = *roof,
+            Self::AddVoid { floor, points } => {
+                let f = floor_mut(house, floor)?;
+                let pts: Vec<glam::Vec2> = points.iter().map(|&p| glam::Vec2::from(p)).collect();
+                if pts.len() >= 4 && !crate::roof::is_simple(&pts) {
+                    return Err(EditError::Refused("void-crosses".into()));
+                }
+                if pts.len() < 3 || crate::rooms::signed_area(&pts).abs() < 0.01 {
+                    return Err(EditError::Refused("void-too-small".into()));
+                }
+                if crate::floors::void_room(f, &pts).is_none() {
+                    return Err(EditError::Refused("void-outside-room".into()));
+                }
+                let used = |id: &str| f.voids.iter().any(|v| &*v.id == id);
+                let id = next_id("v", used);
+                f.voids.push(crate::model::FloorVoid {
+                    id,
+                    points: points.clone(),
+                });
+            }
+            Self::DeleteVoid { floor, id } => {
+                let f = floor_mut(house, floor)?;
+                let i = f
+                    .voids
+                    .iter()
+                    .position(|v| v.id == *id)
+                    .ok_or_else(|| EditError::NotFound(id.clone()))?;
+                f.voids.remove(i);
+            }
+            Self::SetUnderlay { floor, underlay } => {
+                floor_mut(house, floor)?.underlay = underlay.clone();
+            }
             Self::Batch(cmds) => {
                 for c in cmds {
                     c.apply_to(house)?;

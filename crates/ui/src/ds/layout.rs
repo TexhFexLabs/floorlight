@@ -4,22 +4,40 @@
 use super::Tokens;
 pub use super::tokens::{Density, TOUCH_MIN};
 
-/// The window class the chrome adapts to.
+/// The window class the chrome adapts to (design system v2 §3.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Breakpoint {
-    /// width ≥ 1000 and height ≥ 560: rail 64, header 56, docked detail panel.
+    /// width ≥ 1024 and height ≥ 560: full header with navigation tabs, docked panels.
     Desktop,
-    /// 600 ≤ width < 1000, or height < 560 (kiosk 800 × 480): rail 56, header 48, sheets.
+    /// 640 ≤ width < 1024, or height < 560 (kiosk 800 × 480): compact header, sheets.
     Compact,
-    /// width < 600: bottom tab bar, compact header, sheets.
+    /// width < 640: bottom tab bar, compact header, sheets.
     Phone,
 }
 
 impl Breakpoint {
+    /// Below this width a window is Phone.
+    pub const PHONE_MAX: f32 = 640.0;
+    /// Below this width (and at or above [`Self::PHONE_MAX`]) a window is Compact.
+    pub const COMPACT_MAX: f32 = 1024.0;
+    /// Below this height a window is at most Compact (kiosk 800 × 480).
+    pub const SHORT_MAX: f32 = 560.0;
+
     pub fn of(size: egui::Vec2) -> Self {
-        if size.x < 600.0 {
+        if size.x < Self::PHONE_MAX {
             Self::Phone
-        } else if size.x < 1000.0 || size.y < 560.0 {
+        } else if size.x < Self::COMPACT_MAX || size.y < Self::SHORT_MAX {
+            Self::Compact
+        } else {
+            Self::Desktop
+        }
+    }
+
+    /// The class of a content width alone (page grids, form rows).
+    pub fn of_width(w: f32) -> Self {
+        if w < Self::PHONE_MAX {
+            Self::Phone
+        } else if w < Self::COMPACT_MAX {
             Self::Compact
         } else {
             Self::Desktop
@@ -52,6 +70,56 @@ impl Density {
             Self::Mouse
         }
     }
+}
+
+fn safe_id() -> egui::Id {
+    egui::Id::unique("ds-safe-insets")
+}
+
+/// Stores the screen's safe-area insets `[top, right, bottom, left]` (points) for the
+/// floating layers (phase 11 review I4); the shell sets them every pass.
+pub fn set_safe_insets(ctx: &egui::Context, insets: [f32; 4]) {
+    ctx.data_mut(|d| d.insert_temp(safe_id(), insets));
+}
+
+/// The screen without the safe-area insets: dialogs, popovers, toasts and the command
+/// palette stay inside it (no title under the notch, no footer under the home indicator).
+pub fn safe_rect(ctx: &egui::Context) -> egui::Rect {
+    let [t, r, b, l] = ctx
+        .data(|d| d.get_temp::<[f32; 4]>(safe_id()))
+        .unwrap_or_default();
+    let s = ctx.content_rect();
+    egui::Rect::from_min_max(
+        egui::pos2(s.min.x + l, s.min.y + t),
+        egui::pos2(s.max.x - r, s.max.y - b),
+    )
+}
+
+/// A page's content column (design system v2 §3.3): the breakpoint's page margin on both
+/// sides at least, at most `max_content` wide, centred. Everything a page draws goes in
+/// here, so wide screens get a calm column instead of stretched rows.
+pub fn page_column<R>(
+    ui: &mut egui::Ui,
+    max_content: f32,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let t = crate::ds::tokens(ui.ctx());
+    let avail = ui.available_width();
+    let (left, w) = column_span(&t, avail, max_content);
+    let min = ui.cursor().min + egui::vec2(left, 0.0);
+    let rect = egui::Rect::from_min_size(min, egui::vec2(w, ui.available_height().max(0.0)));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+        ui.set_width(w);
+        add(ui)
+    })
+    .inner
+}
+
+/// The left offset and width of [`page_column`] inside `avail`.
+pub fn column_span(t: &Tokens, avail: f32, max_content: f32) -> (f32, f32) {
+    let m = t.page_margin(avail);
+    let w = (avail - 2.0 * m).clamp(0.0, max_content);
+    ((avail - w) / 2.0, w)
 }
 
 /// How many columns of at least `min` fit into `avail` with `gap` between them, and the
@@ -174,10 +242,36 @@ mod tests {
     }
 
     #[test]
-    fn phone_is_under_600() {
+    fn the_safe_rect_leaves_the_insets_free() {
+        let ctx = egui::Context::default();
+        set_safe_insets(&ctx, [44.0, 0.0, 34.0, 0.0]);
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(390.0, 844.0),
+            )),
+            ..Default::default()
+        };
+        let mut o = ctx.run_ui(raw, |_| {});
+        o.textures_delta.clear();
+        let r = safe_rect(&ctx);
+        assert_eq!((r.min.y, r.max.y), (44.0, 810.0));
+    }
+
+    #[test]
+    fn page_columns_are_capped_and_centred() {
+        let t = Tokens::fallback();
+        assert_eq!(column_span(&t, 2000.0, 1200.0), (400.0, 1200.0));
+        assert_eq!(column_span(&t, 390.0, 1200.0), (16.0, 358.0));
+        assert_eq!(column_span(&t, 1100.0, 1200.0), (32.0, 1036.0));
+    }
+
+    #[test]
+    fn phone_is_under_640() {
         assert_eq!(Breakpoint::of(egui::vec2(390.0, 844.0)), Breakpoint::Phone);
+        assert_eq!(Breakpoint::of(egui::vec2(600.0, 844.0)), Breakpoint::Phone);
         assert_eq!(
-            Breakpoint::of(egui::vec2(600.0, 844.0)),
+            Breakpoint::of(egui::vec2(640.0, 844.0)),
             Breakpoint::Compact
         );
         assert_eq!(Breakpoint::Phone.rail(), 0.0);

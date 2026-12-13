@@ -6,6 +6,7 @@
 mod button;
 mod check;
 mod code;
+mod dropdown;
 mod field;
 mod key;
 mod number;
@@ -19,6 +20,7 @@ mod switch;
 pub use button::{Button, ButtonKind, ButtonSize, IconButton};
 pub use check::Checkbox;
 pub use code::CodeInput;
+pub use dropdown::Dropdown;
 pub use field::TextField;
 pub use key::{Key, KeyKind};
 pub use number::NumberField;
@@ -57,7 +59,7 @@ pub(crate) fn focus_ring(
         ui.painter().rect_stroke(
             rect.expand(2.0),
             radius + 2.0,
-            Stroke::new(2.0, super::color::alpha(t.accent, 0.7)),
+            Stroke::new(2.0, t.focus),
             egui::StrokeKind::Outside,
         );
     }

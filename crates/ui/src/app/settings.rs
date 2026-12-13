@@ -169,6 +169,8 @@ pub struct KioskSettings {
     pub dim_level: f32,
     /// Screen off from–to, minutes after local midnight; `None`: no night.
     pub night: Option<(u16, u16)>,
+    /// The screensaver orbit starts after this many idle seconds (1.3); `None`: off.
+    pub orbit_s: Option<u32>,
 }
 
 impl Default for KioskSettings {
@@ -178,6 +180,7 @@ impl Default for KioskSettings {
             dim_s: 300,
             dim_level: 0.2,
             night: None,
+            orbit_s: None,
         }
     }
 }
@@ -217,6 +220,8 @@ pub enum SettingsError {
     HubAddress,
     NightWindow,
     Language,
+    /// The screensaver orbit's idle time is out of range (1.3).
+    Orbit,
     /// The host could not write the file.
     Store,
 }
@@ -230,6 +235,7 @@ impl SettingsError {
             Self::HubAddress => "settings-err-hub-address",
             Self::NightWindow => "settings-err-night",
             Self::Language => "settings-err-language",
+            Self::Orbit => "settings-err-orbit",
             Self::Store => "settings-err-store",
         }
     }
@@ -462,6 +468,11 @@ impl DeviceSettings {
         if !(0.05..=1.0).contains(&k.dim_level) {
             return Err(SettingsError::DimLevel);
         }
+        if k.orbit_s
+            .is_some_and(|s| !crate::features::screensaver::valid_orbit_s(s))
+        {
+            return Err(SettingsError::Orbit);
+        }
         if k.night
             .is_some_and(|(a, b)| a == b || a >= 1440 || b >= 1440)
         {
@@ -507,7 +518,9 @@ impl DeviceSettings {
                     s.alert_show = crate::alerts_ui::AlertShow::parse(v).unwrap_or_default();
                 }
                 k if k.starts_with("announce_") => s.announce.load(k, v),
-                "media_bar" => s.media.show = v != "false",
+                // 1.2 always wrote `media_bar=true`; 1.3 hides the pill by default (owner
+                // E7), so only the new key counts (phase 11 review I3)
+                "media_pill" => s.media.show = v == "true",
                 "quick" => s.quick = crate::quick_bar::QuickChoice::parse(v),
                 "profile_synced" => s.profile_synced = v == "true",
                 "theme_mode" => {
@@ -571,7 +584,9 @@ impl DeviceSettings {
             out.push_str(";location_room=");
             out.extend(r.chars().filter(|c| !matches!(c, ';' | '=')));
         }
-        out.push_str(&format!(";media_bar={}", self.media.show));
+        if self.media.show {
+            out.push_str(";media_pill=true");
+        }
         out.push_str(";quick=");
         out.push_str(&self.quick.to_text());
         if self.profile_synced {

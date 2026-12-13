@@ -10,6 +10,8 @@ use proptest::prelude::*;
 /// A floor from nodes and walls given as (from, to) node names.
 fn floor(nodes: &[(&str, (f32, f32))], walls: &[(&str, &str)]) -> Floor {
     Floor {
+        underlay: None,
+        voids: Vec::new(),
         id: FloorId::from("f"),
         name: "f".into(),
         elevation: 0.0,
@@ -242,6 +244,9 @@ fn room_at_concave() {
         ],
     );
     f.rooms.push(Room {
+        power: None,
+        scenes: Vec::new(),
+        vacuum_segment: None,
         id: RoomId::from("r1"),
         name: "L".into(),
         boundary: ["a", "b", "c", "d", "e", "g"].map(NodeId::from).to_vec(),

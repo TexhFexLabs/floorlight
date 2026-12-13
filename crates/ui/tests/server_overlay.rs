@@ -64,6 +64,9 @@ fn replica_with(dash: Dashboards, entries: &[(&str, &str)]) -> Replica {
 fn house_with_server(server_id: &str) -> House {
     let mut h = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
     h.floors[0].objects.push(Object {
+        appliance: None,
+        motion: None,
+        power: None,
         id: ObjectId("srv1".into()),
         kind: ObjectKind::Server,
         pos: (2.5, 2.0, 0.0),

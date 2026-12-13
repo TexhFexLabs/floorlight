@@ -1,0 +1,466 @@
+{
+ "walls": [
+  {
+   "identifier": "G1",
+   "category": {
+    "wall": {}
+   },
+   "confidence": {
+    "high": {}
+   },
+   "dimensions": [
+    4,
+    2.5,
+    0
+   ],
+   "transform": [
+    [
+     1,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     1,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     1,
+     0
+    ],
+    [
+     2,
+     1.25,
+     0,
+     1
+    ]
+   ],
+   "edges": [],
+   "completedEdges": []
+  },
+  {
+   "identifier": "G2",
+   "category": {
+    "wall": {}
+   },
+   "confidence": {
+    "high": {}
+   },
+   "dimensions": [
+    3,
+    2.5,
+    0
+   ],
+   "transform": [
+    [
+     0,
+     0,
+     -1,
+     0
+    ],
+    [
+     0,
+     1,
+     0,
+     0
+    ],
+    [
+     1,
+     0,
+     0,
+     0
+    ],
+    [
+     4,
+     1.25,
+     -1.5,
+     1
+    ]
+   ],
+   "edges": [],
+   "completedEdges": []
+  },
+  {
+   "identifier": "G3",
+   "category": {
+    "wall": {}
+   },
+   "confidence": {
+    "high": {}
+   },
+   "dimensions": [
+    4,
+    2.5,
+    0
+   ],
+   "transform": [
+    [
+     -1,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     1,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     -1,
+     0
+    ],
+    [
+     2,
+     1.25,
+     -3,
+     1
+    ]
+   ],
+   "edges": [],
+   "completedEdges": []
+  },
+  {
+   "identifier": "G4",
+   "category": {
+    "wall": {}
+   },
+   "confidence": {
+    "high": {}
+   },
+   "dimensions": [
+    3,
+    2.5,
+    0
+   ],
+   "transform": [
+    [
+     0,
+     0,
+     1,
+     0
+    ],
+    [
+     0,
+     1,
+     0,
+     0
+    ],
+    [
+     -1,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     1.25,
+     -1.5,
+     1
+    ]
+   ],
+   "edges": [],
+   "completedEdges": []
+  },
+  {
+   "identifier": "U1",
+   "category": {
+    "wall": {}
+   },
+   "confidence": {
+    "high": {}
+   },
+   "dimensions": [
+    4,
+    2.6,
+    0
+   ],
+   "transform": [
+    [
+     1,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     1,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     1,
+     0
+    ],
+    [
+     2,
+     4.1,
+     0,
+     1
+    ]
+   ],
+   "edges": [],
+   "completedEdges": []
+  },
+  {
+   "identifier": "U2",
+   "category": {
+    "wall": {}
+   },
+   "confidence": {
+    "high": {}
+   },
+   "dimensions": [
+    3,
+    2.6,
+    0
+   ],
+   "transform": [
+    [
+     0,
+     0,
+     -1,
+     0
+    ],
+    [
+     0,
+     1,
+     0,
+     0
+    ],
+    [
+     1,
+     0,
+     0,
+     0
+    ],
+    [
+     4,
+     4.1,
+     -1.5,
+     1
+    ]
+   ],
+   "edges": [],
+   "completedEdges": []
+  },
+  {
+   "identifier": "U3",
+   "category": {
+    "wall": {}
+   },
+   "confidence": {
+    "high": {}
+   },
+   "dimensions": [
+    4,
+    2.6,
+    0
+   ],
+   "transform": [
+    [
+     -1,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     1,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     -1,
+     0
+    ],
+    [
+     2,
+     4.1,
+     -3,
+     1
+    ]
+   ],
+   "edges": [],
+   "completedEdges": []
+  },
+  {
+   "identifier": "U4",
+   "category": {
+    "wall": {}
+   },
+   "confidence": {
+    "high": {}
+   },
+   "dimensions": [
+    3,
+    2.6,
+    0
+   ],
+   "transform": [
+    [
+     0,
+     0,
+     1,
+     0
+    ],
+    [
+     0,
+     1,
+     0,
+     0
+    ],
+    [
+     -1,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     4.1,
+     -1.5,
+     1
+    ]
+   ],
+   "edges": [],
+   "completedEdges": []
+  }
+ ],
+ "doors": [],
+ "windows": [
+  {
+   "identifier": "window-(2, -3)",
+   "category": "window",
+   "confidence": {
+    "high": {}
+   },
+   "dimensions": [
+    1.0,
+    1.0,
+    0
+   ],
+   "transform": [
+    [
+     -1,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     1,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     -1,
+     0
+    ],
+    [
+     2,
+     4.3,
+     -3,
+     1
+    ]
+   ]
+  }
+ ],
+ "openings": [],
+ "objects": [
+  {
+   "identifier": "obj-0.6",
+   "category": {
+    "stairs": {}
+   },
+   "confidence": {
+    "medium": {}
+   },
+   "dimensions": [
+    1.0,
+    2.8,
+    2.4
+   ],
+   "transform": [
+    [
+     1,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     1,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     1,
+     0
+    ],
+    [
+     0.6,
+     1.4,
+     -2.0,
+     1
+    ]
+   ]
+  },
+  {
+   "identifier": "obj-2",
+   "category": {
+    "bed": {}
+   },
+   "confidence": {
+    "medium": {}
+   },
+   "dimensions": [
+    1.0,
+    0.5,
+    2.0
+   ],
+   "transform": [
+    [
+     1,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     1,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     1,
+     0
+    ],
+    [
+     2,
+     3.05,
+     -1.5,
+     1
+    ]
+   ]
+  }
+ ],
+ "floors": [],
+ "sections": []
+}

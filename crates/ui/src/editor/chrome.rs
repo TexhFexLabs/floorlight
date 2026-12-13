@@ -414,6 +414,7 @@ pub fn tool_rail(
         (Tool::Window, Icon::AppWindow, i18n.t("editor-tool-window")),
         (Tool::Object, Icon::Box, i18n.t("editor-tool-object")),
         (Tool::Area, Icon::Trees, i18n.t("editor-tool-area")),
+        (Tool::Void, Icon::SquareDashed, i18n.t("editor-tool-void")),
     ];
     egui::Area::new(egui::Id::unique("editor-tool-rail"))
         .order(egui::Order::Middle)
@@ -569,7 +570,7 @@ fn inspector_body(
 }
 
 /// The inspector without a selection: the floor's numbers and a hint.
-fn empty_state(ui: &mut Ui, i18n: &I18n, e: &Editor, house: &House, t: &crate::ds::Tokens) {
+fn empty_state(ui: &mut Ui, i18n: &I18n, e: &mut Editor, house: &House, t: &crate::ds::Tokens) {
     let Some(f) = house.floors.get(e.floor) else {
         return;
     };
@@ -602,6 +603,69 @@ fn empty_state(ui: &mut Ui, i18n: &I18n, e: &Editor, house: &House, t: &crate::d
         i18n.t("editor-inspector-hint-touch")
     };
     ui.label(text::small(hint.as_ref(), t));
+    plan_check(ui, i18n, e, f, t);
+}
+
+/// The plan check (ADR 0063): the validator's findings for this floor, each with a button
+/// that selects the wall (or room) it is about. Computed once per edit of the floor.
+fn plan_check(
+    ui: &mut Ui,
+    i18n: &I18n,
+    e: &mut Editor,
+    f: &floorlight_house::Floor,
+    t: &crate::ds::Tokens,
+) {
+    use floorlight_house::validate::FindingKind;
+    ui.add_space(t.space[2]);
+    crate::ds::surfaces::Section::separator(ui);
+    ui.label(text::title(i18n.t("check-title").as_ref(), t));
+    let findings = e.plan_findings(f);
+    if findings.is_empty() {
+        ui.horizontal(|ui| {
+            crate::ds::surfaces::StatusDot::new(t.ok).size(8.0).show(ui);
+            ui.label(text::small(i18n.t("check-ok").as_ref(), t));
+        });
+        return;
+    }
+    let mut pick = None;
+    for (i, fd) in findings.iter().enumerate() {
+        let (key, color) = match fd.kind {
+            FindingKind::CrossingWalls => ("check-crossing", t.alert),
+            FindingKind::NodeOnWall => ("check-node-on-wall", t.warn),
+            FindingKind::OverlappingRooms => ("check-overlap", t.warn),
+            FindingKind::CollinearMerge => ("check-merge", t.info),
+            FindingKind::ZeroLengthWall => ("check-zero", t.alert),
+            FindingKind::DuplicateWall => ("check-duplicate", t.alert),
+            FindingKind::UnknownNode => ("check-unknown-node", t.alert),
+            FindingKind::CoincidentNodes => ("check-coincident", t.warn),
+            FindingKind::OverlappingWalls => ("check-overlap-walls", t.alert),
+        };
+        ui.push_id(("plan-check", i), |ui| {
+            ui.horizontal(|ui| {
+                crate::ds::surfaces::StatusDot::new(color)
+                    .size(8.0)
+                    .show(ui);
+                let label = i18n.t(key);
+                let w = (ui.available_width() - 72.0).max(80.0);
+                ui.allocate_ui(egui::vec2(w, 0.0), |ui| {
+                    ui.set_width(w);
+                    ui.add(egui::Label::new(text::small(label.as_ref(), t).color(t.text)).wrap());
+                });
+                if !fd.walls.is_empty()
+                    && crate::ds::widgets::Button::new(&i18n.t("check-show"))
+                        .kind(crate::ds::widgets::ButtonKind::Ghost)
+                        .size(crate::ds::widgets::ButtonSize::S)
+                        .show(ui)
+                        .clicked()
+                {
+                    pick = fd.walls.first().cloned();
+                }
+            });
+        });
+    }
+    if let Some(w) = pick {
+        e.selection = Some(Hit::Wall(w));
+    }
 }
 
 /// The selected wall's length, thickness and height, and the way to its wall view.
@@ -690,7 +754,7 @@ pub fn keys_hint(ctx: &egui::Context, i18n: &I18n, stage: Rect) {
         .show(ctx, |ui| {
             ui.label(
                 egui::RichText::new(i18n.t("editor-keys").as_ref())
-                    .font(font(Weight::Mono, 11.0))
+                    .font(font(Weight::Mono, t.size.eyebrow - 1.0))
                     .color(t.faint),
             );
         });

@@ -18,6 +18,8 @@ pub enum Tool {
     Object,
     /// Draws an outdoor area corner by corner (P9.4, ADR 0051).
     Area,
+    /// Draws a hole in the floor slab (a stairwell) corner by corner (1.3).
+    Void,
 }
 
 /// Click-click wall drawing with snapping and typed lengths.

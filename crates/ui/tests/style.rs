@@ -47,6 +47,54 @@ fn no_colour_literals_outside_style() {
     assert!(bad.is_empty(), "colour literals: {bad:#?}");
 }
 
+/// Design system v2 (ADR 0060): screens use only `ds` components. Raw egui widgets
+/// (windows, combo boxes, drag values, plain buttons, selectable labels, headings) are
+/// banned outside `src/ds/`, except lines marked `// style-ok: <reason>`.
+#[test]
+fn no_raw_egui_widgets_outside_ds() {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(
+        std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
+        &mut files,
+    );
+    let pats = [
+        "egui::Window::new",
+        "egui::ComboBox",
+        "egui::DragValue",
+        "egui::Button::new",
+        "egui::Button::selectable",
+        ".selectable_label(",
+        ".selectable_value(",
+        "ui.button(",
+        ".small_button(",
+        "text_edit_singleline",
+        "ui.heading(",
+        "ui.checkbox(",
+    ];
+    let in_ds = |f: &std::path::Path| f.components().any(|c| c.as_os_str() == "ds");
+    let mut bad = Vec::new();
+    for f in files.iter().filter(|f| !in_ds(f)) {
+        let text = std::fs::read_to_string(f).unwrap();
+        let code = text.split("#[cfg(test)]").next().unwrap_or("");
+        for (n, l) in code.lines().enumerate() {
+            if pats.iter().any(|p| l.contains(p)) && !l.contains("style-ok") {
+                bad.push(format!("{}:{}: {}", f.display(), n + 1, l.trim()));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "raw egui widgets outside ds: {bad:#?}");
+}
+
 /// The viewer chrome's buttons and rail items are at least egui's interact height from the
 /// tokens (32 px) at 800×480.
 #[test]

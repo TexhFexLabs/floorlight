@@ -1,5 +1,5 @@
 House(
-    schema: 1,
+    schema: 2,
     name: "Two-room flat with a terrace",
     north_deg: 0.0,
     units: Metric,

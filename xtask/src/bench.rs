@@ -31,7 +31,7 @@ pub struct BenchArgs {
     pub remote: bool,
     /// With `--remote`: the paired hub to measure against, instead of one in-process.
     pub connect: Option<String>,
-    /// `--quality low|medium|high|auto` for the app (P5.3.2); the report gets a suffix.
+    /// `--quality low|mobile|medium|high|ultra|auto` for the app (P5.3.2, ADR 0065); the report gets a suffix.
     pub quality: Option<String>,
 }
 
@@ -81,8 +81,8 @@ pub fn parse(root: &Path, mut it: impl Iterator<Item = String>) -> Result<BenchA
             "--connect" => a.connect = Some(v()?),
             "--quality" => {
                 let q = v()?;
-                if !["low", "medium", "high", "ultra", "auto"].contains(&q.as_str()) {
-                    return Err("--quality must be low, medium, high, ultra or auto".into());
+                if !["low", "mobile", "medium", "high", "ultra", "auto"].contains(&q.as_str()) {
+                    return Err("--quality must be low, mobile, medium, high, ultra or auto".into());
                 }
                 a.quality = Some(q);
             }
@@ -461,6 +461,20 @@ mod tests {
         .unwrap();
         assert_eq!(a.quality.as_deref(), Some("low"));
         assert_eq!(a.report_name(), "orbit-low");
+        // ADR 0065: the phone tier can be benched too
+        let a = parse(
+            &root(),
+            it(&[
+                "--scenario",
+                "orbit",
+                "--venue",
+                "mac",
+                "--quality",
+                "mobile",
+            ]),
+        )
+        .unwrap();
+        assert_eq!(a.report_name(), "orbit-mobile");
         assert!(
             parse(
                 &root(),

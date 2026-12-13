@@ -43,11 +43,13 @@ pub enum FieldKey {
     LocationRoom,
     HiddenFloors,
     HiddenRooms,
+    /// The kiosk screensaver orbit's idle time (1.3); appended, protocol 6.
+    KioskOrbit,
 }
 
 impl FieldKey {
     /// Every key, in wire order.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::ThemeMode,
         Self::ThemeDark,
         Self::ThemeLight,
@@ -78,6 +80,7 @@ impl FieldKey {
         Self::LocationRoom,
         Self::HiddenFloors,
         Self::HiddenRooms,
+        Self::KioskOrbit,
     ];
 
     /// Stable snake_case name, used as the TOML key in the hub's stores.
@@ -113,6 +116,7 @@ impl FieldKey {
             Self::LocationRoom => "location_room",
             Self::HiddenFloors => "hidden_floors",
             Self::HiddenRooms => "hidden_rooms",
+            Self::KioskOrbit => "kiosk_orbit",
         }
     }
 

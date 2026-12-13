@@ -271,19 +271,22 @@ impl ObjectList {
         let mut action = None;
         let phone = crate::ds::layout::Breakpoint::of(root.ctx().content_rect().size())
             == crate::ds::layout::Breakpoint::Phone;
-        let (mx, my) = if phone { (16, 12) } else { (28, 22) };
+        let my = if phone { t.space[3] } else { t.space[4] };
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(t.bg).inner_margin(egui::Margin {
-                left: mx,
-                right: mx,
-                top: my,
-                bottom: 16,
+                left: 0,
+                right: 0,
+                top: my as i8,
+                bottom: t.space[3] as i8,
             }))
             .show(root, |ui| {
                 ui.scope_builder(
                     egui::UiBuilder::new().scope_id(egui::Id::unique("list-page-body")),
                     |ui| {
-                        action = self.page_body(ui, i18n, house, replica, devices);
+                        // a centred column, at most the page width (design system v2)
+                        crate::ds::layout::page_column(ui, t.width.page, |ui| {
+                            action = self.page_body(ui, i18n, house, replica, devices);
+                        });
                     },
                 );
             });
@@ -308,7 +311,7 @@ impl ObjectList {
             i18n.t_args("list-eyebrow", Some(&args)).as_ref(),
             &t,
         ));
-        ui.add_space(4.0);
+        ui.add_space(t.space[0]);
         ui.label(text::display(i18n.t("list-title").into_owned(), &t, false));
         ui.add_space(t.space[3]);
         let l_obj = i18n.t("list-objects");
@@ -484,9 +487,11 @@ impl ObjectList {
                         ui.label(
                             text::small(format!("{room_name} · {}", list.len()), &t).color(t.dim),
                         );
-                        ui.add_space(2.0);
+                        ui.add_space(t.space[0] * 0.5);
                         crate::ds::surfaces::Card::new().show(ui, |ui| {
                             ui.set_width(ui.available_width());
+                            // rows sit flush, divided by hairlines (design system v2 table)
+                            ui.spacing_mut().item_spacing.y = 0.0;
                             for (k, row) in list.iter().enumerate() {
                                 if k > 0 {
                                     crate::ds::surfaces::Section::separator(ui);
@@ -541,8 +546,10 @@ impl ObjectList {
         let lines = 1 + usize::from(entity.is_some()) + usize::from(state.is_some());
         let h = if narrow {
             t.touch(44.0).max(14.0 + lines as f32 * 18.0)
+        } else if entity.is_some() {
+            t.touch(48.0)
         } else {
-            t.touch(44.0)
+            t.touch(40.0)
         };
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
         self.rows.push((r.id.clone(), rect));
@@ -578,7 +585,7 @@ impl ObjectList {
             },
         };
         crate::ds::icon::show(ui, icon, 16.0, t.dim);
-        ui.add_space(6.0);
+        ui.add_space(t.space[0] * 1.5);
         let word = state.map(|s| state_word(s, i18n, &t));
         // the text block, centred in the row (a vertical layout starts at the top)
         let text_h = t.size.body * 1.35
@@ -592,7 +599,7 @@ impl ObjectList {
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             ui.add_space(pad);
-            ui.label(text::body(r.name.as_ref(), &t));
+            ui.label(text::body(display_name(r.name.as_ref()), &t));
             if let Some(e) = &entity {
                 ui.label(
                     text::mono(e.id.as_str(), &t)
@@ -688,12 +695,14 @@ impl ObjectList {
             hidden,
         } = devices;
         let mut action = None;
+        let t = crate::ds::tokens(ui.ctx());
         ui.horizontal(|ui| {
-            ui.heading(i18n.t("list-objects"));
+            ui.label(crate::ds::text::title(i18n.t("list-objects"), &t));
             if show_close {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::ds::icon::button(ui, crate::ds::icon::Icon::X, egui::vec2(40.0, 40.0))
-                        .on_hover_text(i18n.t("panel-close"))
+                    if crate::ds::widgets::IconButton::new(crate::ds::icon::Icon::X)
+                        .tooltip(i18n.t("panel-close").as_ref())
+                        .show(ui)
                         .clicked()
                     {
                         self.open = false;
@@ -701,16 +710,13 @@ impl ObjectList {
                 });
             }
         });
-        ui.horizontal(|ui| {
-            for (t, key) in [
-                (ListTab::Objects, "list-objects"),
-                (ListTab::Devices, "list-devices"),
-            ] {
-                if ui.selectable_label(self.tab == t, i18n.t(key)).clicked() {
-                    self.tab = t;
-                }
-            }
-        });
+        let l_obj = i18n.t("list-objects");
+        let l_dev = i18n.t("list-devices");
+        let opts = [
+            (ListTab::Objects, l_obj.as_ref()),
+            (ListTab::Devices, l_dev.as_ref()),
+        ];
+        crate::ds::widgets::Segmented::new("list-side-tabs", &mut self.tab, &opts).show(ui);
         ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(i18n.t("list-filter")));
         ui.separator();
         if self.tab == ListTab::Devices {
@@ -738,10 +744,13 @@ impl ObjectList {
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for e in cands {
-                        let resp = ui.add_sized(
-                            [ui.available_width(), 44.0],
-                            egui::Button::new(format!("{}\n{}", e.name, e.id.id.as_str()))
-                                .frame(false),
+                        let resp = crate::ds::nav::palette::result_row_two_line(
+                            ui,
+                            None,
+                            &e.name,
+                            e.id.id.as_str(),
+                            false,
+                            &t,
                         );
                         if resp.clicked() {
                             action = Some(ListAction::Assign(e.id.clone()));
@@ -758,12 +767,19 @@ impl ObjectList {
             }
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for r in &rows {
-                    let mark = if r.placed { "•" } else { "·" };
                     let names: Vec<&str> = r.entities.iter().map(|e| &*e.name).collect();
-                    let resp = ui.add_sized(
-                        [ui.available_width(), 44.0],
-                        egui::Button::new(format!("{mark} {}\n{}", r.title, names.join(", ")))
-                            .frame(false),
+                    let icon = if r.placed {
+                        crate::ds::icon::Icon::Box
+                    } else {
+                        crate::ds::icon::Icon::SquareDashed
+                    };
+                    let resp = crate::ds::nav::palette::result_row_two_line(
+                        ui,
+                        Some(icon),
+                        &r.title,
+                        &names.join(", "),
+                        false,
+                        &t,
                     );
                     let resp = if r.placed {
                         resp
@@ -797,26 +813,26 @@ impl ObjectList {
                     Some(room) => format!("{floor} · {room}"),
                     None => floor.to_owned(),
                 };
-                let resp = ui.add_sized(
-                    [ui.available_width(), 44.0],
-                    egui::Button::new(format!(
-                        "{}\n{}{}",
-                        r.name,
-                        sub,
-                        r.state
-                            .map(|s| {
-                                // numbers through the shared formatter (F6)
-                                match s.trim().parse::<f64>() {
-                                    Ok(v) if v.is_finite() => format!(
-                                        " · {}",
-                                        crate::overlay::format::number(v, 2, true, i18n.lang())
-                                    ),
-                                    _ => format!(" · {s}"),
-                                }
-                            })
-                            .unwrap_or_default()
-                    ))
-                    .frame(false),
+                let state = r
+                    .state
+                    .map(|s| {
+                        // numbers through the shared formatter (F6)
+                        match s.trim().parse::<f64>() {
+                            Ok(v) if v.is_finite() => format!(
+                                " · {}",
+                                crate::overlay::format::number(v, 2, true, i18n.lang())
+                            ),
+                            _ => format!(" · {s}"),
+                        }
+                    })
+                    .unwrap_or_default();
+                let resp = crate::ds::nav::palette::result_row_two_line(
+                    ui,
+                    None,
+                    &display_name(r.name.as_ref()),
+                    &format!("{sub}{state}"),
+                    false,
+                    &t,
                 );
                 self.rows.push((r.id.clone(), resp.rect));
                 if resp.clicked() {
@@ -848,5 +864,38 @@ fn state_word(
             (v, t.dim)
         }
         other => (i18n.state_word(other).into_owned(), t.dim),
+    }
+}
+
+/// A readable name for an object that only has its id (`couch_table` → `Couch table`):
+/// underscores become spaces and the first letter is upper case; real names stay.
+pub fn display_name(name: &str) -> std::borrow::Cow<'_, str> {
+    let looks_like_id = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+        && name.chars().next().is_some_and(char::is_lowercase);
+    if !looks_like_id {
+        return std::borrow::Cow::Borrowed(name);
+    }
+    let spaced = name.replace(['_', '-'], " ");
+    let mut c = spaced.chars();
+    match c.next() {
+        Some(f) => std::borrow::Cow::Owned(f.to_uppercase().chain(c).collect()),
+        None => std::borrow::Cow::Borrowed(name),
+    }
+}
+
+#[cfg(test)]
+mod display_name_tests {
+    use super::display_name;
+
+    #[test]
+    fn ids_read_as_names_and_names_stay() {
+        assert_eq!(display_name("couch_table"), "Couch table");
+        assert_eq!(display_name("sofa"), "Sofa");
+        assert_eq!(display_name("Wohnzimmer Sonos"), "Wohnzimmer Sonos");
+        assert_eq!(display_name("tv_board2"), "Tv board2");
+        assert_eq!(display_name(""), "");
     }
 }

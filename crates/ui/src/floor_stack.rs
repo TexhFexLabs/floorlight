@@ -188,7 +188,7 @@ pub fn show(ctx: &egui::Context, state: &mut FloorStackState, s: FloorStack<'_>)
                 all.center(),
                 Align2::CENTER_CENTER,
                 s.all_label,
-                font(Weight::Mono, 10.0),
+                font(Weight::Mono, t.size.eyebrow - 1.5),
                 fg,
             );
             // plates
@@ -207,13 +207,17 @@ pub fn show(ctx: &egui::Context, state: &mut FloorStackState, s: FloorStack<'_>)
                         pos2(r.min.x - 6.0, r.center().y),
                         Align2::RIGHT_CENTER,
                         f.short,
-                        font(Weight::Mono, 10.0),
+                        font(Weight::Mono, t.size.eyebrow - 1.5),
                         if on { t.text } else { t.faint },
                     );
                 }
                 if hot {
                     // the floor's name in a pill left of the stack
-                    let g = p.layout_no_wrap(f.name.to_owned(), font(Weight::Medium, 11.0), t.text);
+                    let g = p.layout_no_wrap(
+                        f.name.to_owned(),
+                        font(Weight::Medium, t.size.eyebrow - 1.0),
+                        t.text,
+                    );
                     let pill = Rect::from_center_size(
                         pos2(rect.min.x - 8.0 - (g.size().x + 16.0) / 2.0, r.center().y),
                         vec2(g.size().x + 16.0, 20.0),

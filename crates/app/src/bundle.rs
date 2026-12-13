@@ -139,6 +139,16 @@ pub fn export(
         let name = p.file_name().unwrap_or_default().to_string_lossy();
         add(&format!("houses/{name}"), &read(&p)?)?;
     }
+    // the houses' stored images (1.3 underlays), by their content id
+    for p in files_in(&from.houses_dir.join("assets"), "png") {
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        if name
+            .strip_suffix(".png")
+            .is_some_and(crate::assets::valid_id)
+        {
+            add(&format!("houses/assets/{name}"), &read(&p)?)?;
+        }
+    }
     for p in files_in(&from.config_dir.join("themes"), "toml") {
         let name = p.file_name().unwrap_or_default().to_string_lossy();
         add(&format!("themes/{name}"), &read(&p)?)?;
@@ -234,6 +244,8 @@ pub fn read(bytes: &[u8]) -> Result<Bundle, BundleError> {
 /// Where an entry goes.
 enum Kind<'a> {
     House(&'a str),
+    /// A stored image of the houses (1.3 underlays): `houses/assets/<id>.png`.
+    Asset(&'a str),
     Theme(&'a str),
     Config,
     Hub,
@@ -245,6 +257,9 @@ fn kind(p: &Path) -> Kind<'_> {
     let parts: Vec<&str> = p.iter().filter_map(|c| c.to_str()).collect();
     match parts.as_slice() {
         ["houses", f] if f.ends_with(".ron") => Kind::House(f),
+        ["houses", "assets", f] if f.strip_suffix(".png").is_some_and(crate::assets::valid_id) => {
+            Kind::Asset(f)
+        }
         ["themes", f] if f.ends_with(".toml") => Kind::Theme(f),
         ["config.toml"] => Kind::Config,
         ["hub.toml"] => Kind::Hub,
@@ -297,6 +312,7 @@ pub fn diff(b: &Bundle, to: &ImportTargets<'_>) -> BundleDiff {
     for (p, bytes) in &b.entries {
         match kind(p) {
             Kind::House(f) => d.houses_new.push(f.into()),
+            Kind::Asset(_) => {}
             Kind::Theme(f) => {
                 if to.config_dir.join("themes").join(f).exists() {
                     d.themes_kept.push(f.into());
@@ -367,6 +383,19 @@ pub fn apply(
                 let text = std::str::from_utf8(bytes).map_err(|e| bad(&e))?;
                 floorlight_house::model::from_ron_str(text).map_err(|e| bad(&e))?;
             }
+            // a stored image must be a PNG within the asset limits
+            Kind::Asset(_) => {
+                let (w, h) = image::ImageReader::with_format(
+                    std::io::Cursor::new(bytes),
+                    image::ImageFormat::Png,
+                )
+                .into_dimensions()
+                .map_err(|e| bad(&e))?;
+                let max = floorlight_protocol::ASSET_MAX_PX;
+                if w > max || h > max {
+                    return Err(bad(&"asset larger than 2048 px"));
+                }
+            }
             // themes as strictly as the in-app import (review M6)
             Kind::Theme(_) => {
                 let text = std::str::from_utf8(bytes).map_err(|e| bad(&e))?;
@@ -391,6 +420,15 @@ pub fn apply(
                 std::fs::write(&out, bytes).map_err(|e| write_failed(&out, &e))?;
                 tracing::info!(path = %out.display(), "bundle import: house written");
                 notes.push(Notice::new("bundle-note-house").arg("file", file_name(&out)));
+            }
+            Kind::Asset(f) => {
+                // content-addressed: a file that exists is the same picture
+                let dir = to.houses_dir.join("assets");
+                let out = dir.join(f);
+                if !out.exists() {
+                    std::fs::create_dir_all(&dir).map_err(|e| write_failed(&dir, &e))?;
+                    std::fs::write(&out, bytes).map_err(|e| write_failed(&out, &e))?;
+                }
             }
             Kind::Theme(f) => {
                 let out = to.config_dir.join("themes").join(f);

@@ -100,7 +100,15 @@ pub fn suggests(target: &Target, domain: &str, device_class: Option<&str>) -> bo
             "thermostat" => domain == "climate",
             _ => false,
         },
-        Target::Object(ObjectKind::Box | ObjectKind::Cylinder | ObjectKind::Server) => false,
+        Target::Object(ObjectKind::Camera) => domain == "camera",
+        Target::Object(ObjectKind::Vacuum) => domain == "vacuum",
+        // a washer is often a smart plug or the appliance's own status sensor
+        Target::Object(ObjectKind::Appliance(_)) => {
+            matches!(domain, "sensor" | "switch" | "binary_sensor")
+        }
+        Target::Object(
+            ObjectKind::Box | ObjectKind::Cylinder | ObjectKind::Server | ObjectKind::Stairs,
+        ) => false,
     }
 }
 
@@ -307,6 +315,7 @@ impl super::Editor {
         // caps it to the screen
         crate::ds::surfaces::Dialog::new("entity-picker", &title)
             .width(PICKER_W)
+            .no_scroll()
             .open(&mut open)
             .show(ctx, |ui| {
                 let t = crate::ds::tokens(ui.ctx());

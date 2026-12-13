@@ -4,7 +4,7 @@
 // (y = 9 - y_mockup); the home view looks from the same corner as the mockup.
 // Every entity comes from the demo source (`floorlight-sources/src/demo.rs`).
 House(
-    schema: 1,
+    schema: 2,
     name: "Unser Zuhause",
     north_deg: 0.0,
     units: Metric,
@@ -71,12 +71,14 @@ House(
             ],
             rooms: [
                 Room(id: "wohnzimmer", name: "Wohnzimmer", boundary: ["a", "b", "f", "g", "h"],
+                     scenes: [Entity("scene.kino")], vacuum_segment: Some("16"),
                      climate: Some(RoomClimate(
                          temperature: Some(Entity("sensor.wohnzimmer_temperatur")),
                          humidity: Some(Entity("sensor.wohnzimmer_luftfeuchte")),
                          co2: Some(Entity("sensor.wohnzimmer_co2")),
                      ))),
                 Room(id: "kueche", name: "Küche", boundary: ["b", "c", "d", "e", "f"],
+                     scenes: [Entity("scene.abendessen")], vacuum_segment: Some("17"),
                      climate: Some(RoomClimate(
                          temperature: Some(Entity("sensor.kueche_temperatur")),
                          humidity: Some(Entity("sensor.kueche_luftfeuchte")),
@@ -117,7 +119,7 @@ House(
                        entity: Some(Entity("media_player.sonos_wohnzimmer"))),
                 Object(id: "tv_board", kind: Preset("tv_lowboard"), pos: (1.9, 8.48, 0.0), yaw: 0.0, size: (2.6, 0.45, 0.5)),
                 Object(id: "fernseher", kind: Preset("tv"), pos: (1.9, 8.56, 0.5), yaw: 180.0, size: (1.6, 0.08, 0.9),
-                       entity: Some(Entity("media_player.wohnzimmer"))),
+                       entity: Some(Entity("media_player.wohnzimmer")), power: Some(Entity("sensor.fernseher_leistung"))),
                 Object(id: "l1", kind: Lamp(Ceiling), pos: (3.5, 6.5, 2.45), yaw: 0.0, size: (0.45, 0.45, 0.1),
                        entity: Some(Entity("light.wohnzimmer_decke"))),
                 Object(id: "l2", kind: Lamp(FloorLamp), pos: (0.5, 4.4, 0.0), yaw: 0.0, size: (0.35, 0.35, 1.6),
@@ -154,8 +156,15 @@ House(
                        entity: Some(Entity("light.kueche_pendel"))),
                 Object(id: "l4", kind: Lamp(Spot), pos: (8.2, 8.1, 2.45), yaw: 0.0, size: (0.14, 0.14, 0.15),
                        entity: Some(Entity("light.kueche_spots"))),
-                Object(id: "geschirrspueler", kind: Sensor(Generic), pos: (11.3, 8.4, 0.95), yaw: 0.0, size: (0.08, 0.08, 0.08),
-                       entity: Some(Entity("sensor.geschirrspueler_leistung"))),
+                Object(id: "geschirrspueler", kind: Appliance(Dishwasher), pos: (11.3, 8.37, 0.0), yaw: 180.0, size: (0.6, 0.68, 0.86),
+                       entity: Some(Entity("sensor.geschirrspueler_leistung")),
+                       appliance: Some(ApplianceBinding(power: Some(Entity("sensor.geschirrspueler_leistung"))))),
+                // the front door camera and the robot vacuum's dock (1.3)
+                Object(id: "kamera_haustuer", kind: Camera, pos: (11.8, 4.2, 2.3), yaw: 45.0, size: (0.12, 0.12, 0.1),
+                       entity: Some(Entity("camera.haustuer")), fov: Some(Fov(h_deg: 90.0, range_m: 4.0)),
+                       motion: Some(Entity("binary_sensor.haustuer_bewegung"))),
+                Object(id: "saugroboter", kind: Vacuum, pos: (7.35, 7.2, 0.0), yaw: 0.0, size: (0.35, 0.35, 0.1),
+                       entity: Some(Entity("vacuum.saugroboter"))),
                 // bedroom
                 Object(id: "bett", kind: Preset("bed_double"), pos: (1.6, 1.7, 0.0), yaw: 90.0, size: (2.4, 2.0, 1.0)),
                 Object(id: "nachttisch", kind: Preset("nightstand"), pos: (2.9, 2.8, 0.0), yaw: 0.0, size: (0.45, 0.4, 0.5)),
@@ -181,7 +190,17 @@ House(
                 Object(id: "homelab", kind: Server, pos: (11.35, 0.95, 0.0), yaw: 0.0, size: (0.7, 0.9, 1.8),
                        entity: Some(Entity("sensor.homelab_cpu_temperature")), server: Some("homelab")),
             ],
+            // Wi-Fi measuring points for the heatmap (1.3)
+            measurements: [
+                Measurement(id: "wlan_wz", pos: (2.5, 7.5, 1.0), entity: Some(Entity("sensor.wlan_wohnzimmer"))),
+                Measurement(id: "wlan_sz", pos: (2.0, 2.5, 1.0), entity: Some(Entity("sensor.wlan_schlafzimmer"))),
+                Measurement(id: "wlan_bu", pos: (10.0, 2.0, 1.0), entity: Some(Entity("sensor.wlan_buero"))),
+            ],
         ),
+    ],
+    people: [
+        Person(entity: Entity("person.anna"), area: Some(Entity("sensor.anna_bereich"))),
+        Person(entity: Entity("person.ben")),
     ],
     views: [
         View(name: "Übersicht", floor: "eg", target: (6.0, 5.6, 0.0), yaw: 135.0, pitch: 54.0, dist: 26.5, home: true),

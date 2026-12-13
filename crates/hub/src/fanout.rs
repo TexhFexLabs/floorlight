@@ -74,6 +74,21 @@ pub enum Routed {
         session: SessionId,
         entity: floorlight_protocol::EntityRef,
     },
+    /// To the core host: a camera's snapshot (protocol 6, ADR 0068), answered with
+    /// [`Fanout::send_to`].
+    Camera {
+        session: SessionId,
+        entity: floorlight_protocol::EntityRef,
+    },
+    /// To the core host: store an image in the asset store (protocol 6, admin; the role
+    /// check already ran), answered with [`Fanout::send_to`].
+    PutAsset {
+        session: SessionId,
+        req: u32,
+        bytes: Vec<u8>,
+    },
+    /// To the core host: a stored asset (protocol 6), answered with [`Fanout::send_to`].
+    GetAsset { session: SessionId, id: Box<str> },
     /// To the core host: the 24 h history of these entities (P4.4.2), answered with
     /// [`Fanout::send_to`].
     History {
@@ -852,6 +867,19 @@ impl Fanout {
             ClientMsg::GetArtwork { entity } => {
                 return Some(Routed::Artwork { session: s, entity });
             }
+            ClientMsg::GetCameraSnapshot { entity } => {
+                return Some(Routed::Camera { session: s, entity });
+            }
+            ClientMsg::PutAsset { req, bytes, .. } => {
+                return Some(Routed::PutAsset {
+                    session: s,
+                    req,
+                    bytes,
+                });
+            }
+            ClientMsg::GetAsset { id } => {
+                return Some(Routed::GetAsset { session: s, id });
+            }
             ClientMsg::GetHistory { entities } => {
                 return Some(Routed::History {
                     session: s,
@@ -1280,6 +1308,9 @@ impl Fanout {
                 | ServerMsg::HubSettings(_)
                 | ServerMsg::CredentialsResult { .. }
                 | ServerMsg::Artwork { .. }
+                | ServerMsg::CameraSnapshot { .. }
+                | ServerMsg::AssetStored { .. }
+                | ServerMsg::Asset { .. }
                 | ServerMsg::History(_)
                 | ServerMsg::Dashboards(_)
                 | ServerMsg::Theme(_)

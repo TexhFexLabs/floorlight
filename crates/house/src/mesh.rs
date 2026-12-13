@@ -85,6 +85,48 @@ impl Mesh {
         }
     }
 
+    /// A horizontal polygon with holes at height `z` (1.3 floor voids); like
+    /// [`Mesh::polygon`], holes must lie inside `outer` and not touch each other.
+    pub fn polygon_with_holes(
+        &mut self,
+        outer: &[Vec2],
+        holes: &[&[Vec2]],
+        z: f32,
+        up: bool,
+        tag: u32,
+    ) {
+        if holes.is_empty() {
+            return self.polygon(outer, z, up, tag);
+        }
+        if outer.len() < 3 {
+            return;
+        }
+        let mut pts: Vec<Vec2> = outer.to_vec();
+        let mut starts: Vec<u32> = Vec::with_capacity(holes.len());
+        for h in holes.iter().filter(|h| h.len() >= 3) {
+            starts.push(u32::try_from(pts.len()).expect("polygon exceeds u32 points"));
+            pts.extend_from_slice(h);
+        }
+        let mut tris: Vec<u32> = Vec::new();
+        earcut::Earcut::new().earcut(pts.iter().map(|p| [p.x, p.y]), &starts, &mut tris);
+        let n = if up { Vec3::Z } else { Vec3::NEG_Z };
+        let base = u32::try_from(self.positions.len()).expect("mesh exceeds u32 vertices");
+        for p in &pts {
+            self.vertex(p.extend(z), n, tag);
+        }
+        for t in tris.as_chunks::<3>().0 {
+            let (a, b, c) = (pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]);
+            let ccw = (b - a).perp_dot(c - a) > 0.0;
+            if ccw == up {
+                self.indices
+                    .extend_from_slice(&[base + t[0], base + t[1], base + t[2]]);
+            } else {
+                self.indices
+                    .extend_from_slice(&[base + t[0], base + t[2], base + t[1]]);
+            }
+        }
+    }
+
     /// Appends another mesh.
     pub fn append(&mut self, other: &Mesh) {
         let base = u32::try_from(self.positions.len()).expect("mesh exceeds u32 vertices");

@@ -154,7 +154,7 @@ fn roof_is_optional_in_the_file() {
     let h = house(Some(gable(15.0, 35.0, 0.4)));
     let back = from_ron_str(&to_ron_string(&h)).unwrap();
     assert_eq!(back, h);
-    assert_eq!(back.schema, 1);
+    assert_eq!(back.schema, SCHEMA_VERSION);
 }
 
 #[test]
@@ -387,4 +387,89 @@ fn enclosed_courtyard_is_still_roofed() {
     h.floors[0].roof = Some(flat(0.2, 0.0));
     let roof = &build_geometry(&h).unwrap().floors[0].meshes.roof;
     assert!(top_area(roof) > 9.2 * 9.2 - 1e-2, "{}", top_area(roof));
+}
+
+/// 1.3: a hip roof over the 10 × 8 m box: four slopes, the ridge along the long side,
+/// 8 m − 2 × 4 m … the ridge is the long side minus the short side (2 m), at the gable's
+/// height, and every slope faces up and out.
+#[test]
+fn hip_roof_has_four_slopes_and_a_short_ridge() {
+    let h = house(Some(Roof {
+        kind: RoofKind::Hip { pitch_deg: 30.0 },
+        overhang: 0.0,
+    }));
+    let geo = build_geometry(&h).unwrap();
+    let roof = &geo.floors[0].meshes.roof;
+    assert!(!roof.indices.is_empty());
+    let (lo, hi) = bounds(roof);
+    let tan = 30f32.to_radians().tan();
+    assert!((hi.z - (2.5 + 4.0 * tan)).abs() < 1e-3, "ridge height {hi}");
+    assert!((lo.x - 0.0).abs() < 1e-3 && (hi.x - 10.0).abs() < 1e-3);
+    // the ridge: the points at the top span 2 m along x, centred
+    let top: Vec<Vec3> = roof
+        .positions
+        .iter()
+        .map(|p| Vec3::from(*p))
+        .filter(|p| (p.z - hi.z).abs() < 1e-3)
+        .collect();
+    let (tx0, tx1) = top
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.x), b.max(p.x)));
+    assert!(
+        (tx0 - 4.0).abs() < 1e-3 && (tx1 - 6.0).abs() < 1e-3,
+        "{tx0}..{tx1}"
+    );
+    assert!(top.iter().all(|p| (p.y - 4.0).abs() < 1e-3));
+    // seen from above it covers the whole footprint once
+    assert!(
+        (top_area_projected(roof) - 80.0).abs() < 0.5,
+        "{}",
+        top_area_projected(roof)
+    );
+}
+
+/// 1.3: a shed roof rises towards its direction: the low eave on one side, the high one
+/// opposite, walls closed up to the slope.
+#[test]
+fn shed_roof_rises_towards_its_direction() {
+    let h = house(Some(Roof {
+        kind: RoofKind::Shed {
+            dir_deg: 90.0,
+            pitch_deg: 15.0,
+        },
+        overhang: 0.3,
+    }));
+    let geo = build_geometry(&h).unwrap();
+    let roof = &geo.floors[0].meshes.roof;
+    let tan = 15f32.to_radians().tan();
+    let (lo, hi) = bounds(roof);
+    // rising along +y over 8 m, with 0.3 m overhang on both sides
+    assert!((hi.z - (2.5 + 8.3 * tan)).abs() < 1e-3, "{hi}");
+    assert!((lo.z - (2.5 - 0.3 * tan)).abs() < 1e-3, "{lo}");
+    let at = |y: f32| {
+        roof.positions
+            .iter()
+            .map(|p| Vec3::from(*p))
+            .filter(|p| (p.y - y).abs() < 1e-3)
+            .fold(f32::MIN, |m, p| m.max(p.z))
+    };
+    assert!(at(-0.3) < at(8.3), "low at −y, high at +y");
+    // the top slope's normal leans away from the rise (towards −y)
+    let tilted = roof.normals.iter().any(|n| n[2] > 0.9 && n[1] < -0.2);
+    assert!(tilted);
+    assert!((top_area_projected(roof) - 10.6 * 8.6).abs() < 0.5);
+}
+
+/// Projected area (on the floor plane) of the triangles facing up.
+fn top_area_projected(m: &Mesh) -> f32 {
+    m.indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .filter(|t| m.normals[t[0] as usize][2] > 0.1)
+        .map(|t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+            ((b - a).truncate().perp_dot((c - a).truncate()) / 2.0).abs()
+        })
+        .sum()
 }

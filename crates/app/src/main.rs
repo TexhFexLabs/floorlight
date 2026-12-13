@@ -312,6 +312,9 @@ fn run_client(
 
     // an empty house until the hub sends its own (rev 0 = not known yet)
     let house = floorlight_house::House {
+        area_map: Vec::new(),
+        energy: None,
+        people: Vec::new(),
         schema: floorlight_house::model::SCHEMA_VERSION,
         name: String::new(),
         north_deg: 0.0,

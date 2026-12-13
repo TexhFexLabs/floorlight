@@ -1,0 +1,27 @@
+[package]
+name = "floorlight-link"
+description = "The client role's link to a hub: pairing with pinning, the hub WebSocket, and the path through Home Assistant ingress. Shared by the desktop app and the iOS app."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+floorlight-core.workspace = true
+floorlight-ha = { workspace = true, features = ["tokio"] }
+floorlight-hub = { workspace = true, features = ["pin"] }
+floorlight-protocol.workspace = true
+futures-util = { workspace = true, features = ["sink", "std"] }
+rustls = { workspace = true, features = ["std", "ring", "tls12"] }
+tokio = { workspace = true, features = ["rt", "time", "sync", "macros", "net", "io-util"] }
+tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
+tokio-tungstenite = { workspace = true, features = ["handshake", "connect", "__rustls-tls"] }
+tracing = { workspace = true, features = ["std"] }
+serde_json = { workspace = true, features = ["std"] }
+# the HA login flow over HTTP (moved from floorlight-app; ADR 0031 addendum 13)
+ureq = { workspace = true, features = ["rustls-no-provider", "platform-verifier"] }
+
+[lints]
+workspace = true

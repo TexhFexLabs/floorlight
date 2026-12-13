@@ -370,11 +370,11 @@ pub fn show(ctx: &egui::Context, top_right: egui::Pos2, card: &CardModel, i18n: 
             if !card.sub.is_empty() {
                 ui.label(text::small(&card.sub, &t).color(t.dim));
             }
-            ui.add_space(6.0);
+            ui.add_space(t.space[0] * 1.5);
             let y = ui.cursor().min.y;
             ui.painter()
                 .hline(ui.max_rect().x_range(), y, egui::Stroke::new(1.0, t.line));
-            ui.add_space(10.0);
+            ui.add_space(t.space[2]);
             if let Some((n, unit)) = &card.value {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 3.0;
@@ -414,7 +414,7 @@ pub fn show(ctx: &egui::Context, top_right: egui::Pos2, card: &CardModel, i18n: 
                     });
                 }
             });
-            ui.add_space(8.0);
+            ui.add_space(t.space[1]);
             ui.horizontal(|ui| {
                 if !card.source.is_empty() {
                     ui.label(text::mono(&card.source, &t).color(t.faint));
@@ -425,7 +425,7 @@ pub fn show(ctx: &egui::Context, top_right: egui::Pos2, card: &CardModel, i18n: 
                     });
                 }
             });
-            ui.add_space(8.0);
+            ui.add_space(t.space[1]);
             ui.horizontal(|ui| {
                 if let Some(a) = &card.action {
                     let label = i18n.t(match a {
