@@ -80,7 +80,7 @@ warn = "#f5a524"
 # glass = "#rrggbbaa"    # kept for old theme files; design system v2 draws no glass
 ```
 
-Two optional top-level keys go above `[colors]`: `edge_glow = 0.5` (0–1) draws a soft glow on the edge lines at quality Ultra, as Neon does; nothing is drawn at Low, Medium or High.
+Two optional top-level keys go above `[colors]`: `edge_glow = 0.5` (0–1) gives the scene the neon plan look at every quality level: a soft halo around the edge lines, darker wall and object bodies and brighter lamp pools, as Neon (0.6) and Mono Dark (0.4) do. Quality Ultra adds a wider glow on top.
 
 A missing core colour comes from the default theme of the same base. Dimmed and faint text are lightened or darkened as needed so they stay readable on the panel.
 

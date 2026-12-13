@@ -62,11 +62,42 @@ fn clip_near(p: vec4<f32>, q: vec4<f32>) -> vec4<f32> {
     return mix(p, q, t);
 }
 
+// The edge halo (ADR 0077): a glowing theme widens the edge quads and adds a soft falloff
+// around the core in the same draw, at every quality level (colors.params.y: its strength,
+// 0 = off). Half width in pixels, per edge-width pixel.
+const HALO_HALF: f32 = 4.0;
+const HALO_GAIN: f32 = 0.6;
+
+fn halo_half() -> f32 {
+    return max(globals.viewport.z, 1.0) * HALO_HALF;
+}
+
+// How strongly a kind glows: walls and lamp symbols fully, the quieter lines less.
+fn kind_halo(kind: u32) -> f32 {
+    switch kind {
+        case KIND_FLOOR, KIND_DOOR_SWING: { return 0.55; }
+        case KIND_FOOTPRINT: { return 0.4; }
+        case KIND_LAMP_SYMBOL: { return 1.0; }
+        default: { return 1.0; }
+    }
+}
+
 // Each segment becomes a screen-space quad (two triangles, six corners) of constant pixel
 // width, expanded in the vertex shader.
 @vertex
 fn vs_main(v: VsIn) -> VsOut {
-    // the core plus a one-pixel feather on each side, at every quality level
+    // the core plus a one-pixel feather on each side, at every quality level; wider by the
+    // halo for a glowing theme
+    var half = core_half() + 1.0;
+    if (colors.params.y > 0.0) {
+        half = max(half, halo_half());
+    }
+    return expand(v, half);
+}
+
+// The x-ray pass draws the plain core only.
+@vertex
+fn vs_hidden(v: VsIn) -> VsOut {
     return expand(v, core_half() + 1.0);
 }
 
@@ -134,8 +165,15 @@ fn expand(v: VsIn, half: f32) -> VsOut {
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // the theme's edge colour at the kind's alpha (faded on dimmed floors, ADR 0064)
-    let c = finish(colors.edge.rgb);
-    return vec4<f32>(c.rgb, kind_alpha(in.kind) * in.dim * coverage(in.across));
+    let c = finish(colors.edge.rgb).rgb;
+    let a = kind_alpha(in.kind) * in.dim * coverage(in.across);
+    var halo = 0.0;
+    if (colors.params.y > 0.0) {
+        let d = abs(in.across) / halo_half();
+        halo = colors.params.y * HALO_GAIN * kind_halo(in.kind) * in.dim * exp(-d * d * 6.0);
+    }
+    // premultiplied (ADR 0077): the core over the scene, the halo added around it
+    return vec4<f32>(c * (a + halo * (1.0 - a)), a);
 }
 
 // The x-ray pass (ADR 0064): depth Greater, so only the hidden parts of the lines.

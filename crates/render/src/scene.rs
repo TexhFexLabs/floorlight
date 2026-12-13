@@ -36,7 +36,8 @@ pub struct Palette {
     pub glow: [f32; 4],
     /// The floor slab of outdoor rooms (P9.2, ADR 0051).
     pub outdoor_floor: [f32; 4],
-    /// Glow on the edge lines, 0–1 (themes v3, ADR 0056); drawn at Ultra only.
+    /// The neon plan look, 0–1: the edge halo, dark bodies and brighter pools at every
+    /// level (ADR 0077), the wide edge glow at Ultra (ADR 0056).
     pub edge_glow: f32,
 }
 

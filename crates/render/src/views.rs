@@ -21,6 +21,11 @@ pub const CUTAWAY_HYSTERESIS: f32 = 0.16;
 /// An interior wall blocks the view when the sight line to the focus crosses it this close
 /// to its ends (metres): wider while it is low (hysteresis, ADR 0063).
 pub const BLOCK_MARGIN_M: (f32, f32) = (0.1, 0.4);
+/// An inside wall drops once it hides more than this depth of the floor behind it
+/// (metres, measured across the wall; ADR 0075)...
+pub const HIDDEN_DEPTH_M: f32 = 1.0;
+/// ...and rises again only below this one (hysteresis).
+pub const HIDDEN_DEPTH_RISE_M: f32 = 0.7;
 
 /// Cutaway toggle: automatic, or every wall high or low.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -67,6 +72,9 @@ struct ChainSum {
     len: f32,
     outward: Vec2,
     longest: f32,
+    /// Height of the longest wall above its floor.
+    height: f32,
+    base_z: f32,
     interior: bool,
     blocks: bool,
 }
@@ -118,6 +126,8 @@ impl Cutaway {
             if len > s.longest {
                 s.longest = len;
                 s.outward = w.outward;
+                s.height = w.top_z - w.base_z;
+                s.base_z = w.base_z;
             }
             s.interior &= w.interior;
         }
@@ -139,7 +149,15 @@ impl Cutaway {
             self.low[c] = match mode {
                 WallMode::AllHigh => false,
                 WallMode::AllLow => true,
-                WallMode::Auto if s.interior => s.blocks,
+                WallMode::Auto if s.interior => {
+                    let centre = s.centre / s.len.max(1e-6);
+                    let limit = if was {
+                        HIDDEN_DEPTH_RISE_M
+                    } else {
+                        HIDDEN_DEPTH_M
+                    };
+                    s.blocks || hidden_depth(s, centre, eye) > limit
+                }
                 WallMode::Auto => {
                     let centre = s.centre / s.len.max(1e-6);
                     let to_eye = eye.truncate() - centre;
@@ -161,6 +179,18 @@ impl Cutaway {
             }
         }));
     }
+}
+
+/// How deep (metres, across the wall) the floor behind a chain is hidden from `eye`: the
+/// eye at height E above the floor and d from the wall's line sees past a wall of height
+/// H only from d · H / (E − H) on. Infinite when the eye is not above the wall.
+fn hidden_depth(s: &ChainSum, centre: Vec2, eye: Vec3) -> f32 {
+    let above = eye.z - s.base_z - s.height;
+    if above <= 1e-3 {
+        return f32::INFINITY;
+    }
+    let d = s.outward.dot(eye.truncate() - centre).abs();
+    d * s.height / above
 }
 
 /// Whether the sight line `eye → focus` passes through the wall (its centre line widened
@@ -223,10 +253,13 @@ pub fn wall_infos(house: &floorlight_house::House, layout: &SlotLayout) -> Vec<W
                 })
             };
             let probe = |side: Vec2| probe_in(side, false);
-            let interior = probe_in(n, true) && probe_in(-n, true);
-            match (probe(n), probe(-n)) {
-                (true, false) => n = -n,
-                (false, true) => {}
+            let (inside_n, inside_m) = (probe_in(n, true), probe_in(-n, true));
+            let interior = inside_n && inside_m;
+            // the outside is the side without an indoor room, so a facade on a terrace
+            // faces the terrace (ADR 0075); then any room, then the node centroid
+            match (inside_n, inside_m, probe(n), probe(-n)) {
+                (true, false, ..) | (false, false, true, false) => n = -n,
+                (false, true, ..) | (false, false, false, true) => {}
                 _ => {
                     if n.dot(centre - centroid) < 0.0 {
                         n = -n;
@@ -248,7 +281,28 @@ pub fn wall_infos(house: &floorlight_house::House, layout: &SlotLayout) -> Vec<W
         }
         chain_base += chains.iter().map(|c| c + 1).max().unwrap_or(0);
     }
+    split_mixed_chains(&mut out);
     out
+}
+
+/// Splits every collinear chain by kind (ADR 0075): its inside walls form one chain, its
+/// facades one per outward side, so a facade never decides for an inside wall on the same
+/// line. Chain ids are renumbered densely.
+fn split_mixed_chains(walls: &mut [WallInfo]) {
+    let mut keys: Vec<(u32, bool, Vec2)> = Vec::new();
+    for w in walls.iter_mut() {
+        let same = |k: &(u32, bool, Vec2)| {
+            k.0 == w.chain && k.1 == w.interior && (w.interior || k.2.dot(w.outward) > 0.5)
+        };
+        let id = match keys.iter().position(same) {
+            Some(i) => i,
+            None => {
+                keys.push((w.chain, w.interior, w.outward));
+                keys.len() - 1
+            }
+        };
+        w.chain = id as u32;
+    }
 }
 
 /// In "All floors" floor *i* sits `i ×` this above its elevation, so the eye can look
@@ -627,18 +681,8 @@ mod tests {
         // seen from high above, the sight line passes over it: high again
         cut.targets(
             &walls,
-            Vec3::new(8.0, 2.0, 20.0),
+            Vec3::new(5.0, 2.0, 20.0),
             focus,
-            WallMode::Auto,
-            &mut caps,
-        );
-        assert_eq!(caps[0], 2.6);
-        // facing the camera does not lower an interior wall when it hides nothing
-        let near_focus = Vec3::new(5.0, 2.0, 0.0);
-        cut.targets(
-            &walls,
-            Vec3::new(8.0, 2.0, 2.0),
-            near_focus,
             WallMode::Auto,
             &mut caps,
         );
@@ -652,6 +696,47 @@ mod tests {
             &mut caps,
         );
         assert!((caps[0] - PLINTH_M).abs() < 1e-6);
+    }
+
+    /// Whether the inside wall along x = 2 is low for the eye, the focus on the eye's side.
+    fn inside_low(cut: &mut Cutaway, eye: Vec3) -> bool {
+        let walls = [wall(0, [2.0, 0.0], [2.0, 4.0], Vec2::X, true)];
+        let mut caps = Vec::new();
+        let focus = Vec3::new(eye.x.signum() * 3.0 + 2.0, 2.0, 0.0);
+        cut.targets(&walls, eye, focus, WallMode::Auto, &mut caps);
+        (caps[0] - PLINTH_M).abs() < 1e-6
+    }
+
+    /// ADR 0075: an inside wall drops when it hides more than [`HIDDEN_DEPTH_M`] of the
+    /// floor behind it, from either side, and stays up when seen along it or from above.
+    #[test]
+    fn inside_walls_drop_when_they_hide_the_room_behind() {
+        let mut cut = Cutaway::default();
+        assert!(inside_low(&mut cut, Vec3::new(8.0, 2.0, 6.0)), "across it");
+        let mut cut = Cutaway::default();
+        assert!(
+            inside_low(&mut cut, Vec3::new(-4.0, 2.0, 6.0)),
+            "the other side"
+        );
+        let mut cut = Cutaway::default();
+        assert!(!inside_low(&mut cut, Vec3::new(2.3, 12.0, 6.0)), "along it");
+        let mut cut = Cutaway::default();
+        assert!(
+            !inside_low(&mut cut, Vec3::new(5.0, 2.0, 30.0)),
+            "from above"
+        );
+    }
+
+    /// ADR 0075: between the rise and the drop depth an inside wall keeps its state.
+    #[test]
+    fn inside_walls_do_not_flicker() {
+        // hidden depth = d · H / (E − H) with H = 2.6, E = 6: d = 1.2 → 0.92 m
+        let band = Vec3::new(3.2, 2.0, 6.0);
+        let mut cut = Cutaway::default();
+        assert!(!inside_low(&mut cut, band), "starting high: stays high");
+        assert!(inside_low(&mut cut, Vec3::new(8.0, 2.0, 6.0)));
+        assert!(inside_low(&mut cut, band), "starting low: stays low");
+        assert!(!inside_low(&mut cut, Vec3::new(2.5, 2.0, 6.0)), "rises");
     }
 
     /// The eye 10 m from a wall facing +X whose normal and eye direction have `dot`.
@@ -853,6 +938,59 @@ mod tests {
             infos[3].outward
         );
         assert!(infos[0].outward.distance(Vec2::NEG_Y) < 1e-5);
+    }
+
+    /// Rooms A (south west), B (south east), C (north west) and an outdoor terrace T
+    /// (north east). y = 2 is A|C inside and B's facade towards T; x = 4 is A|B inside
+    /// and C's facade towards T.
+    fn t_house() -> floorlight_house::House {
+        floorlight_house::from_ron_str(r#"House(schema: 1, name: "T", north_deg: 0.0, floors: [Floor(id: "eg", name: "eg", elevation: 0.0, height: 2.5,
+            nodes: {"a": (0.0, 0.0), "b": (4.0, 0.0), "c": (8.0, 0.0), "d": (8.0, 2.0), "e": (4.0, 2.0), "f": (4.0, 4.0), "g": (0.0, 4.0), "h": (0.0, 2.0), "t1": (8.0, 4.0)},
+            walls: [
+              Wall(id: "ab", from: "a", to: "b", thickness: 0.2),
+              Wall(id: "bc", from: "b", to: "c", thickness: 0.2),
+              Wall(id: "cd", from: "c", to: "d", thickness: 0.2),
+              Wall(id: "de", from: "d", to: "e", thickness: 0.2),
+              Wall(id: "ef", from: "e", to: "f", thickness: 0.2),
+              Wall(id: "fg", from: "f", to: "g", thickness: 0.2),
+              Wall(id: "gh", from: "g", to: "h", thickness: 0.2),
+              Wall(id: "ha", from: "h", to: "a", thickness: 0.2),
+              Wall(id: "he", from: "h", to: "e", thickness: 0.1),
+              Wall(id: "be", from: "b", to: "e", thickness: 0.1),
+            ],
+            rooms: [
+              Room(id: "A", name: "A", boundary: ["a", "b", "e", "h"]),
+              Room(id: "B", name: "B", boundary: ["b", "c", "d", "e"]),
+              Room(id: "C", name: "C", boundary: ["h", "e", "f", "g"]),
+              Room(id: "T", name: "T", boundary: ["e", "d", "t1", "f"], outdoor: true),
+            ])])"#).unwrap()
+    }
+
+    /// ADR 0075: a facade next to a terrace is a facade, its outside is the terrace.
+    #[test]
+    fn a_facade_on_a_terrace_faces_the_terrace() {
+        let h = t_house();
+        let geo = floorlight_house::build_geometry(&h).unwrap();
+        let infos = wall_infos(&h, &SlotLayout::of(&geo));
+        let (de, ef) = (&infos[3], &infos[4]);
+        assert!(!de.interior && !ef.interior);
+        assert!(de.outward.distance(Vec2::Y) < 1e-5, "{:?}", de.outward);
+        assert!(ef.outward.distance(Vec2::X) < 1e-5, "{:?}", ef.outward);
+        assert!(infos[8].interior && infos[9].interior);
+    }
+
+    /// ADR 0075: a collinear line that is a facade in one part and an inside wall in the
+    /// other is two chains, so neither decides for the other.
+    #[test]
+    fn facade_and_inside_wall_never_share_a_chain() {
+        let h = t_house();
+        let geo = floorlight_house::build_geometry(&h).unwrap();
+        let infos = wall_infos(&h, &SlotLayout::of(&geo));
+        let (de, ef, he, be) = (&infos[3], &infos[4], &infos[8], &infos[9]);
+        assert_ne!(de.chain, he.chain, "y = 2");
+        assert_ne!(ef.chain, be.chain, "x = 4");
+        // the plain facades along y = 0 still share theirs
+        assert_eq!(infos[0].chain, infos[1].chain);
     }
 
     #[test]

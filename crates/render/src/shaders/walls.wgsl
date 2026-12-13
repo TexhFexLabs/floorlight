@@ -44,7 +44,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let hatch_px = fwidth(dot(in.world, vec2<f32>(0.70710678)));
     // D16 (P8.2.3): premixed side faces with bright top caps
     var base = select(colors.wall_side.rgb, colors.wall.rgb, abs(in.normal.z) > 0.5);
-    if (in.material == 1u || in.material == 2u) {
+    var lamps = lamp_light(in.normal, in.wpos, in.room);
+    // the neon plan look (ADR 0077): dark wall bodies with a rim, bright pools on floors
+    var rim = vec3<f32>(0.0);
+    let is_floor = in.material == 1u || in.material == 2u;
+    if (is_floor) {
+        lamps = lamps * (1.0 + NEON_POOL * neon_look());
+    } else {
+        base = neon_body(base, select(NEON_WALL_SIDE, NEON_WALL_TOP, abs(in.normal.z) > 0.5));
+        rim = neon_rim(in.normal, in.wpos);
+    }
+    if (is_floor) {
         // 2: an outdoor room's slab (P9.2); the heatmap covers it like a room
         base = select(colors.floor.rgb, colors.outdoor_floor.rgb, in.material == 2u);
         // only the top faces of the floor slabs
@@ -52,5 +62,5 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             base = heat_tint(base, in.world, in.slot, hatch_px);
         }
     }
-    return finish(mix(colors.background.rgb, shade(base, in.normal, in.wpos, lamp_light(in.normal, in.wpos, in.room)), in.dim));
+    return finish(mix(colors.background.rgb, shade(base, in.normal, in.wpos, lamps) + rim, in.dim));
 }

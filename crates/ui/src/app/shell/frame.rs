@@ -162,7 +162,9 @@ impl Shell {
                 let start = crate::app::quality::auto_start(level, prefs.auto_step);
                 level = start.level;
                 self.quality_resolution = start.resolution;
-                self.auto_quality = Some(crate::app::quality::AutoQuality::new(start, touch));
+                let ceiling = floorlight_render::quality::auto_ceiling(&g.gpu.info.name);
+                self.auto_quality =
+                    Some(crate::app::quality::AutoQuality::new(start, ceiling, touch));
             } else if prefs.auto_step.is_some() {
                 // a level picked by hand: Auto starts afresh when it is chosen again
                 new_prefs.auto_step = None;

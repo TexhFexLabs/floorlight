@@ -1,7 +1,7 @@
 //! Quality presets (P5.3.2): MSAA, shadow map size, render scale and spot cones per
 //! device; High adds contact shadows (half-resolution SSAO, ADR 0052); Ultra adds
-//! supersampling, soft shadows and the edge glow (ADR 0045, 0056); smooth edges are on at
-//! every level since ADR 0064.
+//! supersampling, soft shadows and the wide edge glow (ADR 0045, 0056); smooth edges are on
+//! at every level since ADR 0064, the edge halo of glowing themes since ADR 0077.
 
 /// A device's quality level. `Auto` is resolved to `Low`, `Mobile` or `High` before use.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -69,8 +69,11 @@ pub struct QualitySettings {
     /// At most this many lamp lights at once (L2, ADR 0052): 8 at Low and Medium, 32 at
     /// High and Ultra.
     pub lamp_lights: u32,
-    /// The theme's edge glow (Ultra only, ADR 0056 addendum 2).
+    /// The theme's wide edge glow, one more draw (Ultra only, ADR 0056 addendum 2).
     pub edge_glow: bool,
+    /// The theme's edge halo: a narrow soft glow drawn inside the edge pass, no extra
+    /// draw (every level, ADR 0077). Only themes with `edge_glow > 0` show it.
+    pub edge_halo: bool,
     /// The x-ray pass: wall outlines and lamp symbols faintly through what hides them
     /// (one extra draw; off at Low and Mobile, ADR 0064).
     pub xray: bool,
@@ -98,6 +101,7 @@ impl QualitySettings {
                 pcf_taps: 9,
                 lamp_lights: 8,
                 edge_glow: false,
+                edge_halo: true,
                 xray: false,
                 max_dpr: Some(MOBILE_MAX_DPR),
                 low_lod: true,
@@ -113,6 +117,7 @@ impl QualitySettings {
                 pcf_taps: 4,
                 lamp_lights: 8,
                 edge_glow: false,
+                edge_halo: true,
                 xray: false,
                 max_dpr: Some(MOBILE_MAX_DPR),
                 low_lod: true,
@@ -128,6 +133,7 @@ impl QualitySettings {
                 pcf_taps: 9,
                 lamp_lights: 8,
                 edge_glow: false,
+                edge_halo: true,
                 xray: true,
                 max_dpr: None,
                 low_lod: false,
@@ -143,6 +149,7 @@ impl QualitySettings {
                 pcf_taps: 9,
                 lamp_lights: crate::lamps::MAX_LAMP_LIGHTS as u32,
                 edge_glow: false,
+                edge_halo: true,
                 xray: true,
                 max_dpr: None,
                 low_lod: false,
@@ -230,6 +237,16 @@ pub fn auto_level(backend: wgpu::Backend, adapter_name: &str, touch: bool) -> Qu
         Quality::Low
     } else if touch {
         Quality::Mobile
+    } else {
+        Quality::High
+    }
+}
+
+/// The highest level Auto may climb to on its own (ADR 0076): High everywhere (Ultra is
+/// never picked by Auto), except on the Pi's V3D, which stays at its start.
+pub fn auto_ceiling(adapter_name: &str) -> Quality {
+    if adapter_name.to_ascii_uppercase().contains("V3D") {
+        Quality::Low
     } else {
         Quality::High
     }
@@ -406,6 +423,7 @@ mod tests {
             pcf_taps: 9,
             lamp_lights,
             edge_glow: false,
+            edge_halo: true,
             xray: true,
             max_dpr: None,
             low_lod: false,
@@ -455,6 +473,21 @@ mod tests {
         assert!(!QualitySettings::of(Quality::Low).edge_glow);
     }
 
+    /// ADR 0077: the cheap edge halo at every level, phones and Low included.
+    #[test]
+    fn edge_halo_at_every_level() {
+        for q in [
+            Quality::Low,
+            Quality::Mobile,
+            Quality::Medium,
+            Quality::High,
+            Quality::Ultra,
+            Quality::Auto,
+        ] {
+            assert!(QualitySettings::of(q).edge_halo, "{q:?}");
+        }
+    }
+
     /// ADR 0064: the x-ray pass everywhere but Low.
     #[test]
     fn xray_off_at_low() {
@@ -502,6 +535,14 @@ mod tests {
         assert!((low.with_resolution(0.5).scale - 0.375).abs() < 1e-6);
         assert!((low.with_resolution(0.1).scale - 0.375).abs() < 1e-6);
         assert_eq!(low.with_resolution(2.0).scale, 0.75);
+    }
+
+    /// ADR 0076: Auto may climb to High (never Ultra); the Pi stays where it starts.
+    #[test]
+    fn auto_ceiling_is_high_except_on_the_pi() {
+        assert_eq!(auto_ceiling(""), Quality::High);
+        assert_eq!(auto_ceiling("Apple A17 Pro GPU"), Quality::High);
+        assert_eq!(auto_ceiling("V3D 7.1.10.2"), Quality::Low);
     }
 
     /// ADR 0065: Auto starts touch devices at Mobile and never at High.
