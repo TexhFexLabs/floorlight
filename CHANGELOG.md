@@ -73,6 +73,7 @@ Release candidate for 1.3.0, for the owner's tests in Home Assistant and on the 
   for it.
 - Room sheet: single devices can opt out of "All on" / "All off" (a fridge or server plug):
   a switch in the editor's object inspector, `room_switch: false` in the house file.
+- A tap on a robot vacuum asks before it starts a clean; pausing still works with one tap.
 
 ### Fixed
 

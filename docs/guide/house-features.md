@@ -85,7 +85,8 @@ Object(id: "washer", kind: Appliance(Washer), pos: (3.0, 1.0, 0.0), yaw: 0.0, si
 
 ## Robot vacuum
 
-A **Vacuum** object at the dock shows the robot's state; a tap starts or pauses it, the panel sends it home. A
+A **Vacuum** object at the dock shows the robot's state; a tap pauses it at once or, after you confirm, starts it;
+the panel sends it home. A
 room with a `vacuum_segment` (the robot's map room id) offers **Clean this room** in its sheet
 (`vacuum.send_command` with `app_segment_clean`, the Roborock and Xiaomi way).
 
