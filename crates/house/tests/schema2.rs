@@ -255,3 +255,32 @@ fn places_camera_needs_a_camera_object() {
     h.floors[0].objects.last_mut().unwrap().kind = ObjectKind::Box;
     assert!(!h.places_camera(&door));
 }
+
+/// Owner decision E3: `room_switch` defaults to `true` (files without it are unchanged),
+/// is written only when `false`, round-trips and is set by an undoable edit.
+#[test]
+fn room_switch_defaults_on_and_is_written_only_when_off() {
+    use floorlight_house::edit::{EditCommand, EditStack, UNDO_DEPTH};
+    let original = minimal();
+    assert!(original.floors[0].objects.iter().all(|o| o.room_switch));
+    assert!(!to_ron_string(&original).contains("room_switch"));
+    let mut h = original.clone();
+    let mut stack = EditStack::new(UNDO_DEPTH);
+    stack
+        .apply(
+            &mut h,
+            EditCommand::SetRoomSwitch {
+                floor: FloorId::from("eg"),
+                id: ObjectId::from("lamp1"),
+                on: false,
+            },
+        )
+        .unwrap();
+    assert!(!h.floors[0].objects[0].room_switch);
+    let text = to_ron_string(&h);
+    assert!(text.contains("room_switch: false"), "{text}");
+    assert!(text.contains("schema: 2"));
+    assert_eq!(from_ron_str(&text).unwrap(), h);
+    stack.undo(&mut h);
+    assert_eq!(h, original);
+}

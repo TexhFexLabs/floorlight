@@ -314,6 +314,7 @@ mod tests {
     fn obj(kind: ObjectKind) -> Object {
         Object {
             appliance: None,
+            room_switch: true,
             motion: None,
             power: None,
             id: ObjectId::from("o"),

@@ -71,6 +71,8 @@ Release candidate for 1.3.0, for the owner's tests in Home Assistant and on the 
 - Cameras: a viewer device (a hallway kiosk, a guest phone) only sees pictures of cameras
   placed in the house; cameras Home Assistant has but the house does not show stay hidden
   for it.
+- Room sheet: single devices can opt out of "All on" / "All off" (a fridge or server plug):
+  a switch in the editor's object inspector, `room_switch: false` in the house file.
 
 ### Fixed
 

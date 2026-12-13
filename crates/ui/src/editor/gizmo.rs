@@ -398,6 +398,13 @@ impl Editor {
             .as_ref()
             .map_or_else(Default::default, |p| p.visibility);
         let mut new_visibility = visibility;
+        // owner decision E3: devices the room's "All on" / "All off" may switch
+        let switchable = o
+            .entity
+            .as_ref()
+            .is_some_and(|e| floorlight_core::batch::POWER_DOMAINS.contains(&e.to_ref().domain()));
+        let room_switch = o.room_switch;
+        let mut new_room_switch = room_switch;
         let kind = o.kind.clone();
         let is_strip =
             o.kind == floorlight_house::ObjectKind::Lamp(floorlight_house::LampKind::LedStrip);
@@ -469,6 +476,18 @@ impl Editor {
                     ],
                 )
                 .show(ui);
+            }
+            if switchable {
+                ui.horizontal(|ui| {
+                    ui.label(crate::ds::text::body(i18n.t("editor-room-switch"), &t).color(t.dim));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        crate::ds::widgets::Switch::new(&mut new_room_switch).show(ui);
+                    });
+                });
+                ui.label(crate::ds::text::small(
+                    i18n.t("editor-room-switch-hint"),
+                    &t,
+                ));
             }
             if is_station {
                 bind_station = form::action(ui, &i18n.t("station-bind"), ButtonKind::Secondary);
@@ -585,6 +604,13 @@ impl Editor {
                 id: id.clone(),
                 targets: ld2450_targets(&prefix),
                 fov: fov.or(Some(LD2450_FOV)),
+            });
+        }
+        if new_room_switch != room_switch {
+            self.pending.push(EditCommand::SetRoomSwitch {
+                floor: floor.clone(),
+                id: id.clone(),
+                on: new_room_switch,
             });
         }
         if new_look != current_look {

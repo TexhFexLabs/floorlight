@@ -197,6 +197,7 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
         };
         objects.push(Object {
             appliance: None,
+            room_switch: true,
             motion: None,
             power: None,
             id: ObjectId::from(format!("lamp{}", n.lamp).as_str()),
@@ -221,6 +222,7 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
         let (x, y) = spot(rng, 0.3);
         objects.push(Object {
             appliance: None,
+            room_switch: true,
             motion: None,
             power: None,
             id: ObjectId::from(format!("sensor{}", n.sensor).as_str()),
@@ -245,6 +247,7 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
         let (x, y) = spot(rng, 0.6);
         objects.push(Object {
             appliance: None,
+            room_switch: true,
             motion: None,
             power: None,
             id: ObjectId::from(format!("appliance{}", n.appliance).as_str()),
@@ -274,6 +277,7 @@ fn floor(rng: &mut Rng, id: &str, name: &str, elevation: f32, n: &mut Counters) 
         );
         objects.push(Object {
             appliance: None,
+            room_switch: true,
             motion: None,
             power: None,
             id: ObjectId::from(format!("furniture{}", n.furniture).as_str()),

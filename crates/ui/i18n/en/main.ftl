@@ -132,6 +132,8 @@ editor-overlay = Card
 editor-overlay-always = Always
 editor-overlay-when-active = When active
 editor-overlay-never = Never
+editor-room-switch = With “All on” / “All off”
+editor-room-switch-hint = Off for devices that must stay on, such as a fridge or a server.
 station-panel-title = Station
 station-incidents = { $n ->
     [one] { $n } open incident

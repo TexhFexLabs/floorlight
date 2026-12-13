@@ -16,6 +16,14 @@ Room(id: "living", name: "Living room", boundary: ["a", "b", "c", "d"],
      scenes: [Entity("scene.movie"), Entity("script.good_night")]),
 ```
 
+A device that must stay on (a fridge or a server on a smart plug) can opt out: **All on**, **All off** and the
+room's brightness then leave it alone; it stays in the list and switches on its own. In the editor, turn off
+"With “All on” / “All off”" in the object's inspector, or write it in the house file:
+
+```ron
+Object(id: "fridge", kind: Preset("fridge"), ..., entity: Some(Entity("switch.fridge_plug")), room_switch: false),
+```
+
 ## Drag to dim
 
 Press and hold a dimmable lamp or a blind with a position, then drag up or down: a bubble shows the value, the

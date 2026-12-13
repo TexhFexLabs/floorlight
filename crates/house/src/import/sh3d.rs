@@ -325,6 +325,7 @@ impl Builder {
         let id = ObjectId(format!("o{}", n + 1).into());
         f.objects.push(Object {
             appliance: None,
+            room_switch: true,
             motion: None,
             power: None,
             id,

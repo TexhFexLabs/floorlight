@@ -65,6 +65,7 @@ fn house_with_server(server_id: &str) -> House {
     let mut h = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
     h.floors[0].objects.push(Object {
         appliance: None,
+        room_switch: true,
         motion: None,
         power: None,
         id: ObjectId("srv1".into()),
