@@ -3,6 +3,9 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 1.3.0-rc.1
+- Release candidate of 1.3: new clean interface (tabs, real dialogs, back button everywhere), sharper 3D lines and lamp symbols, a fast mobile quality tier, no black bars in the Home Assistant app, music controls hidden by default, room sheet, drag to dim, cameras, people, energy, appliances and vacuums. Your house file is migrated to schema 2; a backup is kept. Back up the add-on before you update.
+
 ## 1.2.3
 - Smoother 3D view on low-power Intel boards: quality Auto leaves the contact shadows off there (they cost about 10 ms per frame).
 
