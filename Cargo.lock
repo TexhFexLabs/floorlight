@@ -4920,6 +4920,7 @@ dependencies = [
  "floorlight-house",
  "floorlight-testkit",
  "futures-util",
+ "png 0.17.16",
  "resvg",
  "serde",
  "serde_json",

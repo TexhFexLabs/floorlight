@@ -78,6 +78,7 @@ Release candidate for 1.3.0, for the owner's tests in Home Assistant and on the 
   "Pair with <hub>?", instead of pairing on its own.
 - iOS app: coming back from the background, it tries the direct LAN connection first (up to
   3 s) and only then Home Assistant, so at home it no longer stays on the slower route.
+- iOS app icon: written without an alpha channel, as the App Store requires.
 
 ### Fixed
 

@@ -97,6 +97,9 @@ roxmltree = { version = "=0.21.2", default-features = false }
 flate2 = { version = "=1.1.11", default-features = false }
 # xtask only: SVG → PNG for `cargo xtask brand` (ADR 0031 addendum 24)
 resvg = { version = "=0.45.1", default-features = false }
+# xtask only: the opaque (RGB) iOS app icon (ADR 0031 addendum 27; already in the tree
+# through tiny-skia)
+png = { version = "=0.17.16", default-features = false }
 
 # Desktop file dialog (ADR 0031 addendum 8)
 rfd = { version = "=0.18.0", default-features = false }

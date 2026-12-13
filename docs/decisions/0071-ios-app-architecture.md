@@ -33,4 +33,4 @@ A home-screen widget cannot keep a WebSocket. Proposal: the hub serves `GET /wid
 - The UI strand keeps `UiState::host_setup` in the rebuilt router (no welcome card, no connection banner under the host's setup), adds deep-link routing (ADR 0073) that `fl_app_open_url` hands over, and switches the devices panel's QR code to `pair_url_with_fingerprint`.
 - iOS cannot read Wi-Fi signal strength: the Wi-Fi measurement mode (P7.4.1) stays desktop/Android only.
 - Not verified on hardware: everything above ran in the iOS Simulator (iOS 27.2) against `floorlight --role hub --demo` (pairing, Keychain, relaunch, orbit, pinch, deep link scheme); a device run with signing and the RoomPlan capture on a LiDAR iPhone are owner checkpoints.
-- The App Store needs an icon without an alpha channel; `cargo xtask brand` writes RGBA. Flatten it before the first upload (open question).
+- The App Store needs an icon without an alpha channel: `cargo xtask brand` writes the iOS icon as 8-bit RGB, flattened on black (owner decision E10, 2026-12-13; ADR 0031 addendum 27), and `--check` refuses an RGBA file.

@@ -40,11 +40,29 @@ pub struct Target {
     pub path: &'static str,
     pub source: Source,
     pub size: u32,
+    /// Written as 8-bit RGB without an alpha channel, flattened on black (the App Store
+    /// refuses an app icon with alpha; owner decision E10, 2026-12-13).
+    pub opaque: bool,
 }
 
 impl Target {
     pub const fn png(path: &'static str, source: Source, size: u32) -> Self {
-        Self { path, source, size }
+        Self {
+            path,
+            source,
+            size,
+            opaque: false,
+        }
+    }
+
+    /// Like [`Target::png`], without an alpha channel.
+    pub const fn opaque_png(path: &'static str, source: Source, size: u32) -> Self {
+        Self {
+            path,
+            source,
+            size,
+            opaque: true,
+        }
     }
 }
 
@@ -69,8 +87,9 @@ pub const TARGETS: &[Target] = &[
     Target::png("packaging/linux/floorlight.png", Source::Main, 256),
     Target::png("deploy/addon/repo/floorlight/icon.png", Source::Main, 128),
     Target::png("deploy/addon/repo/floorlight/logo.png", Source::Main, 250),
-    // iOS masks the icon itself and wants it opaque and square (ADR 0071)
-    Target::png(
+    // iOS masks the icon itself and wants it opaque and square, with no alpha channel at
+    // all (ADR 0071; App Store rule)
+    Target::opaque_png(
         "ios/Floorlight/Assets.xcassets/AppIcon.appiconset/floorlight-1024.png",
         Source::Maskable,
         1024,
@@ -117,12 +136,17 @@ pub fn run_targets(root: &Path, targets: &[Target], check: bool) -> Result<(), S
     let masters = Masters::load(root)?;
     let mut stale = Vec::new();
     for t in targets {
-        let pixmap = render(&masters.svg(t.source)?, t.size)?;
+        let mut pixmap = render(&masters.svg(t.source)?, t.size)?;
+        if t.opaque {
+            flatten(&mut pixmap);
+        }
         let out = root.join(t.path);
         if check {
-            if !png_matches(&out, &pixmap) {
+            if !png_matches(&out, &pixmap) || (t.opaque && !is_rgb_png(&out)) {
                 stale.push(t.path);
             }
+        } else if t.opaque {
+            write(&out, &encode_rgb_png(&pixmap)?)?;
         } else {
             write(&out, &pixmap.encode_png().map_err(|e| e.to_string())?)?;
         }
@@ -242,6 +266,46 @@ pub fn render(svg: &str, size: u32) -> Result<tiny_skia::Pixmap, String> {
     Ok(pixmap)
 }
 
+/// Composites the (premultiplied) pixmap on black: the colour channels stay as they are,
+/// alpha becomes 255.
+pub fn flatten(pixmap: &mut tiny_skia::Pixmap) {
+    for px in pixmap.data_mut().as_chunks_mut::<4>().0 {
+        px[3] = 255;
+    }
+}
+
+/// An 8-bit RGB PNG of an opaque pixmap (its alpha is dropped).
+pub fn encode_rgb_png(pixmap: &tiny_skia::Pixmap) -> Result<Vec<u8>, String> {
+    let rgb: Vec<u8> = pixmap
+        .data()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|px| [px[0], px[1], px[2]])
+        .collect();
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, pixmap.width(), pixmap.height());
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.set_compression(png::Compression::Best);
+    let mut w = enc.write_header().map_err(|e| e.to_string())?;
+    w.write_image_data(&rgb).map_err(|e| e.to_string())?;
+    w.finish().map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// Whether the PNG at `path` is 8-bit RGB (no alpha channel, no palette).
+fn is_rgb_png(path: &Path) -> bool {
+    std::fs::File::open(path).ok().is_some_and(|f| {
+        png::Decoder::new(std::io::BufReader::new(f))
+            .read_info()
+            .is_ok_and(|r| {
+                let i = r.info();
+                i.color_type == png::ColorType::Rgb && i.bit_depth == png::BitDepth::Eight
+            })
+    })
+}
+
 fn png_matches(path: &Path, want: &tiny_skia::Pixmap) -> bool {
     tiny_skia::Pixmap::load_png(path).is_ok_and(|have| pixmaps_close(&have, want))
 }
@@ -338,6 +402,44 @@ mod tests {
         let err = run_targets(&root, TARGETS, true).unwrap_err();
         assert!(err.contains("out/a-48.png"), "{err}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Owner decision E10: the iOS icon has no alpha channel; a transparent corner of the
+    /// master becomes black, `--check` accepts the file and refuses an RGBA one.
+    #[test]
+    fn opaque_targets_are_rgb_without_alpha() {
+        let root = temp_root("opaque");
+        let targets = [Target::opaque_png("out/ios.png", Source::Main, 48)];
+        run_targets(&root, &targets, false).unwrap();
+        let path = root.join("out/ios.png");
+        let reader =
+            png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).unwrap()))
+                .read_info()
+                .unwrap();
+        assert_eq!(reader.info().color_type, png::ColorType::Rgb);
+        let back = tiny_skia::Pixmap::load_png(&path).unwrap();
+        let corner = back.pixel(0, 0).unwrap();
+        assert_eq!(
+            (corner.red(), corner.green(), corner.blue(), corner.alpha()),
+            (0, 0, 0, 255)
+        );
+        run_targets(&root, &targets, true).expect("fresh output passes the check");
+        // the same picture with alpha is stale
+        let mut rgba = render(MAIN, 48).unwrap();
+        flatten(&mut rgba);
+        std::fs::write(&path, rgba.encode_png().unwrap()).unwrap();
+        assert!(run_targets(&root, &targets, true).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_ios_icon_is_an_opaque_target() {
+        let ios = super::TARGETS
+            .iter()
+            .find(|t| t.path.contains("AppIcon.appiconset"))
+            .expect("the iOS icon is generated");
+        assert!(ios.opaque && ios.source == Source::Maskable);
+        assert_eq!(super::TARGETS.iter().filter(|t| t.opaque).count(), 1);
     }
 
     #[test]

@@ -17,6 +17,8 @@ toml = { workspace = true, features = ["std", "parse", "serde"] }
 flate2 = { workspace = true, features = ["zlib-rs"] }
 # `brand` (P10.7.1): icon masters → PNG; tiny-skia comes with it and encodes the PNGs
 resvg = { workspace = true }
+# `brand`: the iOS app icon as 8-bit RGB without alpha (App Store rule; owner E10)
+png = { workspace = true }
 # `capture-ha` (P4.3.2): the app's own HA transport; all already in the tree
 floorlight-ha = { workspace = true, features = ["tokio"] }
 tokio = { workspace = true, features = ["rt", "time", "net"] }
