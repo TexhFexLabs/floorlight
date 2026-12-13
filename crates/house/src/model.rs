@@ -112,6 +112,16 @@ pub struct House {
     pub energy: Option<EnergyFlow>,
 }
 
+impl House {
+    /// Whether a camera object on some floor shows `entity` (owner decision E2,
+    /// 2026-12-13: a viewer only gets pictures of cameras placed in the house).
+    pub fn places_camera(&self, entity: &EntityRef) -> bool {
+        self.floors.iter().flat_map(|f| &f.objects).any(|o| {
+            o.kind == ObjectKind::Camera && o.entity.as_ref().is_some_and(|e| e.to_ref() == *entity)
+        })
+    }
+}
+
 /// A person shown in the house (1.3, ADR 0067).
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Person {

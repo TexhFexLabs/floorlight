@@ -68,6 +68,9 @@ Release candidate for 1.3.0, for the owner's tests in Home Assistant and on the 
 - The heatmap's extra source (power, signal strength, light, …) is kept after a restart, in
   the same `heatmap` setting as temperature, humidity and CO₂ (`power`, `sensor:<kind>`), and
   syncs with the device profile like them.
+- Cameras: a viewer device (a hallway kiosk, a guest phone) only sees pictures of cameras
+  placed in the house; cameras Home Assistant has but the house does not show stay hidden
+  for it.
 
 ### Fixed
 

@@ -65,6 +65,16 @@ pub struct Cameras {
     running: usize,
 }
 
+/// The empty answer: no picture of `entity` (unknown, failed, or not for this session).
+pub fn unavailable(entity: EntityRef) -> ServerMsg {
+    ServerMsg::CameraSnapshot {
+        entity,
+        size: (0, 0),
+        rgb: Vec::new(),
+        taken_ms: 0,
+    }
+}
+
 fn reply(entity: &EntityRef, snap: Option<&Snapshot>) -> ServerMsg {
     match snap {
         Some(s) => ServerMsg::CameraSnapshot {
@@ -73,12 +83,7 @@ fn reply(entity: &EntityRef, snap: Option<&Snapshot>) -> ServerMsg {
             rgb: s.rgb.clone(),
             taken_ms: s.taken_ms,
         },
-        None => ServerMsg::CameraSnapshot {
-            entity: entity.clone(),
-            size: (0, 0),
-            rgb: Vec::new(),
-            taken_ms: 0,
-        },
+        None => unavailable(entity.clone()),
     }
 }
 

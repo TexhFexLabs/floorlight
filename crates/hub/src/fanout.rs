@@ -79,6 +79,9 @@ pub enum Routed {
     Camera {
         session: SessionId,
         entity: floorlight_protocol::EntityRef,
+        /// A viewer asks: answer only for a camera placed in the house (owner decision
+        /// E2, 2026-12-13); controllers and admins may see every camera the core knows.
+        placed_only: bool,
     },
     /// To the core host: store an image in the asset store (protocol 6, admin; the role
     /// check already ran), answered with [`Fanout::send_to`].
@@ -868,7 +871,11 @@ impl Fanout {
                 return Some(Routed::Artwork { session: s, entity });
             }
             ClientMsg::GetCameraSnapshot { entity } => {
-                return Some(Routed::Camera { session: s, entity });
+                return Some(Routed::Camera {
+                    session: s,
+                    entity,
+                    placed_only: self.sessions[i].role == Role::Viewer,
+                });
             }
             ClientMsg::PutAsset { req, bytes, .. } => {
                 return Some(Routed::PutAsset {

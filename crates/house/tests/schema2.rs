@@ -236,3 +236,22 @@ fn people_are_persons_or_trackers() {
     });
     assert_eq!(invalid(&h), "light.alex");
 }
+
+/// Owner decision E2: only a camera object bound to the entity places it.
+#[test]
+fn places_camera_needs_a_camera_object() {
+    use floorlight_protocol::{EntityRef, SourceId};
+    let mut h = minimal();
+    let door = EntityRef::new(SourceId(0), "camera.door");
+    assert!(!h.places_camera(&door));
+    let mut cam = h.floors[0].objects[0].clone();
+    cam.id = ObjectId::from("cam");
+    cam.kind = ObjectKind::Camera;
+    cam.entity = Some(e("camera.door"));
+    h.floors[0].objects.push(cam.clone());
+    assert!(h.places_camera(&door));
+    assert!(!h.places_camera(&EntityRef::new(SourceId(0), "camera.garden")));
+    // another kind bound to the camera entity does not count
+    h.floors[0].objects.last_mut().unwrap().kind = ObjectKind::Box;
+    assert!(!h.places_camera(&door));
+}
