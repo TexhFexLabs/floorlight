@@ -1152,7 +1152,6 @@ pub(super) fn build_ui(
                             kiosk: ui.kiosk,
                             media_show: ui.media_bar.settings.show,
                             heat_extra: heat_entries,
-                            heat_extra_on: ui.heat_extra.as_ref(),
                         },
                         &mut ui.wall_mode,
                         &mut ui.exploded,
@@ -1161,8 +1160,7 @@ pub(super) fn build_ui(
                     if let Some(on) = chrome_out.media_show {
                         ui.media_show_request = Some(on);
                     }
-                    if let Some(src) = chrome_out.heat_extra {
-                        ui.heat_extra = src;
+                    if chrome_out.heat_extra.is_some() {
                         ui.heat_extra_changed = true;
                     }
                     if let Some(cam) = chrome_out.camera {

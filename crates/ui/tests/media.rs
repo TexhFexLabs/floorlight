@@ -118,6 +118,7 @@ fn house_with_tv(vis: OverlayVisibility) -> floorlight_house::House {
     let mut h = from_ron_str(include_str!("../../../examples/houses/minimal.ron")).unwrap();
     h.floors[0].objects.push(Object {
         appliance: None,
+        room_switch: true,
         motion: None,
         power: None,
         id: "tv".into(),

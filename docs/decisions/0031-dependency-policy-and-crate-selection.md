@@ -347,3 +347,11 @@ Rejected: the `.png` masters (no Apple-grid margin, so the icon would look large
 Also in the 1.3 rework, without a new crate: `web-sys` gains the `History` feature (browser back and the address bar, ADR 0061).
 
 Rejected: raising the binary budget (owner rule: never loosen a budget silently), going back to `opt-level "z"` for the web build (about 22 % more main-thread time on phones, ADR 0065), and always sending gzip regardless of `Accept-Encoding`.
+
+## Addendum 27 (2026-12-13, owner decision E10) [C]
+`png` `=0.17.16`, `default-features = false` (its only defaults are benchmark and nightly switches), in **`xtask` only**: `cargo xtask brand` writes the iOS app icon (`ios/Floorlight/Assets.xcassets/AppIcon.appiconset/floorlight-1024.png`) as 8-bit RGB without an alpha channel, because the App Store refuses an app icon with alpha. `tiny-skia` (addendum 24) can only encode RGBA. The crate is already in the tree at this version through `tiny-skia`, so the lockfile gains no crate; no product crate gains a dependency, and binary size and the wasm build are untouched. `--check` also refuses the icon when it is not RGB.
+
+Rejected:
+- a hand-written PNG writer on `flate2` (IHDR, IDAT, IEND and CRC-32: about 40 lines that duplicate a well-tested crate already in the lockfile)
+- `image` (much larger, and the newer `png` 0.18 it brings would be a second direct version for one call)
+- flattening by hand in an image editor before each upload (not reproducible, and CI could not check it)

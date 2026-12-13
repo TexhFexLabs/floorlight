@@ -15,12 +15,16 @@ pub const ROOM_LABEL_DIST_M: f32 = 12.0;
 pub const ROOM_LABEL_DIST_RANGE_M: (f32, f32) = (4.0, 40.0);
 
 /// Viewer preferences of this device (native: `config.toml`; web: `localStorage`).
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct DevicePrefs {
     pub marker_density: MarkerDensity,
     pub room_label_dist_m: f32,
     /// What the heatmap shows; `None` = off (P4.1.4).
     pub heatmap: Option<floorlight_render::heat::HeatValue>,
+    /// An extra heatmap source (power, a sensor kind; ADR 0067) that replaces the built-in
+    /// one. Stored in the same `heatmap` value (owner decision E1, 2026-12-13); never
+    /// [`HeatSource::Builtin`](crate::features::heat_sources::HeatSource::Builtin).
+    pub heat_extra: Option<crate::features::heat_sources::HeatSource>,
     /// Render quality of this device (P5.3.2).
     pub quality: floorlight_render::Quality,
     /// Show roofs when every wall is high (P7.6.1).
@@ -37,6 +41,7 @@ impl Default for DevicePrefs {
             marker_density: MarkerDensity::All,
             room_label_dist_m: ROOM_LABEL_DIST_M,
             heatmap: None,
+            heat_extra: None,
             quality: floorlight_render::Quality::Auto,
             roof: true,
             motion: crate::ds::MotionMode::Subtle,
@@ -62,7 +67,7 @@ impl DevicePrefs {
             "marker_density={};room_label_distance_m={};heatmap={};quality={};roof={};motion={};auto_step={}",
             self.marker_density.as_str(),
             self.room_label_dist_m,
-            self.heatmap.map_or("none", |h| h.as_str()),
+            self.heatmap_value(),
             self.quality.as_str(),
             self.roof,
             self.motion.as_str(),
@@ -124,20 +129,42 @@ impl DevicePrefs {
                 }
                 Err(_) => false,
             },
-            "heatmap" => match value {
-                "none" => {
-                    self.heatmap = None;
-                    true
-                }
-                v => match floorlight_render::heat::HeatValue::parse(v) {
-                    Some(h) => {
-                        self.heatmap = Some(h);
-                        true
-                    }
-                    None => false,
-                },
-            },
+            "heatmap" => self.set_heatmap(value),
             _ => false,
+        }
+    }
+
+    /// The stored spelling of what the heatmap shows: `none`, a built-in value
+    /// (`temperature`, `humidity`, `co2`) or an extra source (`power`, `sensor:<key>`).
+    /// An extra source wins; one whose key cannot be stored reads `none`.
+    pub fn heatmap_value(&self) -> std::borrow::Cow<'static, str> {
+        match &self.heat_extra {
+            Some(src) => src.as_pref().map_or("none".into(), Into::into),
+            None => self.heatmap.map_or("none", |h| h.as_str()).into(),
+        }
+    }
+
+    /// The inverse of [`DevicePrefs::heatmap_value`]. `false` (unchanged) for a value
+    /// this version cannot read.
+    pub fn set_heatmap(&mut self, value: &str) -> bool {
+        use crate::features::heat_sources::HeatSource;
+        if value == "none" {
+            self.heatmap = None;
+            self.heat_extra = None;
+            return true;
+        }
+        if let Some(h) = floorlight_render::heat::HeatValue::parse(value) {
+            self.heatmap = Some(h);
+            self.heat_extra = None;
+            return true;
+        }
+        match HeatSource::parse_pref(value) {
+            Some(src) => {
+                self.heatmap = None;
+                self.heat_extra = Some(src);
+                true
+            }
+            None => false,
         }
     }
 }
@@ -333,6 +360,7 @@ mod tests {
             marker_density: MarkerDensity::Important,
             room_label_dist_m: 8.5,
             heatmap: Some(floorlight_render::heat::HeatValue::Co2),
+            heat_extra: None,
             quality: floorlight_render::Quality::Medium,
             roof: false,
             motion: crate::ds::MotionMode::Expressive,
@@ -365,5 +393,43 @@ mod tests {
             DevicePrefs::parse_pairs("room_label_distance_m=NaN").room_label_dist_m,
             ROOM_LABEL_DIST_M
         );
+    }
+
+    /// Owner decision E1 (2026-12-13): the picked extra heatmap source survives a restart,
+    /// stored in the existing `heatmap` value; old values read as before.
+    #[test]
+    fn the_extra_heat_source_is_kept_in_the_heatmap_value() {
+        use crate::features::heat_sources::HeatSource;
+        let mut p = DevicePrefs {
+            heat_extra: Some(HeatSource::Power),
+            ..DevicePrefs::default()
+        };
+        assert_eq!(p.heatmap_value(), "power");
+        assert_eq!(DevicePrefs::parse_pairs(&p.to_pairs()), p);
+        p.heat_extra = Some(HeatSource::Sensor("unit:lx".into()));
+        assert_eq!(p.heatmap_value(), "sensor:unit:lx");
+        assert_eq!(DevicePrefs::parse_pairs(&p.to_pairs()), p);
+        p.heat_extra = Some(HeatSource::Sensor("signal_strength".into()));
+        assert_eq!(DevicePrefs::parse_pairs(&p.to_pairs()), p);
+        // an extra source replaces the built-in value and the other way round
+        let mut q = DevicePrefs::parse_pairs("heatmap=co2");
+        assert_eq!(
+            (q.heatmap, &q.heat_extra),
+            (Some(floorlight_render::heat::HeatValue::Co2), &None)
+        );
+        assert!(q.set_heatmap("power"));
+        assert_eq!((q.heatmap, &q.heat_extra), (None, &Some(HeatSource::Power)));
+        assert!(q.set_heatmap("humidity"));
+        assert_eq!(q.heat_extra, None);
+        // junk keeps what was there
+        assert!(!q.set_heatmap("sensor:"));
+        assert!(!q.set_heatmap("lava"));
+        assert_eq!(
+            q.heatmap,
+            Some(floorlight_render::heat::HeatValue::Humidity)
+        );
+        // a key the pair format cannot carry is not stored
+        q.heat_extra = Some(HeatSource::Sensor("a;b".into()));
+        assert_eq!(q.heatmap_value(), "none");
     }
 }

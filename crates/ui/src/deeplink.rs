@@ -104,6 +104,7 @@ mod tests {
     fn object(id: &str, entity: &str) -> Object {
         Object {
             appliance: None,
+            room_switch: true,
             motion: None,
             power: None,
             id: id.into(),

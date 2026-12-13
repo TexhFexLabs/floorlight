@@ -78,3 +78,59 @@ fn all_off_in_the_room_sheet_switches_every_device_that_is_on() {
         assert_eq!(&*shell.state.replica.view(&eref(id)).unwrap().state, "off");
     }
 }
+
+/// Owner decision E3 (2026-12-13): an object marked `room_switch: false` in the house file
+/// (a fridge plug) stays on when "All off" is tapped.
+#[test]
+fn all_off_skips_an_object_that_opted_out() {
+    let objects = format!(
+        "{LAMPS}\n                Object(id: \"fridge\", kind: Box, pos: (0.5, 0.5, 0.0), yaw: 0.0, size: (0.6, 0.6, 1.8), entity: Some(Entity(\"switch.fridge\")), room_switch: false),"
+    );
+    let entities = vec![
+        (
+            eref("light.ceiling"),
+            state("on", &[("friendly_name", "Ceiling")]),
+        ),
+        (
+            eref("light.reading"),
+            state("off", &[("friendly_name", "Reading")]),
+        ),
+        (
+            eref("switch.heater"),
+            state("off", &[("friendly_name", "Heater")]),
+        ),
+        (
+            eref("switch.fridge"),
+            state("on", &[("friendly_name", "Fridge")]),
+        ),
+    ];
+    let (mut shell, server, mut host) =
+        shell_with(house_with_objects(&objects), (1280, 800), entities, "en");
+    settle(&mut shell, &mut host);
+    drain(&server);
+    shell.ui.room = Some(floorlight_ui::features::room_view::RoomSheet::new(
+        0,
+        "r1".into(),
+    ));
+    for t in (100..=400).step_by(50) {
+        shell.ui_pass_for_test(t, &mut host);
+    }
+    let out = shell.ui_pass_for_test(416, &mut host);
+    assert!(texts(&out).iter().any(|t| t == "Fridge"), "still listed");
+    let at = text_pos(&out, "All off").unwrap();
+    tap(&mut shell, &mut host, at, 440);
+    shell.ui_pass_for_test(520, &mut host);
+    assert_eq!(
+        calls(&drain(&server)),
+        [("light.ceiling".to_owned(), "turn_off".to_owned())]
+    );
+    assert_eq!(
+        &*shell
+            .state
+            .replica
+            .view(&eref("switch.fridge"))
+            .unwrap()
+            .state,
+        "on"
+    );
+}

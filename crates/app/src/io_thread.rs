@@ -2119,7 +2119,23 @@ impl Io {
                 });
                 return;
             }
-            Some(Routed::Camera { session, entity }) if self.demo.is_some() => {
+            // owner decision E2: a viewer gets no picture of a camera the house does not place
+            Some(Routed::Camera {
+                session,
+                entity,
+                placed_only: true,
+            }) if !self
+                .house
+                .as_ref()
+                .is_some_and(|h| h.house().places_camera(&entity)) =>
+            {
+                let reply = crate::camera::unavailable(entity);
+                self.fanout.send_to(session, reply, &self.core);
+                return;
+            }
+            Some(Routed::Camera {
+                session, entity, ..
+            }) if self.demo.is_some() => {
                 // `--demo`: a synthetic picture, no Home Assistant to ask (1.3)
                 let unix_ms = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
@@ -2138,7 +2154,9 @@ impl Io {
                 self.fanout.send_to(session, reply, &self.core);
                 return;
             }
-            Some(Routed::Camera { session, entity }) => {
+            Some(Routed::Camera {
+                session, entity, ..
+            }) => {
                 if let Some(reply) = self.cameras.request(session, &entity, &self.core, now_ms) {
                     self.fanout.send_to(session, reply, &self.core);
                 }

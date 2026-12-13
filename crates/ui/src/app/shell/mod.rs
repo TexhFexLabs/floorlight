@@ -185,9 +185,7 @@ pub struct UiState {
     /// Back was pressed while an untracked layer was open: the next egui pass gets an
     /// Esc, so that layer closes itself (ADR 0061).
     pub inject_escape: bool,
-    /// The extra heatmap source picked in the heatmap menu (this session; ADR 0067).
-    pub heat_extra: Option<crate::features::heat_sources::HeatSource>,
-    /// The heatmap menu changed [`UiState::heat_extra`].
+    /// The heatmap menu changed [`DevicePrefs::heat_extra`](crate::app::DevicePrefs).
     pub heat_extra_changed: bool,
     /// Kiosk mode: no full editor; an imported house is saved at once.
     pub kiosk: bool,
@@ -388,7 +386,6 @@ impl UiState {
             view_choice: None,
             media_show_request: None,
             inject_escape: false,
-            heat_extra: None,
             heat_extra_changed: false,
             kiosk: false,
             start_in_editor: false,
@@ -1296,9 +1293,9 @@ impl Shell {
             self.ui.settings.open = false;
             redraw = true;
         }
-        if Some(prefs) != self.prefs {
-            self.prefs = Some(prefs);
+        if self.prefs.as_ref() != Some(&prefs) {
             host.set_prefs(&prefs);
+            self.prefs = Some(prefs);
             redraw = true;
         }
         if redraw {
@@ -1404,10 +1401,12 @@ impl Shell {
                 }
             }
             Cue::Heatmap(on) => {
-                let mut p = self.prefs.unwrap_or_else(|| host.prefs());
+                let mut p = self.prefs.clone().unwrap_or_else(|| host.prefs());
                 p.heatmap = on.then_some(floorlight_render::heat::HeatValue::Temperature);
-                self.prefs = Some(p);
+                p.heat_extra = None;
                 host.set_prefs(&p);
+                self.prefs = Some(p);
+                self.ui.heat_extra_changed = true;
             }
         }
         self.request_redraw();
@@ -1600,7 +1599,7 @@ impl Shell {
         self.heat_stale = true;
         self.heat_entries =
             crate::features::heat_sources::discover(&self.scene.house, &self.state.replica);
-        self.ui.heat_extra_changed = self.ui.heat_extra.is_some();
+        self.ui.heat_extra_changed = self.prefs.as_ref().is_some_and(|p| p.heat_extra.is_some());
         objects
     }
 
@@ -2288,7 +2287,7 @@ mod tests {
             shell.timer(t, &mut host);
             // let camera flights finish like frames would
             shell.state.camera.update(33.0);
-            heat_on |= shell.prefs.is_some_and(|p| p.heatmap.is_some());
+            heat_on |= shell.prefs.as_ref().is_some_and(|p| p.heatmap.is_some());
             while let Some(m) = server.try_recv() {
                 commands += usize::from(matches!(m, ClientMsg::Command { .. }));
             }
@@ -2497,6 +2496,49 @@ mod tests {
             shell.ui_pass_for_test(i * 33, &mut host);
         }
         (server, shell, host)
+    }
+
+    /// Owner decision E1 (2026-12-13): the extra heatmap source picked before a restart is
+    /// stored in the device prefs and shown again on the next start.
+    #[test]
+    fn a_stored_extra_heat_source_is_shown_after_a_restart() {
+        use crate::features::heat_sources::HeatSource;
+        struct PrefsHost(FakeHost, DevicePrefs);
+        impl Host for PrefsHost {
+            fn request_redraw(&mut self) {
+                self.0.request_redraw();
+            }
+            fn egui_input(&mut self) -> egui::RawInput {
+                egui::RawInput::default()
+            }
+            fn egui_output(&mut self, _: egui::PlatformOutput) {}
+            fn unix_ms(&self) -> u64 {
+                0
+            }
+            fn save_conflict(&mut self, _: &str) -> Result<String, String> {
+                Ok("conflict.ron".into())
+            }
+            fn prefs(&mut self) -> DevicePrefs {
+                self.1.clone()
+            }
+            fn set_prefs(&mut self, prefs: &DevicePrefs) {
+                self.1 = prefs.clone();
+            }
+        }
+        let (_server, mut shell, _) = minimal_shell();
+        let stored = DevicePrefs::parse_pairs("heatmap=power");
+        assert_eq!(stored.heat_extra, Some(HeatSource::Power));
+        let mut host = PrefsHost(FakeHost::default(), stored);
+        shell.prefs = None; // a fresh start reads the prefs again
+        shell.ui_pass_for_test(5_000, &mut host);
+        assert_eq!(shell.source_heat.source(), Some(&HeatSource::Power));
+        assert_eq!(shell.prefs.as_ref().map(|p| p.heatmap), Some(None));
+        // the heatmap menu's built-in pick replaces it, and that is what gets stored
+        let mut p = shell.prefs.clone().unwrap();
+        assert!(p.set_heatmap("temperature"));
+        shell.apply_overlays(None, None, p, 5_100, &mut host);
+        assert_eq!(host.1.heatmap_value(), "temperature");
+        assert_eq!(host.1.heat_extra, None);
     }
 
     /// P8.2.1: moving the pointer over the UI without dragging does not re-render the 3D scene.

@@ -1133,6 +1133,25 @@ mod tests {
         ));
     }
 
+    /// Owner decision E11 (2026-12-13): without LiDAR, Swift picks a RoomPlan export file
+    /// and hands its bytes in as a room scan; the existing importer reads it.
+    #[test]
+    fn a_picked_roomplan_file_imports_like_a_scan() {
+        let (mut a, _) = demo("roomfile");
+        for json in [
+            &include_bytes!("../../house/tests/fixtures/roomplan/single_room.json")[..],
+            &include_bytes!("../../house/tests/fixtures/roomplan/structure_two_rooms.json")[..],
+        ] {
+            a.scanned(ScanKind::Room, json);
+            let imported = a.host.import.take().expect("an import result");
+            let import = imported.expect("the file imports");
+            assert!(!import.house.floors.is_empty());
+        }
+        // a file that is not a RoomPlan export says so instead of doing nothing
+        a.scanned(ScanKind::Room, b"{\"hello\": 1}");
+        assert!(matches!(a.host.import.take(), Some(Err(_))));
+    }
+
     #[test]
     fn deep_links_parse_and_bad_ones_are_ignored() {
         let (mut a, _) = demo("link");

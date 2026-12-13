@@ -135,6 +135,12 @@ pub enum EditCommand {
         id: ObjectId,
         server: Option<Box<str>>,
     },
+    /// Whether the room's "All on" / "All off" switch this object (owner decision E3).
+    SetRoomSwitch {
+        floor: FloorId,
+        id: ObjectId,
+        on: bool,
+    },
     /// The polyline of an LED strip.
     SetObjectPoints {
         floor: FloorId,
@@ -505,6 +511,7 @@ pub fn new_object(
     let Some(floor) = house.floors.get(floor) else {
         return crate::model::Object {
             appliance: None,
+            room_switch: true,
             motion: None,
             power: None,
             id,
@@ -569,6 +576,7 @@ pub fn new_object(
     };
     crate::model::Object {
         appliance: None,
+        room_switch: true,
         motion: None,
         power: None,
         id,
@@ -645,6 +653,7 @@ impl EditCommand {
             | Self::SetLook { floor, .. }
             | Self::SetStation { floor, .. }
             | Self::SetObjectServer { floor, .. }
+            | Self::SetRoomSwitch { floor, .. }
             | Self::SetPresence { floor, .. }
             | Self::SetRoof { floor, .. }
             | Self::AddVoid { floor, .. }
@@ -903,6 +912,9 @@ impl EditCommand {
             }
             Self::SetObjectServer { floor, id, server } => {
                 object_mut(floor_mut(house, floor)?, id)?.server = server.clone();
+            }
+            Self::SetRoomSwitch { floor, id, on } => {
+                object_mut(floor_mut(house, floor)?, id)?.room_switch = *on;
             }
             Self::SetLook { floor, id, look } => {
                 let o = object_mut(floor_mut(house, floor)?, id)?;

@@ -282,9 +282,11 @@ struct PairTexts {
     h1: &'static str,
     hint: &'static str,
     code: &'static str,
+    code_help: &'static str,
     name: &'static str,
     name_value: &'static str,
     button: &'static str,
+    busy: &'static str,
     wrong: &'static str,
     locked: &'static str,
     unavailable: &'static str,
@@ -294,11 +296,13 @@ const PAIR_EN: PairTexts = PairTexts {
     lang: "en",
     title: "floorlight – pair this browser",
     h1: "Pair this browser",
-    hint: "Create a code on the hub (Settings → Devices) or with",
-    code: "Code",
+    hint: "Enter the 6-digit code to use floorlight in this browser.",
+    code: "Pairing code",
+    code_help: "Create one in floorlight under Settings → Devices, or on the hub with",
     name: "Name of this device",
     name_value: "Browser",
-    button: "Pair",
+    button: "Pair browser",
+    busy: "Pairing…",
     wrong: "Wrong or expired code.",
     locked: "Too many wrong codes; wait a minute.",
     unavailable: "The hub cannot pair right now.",
@@ -308,11 +312,13 @@ const PAIR_DE: PairTexts = PairTexts {
     lang: "de",
     title: "floorlight – Browser koppeln",
     h1: "Browser koppeln",
-    hint: "Erzeuge einen Code am Hub (Einstellungen → Geräte) oder mit",
-    code: "Code",
+    hint: "Gib den 6-stelligen Code ein, um floorlight in diesem Browser zu nutzen.",
+    code: "Kopplungscode",
+    code_help: "Erzeuge ihn in floorlight unter Einstellungen → Geräte oder am Hub mit",
     name: "Name dieses Geräts",
     name_value: "Browser",
-    button: "Koppeln",
+    button: "Browser koppeln",
+    busy: "Wird gekoppelt…",
     wrong: "Falscher oder abgelaufener Code.",
     locked: "Zu viele falsche Codes; warte eine Minute.",
     unavailable: "Der Hub kann gerade nicht koppeln.",
@@ -371,10 +377,13 @@ pub async fn pair_page(
         .replace("{{title}}", t.title)
         .replace("{{h1}}", t.h1)
         .replace("{{hint}}", t.hint)
+        .replace("{{code_help}}", t.code_help)
         .replace("{{code}}", t.code)
         .replace("{{name}}", t.name)
         .replace("{{name_value}}", t.name_value)
         .replace("{{button}}", t.button)
+        .replace("{{busy}}", t.busy)
+        .replace("{{version}}", env!("CARGO_PKG_VERSION"))
         // the QR code's URL fills the code in (P6.6.3): exactly six digits, else nothing
         .replace("{{code_value}}", &prefill_code(uri.query()));
     // the form posts back with the client's options (kept_query lets only safe
@@ -384,15 +393,20 @@ pub async fn pair_page(
     let page = if msg.is_empty() {
         page
     } else {
-        page.replace("<!--error-->", &format!("<p class=\"error\">{msg}</p>"))
+        page.replace(
+            "<!--error-->",
+            &format!("<p class=\"alert\" role=\"alert\">{ALERT_ICON}<span>{msg}</span></p>"),
+        )
     };
     (
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            // never cache a page that may prefill `?code=123456`, never leak it in Referer,
-            // and never allow framing (clickjacking)
+            // never cache a page that may prefill `?code=123456`, never leak it in Referer
+            // to another site, and never allow framing (clickjacking). `same-origin`, not
+            // `no-referrer`: with `no-referrer` browsers post the form with `Origin: null`
+            // and the origin check refuses the pairing (owner test 1.3.0-rc.1)
             (header::CACHE_CONTROL, "no-store"),
-            (header::REFERRER_POLICY, "no-referrer"),
+            (header::REFERRER_POLICY, "same-origin"),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
             (header::X_FRAME_OPTIONS, "DENY"),
         ],
@@ -400,6 +414,9 @@ pub async fn pair_page(
     )
         .into_response()
 }
+
+/// The pairing page's error icon (lucide `circle-alert`), inline like the logo.
+const ALERT_ICON: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>"#;
 
 /// The Geist files the pairing page uses (P8.6.5): vendored TTFs of `floorlight-ui`.
 /// TrueType rather than WOFF2: converting would need a Brotli encoder, a new dependency

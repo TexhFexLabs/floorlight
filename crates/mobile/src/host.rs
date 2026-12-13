@@ -223,11 +223,11 @@ impl Host for MobileHost {
     }
 
     fn prefs(&mut self) -> DevicePrefs {
-        self.settings.prefs
+        self.settings.prefs.clone()
     }
 
     fn set_prefs(&mut self, prefs: &DevicePrefs) {
-        self.settings.prefs = *prefs;
+        self.settings.prefs = prefs.clone();
         if let Err(e) = save_settings(&self.data_dir, &self.settings) {
             tracing::warn!(error = %e, "cannot store the viewer preferences");
         }

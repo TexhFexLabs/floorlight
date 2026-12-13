@@ -16,6 +16,14 @@ Room(id: "living", name: "Living room", boundary: ["a", "b", "c", "d"],
      scenes: [Entity("scene.movie"), Entity("script.good_night")]),
 ```
 
+A device that must stay on (a fridge or a server on a smart plug) can opt out: **All on**, **All off** and the
+room's brightness then leave it alone; it stays in the list and switches on its own. In the editor, turn off
+"With “All on” / “All off”" in the object's inspector, or write it in the house file:
+
+```ron
+Object(id: "fridge", kind: Preset("fridge"), ..., entity: Some(Entity("switch.fridge_plug")), room_switch: false),
+```
+
 ## Drag to dim
 
 Press and hold a dimmable lamp or a blind with a position, then drag up or down: a bubble shows the value, the
@@ -77,7 +85,8 @@ Object(id: "washer", kind: Appliance(Washer), pos: (3.0, 1.0, 0.0), yaw: 0.0, si
 
 ## Robot vacuum
 
-A **Vacuum** object at the dock shows the robot's state; a tap starts or pauses it, the panel sends it home. A
+A **Vacuum** object at the dock shows the robot's state; a tap pauses it at once or, after you confirm, starts it;
+the panel sends it home. A
 room with a `vacuum_segment` (the robot's map room id) offers **Clean this room** in its sheet
 (`vacuum.send_command` with `app_segment_clean`, the Roborock and Xiaomi way).
 

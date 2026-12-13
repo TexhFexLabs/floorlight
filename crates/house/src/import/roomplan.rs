@@ -388,6 +388,7 @@ impl Builder {
         let floor_bottom = self.stories[si].bottom;
         self.stories[si].floor.objects.push(Object {
             appliance: None,
+            room_switch: true,
             motion: None,
             power: None,
             id: ObjectId(format!("o{}", self.objects).into()),

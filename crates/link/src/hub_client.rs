@@ -34,6 +34,10 @@ use crate::wake::IoWake;
 /// Connecting (TCP, TLS, upgrade) must finish within this time.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// [`Liveness::direct_fallback`]'s default: a hub on the LAN finishes TCP, TLS and the
+/// WebSocket upgrade well within it (a Pi 4 needs a few hundred milliseconds).
+pub const DIRECT_FALLBACK_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// Where the hub is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HubTarget {
@@ -114,6 +118,7 @@ async fn connect(
     target: &HubTarget,
     token: &str,
     fingerprint: [u8; 32],
+    timeout: Duration,
 ) -> Result<HubSocket, ConnectError> {
     let other = ConnectError::Other;
     let config = pinned_client_config(fingerprint).map_err(|e| other(e.to_string()))?;
@@ -134,7 +139,7 @@ async fn connect(
             Err(e) => Err(other(e.to_string())),
         }
     };
-    tokio::time::timeout(CONNECT_TIMEOUT, fut)
+    tokio::time::timeout(timeout, fut)
         .await
         .map_err(|_| other("connecting to the hub timed out".into()))?
 }
@@ -265,6 +270,10 @@ pub struct Liveness {
     /// How often an ingress session is confirmed with HA
     /// ([`crate::ingress::SESSION_REFRESH_MS`]; tests use less).
     pub session_keep: Duration,
+    /// How long a direct (LAN) attempt may take when an ingress route waits behind it
+    /// (owner decision E9, 2026-12-13): away from home the LAN address does not answer,
+    /// and the phone should not wait the full [`CONNECT_TIMEOUT`] before Home Assistant.
+    pub direct_fallback: Duration,
 }
 
 impl Default for Liveness {
@@ -273,6 +282,7 @@ impl Default for Liveness {
             ping_every: Duration::from_secs(5),
             timeout: Duration::from_secs(15),
             session_keep: Duration::from_millis(crate::ingress::SESSION_REFRESH_MS),
+            direct_fallback: DIRECT_FALLBACK_TIMEOUT,
         }
     }
 }
@@ -631,7 +641,9 @@ impl Link {
                 continue;
             }
             // a request from before this attempt is fulfilled by the attempt itself
-            let _ = self.wake.take_reconnect();
+            if self.wake.take_reconnect() {
+                self.prefer_direct();
+            }
             let wake = self.wake.clone();
             let res = tokio::select! {
                 r = self.connect_any() => r,
@@ -684,12 +696,41 @@ impl Link {
                     () = self.wake.notified() => {
                         self.drain_offline();
                         if self.wake.take_reconnect() {
+                            self.prefer_direct();
                             break;
                         }
                     }
                     () = self.wake.stopped() => return,
                 }
             }
+        }
+    }
+
+    /// A direct attempt's timeout: short while a live ingress route can take over (E9).
+    fn direct_timeout(&self) -> Duration {
+        let fallback = self
+            .routes
+            .iter()
+            .zip(&self.dead)
+            .any(|(r, dead)| !dead && matches!(r, Route::Ingress(_)));
+        if fallback {
+            self.liveness.direct_fallback.min(CONNECT_TIMEOUT)
+        } else {
+            CONNECT_TIMEOUT
+        }
+    }
+
+    /// A reconnect was asked for (the app back from the background, ADR 0071): start at
+    /// the first live direct route, even if the last session went through ingress, so a
+    /// phone at home is back on the faster LAN path (owner decision E9, review phase-13 M2).
+    fn prefer_direct(&mut self) {
+        if let Some(i) = self
+            .routes
+            .iter()
+            .zip(&self.dead)
+            .position(|(r, dead)| !dead && matches!(r, Route::Direct(_)))
+        {
+            self.next = i;
         }
     }
 
@@ -704,9 +745,11 @@ impl Link {
             }
             let route = self.routes[i].clone();
             let res = match &route {
-                Route::Direct(c) => connect(&c.target, &c.token, c.fingerprint)
-                    .await
-                    .map(Socket::Direct),
+                Route::Direct(c) => {
+                    connect(&c.target, &c.token, c.fingerprint, self.direct_timeout())
+                        .await
+                        .map(Socket::Direct)
+                }
                 Route::Ingress(r) => self.connect_ingress(r).await.map(Socket::Ingress),
             };
             match res {
@@ -911,6 +954,7 @@ impl Link {
                 () = self.wake.notified() => {
                     if self.wake.take_reconnect() {
                         tracing::info!("reconnecting to the hub on request");
+                        self.prefer_direct();
                         let _ = tokio::time::timeout(Duration::from_millis(500), sink.close()).await;
                         return;
                     }

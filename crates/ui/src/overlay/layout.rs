@@ -68,11 +68,27 @@ pub struct OverlayLayout {
     /// Candidate indices in placing order.
     order: Vec<usize>,
     placed: Vec<Placement>,
+    /// Where overlays may lie (logical px): a side outside is not used. `None` = anywhere.
+    bounds: Option<(Vec2, Vec2)>,
+    /// Screen areas taken by the chrome (title, status, tool group): no overlay there.
+    keep_out: Vec<(Vec2, Vec2)>,
 }
 
 impl OverlayLayout {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Keeps every placement inside `min..max` (the visible part of the 3D view), so a
+    /// callout never sticks out of the screen edge (owner test 1.3.0-rc.1).
+    pub fn set_bounds(&mut self, min: Vec2, max: Vec2) {
+        self.bounds = Some((min, max));
+    }
+
+    /// Screen areas no overlay may cover (the scene chrome), replacing the last ones.
+    pub fn set_keep_out(&mut self, rects: impl IntoIterator<Item = (Vec2, Vec2)>) {
+        self.keep_out.clear();
+        self.keep_out.extend(rects);
     }
 
     /// Places `cands` greedily by (`priority` desc, `id` asc). Each candidate tries its
@@ -115,11 +131,20 @@ impl OverlayLayout {
                 } else {
                     HYSTERESIS_PX
                 };
+                if let Some((lo, hi)) = self.bounds
+                    && (min.x < lo.x || min.y < lo.y || max.x > hi.x || max.y > hi.y)
+                {
+                    continue;
+                }
                 let (tmin, tmax) = (min - Vec2::splat(pad), max + Vec2::splat(pad));
                 let blocked = self
                     .placed
                     .iter()
-                    .any(|p| overlaps(tmin, tmax, p.min, p.max));
+                    .any(|p| overlaps(tmin, tmax, p.min, p.max))
+                    || self
+                        .keep_out
+                        .iter()
+                        .any(|&(kmin, kmax)| overlaps(min, max, kmin, kmax));
                 if !blocked {
                     self.placed.push(Placement {
                         id: c.id,

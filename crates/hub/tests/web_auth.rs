@@ -449,7 +449,9 @@ async fn the_query_survives_pairing() {
     assert_eq!(a.header("location"), Some("/pair"));
 }
 
-/// Security audit (1.1.0): `/pair` sends no-store, no-referrer, nosniff and DENY framing;
+/// Security audit (1.1.0): `/pair` sends no-store, nosniff and DENY framing and never
+/// leaks `?code=` to another site (`same-origin` since 1.3.0-rc.2: `no-referrer` made
+/// browsers post `Origin: null`, see below);
 /// `POST /pair` refuses cross-site `Sec-Fetch-Site` even without `Origin`; `/index.html`
 /// does not bypass `/` cookie auth.
 #[tokio::test]
@@ -458,7 +460,7 @@ async fn pairing_and_asset_security_headers_and_guards() {
     let a = send(&mut plain(&hub).await, "GET", "/pair?code=123456", &[], b"").await;
     assert_eq!(a.status, 200);
     assert_eq!(a.header("cache-control"), Some("no-store"));
-    assert_eq!(a.header("referrer-policy"), Some("no-referrer"));
+    assert_eq!(a.header("referrer-policy"), Some("same-origin"));
     assert_eq!(a.header("x-content-type-options"), Some("nosniff"));
     assert_eq!(a.header("x-frame-options"), Some("DENY"));
     // cross-site POST without Origin is still blocked via Sec-Fetch-Site
@@ -476,4 +478,28 @@ async fn pairing_and_asset_security_headers_and_guards() {
     let a = send(&mut plain(&hub).await, "GET", "/index.html", &[], b"").await;
     assert_eq!(a.status, 303, "{}", a.head);
     assert_eq!(a.header("location"), Some("/pair"));
+}
+
+/// Owner test 1.3.0-rc.1: a real browser posting the pairing form got "foreign
+/// origin". With `Referrer-Policy: no-referrer` browsers send `Origin: null` on a form
+/// POST (Fetch spec, "serializing a request origin"), which the origin check refuses.
+/// The page must use a policy that keeps the origin on same-origin requests.
+#[tokio::test]
+async fn the_pairing_page_lets_the_browser_send_its_origin() {
+    let hub = hub().await;
+    let a = send(&mut plain(&hub).await, "GET", "/pair", &[], b"").await;
+    assert_eq!(a.status, 200, "{}", a.head);
+    let policy = a.header("referrer-policy").unwrap_or("");
+    assert_eq!(policy, "same-origin", "{}", a.head);
+    // what a browser sends with `Origin: null` is still refused
+    let null = [FORM, ("Origin", "null")];
+    let a = send(
+        &mut plain(&hub).await,
+        "POST",
+        "/pair",
+        &null,
+        b"code=000000&name=x",
+    )
+    .await;
+    assert_eq!(a.status, 403, "{}", a.head);
 }

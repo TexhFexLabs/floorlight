@@ -382,6 +382,7 @@ fn clicking_led_strip_in_room_selects_only_the_strip() {
     let mut house = minimal_house();
     house.floors[0].objects.push(Object {
         appliance: None,
+        room_switch: true,
         motion: None,
         power: None,
         id: ObjectId::from("strip1"),

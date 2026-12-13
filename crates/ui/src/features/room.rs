@@ -138,6 +138,8 @@ impl RoomVm {
         let r = &f.rooms[ri];
         let mut rows: Vec<(GroupKind, RoomEntry)> = Vec::new();
         let mut seen: Vec<EntityRef> = Vec::new();
+        // objects the room's "All on" / "All off" and brightness leave alone (owner E3)
+        let mut kept: Vec<EntityRef> = Vec::new();
         for o in &f.objects {
             let Some(e) = o.entity.as_ref().map(|e| e.to_ref()) else {
                 continue;
@@ -152,6 +154,9 @@ impl RoomVm {
                 continue;
             }
             seen.push(e.clone());
+            if !o.room_switch {
+                kept.push(e.clone());
+            }
             rows.push((kind, entry(replica, Some(o.id.clone()), e)));
         }
         // the room's own sensors (climate, occupancy) after the objects
@@ -180,13 +185,16 @@ impl RoomVm {
             }
         }
         let all: Vec<&RoomEntry> = groups.iter().flat_map(|g| &g.entries).collect();
+        let batched = |e: &&&RoomEntry| !kept.contains(&e.entity);
         let switchable: Vec<EntityRef> = all
             .iter()
+            .filter(batched)
             .filter(|e| floorlight_core::batch::POWER_DOMAINS.contains(&e.entity.domain()))
             .map(|e| e.entity.clone())
             .collect();
         let dimmable: Vec<EntityRef> = all
             .iter()
+            .filter(batched)
             .filter(|e| {
                 e.entity.domain() == "light" && replica.view(&e.entity).is_some_and(is_dimmable)
             })
@@ -368,6 +376,29 @@ mod tests {
         assert_eq!(vm.power(&rep, true).len(), 1, "light.b");
         assert_eq!(vm.dimmable, [r("light.a")]);
         assert_eq!(vm.brightness(&rep, 80.0).len(), 1);
+    }
+
+    /// Owner decision E3: an object marked `room_switch: false` (a fridge plug) stays on
+    /// with "All off" and is left alone by "All on" and the brightness slider, but is still
+    /// listed and switchable on its own.
+    #[test]
+    fn all_off_leaves_an_opted_out_object_alone() {
+        let mut h = house(&["light.a", "switch.fridge", "light.night"], "");
+        h.floors[0].objects[1].room_switch = false;
+        h.floors[0].objects[2].room_switch = false;
+        let rep = replica(vec![
+            ("light.a", dimmable_on(128.0)),
+            ("switch.fridge", st("on", vec![])),
+            ("light.night", dimmable_on(20.0)),
+        ]);
+        let vm = RoomVm::build(&h, 0, &RoomId::from("r1"), &rep).unwrap();
+        assert_eq!(vm.switchable, [r("light.a")]);
+        assert_eq!(vm.dimmable, [r("light.a")]);
+        let off = vm.power(&rep, false);
+        assert_eq!(off.len(), 1, "only light.a: {off:?}");
+        assert_eq!(off[0].target(), &r("light.a"));
+        let listed = vm.groups.iter().map(|g| g.entries.len()).sum::<usize>();
+        assert_eq!(listed, 3, "every object is still listed");
     }
 
     #[test]

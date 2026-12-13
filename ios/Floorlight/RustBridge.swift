@@ -20,6 +20,8 @@ final class RustBridge: ObservableObject {
     let metalView = MetalView(frame: .zero)
     @Published var showQRScanner = false
     @Published var showRoomCapture = false
+    /// Without LiDAR, "Import" picks a RoomPlan export file instead (owner decision E11).
+    @Published var showRoomFilePicker = false
 
     private var app: OpaquePointer?
     private var timer: Timer?
@@ -115,10 +117,9 @@ final class RustBridge: ObservableObject {
                         if RoomCaptureSession.isSupported {
                             bridge.showRoomCapture = true
                         } else {
-                            // after this Rust call: scanFailed calls back into Rust
-                            DispatchQueue.main.async {
-                                bridge.scanFailed(.room, message: "Room scanning needs an iPhone or iPad with LiDAR.")
-                            }
+                            // no LiDAR: import a RoomPlan export (JSON) from Files instead
+                            // (owner decision E11); presenting it waits for the next turn
+                            DispatchQueue.main.async { bridge.showRoomFilePicker = true }
                         }
                     case nil: break
                     }
@@ -218,14 +219,31 @@ final class RustBridge: ObservableObject {
     func scanFailed(_ kind: ScanKind, message: String) {
         showQRScanner = false
         showRoomCapture = false
+        showRoomFilePicker = false
         guard let app else { return }
         fl_app_scan_failed(app, kind.rawValue, message)
         reschedule()
     }
 
+    /// A RoomPlan export picked in Files (no LiDAR, owner decision E11) goes to Rust like
+    /// a scan; a file that cannot be read ends the import with a message.
+    func roomFilePicked(_ url: URL) {
+        showRoomFilePicker = false
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        // the importer reads at most 16 MiB of JSON (crates/house/src/import/roomplan.rs)
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard size <= 16 << 20, let data = try? Data(contentsOf: url) else {
+            scanFailed(.room, message: "This file cannot be read as a RoomPlan export.")
+            return
+        }
+        scanned(.room, payload: data)
+    }
+
     func scanned(_ kind: ScanKind, payload: Data) {
         showQRScanner = false
         showRoomCapture = false
+        showRoomFilePicker = false
         guard let app else { return }
         payload.withUnsafeBytes { buf in
             fl_app_scanned(app, kind.rawValue, buf.bindMemory(to: UInt8.self).baseAddress, buf.count)

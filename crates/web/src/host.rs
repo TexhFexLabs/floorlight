@@ -509,7 +509,7 @@ impl Host for WebHost {
     fn prefs(&mut self) -> floorlight_ui::app::DevicePrefs {
         #[cfg(feature = "demo-site")]
         {
-            self.memory_settings.prefs
+            self.memory_settings.prefs.clone()
         }
         #[cfg(not(feature = "demo-site"))]
         {
@@ -523,13 +523,13 @@ impl Host for WebHost {
     fn set_prefs(&mut self, prefs: &floorlight_ui::app::DevicePrefs) {
         #[cfg(feature = "demo-site")]
         {
-            self.memory_settings.prefs = *prefs;
+            self.memory_settings.prefs = prefs.clone();
         }
         #[cfg(not(feature = "demo-site"))]
         {
             // the other device settings share the key: keep them
             let mut all = self.device_settings();
-            all.prefs = *prefs;
+            all.prefs = prefs.clone();
             store_settings(&all);
         }
     }

@@ -44,6 +44,10 @@ A 1.2 build that reads a house with an unknown enum variant fails with a RON par
   holds a point) in a new render module beside the field (`heat/points.rs`); a room's own
   sensor wins over points. Known kinds have fixed scales, others use their data's range.
   The field is refilled only when a bound value changes (no per-frame work).
+- [U] **Room switching opt-out** (owner decision E3, 2026-12-13). `Object.room_switch: bool`,
+  `true` by default and not written then (schema 2 files stay as they are). `false` keeps
+  the object out of the room's "All on", "All off" and brightness batches; it stays listed and
+  switches on its own. Set in the object inspector (`EditCommand::SetRoomSwitch`).
 - [C] **Kiosk screensaver.** `KioskSettings.orbit_s` (profile field `kiosk_orbit`, appended
   to `FieldKey`, `[kiosk] orbit_s`, off by default, 10–3600 s): after that idle time the
   house turns at the demo site's idle speed (ADR 0053: 4°/s, 30 FPS). Input stops it, a

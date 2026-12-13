@@ -112,6 +112,16 @@ pub struct House {
     pub energy: Option<EnergyFlow>,
 }
 
+impl House {
+    /// Whether a camera object on some floor shows `entity` (owner decision E2,
+    /// 2026-12-13: a viewer only gets pictures of cameras placed in the house).
+    pub fn places_camera(&self, entity: &EntityRef) -> bool {
+        self.floors.iter().flat_map(|f| &f.objects).any(|o| {
+            o.kind == ObjectKind::Camera && o.entity.as_ref().is_some_and(|e| e.to_ref() == *entity)
+        })
+    }
+}
+
 /// A person shown in the house (1.3, ADR 0067).
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Person {
@@ -555,6 +565,11 @@ pub struct Object {
     /// An appliance's running and remaining-time sensors (1.3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appliance: Option<ApplianceBinding>,
+    /// `false`: the room's "All on" / "All off" leave this object alone (a fridge or
+    /// server plug; owner decision E3, 2026-12-13). Not written while `true`, so schema 2
+    /// files stay as they are.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub room_switch: bool,
 }
 
 /// A measurement point (reserved for the WiFi map).
@@ -583,6 +598,14 @@ pub struct View {
 
 fn is_false(b: &bool) -> bool {
     !*b
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Floor {

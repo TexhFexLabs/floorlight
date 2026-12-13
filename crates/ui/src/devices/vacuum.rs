@@ -1,5 +1,6 @@
-//! Robot vacuums (`vacuum.*`, 1.3): a tap starts or pauses the robot; the panel shows its
-//! state with start/pause and "back to the dock". Rooms are cleaned from the room sheet.
+//! Robot vacuums (`vacuum.*`, 1.3): a tap starts or pauses the robot; a start asks first
+//! (owner decision E4, 2026-12-13), a pause acts at once. The panel shows its state with
+//! start/pause and "back to the dock". Rooms are cleaned from the room sheet.
 
 use floorlight_core::{Replica, VisualState, onoff_visual};
 use floorlight_house::ObjectKind;
@@ -9,6 +10,14 @@ use super::{DeviceKind, PanelCtx};
 use crate::features::vacuum::{VacuumState, return_command, tap_command};
 
 pub struct Vacuum;
+
+/// A tap on the robot in `state` starts it.
+fn starts(state: &EntityState) -> bool {
+    !matches!(
+        VacuumState::of(&state.state),
+        VacuumState::Cleaning | VacuumState::Unknown
+    )
+}
 
 const BUSY: [f32; 3] = [0.3, 0.85, 0.55];
 
@@ -34,6 +43,16 @@ impl DeviceKind for Vacuum {
 
     fn on_tap(&self, replica: &Replica, id: &EntityRef) -> Option<Command> {
         tap_command(id, replica.view(id)?)
+    }
+
+    /// A whole-house clean is a big action for a stray tap: asks before a start, never
+    /// before a pause.
+    fn requires_confirmation(&self, state: &EntityState) -> bool {
+        starts(state)
+    }
+
+    fn tap_label(&self, state: &EntityState) -> Option<&'static str> {
+        starts(state).then_some("vacuum-start")
     }
 
     fn panel(&self, ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) -> Vec<Command> {

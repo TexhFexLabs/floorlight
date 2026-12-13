@@ -28,7 +28,7 @@ To ship the Rust core to another Xcode project: `ios/build-rust.sh --xcframework
 ## First start
 
 1. On the hub, open **Settings → Devices** and create a pairing code (or run `floorlight hub pair --role controller` on the hub machine).
-2. In the app, tap **Scan pairing code** and point the camera at the code. If the code carries the certificate fingerprint, the app checks it and pairs at once. Otherwise:
+2. In the app, tap **Scan pairing code** and point the camera at the code. If the code carries the certificate fingerprint, the app checks it and asks once, **Pair with <hub>?**; tap **Pair**. Otherwise:
 3. Type the hub's address (`192.168.1.10` or `hub.local:7420`) and tap **Continue**. Compare the fingerprint the app shows with the one next to the code on the hub, type the 6-digit code and tap **Pair**.
 
 **Try the demo** opens a demo house without a hub.
@@ -58,11 +58,11 @@ The app uses the system keyboard. If you prefer floorlight's own on-screen keybo
 
 ## Background and battery
 
-The app draws only when something changes. In the background it stops drawing; when you come back it reconnects to the hub at once and catches up.
+The app draws only when something changes. In the background it stops drawing; when you come back it reconnects to the hub at once and catches up. It tries the direct connection first (for up to 3 seconds) and then Home Assistant, so at home it is back on the faster LAN path even after a session away.
 
 ## Scanning rooms (RoomPlan)
 
-On an iPhone or iPad with LiDAR, **Import** in the editor opens Apple's room scan. Tap the cross to leave it without importing. When you tap the check mark, floorlight turns the scan into walls, doors, windows, rooms and furniture boxes and opens the import preview; saving needs the admin role on the hub. Details: [ADR 0074](../decisions/0074-roomplan-import.md).
+On an iPhone or iPad with LiDAR, **Import** in the editor opens Apple's room scan. Tap the cross to leave it without importing. When you tap the check mark, floorlight turns the scan into walls, doors, windows, rooms and furniture boxes and opens the import preview; saving needs the admin role on the hub. On a device without LiDAR, **Import** opens Files instead: pick a RoomPlan export (the JSON of a scan made on another device) and it goes through the same preview. Details: [ADR 0074](../decisions/0074-roomplan-import.md).
 
 ## Limits
 

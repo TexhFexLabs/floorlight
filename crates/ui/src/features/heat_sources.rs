@@ -21,7 +21,33 @@ pub enum HeatSource {
     /// Each room's power (its meter, else the sum of its objects).
     Power,
     /// Numeric sensors of one kind: the [`sensor_key`] (device class or `unit:<unit>`).
-    Sensor(Box<str>),
+    /// Shared, so the device prefs that keep it copy without allocating (E1).
+    Sensor(std::sync::Arc<str>),
+}
+
+impl HeatSource {
+    /// The stored spelling of an extra source (owner decision E1): `power` or
+    /// `sensor:<key>`. `None` for a built-in value (stored by its own name) and for a key
+    /// the `k=v;k=v` storage cannot carry.
+    pub fn as_pref(&self) -> Option<String> {
+        match self {
+            Self::Builtin(_) => None,
+            Self::Power => Some("power".into()),
+            Self::Sensor(key) if key.is_empty() || key.contains([';', '=']) => None,
+            Self::Sensor(key) => Some(format!("sensor:{key}")),
+        }
+    }
+
+    /// The inverse of [`HeatSource::as_pref`].
+    pub fn parse_pref(s: &str) -> Option<Self> {
+        match s {
+            "power" => Some(Self::Power),
+            _ => {
+                let key = s.strip_prefix("sensor:")?;
+                (!key.is_empty() && !key.contains([';', '='])).then(|| Self::Sensor(key.into()))
+            }
+        }
+    }
 }
 
 /// Where a room's value comes from.
@@ -158,12 +184,12 @@ pub fn discover(house: &House, replica: &Replica) -> Vec<SourceEntry> {
         let Some(key) = sensor_key(s) else { return };
         let i = match sensors
             .iter()
-            .position(|x| x.source == HeatSource::Sensor(key.clone()))
+            .position(|x| matches!(&x.source, HeatSource::Sensor(k) if **k == *key))
         {
             Some(i) => i,
             None => {
                 sensors.push(SourceEntry {
-                    source: HeatSource::Sensor(key),
+                    source: HeatSource::Sensor(key.into()),
                     rooms: 0,
                     points: 0,
                 });

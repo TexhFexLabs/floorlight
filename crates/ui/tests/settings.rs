@@ -142,7 +142,7 @@ fn client_shows_hub_status_and_version_mismatch() {
 fn language_switch_applies_next_frame() {
     let (mut shell, _s, mut host) = open_settings((1920, 1080), Role::Admin, "en");
     let mut s = host.device.clone();
-    s.prefs = host.prefs;
+    s.prefs = host.prefs.clone();
     s.language = Some("de".into());
     shell.ui.settings_action = Some(SettingsAction::SaveDevice(Box::new(s)));
     shell.ui_pass_for_test(200, &mut host);
