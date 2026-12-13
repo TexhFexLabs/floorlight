@@ -1,8 +1,10 @@
-//! Auto quality (P5.3.2, Q3: A; ADR 0065): one level down when the p95 of a window of
-//! interaction frames exceeds the orbit budget; never back up a level within a session.
-//! Touch devices use shorter windows. Below Low a dynamic resolution steps the render
-//! scale down to 0.5 and back up after fast windows. Where Auto ended is stored per device
-//! and is the next session's start.
+//! Auto quality (P5.3.2, Q3: A; ADR 0065, ADR 0076): one level down when the p95 of a
+//! window of interaction frames exceeds the orbit budget, one level up after a run of fast
+//! windows, never above the device's ceiling and never back into a level it left in this
+//! session. The first second and single hitches (shader builds, a tab coming back) do not
+//! count. Touch devices use shorter windows. Below Low a dynamic resolution steps the
+//! render scale down to 0.5 and back up after fast windows. Where Auto ended is stored per
+//! device and is the next session's start.
 
 use floorlight_render::Quality;
 
@@ -72,6 +74,15 @@ fn rank(q: Quality) -> u8 {
     }
 }
 
+/// One level higher (ADR 0076): Low → Mobile → Medium → High; High stays.
+fn step_up(q: Quality) -> Quality {
+    match q {
+        Quality::Low => Quality::Mobile,
+        Quality::Mobile => Quality::Medium,
+        _ => Quality::High,
+    }
+}
+
 /// Watches interaction frames and says when to step.
 #[derive(Clone, Debug)]
 pub struct AutoQuality {
@@ -83,8 +94,13 @@ pub struct AutoQuality {
     slow: u32,
     /// Frames above the fast limit (`FAST_SHARE × THRESHOLD_MS`).
     not_fast: u32,
-    /// Fast windows in a row at a reduced resolution.
+    /// Fast windows in a row at a reduced resolution, or at full resolution below the
+    /// ceiling.
     fast_windows: u32,
+    /// The highest level Auto may climb to; lowered to every level it steps down to.
+    ceiling: Quality,
+    /// Interaction frames before this time do not count (`None`: not started yet).
+    warm_until: Option<u64>,
 }
 
 impl AutoQuality {
@@ -101,8 +117,16 @@ impl AutoQuality {
     pub const FAST_WINDOWS: u32 = 2;
     /// The dynamic resolution steps below Low (ADR 0065).
     pub const RESOLUTIONS: [f32; 4] = [1.0, 0.85, 0.7, 0.5];
+    /// Fast windows in a row at full resolution before a level up (ADR 0076).
+    pub const UP_WINDOWS: u32 = 3;
+    /// The first interaction this long after the start does not count (ADR 0076): the
+    /// house is still being built and the pipelines compiled.
+    pub const WARMUP_MS: u64 = 1_000;
+    /// A single frame longer than this is a hitch, not a slow device (ADR 0076).
+    pub const HITCH_MS: f32 = 250.0;
 
-    pub fn new(start: AutoStep, touch: bool) -> Self {
+    /// Auto starting at `start`, climbing at most to `ceiling`.
+    pub fn new(start: AutoStep, ceiling: Quality, touch: bool) -> Self {
         Self {
             step: start,
             touch,
@@ -111,6 +135,12 @@ impl AutoQuality {
             slow: 0,
             not_fast: 0,
             fast_windows: 0,
+            ceiling: if rank(ceiling) < rank(start.level) {
+                start.level
+            } else {
+                ceiling
+            },
+            warm_until: None,
         }
     }
 
@@ -144,7 +174,10 @@ impl AutoQuality {
     /// One drawn frame. `Some(step)`: switch to it now. Frames while nothing is being
     /// moved by the user do not count and do not reset the window. Allocation-free.
     pub fn on_frame(&mut self, now_ms: u64, frame_ms: f32, interacting: bool) -> Option<AutoStep> {
-        if !interacting {
+        if !interacting || frame_ms > Self::HITCH_MS {
+            return None;
+        }
+        if now_ms < *self.warm_until.get_or_insert(now_ms + Self::WARMUP_MS) {
             return None;
         }
         let start = *self.window_start.get_or_insert(now_ms);
@@ -165,6 +198,8 @@ impl AutoQuality {
             self.fast_windows = 0;
             if self.step.level != Quality::Low {
                 self.step = AutoStep::at(self.step.level.step_down());
+                // never back into the level it just left (no see-saw)
+                self.ceiling = self.step.level;
                 return Some(self.step);
             }
             let lower = self.resolution_step(-1)?;
@@ -178,6 +213,13 @@ impl AutoQuality {
                 self.step.resolution = self.resolution_step(1)?;
                 return Some(self.step);
             }
+        } else if fast && rank(self.step.level) < rank(self.ceiling) {
+            self.fast_windows += 1;
+            if self.fast_windows >= Self::UP_WINDOWS {
+                self.fast_windows = 0;
+                self.step = AutoStep::at(step_up(self.step.level));
+                return Some(self.step);
+            }
         } else {
             self.fast_windows = 0;
         }
@@ -188,6 +230,13 @@ impl AutoQuality {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Auto past its warm-up.
+    fn auto(start: AutoStep, ceiling: Quality, touch: bool) -> AutoQuality {
+        let mut q = AutoQuality::new(start, ceiling, touch);
+        q.warm_until = Some(0);
+        q
+    }
 
     /// Interaction frames every 20 ms from `t` for `ms`; returns the steps.
     fn run(q: &mut AutoQuality, t: &mut u64, ms: u64, frame: f32) -> Vec<AutoStep> {
@@ -206,7 +255,7 @@ mod tests {
 
     #[test]
     fn steps_down_after_three_seconds_over_budget() {
-        let mut q = AutoQuality::new(AutoStep::at(Quality::High), false);
+        let mut q = auto(AutoStep::at(Quality::High), Quality::High, false);
         let mut t = 0;
         assert_eq!(levels(&run(&mut q, &mut t, 3_000, 40.0)), [Quality::Medium]);
         assert_eq!(levels(&run(&mut q, &mut t, 3_000, 40.0)), [Quality::Mobile]);
@@ -215,7 +264,7 @@ mod tests {
 
     #[test]
     fn idle_frames_and_short_bursts_do_not_count() {
-        let mut q = AutoQuality::new(AutoStep::at(Quality::High), false);
+        let mut q = auto(AutoStep::at(Quality::High), Quality::High, false);
         for t in (0..10_000).step_by(20) {
             assert_eq!(q.on_frame(t, 80.0, false), None, "not interacting");
         }
@@ -229,7 +278,7 @@ mod tests {
     /// frames have a p95 of 45 ms and step down.
     #[test]
     fn uneven_frames_step_down_by_p95() {
-        let mut q = AutoQuality::new(AutoStep::at(Quality::High), false);
+        let mut q = auto(AutoStep::at(Quality::High), Quality::High, false);
         let mut steps = Vec::new();
         for (i, t) in (0..3_100u64).step_by(20).enumerate() {
             let ms = if i % 2 == 0 { 20.0 } else { 45.0 };
@@ -237,16 +286,17 @@ mod tests {
         }
         assert_eq!(levels(&steps), [Quality::Medium]);
         // 3 % slow frames: p95 is fast, no step
-        let mut q = AutoQuality::new(AutoStep::at(Quality::High), false);
+        let mut q = auto(AutoStep::at(Quality::High), Quality::High, false);
         for (i, t) in (0..9_000u64).step_by(20).enumerate() {
             let ms = if i % 33 == 0 { 80.0 } else { 20.0 };
             assert_eq!(q.on_frame(t, ms, true), None);
         }
     }
 
+    /// ADR 0076: never back into a level it stepped down from in this session.
     #[test]
-    fn never_steps_a_level_up() {
-        let mut q = AutoQuality::new(AutoStep::at(Quality::High), false);
+    fn never_steps_back_into_a_level_it_left() {
+        let mut q = auto(AutoStep::at(Quality::High), Quality::High, false);
         let mut t = 0;
         run(&mut q, &mut t, 3_000, 40.0);
         assert!(run(&mut q, &mut t, 10_000, 5.0).is_empty());
@@ -256,10 +306,10 @@ mod tests {
     /// ADR 0065: touch devices decide after 1.5 s.
     #[test]
     fn steps_faster_on_touch() {
-        let mut q = AutoQuality::new(AutoStep::at(Quality::Mobile), true);
+        let mut q = auto(AutoStep::at(Quality::Mobile), Quality::Mobile, true);
         let mut t = 0;
         assert_eq!(levels(&run(&mut q, &mut t, 1_500, 40.0)), [Quality::Low]);
-        let mut desk = AutoQuality::new(AutoStep::at(Quality::Mobile), false);
+        let mut desk = auto(AutoStep::at(Quality::Mobile), Quality::Mobile, false);
         let mut t = 0;
         assert!(run(&mut desk, &mut t, 1_500, 40.0).is_empty());
     }
@@ -268,7 +318,7 @@ mod tests {
     /// two fast windows in a row; a window in between that is neither keeps it.
     #[test]
     fn dynamic_resolution_below_low_with_hysteresis() {
-        let mut q = AutoQuality::new(AutoStep::at(Quality::Low), true);
+        let mut q = auto(AutoStep::at(Quality::Low), Quality::Low, true);
         let mut t = 0;
         let res = |s: &[AutoStep]| s.iter().map(|s| s.resolution).collect::<Vec<_>>();
         assert_eq!(res(&run(&mut q, &mut t, 1_500, 40.0)), [0.85]);
@@ -290,6 +340,38 @@ mod tests {
                 .all(|s| s.level == Quality::Low)
         );
         assert_eq!(q.step().resolution, 1.0, "full resolution again");
+    }
+
+    /// ADR 0076: a phone that started at Low (a slow first load, stored) climbs back one
+    /// level per run of fast windows, up to its ceiling, and no further.
+    #[test]
+    fn climbs_back_up_to_the_ceiling() {
+        let mut q = auto(AutoStep::at(Quality::Low), Quality::High, true);
+        let mut t = 0;
+        // 60 Hz frames: fast. Three 1.5 s windows per level.
+        assert_eq!(levels(&run(&mut q, &mut t, 4_600, 16.7)), [Quality::Mobile]);
+        assert_eq!(levels(&run(&mut q, &mut t, 4_600, 16.7)), [Quality::Medium]);
+        assert_eq!(levels(&run(&mut q, &mut t, 4_600, 16.7)), [Quality::High]);
+        assert!(run(&mut q, &mut t, 20_000, 16.7).is_empty(), "the ceiling");
+        // not fast enough (25 ms): no climb
+        let mut q = auto(AutoStep::at(Quality::Mobile), Quality::High, true);
+        assert!(run(&mut q, &mut t, 20_000, 25.0).is_empty());
+    }
+
+    /// ADR 0076: single hitches and the first second do not step down.
+    #[test]
+    fn hitches_and_the_warm_up_do_not_count() {
+        let mut q = auto(AutoStep::at(Quality::Mobile), Quality::Mobile, true);
+        for (i, t) in (0..6_000u64).step_by(20).enumerate() {
+            let ms = if i % 10 == 0 { 400.0 } else { 16.7 };
+            assert_eq!(q.on_frame(t, ms, true), None, "hitch at {t}");
+        }
+        let mut q = AutoQuality::new(AutoStep::at(Quality::Mobile), Quality::Mobile, true);
+        // slow while the house loads, then smooth: the window starts after the warm-up
+        for t in (0..3_000u64).step_by(20) {
+            let ms = if t < 900 { 60.0 } else { 16.7 };
+            assert_eq!(q.on_frame(t, ms, true), None, "at {t}");
+        }
     }
 
     /// ADR 0065: a phone that stepped to Low at 0.7 last time starts there; a stored step

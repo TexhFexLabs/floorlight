@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Walls: the automatic cutaway no longer leaves walls standing that you look at from the
+  front or lowers walls you look at from behind. A wall line that is a facade on one part and
+  an inside wall on the other is now decided per part, a facade next to a terrace faces the
+  terrace, and inside walls drop as soon as they hide part of the room behind them (they stay
+  up when seen edge-on or from above). ADR 0075.
+- Quality "Auto" climbs back up when the device has headroom (Low → Mobile → Medium → High),
+  ignores the first second and single hitches, and no longer gets stuck at Low after one slow
+  first load. ADR 0076.
+
 ## [1.3.0-rc.2] – 2026-12-13
 
 Second release candidate: the owner's decisions on the open questions and fixes from the

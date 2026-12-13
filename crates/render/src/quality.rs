@@ -235,6 +235,16 @@ pub fn auto_level(backend: wgpu::Backend, adapter_name: &str, touch: bool) -> Qu
     }
 }
 
+/// The highest level Auto may climb to on its own (ADR 0076): High everywhere (Ultra is
+/// never picked by Auto), except on the Pi's V3D, which stays at its start.
+pub fn auto_ceiling(adapter_name: &str) -> Quality {
+    if adapter_name.to_ascii_uppercase().contains("V3D") {
+        Quality::Low
+    } else {
+        Quality::High
+    }
+}
+
 impl Quality {
     /// One level lower; Low stays Low.
     pub fn step_down(self) -> Self {
@@ -502,6 +512,14 @@ mod tests {
         assert!((low.with_resolution(0.5).scale - 0.375).abs() < 1e-6);
         assert!((low.with_resolution(0.1).scale - 0.375).abs() < 1e-6);
         assert_eq!(low.with_resolution(2.0).scale, 0.75);
+    }
+
+    /// ADR 0076: Auto may climb to High (never Ultra); the Pi stays where it starts.
+    #[test]
+    fn auto_ceiling_is_high_except_on_the_pi() {
+        assert_eq!(auto_ceiling(""), Quality::High);
+        assert_eq!(auto_ceiling("Apple A17 Pro GPU"), Quality::High);
+        assert_eq!(auto_ceiling("V3D 7.1.10.2"), Quality::Low);
     }
 
     /// ADR 0065: Auto starts touch devices at Mobile and never at High.
