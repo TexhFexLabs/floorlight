@@ -2,6 +2,8 @@
 # monochrome web-app style. Colours are sRGB hex, floorlight converts them to linear.
 name = "Mono Dark"
 dark = true
+# a soft glow on the white lines: the plan reads as lit, not as grey blocks (ADR 0077)
+edge_glow = 0.4
 
 [colors]
 background = "#000000"

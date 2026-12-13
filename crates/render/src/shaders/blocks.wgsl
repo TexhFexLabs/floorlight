@@ -21,6 +21,8 @@ struct VsOut {
     @location(3) wpos: vec3<f32>,
     // the room key whose lamps light it (L2)
     @location(4) @interpolate(flat) room: u32,
+    // the floor's dim factor (the neon rim fades with it, ADR 0077)
+    @location(5) @interpolate(flat) dim: f32,
 };
 
 // A spot is drawn at least this many CSS pixels across (scene `SPOT_MIN_CSS_PX`, ADR 0064).
@@ -71,11 +73,14 @@ fn vs_main(v: VsIn) -> VsOut {
     out.emissive = vec4<f32>(v.emissive.rgb, v.emissive.a * st.z);
     out.wpos = wpos;
     out.room = v.slot.z;
+    out.dim = st.z;
     return out;
 }
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let lit = shade(in.color.rgb, in.normal, in.wpos, lamp_light(in.normal, in.wpos, in.room)) + in.emissive.rgb * in.emissive.a;
+    // the neon plan look (ADR 0077): darker part bodies with a rim; the emitters keep theirs
+    let base = neon_body(in.color.rgb, NEON_PART_BODY);
+    let lit = shade(base, in.normal, in.wpos, lamp_light(in.normal, in.wpos, in.room)) + neon_rim(in.normal, in.wpos) * in.dim + in.emissive.rgb * in.emissive.a;
     return finish(lit);
 }

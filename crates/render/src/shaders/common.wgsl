@@ -225,6 +225,39 @@ fn shade(color: vec3<f32>, n: vec3<f32>, world: vec3<f32>, lamps: vec3<f32>) -> 
     return color * (hemi + light.sun.rgb * (lambert * vis)) + lamp_albedo * lamps;
 }
 
+// The neon plan look (ADR 0077), scaled by the theme's glow (colors.edge.w, 0 = off) at
+// every quality level: bodies fall toward the background so the glowing lines carry the
+// shape, grazing faces catch a rim in the edge colour (glassy, without transparency), and
+// the lamps' pools on the floor grow brighter.
+// Body darkening at full look: wall sides, wall tops, parts. The look is full from a glow
+// of 0.5 on (`neon_look`), so a subtle theme still gets clearly darker bodies.
+const NEON_WALL_SIDE: f32 = 0.75;
+const NEON_WALL_TOP: f32 = 0.3;
+const NEON_PART_BODY: f32 = 0.45;
+const NEON_RIM: f32 = 0.12;
+const NEON_POOL: f32 = 0.5;
+
+fn neon_look() -> f32 {
+    return clamp(colors.edge.w * 2.0, 0.0, 1.0);
+}
+
+// `base` darkened toward the background by `body` at the full look.
+fn neon_body(base: vec3<f32>, body: f32) -> vec3<f32> {
+    return mix(base, colors.background.rgb, body * neon_look());
+}
+
+// The rim light of a face with normal `n` at `world`, in the edge colour: only faces seen
+// nearly edge-on catch it.
+fn neon_rim(n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    if (colors.edge.w <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let v = normalize(globals.eye.xyz - world);
+    let g = 1.0 - abs(dot(normalize(n), v));
+    let g2 = g * g;
+    return colors.edge.rgb * (NEON_RIM * colors.edge.w * g2 * g2 * g);
+}
+
 // Greys the colour out by `colors.params.x` (disconnected, P2.1.6).
 fn finish(c: vec3<f32>) -> vec4<f32> {
     let grey = vec3<f32>(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)) * 0.6);

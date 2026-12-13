@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The 3D scene looks like a neon floor plan (ADR 0077): in Neon and in Mono Dark, the
+  default dark theme, the lines glow softly at every quality level, phones and the Home
+  Assistant panel included, wall and object bodies turn dark like glass, and lamps light
+  brighter pools on the floor. Quality Ultra still adds its wider glow on top. Neon's glow
+  is a little stronger (0.6); other themes look as before. A theme file turns the look on
+  with `edge_glow`.
+
 ## [1.3.0-rc.2] – 2026-12-13
 
 Second release candidate: the owner's decisions on the open questions and fixes from the

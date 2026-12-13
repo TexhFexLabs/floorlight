@@ -50,7 +50,7 @@ struct ColorsUniform {
     wall: [f32; 4],
     floor: [f32; 4],
     edge: [f32; 4],
-    /// x: desaturation.
+    /// x: desaturation; y: the edge halo's strength (0 = off, ADR 0077).
     params: [f32; 4],
     /// What dimmed geometry fades toward.
     background: [f32; 4],
@@ -78,7 +78,7 @@ impl From<&Palette> for ColorsUniform {
         Self {
             wall: p.wall,
             floor: p.floor,
-            // w: the edge glow's strength (edges.wgsl `fs_glow`)
+            // w: the theme's glow strength (edges.wgsl `fs_glow`, the neon look in common.wgsl)
             edge: [p.edge[0], p.edge[1], p.edge[2], p.edge_glow],
             params: [0.0; 4],
             background: p.background,
@@ -89,6 +89,12 @@ impl From<&Palette> for ColorsUniform {
             outdoor_floor: p.outdoor_floor,
         }
     }
+}
+
+/// The edge halo's strength (ADR 0077): the theme's `edge_glow` where the level draws the
+/// halo, else 0 (edges.wgsl reads it from `colors.params.y`).
+fn edge_halo_strength(q: &crate::quality::QualitySettings, p: &Palette) -> f32 {
+    if q.edge_halo { p.edge_glow } else { 0.0 }
 }
 
 /// The heatmap's layered field on the GPU (a 1 × 1 × 1 empty one while off).
@@ -179,6 +185,8 @@ pub struct Renderer {
     globals: TrackedBuffer,
     colors: TrackedBuffer,
     desaturation: f32,
+    /// The edge halo's strength in the colours uniform ([`edge_halo_strength`]).
+    edge_halo: f32,
     bgl: wgpu::BindGroupLayout,
     slots: SlotTexture,
     heat: HeatTexture,
@@ -1144,7 +1152,8 @@ fn scene_pipelines(
             body: include_str!("shaders/edges.wgsl"),
             buffers: &[Some(edge_layout.clone())],
             cull: None,
-            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+            // premultiplied: the core blends over, the halo adds (ADR 0077)
+            blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
             depth_write: false,
             depth_compare: wgpu::CompareFunction::LessEqual,
             entries: ("vs_main", "fs_main"),
@@ -1164,7 +1173,7 @@ fn scene_pipelines(
             blend: Some(wgpu::BlendState::ALPHA_BLENDING),
             depth_write: false,
             depth_compare: wgpu::CompareFunction::Greater,
-            entries: ("vs_main", "fs_hidden"),
+            entries: ("vs_hidden", "fs_hidden"),
         },
     );
     // the edge glow (ADR 0056): the same segments, wide and soft, added on top
@@ -1377,7 +1386,19 @@ impl Renderer {
             &gpu.device,
             "colours",
             uniform,
-            bytemuck::bytes_of(&ColorsUniform::from(&palette)),
+            bytemuck::bytes_of(&ColorsUniform {
+                // `new` starts at High (below), which draws the halo
+                params: [
+                    0.0,
+                    edge_halo_strength(
+                        &crate::quality::QualitySettings::of(crate::quality::Quality::High),
+                        &palette,
+                    ),
+                    0.0,
+                    0.0,
+                ],
+                ..ColorsUniform::from(&palette)
+            }),
             &gpu.mem,
         );
         let entry = |binding: u32, visibility: wgpu::ShaderStages| wgpu::BindGroupLayoutEntry {
@@ -1511,6 +1532,7 @@ impl Renderer {
             globals,
             colors,
             desaturation: 0.0,
+            edge_halo: edge_halo_strength(&quality, &palette),
             bgl,
             slots,
             heat,
@@ -1606,6 +1628,7 @@ impl Renderer {
         self.glow.cones = q.cones;
         self.lamps.set_max(q.lamp_lights as usize);
         self.quality = q;
+        self.write_params(gpu);
         self.resolve_draws();
         self.remake_targets(gpu);
     }
@@ -1679,6 +1702,7 @@ impl Renderer {
             bytemuck::cast_slice(&[c.wall_side, c.glow, c.outdoor_floor]),
         );
         self.grid.set_palette(gpu, &palette);
+        self.write_params(gpu);
     }
 
     /// Moves the ground grid to the active floor's elevation (P8.2.3, D15).
@@ -1903,16 +1927,29 @@ impl Renderer {
             return;
         }
         self.desaturation = amount;
-        let offset = std::mem::offset_of!(ColorsUniform, params) as u64;
-        gpu.queue.write_buffer(
-            &self.colors.buffer,
-            offset,
-            bytemuck::bytes_of(&[amount, 0.0, 0.0, 0.0]),
-        );
+        self.write_params(gpu);
     }
 
     pub fn desaturation(&self) -> f32 {
         self.desaturation
+    }
+
+    /// Writes `params` of the colours uniform: the desaturation and the edge halo's
+    /// strength (from the level and the theme, ADR 0077). Never called per frame.
+    fn write_params(&mut self, gpu: &GpuContext) {
+        self.edge_halo = edge_halo_strength(&self.quality, &self.palette);
+        let offset = std::mem::offset_of!(ColorsUniform, params) as u64;
+        gpu.queue.write_buffer(
+            &self.colors.buffer,
+            offset,
+            bytemuck::bytes_of(&[self.desaturation, self.edge_halo, 0.0, 0.0]),
+        );
+    }
+
+    /// The edge halo's strength the edges are drawn with: the theme's `edge_glow` where
+    /// the level allows the halo, else 0 (ADR 0077).
+    pub fn edge_halo(&self) -> f32 {
+        self.edge_halo
     }
 
     fn rebind(&mut self, gpu: &GpuContext) {

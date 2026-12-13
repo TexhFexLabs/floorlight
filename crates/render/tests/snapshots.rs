@@ -1305,3 +1305,38 @@ fn neon_glow_ultra() {
     assert!(r.edge_glow_drawn());
     check("neon_glow_ultra", &gpu, &img);
 }
+
+/// The neon plan look (ADR 0077): the devices house at night with lamps on, in Neon and in
+/// Mono Dark at the phones' Mobile level, where the halo, the dark bodies and the bright
+/// pools must show without the Ultra glow. The references are Metal only; elsewhere it
+/// reports.
+#[test]
+fn neon_plan_mobile() {
+    let house = from_ron_str(include_str!("../../../examples/houses/devices.ron")).unwrap();
+    let geo = build_geometry(&house).unwrap();
+    let gpu = common::gpu();
+    for (name, toml) in [
+        (
+            "neon_plan_mobile",
+            include_str!("../../app/themes/neon.toml"),
+        ),
+        (
+            "mono_dark_plan_mobile",
+            include_str!("../../app/themes/mono-dark.toml"),
+        ),
+    ] {
+        let palette = theme_palette(toml);
+        assert!(palette.edge_glow > 0.0, "{name}: a glowing theme");
+        let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, SIZE, palette);
+        let mut objects = object_instances(&house, &palette);
+        light_lamps(&house, &mut objects, |_| WARM_WHITE);
+        r.set_house(&gpu, &geo, &objects);
+        r.set_quality(&gpu, QualitySettings::of(Quality::Mobile));
+        let (min, max) = bounds(&geo);
+        let img = render_offscreen(&gpu, &mut r, &iso_camera(min, max, SIZE), SIZE);
+        sanity(&img);
+        assert!(r.edge_halo() > 0.0, "{name}: the halo is on");
+        assert!(!r.edge_glow_drawn(), "{name}: no wide glow below Ultra");
+        check(name, &gpu, &img);
+    }
+}

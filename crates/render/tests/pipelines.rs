@@ -929,6 +929,59 @@ fn edge_glow_draws_only_at_ultra_with_a_glowing_theme() {
     }
 }
 
+/// ADR 0077: a glowing theme's halo is drawn inside the edge pass at every level, so it
+/// costs no extra draw; it brightens the lines, follows the theme's strength and is off
+/// for themes without glow or where the level turns it off.
+#[test]
+fn edge_halo_at_every_level_without_an_extra_draw() {
+    let gpu = common::gpu();
+    let h = house("minimal");
+    let geo = build_geometry(&h).unwrap();
+    let plain = Palette::blueprint_dark_placeholder();
+    let neon = Palette {
+        edge_glow: 0.6,
+        ..plain
+    };
+    let size = (200, 120);
+    let lum = |px: &[u8]| {
+        px.chunks(4)
+            .map(|c| u64::from(c[0]) + u64::from(c[1]) + u64::from(c[2]))
+            .sum::<u64>()
+    };
+    for q in [
+        Quality::Low,
+        Quality::Mobile,
+        Quality::Medium,
+        Quality::High,
+    ] {
+        let mut r = Renderer::new(&gpu, OFFSCREEN_FORMAT, size, plain);
+        r.set_house(&gpu, &geo, &object_instances(&h, &plain));
+        r.set_quality(&gpu, QualitySettings::of(q));
+        let base = draw_calls(&gpu, &mut r, size);
+        assert_eq!(r.edge_halo(), 0.0, "{q:?}: no halo without glow");
+        let dark = lum(&readback_rgba(&gpu, r.scene_texture(), r.render_size()));
+
+        r.set_palette(&gpu, neon);
+        assert_eq!(draw_calls(&gpu, &mut r, size), base, "{q:?}: no extra draw");
+        assert_eq!(r.edge_halo(), 0.6, "{q:?}");
+        assert!(!r.edge_glow_drawn(), "{q:?}: the wide glow stays Ultra's");
+        let lit = lum(&readback_rgba(&gpu, r.scene_texture(), r.render_size()));
+        assert!(
+            lit > dark,
+            "{q:?}: the halo brightens the lines: {lit} vs {dark}"
+        );
+
+        r.set_quality(
+            &gpu,
+            QualitySettings {
+                edge_halo: false,
+                ..QualitySettings::of(q)
+            },
+        );
+        assert_eq!(r.edge_halo(), 0.0, "{q:?}: the level can turn it off");
+    }
+}
+
 /// ADR 0064: the edge core is one CSS pixel at the display scale and the render scale,
 /// never below one scene pixel.
 #[test]

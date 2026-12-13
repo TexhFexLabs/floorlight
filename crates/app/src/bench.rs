@@ -226,7 +226,9 @@ pub fn run_bench(
     }
     // a bench-only experiment knob to split the cost of a level (preview 5 performance):
     // `shadow1024`, `noblur`, `nomsaa`, and for `ui-anim` `noblit`, `noegui`, `nopanel`
-    // (P8.14.2), `edgeglow` (Neon's edge glow at 0.5 at any level, P10.4.3), comma-separated
+    // (P8.14.2), `edgeglow` (Neon's edge glow at 0.5 at any level, P10.4.3), `halo` (a
+    // glowing theme at 0.5 at the level as it is: the edge halo and the neon bodies, ADR
+    // 0077), `nohalo` (no edge halo), comma-separated
     let tweak = std::env::var("FLOORLIGHT_BENCH_TWEAK").unwrap_or_default();
     let tweaked = |k: &str| tweak.split(',').any(|t| t.trim() == k);
     if !tweak.is_empty() {
@@ -238,13 +240,15 @@ pub fn run_bench(
                 "nomsaa" => settings.msaa = 1,
                 // the glow is an Ultra feature (ADR 0056 addendum 2); measure it anywhere
                 "edgeglow" => settings.edge_glow = true,
+                // the halo is on at every level (ADR 0077); measure the level without it
+                "nohalo" => settings.edge_halo = false,
                 _ => {}
             }
         }
         tracing::info!(tweak = %t, ?settings, "bench tweak");
     }
     renderer.set_quality(&gpu, settings);
-    if tweaked("edgeglow") {
+    if tweaked("edgeglow") || tweaked("halo") {
         let palette = Palette {
             edge_glow: 0.5,
             ..*renderer.palette()
