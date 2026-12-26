@@ -2,6 +2,9 @@
 target/
 /dist/
 /dist-demo/
+/web/node_modules/
+/web/dist/
+/web/.svelte-kit/
 
 # Secrets and local overrides - never commit
 .env*
