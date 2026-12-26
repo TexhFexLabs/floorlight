@@ -66,7 +66,7 @@
   /* Layout metrics */
   --header-h: 48px;
   --drawer-w: 360px;
-  --tabbar-h: 58px;
+  --tabbar-h: 56px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
@@ -83,6 +83,14 @@
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --t-fast: 120ms;
   --t-med: 220ms;
+}
+
+/* Home Assistant Companion App & Web Ingress iframe: HA already owns the top & bottom safe areas */
+html[data-embedded='true'] {
+  --safe-top: 0px;
+  --safe-bottom: 0px;
+  --header-h: 44px;
+  --tabbar-h: 52px;
 }
 
 html[data-theme='light'] {

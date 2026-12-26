@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0-rc.1] – 2026-12-26
+
+Release candidate with polished Dark Architectural Glass + Neon 3D aesthetics, borderless
+room typography, and iOS Home Assistant Companion app layout fixes.
+
+### Changed
+
+- **Dark Architectural Glass + Neon 3D visuals**: Deep dark slate-glass walls with subtle
+  floor-crease ambient occlusion, refined cool/warm architectural 3-point lighting, soft
+  midnight atmosphere glow under the floor plan, richer room-bound lamp light pools with
+  additive 3D lamp halos, crystalline translucent glass windows (warm amber accent when
+  open), and textured timber/slate terrace surfaces.
+- **Borderless architectural room labels**: Replaced heavy dark pill boxes on the 3D floor
+  plan with weightless floating typography, semantic cool/mild/warm temperature tints, and
+  subtle breathing presence indicators.
+- **Mobile 3D chrome**: Compact horizontal 4-tool capsule docked top-right on phones (no
+  longer overlapping the floor plan) and portrait-aware camera framing so the full apartment
+  fits comfortably on iPhone screens.
+
+### Fixed
+
+- **iOS Home Assistant Companion app borders**: Detect HA Ingress iframe embedding
+  (`data-embedded="true"`) so WKWebView no longer applies duplicate top/bottom safe-area
+  black bars below the native HA navigation header.
+
 ## [2.0.0] – 2026-12-26
 
 Major web architecture & design overhaul: ultra-lightweight Svelte 5 + Three.js WebGL2

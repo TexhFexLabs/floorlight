@@ -204,4 +204,10 @@
     pointer-events: none;
     z-index: 45;
   }
+  @media (max-width: 760px) {
+    .stats-hud {
+      left: 10px;
+      right: auto;
+    }
+  }
 </style>
