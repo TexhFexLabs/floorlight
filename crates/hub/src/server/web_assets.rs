@@ -43,24 +43,38 @@ pub fn embedded() -> bool {
 fn content_type(path: &str) -> &'static str {
     match path.rsplit('.').next().unwrap_or_default() {
         "html" => "text/html; charset=utf-8",
-        "js" => "text/javascript; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
         "wasm" => "application/wasm",
         "webmanifest" => "application/manifest+json",
         "png" => "image/png",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        "webp" => "image/webp",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
         "json" => "application/json",
         _ => "application/octet-stream",
     }
 }
 
-/// Built files carry a 16-digit content hash (`name-0123456789abcdef.js`) and never
-/// change; everything else is revalidated.
+/// Built files carry a content hash (`name-0123456789abcdef.js` or Vite's
+/// `assets/name-Ab12Cd34.js`) and never change; everything else is revalidated.
 fn is_hashed(path: &str) -> bool {
     let stem = path.rsplit_once('.').map_or(path, |(s, _)| s);
-    stem.rsplit_once('-').is_some_and(|(_, h)| {
+    let legacy_hex = stem.rsplit_once('-').is_some_and(|(_, h)| {
         h.len() == 16
             && h.bytes()
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-    })
+    });
+    let vite_asset = path.starts_with("assets/")
+        && stem.rsplit_once('-').is_some_and(|(_, h)| {
+            h.len() >= 8
+                && h.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        });
+    let font = path.starts_with("fonts/") && (path.ends_with(".woff2") || path.ends_with(".ttf"));
+    legacy_hex || vite_asset || font
 }
 
 /// Whether `Accept-Encoding` allows gzip (and does not refuse it with `q=0`).

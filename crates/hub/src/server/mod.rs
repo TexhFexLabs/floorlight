@@ -12,6 +12,7 @@ mod http;
 mod ingress;
 pub mod listener;
 pub mod tls;
+pub mod web_api;
 pub mod web_assets;
 
 pub use crate::fanout::Transport;
@@ -286,6 +287,7 @@ fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(|| async { "ok" }))
         .route("/ws", get(ws_upgrade))
+        .route("/ws/web", get(ws_web_upgrade))
         .route("/", get(http::root))
         .route("/auth", get(http::auth))
         .route("/pair", post(http::pair).get(http::pair_page))
@@ -297,6 +299,13 @@ fn router(state: AppState) -> Router {
                 .put(api_house_put)
                 .layer(axum::extract::DefaultBodyLimit::max(HOUSE_API_MAX)),
         )
+        .route(
+            "/api/web/geometry",
+            get(api_web_geometry_get)
+                .post(api_web_geometry_post)
+                .layer(axum::extract::DefaultBodyLimit::max(HOUSE_API_MAX)),
+        )
+        .route("/api/web/presets", get(api_web_presets))
         .fallback(get(http::asset))
         .layer(axum::extract::DefaultBodyLimit::max(http::MAX_BODY))
         .with_state(state)
@@ -455,6 +464,84 @@ async fn ws_upgrade(
         return (StatusCode::UNAUTHORIZED, "unknown or revoked device").into_response();
     };
     accept_upgrade(req, &key, role, device, transport, None, st.hub)
+}
+
+async fn ws_web_upgrade(
+    State(st): State<AppState>,
+    axum::Extension(conn): axum::Extension<ConnInfo>,
+    req: Request,
+) -> Response {
+    if !st.web.is_on() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let headers = req.headers();
+    let transport = Transport::of(conn.tls, conn.peer.ip(), headers);
+    let Some(key) = upgrade_key(headers) else {
+        return (StatusCode::BAD_REQUEST, "expected a WebSocket upgrade").into_response();
+    };
+    let token = match headers.get(header::ORIGIN) {
+        Some(origin) => {
+            if !same_origin(origin, headers.get(header::HOST), transport.secure) {
+                return (StatusCode::FORBIDDEN, "foreign origin").into_response();
+            }
+            http::cookie_token(headers).or_else(|| bearer(headers))
+        }
+        None => bearer(headers),
+    };
+    let Some(token) = token.map(str::to_string) else {
+        return (StatusCode::UNAUTHORIZED, "pair this device first").into_response();
+    };
+    let Some((device, role)) = st.hub.authenticate(token).await else {
+        return (StatusCode::UNAUTHORIZED, "unknown or revoked device").into_response();
+    };
+    web_api::accept_web_upgrade(req, &key, role, device, transport, None, st.hub)
+}
+
+async fn api_web_geometry_get(
+    State(st): State<AppState>,
+    axum::Extension(conn): axum::Extension<ConnInfo>,
+    uri: axum::http::Uri,
+    headers: HeaderMap,
+) -> Response {
+    if !st.web.is_on() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let secure = Transport::of(conn.tls, conn.peer.ip(), &headers).secure;
+    if let Err(e) = web_api::authenticate_web_http(&st.hub, &headers, secure).await {
+        return e.into_response();
+    }
+    web_api::geometry_get_response(&st.hub, uri.query()).await
+}
+
+async fn api_web_geometry_post(
+    State(st): State<AppState>,
+    axum::Extension(conn): axum::Extension<ConnInfo>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    if !st.web.is_on() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let secure = Transport::of(conn.tls, conn.peer.ip(), &headers).secure;
+    if let Err(e) = web_api::authenticate_web_http(&st.hub, &headers, secure).await {
+        return e.into_response();
+    }
+    web_api::geometry_post_response(&body)
+}
+
+async fn api_web_presets(
+    State(st): State<AppState>,
+    axum::Extension(conn): axum::Extension<ConnInfo>,
+    headers: HeaderMap,
+) -> Response {
+    if !st.web.is_on() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let secure = Transport::of(conn.tls, conn.peer.ip(), &headers).secure;
+    if let Err(e) = web_api::authenticate_web_http(&st.hub, &headers, secure).await {
+        return e.into_response();
+    }
+    web_api::presets_response()
 }
 
 /// The client's `Sec-WebSocket-Key` when the request is a version-13 WebSocket upgrade.
