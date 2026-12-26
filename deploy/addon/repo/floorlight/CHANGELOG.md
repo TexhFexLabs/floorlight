@@ -3,6 +3,11 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 2.1.0-rc.2
+- Improved iPhone / mobile startup camera framing so the entire floor plan fits comfortably with generous breathing room on launch.
+- Fixed overly close room & device tap zoom on mobile: tapping a room now zooms gently with full room context and smoothly shifts the 3D view upward above the mobile bottom sheet.
+- Cleaned up room sheet climate values (rounded temperature, humidity, CO₂, and power).
+
 ## 2.1.0-rc.1
 - Fixed oversized black top & bottom borders inside the iOS Home Assistant Companion app (embedded ingress safe-area fix) and moved mobile 3D tools cleanly out of the floor plan.
 - Replaced heavy dark room pills with clean, borderless floating architectural room labels and subtle temperature color tints.

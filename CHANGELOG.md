@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0-rc.2] – 2026-12-26
+
+Release candidate refining mobile 3D camera framing, room/device tap zoom, and bottom-sheet
+vertical centering on iPhone.
+
+### Fixed
+
+- **Mobile startup camera framing**: Replaced heuristic portrait zoom with exact perspective
+  bounding-box math (`hTan` / `vTan` + front-corner margin) and automatic initial refit when
+  iOS WKWebView settles viewport dimensions, keeping the entire floor plan framed with
+  comfortable breathing room on launch.
+- **Room & device tap zoom on mobile**: Focus distance is now aspect-ratio and room-span
+  aware instead of using a fixed desktop distance, preventing aggressive zoom-in into walls
+  or furniture when tapping a room on phones.
+- **Mobile bottom-sheet vertical stage shift**: Opening a room or device bottom sheet on
+  mobile smoothly shifts the 3D camera projection upward so the selected room stays centered
+  in the visible upper half above the sheet.
+- **Room climate KPI rounding**: Format room temperature (1 decimal), humidity, CO₂, and
+  power cleanly inside the room detail sheet.
+
 ## [2.1.0-rc.1] – 2026-12-26
 
 Release candidate with polished Dark Architectural Glass + Neon 3D aesthetics, borderless
