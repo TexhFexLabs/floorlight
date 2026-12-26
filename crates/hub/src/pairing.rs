@@ -44,40 +44,6 @@ impl std::fmt::Debug for Token {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn fingerprints_are_grouped_in_fours() {
-        let mut fp = [0u8; 32];
-        fp[0] = 0xab;
-        fp[1] = 0x12;
-        let s = super::format_fingerprint(&fp);
-        assert!(s.starts_with("AB12 0000 "), "{s}");
-        assert_eq!(s.split(' ').count(), 16);
-    }
-
-    #[test]
-    fn fingerprints_parse_back() {
-        let fp = [0xa1; 32];
-        let s = super::format_fingerprint(&fp);
-        assert_eq!(super::parse_fingerprint(&s), Some(fp));
-        assert_eq!(
-            super::parse_fingerprint(&s.to_lowercase().replace(' ', ":")),
-            Some(fp)
-        );
-        assert_eq!(super::parse_fingerprint("AB12"), None);
-        assert_eq!(super::parse_fingerprint(&"zz".repeat(32)), None);
-    }
-
-    #[test]
-    fn ct_eq_compares() {
-        assert!(super::ct_eq(b"abc", b"abc"));
-        assert!(!super::ct_eq(b"abc", b"abd"));
-        assert!(!super::ct_eq(b"abc", b"ab"));
-        assert!(super::ct_eq(b"", b""));
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PairError {
     /// No such code (or it was used already).
@@ -278,5 +244,39 @@ impl Pairing {
         self.fails = 0;
         let token = Token(hex(&random::<32>(&self.rng)).into());
         Ok((token, code.role))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn fingerprints_are_grouped_in_fours() {
+        let mut fp = [0u8; 32];
+        fp[0] = 0xab;
+        fp[1] = 0x12;
+        let s = super::format_fingerprint(&fp);
+        assert!(s.starts_with("AB12 0000 "), "{s}");
+        assert_eq!(s.split(' ').count(), 16);
+    }
+
+    #[test]
+    fn fingerprints_parse_back() {
+        let fp = [0xa1; 32];
+        let s = super::format_fingerprint(&fp);
+        assert_eq!(super::parse_fingerprint(&s), Some(fp));
+        assert_eq!(
+            super::parse_fingerprint(&s.to_lowercase().replace(' ', ":")),
+            Some(fp)
+        );
+        assert_eq!(super::parse_fingerprint("AB12"), None);
+        assert_eq!(super::parse_fingerprint(&"zz".repeat(32)), None);
+    }
+
+    #[test]
+    fn ct_eq_compares() {
+        assert!(super::ct_eq(b"abc", b"abc"));
+        assert!(!super::ct_eq(b"abc", b"abd"));
+        assert!(!super::ct_eq(b"abc", b"ab"));
+        assert!(super::ct_eq(b"", b""));
     }
 }
