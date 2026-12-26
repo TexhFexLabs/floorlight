@@ -3,6 +3,11 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 2.1.0-rc.1
+- Fixed oversized black top & bottom borders inside the iOS Home Assistant Companion app (embedded ingress safe-area fix) and moved mobile 3D tools cleanly out of the floor plan.
+- Replaced heavy dark room pills with clean, borderless floating architectural room labels and subtle temperature color tints.
+- Warmer, livelier **Dark Architectural Glass + Neon** 3D look: dark slate-glass walls, richer golden light pools + lamp halos, crystalline glass windows (amber when open), textured terrace deck, and full-fit portrait framing on iPhone.
+
 ## 2.0.0
 - Brand-new ultra-lightweight web interface (Svelte 5 + Three.js WebGL2, Design System v3): **185 KiB gzip** first load instead of 10 MiB uncompressed over Home Assistant Ingress — opens in under a second in the Home Assistant Companion app on Mac & iPhone.
 - Strict Render-on-Demand 3D engine (0% GPU/CPU when idle or on 2D pages) with Neon floor-plan edges, room-bound light pools, smooth cutaway, and High quality by default on Mac/Desktop (no longer stuck at Low).
