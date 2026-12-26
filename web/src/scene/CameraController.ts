@@ -3,7 +3,7 @@ import * as THREE from 'three';
 const MIN_PITCH = (20 * Math.PI) / 180;
 const MAX_PITCH = (88 * Math.PI) / 180;
 const MIN_DIST = 2.2;
-const MAX_DIST = 65.0;
+const MAX_DIST = 90.0;
 
 export class CameraController {
   readonly camera: THREE.PerspectiveCamera;
@@ -22,17 +22,23 @@ export class CameraController {
   private homePitch = (46 * Math.PI) / 180;
   private homeDist = 16;
 
-  /** Horizontal screen offset in NDC (-0.3..0.3) so opening the right drawer smoothly centers the house. */
+  /** Screen offsets in px so opening desktop right drawer or mobile bottom sheet keeps the target centered. */
   stageShiftPx = 0;
   goalStageShiftPx = 0;
+  stageShiftYPx = 0;
+  goalStageShiftYPx = 0;
   viewportW = 1;
   viewportH = 1;
   reducedMotion = false;
 
   constructor(fov = 38) {
-    this.camera = new THREE.PerspectiveCamera(fov, 1, 0.15, 250);
+    this.camera = new THREE.PerspectiveCamera(fov, 1, 0.15, 320);
     this.camera.up.set(0, 0, 1);
     this.applyCamera();
+  }
+
+  get homeDistance(): number {
+    return this.homeDist;
   }
 
   setViewport(w: number, h: number): void {
@@ -43,19 +49,38 @@ export class CameraController {
   }
 
   fitBounds(min: [number, number, number], max: [number, number, number], northDeg = 0): void {
+    const dx = Math.max(1.0, max[0] - min[0]);
+    const dy = Math.max(1.0, max[1] - min[1]);
+    const dz = Math.max(2.4, max[2] - min[2]);
     const cx = (min[0] + max[0]) * 0.5;
     const cy = (min[1] + max[1]) * 0.5;
-    const cz = min[2] + (max[2] - min[2]) * 0.28;
-    const span = Math.hypot(max[0] - min[0], max[1] - min[1]);
+    const cz = min[2] + dz * 0.28;
+
     const aspect = this.viewportW / Math.max(1, this.viewportH);
-    // On portrait phones, account for narrower horizontal FOV so the entire home
-    // (incl. terrace and side rooms) fits cleanly inside the mobile viewport.
-    const portraitBoost = aspect < 0.85 ? Math.min(1.88, 1.08 / Math.max(0.45, aspect)) : 1.0;
-    const dist = Math.max(6.2, Math.min(48, span * 1.08 * portraitBoost));
+    const isPortrait = aspect < 0.85;
+    const yaw = -Math.PI * 0.25 - (northDeg * Math.PI) / 180;
+    const pitch = ((isPortrait ? 50 : 46) * Math.PI) / 180;
+
+    // Exact projected bounding extents for this camera orientation & aspect ratio
+    const cosY = Math.abs(Math.cos(yaw));
+    const sinY = Math.abs(Math.sin(yaw));
+    const halfW = 0.5 * (dx * cosY + dy * sinY);
+    const halfD = 0.5 * (dx * sinY + dy * cosY);
+    const halfH = halfD * Math.sin(pitch) + 0.5 * dz * Math.cos(pitch);
+    const frontOffset = halfD * Math.cos(pitch) * 0.65;
+
+    const vTan = Math.tan((this.camera.fov * Math.PI) / 360);
+    const hTan = vTan * Math.max(0.35, aspect);
+    const padX = isPortrait ? 1.28 : 1.18;
+    const padY = isPortrait ? 1.28 : 1.18;
+
+    const distW = (halfW * padX) / hTan + frontOffset;
+    const distH = (halfH * padY) / vTan + frontOffset;
+    const dist = Math.max(7.0, Math.min(MAX_DIST, Math.max(distW, distH)));
 
     this.homeTarget.set(cx, cy, cz);
-    this.homeYaw = -Math.PI * 0.25 - (northDeg * Math.PI) / 180;
-    this.homePitch = ((aspect < 0.85 ? 50 : 46) * Math.PI) / 180;
+    this.homeYaw = yaw;
+    this.homePitch = pitch;
     this.homeDist = dist;
 
     this.target.copy(this.homeTarget);
@@ -77,12 +102,54 @@ export class CameraController {
     this.goalYaw = -(northDeg * Math.PI) / 180;
   }
 
-  focusPoint(x: number, y: number, z: number, dist?: number): void {
+  /**
+   * Focuses a room or object while keeping comfortable surrounding context on both
+   * desktop landscape and narrow portrait mobile screens (accounting for the bottom sheet).
+   */
+  focusPoint(
+    x: number,
+    y: number,
+    z: number,
+    opts?: { span?: number; kind?: 'room' | 'object'; dist?: number },
+  ): void {
     this.goalTarget.set(x, y, z);
-    if (dist !== undefined) {
-      this.goalDist = Math.max(MIN_DIST, Math.min(MAX_DIST, dist));
-    } else if (this.goalDist > 12) {
-      this.goalDist = 10.5;
+    if (opts?.dist !== undefined) {
+      this.goalDist = Math.max(MIN_DIST, Math.min(MAX_DIST, opts.dist));
+      return;
+    }
+
+    const aspect = this.viewportW / Math.max(1, this.viewportH);
+    const isPortrait = aspect < 0.85;
+    const isMobileSheet = this.viewportW < 900;
+    const vTan = Math.tan((this.camera.fov * Math.PI) / 360);
+    const hTan = vTan * Math.max(0.35, aspect);
+
+    const span = Math.max(2.6, opts?.span ?? (opts?.kind === 'object' ? 3.2 : 5.0));
+    const halfSpan = span * 0.55;
+    const pad = isPortrait ? 1.5 : 1.38;
+    const visibleHeightFactor = isMobileSheet ? 0.56 : 1.0;
+
+    const distW = (halfSpan * pad) / hTan;
+    const distH = (halfSpan * 0.84 * pad) / (vTan * visibleHeightFactor);
+    const desired = Math.max(distW, distH);
+
+    // Keep zoom gentle relative to the fitted home overview so mobile never jams into a wall
+    const minRatio = isPortrait
+      ? opts?.kind === 'object'
+        ? 0.56
+        : 0.64
+      : opts?.kind === 'object'
+        ? 0.42
+        : 0.50;
+    const maxRatio = isPortrait ? 0.88 : 0.82;
+    const clamped = Math.max(
+      Math.max(MIN_DIST, this.homeDist * minRatio),
+      Math.min(MAX_DIST, Math.min(this.homeDist * maxRatio, desired)),
+    );
+
+    // Only pull in if currently further out; never yank backwards if user manually zoomed closer
+    if (this.goalDist > clamped) {
+      this.goalDist = clamped;
     }
   }
 
@@ -112,13 +179,15 @@ export class CameraController {
     this.pitch += (this.goalPitch - this.pitch) * k;
     this.dist += (this.goalDist - this.dist) * k;
     this.stageShiftPx += (this.goalStageShiftPx - this.stageShiftPx) * k;
+    this.stageShiftYPx += (this.goalStageShiftYPx - this.stageShiftYPx) * k;
 
     const moving =
       this.target.distanceToSquared(this.goalTarget) > 1e-5 ||
       Math.abs(this.goalYaw - this.yaw) > 1e-4 ||
       Math.abs(this.goalPitch - this.pitch) > 1e-4 ||
       Math.abs(this.goalDist - this.dist) > 1e-3 ||
-      Math.abs(this.goalStageShiftPx - this.stageShiftPx) > 0.3;
+      Math.abs(this.goalStageShiftPx - this.stageShiftPx) > 0.3 ||
+      Math.abs(this.goalStageShiftYPx - this.stageShiftYPx) > 0.3;
 
     if (!moving) {
       this.target.copy(this.goalTarget);
@@ -126,6 +195,7 @@ export class CameraController {
       this.pitch = this.goalPitch;
       this.dist = this.goalDist;
       this.stageShiftPx = this.goalStageShiftPx;
+      this.stageShiftYPx = this.goalStageShiftYPx;
     }
 
     this.applyCamera();
@@ -145,12 +215,12 @@ export class CameraController {
     );
     this.camera.lookAt(this.target);
 
-    if (Math.abs(this.stageShiftPx) > 0.5) {
+    if (Math.abs(this.stageShiftPx) > 0.5 || Math.abs(this.stageShiftYPx) > 0.5) {
       this.camera.setViewOffset(
         this.viewportW,
         this.viewportH,
         this.stageShiftPx,
-        0,
+        this.stageShiftYPx,
         this.viewportW,
         this.viewportH,
       );

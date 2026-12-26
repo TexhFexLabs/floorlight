@@ -93,18 +93,20 @@
     });
   });
 
-  // Shift stage cleanly when desktop right drawer is open
+  // Shift stage cleanly when desktop right drawer OR mobile bottom sheet is open
   $effect(() => {
     const hasDrawer = Boolean(store.selectedObjectId || store.selectedRoomId);
     const isDesktop = stageW >= 900;
-    engine?.setStageShift(hasDrawer && isDesktop ? 160 : 0);
+    const shiftX = hasDrawer && isDesktop ? 160 : 0;
+    const shiftY = hasDrawer && !isDesktop ? Math.round(stageH * 0.21) : 0;
+    engine?.setStageShift(shiftX, shiftY);
   });
 
   // Focus target animations
   $effect(() => {
     const ft = store.focusTarget;
     if (ft && engine) {
-      engine.cam.focusPoint(ft.x, ft.y, ft.z);
+      engine.cam.focusPoint(ft.x, ft.y, ft.z, { span: ft.span, kind: ft.kind });
       engine.requestRender();
     }
   });
@@ -116,7 +118,7 @@
     if (act.kind === 'zoomIn') engine.cam.zoom(0.78);
     else if (act.kind === 'zoomOut') engine.cam.zoom(1.28);
     else if (act.kind === 'north') engine.cam.alignNorth(store.house?.north_deg ?? 0);
-    else if (act.kind === 'home') engine.cam.resetHome();
+    else if (act.kind === 'home') engine.resetHomeCamera();
     engine.requestRender();
   });
 </script>

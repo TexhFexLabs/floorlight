@@ -43,6 +43,13 @@
     }
   }
 
+  function fmtNum(raw: string | undefined, decimals: number): string {
+    if (raw === undefined || raw === null || raw === '') return '—';
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return raw;
+    return n.toFixed(decimals);
+  }
+
   function cleanRoom() {
     if (!vacuumEntity || !room.vacuum_segment) return;
     store.confirm({
@@ -65,28 +72,28 @@
       {@const s = store.getEntity(room.climate.temperature)}
       <div class="kpi-box">
         <span class="kpi-lbl">{store.t('scene.heatmap.temperature')}</span>
-        <span class="kpi-val mono">{s?.state ?? '—'}°C</span>
+        <span class="kpi-val mono">{fmtNum(s?.state, 1)} °C</span>
       </div>
     {/if}
     {#if room.climate?.humidity}
       {@const s = store.getEntity(room.climate.humidity)}
       <div class="kpi-box">
         <span class="kpi-lbl">{store.t('scene.heatmap.humidity')}</span>
-        <span class="kpi-val mono">{s?.state ?? '—'}%</span>
+        <span class="kpi-val mono">{fmtNum(s?.state, 0)} %</span>
       </div>
     {/if}
     {#if room.climate?.co2}
       {@const s = store.getEntity(room.climate.co2)}
       <div class="kpi-box">
         <span class="kpi-lbl">CO₂</span>
-        <span class="kpi-val mono">{s?.state ?? '—'} ppm</span>
+        <span class="kpi-val mono">{fmtNum(s?.state, 0)} ppm</span>
       </div>
     {/if}
     {#if room.power}
       {@const s = store.getEntity(room.power)}
       <div class="kpi-box">
         <span class="kpi-lbl">{store.t('scene.heatmap.power')}</span>
-        <span class="kpi-val mono">{s?.state ?? '—'} W</span>
+        <span class="kpi-val mono">{fmtNum(s?.state, Number(s?.state) < 10 ? 1 : 0)} W</span>
       </div>
     {/if}
   </div>

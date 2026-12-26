@@ -192,7 +192,15 @@ export class FloorlightStore {
   identifyBanner = $state(false);
   toasts = $state<ToastItem[]>([]);
   confirmDialog = $state<ConfirmState | null>(null);
-  focusTarget = $state<{ x: number; y: number; z: number; floorIdx?: number; seq: number } | null>(null);
+  focusTarget = $state<{
+    x: number;
+    y: number;
+    z: number;
+    span?: number;
+    kind?: 'room' | 'object';
+    floorIdx?: number;
+    seq: number;
+  } | null>(null);
   cameraAction = $state<{ kind: 'zoomIn' | 'zoomOut' | 'north' | 'home'; seq: number } | null>(null);
 
   // Renderer live telemetry (never locked to low!)
@@ -630,7 +638,25 @@ export class FloorlightStore {
         if (obj) {
           this.activeFloorIdx = i;
           const elev = this.house.floors[i].elevation;
-          this.focusTarget = { x: obj.pos[0], y: obj.pos[1], z: elev + obj.pos[2], floorIdx: i, seq: this.actionSeq++ };
+          let span = Math.max(2.6, Math.hypot(obj.size[0], obj.size[1]) * 2.4);
+          const fg = this.geometry?.floors[i];
+          const op = fg?.objects.find((o) => o.id === id);
+          if (fg && op && op.room_index !== null) {
+            const rm = fg.rooms.find((r) => r.index === op.room_index);
+            if (rm) {
+              const rSpan = Math.hypot(rm.bounds[1][0] - rm.bounds[0][0], rm.bounds[1][1] - rm.bounds[0][1]);
+              span = Math.max(span, rSpan * 0.72);
+            }
+          }
+          this.focusTarget = {
+            x: obj.pos[0],
+            y: obj.pos[1],
+            z: elev + obj.pos[2],
+            span,
+            kind: 'object',
+            floorIdx: i,
+            seq: this.actionSeq++,
+          };
           if (obj.entity) {
             const dom = obj.entity.split('.')[0];
             if (dom === 'media_player') {
@@ -659,10 +685,13 @@ export class FloorlightStore {
         const rm = this.geometry.floors[i].rooms.find((r) => r.id === id);
         if (rm) {
           this.activeFloorIdx = i;
+          const rSpan = Math.hypot(rm.bounds[1][0] - rm.bounds[0][0], rm.bounds[1][1] - rm.bounds[0][1]);
           this.focusTarget = {
             x: rm.label[0],
             y: rm.label[1],
-            z: this.geometry.floors[i].elevation + 1.0,
+            z: this.geometry.floors[i].elevation + 0.85,
+            span: Math.max(3.2, rSpan),
+            kind: 'room',
             floorIdx: i,
             seq: this.actionSeq++,
           };

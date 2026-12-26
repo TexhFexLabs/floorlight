@@ -150,6 +150,7 @@ export class SceneEngine {
   private movedDist = 0;
   private prevPinchDist = 0;
   private prevMid = { x: 0, y: 0 };
+  private userMovedCamera = false;
   private resizeObserver: ResizeObserver | null = null;
   private raycaster = new THREE.Raycaster();
   private ndc = new THREE.Vector2();
@@ -228,11 +229,20 @@ export class SceneEngine {
     this.cam.reducedMotion = reduced;
   }
 
-  setStageShift(px: number): void {
-    if (Math.abs(this.cam.goalStageShiftPx - px) > 0.5) {
-      this.cam.goalStageShiftPx = px;
+  setStageShift(pxX: number, pxY = 0): void {
+    const changedX = Math.abs(this.cam.goalStageShiftPx - pxX) > 0.5;
+    const changedY = Math.abs(this.cam.goalStageShiftYPx - pxY) > 0.5;
+    if (changedX || changedY) {
+      this.cam.goalStageShiftPx = pxX;
+      this.cam.goalStageShiftYPx = pxY;
       this.requestRender();
     }
+  }
+
+  resetHomeCamera(): void {
+    this.userMovedCamera = false;
+    this.cam.resetHome();
+    this.requestRender();
   }
 
   setPalette(p: ThemePalette): void {
@@ -368,6 +378,7 @@ export class SceneEngine {
       this.floorRuntimes.push(this.buildFloorRuntime(fg));
     }
 
+    this.userMovedCamera = false;
     this.cam.fitBounds(geo.bounds.min, geo.bounds.max, house.north_deg);
     if (this.palette) this.setPalette(this.palette);
     this.updateLightsAndHeatmap();
@@ -1092,8 +1103,13 @@ export class SceneEngine {
     if (!parent) return;
     const w = Math.max(1, parent.clientWidth);
     const h = Math.max(1, parent.clientHeight);
+    const sizeChanged = Math.abs(w - this.cam.viewportW) + Math.abs(h - this.cam.viewportH) > 4;
     this.renderer.setSize(w, h, false);
     this.cam.setViewport(w, h);
+    // Refit initial view if the mobile/WKWebView viewport settles after geometry arrived
+    if (sizeChanged && !this.userMovedCamera && this.geo && this.house) {
+      this.cam.fitBounds(this.geo.bounds.min, this.geo.bounds.max, this.house.north_deg);
+    }
     this.requestRender();
   }
 
@@ -1145,6 +1161,7 @@ export class SceneEngine {
     this.movedDist += Math.hypot(dx, dy);
 
     if (this.pointers.size === 1) {
+      if (this.movedDist > 4) this.userMovedCamera = true;
       if (this.downPos.button === 2 || e.shiftKey) {
         this.cam.pan(dx, dy);
       } else {
@@ -1152,6 +1169,7 @@ export class SceneEngine {
       }
       this.requestRender();
     } else if (this.pointers.size === 2) {
+      this.userMovedCamera = true;
       const [a, b] = Array.from(this.pointers.values());
       const dist = Math.hypot(a.x - b.x, a.y - b.y);
       const mid = { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 };
@@ -1174,6 +1192,7 @@ export class SceneEngine {
 
   private onWheel = (e: WheelEvent): void => {
     e.preventDefault();
+    this.userMovedCamera = true;
     if (e.ctrlKey) {
       // macOS trackpad pinch-to-zoom
       this.cam.zoom(1 + e.deltaY * 0.008);
