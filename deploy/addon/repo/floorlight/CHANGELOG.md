@@ -3,6 +3,12 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 2.0.0
+- Brand-new ultra-lightweight web interface (Svelte 5 + Three.js WebGL2, Design System v3): **185 KiB gzip** first load instead of 10 MiB uncompressed over Home Assistant Ingress — opens in under a second in the Home Assistant Companion app on Mac & iPhone.
+- Strict Render-on-Demand 3D engine (0% GPU/CPU when idle or on 2D pages) with Neon floor-plan edges, room-bound light pools, smooth cutaway, and High quality by default on Mac/Desktop (no longer stuck at Low).
+- Perfected UI: single-row 48 px header with `⌘K` / `Ctrl K` search, calm Zoom-LOD room & device labels, Controls-first right detail drawer & mobile bottom sheet, smart devices first, lazy-loaded Dashboard/Devices/Settings/Editor pages.
+- Native Mac/iOS/Linux apps remain 100% compatible (`/ws` protocol 6 unchanged).
+
 ## 1.3.0-rc.3
 - Walls follow the view: walls you look at from the front go down, walls behind stay up, inside walls drop when they hide part of a room. Tip: mark a terrace or balcony as "Outdoor" in the editor.
 - Quality "Auto" climbs back up when the device has headroom and no longer gets stuck at Low on phones.

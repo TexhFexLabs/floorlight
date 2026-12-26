@@ -20,8 +20,8 @@ use std::process::Command;
 /// The `wasm-bindgen` crate version in `Cargo.lock`; the CLI must match it exactly.
 pub const WASM_BINDGEN_VERSION: &str = "0.2.130";
 
-/// The first load (html + js + wasm + manifest), gzip-compressed (P3.3.3).
-pub const FIRST_LOAD_BUDGET: u64 = 5 * 1024 * 1024;
+/// The first load (html + entry js/css + manifest), gzip-compressed (ADR 0078).
+pub const FIRST_LOAD_BUDGET: u64 = 350 * 1024;
 
 /// wasm features rustc emits for `wasm32-unknown-unknown` by default; wasm-opt must
 /// accept them, and must not add others (Safari and older Chromium).
@@ -141,8 +141,115 @@ pub fn parse_web_flags(args: impl Iterator<Item = String>) -> Result<(bool, bool
     Ok((dev, demo, opt))
 }
 
+fn walk_files(dir: &Path, base: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for entry in entries {
+        let p = entry.map_err(|e| e.to_string())?.path();
+        if p.is_dir() {
+            walk_files(&p, base, out)?;
+        } else if let Ok(rel) = p.strip_prefix(base) {
+            out.push(rel.to_path_buf());
+        }
+    }
+    Ok(())
+}
+
+/// Extracts all `./assets/...` relative paths referenced directly by `index.html`
+/// (the entry script, CSS and modulepreload chunks — excluding lazy-loaded 2D pages).
+fn entry_assets_from_html(html: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = html;
+    while let Some(pos) = rest.find("./assets/") {
+        let after = &rest[pos + 2..];
+        let end = after.find(['"', '\'', ' ', '>']).unwrap_or(after.len());
+        let path = after[..end].to_owned();
+        if !path.is_empty() && !out.contains(&path) {
+            out.push(path);
+        }
+        rest = &after[end..];
+    }
+    out
+}
+
+/// Builds the Svelte 5 + Three.js WebGL2 client in `web/` into `dist/` (ADR 0078).
+fn build_svelte_web(root: &Path) -> Result<(), String> {
+    let web_dir = root.join("web");
+    let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    if Command::new(npm).arg("--version").output().is_err() {
+        return Err("npm is not installed; install Node.js 20+ to build the web client".into());
+    }
+    if !web_dir.join("node_modules").is_dir() {
+        run(Command::new(npm)
+            .current_dir(&web_dir)
+            .args(["ci", "--no-audit", "--no-fund"]))?;
+    }
+    let dist = root.join("dist");
+    run(Command::new(npm).current_dir(&web_dir).args([
+        "run",
+        "build",
+        "--",
+        "--outDir",
+        "../dist",
+        "--emptyOutDir",
+    ]))?;
+
+    let index_bytes = read(&dist.join("index.html"))?;
+    let index_html = String::from_utf8(index_bytes.clone()).map_err(|e| e.to_string())?;
+    let hub_web = root.join("crates/hub/web");
+    write(
+        &dist.join("manifest.webmanifest"),
+        &read(&hub_web.join("manifest.webmanifest"))?,
+    )?;
+    let sw_src = String::from_utf8(read(&hub_web.join("sw.js"))?).map_err(|e| e.to_string())?;
+    let stamped_sw = stamp_service_worker(&sw_src, &content_hash(&index_bytes))?;
+    write(&dist.join("sw.js"), stamped_sw.as_bytes())?;
+    for icon in WEB_ICONS {
+        write(
+            &dist.join("icons").join(icon),
+            &read(&hub_web.join("icons").join(icon))?,
+        )?;
+    }
+
+    let mut rels = Vec::new();
+    walk_files(&dist, &dist, &mut rels)?;
+    rels.sort();
+
+    let mut first_load: Vec<String> = vec!["index.html".into(), "manifest.webmanifest".into()];
+    first_load.extend(entry_assets_from_html(&index_html));
+
+    let mut first_load_gz = 0u64;
+    let mut raw_total = 0u64;
+    for rel in &rels {
+        let name = rel.to_string_lossy().replace('\\', "/");
+        if name.ends_with(".gz") || name == "size.json" {
+            continue;
+        }
+        let bytes = read(&dist.join(rel))?;
+        let gz = gzip(&bytes)?;
+        if first_load.contains(&name) {
+            first_load_gz += gz.len() as u64;
+        }
+        raw_total += bytes.len() as u64;
+        write(&dist.join(format!("{name}.gz")), &gz)?;
+    }
+    let size = format!(
+        "{{\n  \"first_load_gz_bytes\": {first_load_gz},\n  \"raw_bytes\": {raw_total},\n  \"profile\": \"vite\"\n}}\n"
+    );
+    write(&dist.join("size.json"), size.as_bytes())?;
+    println!(
+        "wrote {}: first load {:.1} KiB gzip ({:.1} KiB raw)",
+        dist.display(),
+        first_load_gz as f64 / 1024.0,
+        raw_total as f64 / 1024.0
+    );
+    Ok(())
+}
+
 pub fn web_build(root: &Path, args: impl Iterator<Item = String>) -> Result<(), String> {
     let (dev, demo, opt) = parse_web_flags(args)?;
+    if !demo {
+        return build_svelte_web(root);
+    }
     let out = Command::new("wasm-bindgen")
         .arg("--version")
         .output()
@@ -316,9 +423,9 @@ pub fn web_size_check(root: &Path) -> Result<(), String> {
     let text = String::from_utf8(read(&path)?).map_err(|e| e.to_string())?;
     let bytes = size_check(&text)?;
     println!(
-        "web first load: {:.2} MiB gzip (budget {:.2} MiB)",
-        bytes as f64 / 1048576.0,
-        FIRST_LOAD_BUDGET as f64 / 1048576.0
+        "web first load: {:.1} KiB gzip (budget {:.1} KiB)",
+        bytes as f64 / 1024.0,
+        FIRST_LOAD_BUDGET as f64 / 1024.0
     );
     Ok(())
 }

@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] – 2026-12-26
+
+Major web architecture & design overhaul: ultra-lightweight Svelte 5 + Three.js WebGL2
+frontend with Design System v3, sub-second loading over Home Assistant Ingress, and
+strict Render-on-Demand 3D performance (ADR 0078). Native Mac/iOS/Linux apps remain
+100% protocol-compatible on `/ws` (`PROTOCOL_VERSION = 6`).
+
+### Added
+
+- **New Svelte 5 + TypeScript + Three.js WebGL2 web client (`web/`)**:
+  - First-load bundle reduced from 3.87 MiB gzip (10.11 MiB uncompressed over HA Ingress)
+    to **185.6 KiB gzip** (~20×–53× smaller), enforced by a strict `350 KiB` gzip budget
+    in `cargo xtask web-size-check`.
+  - Strict **Render-on-Demand** 3D engine (0 FPS idle, completely paused on 2D pages) with
+    custom GLSL Neon-Plan shaders, smooth GPU-animated collinear wall cutaway, room-bound
+    lamp light pools, live opening swings, and heatmap hatching.
+  - Reliable quality auto-detection: Mac/Desktop browsers (including Home Assistant Companion
+    app) start cleanly at **High** (up to 2.0× DPR) and phones at **Mobile** (1.5× DPR),
+    never getting stuck on Low.
+  - **Design System v3 (Vercel/Linear minimalism + Neon 3D)**: single-row 48 px header with
+    OS-aware `⌘K` / `Ctrl K` Command Palette, calm Zoom-LOD room pills & device markers with
+    strict viewport clamping, Controls-first right-docked detail drawer (360 px desktop) and
+    touch-draggable bottom sheet (phone), unified brightness & Kelvin sliders, smart devices
+    first on the Devices page, lazy-loaded Dashboard/Devices/Settings/2D-Editor routes, and
+    live GPU/DPR/frame-time telemetry in Settings → This Device.
+- **Hub Web API (`crates/hub`)**:
+  - `/ws/web` JSON + raw binary WebSocket endpoint on both direct port (`7420`) and Home
+    Assistant Ingress (`7421`), with smart entity filtering (cutting initial snapshots by
+    80–90% while supporting on-demand `subscribe_entities` / `subscribe_all`), live JSON
+    house validation, and raw binary media/bundle frames.
+  - `GET /api/web/geometry` (immutable revision-cached, auto-compressed by HA Ingress),
+    `POST /api/web/geometry` (editor live preview), and `GET /api/web/presets`.
+
+### Changed
+
+- `cargo xtask web-build` now builds the Vite/Svelte 5 client into `dist/` (keeping
+  `--demo` intact for the static GitHub Pages demo); `sw.js` and `web_assets.rs` serve
+  Vite hashed CSS/JS/SVG/WOFF2 assets as immutable.
+- CI (`web` job) and Release (`linux`/`macos` jobs) run `npm ci`, `svelte-check`, Vitest,
+  and `cargo xtask web-build` without requiring `wasm-bindgen-cli` or `binaryen`.
+
 ## [1.3.0-rc.3] – 2026-12-13
 
 Third release candidate: fixes and the new look from the owner's rc.2 test.

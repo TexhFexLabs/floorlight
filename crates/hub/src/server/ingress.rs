@@ -53,9 +53,17 @@ pub async fn serve_ingress(cfg: IngressConfig, hub: HubHandle) -> std::io::Resul
     let app = Router::new()
         .route("/health", get(|| async { "ok" }))
         .route("/ws", get(ws))
+        .route("/ws/web", get(ws_web))
         .route("/auth", get(auth))
         .route("/", get(index))
         .route("/fonts/{name}", get(font))
+        .route(
+            "/api/web/geometry",
+            get(api_web_geometry_get)
+                .post(api_web_geometry_post)
+                .layer(axum::extract::DefaultBodyLimit::max(super::HOUSE_API_MAX)),
+        )
+        .route("/api/web/presets", get(api_web_presets))
         .fallback(get(asset))
         .with_state(IngressState {
             hub,
@@ -134,6 +142,77 @@ async fn ws(
         Some(user),
         st.hub,
     )
+}
+
+async fn ws_web(
+    State(st): State<IngressState>,
+    axum::Extension(conn): axum::Extension<ConnInfo>,
+    req: Request,
+) -> Response {
+    let role = match user_role(&st, &conn, req.headers()).await {
+        Ok(r) => r,
+        Err(e) => return e.into_response(),
+    };
+    if !st.web.is_on() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Some(key) = upgrade_key(req.headers()) else {
+        return (StatusCode::BAD_REQUEST, "expected a WebSocket upgrade").into_response();
+    };
+    let user = ingress_user_name(req.headers());
+    super::web_api::accept_web_upgrade(
+        req,
+        &key,
+        role,
+        INGRESS_DEVICE,
+        Transport::default(),
+        Some(user),
+        st.hub,
+    )
+}
+
+async fn api_web_geometry_get(
+    State(st): State<IngressState>,
+    axum::Extension(conn): axum::Extension<ConnInfo>,
+    uri: axum::http::Uri,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(e) = user_role(&st, &conn, &headers).await {
+        return e.into_response();
+    }
+    if !st.web.is_on() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    super::web_api::geometry_get_response(&st.hub, uri.query()).await
+}
+
+async fn api_web_geometry_post(
+    State(st): State<IngressState>,
+    axum::Extension(conn): axum::Extension<ConnInfo>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    if let Err(e) = user_role(&st, &conn, &headers).await {
+        return e.into_response();
+    }
+    if !st.web.is_on() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    super::web_api::geometry_post_response(&body)
+}
+
+async fn api_web_presets(
+    State(st): State<IngressState>,
+    axum::Extension(conn): axum::Extension<ConnInfo>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(e) = user_role(&st, &conn, &headers).await {
+        return e.into_response();
+    }
+    if !st.web.is_on() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    super::web_api::presets_response()
 }
 
 async fn index(

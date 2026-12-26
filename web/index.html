@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta name="theme-color" content="#000000" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>floorlight</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon.png" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+    <style>
+      /* Inline critical preloader: renders immediately at T=0ms with zero flash. */
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #000000;
+        color: #f2f2f2;
+        font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
+      }
+      html[data-theme='light'],
+      html[data-theme='light'] body {
+        background: #fafafa;
+        color: #141416;
+      }
+      #app {
+        width: 100%;
+        height: 100dvh;
+        display: flex;
+        flex-direction: column;
+      }
+      .fl-boot {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        z-index: 9999;
+        background: inherit;
+        transition: opacity 200ms ease;
+      }
+      .fl-boot-mark {
+        width: 36px;
+        height: 36px;
+        animation: fl-pulse 1.4s ease-in-out infinite;
+      }
+      .fl-boot-label {
+        font-size: 13px;
+        letter-spacing: 0.02em;
+        opacity: 0.6;
+      }
+      @keyframes fl-pulse {
+        0%,
+        100% {
+          opacity: 0.55;
+          transform: scale(0.97);
+        }
+        50% {
+          opacity: 1;
+          transform: scale(1);
+        }
+      }
+    </style>
+    <script>
+      try {
+        const cached = localStorage.getItem('fl.theme.base');
+        if (cached === 'light' || cached === 'dark') {
+          document.documentElement.dataset.theme = cached;
+        }
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <div id="app">
+      <div class="fl-boot" id="fl-boot" role="status" aria-label="Loading floorlight">
+        <svg class="fl-boot-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect x="4" y="4" width="24" height="24" rx="6" stroke="currentColor" stroke-width="1.6" opacity="0.28" />
+          <path d="M10 19.5L16 10.5L22 19.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="16" cy="20.5" r="2.2" fill="currentColor" />
+        </svg>
+        <span class="fl-boot-label">floorlight</span>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

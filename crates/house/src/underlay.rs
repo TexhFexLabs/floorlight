@@ -35,7 +35,7 @@ pub fn corners(u: &Underlay) -> [Vec2; 4] {
 /// `None` when the points coincide or the distance is not positive.
 pub fn calibrate_scale(a: Vec2, b: Vec2, metres: f32) -> Option<f32> {
     let d = a.distance(b);
-    (d > 1.0 && metres.is_finite() && metres > 0.0).then(|| metres / d)
+    (d > 1.0 && metres.is_finite() && metres > 0.0).then_some(metres / d)
 }
 
 /// `u` with the scale of a two-point calibration, keeping image point `a` where it is on
