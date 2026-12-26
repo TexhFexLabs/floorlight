@@ -118,8 +118,8 @@ jobs:
       - run: cargo test -p floorlight-web --features demo-site
 
   web:
-    # the browser client (P3.3.3): build, first-load budget, and the hub binary with the
-    # client embedded against the 40 MiB binary budget
+    # the browser client (ADR 0078): typecheck, unit tests, Vite build, 350 KiB gzip
+    # first-load budget, and the hub binary with the client embedded against 40 MiB
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -127,10 +127,13 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: web
-      - name: Tools (wasm-bindgen CLI pinned to the crate, binaryen)
+      - name: Install web dependencies and run checks
+        working-directory: web
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends binaryen
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          node --version && npm --version
+          npm ci --no-audit --no-fund
+          npm run check
+          npm test
       - run: cargo xtask web-build
       - run: cargo xtask web-size-check
       - run: cargo build --release -p floorlight-app --features web

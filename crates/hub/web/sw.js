@@ -16,7 +16,7 @@
 // inside Home Assistant (P8.13.3).
 const BUILD = "{{BUILD}}";
 const CACHE = `floorlight-${BUILD}`;
-const HASHED = /-[0-9a-f]{16}\.(js|wasm)$/;
+const HASHED = /(?:\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(js|css|woff2)|-[0-9a-f]{16}\.(js|wasm))$/;
 const ROOT = new URL(self.registration.scope).pathname;
 
 self.addEventListener("install", () => self.skipWaiting());
@@ -35,10 +35,16 @@ self.addEventListener("activate", (e) =>
 
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname === ROOT + "ws") {
+  if (
+    e.request.method !== "GET" ||
+    url.origin !== location.origin ||
+    url.pathname === ROOT + "ws" ||
+    url.pathname === ROOT + "ws/web"
+  ) {
     return;
   }
-  if (HASHED.test(url.pathname)) {
+  const revGeometry = url.pathname === ROOT + "api/web/geometry" && url.searchParams.has("rev");
+  if (HASHED.test(url.pathname) || revGeometry) {
     e.respondWith(
       caches.open(CACHE).then(async (c) => {
         const hit = await c.match(e.request);

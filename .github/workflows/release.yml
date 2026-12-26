@@ -64,14 +64,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: rustup toolchain install
-      - name: Tools (wasm-bindgen CLI pinned to the crate, binaryen)
-        run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends binaryen
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci --no-audit --no-fund
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
         with:
           tool: cross,cargo-deb
       - run: cargo xtask web-build
+      - run: cargo xtask web-size-check
       - name: Release build
         env:
           # cross runs the build in a container; hand the switch through
@@ -100,11 +100,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: rustup toolchain install
-      - name: Tools (wasm-bindgen CLI pinned to the crate, binaryen)
-        run: |
-          brew install binaryen
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci --no-audit --no-fund
       - run: cargo xtask web-build
+      - run: cargo xtask web-size-check
       - run: cargo build --release --locked --target aarch64-apple-darwin -p floorlight-app --features web
       - run: cargo xtask size-check target/aarch64-apple-darwin/release/floorlight
       - run: cargo xtask dist --target aarch64-apple-darwin --bin target/aarch64-apple-darwin/release/floorlight
