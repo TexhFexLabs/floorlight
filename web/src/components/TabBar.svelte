@@ -37,31 +37,43 @@
       right: 0;
       bottom: 0;
       height: calc(var(--tabbar-h) + var(--safe-bottom));
-      padding: 6px 8px calc(6px + var(--safe-bottom));
+      padding: 4px 8px calc(4px + var(--safe-bottom));
       display: grid;
       grid-template-columns: repeat(4, 1fr);
-      background: var(--glass);
-      backdrop-filter: blur(18px) saturate(150%);
-      -webkit-backdrop-filter: blur(18px) saturate(150%);
+      background: color-mix(in oklab, var(--surface) 88%, transparent);
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
       border-top: 1px solid var(--border);
       z-index: 55;
     }
     .tab {
+      position: relative;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 3px;
+      gap: 2px;
       border: 0;
       background: transparent;
-      color: var(--dim);
-      font-size: 11px;
+      color: var(--faint);
+      font-size: 10.5px;
       font-weight: 500;
       cursor: pointer;
       border-radius: var(--r-sm);
+      transition: color var(--t-fast) var(--ease);
     }
     .tab.active {
       color: var(--text);
+    }
+    .tab.active::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      width: 22px;
+      height: 2px;
+      border-radius: 999px;
+      background: var(--glow);
+      box-shadow: 0 0 8px color-mix(in oklab, var(--glow) 60%, transparent);
     }
   }
 </style>

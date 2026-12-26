@@ -60,22 +60,22 @@
   <div class="tool-backdrop" onclick={() => (openTool = null)}></div>
 {/if}
 
-<!-- Left Floating Camera & Layer Stack -->
+<!-- Floating Camera & Layer Stack (vertical left on desktop, compact horizontal top-right on phone) -->
 <div class="tool-stack glass">
-  <button class="tool-btn" onclick={() => store.triggerCamera('zoomIn')} title={store.t('scene.zoom_in')}>
+  <button class="tool-btn desktop-only" onclick={() => store.triggerCamera('zoomIn')} title={store.t('scene.zoom_in')}>
     <Icon name="plus" size={15} />
   </button>
-  <button class="tool-btn" onclick={() => store.triggerCamera('zoomOut')} title={store.t('scene.zoom_out')}>
+  <button class="tool-btn desktop-only" onclick={() => store.triggerCamera('zoomOut')} title={store.t('scene.zoom_out')}>
     <Icon name="minus" size={15} />
   </button>
-  <div class="divider"></div>
-  <button class="tool-btn" onclick={() => store.triggerCamera('north')} title={store.t('scene.north')}>
+  <div class="divider desktop-only"></div>
+  <button class="tool-btn desktop-only" onclick={() => store.triggerCamera('north')} title={store.t('scene.north')}>
     <Icon name="compass" size={15} />
   </button>
   <button class="tool-btn" onclick={() => store.triggerCamera('home')} title={store.t('scene.home')}>
     <Icon name="home" size={15} />
   </button>
-  <div class="divider"></div>
+  <div class="divider desktop-only"></div>
   <button
     class="tool-btn"
     class:active={openTool === 'walls' || store.cutawayMode !== 'auto'}
@@ -417,12 +417,44 @@
   }
 
   @media (max-width: 760px) {
+    .desktop-only {
+      display: none;
+    }
+    .tool-stack {
+      top: 10px;
+      left: auto;
+      right: 10px;
+      flex-direction: row;
+      padding: 3px;
+      border-radius: var(--r-pill);
+      gap: 2px;
+    }
+    .tool-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+    }
+    .tool-pop {
+      top: 96px;
+      left: auto;
+      right: 10px;
+    }
     .bottom-dock {
-      bottom: calc(var(--tabbar-h) + 12px + var(--safe-bottom));
+      bottom: calc(var(--tabbar-h) + 10px + var(--safe-bottom));
       max-width: calc(100% - 20px);
     }
     .floor-stack {
-      bottom: calc(var(--tabbar-h) + 64px + var(--safe-bottom));
+      left: 10px;
+      top: 10px;
+      bottom: auto;
+      flex-direction: row;
+      border-radius: var(--r-pill);
+      padding: 3px;
+    }
+    .floor-btn {
+      border-radius: var(--r-pill);
+      padding: 4px 10px;
+      font-size: 11.5px;
     }
   }
 </style>

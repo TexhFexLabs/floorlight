@@ -45,13 +45,17 @@ export class CameraController {
   fitBounds(min: [number, number, number], max: [number, number, number], northDeg = 0): void {
     const cx = (min[0] + max[0]) * 0.5;
     const cy = (min[1] + max[1]) * 0.5;
-    const cz = min[2] + (max[2] - min[2]) * 0.3;
+    const cz = min[2] + (max[2] - min[2]) * 0.28;
     const span = Math.hypot(max[0] - min[0], max[1] - min[1]);
-    const dist = Math.max(6.5, Math.min(44, span * 1.18));
+    const aspect = this.viewportW / Math.max(1, this.viewportH);
+    // On portrait phones, account for narrower horizontal FOV so the entire home
+    // (incl. terrace and side rooms) fits cleanly inside the mobile viewport.
+    const portraitBoost = aspect < 0.85 ? Math.min(1.88, 1.08 / Math.max(0.45, aspect)) : 1.0;
+    const dist = Math.max(6.2, Math.min(48, span * 1.08 * portraitBoost));
 
     this.homeTarget.set(cx, cy, cz);
     this.homeYaw = -Math.PI * 0.25 - (northDeg * Math.PI) / 180;
-    this.homePitch = (46 * Math.PI) / 180;
+    this.homePitch = ((aspect < 0.85 ? 50 : 46) * Math.PI) / 180;
     this.homeDist = dist;
 
     this.target.copy(this.homeTarget);

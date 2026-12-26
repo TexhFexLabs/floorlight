@@ -79,6 +79,13 @@
         if (cached === 'light' || cached === 'dark') {
           document.documentElement.dataset.theme = cached;
         }
+        const embedded =
+          window.self !== window.top ||
+          location.pathname.includes('/api/hassio_ingress/') ||
+          document.baseURI.includes('/api/hassio_ingress/');
+        if (embedded) {
+          document.documentElement.dataset.embedded = 'true';
+        }
       } catch {}
     </script>
   </head>

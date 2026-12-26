@@ -19,6 +19,7 @@ import {
   createCutawayTexture,
   createEdgeMaterial,
   createGroundGridMaterial,
+  createLampHaloTexture,
   MAX_LIGHTS,
   MAX_ROOMS,
   MAX_WALLS,
@@ -66,9 +67,11 @@ interface FloorRuntime {
   leafGroups: {
     pivot: WebFloorGeometry['openings'][number];
     meshes: THREE.Mesh[];
+    mat: THREE.MeshStandardMaterial;
     currentOpen: number;
     goalOpen: number;
   }[];
+  lampHalos: Map<string, THREE.Sprite>;
 }
 
 function kelvinToRgb(kelvin: number): [number, number, number] {
@@ -124,8 +127,10 @@ export class SceneEngine {
   private shapeGeometries: THREE.BufferGeometry[] = [];
   private groundGrid: THREE.Mesh;
   private groundMat: THREE.ShaderMaterial;
+  private lampHaloTex: THREE.CanvasTexture;
   private ambientLight: THREE.AmbientLight;
   private dirLight: THREE.DirectionalLight;
+  private rimLight: THREE.DirectionalLight;
 
   private activeFloorIdx = 0;
   private cutawayMode: CutawayMode = 'auto';
@@ -177,12 +182,16 @@ export class SceneEngine {
       this.gpuRenderer = 'WebGL2';
     }
 
-    this.ambientLight = new THREE.AmbientLight(0xffffff, 0.85);
+    this.ambientLight = new THREE.AmbientLight(0xf6f0e8, 0.72);
     this.scene.add(this.ambientLight);
-    this.dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
+    this.dirLight = new THREE.DirectionalLight(0xfff1dc, 1.05);
     this.dirLight.position.set(12, -16, 22);
     this.scene.add(this.dirLight);
+    this.rimLight = new THREE.DirectionalLight(0x7cc8ff, 0.45);
+    this.rimLight.position.set(-14, 14, 10);
+    this.scene.add(this.rimLight);
 
+    this.lampHaloTex = createLampHaloTexture();
     this.groundMat = createGroundGridMaterial();
     this.groundGrid = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), this.groundMat);
     this.groundGrid.position.z = -0.02;
@@ -228,31 +237,51 @@ export class SceneEngine {
 
   setPalette(p: ThemePalette): void {
     this.palette = p;
-    const bg = new THREE.Color(p.background[0], p.background[1], p.background[2]);
+    // Slight midnight-slate lift on pure black so the scene has architectural depth
+    const bg = p.dark
+      ? new THREE.Color(
+          Math.max(p.background[0], 0.004),
+          Math.max(p.background[1], 0.0055),
+          Math.max(p.background[2], 0.009),
+        )
+      : new THREE.Color(p.background[0], p.background[1], p.background[2]);
     this.renderer.setClearColor(bg, 1);
     this.scene.background = bg;
 
     const wallCol = new THREE.Color(p.wall[0], p.wall[1], p.wall[2]);
     const floorCol = new THREE.Color(p.floor[0], p.floor[1], p.floor[2]);
     const outCol = new THREE.Color(p.outdoor_floor[0], p.outdoor_floor[1], p.outdoor_floor[2]);
-    const edgeCol = new THREE.Color(p.edge[0], p.edge[1], p.edge[2]);
+    const rawEdge = new THREE.Color(p.edge[0], p.edge[1], p.edge[2]);
+    // For monochrome dark themes (Mono Dark / Obsidian), give edges a crisp architectural
+    // ice-blue tint so the neon blueprint look shines with warmth & contrast.
+    const isNeutralEdge =
+      p.dark &&
+      Math.abs(rawEdge.r - rawEdge.g) < 0.05 &&
+      Math.abs(rawEdge.g - rawEdge.b) < 0.05;
+    const edgeCol = isNeutralEdge ? rawEdge.clone().lerp(new THREE.Color(0x6ec8ff), 0.36) : rawEdge;
+    const edgeGlow = p.dark ? Math.max(p.edge_glow, 0.38) : p.edge_glow;
 
     this.groundMat.uniforms.uColor.value.copy(edgeCol);
-    this.groundMat.uniforms.uOpacity.value = p.dark ? 0.085 : 0.06;
+    this.groundMat.uniforms.uBgColor.value.copy(bg);
+    this.groundMat.uniforms.uDarkMode.value = p.dark ? 1.0 : 0.0;
+    this.groundMat.uniforms.uOpacity.value = p.dark ? 0.095 : 0.06;
 
     for (const fr of this.floorRuntimes) {
       fr.wallMat.uniforms.uBaseColor.value.copy(wallCol);
       fr.wallMat.uniforms.uEdgeColor.value.copy(edgeCol);
+      fr.wallMat.uniforms.uEdgeGlow.value = edgeGlow;
       fr.wallMat.uniforms.uDarkMode.value = p.dark ? 1.0 : 0.0;
 
       fr.floorMat.uniforms.uBaseColor.value.copy(floorCol);
       fr.floorMat.uniforms.uOutdoorColor.value.copy(outCol);
       fr.floorMat.uniforms.uEdgeColor.value.copy(edgeCol);
+      fr.floorMat.uniforms.uEdgeGlow.value = edgeGlow;
       fr.floorMat.uniforms.uDarkMode.value = p.dark ? 1.0 : 0.0;
 
       fr.edgeMat.uniforms.uEdgeColor.value.copy(edgeCol);
+      fr.edgeMat.uniforms.uOpacity.value = p.dark ? 0.88 : 0.72;
       fr.haloMat.uniforms.uEdgeColor.value.copy(edgeCol);
-      fr.haloMat.uniforms.uOpacity.value = p.dark ? Math.max(0.18, p.edge_glow * 0.45) : 0.0;
+      fr.haloMat.uniforms.uOpacity.value = p.dark ? Math.max(0.24, edgeGlow * 0.55) : 0.0;
       fr.xrayMat.uniforms.uEdgeColor.value.copy(edgeCol);
     }
     this.updatePartColors();
@@ -362,6 +391,7 @@ export class SceneEngine {
     this.clearSceneGeometry();
     this.groundGrid.geometry.dispose();
     this.groundMat.dispose();
+    this.lampHaloTex.dispose();
     this.renderer.dispose();
   }
 
@@ -524,18 +554,21 @@ export class SceneEngine {
       partMeshes.push(inst);
     }
 
-    // Opening leaves (doors & windows)
+    // Opening leaves (crystalline architectural glass; warm amber when open!)
     const leafGroups: FloorRuntime['leafGroups'] = [];
     const cubeGeom = this.shapeGeometries[0];
     if (cubeGeom) {
-      const leafMat = new THREE.MeshStandardMaterial({
-        color: 0x526072,
-        roughness: 0.5,
-        metalness: 0.15,
-        transparent: true,
-        opacity: 0.82,
-      });
       for (const piv of fg.openings) {
+        const isWin = piv.kind !== 0;
+        const leafMat = new THREE.MeshStandardMaterial({
+          color: isWin ? 0x6cb8e8 : 0x3b485a,
+          emissive: isWin ? 0x163854 : 0x090d14,
+          emissiveIntensity: isWin ? 0.45 : 0.15,
+          roughness: isWin ? 0.2 : 0.55,
+          metalness: isWin ? 0.2 : 0.1,
+          transparent: true,
+          opacity: isWin ? 0.42 : 0.72,
+        });
         const meshes: THREE.Mesh[] = [];
         for (const _lp of piv.leaf_parts) {
           const m = new THREE.Mesh(cubeGeom, leafMat);
@@ -543,9 +576,35 @@ export class SceneEngine {
           group.add(m);
           meshes.push(m);
         }
-        const entry = { pivot: piv, meshes, currentOpen: 0, goalOpen: 0 };
+        const entry = { pivot: piv, meshes, mat: leafMat, currentOpen: 0, goalOpen: 0 };
         this.applyOpeningPose(entry);
         leafGroups.push(entry);
+      }
+    }
+
+    // Soft additive lamp glow sprites (shown only for active lamps)
+    const lampHalos = new Map<string, THREE.Sprite>();
+    const floorModel = this.house?.floors.find((f) => f.id === fg.id);
+    if (floorModel) {
+      for (const obj of floorModel.objects) {
+        const isLamp =
+          (typeof obj.kind === 'object' && 'Lamp' in obj.kind) ||
+          Boolean(obj.entity?.startsWith('light.'));
+        if (!isLamp) continue;
+        const mat = new THREE.SpriteMaterial({
+          map: this.lampHaloTex,
+          color: 0xffd59a,
+          transparent: true,
+          opacity: 0.78,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const sp = new THREE.Sprite(mat);
+        sp.position.set(obj.pos[0], obj.pos[1], fg.elevation + obj.pos[2] + obj.size[2] * 0.55);
+        sp.scale.set(1.25, 1.25, 1);
+        sp.visible = false;
+        group.add(sp);
+        lampHalos.set(obj.id, sp);
       }
     }
 
@@ -567,6 +626,7 @@ export class SceneEngine {
       partInstances,
       pickBoxes,
       leafGroups,
+      lampHalos,
     };
   }
 
@@ -711,9 +771,14 @@ export class SceneEngine {
 
   private updatePartColors(): void {
     const p = this.palette;
-    const bodyBase = p ? new THREE.Color(p.block[0], p.block[1], p.block[2]) : new THREE.Color(0x2a2d36);
+    const rawBody = p ? new THREE.Color(p.block[0], p.block[1], p.block[2]) : new THREE.Color(0x2a2d36);
+    // ADR 0077 dark-glass furniture toning: rich dark graphite with subtle slate warmth
+    const bodyBase =
+      p?.dark !== false
+        ? rawBody.clone().multiplyScalar(0.30).lerp(new THREE.Color(0x1e222c), 0.35)
+        : rawBody;
     const accent = p ? new THREE.Color(p.edge[0], p.edge[1], p.edge[2]) : new THREE.Color(0x78c8ff);
-    const dimEmitter = bodyBase.clone().multiplyScalar(1.25);
+    const dimEmitter = bodyBase.clone().multiplyScalar(1.35);
 
     for (const fr of this.floorRuntimes) {
       const touched = new Set<THREE.InstancedMesh>();
@@ -722,15 +787,32 @@ export class SceneEngine {
         let col = bodyBase;
         if (inst.role === 1 && obj) {
           const lc = this.lightColorForObject(obj);
-          col = lc.on ? lc.color.clone().multiplyScalar(1.1 + lc.intensity * 0.6) : dimEmitter;
+          col = lc.on ? lc.color.clone().multiplyScalar(1.25 + lc.intensity * 0.75) : dimEmitter;
         } else if (inst.objId === this.selectedObjectId) {
-          col = bodyBase.clone().lerp(accent, 0.45);
+          col = bodyBase.clone().lerp(accent, 0.52);
         }
         inst.mesh.setColorAt(inst.instanceIdx, col);
         touched.add(inst.mesh);
       }
       for (const m of touched) {
         if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      }
+
+      // Sync additive 3D lamp halos
+      for (const [objId, sprite] of fr.lampHalos) {
+        const obj = this.objectById(objId);
+        if (!obj) {
+          sprite.visible = false;
+          continue;
+        }
+        const lc = this.lightColorForObject(obj);
+        sprite.visible = lc.on;
+        if (lc.on) {
+          sprite.material.color.copy(lc.color);
+          sprite.material.opacity = 0.45 + lc.intensity * 0.45;
+          const sc = 0.9 + lc.intensity * 0.75;
+          sprite.scale.set(sc, sc, 1);
+        }
       }
     }
   }
@@ -741,7 +823,20 @@ export class SceneEngine {
         const c1 = lg.pivot.contact ? this.entities[lg.pivot.contact]?.state : undefined;
         const c2 = lg.pivot.contact_right ? this.entities[lg.pivot.contact_right]?.state : undefined;
         const isOpen = (s?: string) => s === 'on' || s === 'open' || s === 'opening';
-        lg.goalOpen = isOpen(c1) || isOpen(c2) ? 1.0 : 0.0;
+        const open = isOpen(c1) || isOpen(c2);
+        lg.goalOpen = open ? 1.0 : 0.0;
+        const isWin = lg.pivot.kind !== 0;
+        if (open) {
+          lg.mat.color.setHex(0xf5a623);
+          lg.mat.emissive.setHex(0x8a4b00);
+          lg.mat.emissiveIntensity = 0.65;
+          lg.mat.opacity = 0.78;
+        } else {
+          lg.mat.color.setHex(isWin ? 0x6cb8e8 : 0x3b485a);
+          lg.mat.emissive.setHex(isWin ? 0x163854 : 0x090d14);
+          lg.mat.emissiveIntensity = isWin ? 0.45 : 0.15;
+          lg.mat.opacity = isWin ? 0.42 : 0.72;
+        }
       }
     }
   }
