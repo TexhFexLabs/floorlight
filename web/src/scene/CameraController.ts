@@ -159,6 +159,11 @@ export class CameraController {
     this.goalPitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, this.goalPitch + dyPx * speed));
   }
 
+  /** Rotate azimuth directly (used by two-finger touch twist gestures). */
+  rotateYaw(deltaRad: number): void {
+    this.goalYaw += deltaRad;
+  }
+
   pan(dxPx: number, dyPx: number): void {
     const scale = (this.dist * 2 * Math.tan((this.camera.fov * Math.PI) / 360)) / this.viewportH;
     const right = new THREE.Vector3(Math.cos(this.yaw), Math.sin(this.yaw), 0);

@@ -53,4 +53,24 @@ describe('CameraController', () => {
     // Target should move UP on screen (smaller CSS Y pixel coordinate, clear of bottom sheet)
     expect(y1).toBeLessThan(y0 - 100);
   });
+
+  it('rotates the floorplan clockwise on screen for a positive two-finger twist delta', () => {
+    const cam = new CameraController(38);
+    cam.setViewport(390, 630);
+    cam.reducedMotion = true;
+    cam.yaw = cam.goalYaw = 0;
+    cam.pitch = cam.goalPitch = (50 * Math.PI) / 180;
+    cam.dist = cam.goalDist = 20;
+    cam.step(0.016);
+
+    // North point (0, 5, 0) starts centered horizontally (x ~ 0) near top of screen
+    const before = new THREE.Vector3(0, 5, 0).project(cam.camera);
+    expect(Math.abs(before.x)).toBeLessThan(0.01);
+
+    // Positive clockwise screen twist moves North point clockwise -> to the right (+x)
+    cam.rotateYaw(Math.PI / 6);
+    cam.step(0.016);
+    const after = new THREE.Vector3(0, 5, 0).project(cam.camera);
+    expect(after.x).toBeGreaterThan(0.15);
+  });
 });

@@ -3,6 +3,12 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 2.1.0
+- **Two-finger twist rotation on mobile**: Rotate the 3D floor plan naturally with two fingers (twist / opposite-direction swipe) alongside pinch-zoom and pan.
+- **Clean floor-only heatmaps**: Fixed mismatched color patches and stripes on tall wall tops in heatmap mode — room heatmaps now illuminate floor slabs cleanly while walls remain crisp dark architectural glass.
+- **Living 3D furniture & materials**: Replaced flat grey furniture with procedural architectural walnut & oak wood grain, woven sand-taupe sofas & bedding, honed stone kitchen countertops, satin white bathroom porcelain, brushed metals, live OLED TV & speaker glow, room-bound lamp illumination on furniture, and soft ground contact shadows (<200 KiB gzip, 0% idle GPU).
+- **Perfected iOS Home Assistant Companion app experience**: Fixed duplicate top/bottom black borders, borderless architectural room labels, full-fit mobile startup zoom, gentle room-tap zoom centered cleanly above the mobile bottom sheet, and rounded climate KPIs.
+
 ## 2.1.0-rc.3
 - Replaced flat grey 3D furniture with rich procedural architectural materials (smoked walnut & natural oak wood grain, cozy woven sand-taupe sofas & linen bedding, honed stone kitchen countertops, satin white bathroom porcelain, brushed metals, obsidian glass TVs, and lush green plants) — 0 extra textures, still under 200 KiB gzip.
 - Active room lamps now illuminate all furniture surfaces directly (with subtle specular glints), active TVs & speakers show subtle live glow states, and soft ground contact shadows anchor every piece on the floor.
