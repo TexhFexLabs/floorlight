@@ -3,6 +3,10 @@
 The full changelog is in the main repository:
 https://github.com/TexhFexLabs/floorlight/blob/main/CHANGELOG.md
 
+## 2.1.0-rc.3
+- Replaced flat grey 3D furniture with rich procedural architectural materials (smoked walnut & natural oak wood grain, cozy woven sand-taupe sofas & linen bedding, honed stone kitchen countertops, satin white bathroom porcelain, brushed metals, obsidian glass TVs, and lush green plants) — 0 extra textures, still under 200 KiB gzip.
+- Active room lamps now illuminate all furniture surfaces directly (with subtle specular glints), active TVs & speakers show subtle live glow states, and soft ground contact shadows anchor every piece on the floor.
+
 ## 2.1.0-rc.2
 - Improved iPhone / mobile startup camera framing so the entire floor plan fits comfortably with generous breathing room on launch.
 - Fixed overly close room & device tap zoom on mobile: tapping a room now zooms gently with full room context and smoothly shifts the 3D view upward above the mobile bottom sheet.

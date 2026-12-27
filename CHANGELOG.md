@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0-rc.3] – 2026-12-27
+
+Release candidate transforming all 3D furniture & objects with procedural architectural
+materials (Warm Architectural + Cozy Studio), live room-bound lamp illumination on furniture,
+and soft ground contact shadows — zero extra textures, still <200 KiB gzip.
+
+### Added
+
+- **Procedural architectural furniture shader (`createFurnitureMaterial`)**: Replaces flat
+  grey instanced furniture with per-preset, per-part curated materials (smoked architectural
+  walnut & Scandinavian oak with fine procedural wood veneer grain, plush woven oatmeal/sand
+  upholstery with velvet Fresnel wrap lighting, honed stone countertops, satin warm-white
+  bathroom porcelain, brushed titanium/chrome/brass metals, obsidian OLED glass, and
+  two-tone botanical foliage in terracotta pots).
+- **Live room-bound lamp illumination on furniture**: All 24 active room-bound lights now
+  illuminate furniture surfaces and cast soft specular glints directly onto tables, sofas,
+  and counters (matching wall & floor light pools), plus active OLED TV screen & smart
+  speaker ring glow states.
+- **Soft ground contact shadows**: Single-draw-call instanced AO contact shadow pads beneath
+  all floor-standing furniture for grounded studio depth at 0% idle GPU cost.
+
 ## [2.1.0-rc.2] – 2026-12-26
 
 Release candidate refining mobile 3D camera framing, room/device tap zoom, and bottom-sheet
