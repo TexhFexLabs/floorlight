@@ -14,10 +14,13 @@ import type {
   WebObjectParts,
 } from '../lib/types';
 import { CameraController } from './CameraController';
+import { resolvePartMaterial, shouldCastContactShadow } from './furnitureMaterials';
 import {
   createArchitectureMaterial,
+  createContactShadowTexture,
   createCutawayTexture,
   createEdgeMaterial,
+  createFurnitureMaterial,
   createGroundGridMaterial,
   createLampHaloTexture,
   MAX_LIGHTS,
@@ -47,6 +50,8 @@ interface FloorRuntime {
   data: WebFloorGeometry;
   wallMat: THREE.ShaderMaterial;
   floorMat: THREE.ShaderMaterial;
+  furnitureMat: THREE.ShaderMaterial;
+  contactShadowMat: THREE.MeshBasicMaterial | null;
   edgeMat: THREE.ShaderMaterial;
   haloMat: THREE.ShaderMaterial;
   xrayMat: THREE.ShaderMaterial;
@@ -57,9 +62,11 @@ interface FloorRuntime {
   cutawayGoal: Float32Array;
   partMeshes: THREE.InstancedMesh[];
   partInstances: {
-    mesh: THREE.InstancedMesh;
+    colorAttr: THREE.InstancedBufferAttribute;
+    propsAttr: THREE.InstancedBufferAttribute;
     instanceIdx: number;
     objId: string;
+    partIdx: number;
     role: number;
     baseMatrix: THREE.Matrix4;
   }[];
@@ -128,6 +135,8 @@ export class SceneEngine {
   private groundGrid: THREE.Mesh;
   private groundMat: THREE.ShaderMaterial;
   private lampHaloTex: THREE.CanvasTexture;
+  private contactShadowTex: THREE.CanvasTexture;
+  private shadowPlaneGeo: THREE.PlaneGeometry;
   private ambientLight: THREE.AmbientLight;
   private dirLight: THREE.DirectionalLight;
   private rimLight: THREE.DirectionalLight;
@@ -193,6 +202,8 @@ export class SceneEngine {
     this.scene.add(this.rimLight);
 
     this.lampHaloTex = createLampHaloTexture();
+    this.contactShadowTex = createContactShadowTexture();
+    this.shadowPlaneGeo = new THREE.PlaneGeometry(1, 1);
     this.groundMat = createGroundGridMaterial();
     this.groundGrid = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), this.groundMat);
     this.groundGrid.position.z = -0.02;
@@ -293,6 +304,12 @@ export class SceneEngine {
       fr.haloMat.uniforms.uEdgeColor.value.copy(edgeCol);
       fr.haloMat.uniforms.uOpacity.value = p.dark ? Math.max(0.24, edgeGlow * 0.55) : 0.0;
       fr.xrayMat.uniforms.uEdgeColor.value.copy(edgeCol);
+
+      fr.furnitureMat.uniforms.uEdgeColor.value.copy(edgeCol);
+      fr.furnitureMat.uniforms.uDarkMode.value = p.dark ? 1.0 : 0.0;
+      if (fr.contactShadowMat) {
+        fr.contactShadowMat.opacity = p.dark ? 0.72 : 0.36;
+      }
     }
     this.updatePartColors();
     this.requestRender();
@@ -332,6 +349,7 @@ export class SceneEngine {
       }
       fr.wallMat.uniforms.uOffline.value = this.offline ? 1.0 : 0.0;
       fr.floorMat.uniforms.uOffline.value = this.offline ? 1.0 : 0.0;
+      fr.furnitureMat.uniforms.uOffline.value = this.offline ? 1.0 : 0.0;
 
       const selIdx = this.selectedRoomId
         ? fr.data.rooms.findIndex((r) => r.id === this.selectedRoomId)
@@ -403,6 +421,8 @@ export class SceneEngine {
     this.groundGrid.geometry.dispose();
     this.groundMat.dispose();
     this.lampHaloTex.dispose();
+    this.contactShadowTex.dispose();
+    this.shadowPlaneGeo.dispose();
     this.renderer.dispose();
   }
 
@@ -508,22 +528,27 @@ export class SceneEngine {
       group.add(xrayLines);
     }
 
-    // Group object parts by shape_id into InstancedMesh batches
-    const byShape = new Map<number, { objId: string; role: number; mat: THREE.Matrix4 }[]>();
+    // Group object parts by shape_id into InstancedMesh batches with per-part architectural materials
+    const byShape = new Map<
+      number,
+      { objId: string; partIdx: number; role: number; roomIdx: number; mat: THREE.Matrix4 }[]
+    >();
     const pickBoxes: { objId: string; box: THREE.Box3 }[] = [];
 
     for (const op of fg.objects) {
       const objBox = new THREE.Box3();
       const unitMin = new THREE.Vector3(-0.5, -0.5, -0.5);
       const unitMax = new THREE.Vector3(0.5, 0.5, 0.5);
-      for (const part of op.parts) {
+      const rIdx = op.room_index ?? -1;
+      for (let partIdx = 0; partIdx < op.parts.length; partIdx++) {
+        const part = op.parts[partIdx];
         const m = new THREE.Matrix4().fromArray(part.world);
         let bucket = byShape.get(part.shape_id);
         if (!bucket) {
           bucket = [];
           byShape.set(part.shape_id, bucket);
         }
-        bucket.push({ objId: op.id, role: part.role, mat: m });
+        bucket.push({ objId: op.id, partIdx, role: part.role, roomIdx: rIdx, mat: m });
 
         const pb = new THREE.Box3(unitMin.clone(), unitMax.clone()).applyMatrix4(m);
         objBox.union(pb);
@@ -534,35 +559,86 @@ export class SceneEngine {
       }
     }
 
+    const furnitureMat = createFurnitureMaterial();
+    furnitureMat.uniforms.uFloorElev.value = fg.elevation;
+
     const partMeshes: THREE.InstancedMesh[] = [];
     const partInstances: FloorRuntime['partInstances'] = [];
-    const partMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.65,
-      metalness: 0.08,
-    });
 
     for (const [shapeId, list] of byShape) {
-      const geom = this.shapeGeometries[shapeId] ?? this.shapeGeometries[0];
-      if (!geom) continue;
-      const inst = new THREE.InstancedMesh(geom, partMat, list.length);
+      const baseGeom = this.shapeGeometries[shapeId] ?? this.shapeGeometries[0];
+      if (!baseGeom) continue;
+      const instGeom = new THREE.BufferGeometry();
+      instGeom.setAttribute('position', baseGeom.getAttribute('position'));
+      instGeom.setAttribute('normal', baseGeom.getAttribute('normal'));
+      instGeom.setIndex(baseGeom.getIndex());
+
+      const colorArr = new Float32Array(list.length * 3);
+      const propsArr = new Float32Array(list.length * 4);
+      const roomArr = new Float32Array(list.length);
+      const colorAttr = new THREE.InstancedBufferAttribute(colorArr, 3);
+      const propsAttr = new THREE.InstancedBufferAttribute(propsArr, 4);
+      const roomAttr = new THREE.InstancedBufferAttribute(roomArr, 1);
+      instGeom.setAttribute('aMatColor', colorAttr);
+      instGeom.setAttribute('aMatProps', propsAttr);
+      instGeom.setAttribute('aRoomIdx', roomAttr);
+
+      const inst = new THREE.InstancedMesh(instGeom, furnitureMat, list.length);
       inst.instanceMatrix.setUsage(THREE.StaticDrawUsage);
-      const defaultCol = new THREE.Color(0x3a3e48);
       for (let i = 0; i < list.length; i++) {
         inst.setMatrixAt(i, list[i].mat);
-        inst.setColorAt(i, defaultCol);
+        roomArr[i] = list[i].roomIdx;
         partInstances.push({
-          mesh: inst,
+          colorAttr,
+          propsAttr,
           instanceIdx: i,
           objId: list[i].objId,
+          partIdx: list[i].partIdx,
           role: list[i].role,
           baseMatrix: list[i].mat,
         });
       }
       inst.instanceMatrix.needsUpdate = true;
-      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      roomAttr.needsUpdate = true;
       group.add(inst);
       partMeshes.push(inst);
+    }
+
+    // Soft ground contact shadows beneath all floor-standing furniture (1 draw call per floor)
+    let contactShadowMat: THREE.MeshBasicMaterial | null = null;
+    const floorModel = this.house?.floors.find((f) => f.id === fg.id);
+    if (floorModel) {
+      const shadowObjs = floorModel.objects.filter(shouldCastContactShadow);
+      if (shadowObjs.length > 0) {
+        contactShadowMat = new THREE.MeshBasicMaterial({
+          map: this.contactShadowTex,
+          transparent: true,
+          opacity: 0.72,
+          depthWrite: false,
+        });
+        const shadowMesh = new THREE.InstancedMesh(
+          this.shadowPlaneGeo,
+          contactShadowMat,
+          shadowObjs.length,
+        );
+        shadowMesh.renderOrder = 2;
+        const sm = new THREE.Matrix4();
+        const sq = new THREE.Quaternion();
+        const sp = new THREE.Vector3();
+        const ss = new THREE.Vector3();
+        const zAxis = new THREE.Vector3(0, 0, 1);
+        for (let i = 0; i < shadowObjs.length; i++) {
+          const obj = shadowObjs[i];
+          const pad = 1.24;
+          sp.set(obj.pos[0], obj.pos[1], fg.elevation + 0.009);
+          sq.setFromAxisAngle(zAxis, (obj.yaw * Math.PI) / 180);
+          ss.set(Math.max(0.28, obj.size[0] * pad), Math.max(0.28, obj.size[1] * pad), 1);
+          sm.compose(sp, sq, ss);
+          shadowMesh.setMatrixAt(i, sm);
+        }
+        shadowMesh.instanceMatrix.needsUpdate = true;
+        group.add(shadowMesh);
+      }
     }
 
     // Opening leaves (crystalline architectural glass; warm amber when open!)
@@ -595,7 +671,6 @@ export class SceneEngine {
 
     // Soft additive lamp glow sprites (shown only for active lamps)
     const lampHalos = new Map<string, THREE.Sprite>();
-    const floorModel = this.house?.floors.find((f) => f.id === fg.id);
     if (floorModel) {
       for (const obj of floorModel.objects) {
         const isLamp =
@@ -625,6 +700,8 @@ export class SceneEngine {
       data: fg,
       wallMat,
       floorMat,
+      furnitureMat,
+      contactShadowMat,
       edgeMat,
       haloMat,
       xrayMat,
@@ -645,12 +722,15 @@ export class SceneEngine {
     for (const fr of this.floorRuntimes) {
       this.scene.remove(fr.group);
       fr.group.traverse((obj) => {
-        if ((obj as THREE.Mesh).geometry && !this.shapeGeometries.includes((obj as THREE.Mesh).geometry)) {
-          (obj as THREE.Mesh).geometry.dispose();
+        const geom = (obj as THREE.Mesh).geometry;
+        if (geom && geom !== this.shadowPlaneGeo && !this.shapeGeometries.includes(geom)) {
+          geom.dispose();
         }
       });
       fr.wallMat.dispose();
       fr.floorMat.dispose();
+      fr.furnitureMat.dispose();
+      fr.contactShadowMat?.dispose();
       fr.edgeMat.dispose();
       fr.haloMat.dispose();
       fr.xrayMat.dispose();
@@ -710,11 +790,13 @@ export class SceneEngine {
       const floor = this.house.floors[fi];
       if (!floor) continue;
 
-      // Active room-bound lights
+      // Active room-bound lights (shared across walls, floors, AND all furniture!)
       const posArr = fr.wallMat.uniforms.uLightPosRoom.value as THREE.Vector4[];
       const colArr = fr.wallMat.uniforms.uLightColorInt.value as THREE.Vector4[];
       const fPosArr = fr.floorMat.uniforms.uLightPosRoom.value as THREE.Vector4[];
       const fColArr = fr.floorMat.uniforms.uLightColorInt.value as THREE.Vector4[];
+      const mPosArr = fr.furnitureMat.uniforms.uLightPosRoom.value as THREE.Vector4[];
+      const mColArr = fr.furnitureMat.uniforms.uLightColorInt.value as THREE.Vector4[];
       let count = 0;
 
       for (const op of fr.data.objects) {
@@ -734,10 +816,13 @@ export class SceneEngine {
         colArr[count].set(lc.color.r, lc.color.g, lc.color.b, lc.intensity);
         fPosArr[count].set(x, y, z, roomIdx);
         fColArr[count].set(lc.color.r, lc.color.g, lc.color.b, lc.intensity);
+        mPosArr[count].set(x, y, z, roomIdx);
+        mColArr[count].set(lc.color.r, lc.color.g, lc.color.b, lc.intensity);
         count++;
       }
       fr.wallMat.uniforms.uLightCount.value = count;
       fr.floorMat.uniforms.uLightCount.value = count;
+      fr.furnitureMat.uniforms.uLightCount.value = count;
 
       // Room heatmap
       const active = this.heatmapMode !== 'off';
@@ -782,31 +867,56 @@ export class SceneEngine {
 
   private updatePartColors(): void {
     const p = this.palette;
-    const rawBody = p ? new THREE.Color(p.block[0], p.block[1], p.block[2]) : new THREE.Color(0x2a2d36);
-    // ADR 0077 dark-glass furniture toning: rich dark graphite with subtle slate warmth
-    const bodyBase =
-      p?.dark !== false
-        ? rawBody.clone().multiplyScalar(0.30).lerp(new THREE.Color(0x1e222c), 0.35)
-        : rawBody;
+    const isLightTheme = p?.dark === false;
     const accent = p ? new THREE.Color(p.edge[0], p.edge[1], p.edge[2]) : new THREE.Color(0x78c8ff);
-    const dimEmitter = bodyBase.clone().multiplyScalar(1.35);
+    const tmpCol = new THREE.Color();
 
     for (const fr of this.floorRuntimes) {
-      const touched = new Set<THREE.InstancedMesh>();
+      const touchedAttrs = new Set<THREE.InstancedBufferAttribute>();
       for (const inst of fr.partInstances) {
         const obj = this.objectById(inst.objId);
-        let col = bodyBase;
-        if (inst.role === 1 && obj) {
-          const lc = this.lightColorForObject(obj);
-          col = lc.on ? lc.color.clone().multiplyScalar(1.25 + lc.intensity * 0.75) : dimEmitter;
-        } else if (inst.objId === this.selectedObjectId) {
-          col = bodyBase.clone().lerp(accent, 0.52);
+        const lc = obj ? this.lightColorForObject(obj) : { on: false, color: tmpCol, intensity: 0 };
+        const st = obj?.entity ? this.entities[obj.entity]?.state : undefined;
+        const entityActive =
+          lc.on ||
+          st === 'playing' ||
+          st === 'cleaning' ||
+          st === 'heating' ||
+          st === 'cooling' ||
+          st === 'open';
+
+        const spec = resolvePartMaterial(obj, inst.partIdx, inst.role, {
+          lightOn: lc.on,
+          lightColor: lc.color,
+          lightIntensity: lc.intensity,
+          entityActive,
+          isLightTheme,
+        });
+
+        tmpCol.setHex(spec.color);
+        let emissive = spec.emissive ?? 0;
+
+        if (inst.objId === this.selectedObjectId && inst.role !== 1) {
+          tmpCol.lerp(accent, 0.36);
+          emissive = Math.max(emissive, 0.16);
         }
-        inst.mesh.setColorAt(inst.instanceIdx, col);
-        touched.add(inst.mesh);
+
+        const ci = inst.instanceIdx * 3;
+        inst.colorAttr.array[ci] = tmpCol.r;
+        inst.colorAttr.array[ci + 1] = tmpCol.g;
+        inst.colorAttr.array[ci + 2] = tmpCol.b;
+
+        const pi = inst.instanceIdx * 4;
+        inst.propsAttr.array[pi] = spec.roughness;
+        inst.propsAttr.array[pi + 1] = spec.metalness;
+        inst.propsAttr.array[pi + 2] = spec.grain;
+        inst.propsAttr.array[pi + 3] = emissive;
+
+        touchedAttrs.add(inst.colorAttr);
+        touchedAttrs.add(inst.propsAttr);
       }
-      for (const m of touched) {
-        if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      for (const attr of touchedAttrs) {
+        attr.needsUpdate = true;
       }
 
       // Sync additive 3D lamp halos

@@ -165,10 +165,13 @@ export function createArchitectureMaterial(
           }
         #else
           if (uDarkMode > 0.5) {
-            // Subtle warm architectural interior floor vs refined slate/timber terrace deck
-            vec3 warmFloor = max(base, vec3(0.022, 0.024, 0.032)) + vec3(0.008, 0.006, 0.003);
+            // Subtle warm architectural dark slate/parquet interior floor vs timber terrace deck
+            float board = smoothstep(0.93, 0.99, fract(vWorldPos.x * 3.2));
+            float subtleTile = smoothstep(0.95, 0.99, fract(vWorldPos.y * 1.4));
+            vec3 warmFloor = max(base, vec3(0.048, 0.050, 0.058)) + vec3(0.008, 0.006, 0.003);
+            warmFloor *= (1.0 - 0.06 * board - 0.03 * subtleTile);
             float plank = smoothstep(0.92, 0.98, fract(vWorldPos.x * 4.5));
-            vec3 deck = max(uOutdoorColor, vec3(0.036, 0.046, 0.040)) * (1.0 - 0.14 * plank);
+            vec3 deck = max(uOutdoorColor, vec3(0.050, 0.058, 0.050)) * (1.0 - 0.14 * plank);
             base = mix(warmFloor, deck, isOutdoor);
           }
         #endif
@@ -384,4 +387,245 @@ export function createLampHaloTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c);
   tex.needsUpdate = true;
   return tex;
+}
+
+/**
+ * Soft rounded-rectangle Ambient Occlusion contact shadow texture placed beneath
+ * floor-standing furniture (1 draw call per floor, zero shadow-map passes).
+ */
+export function createContactShadowTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const img = ctx.createImageData(size, size);
+    const d = img.data;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        // Normalized [-1, 1] coords with rounded-box distance field
+        const nx = (x / (size - 1)) * 2 - 1;
+        const ny = (y / (size - 1)) * 2 - 1;
+        const qx = Math.max(0, Math.abs(nx) - 0.48);
+        const qy = Math.max(0, Math.abs(ny) - 0.48);
+        const dist = Math.hypot(qx, qy) / 0.52;
+        const falloff = Math.max(0, 1 - dist);
+        const alpha = Math.pow(falloff, 2.0) * 0.72;
+        const idx = (y * size + x) * 4;
+        d[idx] = 0;
+        d[idx + 1] = 2;
+        d[idx + 2] = 6;
+        d[idx + 3] = Math.round(alpha * 255);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Custom procedural architectural furniture shader (Style A + C: Warm Architectural + Cozy Studio).
+ * Supports per-instance albedo, roughness, metalness, procedural grain (wood, woven fabric,
+ * obsidian glass, brushed metal, botanical foliage, satin ceramic), emissive live states,
+ * vertical floor-crease AO, and full 24-light room-bound live lamp illumination.
+ */
+export function createFurnitureMaterial(): THREE.ShaderMaterial {
+  const lightPosRoom: THREE.Vector4[] = [];
+  const lightColorInt: THREE.Vector4[] = [];
+  for (let i = 0; i < MAX_LIGHTS; i++) {
+    lightPosRoom.push(new THREE.Vector4(0, 0, 0, -1));
+    lightColorInt.push(new THREE.Vector4(1, 0.82, 0.52, 0));
+  }
+
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: { value: new THREE.Vector3(0.45, -0.55, 0.72).normalize() },
+      uEdgeColor: { value: new THREE.Color(0x78c8ff) },
+      uDarkMode: { value: 1.0 },
+      uFloorElev: { value: 0.0 },
+      uOffline: { value: 0.0 },
+      uLightPosRoom: { value: lightPosRoom },
+      uLightColorInt: { value: lightColorInt },
+      uLightCount: { value: 0 },
+    },
+    defines: {
+      MAX_LIGHTS,
+    },
+    vertexShader: /* glsl */ `
+      attribute vec3 aMatColor;
+      attribute vec4 aMatProps; // x=roughness, y=metalness, z=grainKind, w=emissive
+      attribute float aRoomIdx;
+
+      varying vec3 vWorldPos;
+      varying vec3 vLocalPos;
+      varying vec3 vNormal;
+      varying vec3 vColor;
+      varying vec4 vProps;
+      varying float vRoom;
+
+      void main() {
+        vLocalPos = position;
+        vColor = aMatColor;
+        vProps = aMatProps;
+        vRoom = aRoomIdx;
+
+        vec4 pos = vec4(position, 1.0);
+        vec3 n = normal;
+        #ifdef USE_INSTANCING
+          pos = instanceMatrix * pos;
+          // Exact cofactor normal matrix handles non-uniform part scaling (tabletops, legs, shelves)
+          mat3 m3 = mat3(instanceMatrix);
+          mat3 cof = mat3(
+            cross(m3[1], m3[2]),
+            cross(m3[2], m3[0]),
+            cross(m3[0], m3[1])
+          );
+          n = normalize(cof * n);
+        #endif
+
+        vec4 wp = modelMatrix * pos;
+        vWorldPos = wp.xyz;
+        vNormal = normalize(mat3(modelMatrix) * n);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      precision highp float;
+
+      uniform vec3 uSunDir;
+      uniform vec3 uEdgeColor;
+      uniform float uDarkMode;
+      uniform float uFloorElev;
+      uniform float uOffline;
+      uniform vec4 uLightPosRoom[MAX_LIGHTS];
+      uniform vec4 uLightColorInt[MAX_LIGHTS];
+      uniform int uLightCount;
+
+      varying vec3 vWorldPos;
+      varying vec3 vLocalPos;
+      varying vec3 vNormal;
+      varying vec3 vColor;
+      varying vec4 vProps;
+      varying float vRoom;
+
+      void main() {
+        vec3 n = normalize(vNormal);
+        vec3 viewDir = normalize(cameraPosition - vWorldPos);
+        vec3 sunDir = normalize(uSunDir);
+        vec3 backDir = normalize(vec3(-0.62, 0.68, 0.44));
+
+        float roughness = clamp(vProps.x, 0.08, 0.98);
+        float metalness = clamp(vProps.y, 0.0, 1.0);
+        float grainKind = vProps.z;
+        float emissive = max(0.0, vProps.w);
+
+        vec3 albedo = vColor;
+
+        // Procedural surface micro-detail (0 textures, pure math)
+        if (grainKind > 0.5 && grainKind < 1.5) {
+          // 1: Fine architectural wood veneer grain (smoked walnut / Scandinavian oak)
+          float g1 = sin(vWorldPos.x * 38.0 + sin(vWorldPos.y * 4.2 + vWorldPos.z * 2.5) * 1.1);
+          float g2 = sin((vWorldPos.x + vWorldPos.y * 0.25) * 92.0) * 0.4;
+          float wave = 0.5 + 0.5 * (g1 * 0.72 + g2 * 0.28);
+          albedo *= mix(0.93, 1.06, wave);
+          albedo += vec3(0.010, 0.006, 0.0) * (wave - 0.5);
+        } else if (grainKind > 1.5 && grainKind < 2.5) {
+          // 2: Soft woven upholstery / linen / rug micro-texture
+          float weave = sin(vWorldPos.x * 85.0) * sin(vWorldPos.y * 85.0) * 0.5 + 0.5;
+          albedo *= mix(0.95, 1.04, weave);
+        } else if (grainKind > 4.5 && grainKind < 5.5) {
+          // 5: Botanical foliage dappled leaf variation
+          float dapple = sin(vWorldPos.x * 22.0 + vWorldPos.z * 14.0) *
+                         cos(vWorldPos.y * 22.0 - vWorldPos.z * 11.0);
+          albedo *= mix(0.84, 1.16, 0.5 + 0.5 * dapple);
+          albedo += vec3(0.025, 0.045, 0.0) * max(0.0, n.z);
+        }
+
+        // Studio 3-point architectural lighting (soft wrap for fabric, crisp for wood/ceramic/metal)
+        float wrap = (grainKind > 1.5 && grainKind < 2.5) ? 0.32 : 0.08;
+        float ndl = clamp((dot(n, sunDir) + wrap) / (1.0 + wrap), 0.0, 1.0);
+        float backDot = max(dot(n, backDir), 0.0);
+        float hemi = 0.5 + 0.5 * n.z;
+
+        vec3 skyTint = mix(vec3(0.88, 0.90, 0.94), vec3(0.54, 0.58, 0.68), uDarkMode);
+        vec3 floorBounce = mix(vec3(0.55, 0.52, 0.48), vec3(0.28, 0.24, 0.20), uDarkMode);
+        vec3 ambient = mix(floorBounce, skyTint, hemi);
+
+        vec3 keyCol = mix(vec3(0.45, 0.43, 0.40), vec3(0.62, 0.55, 0.46), uDarkMode) * ndl;
+        vec3 fillCol = mix(vec3(0.10, 0.12, 0.16), vec3(0.16, 0.22, 0.32), uDarkMode) * backDot;
+
+        // Blinn-Phong specular highlight modulated by roughness & metalness
+        vec3 halfV = normalize(sunDir + viewDir);
+        float shininess = mix(96.0, 10.0, roughness);
+        float specPow = pow(max(dot(n, halfV), 0.0), shininess);
+        float specStrength = mix(0.55, 0.05, roughness) * (0.45 + 0.75 * metalness);
+        vec3 specCol = mix(vec3(1.0, 0.97, 0.92), albedo * 1.25, metalness) * (specPow * specStrength);
+
+        vec3 col = albedo * (ambient * (1.0 - 0.35 * metalness) + keyCol + fillCol) + specCol;
+
+        // Soft velvet/linen grazing sheen on upholstery OR glossy glass/metal Fresnel rim
+        float fresnel = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0);
+        if (grainKind > 1.5 && grainKind < 2.5) {
+          col += albedo * (fresnel * 0.22);
+        } else if (grainKind > 2.5 && grainKind < 3.5) {
+          // Obsidian glass / OLED reflection
+          col += mix(uEdgeColor, vec3(0.70, 0.86, 1.0), 0.5) * (fresnel * 0.34);
+        } else if (grainKind > 3.5 && grainKind < 4.5) {
+          // Brushed metal / warm brass rim
+          col += mix(vec3(1.0, 0.92, 0.78), albedo * 1.35, 0.55) * (fresnel * 0.28);
+        } else {
+          // Crisp architectural silhouette separation against dark floors/walls
+          col += mix(uEdgeColor, vec3(0.85, 0.88, 0.94), 0.55) * (fresnel * 0.11 * uDarkMode);
+        }
+
+        // Floor-crease vertical Ambient Occlusion (grounds furniture onto floor slab)
+        float hAbove = max(0.0, vWorldPos.z - uFloorElev);
+        float baseAO = mix(0.68, 1.0, smoothstep(0.0, 0.24, hAbove));
+        col *= mix(baseAO, 1.0, clamp(emissive, 0.0, 1.0));
+
+        // Room-bound live lamp illumination directly on furniture surfaces!
+        for (int i = 0; i < MAX_LIGHTS; i++) {
+          if (i >= uLightCount) break;
+          vec4 lp = uLightPosRoom[i];
+          vec4 lc = uLightColorInt[i];
+          if (lc.w <= 0.001) continue;
+          if (lp.w >= 0.0 && vRoom >= 0.0 && abs(lp.w - vRoom) > 0.5) continue;
+          vec3 toL = lp.xyz - vWorldPos;
+          float dist = length(toL);
+          float atten = 1.0 / (1.0 + 0.18 * dist * dist);
+          vec3 lDir = normalize(toL);
+          float lNdl = max(dot(n, lDir), 0.28);
+          col += albedo * lc.rgb * (lc.w * atten * lNdl * mix(0.45, 1.15, uDarkMode));
+          // Subtle specular glint from active room lamps on wood/ceramic/glass/metal
+          vec3 lHalf = normalize(lDir + viewDir);
+          float lSpec = pow(max(dot(n, lHalf), 0.0), shininess) * specStrength * 0.8;
+          col += lc.rgb * (lc.w * atten * lSpec);
+        }
+
+        // Live emissive states (active lamps, LED strips, glowing OLED TV, active speaker ring)
+        if (emissive > 0.01) {
+          if (grainKind > 2.5 && grainKind < 3.5) {
+            // Active OLED TV cinematic blue-to-warm screen gradient
+            float gx = clamp(vLocalPos.x + 0.5, 0.0, 1.0);
+            float gz = clamp(vLocalPos.z + 0.5, 0.0, 1.0);
+            vec3 screenGrad = mix(vec3(0.14, 0.36, 0.68), vec3(0.86, 0.52, 0.24), gx * 0.72 + (1.0 - gz) * 0.28);
+            col += screenGrad * (emissive * 0.85);
+          } else {
+            col += albedo * emissive;
+          }
+        }
+
+        // Gentle desaturation when offline
+        if (uOffline > 0.01) {
+          float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          col = mix(col, vec3(lum), uOffline * 0.55);
+        }
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
 }
