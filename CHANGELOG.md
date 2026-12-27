@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] – 2026-12-27
+
+Major visual & mobile UX release building on the `v2.0.0` Svelte 5 + Three.js WebGL2 engine:
+procedural architectural furniture materials, Dark Architectural Glass + Neon visuals,
+borderless room typography, perfected iOS Home Assistant Companion app framing & touch
+controls, and clean floor-slab heatmaps — all under 200 KiB gzip with 0% idle GPU.
+
+### Added
+
+- **Two-finger touch twist rotation**: Twisting two fingers (e.g. one finger up, one down)
+  on mobile smoothly rotates the 3D floor plan 1:1 around its vertical axis alongside pinch
+  zoom and pan.
+- **Procedural architectural furniture materials (since `rc.3`)**: Per-preset, per-part
+  curated materials (smoked architectural walnut & Scandinavian natural oak wood grain,
+  plush woven oatmeal/sand upholstery with velvet sheen, honed stone countertops, satin
+  warm-white bathroom porcelain, brushed metals, obsidian OLED glass with live active glow,
+  and two-tone botanical foliage in terracotta pots), live room-bound lamp illumination on
+  all furniture surfaces, and single-draw-call soft ground contact shadows.
+
+### Changed
+
+- **Dark Architectural Glass + Neon 3D visuals & borderless room labels (since `rc.1`)**:
+  Dark slate-glass walls with floor-crease AO, subtle midnight atmosphere glow, crystalline
+  translucent glass windows (warm amber when open), textured terrace deck, borderless
+  floating room typography with semantic temperature tints, and compact top-right mobile
+  3D controls.
+
+### Fixed
+
+- **Heatmap wall-top color bleed & striping**: Restricted heatmap and room-selection fills
+  strictly to floor slabs so tall walls and wall top caps stay crisp dark architectural
+  glass with zero cross-wall room-index interpolation artifacts.
+- **iOS Home Assistant Companion app borders & mobile framing (since `rc.1` / `rc.2`)**:
+  Eliminated duplicate safe-area black bars via embedded ingress detection, replaced
+  portrait startup zoom with exact perspective bounding-box framing, made room/device tap
+  focus aspect- and span-aware, shifted the 3D stage upward when the mobile bottom sheet
+  opens, and rounded room climate KPI values cleanly.
+
 ## [2.1.0-rc.3] – 2026-12-27
 
 Release candidate transforming all 3D furniture & objects with procedural architectural

@@ -219,21 +219,25 @@ export function createArchitectureMaterial(
           col += lc.rgb * (lc.w * atten * ndl * mix(0.48, 1.22, uDarkMode));
         }
 
-        // Room selection soft accent highlight
-        if (uSelectedRoom >= 0.0 && abs(vRoom - uSelectedRoom) < 0.5) {
-          col = mix(col, rimHue, 0.14);
-        }
-
-        // Heatmap overlay with crisp diagonal hatching
-        if (uHeatActive > 0.5 && vRoom >= 0.0 && vRoom < float(MAX_ROOMS)) {
-          int rIdx = int(vRoom + 0.5);
-          float hv = uRoomHeat[rIdx];
-          if (hv >= 0.0) {
-            vec3 hc = heatRamp(clamp(hv, 0.0, 1.0));
-            float hatch = step(0.86, fract((vWorldPos.x + vWorldPos.y) * 3.0));
-            col = mix(col, hc, 0.36 + 0.12 * hatch);
+        // Keep room selection & heatmap strictly on floor slabs so tall walls & wall top caps
+        // stay crisp dark architectural glass without cross-wall room-index interpolation artifacts.
+        #if !IS_WALL
+          // Room selection soft accent highlight
+          if (uSelectedRoom >= 0.0 && abs(vRoom - uSelectedRoom) < 0.5) {
+            col = mix(col, rimHue, 0.16);
           }
-        }
+
+          // Heatmap overlay with crisp subtle diagonal hatching on floor slabs
+          if (uHeatActive > 0.5 && vRoom >= 0.0 && vRoom < float(MAX_ROOMS)) {
+            int rIdx = int(vRoom + 0.5);
+            float hv = uRoomHeat[rIdx];
+            if (hv >= 0.0) {
+              vec3 hc = heatRamp(clamp(hv, 0.0, 1.0));
+              float hatch = step(0.88, fract((vWorldPos.x + vWorldPos.y) * 3.0));
+              col = mix(col, hc, 0.42 + 0.08 * hatch);
+            }
+          }
+        #endif
 
         // Gentle desaturation when offline
         if (uOffline > 0.01) {

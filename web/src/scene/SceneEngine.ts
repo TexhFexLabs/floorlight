@@ -158,7 +158,9 @@ export class SceneEngine {
   private downPos = { x: 0, y: 0, time: 0, button: 0 };
   private movedDist = 0;
   private prevPinchDist = 0;
+  private prevPinchAngle = 0;
   private prevMid = { x: 0, y: 0 };
+  private hadMultiTouch = false;
   private userMovedCamera = false;
   private resizeObserver: ResizeObserver | null = null;
   private raycaster = new THREE.Raycaster();
@@ -1250,14 +1252,21 @@ export class SceneEngine {
   };
 
   private onPointerDown = (e: PointerEvent): void => {
-    this.canvas.setPointerCapture(e.pointerId);
+    try {
+      this.canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // Synthetic or cancelled pointer
+    }
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (this.pointers.size === 1) {
       this.downPos = { x: e.clientX, y: e.clientY, time: performance.now(), button: e.button };
       this.movedDist = 0;
+      this.hadMultiTouch = false;
     } else if (this.pointers.size === 2) {
+      this.hadMultiTouch = true;
       const [a, b] = Array.from(this.pointers.values());
       this.prevPinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+      this.prevPinchAngle = Math.atan2(b.y - a.y, b.x - a.x);
       this.prevMid = { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 };
     }
   };
@@ -1282,12 +1291,23 @@ export class SceneEngine {
       this.userMovedCamera = true;
       const [a, b] = Array.from(this.pointers.values());
       const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      const angle = Math.atan2(b.y - a.y, b.x - a.x);
       const mid = { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 };
-      if (this.prevPinchDist > 4 && dist > 4) {
+      if (this.prevPinchDist > 8 && dist > 8) {
         this.cam.zoom(this.prevPinchDist / dist);
+      }
+      // Two-finger twist rotation (e.g. one finger up, one finger down -> natural 1:1 yaw twist)
+      if (this.prevPinchDist > 24 && dist > 24) {
+        let dAngle = angle - this.prevPinchAngle;
+        while (dAngle > Math.PI) dAngle -= Math.PI * 2;
+        while (dAngle < -Math.PI) dAngle += Math.PI * 2;
+        if (Math.abs(dAngle) < 0.8) {
+          this.cam.rotateYaw(dAngle);
+        }
       }
       this.cam.pan(mid.x - this.prevMid.x, mid.y - this.prevMid.y);
       this.prevPinchDist = dist;
+      this.prevPinchAngle = angle;
       this.prevMid = mid;
       this.requestRender();
     }
@@ -1295,7 +1315,10 @@ export class SceneEngine {
 
   private onPointerUp = (e: PointerEvent): void => {
     this.pointers.delete(e.pointerId);
-    if (this.pointers.size === 0 && this.movedDist < 6 && this.downPos.button === 0) {
+    if (this.pointers.size === 1) {
+      // Prevent stray tap or sudden jump when lifting one finger out of a two-finger gesture
+      this.movedDist = 999;
+    } else if (this.pointers.size === 0 && !this.hadMultiTouch && this.movedDist < 6 && this.downPos.button === 0) {
       this.pickAt(e.clientX, e.clientY);
     }
   };
